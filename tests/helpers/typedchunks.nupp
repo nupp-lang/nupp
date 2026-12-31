@@ -6,8 +6,9 @@ their chunks hold.
 ]]
 
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
+import assert
+
 local loader: any = require
-local test = require("assert")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
@@ -61,10 +62,10 @@ end
 export function same(source: any, expected: any): nil
     local ok, value = run(source, false)
     assert(ok, value)
-    test.eq(value, expected, "today's interpreter")
+    assert.eq(value, expected, "today's interpreter")
     local typedOk, typedValue = run(source, true)
     assert(typedOk, typedValue)
-    test.eq(typedValue, expected, "the typed interpreter")
+    assert.eq(typedValue, expected, "the typed interpreter")
 end
 
 --- The little-endian word at byte `at` (from zero) of `chunk`.
@@ -126,9 +127,9 @@ end
 --- the core loads.
 export function refusedChunk(chunk: string, name: string, at: integer, replacement: string, why: string): nil
     local altered = chunk:sub(1, at) .. replacement .. chunk:sub(at + #replacement + 1)
-    test(altered ~= chunk, why .. ": nothing altered")
+    assert(altered ~= chunk, why .. ": nothing altered")
     local value, reason = load(altered, "@" .. name, "b")
-    test.eq(value, nil, why)
+    assert.eq(value, nil, why)
     assert(tostring(reason):find("bad binary format", 1, true), why .. ": " .. tostring(reason))
 end
 

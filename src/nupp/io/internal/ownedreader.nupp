@@ -1,18 +1,15 @@
 @!internal
+import nupp.io.internal
+import bytes.span
+import nupp.io.internal.bufferstate
+import assert
+import nupp.runtime.storage
 
-local byteapi = require("nupp.io.internal.bytes")
-
-const assert2 = require("assert")
-
-local bytes = require("nupp.io.internal.bytes")
-local span = require("bytes.span")
-local physical = require("nupp.runtime.storage")
-local bufferstate = require("nupp.io.internal.bufferstate")
-local type Reader = bytes.Reader
-local type Writer = bytes.Writer
-local type Buffer = byteapi.Buffer
-local positive = bytes.validatePositive
-local integer_ = bytes.validateInteger
+local type Reader = internal.bytes.Reader
+local type Writer = internal.bytes.Writer
+local type Buffer = internal.bytes.Buffer
+local positive = internal.bytes.validatePositive
+local integer_ = internal.bytes.validateInteger
 local DEFAULT_READ = 65536
 
 -- A completed host transfer can give its allocation to a reader directly.
@@ -36,7 +33,7 @@ function MemoryReader.read(exclusive self, count: integer): (string?, string?)
     local bytes: string
     @unsafe do
         local root = borrowFrom(self._data as voidptr, self)
-        bytes = physical.string((root as uint8*) + self._at, taking)
+        bytes = storage.string((root as uint8*) + self._at, taking)
     end
     self._at = self._at + taking
 
@@ -56,7 +53,7 @@ function MemoryReader.readspan(exclusive self, exclusive destination: span.ByteW
     local pointer = destination:ref()
     @unsafe do
         local root = borrowFrom(self._data as voidptr, self)
-        physical.copy(pointer, (root as uint8*) + self._at, taking)
+        storage.copy(pointer, (root as uint8*) + self._at, taking)
     end
     self._at = self._at + taking
 
@@ -78,7 +75,7 @@ function MemoryReader.readinto(
     if taking == 0 then
         return 0, nil
     end
-    local lease = require("nupp.io.internal.bytes").reserveAt(destination, from, wanted)
+    local lease = internal.bytes.reserveAt(destination, from, wanted)
     do
         local output = lease:span()
         local _read, _reason = self:readspan(output)
@@ -122,12 +119,12 @@ function MemoryReader.close(takes self): nil
     end
 end
 
-bytes.readercompat(MemoryReader as table)
+internal.bytes.readercompat(MemoryReader as table)
 
-export function newOwnedReader(takes buffer: bytes.OwnedBuffer): Reader
+export function newOwnedReader(takes buffer: internal.bytes.OwnedBuffer): Reader
     local raw: any = @unsafe own.release(buffer)
     local state: any = raw._state
-    assert2(not bufferstate.closed(state), "nupp: bytes.Buffer is closed")
+    assert(not bufferstate.closed(state), "nupp: bytes.Buffer is closed")
     return MemoryReader(
         _owner = state,
         _data = bufferstate.data(state),

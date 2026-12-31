@@ -3,7 +3,7 @@
 -- parameter that takes one passes tables. `load` holds both sides to the signature.
 import tests.helpers.typedchunks
 
-local test = require("assert")
+import assert
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
@@ -72,7 +72,7 @@ local function answers(body: string, flags: string, expected: any): nil
     local source = lending(body)
     same(source, expected)
     if runtimeRunsTyped() then
-        test.eq(lent(source), flags)
+        assert.eq(lent(source), flags)
     end
 end
 
@@ -396,7 +396,7 @@ return read(5)
     )
     same(source, 117)
     if runtimeRunsTyped() then
-        test.eq(lent(source), "1 1", "the table goes by today's call")
+        assert.eq(lent(source), "1 1", "the table goes by today's call")
     end
 end
 

@@ -32,6 +32,7 @@ import nupp.compiler.builtinextensions
 import nupp.compiler.types
 import nupp.compiler.check.syntaxreads
 import nupp.compiler.capabilities
+import nupp.compiler.check.state.{Checker, StatHandlers}
 
 local type View = syntaxview.View
 
@@ -79,7 +80,7 @@ end
 ---
 --- @param c the run's state
 --- @return the statement kinds this family answers
-export function install(c: check.state.Checker): check.state.StatHandlers
+export function install(c: Checker): StatHandlers
     local view = c.view
     local apply, facts = c.apply, c.facts
     local applyContract, metamethodOf = apply.applyContract, apply.metamethodOf

@@ -1,6 +1,6 @@
 @!internal
-
-local metatables = require("nupp.internal.metatable")
+import nupp.internal
+import nupp.runtime.provider.corenamespace
 
 -- Copied values crossing isolated execution states.
 --
@@ -64,13 +64,13 @@ export type TransferState = {
 --- record factory does, for the exported records of a program that starts
 --- workers.
 export function publishrecord(metatable: any, address: string): nil
-    require("nupp.runtime.provider.corenamespace").publishWorkerRecord(metatable, address)
+    corenamespace.publishWorkerRecord(metatable, address)
 end
 
 --- The stable address published for an exported record table: by its
 --- factory, or by code generation on `_G.nupp.__workerRecords`.
 local function recordAddress(metatable: any): string?
-    local found = require("nupp.runtime.provider.corenamespace").workerRecordAddress(metatable)
+    local found = corenamespace.workerRecordAddress(metatable)
     if found ~= nil then
         return found
     end
@@ -103,7 +103,7 @@ export function unsendable(value: any, path: string, depth: integer, state: Tran
     if kind ~= "table" then
         return ("%s is a %s"):format(path, kind)
     end
-    local metatable = metatables.get(value)
+    local metatable = internal.metatable.get(value)
     if metatable ~= nil then
         local address = recordAddress(metatable)
         if address == nil then
@@ -170,7 +170,7 @@ end
 -- Each state resolves an address once, and what it sent a record of is what it reads
 -- one back as. The values are weak so releasing a module releases the record table
 -- with it.
-local resolvedRecords: {[string]: any} = metatables.weak("v") as {[string]: any}
+local resolvedRecords: {[string]: any} = internal.metatable.weak("v") as {[string]: any}
 
 --- Resolves the record declaration table an address names in this Lua state.
 --- @raises string where the address is malformed or names no exported record here
@@ -280,7 +280,7 @@ local function writeValue(writer: Writer, value: any): nil
         out[#out + 1] = STRING
         writeString(out, value as string)
     elseif kind == "table" then
-        local metatable = metatables.get(value)
+        local metatable = internal.metatable.get(value)
         local address = metatable ~= nil and recordAddress(metatable) or nil
         if address ~= nil then
             resolvedRecords[address] = metatable
@@ -465,7 +465,7 @@ local function readValue(bytes: string, cursor: Cursor, depth: integer, attachme
             value[key] = item
         end
         if address ~= nil then
-            metatables.set(value, resolveRecordCached(address as string))
+            internal.metatable.set(value, resolveRecordCached(address as string))
         end
 
         return value

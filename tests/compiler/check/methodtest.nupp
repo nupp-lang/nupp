@@ -110,16 +110,16 @@ function M.explicitSelfKeepsTheReceiverType(): nil
                 {
                     "local record R",
                     "    n: number",
+                    "end",
                     "",
-                    "    function bad(self): number",
-                    "        return self.nope",
-                    "    end",
+                    "function R.bad(self): number",
+                    "    return self.nope",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2004:5"
+        "NUPP2004:6"
     )
 end
 
@@ -129,20 +129,26 @@ function M.inlineFunctionsNeedSelfToBeMethods(): nil
             "local interface Greeter",
             "    name: string",
             "",
-            "    function greet(): string",
-            "        return \"hello, \" .. self.name",
-            "    end",
+            "    greet: function(): string",
+            "end",
+            "",
+            "@default",
+            "function Greeter.greet(): string",
+            "    return \"hello, \" .. self.name",
             "end",
         },
         "\n"
     )
-    testAssert.eq(diagsOf(declaration, "test.nupp"), "NUPP2105:5")
+    testAssert.eq(diagsOf(declaration, "test.nupp"), "NUPP2105:9")
     testAssert.eq(
         diagsOf(
             table.concat(
                 {
                     "local record Numbers",
-                    "    function answer(): integer return 42 end",
+                    "end",
+                    "",
+                    "function Numbers.answer(): integer",
+                    "    return 42",
                     "end",
                     "local numbers = Numbers()",
                     "numbers:answer()",
@@ -150,12 +156,17 @@ function M.inlineFunctionsNeedSelfToBeMethods(): nil
                 "\n"
             )
         ),
-        "NUPP2004:5"
+        "NUPP2004:8"
     )
     testAssert.eq(
         diagsOf(
             table.concat(
-                {"local record Numbers", "    function answer(): integer return 42 end", "end", "Numbers:answer()",},
+                {
+                    "local record Numbers",
+                    "end",
+                    "function Numbers.answer(): integer return 42 end",
+                    "Numbers:answer()",
+                },
                 "\n"
             )
         ),
@@ -167,9 +178,12 @@ function M.inlineFunctionsNeedSelfToBeMethods(): nil
             table.concat(
                 {
                     "local interface Greeter",
-                    "    function greet(name: string): string",
-                    "        return \"hello, \" .. name",
-                    "    end",
+                    "    greet: function(name: string): string",
+                    "end",
+                    "",
+                    "@default",
+                    "function Greeter.greet(name: string): string",
+                    "    return \"hello, \" .. name",
                     "end",
                     "return Greeter.greet(\"Ada\")",
                 },
@@ -282,8 +296,10 @@ end
 
 function M.nonCallableDeclarationsUseOrdinaryCallChecks(): nil
     testAssert.eq(
-        diagsOf("local interface I function of(): string return \"ok\" end end\nlocal invalid = I()"),
-        "NUPP2005:2"
+        diagsOf(
+            "local interface I\n    of: function(): string\nend\n\n@default\nfunction I.of(): string\n    return \"ok\"\nend\n\nlocal invalid = I()"
+        ),
+        "NUPP2005:10"
     )
     testAssert.eq(diagsOf("local prim = string()"), "NUPP2005:1")
 end
@@ -599,10 +615,13 @@ function M.interfacesCarryDefaultBodies(): nil
             table.concat(
                 {
                     "local interface Greeter",
-                    "   name: string",
-                    "   function greet(self): string",
-                    "      return \"hello, \" .. self.name",
-                    "   end",
+                    "    name: string",
+                    "    greet: function(self): string",
+                    "end",
+                    "",
+                    "@default",
+                    "function Greeter.greet(self): string",
+                    "    return \"hello, \" .. self.name",
                     "end",
                     "local record Person is Greeter",
                     "   name: string",
@@ -621,11 +640,14 @@ function M.interfacesCarryDefaultBodies(): nil
             table.concat(
                 {
                     "local interface Sized",
-                    "   w: float",
-                    "   h: float",
-                    "   function area(self): number",
-                    "      return self.w * self.h",
-                    "   end",
+                    "    w: float",
+                    "    h: float",
+                    "    area: function(self): number",
+                    "end",
+                    "",
+                    "@default",
+                    "function Sized.area(self): number",
+                    "    return self.w * self.h",
                     "end",
                     "local struct Box is Sized",
                     "   w: float",
@@ -644,10 +666,13 @@ function M.interfacesCarryDefaultBodies(): nil
             table.concat(
                 {
                     "local interface Base",
-                    "   n: integer",
-                    "   function twice(self): number",
-                    "      return self.n * 2",
-                    "   end",
+                    "    n: integer",
+                    "    twice: function(self): number",
+                    "end",
+                    "",
+                    "@default",
+                    "function Base.twice(self): number",
+                    "    return self.n * 2",
                     "end",
                     "local interface Mid is Base",
                     "   n: integer",
@@ -670,10 +695,13 @@ function M.overridingADefaultIsOptional(): nil
     local iface = table.concat(
         {
             "local interface Greeter",
-            "   name: string",
-            "   function greet(self): string",
-            "      return \"hi\"",
-            "   end",
+            "    name: string",
+            "    greet: function(self): string",
+            "end",
+            "",
+            "@default",
+            "function Greeter.greet(self): string",
+            "    return \"hi\"",
             "end",
         },
         "\n"
@@ -685,10 +713,11 @@ function M.overridingADefaultIsOptional(): nil
                 {
                     "",
                     "local record Silent is Greeter",
-                    "   name: string",
-                    "   function greet(self): string",
-                    "      return \"...\"",
-                    "   end",
+                    "    name: string",
+                    "end",
+                    "",
+                    "function Silent.greet(self): string",
+                    "    return \"...\"",
                     "end",
                     "return (Silent(name = \"x\")):greet()",
                 },
@@ -704,11 +733,12 @@ function M.overridingADefaultIsOptional(): nil
                 {
                     "",
                     "local record Loud is Greeter",
-                    "   name: string",
-                    "   @override",
-                    "   function greet(self): string",
-                    "      return \"LOUD\"",
-                    "   end",
+                    "    name: string",
+                    "end",
+                    "",
+                    "@override",
+                    "function Loud.greet(self): string",
+                    "    return \"LOUD\"",
                     "end",
                     "return (Loud(name = \"x\")):greet()",
                 },
@@ -723,17 +753,18 @@ function M.overridingADefaultIsOptional(): nil
             table.concat(
                 {
                     "local record Bogus",
-                    "   n: integer",
-                    "   @override",
-                    "   function nope(self): integer",
-                    "      return 1",
-                    "   end",
+                    "    n: integer",
+                    "end",
+                    "",
+                    "@override",
+                    "function Bogus.nope(self): integer",
+                    "    return 1",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2118:4"
+        "NUPP2118:6"
     )
 end
 
@@ -766,16 +797,17 @@ function M.aDeclaredMemberMustFitTheClaimedContract(): nil
                 {
                     "",
                     "local record Worse is Named",
-                    "   name: string",
-                    "   function describe(self): integer",
-                    "      return 1",
-                    "   end",
+                    "    name: string",
+                    "end",
+                    "",
+                    "function Worse.describe(self): integer",
+                    "    return 1",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2118:7"
+        "NUPP2118:9"
     )
     testAssert.eq(
         diagsOf(
@@ -792,10 +824,11 @@ function M.aDeclaredMemberMustFitTheClaimedContract(): nil
             {
                 "",
                 "local record Fine is Named",
-                "   name: string",
-                "   function describe(self): \"fine\"",
-                "      return \"fine\"",
-                "   end",
+                "    name: string",
+                "end",
+                "",
+                "function Fine.describe(self): \"fine\"",
+                "    return \"fine\"",
                 "end",
                 "return Fine",
             },
@@ -814,9 +847,12 @@ function M.subtypeMethodOverridesAreOptionalAndCompatible(): nil
             {
                 "",
                 "local interface Child is Parent",
-                "   function convert(self, value: string): string",
-                "      return value",
-                "   end",
+                "    convert: function(self, value: string): string",
+                "end",
+                "",
+                "@default",
+                "function Child.convert(self, value: string): string",
+                "    return value",
                 "end",
             },
             "\n"
@@ -827,10 +863,13 @@ function M.subtypeMethodOverridesAreOptionalAndCompatible(): nil
             {
                 "",
                 "local interface Child is Parent",
-                "   @override",
-                "   function convert(self, value: string): \"child\"",
-                "      return \"child\"",
-                "   end",
+                "    convert: function(self, value: string): \"child\"",
+                "end",
+                "",
+                "@default",
+                "@override",
+                "function Child.convert(self, value: string): \"child\"",
+                "    return \"child\"",
                 "end",
             },
             "\n"
@@ -842,16 +881,19 @@ function M.subtypeMethodOverridesAreOptionalAndCompatible(): nil
                 {
                     "",
                     "local interface Child is Parent",
-                    "   @override",
-                    "   function convert(self, value: integer): string",
-                    "      return tostring(value)",
-                    "   end",
+                    "    convert: function(self, value: integer): string",
+                    "end",
+                    "",
+                    "@default",
+                    "@override",
+                    "function Child.convert(self, value: integer): string",
+                    "    return tostring(value)",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2118:6"
+        "NUPP2118:5"
     )
 end
 
@@ -872,27 +914,29 @@ function M.aTerminalTakesItsReceiverTheWayTheContractSays(): nil
                 {
                     "",
                     "local record Borrowing is Closer",
-                    "   open: boolean",
-                    "   function close(self): nil",
-                    "      self.open = false",
-                    "   end",
+                    "    open: boolean",
+                    "end",
+                    "",
+                    "function Borrowing.close(self): nil",
+                    "    self.open = false",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2615:4 NUPP2118:6"
+        "NUPP2615:4 NUPP2118:8"
     )
     assertClean(
         iface .. table.concat(
             {
                 "",
                 "local record Taking is Closer",
-                "   open: boolean",
-                "   function close(takes self): nil",
-                "      local state = @unsafe own.release(self)",
-                "      state.open = false",
-                "   end",
+                "    open: boolean",
+                "end",
+                "",
+                "function Taking.close(takes self): nil",
+                "    local state = @unsafe own.release(self)",
+                "    state.open = false",
                 "end",
                 "return Taking",
             },
@@ -911,24 +955,26 @@ function M.aGenericContractIsCheckedAsInstantiated(): nil
                 {
                     "",
                     "local record StrSink is Sink<integer>",
-                    "   function push(self, v: string): nil",
-                    "      print(v)",
-                    "   end",
+                    "end",
+                    "",
+                    "function StrSink.push(self, v: string): nil",
+                    "    print(v)",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2118:5"
+        "NUPP2118:7"
     )
     assertClean(
         iface .. table.concat(
             {
                 "",
                 "local record IntSink is Sink<integer>",
-                "   function push(self, v: integer): nil",
-                "      print(v)",
-                "   end",
+                "end",
+                "",
+                "function IntSink.push(self, v: integer): nil",
+                "    print(v)",
                 "end",
                 "return IntSink",
             },
@@ -985,10 +1031,13 @@ function M.aFieldCannotStandWhereADefaultIs(): nil
     local iface = table.concat(
         {
             "local interface Greeter",
-            "   name: string",
-            "   function greet(self): string",
-            "      return \"hello, \" .. self.name",
-            "   end",
+            "    name: string",
+            "    greet: function(self): string",
+            "end",
+            "",
+            "@default",
+            "function Greeter.greet(self): string",
+            "    return \"hello, \" .. self.name",
             "end",
         },
         "\n"
@@ -1000,7 +1049,7 @@ function M.aFieldCannotStandWhereADefaultIs(): nil
                 "\n"
             )
         ),
-        "NUPP2118:9"
+        "NUPP2118:12"
     )
     testAssert.eq(
         diagsOf(
@@ -1009,7 +1058,7 @@ function M.aFieldCannotStandWhereADefaultIs(): nil
                 "\n"
             )
         ),
-        "NUPP2118:9"
+        "NUPP2118:12"
     )
 end
 
@@ -1074,7 +1123,7 @@ return table.concat({
         ),
         "a hello, a b! 1.5 2 42 true true 7575.0"
     )
-    testAssert.eq(diagsOf(decl .. "local tag = Tag()\nreturn tag"), "NUPP2208:20")
+    testAssert.eq(diagsOf(decl .. "local tag = Tag()\nreturn tag"), "NUPP2208:23")
 end
 
 -- A struct's layout is closed, so a member no struct field could hold cannot be
@@ -1094,21 +1143,27 @@ function M.aDefaultInheritedTwiceMustBeChosen(): nil
     local ifaces = table.concat(
         {
             "local interface A",
-            "   function tag(self): string",
-            "      return \"a\"",
-            "   end",
+            "    tag: function(self): string",
+            "end",
+            "",
+            "@default",
+            "function A.tag(self): string",
+            "    return \"a\"",
             "end",
             "local interface B",
-            "   function tag(self): string",
-            "      return \"b\"",
-            "   end",
+            "    tag: function(self): string",
+            "end",
+            "",
+            "@default",
+            "function B.tag(self): string",
+            "    return \"b\"",
             "end",
         },
         "\n"
     )
     testAssert.eq(
         diagsOf(ifaces .. table.concat({"", "local record Bad is A, B", "   n: integer", "end",}, "\n")),
-        "NUPP2118:11"
+        "NUPP2118:17"
     )
     -- writing it settles the question
     testAssert.eq(
@@ -1117,11 +1172,12 @@ function M.aDefaultInheritedTwiceMustBeChosen(): nil
                 {
                     "",
                     "local record Good is A, B",
-                    "   n: integer",
-                    "   @override",
-                    "   function tag(self): string",
-                    "      return \"mine\"",
-                    "   end",
+                    "    n: integer",
+                    "end",
+                    "",
+                    "@override",
+                    "function Good.tag(self): string",
+                    "    return \"mine\"",
                     "end",
                     "return (Good(n = 1)):tag()",
                 },
@@ -1142,13 +1198,15 @@ function M.constructorsRunAndFillEveryField(): nil
                     "local record Account",
                     "    name: string",
                     "    balance: number",
-                    "    constructor(self, name: string, opening: number)",
-                    "        self.name = name",
-                    "        self.balance = opening",
-                    "    end",
-                    "    function deposit(self, credit: number)",
-                    "        self.balance = self.balance + credit",
-                    "    end",
+                    "end",
+                    "",
+                    "function Account.constructor(self, name: string, opening: number)",
+                    "    self.name = name",
+                    "    self.balance = opening",
+                    "end",
+                    "",
+                    "function Account.deposit(self, credit: number)",
+                    "    self.balance = self.balance + credit",
                     "end",
                     "local a = Account(\"Hina\", 500)",
                     "a:deposit(20)",
@@ -1166,9 +1224,10 @@ function M.constructorsRunAndFillEveryField(): nil
                 {
                     "local record R",
                     "    n: integer",
-                    "    constructor(self, v: integer)",
-                    "        self.n = v",
-                    "    end",
+                    "end",
+                    "",
+                    "function R.constructor(self, v: integer)",
+                    "    self.n = v",
                     "end",
                     "local r = R(7)",
                     "return (r is R) and r.n or 0",
@@ -1260,15 +1319,16 @@ function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
                     "local record A",
                     "    name: string",
                     "    balance: number",
-                    "    constructor(self, n: string)",
-                    "        self.name = n",
-                    "    end",
+                    "end",
+                    "",
+                    "function A.constructor(self, n: string)",
+                    "    self.name = n",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:4"
+        "NUPP2208:6"
     )
     -- an optional one need not be
     assertClean(
@@ -1277,9 +1337,10 @@ function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
                 "local record B",
                 "    name: string",
                 "    note: string?",
-                "    constructor(self, n: string)",
-                "        self.name = n",
-                "    end",
+                "end",
+                "",
+                "function B.constructor(self, n: string)",
+                "    self.name = n",
                 "end",
             },
             "\n"
@@ -1295,14 +1356,15 @@ function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
                     "   name: string",
                     "end",
                     "local record Person is Named",
-                    "   constructor(self)",
-                    "   end",
+                    "end",
+                    "",
+                    "function Person.constructor(self)",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:5"
+        "NUPP2208:7"
     )
     assertClean(
         table.concat(
@@ -1311,9 +1373,10 @@ function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
                 "   name: string",
                 "end",
                 "local record Person is Named",
-                "   constructor(self, n: string)",
-                "      self.name = n",
-                "   end",
+                "end",
+                "",
+                "function Person.constructor(self, n: string)",
+                "    self.name = n",
                 "end",
             },
             "\n"
@@ -1326,15 +1389,16 @@ function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
                 {
                     "local interface I",
                     "    n: integer",
-                    "    constructor(self, v: integer)",
-                    "        self.n = v",
-                    "    end",
+                    "end",
+                    "",
+                    "function I.constructor(self, v: integer)",
+                    "    self.n = v",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:3"
+        "NUPP2208:5"
     )
 end
 
@@ -1347,18 +1411,20 @@ function M.overloadedConstructorsRejectADuplicatePack(): nil
                 {
                     "local record Duplicate",
                     "    value: integer",
-                    "    constructor(self, value: integer)",
-                    "        self.value = value",
-                    "    end",
-                    "    constructor(self, other: integer)",
-                    "        self.value = other",
-                    "    end",
+                    "end",
+                    "",
+                    "function Duplicate.constructor(self, value: integer)",
+                    "    self.value = value",
+                    "end",
+                    "",
+                    "function Duplicate.constructor(self, other: integer)",
+                    "    self.value = other",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:6"
+        "NUPP2208:9"
     )
 end
 
@@ -1372,12 +1438,14 @@ function M.genericConstructorsRemainOverloadedAfterInstantiation(): nil
                 {
                     "local record Box<T>",
                     "    value: T",
-                    "    constructor(self, kind: \"value\", value: T)",
-                    "        self.value = value",
-                    "    end",
-                    "    constructor(self, kind: \"converted\", value: T, convert: boolean)",
-                    "        self.value = (convert and tostring(value) or value) as T",
-                    "    end",
+                    "end",
+                    "",
+                    "function Box.constructor(self, kind: \"value\", value: T)",
+                    "    self.value = value",
+                    "end",
+                    "",
+                    "function Box.constructor(self, kind: \"converted\", value: T, convert: boolean)",
+                    "    self.value = (convert and tostring(value) or value) as T",
                     "end",
                     "local text = Box(\"value\", \"ready\")",
                     "local number = Box(\"converted\", \"42\", true)",
@@ -1400,15 +1468,18 @@ function M.constructorResultsMayIntroduceAnAffinePolicy(): nil
                     "local closed = 0",
                     "local record File",
                     "    path: string",
-                    "    constructor(self, path: string): affine(File, File.destroy)",
-                    "        self.path = path",
-                    "    end",
-                    "    function read(self): string",
-                    "        return self.path",
-                    "    end",
-                    "    function destroy(takes self): nil",
-                    "        closed += 1",
-                    "    end",
+                    "end",
+                    "",
+                    "function File.constructor(self, path: string): affine(File, File.destroy)",
+                    "    self.path = path",
+                    "end",
+                    "",
+                    "function File.read(self): string",
+                    "    return self.path",
+                    "end",
+                    "",
+                    "function File.destroy(takes self): nil",
+                    "    closed += 1",
                     "end",
                     "do",
                     "    local file = File(\"notes.txt\")",
@@ -1431,15 +1502,18 @@ function M.constructorOverloadsSelectTheirResultPolicy(): nil
                     "local closed = 0",
                     "local record File",
                     "    label: string",
-                    "    constructor(self, kind: \"managed\"): affine(File, File.destroy)",
-                    "        self.label = kind",
-                    "    end",
-                    "    constructor(self, kind: \"plain\"): File",
-                    "        self.label = kind",
-                    "    end",
-                    "    function destroy(takes self): nil",
-                    "        closed += 1",
-                    "    end",
+                    "end",
+                    "",
+                    "function File.constructor(self, kind: \"managed\"): affine(File, File.destroy)",
+                    "    self.label = kind",
+                    "end",
+                    "",
+                    "function File.constructor(self, kind: \"plain\"): File",
+                    "    self.label = kind",
+                    "end",
+                    "",
+                    "function File.destroy(takes self): nil",
+                    "    closed += 1",
                     "end",
                     "do local managed = File(\"managed\") end",
                     "do local plain = File(\"plain\") end",
@@ -1460,10 +1534,14 @@ function M.genericConstructorResultsUseTheInferredInstance(): nil
                     "local closed = 0",
                     "local record Box<T>",
                     "    value: T",
-                    "    constructor(self, value: T): affine(Box, Box.destroy)",
-                    "        self.value = value",
-                    "    end",
-                    "    function destroy(takes self): nil closed += 1 end",
+                    "end",
+                    "",
+                    "function Box.constructor(self, value: T): affine(Box, Box.destroy)",
+                    "    self.value = value",
+                    "end",
+                    "",
+                    "function Box.destroy(takes self): nil",
+                    "    closed += 1",
                     "end",
                     "do",
                     "    local box = Box(\"ready\")",
@@ -1482,15 +1560,15 @@ function M.constructorResultsKeepTheConstructedRepresentation(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
-                {"local record Other end", "local record File", "    constructor(self): Other end", "end",},
+                {"local record Other end", "local record File", "end", "function File.constructor(self): Other end",},
                 "\n"
             )
         ),
-        "NUPP2208:3"
+        "NUPP2208:4"
     )
     testAssert.eq(
-        diagsOf(table.concat({"local record File", "    constructor(self): File, string end", "end",}, "\n")),
-        "NUPP2208:2"
+        diagsOf(table.concat({"local record File", "end", "function File.constructor(self): File, string end",}, "\n")),
+        "NUPP2208:3"
     )
 end
 
@@ -1499,7 +1577,9 @@ function M.inlineCleanupIdentitiesFollowTheRecordsTypeScope(): nil
         table.concat(
             {
                 "local record File",
-                "    function destroy(takes self): nil end",
+                "end",
+                "",
+                "function File.destroy(takes self): nil",
                 "end",
                 "local type OwnedFile = affine(File, File.destroy)",
                 "local function open(): OwnedFile return File() end",
@@ -1514,7 +1594,9 @@ function M.inlineCleanupIdentitiesFollowTheRecordsTypeScope(): nil
                 {
                     "do",
                     "    local record Hidden",
-                    "        function destroy(takes self): nil end",
+                    "    end",
+                    "",
+                    "    function Hidden.destroy(takes self): nil",
                     "    end",
                     "end",
                     "local record Visible end",
@@ -1523,7 +1605,7 @@ function M.inlineCleanupIdentitiesFollowTheRecordsTypeScope(): nil
                 "\n"
             )
         ),
-        "NUPP2131:7"
+        "NUPP2131:9"
     )
 end
 
@@ -1534,14 +1616,15 @@ function M.aConstructorClosesTheLiteralForm(): nil
         {
             "local record A",
             "    n: integer",
-            "    constructor(self, v: integer)",
-            "        self.n = v",
-            "    end",
+            "end",
+            "",
+            "function A.constructor(self, v: integer)",
+            "    self.n = v",
             "end",
         },
         "\n"
     )
-    testAssert.eq(diagsOf(decl .. "\nlocal a = A({n = 1})"), "NUPP2208:7")
+    testAssert.eq(diagsOf(decl .. "\nlocal a = A({n = 1})"), "NUPP2208:8")
     assertClean(decl .. "\nlocal a = A(1)")
     -- The name is the constructor's alone.
     testAssert.eq(diagsOf(table.concat({"local record C", "    constructor: string", "end"}, "\n")), "NUPP2118:2")
@@ -1559,9 +1642,10 @@ function M.fieldDefaultsSeedDirectConstructionAndConstructors(): nil
                 "local record Settings",
                 "    port: integer = 8080",
                 "    tags: {string} = {}",
-                "    constructor(self, offset: integer)",
-                "        self.port = self.port + offset",
-                "    end",
+                "end",
+                "",
+                "function Settings.constructor(self, offset: integer)",
+                "    self.port = self.port + offset",
                 "end",
                 "local left = Settings(1)",
                 "local right = Settings(2)",
@@ -1715,10 +1799,11 @@ function M.aRecordsTableHasItsOwnTypeWitness(): nil
     local foo = table.concat(
         {
             "local record Foo",
-            "   v: integer",
-            "   function double(self): integer",
-            "      return self.v * 2",
-            "   end",
+            "    v: integer",
+            "end",
+            "",
+            "function Foo.double(self): integer",
+            "    return self.v * 2",
             "end",
         },
         "\n"
@@ -1740,9 +1825,9 @@ function M.aRecordsTableHasItsOwnTypeWitness(): nil
         libraryDiags(
             foo .. table.concat({"", "local witness: Type<Foo> = Foo", "local missing = witness.nosuch",}, "\n")
         ),
-        "NUPP2004:8"
+        "NUPP2004:9"
     )
-    testAssert.eq(libraryDiags(foo .. "\nlocal raw: table = {}\nsetmetatable(raw, Foo)"), "NUPP2006:8")
+    testAssert.eq(libraryDiags(foo .. "\nlocal raw: table = {}\nsetmetatable(raw, Foo)"), "NUPP2006:9")
 end
 
 -- A record's runtime table is the metatable its instances carry, so writing a
@@ -1904,7 +1989,9 @@ end
         diagsOf([[
 local record Broken is Set<string>
 end
-function Broken:__len(): string return "wrong" end
+function Broken.__len(self): string
+    return "wrong"
+end
 ]]),
         "NUPP2123:3"
     )
@@ -2159,10 +2246,11 @@ function M.aPlainCallableFieldDoesNotSatisfyAMethodMember(): nil
                 "   greet: function(self, n: integer): string",
                 "end",
                 "local record Named",
-                "   name: string",
-                "   function greet(self, n: integer): string",
-                "      return self.name .. tostring(n)",
-                "   end",
+                "    name: string",
+                "end",
+                "",
+                "function Named.greet(self, n: integer): string",
+                "    return self.name .. tostring(n)",
                 "end",
                 "local g: Greeter = Named(name = \"x\")",
                 "return g:greet(5)",
@@ -2266,9 +2354,10 @@ function M.aGenericMethodStillInfers(): nil
     local mistyped = table.concat(
         {
             "local record Box",
-            "   function idOf<C>(self, value: C): C",
-            "      return value",
-            "   end",
+            "end",
+            "",
+            "function Box.idOf<C>(self, value: C): C",
+            "    return value",
             "end",
             "local box = Box()",
             "local wrong: string = box:idOf(42)",
@@ -2276,14 +2365,15 @@ function M.aGenericMethodStillInfers(): nil
         },
         "\n"
     ) .. "\n"
-    testAssert.eq(diagsOf(mistyped), "NUPP2001:7", "a generic method stopped inferring")
+    testAssert.eq(diagsOf(mistyped), "NUPP2001:8", "a generic method stopped inferring")
     assertClean(
         table.concat(
             {
                 "local record Box",
-                "   function idOf<C>(self, value: C): C",
-                "      return value",
-                "   end",
+                "end",
+                "",
+                "function Box.idOf<C>(self, value: C): C",
+                "    return value",
                 "end",
                 "local box = Box()",
                 "local kept: integer = box:idOf(42)",
@@ -2338,15 +2428,16 @@ function M.aConstructorMustFillARecordTypedField(): nil
                     "local record Body",
                     "    position: Vec",
                     "    mass: integer",
-                    "    constructor(self, mass: integer)",
-                    "        self.mass = mass",
-                    "    end",
+                    "end",
+                    "",
+                    "function Body.constructor(self, mass: integer)",
+                    "    self.mass = mass",
                     "end",
                 },
                 "\n"
             )
         ),
-        "NUPP2208:7"
+        "NUPP2208:9"
     )
     assertClean(
         table.concat(
@@ -2356,9 +2447,10 @@ function M.aConstructorMustFillARecordTypedField(): nil
                 "        x: integer",
                 "    end",
                 "    mass: integer",
-                "    constructor(self, mass: integer)",
-                "        self.mass = mass",
-                "    end",
+                "end",
+                "",
+                "function Body.constructor(self, mass: integer)",
+                "    self.mass = mass",
                 "end",
             },
             "\n"
@@ -2368,7 +2460,7 @@ end
 
 function M.constructorsInitializeFieldsOnEveryReturningPath(): nil
     local function source(body: any): any
-        return "local record R\n    x: integer\n    constructor(self, flag: boolean)\n" .. body .. "\n    end\nend"
+        return "local record R\n    x: integer\nend\nfunction R.constructor(self, flag: boolean)\n" .. body .. "\nend"
     end
 
     for _, body in ipairs({
@@ -2385,7 +2477,7 @@ function M.constructorsInitializeFieldsOnEveryReturningPath(): nil
         "goto done; self.x = 1; ::done::",
         "if flag then return end; while true do end",
     }) do
-        testAssert.eq(diagsOf(source(body)), "NUPP2208:3", body)
+        testAssert.eq(diagsOf(source(body)), "NUPP2208:4", body)
     end
     for _, body in ipairs({
         "if flag then self.x = 1 else self.x = 2 end",
@@ -2511,9 +2603,10 @@ function M.aDefinitionIsHeldToWhatTheDeclarationSaidTheMemberIs(): nil
 local record R
     step: function(self, at: integer): integer
 end
-function R:step(at: string): string
+function R.step(self, at: string): string
     return at
 end
+
 return R
 ]]
         ),
@@ -2528,6 +2621,7 @@ end
 function R.make(at: string): string
     return at
 end
+
 return R
 ]]
         ),
@@ -2551,6 +2645,7 @@ end
 function R.post(to: Ledger, also: Ledger): Ledger
     return also
 end
+
 return R
 ]]
         ),
@@ -2565,6 +2660,7 @@ end
 function R.read(): integer
     return 1
 end
+
 return R
 ]]
         ),
@@ -2585,8 +2681,10 @@ end
 function R.parse(text: string, base: integer?): (integer, string)
     return 1, text
 end
-function R:close(): nil
+
+function R.close(self): nil
 end
+
 return R
 ]]
     )
@@ -2646,7 +2744,7 @@ end
 function R.constructor(self)
     return 1
 end
-]]), "NUPP2208:3")
+]]), "NUPP2208:5")
 end
 
 -- A method named for an operator is held to the operator's shape, and once it
@@ -2822,36 +2920,44 @@ function M.aSetsOwnMethodsAreHeldToItsElementType()
     local wrong = table.concat(
         {
             "local record Prefix is Set<integer>",
-            "    function __contains(self, element: string): boolean",
-            "        return element ~= \"\"",
-            "    end",
+            "end",
+            "",
+            "function Prefix.__contains(self, element: string): boolean",
+            "    return element ~= \"\"",
             "end",
         },
         "\n"
     )
-    testAssert.eq(diagsOf(wrong), "NUPP2118:2")
+    testAssert.eq(diagsOf(wrong), "NUPP2118:4")
     wrong = table.concat(
         {
             "local record Prefix is Set<integer>",
-            "    function __pairs(self): (function(any, any): ((string, true) | (nil)), nil, nil)",
-            "        return function(_: any, _: any): ((string, true) | (nil)) return nil end, nil, nil",
-            "    end",
+            "end",
+            "",
+            "function Prefix.__pairs(self): (function(any, any): ((string, true) | (nil)), nil, nil)",
+            "    return function(_: any, _: any): ((string, true) | (nil))",
+            "        return nil",
+            "    end, nil, nil",
             "end",
         },
         "\n"
     )
-    testAssert.eq(diagsOf(wrong), "NUPP2118:2")
+    testAssert.eq(diagsOf(wrong), "NUPP2118:4")
     assertClean(
         table.concat(
             {
                 "local record Prefix is Set<integer>",
                 "    limit: integer",
-                "    function __contains(self, element: integer): boolean",
-                "        return element <= self.limit",
-                "    end",
-                "    function __pairs(self): (function(any, any): ((integer, true) | (nil)), nil, nil)",
-                "        return function(_: any, _: any): ((integer, true) | (nil)) return nil end, nil, nil",
-                "    end",
+                "end",
+                "",
+                "function Prefix.__contains(self, element: integer): boolean",
+                "    return element <= self.limit",
+                "end",
+                "",
+                "function Prefix.__pairs(self): (function(any, any): ((integer, true) | (nil)), nil, nil)",
+                "    return function(_: any, _: any): ((integer, true) | (nil))",
+                "        return nil",
+                "    end, nil, nil",
                 "end",
             },
             "\n"

@@ -34,11 +34,11 @@ local closed: integer = 0
 
 local record File is own.Closeable
     id: integer
+end
 
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        closed = closed * 10 + state.id
-    end
+function File.close(takes self): nil
+    local state = @unsafe own.release(self)
+    closed = closed * 10 + state.id
 end
 
 local function open(id: integer): File
@@ -63,11 +63,11 @@ end
 -- A file that holds the file it is given.
 local record Holder is own.Closeable
     inner: File
+end
 
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        closed = closed * 10 + state.inner.id
-    end
+function Holder.close(takes self): nil
+    local state = @unsafe own.release(self)
+    closed = closed * 10 + state.inner.id
 end
 
 -- A local owner returned, after a call borrowed it.
@@ -118,12 +118,12 @@ end
 
 local record Faulty is own.Closeable
     id: integer
+end
 
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        closed = closed * 10 + state.id
-        error("faulty", 0)
-    end
+function Faulty.close(takes self): nil
+    local state = @unsafe own.release(self)
+    closed = closed * 10 + state.id
+    error("faulty", 0)
 end
 
 local function verify(borrows f: File): nil
@@ -487,16 +487,16 @@ end
 local record Box is own.Closeable
     inner: File?
     id: integer
+end
 
-    function close(takes self): nil
-        local inner = self.inner
-        self.inner = nil
-        if inner ~= nil then
-            consume(inner)
-        end
-        local state = @unsafe own.release(self)
-        closed = closed * 10 + state.id
+function Box.close(takes self): nil
+    local inner = self.inner
+    self.inner = nil
+    if inner ~= nil then
+        consume(inner)
     end
+    local state = @unsafe own.release(self)
+    closed = closed * 10 + state.id
 end
 
 -- The box's file taken out into a local, which a call then takes.

@@ -79,7 +79,7 @@ end
 export function check(text: string, d: source.Declaration, known: Signatures): Body
     assert(not d.structured, "structured declarations require graph lowering")
     if #d.actions > 0 or flow.arithmetic(d.body[1].op) ~= 0 then
-        return flow.lower(d)
+        return flow.refine(flow.lower(d))
     end
     local b: Body = {
         arity = #d.parameters,

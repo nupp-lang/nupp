@@ -102,15 +102,32 @@ export function jump(target: Target, distance: integer, call: boolean): string
     end
 end
 
+local function condition(arm: boolean, order: string): integer
+    if order == "eq" then
+        return arm and 0 or 4
+    elseif order == "ne" then
+        return arm and 1 or 5
+    elseif order == "ge" then
+        return arm and 10 or 13
+    elseif order == "lt" then
+        return arm and 11 or 12
+    elseif order == "uge" then
+        return arm and 2 or 3
+    end
+    assert(order == "overflow")
+
+    return arm and 6 or 0
+end
+
 local function branch(target: Target, distance: integer, order: string, invert: boolean): string
-    if target == "arm64" then
+    local arm = target == "arm64"
+    local cc = condition(arm, order) ~ (invert and 1 or 0)
+    if arm then
         assert(distance % 4 == 0 and distance >= -1048576 and distance < 1048576)
-        local cc = order == "eq" and 0 or (order == "overflow" and 6 or 11)
-        return word(0x54000000 | (((distance // 4) & 0x7ffff) << 5) | (cc ~ (invert and 1 or 0)))
+        return word(0x54000000 | (((distance // 4) & 0x7ffff) << 5) | cc)
     else
         assert(distance - 6 >= -2147483648 and distance - 6 < 2147483648)
-        local cc = order == "eq" and 0x84 or (order == "overflow" and 0x80 or 0x8c)
-        return byte(0x0f, cc ~ (invert and 1 or 0)) .. word(distance - 6)
+        return byte(0x0f, 0x80 + cc) .. word(distance - 6)
     end
 end
 
@@ -125,8 +142,7 @@ export type Patch = {
 
 local function shortBranch(p: Patch, displacement: integer): string
     assert(displacement >= -128 and displacement <= 127)
-    local op = p.order == "" and 0xeb
-        or ((p.order == "eq" and 0x74 or (p.order == "overflow" and 0x70 or 0x7c)) ~ (p.invert and 1 or 0))
+    local op = p.order == "" and 0xeb or (0x70 + (condition(false, p.order) ~ (p.invert and 1 or 0)))
 
     return byte(op, displacement & 255)
 end

@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 local assertions: any = loader("tests.helpers.assertions")
 -- Narrowing through paths, discriminated unions, literal types, and the
 -- typed module boundary.
@@ -19,7 +20,7 @@ local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any, opts: any): ...any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
+    assert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(result, "test.nupp", env, opts)) do
         out[j] = d.code .. ":" .. places.line(d, src)
@@ -43,13 +44,13 @@ function M.aWholeSingleTypeSurvivesSubtraction(): nil
         return T.tostring(t)
     end
 
-    testAssert.eq(shown(narrowing.subtract(T.boolean, T.boolean)), "boolean")
-    testAssert.eq(shown(narrowing.subtract(T.string, T.string)), "string")
-    testAssert.eq(shown(narrowing.subtract(T.nil_, T.nil_)), "nil")
-    testAssert.eq(shown(narrowing.subtract(T.boolean, T.literal(true, T.boolean))), "false")
-    testAssert.eq(shown(narrowing.subtract(T.union({T.string, T.integer}), T.union({T.string, T.integer}))), "never")
-    testAssert.eq(shown(narrowing.subtract(T.any, T.nil_)), "any")
-    testAssert.eq(shown(narrowing.subtract(T.unknown, T.nil_)), "unknown")
+    assert.eq(shown(narrowing.subtract(T.boolean, T.boolean)), "boolean")
+    assert.eq(shown(narrowing.subtract(T.string, T.string)), "string")
+    assert.eq(shown(narrowing.subtract(T.nil_, T.nil_)), "nil")
+    assert.eq(shown(narrowing.subtract(T.boolean, T.literal(true, T.boolean))), "false")
+    assert.eq(shown(narrowing.subtract(T.union({T.string, T.integer}), T.union({T.string, T.integer}))), "never")
+    assert.eq(shown(narrowing.subtract(T.any, T.nil_)), "any")
+    assert.eq(shown(narrowing.subtract(T.unknown, T.nil_)), "unknown")
 end
 
 local SHAPES = table.concat(
@@ -91,7 +92,7 @@ end
 -- A fact the checker could not see go stale still leaves the declared shape on
 -- the arm it rules out, rather than a `never` that would accept anything there.
 function M.aStaleFactDoesNotEmptyAType(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -134,7 +135,7 @@ function M.anIfBindingAcceptsAnOpenTypeParameter(): nil
             "\n"
         )
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -187,7 +188,7 @@ function M.typeNameTestsClassifyAnUnknown(): nil
             "\n"
         )
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -249,7 +250,7 @@ end
 
 function M.aForwardGotoCarriesItsFactsToTheLabel(): nil
     -- What the jump knew reaches the label: x is still nil on the jump's path.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -269,7 +270,7 @@ function M.aForwardGotoCarriesItsFactsToTheLabel(): nil
         ),
         "NUPP2003:8"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -314,7 +315,7 @@ function M.aForwardGotoCarriesItsFactsToTheLabel(): nil
 end
 
 function M.anEarlyExitCarriesWhatItLeftUnassigned(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -334,7 +335,7 @@ function M.anEarlyExitCarriesWhatItLeftUnassigned(): nil
         ),
         "NUPP2207:8"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -378,13 +379,13 @@ end
 
 function M.aTypedLocalHoldsNilUntilEveryPathAssignsIt(): nil
     -- Declared without a value, a typed local is read as nil until it is assigned.
-    testAssert.eq(diagsOf("local x: string\nprint(x:upper())"), "NUPP2207:2")
-    testAssert.eq(
+    assert.eq(diagsOf("local x: string\nprint(x:upper())"), "NUPP2207:2")
+    assert.eq(
         diagsOf("local x: string\nif #io.cli.args > 5 then\n    x = \"set\"\nend\nprint(x:upper())"),
         "NUPP2207:5"
     )
-    testAssert.eq(diagsOf("local x: string\nwhile #io.cli.args > 5 do\n    x = \"set\"\nend\nprint(#x)"), "NUPP2207:5")
-    testAssert.eq(diagsOf("local x: string\nfor _ = 1, #io.cli.args do\n    x = \"set\"\nend\nprint(#x)"), "NUPP2207:5")
+    assert.eq(diagsOf("local x: string\nwhile #io.cli.args > 5 do\n    x = \"set\"\nend\nprint(#x)"), "NUPP2207:5")
+    assert.eq(diagsOf("local x: string\nfor _ = 1, #io.cli.args do\n    x = \"set\"\nend\nprint(#x)"), "NUPP2207:5")
     -- Every path assigning it is what makes it hold a value.
     assertClean("local x: string\nif #io.cli.args > 5 then\n    x = \"a\"\nelse\n    x = \"b\"\nend\nprint(#x)")
     assertClean("local x: string\nif #io.cli.args > 5 then\n    x = \"a\"\nelse\n    return\nend\nprint(#x)")
@@ -409,7 +410,7 @@ function M.nilChecksNarrowThroughFieldPaths(): nil
         )
     )
     -- and outside the guard the field is still optional
-    testAssert.eq(diagsOf(CFG .. "\nlocal c: Cfg = Cfg(name = \"test\")\nlocal p: number = c.port"), "NUPP2001:6")
+    assert.eq(diagsOf(CFG .. "\nlocal c: Cfg = Cfg(name = \"test\")\nlocal p: number = c.port"), "NUPP2001:6")
 end
 
 function M.narrowingSurvivesTheElseBranch(): nil
@@ -430,7 +431,7 @@ end
 
 function M.assignmentForgetsWhatWasNarrowed(): nil
     -- writing through the path invalidates the refinement
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             CFG .. table.concat(
                 {
@@ -452,7 +453,7 @@ local SHAPE = "local s: {tag: \"circle\", r: number} | {tag: \"rect\", w: number
 
 function M.literalTypesAreWritableInAnnotations(): nil
     assertClean("local t: \"circle\" = \"circle\"")
-    testAssert.eq(diagsOf("local t: \"circle\" = \"square\""), "NUPP2001:1")
+    assert.eq(diagsOf("local t: \"circle\" = \"square\""), "NUPP2001:1")
 end
 
 function M.discriminantNarrowsAUnionOfShapes(): nil
@@ -470,7 +471,7 @@ function M.discriminantNarrowsAUnionOfShapes(): nil
         )
     )
     -- the member field is not reachable without narrowing
-    testAssert.eq(diagsOf(SHAPE .. "\nlocal r: number = s.r"), "NUPP2004:2")
+    assert.eq(diagsOf(SHAPE .. "\nlocal r: number = s.r"), "NUPP2004:2")
 end
 
 function M.discriminantInvertsForInequality(): nil
@@ -517,7 +518,7 @@ function M.aModuleRequiresTypedExports(): nil
         },
         "\n"
     )
-    testAssert.eq(diagsOf(src), "NUPP2106:7")
+    assert.eq(diagsOf(src), "NUPP2106:7")
     -- a fully annotated boundary passes
     assertClean(
         table.concat(
@@ -624,7 +625,7 @@ end
 
 -- A function that can return is not noreturn, however it ends.
 function M.noreturnIsNotInferredWhenAPathReturns(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -664,7 +665,7 @@ function M.declaredNeverReturn(): nil
             "\n"
         )
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -769,7 +770,7 @@ local BOX = table.concat({"local record Box", "    f: string?", "end",}, "\n")
 function M.aLoopBodyWriteIsForgottenAtTheLoopEntry(): nil
     -- The body runs again after its own write, so the narrowing from before the
     -- loop does not reach its first statement. while, numeric for, and repeat.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -788,7 +789,7 @@ function M.aLoopBodyWriteIsForgottenAtTheLoopEntry(): nil
         ),
         "NUPP2001:5"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -805,7 +806,7 @@ function M.aLoopBodyWriteIsForgottenAtTheLoopEntry(): nil
         ),
         "NUPP2001:4"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -847,7 +848,7 @@ function M.aLoopBodyWriteIsForgottenAtTheLoopEntry(): nil
 end
 
 function M.aBackwardGotoRepeatsTheWritesAfterItsLabel(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -873,7 +874,7 @@ end
 function M.aClosureDoesNotKeepANarrowingOfALocalAssignedLater(): nil
     -- The literal may run after the assignment, so inside it the local is what
     -- it was declared as.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -919,7 +920,7 @@ end
 function M.aFunctionHandedToACallIsTakenToRun(): nil
     -- Through a parameter typed as a function, through pcall, and as an
     -- immediately called literal inside the condition itself.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -937,7 +938,7 @@ function M.aFunctionHandedToACallIsTakenToRun(): nil
         ),
         "NUPP2001:7"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -952,7 +953,7 @@ function M.aFunctionHandedToACallIsTakenToRun(): nil
         ),
         "NUPP2001:4"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -970,7 +971,7 @@ end
 
 function M.aCalleeWritesReachThroughTheFunctionsItCalls(): nil
     -- Transitive, recursive, and declared after the call site.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -991,7 +992,7 @@ function M.aCalleeWritesReachThroughTheFunctionsItCalls(): nil
         ),
         "NUPP2001:10"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1013,7 +1014,7 @@ function M.aCalleeWritesReachThroughTheFunctionsItCalls(): nil
         ),
         "NUPP2001:9"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             BOX .. table.concat(
                 {
@@ -1051,9 +1052,9 @@ function M.aLongCalleeChainReachesItsFinalWrite(): nil
         lines[#lines + 1] = "end"
     end
     local result = parser.parse(table.concat(lines, "\n"), "test.nupp")
-    testAssert.eq(#result.errors, 0, "long call chain parses")
+    assert.eq(#result.errors, 0, "long call chain parses")
     local summaries = mutation.prescan(syntaxview.begin(result), result.root)
-    testAssert.eq(summaries.byKey.f1.captured.x, true, "the first callee reaches the final write")
+    assert.eq(summaries.byKey.f1.captured.x, true, "the first callee reaches the final write")
 end
 
 -- base-passes: the existing mutation summary subsumes writes beneath a dynamic key.
@@ -1074,16 +1075,16 @@ end
 ]],
         "test.nupp"
     )
-    testAssert.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local byKey = mutation.prescan(syntaxview.begin(parsed), parsed.root).byKey
     local paths = byKey.write.params[1]
-    testAssert.eq(paths[".left*"], true)
-    testAssert.eq(paths[".left.child.value"], nil)
-    testAssert.eq(paths[".left.child*"], nil)
-    testAssert.eq(paths[".leftover.value"], true)
-    testAssert.eq(paths[".right*"], true)
-    testAssert.eq(byKey.clear.params[1]["*"], true)
-    testAssert.eq(byKey.clear.params[1][".right.value"], nil)
+    assert.eq(paths[".left*"], true)
+    assert.eq(paths[".left.child.value"], nil)
+    assert.eq(paths[".left.child*"], nil)
+    assert.eq(paths[".leftover.value"], true)
+    assert.eq(paths[".right*"], true)
+    assert.eq(byKey.clear.params[1]["*"], true)
+    assert.eq(byKey.clear.params[1][".right.value"], nil)
 end
 
 -- A pair of functions that walk a recursive record through each other write
@@ -1127,18 +1128,18 @@ function M.aCalleeThatWalksARecursiveValueForgetsWhatItsPathsReach(): nil
     local prelude = table.concat(lines, "\n") .. "\n"
 
     local parsed = parser.parse(prelude, "test.nupp")
-    testAssert.eq(#parsed.errors, 0, "the walkers parse")
+    assert.eq(#parsed.errors, 0, "the walkers parse")
     local summaries = mutation.prescan(syntaxview.begin(parsed), parsed.root)
     local paths = 0
     for _ in pairs(summaries.byKey.walk.params[1]) do
         paths = paths + 1
     end
-    testAssert.eq(paths >= mutation.INDEXED_FROM, true, "the walk writes more paths than a call spells out")
+    assert.eq(paths >= mutation.INDEXED_FROM, true, "the walk writes more paths than a call spells out")
     paths = 0
     for _ in pairs(summaries.byMethod.visit.selfPaths) do
         paths = paths + 1
     end
-    testAssert.eq(paths >= mutation.INDEXED_FROM, true, "and so does the method through its receiver")
+    assert.eq(paths >= mutation.INDEXED_FROM, true, "and so does the method through its receiver")
 
     -- Whether the narrowing of `path` survives `body`, which holds `CALL`
     -- where the call goes and `USE` where the narrowed path is read.
@@ -1152,11 +1153,7 @@ function M.aCalleeThatWalksARecursiveValueForgetsWhatItsPathsReach(): nil
             "\n"
         ) .. "\nend\n"
         local found = diagsOf(source)
-        testAssert.eq(
-            found == "" or found:match("^NUPP2001:%d+$") ~= nil,
-            true,
-            "only the read can be refused: " .. found
-        )
+        assert.eq(found == "" or found:match("^NUPP2001:%d+$") ~= nil, true, "only the read can be refused: " .. found)
 
         return found == ""
     end
@@ -1174,38 +1171,38 @@ function M.aCalleeThatWalksARecursiveValueForgetsWhatItsPathsReach(): nil
     for _, call in ipairs({"walk(n)", "n:visit()", "Node.visit(n)", "walk(n = n)"}) do
         for name, shape in pairs({statement = statement, condition = condition, loop = loop}) do
             local where = " (" .. call .. ", " .. name .. ")"
-            testAssert.eq(kept("", "n.value", call, shape), false, "the write itself" .. where)
-            testAssert.eq(kept("", "n.tag", call, shape), true, "a field the walk leaves alone" .. where)
-            testAssert.eq(kept("", "n.left.value", call, shape), false, "the write one step down" .. where)
-            testAssert.eq(kept("", "n.left.tag", call, shape), true, "and what it leaves alone there" .. where)
-            testAssert.eq(kept("", "n.left.right.value", call, shape), false, "two steps down" .. where)
-            testAssert.eq(kept("", "n.left.right.tag", call, shape), true, "and beside it" .. where)
-            testAssert.eq(
+            assert.eq(kept("", "n.value", call, shape), false, "the write itself" .. where)
+            assert.eq(kept("", "n.tag", call, shape), true, "a field the walk leaves alone" .. where)
+            assert.eq(kept("", "n.left.value", call, shape), false, "the write one step down" .. where)
+            assert.eq(kept("", "n.left.tag", call, shape), true, "and what it leaves alone there" .. where)
+            assert.eq(kept("", "n.left.right.value", call, shape), false, "two steps down" .. where)
+            assert.eq(kept("", "n.left.right.tag", call, shape), true, "and beside it" .. where)
+            assert.eq(
                 kept("", "n.left.right.a.tag", call, shape),
                 false,
                 "past the depth a path is kept to, anything may have changed" .. where
             )
-            testAssert.eq(kept("", "o.value", call, shape), true, "another value keeps what it knew" .. where)
+            assert.eq(kept("", "o.value", call, shape), true, "another value keeps what it knew" .. where)
         end
     end
     for name, shape in pairs({statement = statement, loop = loop}) do
         local where = " (" .. name .. ")"
-        testAssert.eq(kept("", "n.value", "walk(n.left)", shape), true, "a walk from a field starts there" .. where)
-        testAssert.eq(kept("", "n.left.value", "walk(n.left)", shape), false, "and writes beneath it" .. where)
-        testAssert.eq(kept("", "n.right.value", "walk(n.left)", shape), true, "not beside it" .. where)
+        assert.eq(kept("", "n.value", "walk(n.left)", shape), true, "a walk from a field starts there" .. where)
+        assert.eq(kept("", "n.left.value", "walk(n.left)", shape), false, "and writes beneath it" .. where)
+        assert.eq(kept("", "n.right.value", "walk(n.left)", shape), true, "not beside it" .. where)
 
         -- A copy of something the walk reaches speaks for the same table.
         local copy = "    local m = n.left\n"
-        testAssert.eq(kept(copy, "m.value", "walk(n)", shape), false, "a copy sees the write" .. where)
-        testAssert.eq(kept(copy, "m.tag", "walk(n)", shape), true, "and keeps what was not written" .. where)
-        testAssert.eq(kept(copy, "m.right.value", "walk(n)", shape), false, "beneath the copy too" .. where)
-        testAssert.eq(kept(copy, "m.a.b.c.tag", "walk(n)", shape), false, "to any depth" .. where)
-        testAssert.eq(kept(copy, "n.left.value", "walk(m)", shape), false, "a walk from the copy" .. where)
-        testAssert.eq(kept(copy, "n.left.tag", "walk(m)", shape), true, "writes what it writes" .. where)
-        testAssert.eq(kept(copy, "n.value", "walk(m)", shape), true, "and nothing above the copy" .. where)
+        assert.eq(kept(copy, "m.value", "walk(n)", shape), false, "a copy sees the write" .. where)
+        assert.eq(kept(copy, "m.tag", "walk(n)", shape), true, "and keeps what was not written" .. where)
+        assert.eq(kept(copy, "m.right.value", "walk(n)", shape), false, "beneath the copy too" .. where)
+        assert.eq(kept(copy, "m.a.b.c.tag", "walk(n)", shape), false, "to any depth" .. where)
+        assert.eq(kept(copy, "n.left.value", "walk(m)", shape), false, "a walk from the copy" .. where)
+        assert.eq(kept(copy, "n.left.tag", "walk(m)", shape), true, "writes what it writes" .. where)
+        assert.eq(kept(copy, "n.value", "walk(m)", shape), true, "and nothing above the copy" .. where)
         local whole = "    local m = n\n"
-        testAssert.eq(kept(whole, "m.left.value", "walk(n)", shape), false, "a copy of the value itself" .. where)
-        testAssert.eq(kept(whole, "m.left.tag", "walk(n.left)", shape), true, "reads the same paths" .. where)
+        assert.eq(kept(whole, "m.left.value", "walk(n)", shape), false, "a copy of the value itself" .. where)
+        assert.eq(kept(whole, "m.left.tag", "walk(n.left)", shape), true, "reads the same paths" .. where)
     end
 end
 
@@ -1224,24 +1221,24 @@ return wrapper
 ]],
         "test.nupp"
     )
-    testAssert.eq(#result.errors, 0, "safe-call fixture parses")
+    assert.eq(#result.errors, 0, "safe-call fixture parses")
     local diags = check.check(result, "test.nupp", env, {})
-    testAssert.eq(#diags, 0, "safe-call fixture checks")
+    assert.eq(#diags, 0, "safe-call fixture checks")
     local queries = analysis.queries(result.analysis)
     local wrapper = result.analysis.byDefinition[result.root.blocks[1].stats[2]]
     assert(queries and wrapper, "the wrapper was analyzed")
-    testAssert.eq(wrapper.summary.writes["xs[*]"], true, "a known safe call carries its callee's writes")
+    assert.eq(wrapper.summary.writes["xs[*]"], true, "a known safe call carries its callee's writes")
 
     local block = wrapper.body.body
     local body = queries.body(block)
     local xs = wrapper.body.params[1].name
     local ok, reason = body.shapeStable(block, body.aliasOf(xs))
-    testAssert.eq(ok, false, "a safe call that mutates the array changes its shape")
-    testAssert.eq(reason, "a call may change the array's shape", "and says why")
+    assert.eq(ok, false, "a safe call that mutates the array changes its shape")
+    assert.eq(reason, "a call may change the array's shape", "and says why")
 end
 
 function M.aFunctionValueReachedThroughAFieldOrReassignedIsRead(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1257,7 +1254,7 @@ function M.aFunctionValueReachedThroughAFieldOrReassignedIsRead(): nil
         ),
         "NUPP2001:5"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1277,7 +1274,7 @@ function M.aFunctionValueReachedThroughAFieldOrReassignedIsRead(): nil
 end
 
 function M.aMethodThroughAnInterfaceMayWriteTheReceiver(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1305,7 +1302,7 @@ function M.aMethodThroughAnInterfaceMayWriteTheReceiver(): nil
 end
 
 function M.aNamedArgumentFindsItsParameter(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             BOX .. table.concat(
                 {
@@ -1328,7 +1325,7 @@ end
 
 function M.aCalleeWriteThroughACopyOfItsParameterReachesTheCaller(): nil
     -- `local me = self` inside the method; a copy of the argument at the call.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             BOX .. table.concat(
                 {
@@ -1348,7 +1345,7 @@ function M.aCalleeWriteThroughACopyOfItsParameterReachesTheCaller(): nil
         ),
         "NUPP2001:11"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             BOX .. table.concat(
                 {
@@ -1401,7 +1398,7 @@ end
 function M.copiesAreFollowedThroughAnnotationsAndCopiesOfCopies(): nil
     -- An annotated copy, a copy of a copy, and a fact recorded on the copy while
     -- the write goes through the original.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             BOX .. table.concat(
                 {
@@ -1418,7 +1415,7 @@ function M.copiesAreFollowedThroughAnnotationsAndCopiesOfCopies(): nil
         ),
         "NUPP2001:8"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1435,7 +1432,7 @@ function M.copiesAreFollowedThroughAnnotationsAndCopiesOfCopies(): nil
         ),
         "NUPP2001:6"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1456,7 +1453,7 @@ end
 function M.aComputedIndexWriteClearsTheDottedFact(): nil
     -- A literal key names the field; a computed key may be any of them; an
     -- integer key is never a field.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1517,7 +1514,7 @@ function M.safeNavigationProvesThePathItWalked(): nil
         )
     )
     -- A nil result says nothing about which step was nil.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1583,7 +1580,7 @@ function M.ifBindingsHoldTheNonNilValueForTheirArmOnly(): nil
     )
     -- The bound expression must admit nil, and the arm binds no fact about
     -- anything else: a plain `cfg.port` is not narrowed by the binding.
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1620,15 +1617,17 @@ function M.aUnionOffersTheMethodItsAlternativesShare(): nil
             {
                 "local record Present",
                 "    value: integer",
-                "    function describe(self): string",
-                "        return tostring(self.value)",
-                "    end",
+                "end",
+                "",
+                "function Present.describe(self): string",
+                "    return tostring(self.value)",
                 "end",
                 "local record Absent",
                 "    reason: string",
-                "    function describe(self): string",
-                "        return self.reason",
-                "    end",
+                "end",
+                "",
+                "function Absent.describe(self): string",
+                "    return self.reason",
                 "end",
                 "local function report(either: Present | Absent): string",
                 "    return either:describe()",
@@ -1641,19 +1640,21 @@ function M.aUnionOffersTheMethodItsAlternativesShare(): nil
 end
 
 function M.aUnionMethodTakesOnlyWhatEveryAlternativeAccepts(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
                     "local record Counted",
-                    "    function at(self, index: integer): integer",
-                    "        return index",
-                    "    end",
+                    "end",
+                    "",
+                    "function Counted.at(self, index: integer): integer",
+                    "    return index",
                     "end",
                     "local record Named",
-                    "    function at(self, index: string): integer",
-                    "        return #index",
-                    "    end",
+                    "end",
+                    "",
+                    "function Named.at(self, index: string): integer",
+                    "    return #index",
                     "end",
                     "local function read(either: Counted | Named): integer",
                     "    return either:at(1)",
@@ -1663,7 +1664,7 @@ function M.aUnionMethodTakesOnlyWhatEveryAlternativeAccepts(): nil
                 "\n"
             )
         ),
-        "NUPP2006:12"
+        "NUPP2006:14"
     )
 end
 
@@ -1679,11 +1680,11 @@ function M.aCallThroughAnAliasEndsTheCalleesCapturedFact(): nil
         },
         "\n"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(table.concat({prelude, "local g = f", "if x ~= nil then", "    g()", "    print(#x)", "end",}, "\n")),
         "NUPP2003:7"
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1719,30 +1720,30 @@ function M.pathInvalidationRespectsSegmentsAcrossScopes(): nil
     c.scope = {vars = {}, parent = outer}
     facts.applyFacts({["root.a.grandchild"] = T.integer, ["root.sibling"] = T.string})
     facts.clearNarrowed("root.a")
-    testAssert.eq(facts.lookupNarrowed("root.a"), nil)
-    testAssert.eq(facts.lookupNarrowed("root.a.child"), nil)
-    testAssert.eq(facts.lookupNarrowed("root.a.grandchild"), nil)
-    testAssert.eq(facts.lookupNarrowed("root.ab"), T.boolean)
-    testAssert.eq(facts.lookupNarrowed("root.sibling"), T.string)
-    testAssert.eq(facts.lookupNarrowed("roots.a"), T.integer)
+    assert.eq(facts.lookupNarrowed("root.a"), nil)
+    assert.eq(facts.lookupNarrowed("root.a.child"), nil)
+    assert.eq(facts.lookupNarrowed("root.a.grandchild"), nil)
+    assert.eq(facts.lookupNarrowed("root.ab"), T.boolean)
+    assert.eq(facts.lookupNarrowed("root.sibling"), T.string)
+    assert.eq(facts.lookupNarrowed("roots.a"), T.integer)
 
     facts.applyFacts({["root.a"] = T.string, ["root.a.child"] = T.number})
     facts.clearNarrowedBelow("root.a")
-    testAssert.eq(facts.lookupNarrowed("root.a"), T.string)
-    testAssert.eq(facts.lookupNarrowed("root.a.child"), nil)
-    testAssert.eq(facts.lookupNarrowed("root.ab"), T.boolean)
-    testAssert.eq(facts.lookupNarrowed("roots.a"), T.integer)
+    assert.eq(facts.lookupNarrowed("root.a"), T.string)
+    assert.eq(facts.lookupNarrowed("root.a.child"), nil)
+    assert.eq(facts.lookupNarrowed("root.ab"), T.boolean)
+    assert.eq(facts.lookupNarrowed("roots.a"), T.integer)
 
     facts.clearNarrowedBelow("root")
-    testAssert.eq(facts.lookupNarrowed("root.a"), nil)
-    testAssert.eq(facts.lookupNarrowed("root.ab"), nil)
-    testAssert.eq(facts.lookupNarrowed("root.sibling"), nil)
-    testAssert.eq(facts.lookupNarrowed("roots.a"), T.integer)
+    assert.eq(facts.lookupNarrowed("root.a"), nil)
+    assert.eq(facts.lookupNarrowed("root.ab"), nil)
+    assert.eq(facts.lookupNarrowed("root.sibling"), nil)
+    assert.eq(facts.lookupNarrowed("roots.a"), T.integer)
     facts.applyFacts({["root.new"] = T.number})
     facts.clearNarrowed("root")
-    testAssert.eq(facts.lookupNarrowed("root.new"), nil)
+    assert.eq(facts.lookupNarrowed("root.new"), nil)
     facts.applyFacts({["root.new"] = T.boolean})
-    testAssert.eq(facts.lookupNarrowed("root.new"), T.boolean)
+    assert.eq(facts.lookupNarrowed("root.new"), T.boolean)
 end
 
 function M.pathFactsStayWithTheirRetainedScope(): nil
@@ -1754,34 +1755,34 @@ function M.pathFactsStayWithTheirRetainedScope(): nil
     c.scope = first
     facts.applyFacts({["root.a"] = T.integer, ["root.child"] = T.boolean})
     local snapshot = facts.snapshotNarrowed()
-    testAssert.eq(snapshot["root.a"], T.integer)
-    testAssert.eq(snapshot["root.child"], T.boolean)
-    testAssert.eq(snapshot["other.a"], T.number)
+    assert.eq(snapshot["root.a"], T.integer)
+    assert.eq(snapshot["root.child"], T.boolean)
+    assert.eq(snapshot["other.a"], T.number)
 
     local second = {vars = {}, parent = outer}
     c.scope = second
-    testAssert.eq(facts.lookupNarrowed("root.a"), T.string)
-    testAssert.eq(facts.lookupNarrowed("root.child"), nil)
+    assert.eq(facts.lookupNarrowed("root.a"), T.string)
+    assert.eq(facts.lookupNarrowed("root.child"), nil)
     facts.applyFacts({["root.second"] = T.number})
     facts.clearNarrowed("root")
-    testAssert.eq(facts.lookupNarrowed("root.a"), nil)
-    testAssert.eq(facts.lookupNarrowed("root.second"), nil)
-    testAssert.eq(facts.lookupNarrowed("other.a"), T.number)
+    assert.eq(facts.lookupNarrowed("root.a"), nil)
+    assert.eq(facts.lookupNarrowed("root.second"), nil)
+    assert.eq(facts.lookupNarrowed("other.a"), T.number)
 
     c.scope = first
-    testAssert.eq(facts.lookupNarrowed("root.a"), T.integer)
-    testAssert.eq(facts.lookupNarrowed("root.child"), T.boolean)
+    assert.eq(facts.lookupNarrowed("root.a"), T.integer)
+    assert.eq(facts.lookupNarrowed("root.child"), T.boolean)
     facts.clearNarrowedBelow("root")
     facts.applyFacts({["root.child"] = T.string})
-    testAssert.eq(facts.lookupNarrowed("root.child"), T.string)
+    assert.eq(facts.lookupNarrowed("root.child"), T.string)
     c.scope = second
-    testAssert.eq(facts.lookupNarrowed("root.child"), nil)
-    testAssert.eq(snapshot["root.a"], T.integer)
-    testAssert.eq(snapshot["root.child"], T.boolean)
+    assert.eq(facts.lookupNarrowed("root.child"), nil)
+    assert.eq(snapshot["root.a"], T.integer)
+    assert.eq(snapshot["root.child"], T.boolean)
 end
 
 function M.aCapturedFieldFactReturnsAfterTheClosureIsChecked(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {
@@ -1805,7 +1806,7 @@ function M.aCapturedFieldFactReturnsAfterTheClosureIsChecked(): nil
 end
 
 function M.aCapturedFieldFactReturnsAfterAClosureReplacesItsRoot(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat(
                 {

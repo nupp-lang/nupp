@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
-local testAssert = require("assert")
 -- First-class record type witnesses and lazy runtime descriptors.
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -14,9 +15,9 @@ local function checked(source: any, moduleName: any): any
     moduleName = moduleName or "runtime_reflection"
     local filename = moduleName .. ".nupp"
     local parsed = parser.parse(source, filename)
-    testAssert.eq(#parsed.errors, 0, "syntax errors")
+    assert.eq(#parsed.errors, 0, "syntax errors")
     local diagnostics = check.check(parsed, filename, env, {moduleName = moduleName})
-    testAssert.eq(#diagnostics, 0, "check: " .. (diagnostics[1] and diagnostics[1].message or ""))
+    assert.eq(#diagnostics, 0, "check: " .. (diagnostics[1] and diagnostics[1].message or ""))
 
     return parsed
 end
@@ -59,12 +60,12 @@ end)
 return {construction = description.types[description.root].construction as unknown, result = result}
 ]]
     )
-    testAssert.eq(#result.construction.params, 2)
-    testAssert.eq(result.construction.params[1].name, "callback")
-    testAssert.eq(result.construction.params[1].optional, false)
-    testAssert.eq(result.construction.params[2].name, "extra")
-    testAssert.eq(result.construction.params[2].optional, true)
-    testAssert.eq(result.result, 12)
+    assert.eq(#result.construction.params, 2)
+    assert.eq(result.construction.params[1].name, "callback")
+    assert.eq(result.construction.params[1].optional, false)
+    assert.eq(result.construction.params[2].name, "extra")
+    assert.eq(result.construction.params[2].optional, true)
+    assert.eq(result.result, 12)
 end
 
 function M.recordsExposeTypeWitnessesAndLazyDescriptors(): nil
@@ -89,11 +90,11 @@ return {
 }
 ]]
     )
-    testAssert.eq(result.witness, true, "Type<T> witness")
-    testAssert.eq(result.distinct, true, "type is not an instance")
-    testAssert.eq(result.cached, true, "reflect cache")
-    testAssert.eq(result.name, "User", "descriptor name")
-    testAssert.eq(result.field, "id", "descriptor fields")
+    assert.eq(result.witness, true, "Type<T> witness")
+    assert.eq(result.distinct, true, "type is not an instance")
+    assert.eq(result.cached, true, "reflect cache")
+    assert.eq(result.name, "User", "descriptor name")
+    assert.eq(result.field, "id", "descriptor fields")
 end
 
 function M.doesNotEmitReflectionForUnusedRecords(): nil
@@ -104,7 +105,7 @@ end
 local quiet = Quiet(value = 1)
 return quiet.value
 ]])
-    testAssert.eq(code:find("__reflect", 1, true), nil, "unused reflection runtime")
+    assert.eq(code:find("__reflect", 1, true), nil, "unused reflection runtime")
 end
 
 function M.extensionsAreTypedAndLazy(): nil
@@ -154,10 +155,10 @@ return {cached = first == second, field = first.fields[1].name,
     distinct = left ~= right, same = left.fingerprint == right.fingerprint}
 ]]
     )
-    testAssert.eq(result.cached, true)
-    testAssert.eq(result.field, "name")
-    testAssert.eq(result.distinct, true)
-    testAssert.eq(result.same, true)
+    assert.eq(result.cached, true)
+    assert.eq(result.field, "name")
+    assert.eq(result.distinct, true)
+    assert.eq(result.same, true)
 end
 
 function M.genericReflectionSupportsStructWitnesses(): nil
@@ -176,8 +177,8 @@ local info = describe(Point)
 return {kind = info.kind, field = info.fields[2].name}
 ]]
     )
-    testAssert.eq(result.kind, "struct")
-    testAssert.eq(result.field, "y")
+    assert.eq(result.kind, "struct")
+    assert.eq(result.field, "y")
 end
 
 function M.localWitnessDescriptorsFollowTheirOwnersLifetime(): nil
@@ -224,18 +225,18 @@ end
     start()
     held.info = nil
     collectgarbage("collect")
-    testAssert.eq(descriptorKept(), true, "a live type retains its descriptor")
+    assert.eq(descriptorKept(), true, "a live type retains its descriptor")
     keepDescriptorOnly()
     collectgarbage("collect")
-    testAssert.eq(typeKept(), true, "a live descriptor retains its type")
+    assert.eq(typeKept(), true, "a live descriptor retains its type")
     held.info = nil
     -- The runtime holds the last type a module's declaration made, which a save may
     -- name, so the declaration runs again to let go of this one.
     make()
     collectgarbage("collect")
     collectgarbage("collect")
-    testAssert.eq(collected(1), true, "an unused local type is collectible")
-    testAssert.eq(collected(2), true, "its descriptor is collectible")
+    assert.eq(collected(1), true, "an unused local type is collectible")
+    assert.eq(collected(2), true, "its descriptor is collectible")
 end
 
 function M.witnessMetadataDoesNotReplaceUserStaticMembers(): nil
@@ -258,8 +259,8 @@ local info = describe(User)
 return {name = info.name, custom = User.reflect()}
 ]]
     )
-    testAssert.eq(result.name, "User")
-    testAssert.eq(result.custom, "mine")
+    assert.eq(result.name, "User")
+    assert.eq(result.custom, "mine")
 end
 
 function M.aModuleReturnCanUseATypeWitness(): nil
@@ -272,8 +273,8 @@ end
 return types.reflect.runtime(Message)
 ]]
     )
-    testAssert.eq(info.name, "Message")
-    testAssert.eq(info.fields[1].name, "text")
+    assert.eq(info.name, "Message")
+    assert.eq(info.fields[1].name, "text")
 end
 
 function M.nestedWitnessesRetainTheirDeclarationsAcrossShadowing(): nil
@@ -297,8 +298,8 @@ do
 end
 ]]
     )
-    testAssert.eq(result.original, true)
-    testAssert.eq(result.different, true)
+    assert.eq(result.original, true)
+    assert.eq(result.different, true)
 end
 
 function M.forwardWitnessesResolveAfterTheirDeclarationExecutes(): nil
@@ -321,8 +322,8 @@ local after = types.reflect.runtimetype(info, index)
 return {absent = before == nil, correct = after == Second}
 ]]
     )
-    testAssert.eq(result.absent, true)
-    testAssert.eq(result.correct, true)
+    assert.eq(result.absent, true)
+    assert.eq(result.correct, true)
 end
 
 function M.freshLocalGraphsDoNotShareRuntimeWitnesses(): nil
@@ -345,9 +346,9 @@ return {distinct = left ~= right, stable = left == types.reflect.runtimetype(fir
     same = first.fingerprint == second.fingerprint}
 ]]
     )
-    testAssert.eq(result.distinct, true)
-    testAssert.eq(result.stable, true)
-    testAssert.eq(result.same, true)
+    assert.eq(result.distinct, true)
+    assert.eq(result.stable, true)
+    assert.eq(result.same, true)
 end
 
 function M.aliasesRetainMetadataWhenTheirTypeIsErased(): nil
@@ -365,8 +366,8 @@ local second = types.reflect.runtime(stored[1])
 return {same = first == second, field = first.fields[1].name}
 ]]
     )
-    testAssert.eq(result.same, true)
-    testAssert.eq(result.field, "name")
+    assert.eq(result.same, true)
+    assert.eq(result.field, "name")
 end
 
 function M.identityAndMetatableUsesDoNotCarryDescriptors(): nil
@@ -383,8 +384,8 @@ local Alias = User
 local value = User(name = "a")
 return value is User and tostring(value) == "user" and User == (Alias as any)
 ]]
-    testAssert.eq(run("runtimereflectiontest.identityAndMetatableUsesDoNotCarryDescriptors", source), true)
-    testAssert.eq(compile(source):find("__reflect", 1, true), nil)
+    assert.eq(run("runtimereflectiontest.identityAndMetatableUsesDoNotCarryDescriptors", source), true)
+    assert.eq(compile(source):find("__reflect", 1, true), nil)
 end
 
 function M.lowercaseReflectionFunctionsKeepHandlesAndWitnessIdentity(): nil
@@ -402,15 +403,15 @@ return {sameKey = types.reflect.extensionkey == types.reflect.extensionkey,
     witness = witness == Leaf, info = info, extension = extension}
 ]]
     )
-    testAssert.eq(result.sameKey, true)
-    testAssert.eq(result.sameWitness, true)
-    testAssert.eq(result.witness, true)
-    testAssert.eq(result.info:extension(result.extension), "Root")
+    assert.eq(result.sameKey, true)
+    assert.eq(result.sameWitness, true)
+    assert.eq(result.witness, true)
+    assert.eq(result.info:extension(result.extension), "Root")
     local source = [[
 local types = {reflect = {extensionkey = function(): integer return 37 end}}
 return types.reflect.extensionkey()
 ]]
-    testAssert.eq(run("runtimereflectiontest.localTypesTableShadowsTheLibrary", source), 37)
+    assert.eq(run("runtimereflectiontest.localTypesTableShadowsTheLibrary", source), 37)
 end
 
 return M

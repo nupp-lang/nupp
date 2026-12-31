@@ -378,6 +378,21 @@ function M.aHeaderListsModulesReachedThroughWhatHoldsThem(): nil
     testAssert.eq(listed["app.internal.scalars"], true)
 end
 
+function M.aHeaderListsAModuleNamedOnlyInAnAnnotation(): nil
+    local parsed = parser.parse(
+        "import app.internal\nlocal function f(direction: internal.value.Direction, t: any): nil\n    t:internal()\nend\n",
+        "src/m.nupp"
+    )
+    testAssert.eq(#parsed.errors, 0)
+    local read = header.of("src/m.nupp", "m", parsed)
+    local listed: {[string]: boolean} = {}
+    for _, name in ipairs(read.dependencies) do
+        listed[name] = true
+    end
+    testAssert.eq(listed["app.internal.value"], true)
+    testAssert.eq(#read.dependencies, 2)
+end
+
 function M.anExportPublishesAnInternalModulesDeclarations(): nil
     local files = {
         ["src/geom/internal/shapes.nupp"] = SHAPES,

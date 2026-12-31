@@ -13,10 +13,11 @@
 -- limits and deadlines.
 import tests.helpers.taskscopes
 
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
-local testAssert = require("assert")
 local tasks: any = require("coroutine")
 local time: any = require("coroutine")
 local suspensionHost: any = loader("coroutine.host")
@@ -39,27 +40,27 @@ function M.inspectionCopiesALiveWaitAndKeepsTheFinalOutcome(): nil
         local queued = child:inspect()
         local observer = scope:spawn(function()
             local during = child:inspect()
-            testAssert.eq(during.id, queued.id)
-            testAssert.eq(during.scope, scope:inspect().id)
-            testAssert.eq(during.name, "reader")
-            testAssert.eq(during.status, "running")
-            testAssert.eq(during.wait.operation, "test read")
+            assert.eq(during.id, queued.id)
+            assert.eq(during.scope, scope:inspect().id)
+            assert.eq(during.name, "reader")
+            assert.eq(during.status, "running")
+            assert.eq(during.wait.operation, "test read")
             during.wait.operation = "changed copy"
-            testAssert.eq(child:inspect().wait.operation, "test read")
+            assert.eq(child:inspect().wait.operation, "test read")
             wake("ready")
         end)
         observer:await()
-        testAssert.eq(child:await(), "ready")
+        assert.eq(child:await(), "ready")
         local settled = child:inspect()
-        testAssert.eq(settled.id, queued.id)
-        testAssert.eq(settled.status, "done")
-        testAssert.eq(settled.wait, nil)
-        testAssert.eq(queued.status, "queued")
+        assert.eq(settled.id, queued.id)
+        assert.eq(settled.status, "done")
+        assert.eq(settled.wait, nil)
+        assert.eq(queued.status, "queued")
         assert(settled.captured ~= nil, "the native owner has a monotonic clock")
         assert(settled.enqueued <= settled.started)
         assert(settled.started <= settled.settled)
         assert(settled.settled <= settled.captured)
-        testAssert.eq(#scope:inspect().active, 0)
+        assert.eq(#scope:inspect().active, 0)
     end)
 end
 
@@ -70,13 +71,13 @@ function M.inspectionIncludesNestedScopesWithoutRetainingSettledChildren(): nil
                 return "nested"
             end)
             local family = outer:inspect()
-            testAssert.eq(#family.active, 1)
-            testAssert.eq(family.active[1].scope, inner:inspect().id)
-            testAssert.eq(family.active[1].id, child:inspect().id)
-            testAssert.eq(family.active[1].enqueued, nil)
-            testAssert.eq(child:await(), "nested")
-            testAssert.eq(#outer:inspect().active, 0)
-            testAssert.eq(#family.active, 1)
+            assert.eq(#family.active, 1)
+            assert.eq(family.active[1].scope, inner:inspect().id)
+            assert.eq(family.active[1].id, child:inspect().id)
+            assert.eq(family.active[1].enqueued, nil)
+            assert.eq(child:await(), "nested")
+            assert.eq(#outer:inspect().active, 0)
+            assert.eq(#family.active, 1)
         end)
     end)
 end
@@ -86,17 +87,17 @@ function M.inspectionReportsAWaitingSubmission(): nil
         local first = scope:_spawnNamed(
             function()
                 local family = scope:inspect()
-                testAssert.eq(#family.active, 1)
-                testAssert.eq(#family.admission, 1)
-                testAssert.eq(family.admission[1].scope, family.id)
-                testAssert.eq(family.admission[1].operation, "second")
-                testAssert.eq(family.admission[1].task, nil)
+                assert.eq(#family.active, 1)
+                assert.eq(#family.admission, 1)
+                assert.eq(family.admission[1].scope, family.id)
+                assert.eq(family.admission[1].operation, "second")
+                assert.eq(family.admission[1].task, nil)
             end,
             "first"
         )
         local second = scope:_spawnNamed(
             function()
-                testAssert.eq(#scope:inspect().admission, 0)
+                assert.eq(#scope:inspect().admission, 0)
             end,
             "second"
         )
@@ -111,27 +112,27 @@ function M.inspectionReportsLentSlotsAndCancelledHandles(): nil
         parent = scope:spawn(function()
             local child = scope:spawn(function()
                 local waiting = scope:inspect().admission
-                testAssert.eq(#waiting, 1)
-                testAssert.eq(waiting[1].task, parent:inspect().id)
-                testAssert.eq(waiting[1].operation, parent:inspect().wait.operation)
+                assert.eq(#waiting, 1)
+                assert.eq(waiting[1].task, parent:inspect().id)
+                assert.eq(waiting[1].operation, parent:inspect().wait.operation)
 
                 return 8
             end)
 
             return child:await()
         end)
-        testAssert.eq(parent:await(), 8)
-        testAssert.eq(#scope:inspect().admission, 0)
+        assert.eq(parent:await(), 8)
+        assert.eq(#scope:inspect().admission, 0)
         local cancelled = scope:spawn(function()
             error("a cancelled queued task ran")
         end)
-        testAssert.eq(cancelled:cancel("no longer needed"), true)
+        assert.eq(cancelled:cancel("no longer needed"), true)
         local final = cancelled:inspect()
-        testAssert.eq(final.status, "cancelled")
-        testAssert.eq(final.cancellationRequested, true)
-        testAssert.eq(final.cancellationReason, "no longer needed")
-        testAssert.eq(final.started, nil)
-        testAssert.eq(#scope:inspect().active, 0)
+        assert.eq(final.status, "cancelled")
+        assert.eq(final.cancellationRequested, true)
+        assert.eq(final.cancellationReason, "no longer needed")
+        assert.eq(final.started, nil)
+        assert.eq(#scope:inspect().active, 0)
     end)
 end
 
@@ -149,15 +150,15 @@ function M.reportsProgressWithoutSettlingTheTask(): nil
         job = scope:spawn(function()
             tasks.report("indexing", 0, 0, "files")
             first = job:inspect()
-            testAssert.eq(first.report.phase, "indexing")
-            testAssert.eq(first.report.total, 0)
-            testAssert.eq(first.report.percentage, nil)
+            assert.eq(first.report.phase, "indexing")
+            assert.eq(first.report.total, 0)
+            assert.eq(first.report.percentage, nil)
 
             tasks.checkpoint(nil, 2, 4)
             local halfway = job:inspect().report
-            testAssert.eq(halfway.completed, 2)
-            testAssert.eq(halfway.percentage, 50)
-            testAssert.eq(halfway.unit, "files")
+            assert.eq(halfway.completed, 2)
+            assert.eq(halfway.percentage, 50)
+            assert.eq(halfway.unit, "files")
             taskscopes.raises(function()
                 tasks.report(nil, 5)
             end)
@@ -167,29 +168,29 @@ function M.reportsProgressWithoutSettlingTheTask(): nil
             taskscopes.raises(function()
                 tasks.report(nil, 1, math.huge)
             end)
-            testAssert.eq(job:inspect().report.completed, 2)
+            assert.eq(job:inspect().report.completed, 2)
 
             tasks.report(nil, 4)
             local complete = job:inspect()
-            testAssert.eq(complete.report.percentage, 100)
-            testAssert.eq(complete.status, "running")
+            assert.eq(complete.report.percentage, 100)
+            assert.eq(complete.status, "running")
 
             tasks.report("compacting")
             local nextPhase = job:inspect().report
-            testAssert.eq(nextPhase.phase, "compacting")
-            testAssert.eq(nextPhase.completed, nil)
-            testAssert.eq(nextPhase.total, nil)
-            testAssert.eq(nextPhase.percentage, nil)
+            assert.eq(nextPhase.phase, "compacting")
+            assert.eq(nextPhase.completed, nil)
+            assert.eq(nextPhase.total, nil)
+            assert.eq(nextPhase.percentage, nil)
 
             return "ready"
         end)
-        testAssert.eq(job:await(), "ready")
+        assert.eq(job:await(), "ready")
         local final = job:inspect()
-        testAssert.eq(final.report.phase, "compacting")
-        testAssert.eq(final.status, "done")
-        testAssert.eq(first.report.total, 0)
-        testAssert.eq(first.status, "running")
-        testAssert.eq(#scope:inspect().active, 0)
+        assert.eq(final.report.phase, "compacting")
+        assert.eq(final.status, "done")
+        assert.eq(first.report.total, 0)
+        assert.eq(first.status, "running")
+        assert.eq(#scope:inspect().active, 0)
     end)
 end
 
@@ -204,8 +205,8 @@ function M.aBlockCarriesResultsThroughItsLocals(): nil
         end)
         one, two = first:await(), second:await()
     end)
-    testAssert.eq(one, "first", "the first result did not survive the scope")
-    testAssert.eq(two, "second", "the second result did not survive the scope")
+    assert.eq(one, "first", "the first result did not survive the scope")
+    assert.eq(two, "second", "the second result did not survive the scope")
 
     -- Nil positions in the middle of a pack are positions, not absences.
     local a, b, c
@@ -214,9 +215,9 @@ function M.aBlockCarriesResultsThroughItsLocals(): nil
             return 1, nil, 3
         end):await()
     end)
-    testAssert.eq(a, 1, "first")
-    testAssert.eq(b, nil, "the nil position was dropped")
-    testAssert.eq(c, 3, "the pack was shortened at the nil")
+    assert.eq(a, 1, "first")
+    assert.eq(b, nil, "the nil position was dropped")
+    assert.eq(c, 3, "the pack was shortened at the nil")
 end
 
 function M.spawnHandsItsArgumentsToTheBody(): nil
@@ -230,7 +231,7 @@ function M.spawnHandsItsArgumentsToTheBody(): nil
             20,
             22
         )
-        testAssert.eq(sum:await(), 42, "the arguments did not reach the body")
+        assert.eq(sum:await(), 42, "the arguments did not reach the body")
 
         local count = scope:spawn(
             function(...)
@@ -240,12 +241,12 @@ function M.spawnHandsItsArgumentsToTheBody(): nil
             "x",
             nil
         )
-        testAssert.eq(count:await(), 3, "a nil argument was dropped from the pack")
+        assert.eq(count:await(), 3, "a nil argument was dropped from the pack")
 
         local none = scope:spawn(function(...)
             return select("#", ...)
         end)
-        testAssert.eq(none:await(), 0, "a bare body received arguments it was not given")
+        assert.eq(none:await(), 0, "a bare body received arguments it was not given")
     end)
 end
 
@@ -256,7 +257,7 @@ function M.childrenRunConcurrentlyAndAwaitAnswersEachOne(): nil
         return function()
             started += 1
             tasks.checkpoint()
-            testAssert.eq(started, 2, "both children must start before either finishes")
+            assert.eq(started, 2, "both children must start before either finishes")
             return value
         end
     end
@@ -269,8 +270,8 @@ function M.childrenRunConcurrentlyAndAwaitAnswersEachOne(): nil
         local b = scope:spawn(answer("b"))
         first, second = a:await(), b:await()
     end)
-    testAssert.eq(first, "a", "the first child's result")
-    testAssert.eq(second, "b", "the second child's result")
+    assert.eq(first, "a", "the first child's result")
+    assert.eq(second, "b", "the second child's result")
 end
 
 function M.awaitingTwiceObservesOneSettlement(): nil
@@ -280,9 +281,9 @@ function M.awaitingTwiceObservesOneSettlement(): nil
             ran += 1
             return "once"
         end)
-        testAssert.eq(child:await(), "once", "the first await")
-        testAssert.eq(child:await(), "once", "the second await")
-        testAssert.eq(ran, 1, "the body ran more than once")
+        assert.eq(child:await(), "once", "the first await")
+        assert.eq(child:await(), "once", "the second await")
+        assert.eq(ran, 1, "the body ran more than once")
     end)
 end
 
@@ -353,11 +354,11 @@ function M.cancellingBeforeAChildStartsNeverRunsItsBody(): nil
             ran = true
             return "never"
         end)
-        testAssert.eq(child:status(), "queued", "a spawned child starts queued")
-        testAssert.eq(child:cancel("not wanted"), true, "the first cancel made the request")
-        testAssert.eq(child:cancel(), false, "the second cancel reported it was not first")
-        testAssert.eq(child:status(), "cancelled", "the child did not settle as cancelled")
-        testAssert.eq(ran, false, "the body of a cancelled queued child ran")
+        assert.eq(child:status(), "queued", "a spawned child starts queued")
+        assert.eq(child:cancel("not wanted"), true, "the first cancel made the request")
+        assert.eq(child:cancel(), false, "the second cancel reported it was not first")
+        assert.eq(child:status(), "cancelled", "the child did not settle as cancelled")
+        assert.eq(ran, false, "the body of a cancelled queued child ran")
 
         local problem = taskscopes.raises(function()
             child:await()
@@ -384,14 +385,14 @@ function M.cancellingAParkedChildUnwindsIt(): nil
         end)
         -- The block's own wait drives the child to its park before asking it to stop.
         time.sleep(20)
-        testAssert.eq(child:status(), "running", "the child had not started")
+        assert.eq(child:status(), "running", "the child had not started")
         child:cancel("the scene ended")
         local problem = taskscopes.raises(function()
             child:await()
         end)
         assert(tasks.iscancelled(problem), "await did not answer with the cancellation")
         assert(unwound, "the parked child did not unwind through its cleanup")
-        testAssert.eq(child:status(), "cancelled", "the settled status")
+        assert.eq(child:status(), "cancelled", "the settled status")
     end)
 end
 
@@ -460,7 +461,7 @@ function M.cancelIsTheScopesOwnDecisionAndTheExitStaysQuiet(): nil
             ),
             "a child spawned after cancel was not cancelled"
         )
-        testAssert.eq(ran, false, "a child spawned after cancel ran")
+        assert.eq(ran, false, "a child spawned after cancel ran")
         settledQuietly = true
     end)
     assert(settledQuietly, "the block did not complete")
@@ -484,8 +485,8 @@ function M.aLimitParksSpawnUntilAChildSettles(): nil
             assert(live <= 2, "spawn returned with more children live than the limit")
         end
     end)
-    testAssert.eq(ran, 6, "not every child ran")
-    testAssert.eq(peak, 2, "the limit was not the number of children live at once")
+    assert.eq(ran, 6, "not every child ran")
+    assert.eq(peak, 2, "the limit was not the number of children live at once")
     assert(os.monotonic() - started >= 40, "six children under a limit of two finished in fewer than three rounds")
 end
 
@@ -517,9 +518,9 @@ function M.aSpawnParkedForASlotDropsItsBodyWhenASiblingFails(): nil
             scope:spawn(body)
         end)
     end)
-    testAssert.eq(tostring(problem), "first fails", "the sibling's failure is the scope's")
-    testAssert.eq(ran, false, "the parked body ran")
-    testAssert.eq(released, 1, "the parked body was not released")
+    assert.eq(tostring(problem), "first fails", "the sibling's failure is the scope's")
+    assert.eq(ran, false, "the parked body ran")
+    assert.eq(released, 1, "the parked body was not released")
 
     -- Refused before parking, by a failure the scope already owns: the same.
     released, ran = 0, false
@@ -532,9 +533,9 @@ function M.aSpawnParkedForASlotDropsItsBodyWhenASiblingFails(): nil
             scope:spawn(body)
         end)
     end)
-    testAssert.eq(tostring(problem), "first fails", "the earlier failure is the scope's")
-    testAssert.eq(ran, false, "the refused body ran")
-    testAssert.eq(released, 1, "the refused body was not released")
+    assert.eq(tostring(problem), "first fails", "the earlier failure is the scope's")
+    assert.eq(ran, false, "the refused body ran")
+    assert.eq(released, 1, "the refused body was not released")
 end
 
 function M.aLimitCountsAChildSpawningIntoItsOwnScope(): nil
@@ -557,7 +558,7 @@ function M.aLimitCountsAChildSpawningIntoItsOwnScope(): nil
             end
         end)
     end)
-    testAssert.eq(peak, 2, "the parked spawner's slot was not lent to a sibling")
+    assert.eq(peak, 2, "the parked spawner's slot was not lent to a sibling")
 end
 
 function M.aChildStartingOnAFullScopeLendsItsSlotRatherThanDeadlocking(): nil
@@ -587,7 +588,7 @@ function M.aChildStartingOnAFullScopeLendsItsSlotRatherThanDeadlocking(): nil
             end)
         end
     end)
-    testAssert.eq(total, 150, "every nested child answered")
+    assert.eq(total, 150, "every nested child answered")
     assert(peak <= 2, "more children ran at once than the limit")
 end
 
@@ -619,8 +620,8 @@ function M.aDeadlineUnwindsEveryParkedChildThroughItsCleanup(): nil
         end)
     end)
     assert(tasks.iscancelled(problem), "the deadline was not raised at the block's exit: " .. tostring(problem))
-    testAssert.eq(unwound, 2, "a parked child did not observe the cancellation")
-    testAssert.eq(closes, 2, "a child's cleanup was skipped")
+    assert.eq(unwound, 2, "a parked child did not observe the cancellation")
+    assert.eq(closes, 2, "a child's cleanup was skipped")
     assert(os.monotonic() - started < 1000, "settling waited for work the deadline had ended")
 
     -- The same when the block is parked on a child when the deadline passes: its own
@@ -635,8 +636,8 @@ function M.aDeadlineUnwindsEveryParkedChildThroughItsCleanup(): nil
         end)
     end)
     assert(tasks.iscancelled(problem), "the deadline did not reach the block's wait: " .. tostring(problem))
-    testAssert.eq(unwound, 2, "a child parked under an awaiting block did not observe the cancellation")
-    testAssert.eq(closes, 2, "a child's cleanup was skipped under an awaiting block")
+    assert.eq(unwound, 2, "a child parked under an awaiting block did not observe the cancellation")
+    assert.eq(closes, 2, "a child's cleanup was skipped under an awaiting block")
     assert(os.monotonic() - started < 1000, "the scope waited for work its deadline had ended")
 end
 
@@ -667,16 +668,16 @@ function M.aNestedDeadlineTakesTheEarlierOfTheTwo(): nil
         -- A looser one cannot extend what the parent already promised.
         taskscopes.scoped({deadline = 50000}, function()
             local inner = tasks.deadline()
-            testAssert.eq(inner, outer, "a child extended its parent's deadline")
+            assert.eq(inner, outer, "a child extended its parent's deadline")
         end)
 
         -- And a scope with none of its own inherits it.
         taskscopes.scoped(nil, function()
-            testAssert.eq(tasks.deadline(), outer, "a child without a deadline escaped its parent's")
+            assert.eq(tasks.deadline(), outer, "a child without a deadline escaped its parent's")
         end)
     end)
 
-    testAssert.eq(tasks.deadline(), nil, "a deadline outlived the scope that set it")
+    assert.eq(tasks.deadline(), nil, "a deadline outlived the scope that set it")
 end
 
 function M.aScopeOpenedInsideAChildIsDrivenFromThatChild(): nil
@@ -685,7 +686,7 @@ function M.aScopeOpenedInsideAChildIsDrivenFromThatChild(): nil
         total = outer:spawn(function()
             local sum = 0
             taskscopes.scoped({limit = 2}, function(inner: any)
-                testAssert.eq(tasks.deadline(), nil, "the inner scope reported a deadline nobody set")
+                assert.eq(tasks.deadline(), nil, "the inner scope reported a deadline nobody set")
                 local handles: any = {}
                 for value = 1, 5 do
                     handles[#handles + 1] = inner:spawn(
@@ -704,7 +705,7 @@ function M.aScopeOpenedInsideAChildIsDrivenFromThatChild(): nil
             return sum
         end):await()
     end)
-    testAssert.eq(total, 15, "the inner scope's children did not all run")
+    assert.eq(total, 15, "the inner scope's children did not all run")
 end
 
 function M.aBadLimitOrDeadlineIsRefused(): nil
@@ -771,7 +772,7 @@ function M.aScopeNestsInsideAHostHandlerWithoutAnsweringItsOwnWaits(): nil
         end)
         handling:close()
     end
-    testAssert.eq(answer, "parked", "the scope did not answer under a host handler")
+    assert.eq(answer, "parked", "the scope did not answer under a host handler")
     assert(polls > 0, "the scope answered its own waits instead of the host's")
 end
 
@@ -842,7 +843,7 @@ function M.oneTurnBudgetIsSharedByNestedAndSequentialScopes(): nil
                 end
             end)
         end
-        testAssert.eq(boundaries[1], 64, "sequential scopes replenished a budget the host had not replenished")
+        assert.eq(boundaries[1], 64, "sequential scopes replenished a budget the host had not replenished")
 
         handling:close()
     end
@@ -865,8 +866,8 @@ function M.oneTurnBudgetIsSharedByNestedAndSequentialScopes(): nil
         handling:close()
     end
     -- The outer child is one activation; 63 inner children fit beside it.
-    testAssert.eq(boundaries[1], 63, "a nested scope multiplied rather than divided the 64-activation turn")
-    testAssert.eq(ran, 90, "the bounded nested scope did not eventually finish")
+    assert.eq(boundaries[1], 63, "a nested scope multiplied rather than divided the 64-activation turn")
+    assert.eq(ran, 90, "the bounded nested scope did not eventually finish")
 end
 
 function M.aHostBarrierStaysVisibleThroughAScope(): nil

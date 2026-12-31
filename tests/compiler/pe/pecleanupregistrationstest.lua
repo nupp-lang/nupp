@@ -43,9 +43,10 @@ end
 
 
 local record Closer
-    function shut(takes token: Token): nil
-        closed = closed + token.n * 1000
-    end
+end
+
+function Closer.shut(takes token: Token): nil
+    closed = closed + token.n * 1000
 end
 
 -- One that calls itself, which a cell holds from before it is made.

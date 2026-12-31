@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- Calls run while a program is compiled answer as they do when it runs.
 --
 -- Each case is one function, called with the same arguments by the folder
@@ -33,7 +34,7 @@ local type Case = {
 
 local function checked(source: string, name: string): any
     local parsed = parser.parse(source, name .. ".nupp")
-    testAssert.eq(#parsed.errors, 0, name .. " syntax")
+    assert.eq(#parsed.errors, 0, name .. " syntax")
     for _, found in ipairs(check.check(parsed, name .. ".nupp", env, {moduleName = name, strict = false})) do
         if found.severity == "error" then
             error(("%s:%s: %s %s"):format(name, tostring(places.line(found, source)), found.code, found.message), 0)
@@ -53,7 +54,7 @@ local function both(source: string, name: string, count: integer): (function(int
             functions[#functions + 1] = fn
         end
     end
-    testAssert.eq(#functions, count, name .. " declares its cases")
+    assert.eq(#functions, count, name .. " declares its cases")
     local built = program.run(checked(source, name), name)
 
     return function(index: integer, args: any): any
@@ -573,7 +574,7 @@ function M.everyFunctionTheFolderMayCallHasACase(): nil
             missing[#missing + 1] = name
         end
     end
-    testAssert.eq(table.concat(missing, " "), "", "every function has a case")
+    assert.eq(table.concat(missing, " "), "", "every function has a case")
 end
 
 const LOOPS: string = [[
@@ -603,10 +604,10 @@ end)) ~= nil}
 -- Running out of steps, of frames, or raising leaves the call to the program.
 function M.aCallTooLongToFoldIsLeftToTheProgram(): nil
     local answers = program.run(checked(LOOPS, "foldlong"), "foldlong")
-    testAssert.eq(answers[1], 20000100000, "a loop past the step limit runs in the program")
-    testAssert.eq(answers[2], 5000, "recursion past the frame limit runs in the program")
-    testAssert.eq(answers[3], 55, "a call after them still answers")
-    testAssert.eq(answers[4], true, "a call that raises does so in the program")
+    assert.eq(answers[1], 20000100000, "a loop past the step limit runs in the program")
+    assert.eq(answers[2], 5000, "recursion past the frame limit runs in the program")
+    assert.eq(answers[3], 55, "a call after them still answers")
+    assert.eq(answers[4], true, "a call that raises does so in the program")
 end
 
 const SHIFTS: string = [[
@@ -625,11 +626,11 @@ return answers()
 -- A 32-bit shift of known operands is made as it is of unknown ones.
 function M.aShiftOfKnownWordsCountsByFiveBits(): nil
     local answers = program.run(checked(SHIFTS, "foldshifts"), "foldshifts")
-    testAssert.eq(answers[1], -14)
-    testAssert.eq(answers[2], 2147483644)
-    testAssert.eq(answers[3], -4)
-    testAssert.eq(answers[4], 4294967282)
-    testAssert.eq(answers[5], 2147483644)
+    assert.eq(answers[1], -14)
+    assert.eq(answers[2], 2147483644)
+    assert.eq(answers[3], -4)
+    assert.eq(answers[4], 4294967282)
+    assert.eq(answers[5], 2147483644)
 end
 
 const SEVERAL: string = [[
@@ -659,10 +660,10 @@ return {first, count, counted("aba"), fib(10)}
 -- itself and its neighbors.
 function M.callsBetweenTheProgramsFunctionsAnswer(): nil
     local answers = program.run(checked(SEVERAL, "foldseveral"), "foldseveral")
-    testAssert.eq(answers[1], "bbb")
-    testAssert.eq(answers[2], 3, "the second value of a call that returns another's")
-    testAssert.eq(answers[3], 2, "the second value, read by a function")
-    testAssert.eq(answers[4], 55)
+    assert.eq(answers[1], "bbb")
+    assert.eq(answers[2], 3, "the second value of a call that returns another's")
+    assert.eq(answers[3], 2, "the second value, read by a function")
+    assert.eq(answers[4], 55)
     assert(
         agree(
             "foldneighbors",
@@ -712,7 +713,7 @@ return {graded(1, true), graded(1, false), graded(3, true), lookup(5), lookup(1)
 -- gives it to its block.
 function M.guardsAndBindingClausesAnswerAsAtRunTime(): nil
     local answers = program.run(checked(GUARDED, "foldguarded"), "foldguarded")
-    testAssert.eq(table.concat(answers, ","), "strict,low,high,at 50,past 30,absent")
+    assert.eq(table.concat(answers, ","), "strict,low,high,at 50,past 30,absent")
 end
 
 return M

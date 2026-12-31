@@ -2,7 +2,8 @@
 -- the events subsystem with no video, a user event pushed into the queue, and
 -- the tasks that share the main thread's scheduler. Without the library the
 -- cases are skipped, and NUPP_REQUIRE_SDL3 makes that a failure.
-local assertions = require("assert")
+import assert
+
 local loader: any = require
 local sdl: any = loader("nupp.runtime.provider.sdl")
 local sdlruntime: any = loader("nupp.runtime.provider.sdlruntime")
@@ -18,7 +19,7 @@ end
 local function live()
     if not set("NUPP_SDL3_LIBRARY") then
         assert(not set("NUPP_REQUIRE_SDL3"), "NUPP_REQUIRE_SDL3 is set and NUPP_SDL3_LIBRARY is not")
-        assertions.suite.skip("NUPP_SDL3_LIBRARY names no SDL3 library")
+        assert.suite.skip("NUPP_SDL3_LIBRARY names no SDL3 library")
     end
 end
 

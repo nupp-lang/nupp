@@ -6,16 +6,15 @@ the core makes itself; `tostring` passed, stored, or handed to `pcall` is the
 function here under its name, which makes that call. A program's image carries
 this module when it takes a library function as a value.
 ]]
-
-local hostcalls = require("nupp.runtime.hostcalls")
-local snapshotobjects = require("nupp.runtime.snapshotobjects")
-local scalarcalls = require("nupp.runtime.scalarcalls")
-local stringhelpers = require("nupp.runtime.stringhelpers")
-local debugcalls = require("nupp.runtime.debugcalls")
-
-local tableprotocol = require("nupp.runtime.tableprotocol")
-local setoperators = require("nupp.runtime.setoperators")
-local metatables = require("nupp.internal.metatable")
+import nupp.runtime.hostcalls
+import nupp.runtime.snapshotobjects
+import nupp.runtime.scalarcalls
+import nupp.runtime.stringhelpers
+import nupp.runtime.debugcalls
+import nupp.runtime.tableprotocol
+import nupp.runtime.setoperators
+import nupp.internal
+import nupp.compiler.runtime
 
 -- The ambient `package` table: its `loaded` and `preload` as Lua's, and
 -- fields a program sets on it. `loaded` holds the standard libraries, as
@@ -330,12 +329,12 @@ export const functions: {[string]: any} = {
         end
         local metatable: any = ...
 
-        return metatables.set(t, metatable as table?)
+        return internal.metatable.set(t, metatable as table?)
     end,
     getmetatable = function(...: any): any
         present(select("#", ...), 1, "getmetatable")
         local value: any = ...
-        return metatables.get(value)
+        return internal.metatable.get(value)
     end,
     ["math.floor"] = function(x: number): number
         return math.floor(x)
@@ -876,7 +875,7 @@ functions._G = globals
 -- `math.lerp`, `math.vec2` and the rest of the surface the stdlib.math
 -- bootstrap installs elsewhere, and each family's members the core lacks.
 local portable: {[string]: any} = {}
-require("nupp.compiler.runtime.math").install(portable)
+runtime.math.install(portable)
 for name, implementation in pairs(portable) do
     local members = mathmembers[name]
     if members == nil then

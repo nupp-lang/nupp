@@ -1,14 +1,22 @@
 -- Read-only compiler cache. The only host boundary here is the bootstrap
 -- file mapping ABI. A reader owns its mapping until the import returns.
 import compiler.edit.binary
+import compiler.edit.bounds
 import compiler.edit.macho
 
 cdef function nupp_core_map_file(path: string): voidptr?
 cdef function nupp_core_unmap_file(takes mapping: voidptr): int32
 cdef function nupp_core_mapped_bytes(borrows mapping: voidptr): int64
 
+export type Checked = {
+    facts: bounds.Facts,
+    fails: boolean
+}
 export type Cache = {
     entries: {[string]: string},
+    proofs: {[string]: Checked},
+    proofOrder: {string},
+    prior: {[string]: Checked}?,
     order: {string},
     size: integer,
     lookup: function(string): string?
@@ -34,12 +42,27 @@ const LIMIT = 4194304
 export function new(): Cache
     return {
         entries = {},
+        proofs = {},
+        proofOrder = {},
         order = {},
         size = 0,
         lookup = function(_: string): string?
             return nil
         end
     }
+end
+
+-- Certificates live only in the editor. A mapped fragment is never
+-- authority for a proof, so a reopened editor reconstructs the facts.
+export function rememberProof(c: Cache, key: string, checked: Checked): nil
+    if c.proofs[key] then
+        return
+    end
+    if #c.proofOrder == 128 then
+        c.proofs[table.remove(c.proofOrder, 1) as string] = nil
+    end
+    c.proofOrder[#c.proofOrder + 1] = key
+    c.proofs[key] = checked
 end
 
 export function remember(c: Cache, key: string, code: string): nil

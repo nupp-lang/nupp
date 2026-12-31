@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 -- Editions: one source, checked as a package of each edition. A package names
 -- its edition in its manifest, every module in it is checked by that edition,
 -- and a module outside the package -- the standard library, a dependency -- is
@@ -15,7 +16,7 @@ local remove: any = loader("tests.helpers.scratchdir").remove
 
 local function diagnostics(src: any, edition: any): (any, any)
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     return check.check(result, "test.nupp", envMod.new("."), {edition = edition}), result
 end
 
@@ -43,12 +44,12 @@ end
 
 local function noErrors(src: any, edition: any, label: any): any
     local found = errorsOf(src, edition)
-    testAssert.eq(#found, 0, label .. ": " .. table.concat(found, "; "))
+    assert.eq(#found, 0, label .. ": " .. table.concat(found, "; "))
 end
 
 local function onlyFix(diag: any): (any, any)
-    testAssert.eq(#diag.fixes, 1, "one fix")
-    testAssert.eq(#diag.fixes[1].edits, 1, "one edit")
+    assert.eq(#diag.fixes, 1, "one fix")
+    assert.eq(#diag.fixes[1].edits, 1, "one edit")
     return diag.fixes[1].title, diag.fixes[1].edits[1].newText
 end
 
@@ -56,9 +57,9 @@ local M = {}
 
 function M.aModuleIsCheckedByEditionOneUnlessItsPackageSaysTwo(): nil
     local _, unset = diagnostics("return 1\n", nil)
-    testAssert.eq(unset.edition, 1, "a file with no package is edition 1")
+    assert.eq(unset.edition, 1, "a file with no package is edition 1")
     local _, two = diagnostics("return 1\n", 2)
-    testAssert.eq(two.edition, 2, "asking for edition 2 checks by it")
+    assert.eq(two.edition, 2, "asking for edition 2 checks by it")
 end
 
 function M.numberIsRefusedInEditionTwoWithTheTypeItsValuesImply(): nil
@@ -69,12 +70,12 @@ function M.numberIsRefusedInEditionTwoWithTheTypeItsValuesImply(): nil
     }
     for _, case in ipairs(cases) do
         local found = withCode(case[1], 2, "NUPP2152")
-        testAssert.eq(#found >= 1, true, "number is refused\n" .. case[1])
-        testAssert.eq(places.line(found[1], case[1] .. "\n"), 1, "at the annotation")
+        assert.eq(#found >= 1, true, "number is refused\n" .. case[1])
+        assert.eq(places.line(found[1], case[1] .. "\n"), 1, "at the annotation")
         local title, text = onlyFix(found[1])
-        testAssert.eq(text, case[2], "the fix writes the implied type\n" .. case[1])
-        testAssert.eq(title, "write `" .. case[2] .. "`", "and says so")
-        testAssert.eq(#withCode(case[1], 1, "NUPP2152"), 0, "edition 1 keeps number\n" .. case[1])
+        assert.eq(text, case[2], "the fix writes the implied type\n" .. case[1])
+        assert.eq(title, "write `" .. case[2] .. "`", "and says so")
+        assert.eq(#withCode(case[1], 1, "NUPP2152"), 0, "edition 1 keeps number\n" .. case[1])
     end
 end
 
@@ -142,7 +143,7 @@ function M.aNumberTakesTheTypeOfTheValuesThatReachIt(): nil
         {"local function ask(x: number): boolean\n    return x > 1\nend\nreturn ask\n", "f64", "no value at all"},
     }
     for _, case in ipairs(cases) do
-        testAssert.eq(numbersOf(case[1]), case[2], case[3])
+        assert.eq(numbersOf(case[1]), case[2], case[3])
     end
 end
 
@@ -150,41 +151,37 @@ function M.editionTwoSpellsSizedTypesShort(): nil
     local src = "local small: i32 = 1\nlocal big: u64 = 2\nlocal wide: f64 = 0.5\n"
         .. "local narrow: f32 = 0.25\nreturn small, big, wide, narrow\n"
     noErrors(src, 2, "short names resolve in edition 2")
-    testAssert.eq(#errorsOf(src, 1) > 0, true, "and are not names in edition 1")
+    assert.eq(#errorsOf(src, 1) > 0, true, "and are not names in edition 1")
 end
 
 function M.aTypeThePackageDeclaresWithABuiltinsLongNameIsThatTypeInEditionTwo(): nil
     local alias = "local type int32 = string\nlocal name: int32 = \"x\"\nreturn name\n"
-    testAssert.eq(#withCode(alias, 2, "NUPP2153"), 0, "no short name is offered for the package's own int32")
+    assert.eq(#withCode(alias, 2, "NUPP2153"), 0, "no short name is offered for the package's own int32")
     noErrors(alias, 2, "edition 2 reads it as the package's alias")
     local numbered = "local type number = string\nlocal n: number = \"x\"\nreturn n\n"
-    testAssert.eq(#withCode(numbered, 2, "NUPP2152"), 0, "a declared number is no retired number")
+    assert.eq(#withCode(numbered, 2, "NUPP2152"), 0, "a declared number is no retired number")
     noErrors(numbered, 2, "and is the package's type")
-    testAssert.eq(
-        #withCode("local small: int32 = 1\nreturn small\n", 2, "NUPP2153"),
-        1,
-        "the builtin's name is refused"
-    )
-    testAssert.eq(#errorsOf(alias, 1) > 0, true, "edition 1 still reads int32 as the builtin")
+    assert.eq(#withCode("local small: int32 = 1\nreturn small\n", 2, "NUPP2153"), 1, "the builtin's name is refused")
+    assert.eq(#errorsOf(alias, 1) > 0, true, "edition 1 still reads int32 as the builtin")
 end
 
 function M.aLongSizedNameIsRewrittenToItsShortOneInEditionTwo(): nil
     local src = "local small: int32 = 1\nlocal wide: float64 = 0.5\nreturn small, wide\n"
     local found = withCode(src, 2, "NUPP2153")
-    testAssert.eq(#found, 2, "both long names are reported")
+    assert.eq(#found, 2, "both long names are reported")
     local title, text = onlyFix(found[1])
-    testAssert.eq(text, "i32", "the fix writes the short name")
-    testAssert.eq(title, "write `i32`", "and says so")
-    testAssert.eq(select(2, onlyFix(found[2])), "f64", "for floats too")
+    assert.eq(text, "i32", "the fix writes the short name")
+    assert.eq(title, "write `i32`", "and says so")
+    assert.eq(select(2, onlyFix(found[2])), "f64", "for floats too")
     noErrors(src, 1, "edition 1 spells them long")
 end
 
 function M.theUnsizedNamesAreRetiredForTheWidthsTheyMean(): nil
     local src = "local count: integer = 1\nlocal ratio: float = 0.5\nreturn count, ratio\n"
     local found = withCode(src, 2, "NUPP2153")
-    testAssert.eq(#found, 2, "integer and float are reported")
-    testAssert.eq(select(2, onlyFix(found[1])), "i64", "integer is i64")
-    testAssert.eq(select(2, onlyFix(found[2])), "f64", "float is f64")
+    assert.eq(#found, 2, "integer and float are reported")
+    assert.eq(select(2, onlyFix(found[1])), "i64", "integer is i64")
+    assert.eq(select(2, onlyFix(found[2])), "f64", "float is f64")
     noErrors(src, 1, "edition 1 keeps them")
 end
 
@@ -195,7 +192,7 @@ function M.anIntegerConstantDefaultsToI64InEditionTwo(): nil
         return "local count = 1\nlocal function later(): " .. width .. "\n    return count\nend\nreturn later\n"
     end
 
-    testAssert.eq(#errorsOf(source("int64"), 1), 1, "edition 1 binds number")
+    assert.eq(#errorsOf(source("int64"), 1), 1, "edition 1 binds number")
     noErrors(source("i64"), 2, "edition 2 binds i64")
 end
 
@@ -212,7 +209,7 @@ function M.aConstantIsHeldToTheTypeItMeetsExactly(): nil
         "local wide = 0xffffffffffffffffULL",
     }
     for _, line in ipairs(fits) do
-        testAssert.eq(#withCode(line .. "\nreturn 0\n", 2, "NUPP2155"), 0, line)
+        assert.eq(#withCode(line .. "\nreturn 0\n", 2, "NUPP2155"), 0, line)
     end
     local refused = {
         {"local small: u8 = 256", "the constant 256 does not fit u8"},
@@ -226,11 +223,11 @@ function M.aConstantIsHeldToTheTypeItMeetsExactly(): nil
     }
     for _, case in ipairs(refused) do
         local found = withCode(case[1] .. "\nreturn 0\n", 2, "NUPP2155")
-        testAssert.eq(#found, 1, case[1])
-        testAssert.eq(found[1].message, case[2], case[1])
-        testAssert.eq(places.line(found[1], case[1] .. "\n"), 1, "at the literal")
+        assert.eq(#found, 1, case[1])
+        assert.eq(found[1].message, case[2], case[1])
+        assert.eq(places.line(found[1], case[1] .. "\n"), 1, "at the literal")
     end
-    testAssert.eq(#withCode("local count = 9223372036854775808\nreturn count\n", 1, "NUPP2155"), 0, "edition 1 rounds")
+    assert.eq(#withCode("local count = 9223372036854775808\nreturn count\n", 1, "NUPP2155"), 0, "edition 1 rounds")
 end
 
 --- `src` with the edits of `fix` made.
@@ -269,10 +266,10 @@ function M.mixingWidthsIsRefusedWithTheConversionInEditionTwo(): nil
         local head = ("local function apply(a: %s, b: %s)\n    return "):format(case[1], case[2])
         local src = head .. case[3] .. "\nend\nreturn apply\n"
         local found = withCode(src, 2, "NUPP2171")
-        testAssert.eq(#found, 1, src)
-        testAssert.eq(fixedBy(src, found[1].fixes[1]), head .. case[4] .. "\nend\nreturn apply\n", "the fix")
+        assert.eq(#found, 1, src)
+        assert.eq(fixedBy(src, found[1].fixes[1]), head .. case[4] .. "\nend\nreturn apply\n", "the fix")
         noErrors(fixedBy(src, found[1].fixes[1]), 2, "fixed")
-        testAssert.eq(
+        assert.eq(
             #withCode(src:gsub("i(%d+)", "int%1"):gsub("u(%d+)", "uint%1"):gsub("f(%d+)", "float%1"), 1, "NUPP2171"),
             0,
             "edition 1"
@@ -297,7 +294,7 @@ function M.aConstantShiftCountIsWorkedOutInWords(): nil
     }
     for count, reported in pairs(cases) do
         local src = "local word: uint64 = 1ULL\nreturn word << (" .. count .. ")\n"
-        testAssert.eq(#withCode(src, 1, "NUPP2003"), reported, src)
+        assert.eq(#withCode(src, 1, "NUPP2003"), reported, src)
     end
 end
 
@@ -310,11 +307,11 @@ function M.aValueOfAnotherWidthIsRefusedWhereItGoesInEditionTwo(): nil
     }
     for _, src in ipairs(cases) do
         local found = withCode(src, 2, "NUPP2171")
-        testAssert.eq(#found, 1, src)
+        assert.eq(#found, 1, src)
         noErrors(fixedBy(src, found[1].fixes[1]), 2, "fixed")
     end
-    testAssert.eq(#errorsOf("local count = 3\ncount = 0.5\nreturn count\n", 2) > 0, true, "a fraction for an i64")
-    testAssert.eq(#errorsOf("local function f(x: any): u8\n    return x\nend\nreturn f\n", 2) > 0, true, "any for a u8")
+    assert.eq(#errorsOf("local count = 3\ncount = 0.5\nreturn count\n", 2) > 0, true, "a fraction for an i64")
+    assert.eq(#errorsOf("local function f(x: any): u8\n    return x\nend\nreturn f\n", 2) > 0, true, "any for a u8")
 end
 
 function M.aConstantTakesTheOtherOperandsTypeInEditionTwo(): nil
@@ -335,20 +332,20 @@ function M.aConstantTakesTheOtherOperandsTypeInEditionTwo(): nil
         "const MASK = 1 << 9\nlocal a: u8 = MASK\nreturn a\n",
         "return u8(300)\n",
     }) do
-        testAssert.eq(#withCode(src, 2, "NUPP2155"), 1, src)
+        assert.eq(#withCode(src, 2, "NUPP2155"), 1, src)
     end
-    testAssert.eq(#withCode("local a: i64 = 1\nreturn a + 0.5\n", 2, "NUPP2171"), 1, "a fraction beside an i64")
+    assert.eq(#withCode("local a: i64 = 1\nreturn a + 0.5\n", 2, "NUPP2171"), 1, "a fraction beside an i64")
 end
 
 function M.slashOnIntegersIsRefusedInEditionTwo(): nil
     local head = "local function ratio(a: i64, b: i64)\n    return "
     local src = head .. "a / b\nend\nreturn ratio\n"
     local found = withCode(src, 2, "NUPP2172")
-    testAssert.eq(#found, 1, "refused")
-    testAssert.eq(#found[1].fixes, 2, "both meanings are offered")
-    testAssert.eq(fixedBy(src, found[1].fixes[1]), head .. "f64(a) / f64(b)\nend\nreturn ratio\n", "as floats")
-    testAssert.eq(fixedBy(src, found[1].fixes[2]), head .. "a // b\nend\nreturn ratio\n", "as integers")
-    testAssert.eq(#withCode("return 7 / 2\n", 2, "NUPP2172"), 1, "constants too")
+    assert.eq(#found, 1, "refused")
+    assert.eq(#found[1].fixes, 2, "both meanings are offered")
+    assert.eq(fixedBy(src, found[1].fixes[1]), head .. "f64(a) / f64(b)\nend\nreturn ratio\n", "as floats")
+    assert.eq(fixedBy(src, found[1].fixes[2]), head .. "a // b\nend\nreturn ratio\n", "as integers")
+    assert.eq(#withCode("return 7 / 2\n", 2, "NUPP2172"), 1, "constants too")
     noErrors("local a: f64 = 1.5\nreturn a / 2, 1 / 3.0\n", 2, "floats divide")
 end
 
@@ -394,10 +391,10 @@ function M.anEmptyTableWithNoTypeIsAnnotatedByItsFirstUse(): nil
     }
     for _, case in ipairs(cases) do
         local found = withCode(case[1], 2, "NUPP2154")
-        testAssert.eq(#found, 1, "an empty {} is refused\n" .. case[1])
+        assert.eq(#found, 1, "an empty {} is refused\n" .. case[1])
         local _, text = onlyFix(found[1])
-        testAssert.eq(text, case[2], "the fix annotates it by its use\n" .. case[1])
-        testAssert.eq(#withCode(case[1], 1, "NUPP2154"), 0, "edition 1 keeps the untyped table\n" .. case[1])
+        assert.eq(text, case[2], "the fix annotates it by its use\n" .. case[1])
+        assert.eq(#withCode(case[1], 1, "NUPP2154"), 0, "edition 1 keeps the untyped table\n" .. case[1])
     end
     for _, src in ipairs({
         "local names: Array<string> = {}\nreturn names\n",
@@ -408,24 +405,24 @@ function M.anEmptyTableWithNoTypeIsAnnotatedByItsFirstUse(): nil
         .. "function tools.size(text: string): i64\n    return #text\nend\nreturn use\n",
         "local function take(names: Array<string>): Array<string>\n    return names\nend\nreturn take({})\n",
     }) do
-        testAssert.eq(#withCode(src, 2, "NUPP2154"), 0, "a {} with a type to take\n" .. src)
+        assert.eq(#withCode(src, 2, "NUPP2154"), 0, "a {} with a type to take\n" .. src)
     end
 end
 
 function M.aCountThatStartsUntypedIsUntypedInEditionTwo(): nil
     local src = "local function pick(at: any, list: Array<string>): string?\n    for i = at, 3 do\n"
         .. "        return list[i] or list[at + 1] or list[-at]\n    end\n    return nil\nend\nreturn pick\n"
-    testAssert.eq(#withCode(src, 2, "NUPP2004"), 0, "edition 2 has no number for it to be")
+    assert.eq(#withCode(src, 2, "NUPP2004"), 0, "edition 2 has no number for it to be")
 end
 
 function M.aFunctionReturningAnEmptyTableNamesItsResult(): nil
     local src = "local function make()\n    return {}\nend\nreturn make\n"
     local found = withCode(src, 2, "NUPP2154")
-    testAssert.eq(#found, 1, "the empty {} is refused")
+    assert.eq(#found, 1, "the empty {} is refused")
     local _, text = onlyFix(found[1])
-    testAssert.eq(text, "): Array<any>", "the fix annotates the result")
-    testAssert.eq(#withCode(src, 1, "NUPP2154"), 0, "edition 1 returns a table")
-    testAssert.eq(#withCode("return {}\n", 2, "NUPP2154"), 0, "a module's own return is not a function's")
+    assert.eq(text, "): Array<any>", "the fix annotates the result")
+    assert.eq(#withCode(src, 1, "NUPP2154"), 0, "edition 1 returns a table")
+    assert.eq(#withCode("return {}\n", 2, "NUPP2154"), 0, "a module's own return is not a function's")
 end
 
 -- Run a source as a module of a package of `edition`, through the compiler `nupp
@@ -434,7 +431,7 @@ local function run(src: any, edition: any): ...any
     local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}, edition = " .. edition .. "}\n"})
     local path = fs.join(dir, "main.nupp")
     local result = parser.parse(src, path)
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     local env = envMod.new(dir)
     local errors = {}
     for _, diag in ipairs(loader("tests.helpers.fragment").check(result, path, env, {})) do
@@ -442,8 +439,8 @@ local function run(src: any, edition: any): ...any
             errors[#errors + 1] = diag.code .. " " .. diag.message
         end
     end
-    testAssert.eq(result.edition, edition, "checked by the package's edition")
-    testAssert.eq(#errors, 0, "check: " .. table.concat(errors, "; ") .. "\n" .. src)
+    assert.eq(result.edition, edition, "checked by the package's edition")
+    assert.eq(#errors, 0, "check: " .. table.concat(errors, "; ") .. "\n" .. src)
     local results: any = table.pack(loader("tests.program").run(result, "main", path))
     remove(dir)
 
@@ -452,17 +449,17 @@ end
 
 function M.aLocalOfATypesNameHidesTheConversionInEditionTwo(): nil
     local src = "local function u8(x: i64): string\n    return `${x}!`\nend\nreturn u8(300)\n"
-    testAssert.eq(run(src, 2), "300!", "the local is called")
+    assert.eq(run(src, 2), "300!", "the local is called")
 end
 
 function M.editionTwoIndexesFromZero(): nil
     local first, last, count = run("local a: Array<i64> = {10, 20, 30}\nreturn a[0], a[2], #a\n", 2)
-    testAssert.eq(first, 10, "a[0] is the first element")
-    testAssert.eq(last, 30, "a[2] the third")
-    testAssert.eq(count, 3, "#a still counts the elements")
+    assert.eq(first, 10, "a[0] is the first element")
+    assert.eq(last, 30, "a[2] the third")
+    assert.eq(count, 3, "#a still counts the elements")
     first, last = run("local a: {int64} = {10, 20, 30}\nreturn a[1], a[3]\n", 1)
-    testAssert.eq(first, 10, "edition 1 counts from 1")
-    testAssert.eq(last, 30, "to #a")
+    assert.eq(first, 10, "edition 1 counts from 1")
+    assert.eq(last, 30, "to #a")
 end
 
 function M.editionTwoWritesAndTuplesIndexFromZero(): nil
@@ -470,15 +467,15 @@ function M.editionTwoWritesAndTuplesIndexFromZero(): nil
         "local held: Array<i64> = {1, 2}\nlocal a = held:toList()\na[0] = 5\na[#a] = 7\nreturn a, a[0]\n",
         2
     )
-    testAssert.eq(written, 5, "a[0] = 5 writes the first element")
-    testAssert.deepeq(values, {5, 2, 7}, "into the storage edition 1 reads")
+    assert.eq(written, 5, "a[0] = 5 writes the first element")
+    assert.deepeq(values, {5, 2, 7}, "into the storage edition 1 reads")
     local name = run("local pair: {i64, string} = {1, \"ada\"}\nreturn pair[1]\n", 2)
-    testAssert.eq(name, "ada", "a tuple's second element is pair[1]")
+    assert.eq(name, "ada", "a tuple's second element is pair[1]")
 end
 
 function M.anEditionOneListReadsFromZeroInEditionTwo(): nil
     local first = run("local held: Array<i64> = {7, 8, 9}\nlocal list = held:toList()\nreturn list[0]\n", 2)
-    testAssert.eq(first, 7, "the same storage, read from 0")
+    assert.eq(first, 7, "the same storage, read from 0")
 end
 
 function M.ipairsCountsFromZeroInEditionTwo(): nil
@@ -487,15 +484,15 @@ function M.ipairsCountsFromZeroInEditionTwo(): nil
         .. "return out[0], out[1]\n",
         2
     )
-    testAssert.eq(a, 5, "the first position is 0")
-    testAssert.eq(b, 16, "and the second 1")
+    assert.eq(a, 5, "the first position is 0")
+    assert.eq(b, 16, "and the second 1")
     a, b = run(
         "local out: {int64} = {}\nfor i, v in ipairs({5, 6}) do\n    out[#out + 1] = i * 10 + v\nend\n"
         .. "return out[1], out[2]\n",
         1
     )
-    testAssert.eq(a, 15, "edition 1 counts from 1")
-    testAssert.eq(b, 26, "to #a")
+    assert.eq(a, 15, "edition 1 counts from 1")
+    assert.eq(b, 26, "to #a")
 end
 
 function M.libraryPositionsCountFromZeroInEditionTwo(): nil
@@ -504,45 +501,45 @@ function M.libraryPositionsCountFromZeroInEditionTwo(): nil
         .. "return t[0], removed, #t\n",
         2
     )
-    testAssert.eq(front, 9, "table.insert at 0 puts it first")
-    testAssert.eq(removed, 1, "table.remove at 1 takes the second")
-    testAssert.eq(count, 3, "leaving three")
+    assert.eq(front, 9, "table.insert at 0 puts it first")
+    assert.eq(removed, 1, "table.remove at 1 takes the second")
+    assert.eq(count, 3, "leaving three")
     front, removed = run(
         "local t: {int64} = {1, 2, 3}\ntable.insert(t, 1, 9)\nlocal removed = table.remove(t, 2)\n"
         .. "return t[1], removed\n",
         1
     )
-    testAssert.eq(front, 9, "edition 1 inserts at 1")
-    testAssert.eq(removed, 1, "and removes at 2")
+    assert.eq(front, 9, "edition 1 inserts at 1")
+    assert.eq(removed, 1, "and removes at 2")
     local middle, head, tail = run(
         "return (\"hello\"):sub(1, 3), string.sub(\"hello\", 0, 0), (\"hello\"):sub(-2)\n",
         2
     )
-    testAssert.eq(middle, "ell", "sub(1, 3) is positions 1 to 3 from 0")
-    testAssert.eq(head, "h", "position 0 is the first byte")
-    testAssert.eq(tail, "lo", "a negative constant still counts from the end")
-    testAssert.eq((run("return (\"hello\"):sub(1, 3)\n", 1)), "hel", "edition 1 counts from 1")
+    assert.eq(middle, "ell", "sub(1, 3) is positions 1 to 3 from 0")
+    assert.eq(head, "h", "position 0 is the first byte")
+    assert.eq(tail, "lo", "a negative constant still counts from the end")
+    assert.eq((run("return (\"hello\"):sub(1, 3)\n", 1)), "hel", "edition 1 counts from 1")
 end
 
 function M.findReportsPositionsFromZeroInEditionTwo(): nil
     local first, last = run("return string.find(\"hello\", \"ll\")\n", 2)
-    testAssert.eq(first, 2, "the match starts at position 2")
-    testAssert.eq(last, 3, "and ends at 3")
+    assert.eq(first, 2, "the match starts at position 2")
+    assert.eq(last, 3, "and ends at 3")
     first, last = run("return string.find(\"hello\", \"ll\")\n", 1)
-    testAssert.eq(first, 3, "edition 1 reports from 1")
-    testAssert.eq(last, 4, "to the last byte")
+    assert.eq(first, 3, "edition 1 reports from 1")
+    assert.eq(last, 4, "to the last byte")
     first, last = run("return (\"hello\"):find(\"l\", 3)\n", 2)
-    testAssert.eq(first, 3, "a method's init is a position from 0 too")
-    testAssert.eq(last, 3, "and so is what it reports")
+    assert.eq(first, 3, "a method's init is a position from 0 too")
+    assert.eq(last, 3, "and so is what it reports")
     local start, finish, key = run("return string.find(\"key=v\", \"(%a+)=\")\n", 2)
-    testAssert.eq(start, 0, "a match at the front starts at 0")
-    testAssert.eq(finish, 3, "its end counts from 0")
-    testAssert.eq(key, "key", "and its captures follow")
-    testAssert.eq(run("return string.find(\"abc\", \"z\")\n", 2), nil, "a miss is nil")
+    assert.eq(start, 0, "a match at the front starts at 0")
+    assert.eq(finish, 3, "its end counts from 0")
+    assert.eq(key, "key", "and its captures follow")
+    assert.eq(run("return string.find(\"abc\", \"z\")\n", 2), nil, "a miss is nil")
     local src = "local s = \"hello\"\nlocal from, to = s:find(\"ll\")\nlocal found: string? = nil\n"
         .. "if from and to then\n    found = s:sub(from, to)\nend\nreturn found\n"
-    testAssert.eq(run(src, 2), "ll", "what find reports is what sub reads")
-    testAssert.eq(run(src, 1), "ll", "in either edition")
+    assert.eq(run(src, 2), "ll", "what find reports is what sub reads")
+    assert.eq(run(src, 1), "ll", "in either edition")
 end
 
 function M.ipairsAsAValueCountsFromZeroInEditionTwo(): nil
@@ -560,31 +557,31 @@ function M.ipairsAsAValueCountsFromZeroInEditionTwo(): nil
         end)
         executable.useTyped(nil)
         assert(ok, a)
-        testAssert.eq(a, 5, "the iterator starts at position 0")
-        testAssert.eq(b, 16, "and then 1")
-        testAssert.eq(c, 15, "an edition 1 iterator of its own starts where it says")
-        testAssert.eq(d, 26, "and ends there")
+        assert.eq(a, 5, "the iterator starts at position 0")
+        assert.eq(b, 16, "and then 1")
+        assert.eq(c, 15, "an edition 1 iterator of its own starts where it says")
+        assert.eq(d, 26, "and ends there")
     end
 end
 
 function M.unpackMatchAndDecodingCountFromZeroInEditionTwo(): nil
     local a, b = run("return table.unpack({1, 2, 3}, 1, 2)\n", 2)
-    testAssert.eq(a, 2, "table.unpack's range counts from 0")
-    testAssert.eq(b, 3, "to its last position")
+    assert.eq(a, 2, "table.unpack's range counts from 0")
+    assert.eq(b, 3, "to its last position")
     a, b = run("return table.unpack({1, 2, 3}, 1, 2)\n", 1)
-    testAssert.eq(a, 1, "edition 1 counts from 1")
-    testAssert.eq(b, 2, "to its last position")
-    testAssert.eq(run("return string.match(\"a1b2\", \"%d\", 2)\n", 2), "2", "match's init is a position")
-    testAssert.eq(run("return string.match(\"a1b2\", \"%d\", 2)\n", 1), "1", "from 1 in edition 1")
+    assert.eq(a, 1, "edition 1 counts from 1")
+    assert.eq(b, 2, "to its last position")
+    assert.eq(run("return string.match(\"a1b2\", \"%d\", 2)\n", 2), "2", "match's init is a position")
+    assert.eq(run("return string.match(\"a1b2\", \"%d\", 2)\n", 1), "1", "from 1 in edition 1")
     local codepoint, after = run("return utf8.decodeat(\"A\\u{20AC}\", 1)\n", 2)
-    testAssert.eq(codepoint, 0x20ac, "decodeat reads the scalar at offset 1")
-    testAssert.eq(after, 4, "and reports the offset after it from 0")
+    assert.eq(codepoint, 0x20ac, "decodeat reads the scalar at offset 1")
+    assert.eq(after, 4, "and reports the offset after it from 0")
     codepoint, after = run("return utf8.decodeat(\"A\\u{20AC}\", 2)\n", 1)
-    testAssert.eq(codepoint, 0x20ac, "edition 1 reads it at offset 2")
-    testAssert.eq(after, 5, "and reports 5")
+    assert.eq(codepoint, 0x20ac, "edition 1 reads it at offset 2")
+    assert.eq(after, 5, "and reports 5")
     local before, at = run("local text = require(\"utf8\")\nreturn text.decodebefore(\"A\\u{20AC}\", 4)\n", 2)
-    testAssert.eq(before, 0x20ac, "decodebefore through a local binding of the module")
-    testAssert.eq(at, 1, "reports where the scalar starts, from 0")
+    assert.eq(before, 0x20ac, "decodebefore through a local binding of the module")
+    assert.eq(at, 1, "reports where the scalar starts, from 0")
 end
 
 function M.stringHelperPositionsCountFromZeroInEditionTwo(): nil
@@ -605,21 +602,21 @@ function M.stringHelperPositionsCountFromZeroInEditionTwo(): nil
         {"return utf8.offset(\"A\", 3)\n", nil, nil},
     }
     for _, case in ipairs(cases) do
-        testAssert.eq(run(case[1], 1), case[2], "edition 1\n" .. case[1])
-        testAssert.eq(run(case[1], 2), case[3], "edition 2\n" .. case[1])
+        assert.eq(run(case[1], 1), case[2], "edition 1\n" .. case[1])
+        assert.eq(run(case[1], 2), case[3], "edition 2\n" .. case[1])
     end
     local walk = "local out = \"\"\nfor at, code in (\"A\\u{20AC}B\"):codes() do\n"
         .. "    out = out .. at .. \":\" .. code .. \" \"\nend\nreturn out\n"
-    testAssert.eq(run(walk, 1), "1:65 2:8364 5:66 ", "codes counts from 1 in edition 1")
-    testAssert.eq(run(walk, 2), "0:65 1:8364 4:66 ", "and from 0 in edition 2")
+    assert.eq(run(walk, 1), "1:65 2:8364 5:66 ", "codes counts from 1 in edition 1")
+    assert.eq(run(walk, 2), "0:65 1:8364 4:66 ", "and from 0 in edition 2")
     local from = "local out = \"\"\nfor at, code in string.codes(\"abc\", 1) do\n"
         .. "    out = out .. at .. \":\" .. code .. \" \"\nend\nreturn out\n"
-    testAssert.eq(run(from, 1), "1:97 2:98 3:99 ", "codes starts at 1 in edition 1")
-    testAssert.eq(run(from, 2), "1:98 2:99 ", "and at the second byte in edition 2")
+    assert.eq(run(from, 1), "1:97 2:98 3:99 ", "codes starts at 1 in edition 1")
+    assert.eq(run(from, 2), "1:98 2:99 ", "and at the second byte in edition 2")
     local slice = "local s = \"key=value\"\nlocal at = s:index(\"=\")\nlocal rest: string? = nil\n"
         .. "if at then\n    rest = s:sub(at)\nend\nreturn rest\n"
-    testAssert.eq(run(slice, 1), "=value", "what index reports is what sub reads")
-    testAssert.eq(run(slice, 2), "=value", "in either edition")
+    assert.eq(run(slice, 1), "=value", "what index reports is what sub reads")
+    assert.eq(run(slice, 2), "=value", "in either edition")
 end
 
 function M.aPositionTheLibraryCannotMoveIsRefusedInEditionTwo(): nil
@@ -627,15 +624,15 @@ function M.aPositionTheLibraryCannotMoveIsRefusedInEditionTwo(): nil
         "local at = string.find(\"ab\", \"()b\")\nreturn at\n",
         "local at = (\"ab\"):find(\"(b)()\")\nreturn at\n",
     }) do
-        testAssert.eq(#withCode(src, 2, "NUPP2156"), 1, "refused\n" .. src)
-        testAssert.eq(#withCode(src, 1, "NUPP2156"), 0, "edition 1 reads 1-based positions\n" .. src)
+        assert.eq(#withCode(src, 2, "NUPP2156"), 1, "refused\n" .. src)
+        assert.eq(#withCode(src, 1, "NUPP2156"), 0, "edition 1 reads 1-based positions\n" .. src)
     end
     for _, src in ipairs({
         "local at = string.find(\"a()b\", \"()\", 1, true)\nreturn at\n",
         "local at = string.find(\"ab\", \"[()]b\")\nreturn at\n",
         "local at = string.find(\"ab\", \"%(%)b\")\nreturn at\n",
     }) do
-        testAssert.eq(#withCode(src, 2, "NUPP2156"), 0, "no position capture\n" .. src)
+        assert.eq(#withCode(src, 2, "NUPP2156"), 0, "no position capture\n" .. src)
     end
 end
 
@@ -652,21 +649,18 @@ local function raised(src: any, edition: any): any
 end
 
 function M.aStringMadeFromBytesIsCheckedInEditionTwo(): nil
-    testAssert.eq(run("return string.char(104, 0xC3, 0xA9)\n", 2), "h\195\169", "valid text passes")
+    assert.eq(run("return string.char(104, 0xC3, 0xA9)\n", 2), "h\195\169", "valid text passes")
     local problem = raised("return string.char(104, 255)\n", 2)
-    testAssert(problem and problem:find("invalid UTF-8", 1, true), "edition 2 refuses a byte that is not text")
-    testAssert(problem:find("`bytes`", 1, true), "and names bytes: " .. problem)
-    testAssert.eq(run("return string.char(104, 255)\n", 1), "h\255", "edition 1 keeps binary data in a string")
+    assert(problem and problem:find("invalid UTF-8", 1, true), "edition 2 refuses a byte that is not text")
+    assert(problem:find("`bytes`", 1, true), "and names bytes: " .. problem)
+    assert.eq(run("return string.char(104, 255)\n", 1), "h\255", "edition 1 keeps binary data in a string")
     local buffered = "local buffer = bytes.Buffer.create()\nlocal lease = buffer:reserve(2)\n"
         .. "do\n    local span = lease:span()\n    span[%d], span[%d] = 104, %d\nend\n"
         .. "lease:commit(2)\nreturn buffer:tostring()\n"
-    testAssert.eq(run(buffered:format(0, 1, 105), 2), "hi", "a buffer of text makes a string")
+    assert.eq(run(buffered:format(0, 1, 105), 2), "hi", "a buffer of text makes a string")
     local refused = raised(buffered:format(0, 1, 255), 2)
-    testAssert(
-        refused and refused:find("invalid UTF-8", 1, true),
-        "a buffer's bytes are checked as they become a string"
-    )
-    testAssert.eq(run(buffered:format(1, 2, 255), 1), "h\255", "edition 1 makes any string of a buffer")
+    assert(refused and refused:find("invalid UTF-8", 1, true), "a buffer's bytes are checked as they become a string")
+    assert.eq(run(buffered:format(1, 2, 255), 1), "h\255", "edition 1 makes any string of a buffer")
 end
 
 function M.aLiteralThatIsNotTextIsRefusedInEditionTwo(): nil
@@ -684,8 +678,8 @@ function M.aLiteralThatIsNotTextIsRefusedInEditionTwo(): nil
     }
     for _, src in ipairs(refused) do
         local found = withCode(src .. "\nreturn broken\n", 2, "NUPP2170")
-        testAssert.eq(#found, 1, "refused once\n" .. src)
-        testAssert.eq(#withCode(src .. "\nreturn broken\n", 1, "NUPP2170"), 0, "edition 1 keeps bytes\n" .. src)
+        assert.eq(#found, 1, "refused once\n" .. src)
+        assert.eq(#withCode(src .. "\nreturn broken\n", 1, "NUPP2170"), 0, "edition 1 keeps bytes\n" .. src)
     end
     for _, src in ipairs({
         "\"\\x7f\"",
@@ -696,7 +690,7 @@ function M.aLiteralThatIsNotTextIsRefusedInEditionTwo(): nil
         "`caf\\xc3\\xa9`",
         "`\\`\\$\\xc3\\xa9`",
     }) do
-        testAssert.eq(#withCode("return " .. src .. "\n", 2, "NUPP2170"), 0, "text\n" .. src)
+        assert.eq(#withCode("return " .. src .. "\n", 2, "NUPP2170"), 0, "text\n" .. src)
     end
 end
 
@@ -706,14 +700,14 @@ function M.aProgramThatDeclaresARecordRunsInEditionTwo(): nil
     local source = "local record Point\n    x: i64\n    names: Array<string> = {\"a\", \"b\"}\nend\n"
         .. "function Point.first(self): string\n    return self.names[0]\nend\n"
         .. "local point = Point(x = 3)\nreturn point:first() .. tostring(point.x)\n"
-    testAssert.eq(run(source, 2), "a3", "the program keeps edition 2, and its record is made")
+    assert.eq(run(source, 2), "a3", "the program keeps edition 2, and its record is made")
 end
 
 -- The standard library's own modules call these helpers, so one that required any
 -- of those would close an import cycle.
 function M.theHelpersTheCheckerCallsRequireNothing(): nil
     local source = assert(fs.readFile("src/nupp/internal/editiontwo.nupp"))
-    testAssert.eq(source:find("require%s*%("), nil, "the module stands alone")
+    assert.eq(source:find("require%s*%("), nil, "the module stands alone")
 end
 
 function M.compileTimeFunctionsCountFromZeroInEditionTwo(): nil
@@ -722,7 +716,7 @@ function M.compileTimeFunctionsCountFromZeroInEditionTwo(): nil
         .. "        if i == at then\n            last = names[i > 9 and 0 or i] .. name\n        end\n    end\n"
         .. "    local first = string.find(last, \"b\")\n    return last .. tostring(first)\nend\n"
         .. "return comptime do return pick({\"a\", \"b\"}, 1) end\n"
-    testAssert.eq(run(source, 2), "bb0", "loops, keys and reported positions")
+    assert.eq(run(source, 2), "bb0", "loops, keys and reported positions")
 end
 
 function M.aStringReadFromAFileIsCheckedInEditionTwo(): nil
@@ -735,22 +729,22 @@ function M.aStringReadFromAFileIsCheckedInEditionTwo(): nil
         ):format(path, how)
     end
 
-    testAssert.eq(run(reading(text, "f:read(\"a\")"), 2), "caf\195\169\n", "a file of text reads")
-    testAssert.eq(run(reading(binary, "f:read(\"a\")"), 1), "a\255\n", "edition 1 reads any bytes")
+    assert.eq(run(reading(text, "f:read(\"a\")"), 2), "caf\195\169\n", "a file of text reads")
+    assert.eq(run(reading(binary, "f:read(\"a\")"), 1), "a\255\n", "edition 1 reads any bytes")
     for _, how in ipairs({"f:read(\"a\")", "f:read(\"l\", \"l\")", "f:lines()()"}) do
         local problem = raised(reading(binary, how), 2)
-        testAssert(problem and problem:find("invalid UTF-8", 1, true), how .. " refuses binary data in edition 2")
+        assert(problem and problem:find("invalid UTF-8", 1, true), how .. " refuses binary data in edition 2")
     end
     local lines = ("local n = 0\nfor line in io.lines(%q) do n = n + #line end\nreturn n\n")
-    testAssert.eq(run(lines:format(text), 2), 5, "io.lines reads text")
-    testAssert(raised(lines:format(binary), 2), "io.lines refuses binary data in edition 2")
+    assert.eq(run(lines:format(text), 2), 5, "io.lines reads text")
+    assert(raised(lines:format(binary), 2), "io.lines refuses binary data in edition 2")
     remove(dir)
 end
 
 -- The call `src`'s first statement makes, checked as edition `edition`.
 local function checkedCall(src: any, edition: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     check.check(result, "test.nupp", envMod.new("."), {edition = edition})
     local stat = result.root.blocks[1].stats
     local last = stat[#stat]
@@ -771,9 +765,9 @@ end
 
 function M.aStringReceivedFromCIsCheckedInEditionTwo(): nil
     local src = "cdef function getenv(name: cstring): cstring?\nlocal home = getenv(\"HOME\")\n"
-    testAssert.eq(checkedBy(checkedCall(src, 2)), "checkedc", "a C string is checked where it arrives")
-    testAssert.eq(checkedBy(checkedCall(src, 1)), nil, "edition 1 takes it as it comes")
-    testAssert.eq(
+    assert.eq(checkedBy(checkedCall(src, 2)), "checkedc", "a C string is checked where it arrives")
+    assert.eq(checkedBy(checkedCall(src, 1)), nil, "edition 1 takes it as it comes")
+    assert.eq(
         checkedBy(checkedCall("local function name(): string return \"x\" end\nlocal got = name()\n", 2)),
         nil,
         "a Nupp function's string is text already"
@@ -799,9 +793,9 @@ function M.thePackageManifestChoosesTheEdition(): nil
         return seen
     end
 
-    testAssert.eq(codes("")["NUPP2152"], nil, "a package with no edition is edition 1")
-    testAssert.eq(codes(", edition = 1")["NUPP2152"], nil, "and so is one that names 1")
-    testAssert.eq(codes(", edition = 2")["NUPP2152"], true, "edition 2 refuses number")
+    assert.eq(codes("")["NUPP2152"], nil, "a package with no edition is edition 1")
+    assert.eq(codes(", edition = 1")["NUPP2152"], nil, "and so is one that names 1")
+    assert.eq(codes(", edition = 2")["NUPP2152"], true, "edition 2 refuses number")
 end
 
 function M.onlyThePackagesOwnModulesTakeItsEdition(): nil
@@ -810,9 +804,9 @@ function M.onlyThePackagesOwnModulesTakeItsEdition(): nil
         ["src/main.nupp"] = "return 1\n"
     })
     local env = envMod.new(dir, {config = {include = {"src"}, edition = 2}})
-    testAssert.eq(env.editionForPath(env, fs.join(dir, "src/main.nupp")), 2, "the package's module")
+    assert.eq(env.editionForPath(env, fs.join(dir, "src/main.nupp")), 2, "the package's module")
     local outside = fs.join(dir, "../elsewhere/edition.nupp")
-    testAssert.eq(env.editionForPath(env, outside), 1, "a module outside the package")
+    assert.eq(env.editionForPath(env, outside), 1, "a module outside the package")
     remove(dir)
 end
 

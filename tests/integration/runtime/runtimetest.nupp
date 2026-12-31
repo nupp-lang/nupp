@@ -137,9 +137,10 @@ end
 
 local record Impl is Labeled
     text: string
-    function label(self: any): string
-        return self.text
-    end
+end
+
+function Impl.label(self: any): string
+    return self.text
 end
 
 export function make(): Labeled

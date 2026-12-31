@@ -1,7 +1,8 @@
 -- Owners released by `affine` cleanups, as a program runs: each case notes
 -- the calls it makes, so the order owners are released in is what is held.
 -- And what `functioncleanup` refuses of a checked owner.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local program: any = loader("tests.program")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -178,7 +179,7 @@ local CASES = {
 }
 for name, case in pairs(CASES) do
     M[name] = function()
-        test.eq(trace(case[1], case[2], case[4]), case[3])
+        assert.eq(trace(case[1], case[2], case[4]), case[3])
     end
 end
 

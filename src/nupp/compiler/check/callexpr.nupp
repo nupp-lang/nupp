@@ -44,6 +44,7 @@ import nupp.compiler.types.indexedviews
 import nupp.compiler.check.surfaces
 import nupp.compiler.check.luaformat
 import nupp.compiler.standardsurface
+import nupp.compiler.check.state.{Checker, ExprHandlers}
 
 local LAYOUT_INTRINSICS: {
     [string]: string
@@ -115,7 +116,7 @@ local specializeReceiver = generics.specializeReceiver
 
 --- Whether a callee names a trusted task-scope constructor.
 --- Qualified paths and function aliases retain the identity of `coroutine.scope`.
-local function opensTaskScope(c: check.state.Checker, callee: any): boolean
+local function opensTaskScope(c: Checker, callee: any): boolean
     local identity = apiidentity.expression(c, callee)
 
     return identity == "nupp.tasks.open"
@@ -227,7 +228,7 @@ end
 
 --- Builds the declared-field specification for SoA columns.
 --- An aliased `soa.alloc` carries the same intrinsic identity.
-local function soaLayoutSpec(c: check.state.Checker, subject: Type, at: Node): any?
+local function soaLayoutSpec(c: Checker, subject: Type, at: Node): any?
     if subject.tag ~= "nominal" or subject.declKind ~= "struct" then
         c.diag("NUPP2403", at, "SoA storage requires a reified struct type", nil, {
             help = "pass ffi.typeof<Struct>() for a struct whose fields have fixed C storage"
@@ -278,7 +279,7 @@ end
 ---
 --- @param c the run's state
 --- @return the expression kinds this family answers
-export function install(c: check.state.Checker): check.state.ExprHandlers
+export function install(c: Checker): ExprHandlers
     local inferFfiIntrinsic = ffi.install(c)
 
     local handlers = {}

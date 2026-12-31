@@ -339,9 +339,19 @@ function suite.callableConstructionRetainsAllocationEffect(): nil
     assert(table.concat(errors, " "):find("constructs a managed value", 1, true))
     local _, explicitErrors = compile(
         [[
-local record R constructor(self) end end
-local function make(): R return R() end
-@noalloc do local value = make() end
+local record R
+end
+
+function R.constructor(self)
+end
+
+local function make(): R
+    return R()
+end
+
+@noalloc do
+    local value = make()
+end
 ]]
     )
     assert(#explicitErrors > 0, "an explicit constructor allocates even when its body is empty")
@@ -411,14 +421,45 @@ return Value(7).x
         ) == 7
     )
     for _, source in ipairs({
-        [[local record V @readonly x: integer constructor(self) self.x = 1 end end
-local v = V() v.x = 2]],
-        [[local record V @readonly x: integer
-constructor(self, other: V) self.x = 1 other.x = 2 end end]],
-        [[local record V @readonly x: integer
-constructor(self) self.x = 1 local function later(): nil self.x = 2 end later() end end]],
-        [[local record V @readonly x: integer
-constructor(self) self.x = 1 local self = V() self.x = 2 end end]],
+        [[local record V
+    @readonly x: integer
+end
+
+function V.constructor(self)
+    self.x = 1
+end
+local v = V()
+v.x = 2]],
+        [[local record V
+    @readonly x: integer
+end
+
+function V.constructor(self, other: V)
+    self.x = 1
+    other.x = 2
+end]],
+        [[local record V
+    @readonly x: integer
+end
+
+function V.constructor(self)
+    self.x = 1
+
+    local function later(): nil
+        self.x = 2
+    end
+
+    later()
+end]],
+        [[local record V
+    @readonly x: integer
+end
+
+function V.constructor(self)
+    self.x = 1
+    local self = V()
+    self.x = 2
+end]],
     }) do
         local _, errors = compile(source)
         assert(table.concat(errors, " "):find("read-only", 1, true), table.concat(errors, "\n"))

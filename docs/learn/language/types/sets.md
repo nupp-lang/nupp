@@ -124,11 +124,11 @@ local record Prefix is Set<integer>
     limit: integer
 end
 
-function Prefix:__contains(value: integer): boolean
+function Prefix.__contains(self, value: integer): boolean
     return value >= 1 and value <= self.limit
 end
 
-function Prefix:__len(): integer
+function Prefix.__len(self): integer
     return self.limit > 0 and self.limit or 0
 end
 
@@ -142,7 +142,7 @@ local function nextmember(state: any, previous: any): ((integer, true) | (nil))
     return nil
 end
 
-function Prefix:__pairs(): (function(any, any): ((integer, true) | (nil)), Prefix, nil)
+function Prefix.__pairs(self): (function(any, any): ((integer, true) | (nil)), Prefix, nil)
     return nextmember, self, nil
 end
 

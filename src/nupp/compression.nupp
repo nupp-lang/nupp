@@ -1,17 +1,13 @@
 @!internal
-
-local byteapi = require("nupp.io.internal.bytes")
-
-const assert2 = require("assert")
-
-local target = require("nupp.runtime.target")
+import nupp.runtime.target
+import nupp.io
+import bytes.span
+import nupp.runtime.storage
+import nupp.io.internal
+import assert
+import nupp.compression.contracts
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativecompression"
-
-const io = require("nupp.io")
-const span = require("bytes.span")
-const storage = require("nupp.runtime.storage")
-const provider = require("nupp.compression.contracts")
 
 local DEFAULT_WORKSPACE: integer = 65536
 local DEFAULT_MAX_OUTPUT: integer = 67108864
@@ -103,14 +99,14 @@ local function validProgress(value: any, maximum: integer): boolean
 end
 
 local function needsOutput(status: integer, written: integer, capacity: integer): boolean
-    return status ~= provider.needoutput or written == capacity
+    return status ~= contracts.needoutput or written == capacity
 end
 
 local function optionKey(name: string): string
     return name == "deflate-raw" and "deflateraw" or name
 end
 
-local function validateKeys(options: provider.FormatOptions?, allowed: {[string]: boolean}, what: string): nil
+local function validateKeys(options: contracts.FormatOptions?, allowed: {[string]: boolean}, what: string): nil
     if options == nil then
         return
     end
@@ -126,7 +122,7 @@ local function formatOptions(
     name: string,
     kind: string,
     common: {[string]: boolean}
-): provider.FormatOptions?
+): contracts.FormatOptions?
     local expected = optionKey(name)
     local selected: any
     for key, value in pairs(settings as {[string]: any}) do
@@ -140,7 +136,7 @@ local function formatOptions(
         end
     end
 
-    return selected as provider.FormatOptions?
+    return selected as contracts.FormatOptions?
 end
 
 local WRITER_COMMON: {[string]: boolean} = {workspacebytes = true}
@@ -148,7 +144,7 @@ local READER_COMMON: {
     [string]: boolean
 } = {workspacebytes = true, maxoutputbytes = true, maxexpansionratio = true, unbounded = true,}
 
-local function encoderOptions(settings: CompressionWriterOptions, name: string): provider.FormatOptions?
+local function encoderOptions(settings: CompressionWriterOptions, name: string): contracts.FormatOptions?
     local options = formatOptions(settings, name, "writer", WRITER_COMMON)
     if name == "zstd" then
         validateKeys(options, {level = true}, "zstd writer")
@@ -169,7 +165,7 @@ local function encoderOptions(settings: CompressionWriterOptions, name: string):
     return options
 end
 
-local function decoderOptions(settings: CompressionReaderOptions, name: string): provider.FormatOptions?
+local function decoderOptions(settings: CompressionReaderOptions, name: string): contracts.FormatOptions?
     local options = formatOptions(settings, name, "reader", READER_COMMON)
     if name == "gzip" then
         validateKeys(options, {concatenatedmembers = true}, "gzip reader")
@@ -202,12 +198,12 @@ local function closeBoth(takes first: own.Closeable, takes second: own.Closeable
 end
 
 local interface OwnedPair is own.Closeable
-    state: affine(provider.Encoder)
+    state: affine(contracts.Encoder)
     destination: affine(io.Writer)
 end
 
 local record PairOwner is OwnedPair
-    state: affine(provider.Encoder)
+    state: affine(contracts.Encoder)
     destination: affine(io.Writer)
 end
 
@@ -226,7 +222,7 @@ export interface CompressionWriter is io.Writer
 end
 
 local record Writer is CompressionWriter
-    @private state: affine(provider.Encoder)
+    @private state: affine(contracts.Encoder)
     @private destination: affine(io.Writer)
     @private output: uint8[?]
     @private capacity: integer
@@ -257,8 +253,8 @@ function Writer.writespan(exclusive self, borrows input: span.Span<uint8>): (int
         end
         if not validProgress(consumed, #remaining)
             or not validProgress(written, self.capacity)
-            or (status ~= provider.needinput and status ~= provider.needoutput)
-            or (status == provider.needinput and consumed ~= #remaining)
+            or (status ~= contracts.needinput and status ~= contracts.needoutput)
+            or (status == contracts.needinput and consumed ~= #remaining)
             or not needsOutput(status, written, self.capacity)
         then
             return nil, "compression provider reported invalid progress"
@@ -285,7 +281,7 @@ function Writer.flush(self): (boolean, string?)
             return false, reason
         end
         if not validProgress(written, self.capacity)
-            or (status ~= provider.needinput and status ~= provider.needoutput)
+            or (status ~= contracts.needinput and status ~= contracts.needoutput)
             or not needsOutput(status, written, self.capacity)
         then
             return false, "compression provider reported invalid progress"
@@ -294,7 +290,7 @@ function Writer.flush(self): (boolean, string?)
         if not ok then
             return false, why
         end
-        if status == provider.needinput then
+        if status == contracts.needinput then
             return self.destination:flush()
         end
         if written == 0 then
@@ -315,7 +311,7 @@ function Writer.finish(takes self): (boolean, string?)
                 return false, reason
             end
             if not validProgress(written, capacity)
-                or (status ~= provider.needoutput and status ~= provider.finished)
+                or (status ~= contracts.needoutput and status ~= contracts.finished)
                 or not needsOutput(status, written, capacity)
             then
                 return false, "compression provider reported invalid progress"
@@ -335,7 +331,7 @@ function Writer.finish(takes self): (boolean, string?)
                     at = at + moved
                 end
             end
-            if status == provider.finished then
+            if status == contracts.finished then
                 local ok, why = owner.destination:flush()
                 return ok, why
             end
@@ -377,7 +373,7 @@ local function abort(takes self: Writer): nil
 end
 
 local function makeWriter(
-    implementation: provider.Format,
+    implementation: contracts.Format,
     name: string,
     takes destination: io.Writer,
     options: CompressionWriterOptions?
@@ -394,7 +390,7 @@ local function makeWriter(
 end
 
 local record Reader is io.Reader
-    @private state: affine(provider.Decoder)
+    @private state: affine(contracts.Decoder)
     @private source: affine(io.Reader)
     @private input: uint8[?]
     @private capacity: integer
@@ -450,7 +446,11 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
                     return nil, reason
                 end
                 if not validProgress(written, destinationLength)
-                    or (status ~= provider.needinput and status ~= provider.needoutput and status ~= provider.finished)
+                    or (
+                        status ~= contracts.needinput
+                        and status ~= contracts.needoutput
+                        and status ~= contracts.finished
+                    )
                     or not needsOutput(status, written, destinationLength)
                 then
                     return nil, "compression provider reported invalid progress"
@@ -459,14 +459,14 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
                 if limitFailure ~= nil then
                     return nil, limitFailure
                 end
-                if status == provider.needinput then
+                if status == contracts.needinput then
                     return nil, "compressed stream ended before its trailer"
                 end
-                self.streamFinished = status == provider.finished
+                self.streamFinished = status == contracts.finished
                 if written > 0 then
                     return written, nil
                 end
-                if status == provider.needoutput then
+                if status == contracts.needoutput then
                     return nil, "compression provider made no progress"
                 end
                 self.ended = true
@@ -482,8 +482,8 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
         end
         if not validProgress(consumed, #input)
             or not validProgress(written, destinationLength)
-            or (status ~= provider.needinput and status ~= provider.needoutput and status ~= provider.finished)
-            or (status == provider.needinput and consumed ~= #input)
+            or (status ~= contracts.needinput and status ~= contracts.needoutput and status ~= contracts.finished)
+            or (status == contracts.needinput and consumed ~= #input)
             or not needsOutput(status, written, destinationLength)
         then
             return nil, "compression provider reported invalid progress"
@@ -493,7 +493,7 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
         if limitFailure ~= nil then
             return nil, limitFailure
         end
-        if status == provider.finished then
+        if status == contracts.finished then
             if self.inputAt <= self.inputLength then
                 return nil, "compressed stream has trailing bytes"
             end
@@ -523,7 +523,7 @@ end
 
 function Reader.readinto(
     exclusive self,
-    exclusive destination: byteapi.Buffer,
+    exclusive destination: internal.bytes.Buffer,
     offset: integer?,
     count: integer?
 ): (integer?, string?)
@@ -532,7 +532,7 @@ function Reader.readinto(
         error("nupp: compression Reader:readinto offset must be a non-negative integer", 2)
     end
     local wanted = positive(count, DEFAULT_WORKSPACE, "compression Reader:readinto count")
-    local lease = require("nupp.io.internal.bytes").reserveAt(destination, from as integer, wanted)
+    local lease = internal.bytes.reserveAt(destination, from as integer, wanted)
     local written: integer?
     local reason: string?
     do
@@ -578,7 +578,7 @@ function Reader.transferto(exclusive self, exclusive destination: io.Writer): (i
     end
 end
 
-require("nupp.io.internal.bytes").readercompat(Reader as table)
+internal.bytes.readercompat(Reader as table)
 
 function refill(borrows self: Reader): (boolean?, string?)
     local writable = span.writecarray(self.input, self.capacity)
@@ -615,7 +615,7 @@ export record CompressionFormat
     --- Canonical format name.
     @readonly name: string
 
-    @private implementation: provider.Format
+    @private implementation: contracts.Format
 end
 
 --- Wraps and owns a reader, validating the stream before EOF.
@@ -668,7 +668,7 @@ end
 function CompressionFormat.compress(
     self,
     borrows bytes: span.Span<uint8>,
-    exclusive destination: byteapi.Buffer,
+    exclusive destination: internal.bytes.Buffer,
     options: CompressionWriterOptions?
 ): nil
     local sink = destination:writer()
@@ -690,7 +690,7 @@ end
 function CompressionFormat.compress(
     self,
     bytes: string,
-    exclusive destination: byteapi.Buffer,
+    exclusive destination: internal.bytes.Buffer,
     options: CompressionWriterOptions?
 ): nil
     local input = span.fromstring(bytes)
@@ -700,7 +700,7 @@ end
 --- Compresses a borrowed span into a new string.
 --- @raises string when options are invalid or compression fails
 function CompressionFormat.compress(self, borrows bytes: span.Span<uint8>, options: CompressionWriterOptions?): string
-    local destination = byteapi.Buffer.create()
+    local destination = internal.bytes.Buffer.create()
     self:compress(bytes, destination, options)
     local answer = destination:tostring()
     destination:close()
@@ -721,7 +721,7 @@ end
 function CompressionFormat.decompress(
     self,
     borrows bytes: span.Span<uint8>,
-    exclusive destination: byteapi.Buffer,
+    exclusive destination: internal.bytes.Buffer,
     options: CompressionReaderOptions?
 ): nil
     local source = io.Reader.of(storage.string(bytes:ref(), #bytes))
@@ -741,7 +741,7 @@ end
 function CompressionFormat.decompress(
     self,
     bytes: string,
-    exclusive destination: byteapi.Buffer,
+    exclusive destination: internal.bytes.Buffer,
     options: CompressionReaderOptions?
 ): nil
     local input = span.fromstring(bytes)
@@ -752,7 +752,7 @@ end
 --- @raises string when options are invalid, the stream is invalid or a limit is
 ---     exceeded
 function CompressionFormat.decompress(self, borrows bytes: span.Span<uint8>, options: CompressionReaderOptions?): string
-    local destination = byteapi.Buffer.create()
+    local destination = internal.bytes.Buffer.create()
     self:decompress(bytes, destination, options)
     local answer = destination:tostring()
     destination:close()
@@ -768,7 +768,7 @@ function CompressionFormat.decompress(self, bytes: string, options: CompressionR
     return self:decompress(input, options)
 end
 
-local function validate(selected: provider.Provider): nil
+local function validate(selected: contracts.Provider): nil
     for name, implementation in pairs(selected.formats) do
         if type(name) ~= "string"
             or name == ""
@@ -791,8 +791,8 @@ local function initialize(providerName: string): nil
     if initialized then
         return
     end
-    assert2(target.host == "native", "bytes.compress: no implementation is available")
-    local selected = _G.require(providerName) as provider.Provider
+    assert(target.host == "native", "bytes.compress: no implementation is available")
+    local selected = _G.require(providerName) as contracts.Provider
     validate(selected)
     for name, implementation in pairs(selected.formats) do
         available[name] = CompressionFormat(name = name, implementation = implementation)
@@ -820,7 +820,7 @@ end
 export function formats(): {string}
     local result: {string} = {}
     if target.host == "native" then
-        for name in pairs(provider.formatids) do
+        for name in pairs(contracts.formatids) do
             result[#result + 1] = name
         end
         result[#result + 1] = "zstd"

@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- The `associated type` surface: parsing, round-tripping, formatting, erasure.
 --
 -- What an occurrence means -- stating a requirement or answering one -- is not the
@@ -24,8 +25,8 @@ end
 
 local function roundtrip(src: any): any
     local result = parse(src)
-    testAssert.eq(#result.errors, 0, "parse errors: " .. (result.errors[1] and result.errors[1].message or ""))
-    testAssert.eq(cst.textOf(result.root), src, "round trip")
+    assert.eq(#result.errors, 0, "parse errors: " .. (result.errors[1] and result.errors[1].message or ""))
+    assert.eq(cst.textOf(result.root), src, "round trip")
     return result
 end
 
@@ -64,7 +65,7 @@ function M.everyFormParsesAndRoundTrips(): nil
             "\n"
         ) .. "\n"
     )
-    testAssert.eq(kinds, "associatedDecl associatedDecl associatedDecl associatedDecl")
+    assert.eq(kinds, "associatedDecl associatedDecl associatedDecl associatedDecl")
 end
 
 function M.theBoundAndTheValueAreBothRecorded(): nil
@@ -75,12 +76,12 @@ function M.theBoundAndTheValueAreBothRecorded(): nil
         ) .. "\n"
     )
     local entry = decl.entries[1]
-    testAssert.eq(entry.name.text, "Tag")
+    assert.eq(entry.name.text, "Tag")
     assert(entry.bound, "the bound was dropped")
     assert(entry.value, "the value was dropped")
     -- `textOf` carries a node's leading trivia, so the spacing is part of it.
-    testAssert.eq((cst.textOf(entry.bound):gsub("^%s+", "")), "Named")
-    testAssert.eq((cst.textOf(entry.value):gsub("^%s+", "")), "Label")
+    assert.eq((cst.textOf(entry.bound):gsub("^%s+", "")), "Named")
+    assert.eq((cst.textOf(entry.value):gsub("^%s+", "")), "Label")
 end
 
 -- Contextual, on the same rule as the rest of the added words.
@@ -91,7 +92,7 @@ function M.aFieldMayStillBeCalledAssociatedOrType(): nil
             "\n"
         ) .. "\n"
     )
-    testAssert.eq(kinds, "fieldDecl fieldDecl")
+    assert.eq(kinds, "fieldDecl fieldDecl")
 end
 
 -- `type` has to sit on the introducer's own line, or a field named `type` following
@@ -110,7 +111,7 @@ function M.aNewlineBetweenTheWordsIsNotTheConstruct(): nil
             "\n"
         ) .. "\n"
     )
-    testAssert.eq(kinds, "fieldDecl fieldDecl fieldDecl")
+    assert.eq(kinds, "fieldDecl fieldDecl fieldDecl")
 end
 
 function M.nestedGenericBoundsAndValuesClose(): nil
@@ -156,7 +157,7 @@ function M.aMalformedMemberDoesNotSwallowTheRest(): nil
             fields = fields + 1
         end
     end
-    testAssert.eq(fields, 2, "the members after the broken one were swallowed")
+    assert.eq(fields, 2, "the members after the broken one were swallowed")
 end
 
 function M.commentsAndAnnotationsSurvive(): nil
@@ -183,10 +184,10 @@ function M.formattingIsCanonicalAndIdempotent(): nil
         "\n"
     ) .. "\n"
     local formatted, errors = fmt.format(ugly, "test.nupp")
-    testAssert.eq(#errors, 0, "formatting reported: " .. (errors[1] and errors[1].message or ""))
+    assert.eq(#errors, 0, "formatting reported: " .. (errors[1] and errors[1].message or ""))
     assert(formatted:find("associated type Tag is Named = Label", 1, true), "not canonically spaced:\n" .. formatted)
     local again = fmt.format(formatted, "test.nupp")
-    testAssert.eq(again, formatted, "formatting is not idempotent")
+    assert.eq(again, formatted, "formatting is not idempotent")
 end
 
 -- Removes the directory `dir` and what it holds.
@@ -255,11 +256,11 @@ function M.associatedDeclarationsEraseCompletely(): nil
 
     local BLUEPRINT = "; \"NUPPSAV1"
     local blueprints = 0
-    testAssert.eq(#withThem, #without, "an associated declaration made a function")
+    assert.eq(#withThem, #without, "an associated declaration made a function")
     for index, fn in ipairs(withThem) do
         local control = without[index]
-        testAssert.eq(fn.name, control.name, "function " .. index)
-        testAssert.eq(#fn.instructions, #control.instructions, "an associated declaration reached " .. fn.name)
+        assert.eq(fn.name, control.name, "function " .. index)
+        assert.eq(#fn.instructions, #control.instructions, "an associated declaration reached " .. fn.name)
         for at, instruction in ipairs(fn.instructions) do
             local text, expected = instruction.text, control.instructions[at].text
             local constant = text:find(BLUEPRINT, 1, true)
@@ -267,11 +268,11 @@ function M.associatedDeclarationsEraseCompletely(): nil
                 blueprints = blueprints + 1
                 text, expected = text:sub(1, constant - 1), expected:sub(1, constant - 1)
             end
-            testAssert.eq(text, expected, "an associated declaration reached " .. fn.name .. " at " .. at)
-            testAssert.eq(instruction.line, control.instructions[at].line, fn.name .. " line at " .. at)
+            assert.eq(text, expected, "an associated declaration reached " .. fn.name .. " at " .. at)
+            assert.eq(instruction.line, control.instructions[at].line, fn.name .. " line at " .. at)
         end
     end
-    testAssert.eq(blueprints, 1, "only the record's blueprint is left out of the comparison")
+    assert.eq(blueprints, 1, "only the record's blueprint is left out of the comparison")
 end
 
 -- An interface's own associated declarations reach nothing a chunk holds:
@@ -281,10 +282,10 @@ end
 -- to spaces of its own length, as above.
 local function generate(src: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].message or ""))
+    assert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].message or ""))
     env.loaded = {}
     local diagnostics = check.check(result, "test.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
 
     return program.image(result, "test")
 end
@@ -310,7 +311,7 @@ function M.anInterfacesAssociatedDeclarationsLeaveTheChunkUnchanged(): nil
     local withThem = generate(table.concat(iface, "\n") .. "\n")
     local without = generate(table.concat(blanked, "\n") .. "\n")
 
-    testAssert.eq(withThem, without, "an associated declaration reached the output")
+    assert.eq(withThem, without, "an associated declaration reached the output")
 end
 
 -- A record holding an associated declaration is built and read as the record
@@ -333,11 +334,11 @@ function M.aRecordHoldingAnAssociatedDeclarationRuns(): nil
         ) .. "\n",
         "test.nupp"
     )
-    testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].message or ""))
+    assert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].message or ""))
     env.loaded = {}
     local diagnostics = check.check(result, "test.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
-    testAssert.eq(program.run(result, "test"), 2, "the record's field")
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(program.run(result, "test"), 2, "the record's field")
 end
 
 function M.functionSignaturesKeepProjectionEqualities(): nil
@@ -353,20 +354,20 @@ end
     local result = roundtrip(source)
     local first, annotation, ordinary = table.unpack(result.root.blocks[1].stats)
     local equalities = first.body.equalities.equalities
-    testAssert.eq(#equalities, 2)
-    testAssert.eq((cst.textOf(equalities[1].left):gsub("^%s+", "")), "S.Item")
-    testAssert.eq((cst.textOf(equalities[1].right):gsub("^%s+", "")), "T.Item")
-    testAssert.eq((cst.textOf(equalities[2].right):gsub("^%s+", "")), "string")
-    testAssert.eq(#annotation.types[1].equalities.equalities, 1)
-    testAssert.eq(ordinary.body.equalities, nil)
+    assert.eq(#equalities, 2)
+    assert.eq((cst.textOf(equalities[1].left):gsub("^%s+", "")), "S.Item")
+    assert.eq((cst.textOf(equalities[1].right):gsub("^%s+", "")), "T.Item")
+    assert.eq((cst.textOf(equalities[2].right):gsub("^%s+", "")), "string")
+    assert.eq(#annotation.types[1].equalities.equalities, 1)
+    assert.eq(ordinary.body.equalities, nil)
     local kinds = semantic.syntaxKinds(result)
-    testAssert.eq(kinds[first.body.equalities[1]], semantic.keywordType)
-    testAssert.eq(kinds[ordinary.body.params[1].name], "parameter")
+    assert.eq(kinds[first.body.equalities[1]], semantic.keywordType)
+    assert.eq(kinds[ordinary.body.params[1].name], "parameter")
 
     local formatted, errors = fmt.format(source, "test.nupp")
-    testAssert.eq(#errors, 0)
+    assert.eq(#errors, 0)
     roundtrip(formatted)
-    testAssert.eq(fmt.format(formatted, "test.nupp"), formatted)
+    assert.eq(fmt.format(formatted, "test.nupp"), formatted)
 end
 
 function M.functionEqualitiesEraseFromTheRuntimeImage(): nil
@@ -381,7 +382,7 @@ return identity
 ]]
     local clause = "    where S.Item == string"
     local withoutEquality = withEquality:gsub(clause, string.rep(" ", #clause))
-    testAssert.eq(generate(withEquality), generate(withoutEquality), "a function equality reached the output")
+    assert.eq(generate(withEquality), generate(withoutEquality), "a function equality reached the output")
 end
 
 return M

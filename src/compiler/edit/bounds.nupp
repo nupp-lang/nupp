@@ -1,0 +1,343 @@
+-- Intraprocedural interval and current-length facts for typed block SSA.
+-- A negative key denotes an owner's mutable length. A positive bit in
+-- below[v] relates an immutable value to that owner's *current* length.
+import compiler.edit.capacity
+import compiler.edit.cons
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.refinement
+import compiler.edit.rows
+import compiler.edit.task
+
+local type Values = {[integer]: integer}
+export type State = {
+    lo: Values,
+    hi: Values,
+    length: Values,
+    below: Values
+}
+export type Facts = {
+    entries: {State},
+    removed: {[integer]: refinement.Proof},
+    safe: {[integer]: boolean},
+    exhausted: boolean,
+    work: integer
+}
+
+const MIN = math.mininteger
+const MAX = math.maxinteger
+
+local function state(): State
+    return {lo = {}, hi = {}, length = {}, below = {}}
+end
+
+local function move(to: State, dst: integer, from: State, src: integer): nil
+    to.lo[dst], to.hi[dst] = from.lo[src] or MIN, from.hi[src] or MAX
+    local owner = from.length[src]
+    if owner then
+        to.length[dst] = owner
+    else
+        to.length[dst] = nil
+    end
+    to.below[dst] = from.below[src] or 0
+end
+
+local function copy(s: State, g: control.Graph): State
+    local result = state()
+    for v = -#(g.arrays or {}), #g.body.types - 1 do
+        move(result, v, s, v)
+    end
+
+    return result
+end
+
+-- Only weaken an entry. Jump to an unbounded endpoint on the first
+-- expanding backedge so a large trip count never drives convergence.
+local function merge(g: control.Graph, old: State, nextState: State, back: boolean): boolean
+    local changed = false
+    for v = -#(g.arrays or {}), #g.body.types - 1 do
+        local low, high = nextState.lo[v] or MIN, nextState.hi[v] or MAX
+        if low < (old.lo[v] or MIN) then
+            old.lo[v] = back and MIN or low
+            changed = true
+        end
+        if high > (old.hi[v] or MAX) then
+            old.hi[v] = back and MAX or high
+            changed = true
+        end
+        if old.length[v] and old.length[v] ~= nextState.length[v] then
+            old.length[v] = nil
+            changed = true
+        end
+        local before = old.below[v] or 0
+        local after = before & (nextState.below[v] or 0)
+        if after ~= before then
+            old.below[v] = after
+            changed = true
+        end
+    end
+
+    return changed
+end
+
+local function resize(s: State, owner: integer, low: integer, high: integer): nil
+    s.lo[-owner], s.hi[-owner] = low, high
+    local keep = ~(1 << (owner - 1))
+    for v, current in pairs(s.length) do
+        if current == owner then
+            s.length[v] = nil
+        end
+    end
+    for v, mask in pairs(s.below) do
+        s.below[v] = mask & keep
+    end
+end
+
+local function refine(s: State, op: string, x: integer, y: integer): nil
+    local xl, xh, yl, yh = s.lo[x] or MIN, s.hi[x] or MAX, s.lo[y] or MIN, s.hi[y] or MAX
+    if op == "lt" then
+        s.hi[x] = math.min(xh, yh == MIN and MIN or yh - 1)
+        s.lo[y] = math.max(yl, xl == MAX and MAX or xl + 1)
+        local owner = s.length[y]
+        if owner then
+            s.below[x] = (s.below[x] or 0) | (1 << (owner - 1))
+        end
+    elseif op == "ge" then
+        s.lo[x], s.hi[y] = math.max(xl, yl), math.min(yh, xh)
+    elseif op == "eq" then
+        local low, high = math.max(xl, yl), math.min(xh, yh)
+        s.lo[x], s.lo[y], s.hi[x], s.hi[y] = low, low, high, high
+    end
+end
+
+-- The successful results lie between the saturated endpoints. The
+-- overflow exit itself disappears only if neither endpoint overflowed.
+local function arithmetic(s: State, op: rows.Operation): boolean
+    local add = op.kind == flow.ADD
+    local low, high = s.lo[op.y] or MIN, s.hi[op.y] or MAX
+    local a, b = add and low or high, add and high or low
+    local left = task.compute(op.kind, s.lo[op.x] or MIN, a)
+    local right = task.compute(op.kind, s.hi[op.x] or MAX, b)
+    s.lo[op.result] = left or ((add == (a < 0)) and MIN or MAX)
+    s.hi[op.result] = right or ((add == (b < 0)) and MIN or MAX)
+
+    return left ~= nil and right ~= nil
+end
+
+local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
+    local b = g.body
+    local op = b.operations[i]
+    local k, v, x, y = op.kind, op.result, op.x, op.y
+    if k == ir.BRANCH or k == control.JUMP or k == ir.RETURN then
+        return
+    end
+    if v >= 0 then
+        s.lo[v], s.hi[v], s.length[v], s.below[v] = nil, nil, nil, nil
+    end
+    local owner = b.numbers[i]
+    if k == ir.CONSTANT then
+        s.lo[v], s.hi[v] = owner, owner
+    elseif k == flow.LIST then
+        local size = assert(g.arrays)[owner]
+        resize(s, owner, size, size)
+    elseif k == flow.CLEAR then
+        resize(s, owner, 0, 0)
+    elseif k == ir.CALL then
+        for id, capacity_ in ipairs(g.arrays or {}) do
+            resize(s, id, 0, capacity_)
+        end
+    elseif k == flow.LENGTH then
+        s.lo[v] = math.max(0, s.lo[-owner] or MIN)
+        s.hi[v] = math.min(assert(g.arrays)[owner], s.hi[-owner] or MAX)
+        s.length[v] = owner
+    elseif k == flow.ADD or k == flow.SUB then
+        if arithmetic(s, op) and facts then
+            facts.safe[i] = true
+        end
+    elseif k == flow.ASSERT then
+        refine(s, b.names[i], x, y)
+    elseif k == flow.BOUNDS then
+        local low, high = s.lo[x] or MIN, s.hi[x] or MAX
+        local relation = (s.below[x] or 0) & (1 << (owner - 1)) ~= 0
+        if facts and s.length[y] == owner and refinement.inRange(low, high, s.lo[y] or MIN, relation) then
+            facts.removed[
+                i
+            ] = {
+                op = i,
+                index = x,
+                owner = owner,
+                lower = low,
+                upper = high,
+                length = y,
+                minimumLength = s.lo[y] or MIN,
+                relational = relation
+            }
+        end
+        -- Only the fallthrough of the guard reaches the next instruction.
+        s.lo[x] = math.max(0, low)
+        s.hi[x] = math.min(high, (s.hi[y] or MAX) - 1)
+        s.below[x] = (s.below[x] or 0) | (1 << (owner - 1))
+    end
+end
+
+local function outgoing(g: control.Graph, input: State, last: integer, n: integer): (integer, State)
+    local b = g.body
+    local tail = b.operations[last]
+    local s = copy(input, g)
+    if tail.kind == ir.BRANCH then
+        local test, name = b.operations[last - 1], b.names[last - 1]
+        if n == 2 then
+            name = name == "lt" and "ge" or "ne"
+        end
+        refine(s, name, test.x, test.y)
+    end
+    local e = tail.y + n
+    local dest = b.edges[e] + 1
+    if #g.parameters[dest] > 0 then
+        local before = copy(s, g)
+        for j, v in ipairs(g.parameters[dest]) do
+            move(s, v, before, g.arguments[e][j])
+        end
+    end
+
+    return dest, s
+end
+
+local function solve(g: control.Graph, entry: State, budget: cons.Budget): Facts
+    local entries: {State} = {entry}
+    local pending: integer = 1
+    local b = g.body
+    local facts: Facts = {entries = entries, removed = {}, safe = {}, exhausted = false, work = 0}
+    while pending ~= 0 do
+        for id, block in ipairs(b.blocks) do
+            local mask = 1 << (id - 1)
+            if pending & mask ~= 0 then
+                pending = pending & ~mask
+                local s = copy(entries[id], g)
+                local last = block.first + block.count
+                for i = block.first + 1, last do
+                    cons.charge(budget)
+                    step(g, s, i, nil)
+                end
+                local k = b.operations[last].kind
+                for n = 1, k == ir.BRANCH and 2 or (k == control.JUMP and 1 or 0) do
+                    cons.charge(budget)
+                    local dest, edge = outgoing(g, s, last, n)
+                    local prior = entries[dest]
+                    if not prior then
+                        entries[dest] = edge
+                    end
+                    if not prior or merge(g, prior, edge, dest <= id) then
+                        pending = pending | (1 << (dest - 1))
+                    end
+                end
+            end
+        end
+    end
+    -- No tentative decision made during iteration survives into this pass.
+    for id, block in ipairs(b.blocks) do
+        local s = copy(entries[id], g)
+        for i = block.first + 1, block.first + block.count do
+            cons.charge(budget)
+            step(g, s, i, facts)
+        end
+    end
+
+    return facts
+end
+
+-- Signature facts can seed entry here once the type system provides them.
+export function analyze(g: control.Graph, limit: integer): Facts
+    -- Resuming a child can replace a jump argument with its result.
+    -- Keep all guards until the resume schema contributes those facts.
+    if g.waits then
+        return {entries = {}, removed = {}, safe = {}, work = 0, exhausted = true}
+    end
+    local units = math.min(capacity.WORK, math.max(0, limit))
+    local budget: cons.Budget = {left = units}
+    local ok, result = pcall(solve, g, state(), budget)
+    if not ok then
+        if result ~= "sharing budget" then
+            error(result, 0)
+        end
+        return {entries = {}, removed = {}, safe = {}, work = units, exhausted = true}
+    end
+    local facts = result as Facts
+    facts.work = units - budget.left
+
+    return facts
+end
+
+-- Effects and array storage use the same certificate. Keep all owner
+-- identities stable across compaction, including accesses through aliases.
+export function failure(g: control.Graph, facts: Facts): integer?
+    for i, op in ipairs(g.body.operations) do
+        local k = op.kind
+        if k == flow.BOUNDS and not facts.removed[i]
+            or k == flow.ASSERT
+            or (k == flow.ADD or k == flow.SUB) and not facts.safe[i]
+        then
+            return i
+        end
+    end
+
+    return nil
+end
+
+export function reduce(g: control.Graph, facts: Facts): control.Graph
+    if g.waits or facts.exhausted or (next(facts.removed) == nil and next(facts.safe) == nil) then
+        return g
+    end
+    local b = g.body
+    local out: rows.Body = {
+        arity = b.arity,
+        blocks = {},
+        types = b.types,
+        operations = {},
+        numbers = {},
+        positions = {},
+        names = {},
+        edges = b.edges,
+        framed = true,
+        first = b.first
+    }
+    local safe: {[integer]: boolean} = {}
+    local accesses: {[integer]: refinement.Proof} = {}
+    for id, block in ipairs(b.blocks) do
+        local start = #out.operations
+        for i = block.first + 1, block.first + block.count do
+            local op = b.operations[i]
+            local proof = facts.removed[i]
+            if proof then
+                assert(op.kind == flow.BOUNDS and proof.op == i and proof.owner == b.numbers[i] and proof.index == op.x)
+                local access = b.operations[i + 1]
+                assert(
+                    (access.kind == flow.LOAD or access.kind == flow.STORE)
+                    and access.x == proof.index
+                    and b.numbers[i + 1] == proof.owner
+                )
+                accesses[#out.operations + 1] = proof
+            else
+                local j = #out.operations + 1
+                out.operations[
+                    j
+                ], out.numbers[j], out.positions[j], out.names[j] = op, b.numbers[i], b.positions[i], b.names[i]
+                if facts.safe[i] then
+                    assert(op.kind == flow.ADD or op.kind == flow.SUB)
+                    safe[j] = true
+                end
+            end
+        end
+        out.blocks[id] = {first = start, count = #out.operations - start}
+    end
+
+    return {
+        body = out,
+        parameters = g.parameters,
+        arguments = g.arguments,
+        arrays = g.arrays,
+        safe = safe,
+        accesses = accesses
+    }
+end

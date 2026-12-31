@@ -91,7 +91,10 @@ record api.Point
     x: number
 end
 
-function api.Point:twice(): number return self.x * 2 end
+function api.Point.twice(self): number
+    return self.x * 2
+end
+
 return api
 ]=]
     )
@@ -179,9 +182,11 @@ api.answer = 42
 function api.make(): api.Point
     return api.Point(x = api.answer)
 end
+
 function api.readPoint(instance: api.Point): integer
     return instance.x
 end
+
 return api
 ]=]
     test.eq(refactor.plan(source).reason, "exported record needs a caller identity audit")
@@ -244,22 +249,34 @@ local closed: integer = 0
 record api.Point
     x: integer
 end
-function api.Point:twice(): integer return self.x * 2 end
+function api.Point.twice(self): integer
+    return self.x * 2
+end
+
 const api.answer = 42
 function api.even(n: integer): boolean
     return n == 0 or api.odd(n - 1)
 end
+
 function api.odd(n: integer): boolean
     return n ~= 0 and api.even(n - 1)
 end
-function api.close(takes point: api.Point): nil closed += point.x end
+
+function api.close(takes point: api.Point): nil
+    closed += point.x
+end
+
 function api.make(): affine(api.Point, api.close)
     return api.Point(x = api.answer)
 end
+
 function api.discard(): integer
-    do local value = api.make() end
+    do
+        local value = api.make()
+    end
     return closed
 end
+
 return api
 ]=]
     local saved = package.loaded.sample

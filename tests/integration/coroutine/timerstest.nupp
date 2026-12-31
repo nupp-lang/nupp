@@ -1,4 +1,5 @@
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 -- The one clock, and the one timer source behind every wait.
 --
@@ -81,7 +82,7 @@ function M.invalidDurationsAndDeadlinesAreRefused(): nil
     }) do
         for _, bad in ipairs({-1, -0.5, math.huge, notANumber}) do
             local ok, problem = pcall(operation.call, bad)
-            testAssert.eq(ok, false, operation.name .. " accepted " .. tostring(bad))
+            assert.eq(ok, false, operation.name .. " accepted " .. tostring(bad))
             assert(
                 tostring(problem):find("finite non-negative", 1, true) ~= nil,
                 operation.name .. " did not explain its refusal: " .. tostring(problem)
@@ -100,7 +101,7 @@ function M.pendingTimersFireInDeadlineOrder(): nil
     end
     time.sleepuntil(started + 60)
     suspensionHost.poll()
-    testAssert.deepeq(order, {20, 40, 60}, "timers should fire in deadline order")
+    assert.deepeq(order, {20, 40, 60}, "timers should fire in deadline order")
 end
 
 function M.anAbandonedWaitTakesItsTimerWithIt(): nil
@@ -115,8 +116,8 @@ function M.anAbandonedWaitTakesItsTimerWithIt(): nil
             return "fast"
         end,
     })
-    testAssert.eq(answer, "fast", "the wrong branch won")
-    testAssert.eq(which, 2, "the winner was reported as the wrong branch")
+    assert.eq(answer, "fast", "the wrong branch won")
+    assert.eq(which, 2, "the winner was reported as the wrong branch")
     assert(os.monotonic() - started < 500, "the race waited for the loser's timer")
 
     -- The loser's entry must be gone rather than merely ignored: a stale entry
@@ -134,7 +135,7 @@ function M.wakeAtCallbacksAndCancellationAreExactlyOnce(): nil
     cancel()
     cancel()
     suspensionHost.poll()
-    testAssert.eq(cancelledCalls, 0, "a cancelled deadline still fired")
+    assert.eq(cancelledCalls, 0, "a cancelled deadline still fired")
 
     local calls = 0
     local completed
@@ -145,8 +146,8 @@ function M.wakeAtCallbacksAndCancellationAreExactlyOnce(): nil
     suspensionHost.poll()
     suspensionHost.poll()
     cancelCompleted()
-    testAssert.eq(calls, 1, "one deadline fired more than once")
-    testAssert.eq(completed, true, "the native timer did not report completion")
+    assert.eq(calls, 1, "one deadline fired more than once")
+    assert.eq(completed, true, "the native timer did not report completion")
 end
 
 function M.independentCoroutinesDoNotInheritEachOthersTaskDeadlines(): nil
@@ -169,7 +170,7 @@ function M.independentCoroutinesDoNotInheritEachOthersTaskDeadlines(): nil
     assert(secondDeadline > firstDeadline + 50000, "an independent coroutine inherited another coroutine's deadline")
     assert(coroutine.resume(second), "the second coroutine did not settle its scope")
     assert(coroutine.resume(first), "the first coroutine did not settle its scope")
-    testAssert.eq(tasks.deadline(), nil, "an independent scope leaked onto the main thread")
+    assert.eq(tasks.deadline(), nil, "an independent scope leaked onto the main thread")
 end
 
 function M.aSleepInsideAHandlerParksRatherThanBlocking(): nil
@@ -196,17 +197,17 @@ function M.aSleepInsideAHandlerParksRatherThanBlocking(): nil
         handling:close()
     end
 
-    testAssert.eq(parked, 1, "the sleep did not reach the installed handler")
+    assert.eq(parked, 1, "the sleep did not reach the installed handler")
     assert(os.monotonic() - started >= 25, "the parked sleep returned early")
 end
 
 function M.timeSelectsTheRustBaseProvider(): nil
     local feature = assert(native.feature("native.time"))
-    testAssert.eq(feature.provider, "nupp_native", "time provider")
-    testAssert.eq(feature.providerDriver, "native-rust", "time provider driver")
-    testAssert.eq(feature.providerFeature, "base", "time provider feature")
-    testAssert.eq(feature.host, "native-time", "time is linked into every native host")
-    testAssert.deepeq(native.requiredHostFeatureNames({["native.time"] = true}), {"native-time"})
+    assert.eq(feature.provider, "nupp_native", "time provider")
+    assert.eq(feature.providerDriver, "native-rust", "time provider driver")
+    assert.eq(feature.providerFeature, "base", "time provider feature")
+    assert.eq(feature.host, "native-time", "time is linked into every native host")
+    assert.deepeq(native.requiredHostFeatureNames({["native.time"] = true}), {"native-time"})
     local expanded = native.expand({["native.time"] = true})
     assert(expanded["runtime.native"], "time omitted the Rust ABI runtime")
 end

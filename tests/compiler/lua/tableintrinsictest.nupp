@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
-local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")
@@ -11,9 +12,9 @@ local env = envMod.new(HERE .. "/..")
 
 local function run(src: any): ...any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors")
+    assert.eq(#result.errors, 0, "syntax errors")
     local diags = check.check(result, "test.nupp", env, check.library("tableintrinsictest"))
-    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
+    assert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
 
     return program.run(result, "table_intrinsic_test", "test.nupp")
 end
@@ -28,8 +29,8 @@ local result = table.move(values, 1, 3, 2)
 return values, result == values
 ]]
     )
-    testAssert.eq(same, true)
-    testAssert.deepeq(values, {1, 1, 2, 3})
+    assert.eq(same, true)
+    assert.deepeq(values, {1, 1, 2, 3})
     values, same = run(
         [[
 local values: {integer} = {1, 2, 3, 4}
@@ -37,8 +38,8 @@ local result = table.move(values, 2, 4, 1, nil)
 return values, result == values
 ]]
     )
-    testAssert.eq(same, true)
-    testAssert.deepeq(values, {2, 3, 4, 4})
+    assert.eq(same, true)
+    assert.deepeq(values, {2, 3, 4, 4})
     local source, destination, returned = run(
         [[
 local source: const {integer} = {7, 8, 9}
@@ -47,9 +48,9 @@ local result = table.move(source, 1, 3, 2, destination)
 return source, destination, result == destination
 ]]
     )
-    testAssert.eq(returned, true)
-    testAssert.deepeq(source, {7, 8, 9})
-    testAssert.deepeq(destination, {1, 7, 8, 9})
+    assert.eq(returned, true)
+    assert.deepeq(source, {7, 8, 9})
+    assert.deepeq(destination, {1, 7, 8, 9})
 end
 
 function M.tableMoveKeepsEmptyMissingAndNonpositiveKeyRanges(): nil
@@ -63,17 +64,17 @@ local empty = table.move(source, 2, 1, 10, destination)
 return destination, result == destination, empty == destination and destination[10] == nil
 ]]
     )
-    testAssert.eq(same, true)
-    testAssert.eq(unchanged, true)
-    testAssert.deepeq(destination, {1, 2, 3, 6, 7, 8})
+    assert.eq(same, true)
+    assert.eq(unchanged, true)
+    assert.deepeq(destination, {1, 2, 3, 6, 7, 8})
     local copied = table.move({9}, 1, 3, 1, {1, 2, 3})
-    testAssert.eq(copied[1], 9)
-    testAssert.eq(legacy.rawget(copied, 2), nil)
-    testAssert.eq(legacy.rawget(copied, 3), nil)
+    assert.eq(copied[1], 9)
+    assert.eq(legacy.rawget(copied, 2), nil)
+    assert.eq(legacy.rawget(copied, 3), nil)
     local untypedMove: any = table.move
     local ok, problem = pcall(untypedMove, {}, "not a number", 1, 1)
-    testAssert.eq(ok, false)
-    testAssert.matches(tostring(problem), "number expected")
+    assert.eq(ok, false)
+    assert.matches(tostring(problem), "number expected")
 end
 
 -- base-passes: Dense moves must preserve identity and clear copied holes.
@@ -88,8 +89,8 @@ table.move(source, 1, 3, 1, destination)
 return same, rawget(destination, 2) == nil and destination[3] == "three"
 ]]
     )
-    testAssert.eq(same, true)
-    testAssert.eq(cleared, true)
+    assert.eq(same, true)
+    assert.eq(cleared, true)
 end
 
 function M.loadingTheTableExtensionsPreservesCoreMove(): nil
@@ -109,10 +110,10 @@ function M.loadingTheTableExtensionsPreservesCoreMove(): nil
             captured[index] = value
         end
     })
-    testAssert.eq(move(source, 1, 1, 3, destination), destination)
-    testAssert.eq(captured[3], "from meta")
-    testAssert.eq(reads, 1)
-    testAssert.eq(writes, 1)
+    assert.eq(move(source, 1, 1, 3, destination), destination)
+    assert.eq(captured[3], "from meta")
+    assert.eq(reads, 1)
+    assert.eq(writes, 1)
 end
 
 -- base-passes: The fast path must defer to the existing index and newindex hooks.
@@ -133,9 +134,9 @@ table.move(source, 1, 3, 1, target)
 return rawget(captured, 2) as string?, read, written
 ]]
     )
-    testAssert.eq(wrote, "from meta")
-    testAssert.eq(read, 1)
-    testAssert.eq(written, 3)
+    assert.eq(wrote, "from meta")
+    assert.eq(read, 1)
+    assert.eq(written, 3)
 end
 
 -- base-passes: Bulk moves must keep young values reachable from an older table.
@@ -156,8 +157,8 @@ collectgarbage("collect")
 return destination[1].label as integer, destination[384].label as integer
 ]]
     )
-    testAssert.eq(first, 1)
-    testAssert.eq(last, 384)
+    assert.eq(first, 1)
+    assert.eq(last, 384)
 end
 
 function M.tableMoveKeepsAdjacentInt64EndpointKeys(): nil
@@ -172,9 +173,9 @@ local result = table.move(source, first, last, first, destination)
 return result == destination, destination[first], destination[last]
 ]]
     )
-    testAssert.eq(same, true)
-    testAssert.eq(first, 17)
-    testAssert.eq(last, 29)
+    assert.eq(same, true)
+    assert.eq(first, 17)
+    assert.eq(last, 29)
 end
 
 function M.tableNewAndClearRun(): nil
@@ -189,8 +190,8 @@ function M.tableNewAndClearRun(): nil
         "\n"
     )
     local first, second = run(src)
-    testAssert.eq(next(first), nil, "first table was cleared")
-    testAssert.eq(next(second), nil, "second table was cleared")
+    assert.eq(next(first), nil, "first table was cleared")
+    assert.eq(next(second), nil, "second table was cleared")
 end
 
 function M.tableFillUsesInclusiveRawRanges(): nil
@@ -216,13 +217,13 @@ return rawget(data, "named") as string, shared, rawget(data, 2) as string?, rawg
     rawget(data, 7) as string, rawget(data, 0x7fffffffffffffff) as string, seen
 ]]
     )
-    testAssert.eq(unchanged, "preserved")
-    testAssert.eq(shared, true)
-    testAssert.eq(first, nil)
-    testAssert.eq(middle, nil)
-    testAssert.eq(last, "tail")
-    testAssert.eq(wide, "wide")
-    testAssert.eq(calls, 0)
+    assert.eq(unchanged, "preserved")
+    assert.eq(shared, true)
+    assert.eq(first, nil)
+    assert.eq(middle, nil)
+    assert.eq(last, "tail")
+    assert.eq(wide, "wide")
+    assert.eq(calls, 0)
 end
 
 function M.tableFillChecksItsBoundsAndReceiverBeforeWriting(): nil
@@ -240,14 +241,14 @@ local set = pcall(fill, table.createset(1, 2), true, 1, 2)
 return start, last, fractional, oversized, frozen, set, data[1], data[2]
 ]]
     )
-    testAssert.eq(start, false)
-    testAssert.eq(last, false)
-    testAssert.eq(fractional, false)
-    testAssert.eq(oversized, false)
-    testAssert.eq(frozen, false)
-    testAssert.eq(set, false)
-    testAssert.eq(first, "one")
-    testAssert.eq(second, "two")
+    assert.eq(start, false)
+    assert.eq(last, false)
+    assert.eq(fractional, false)
+    assert.eq(oversized, false)
+    assert.eq(frozen, false)
+    assert.eq(set, false)
+    assert.eq(first, "one")
+    assert.eq(second, "two")
 end
 
 function M.tableFillChecksGeneralIntegerIndexers(): nil
@@ -258,8 +259,8 @@ table.fill(data, "filled", 4, 6)
 return data[6], data[3]
 ]]
     )
-    testAssert.eq(value, "filled")
-    testAssert.eq(before, nil)
+    assert.eq(value, "filled")
+    assert.eq(before, nil)
 
     local source = [[
 local data: {[integer]: string} = {}
@@ -272,12 +273,12 @@ end
 table.fill(Closed(label = "fixed"), "changed")
 ]]
     local result = parser.parse(source, "test.nupp")
-    testAssert.eq(#result.errors, 0)
+    assert.eq(#result.errors, 0)
     local diagnostics = check.check(result, "test.nupp", env)
-    testAssert.eq(#diagnostics, 3)
-    testAssert.eq(diagnostics[1].code, "NUPP2006")
-    testAssert.eq(diagnostics[2].code, "NUPP2006")
-    testAssert.eq(diagnostics[3].code, "NUPP2006")
+    assert.eq(#diagnostics, 3)
+    assert.eq(diagnostics[1].code, "NUPP2006")
+    assert.eq(diagnostics[2].code, "NUPP2006")
+    assert.eq(diagnostics[3].code, "NUPP2006")
 end
 
 function M.tableReserveAndCapacityKeepIndependentRegions(): nil
@@ -310,12 +311,12 @@ return empty, sequence, hash, retained, cleared,
     afterSeq == seq and afterRec == rec and entries[1] == "again"
 ]]
     )
-    testAssert.eq(empty, true)
-    testAssert.eq(sequence, true)
-    testAssert.eq(hash, true)
-    testAssert.eq(retained, true)
-    testAssert.eq(cleared, true)
-    testAssert.eq(same, true)
+    assert.eq(empty, true)
+    assert.eq(sequence, true)
+    assert.eq(hash, true)
+    assert.eq(retained, true)
+    assert.eq(cleared, true)
+    assert.eq(same, true)
 end
 
 function M.tableReserveRejectsInvalidRequestsBeforeGrowth(): nil
@@ -337,8 +338,8 @@ return not (negative or fraction or huge or frozen or set),
     seq == 8 and rec == 2 and entries[1] == "kept"
 ]]
     )
-    testAssert.eq(rejected, true)
-    testAssert.eq(untouched, true)
+    assert.eq(rejected, true)
+    assert.eq(untouched, true)
 end
 
 function M.tableReserveKeepsYoungReferencesInRehashedTables(): nil
@@ -359,8 +360,8 @@ collectgarbage("collect")
 return entries[-287].label as string, entries[-1] == "old" and rawget(entries, 1) == nil
 ]]
     )
-    testAssert.eq(retained, "young")
-    testAssert.eq(unchanged, true)
+    assert.eq(retained, "young")
+    assert.eq(unchanged, true)
 end
 
 function M.leavesAShadowedTableAlone(): nil
@@ -376,9 +377,9 @@ function M.leavesAShadowedTableAlone(): nil
         "\n"
     )
     local first, second, third = run(src)
-    testAssert.eq(first, 7, "shadowed new result")
-    testAssert.eq(second, 8, "shadowed clear result")
-    testAssert.eq(third, 9, "shadowed clone result")
+    assert.eq(first, 7, "shadowed new result")
+    assert.eq(second, 8, "shadowed clear result")
+    assert.eq(third, 9, "shadowed clone result")
 end
 
 function M.sourceNamesLikeTheIntrinsicsSurvive(): nil
@@ -396,11 +397,11 @@ function M.sourceNamesLikeTheIntrinsicsSurvive(): nil
         "\n"
     )
     local first, second, third, remaining, copied = run(src)
-    testAssert.eq(first, "new", "source new name survives")
-    testAssert.eq(second, "clear", "source clear name survives")
-    testAssert.eq(third, "clone", "source clone name survives")
-    testAssert.eq(remaining, nil, "table.clear still clears")
-    testAssert.eq(copied, true, "table.clone still copies")
+    assert.eq(first, "new", "source new name survives")
+    assert.eq(second, "clear", "source clear name survives")
+    assert.eq(third, "clone", "source clone name survives")
+    assert.eq(remaining, nil, "table.clear still clears")
+    assert.eq(copied, true, "table.clone still copies")
 end
 
 function M.clonesOneLevelDeep(): nil
@@ -416,9 +417,9 @@ function M.clonesOneLevelDeep(): nil
         "\n"
     )
     local source, copy, other = run(src)
-    testAssert.eq(other, 2, "every clone call runs")
-    testAssert.eq(source.kind, "point", "the original keeps its own keys")
-    testAssert.eq(copy.kind, "moved", "the copy takes its own keys")
+    assert.eq(other, 2, "every clone call runs")
+    assert.eq(source.kind, "point", "the original keeps its own keys")
+    assert.eq(copy.kind, "moved", "the copy takes its own keys")
     assert(legacy.rawequal(source.inner, copy.inner), "a nested table stays shared")
 end
 
@@ -432,8 +433,8 @@ function M.cloneCarriesTheMetatableAcross(): nil
         "\n"
     )
     local absent, shared = run(src)
-    testAssert.eq(absent, "from base", "__index still answers for the copy")
-    testAssert.eq(shared, true, "the copy shares the metatable it was cloned from")
+    assert.eq(absent, "from base", "__index still answers for the copy")
+    assert.eq(shared, true, "the copy shares the metatable it was cloned from")
 end
 
 -- base-passes: The unchanged clone path must retain weak-value semantics.
@@ -452,8 +453,8 @@ collectgarbage("collect")
 return shared, rawget(copy, 1) == nil
 ]]
     )
-    testAssert.eq(held, true)
-    testAssert.eq(collected, true)
+    assert.eq(held, true)
+    assert.eq(collected, true)
 end
 
 -- These ask whether the table has room before anything else reads it.
@@ -463,7 +464,7 @@ function M.growingAValueThatIsNoTableRaises(): nil
             local ok, message = run(
                 ("local list: any = %s\nreturn pcall(function(): nil table.%s end)"):format(value, call)
             )
-            testAssert.eq(ok, false, call .. " of " .. value)
+            assert.eq(ok, false, call .. " of " .. value)
             assert(
                 tostring(message):find("table expected", 1, true),
                 call .. " of " .. value .. ": " .. tostring(message)

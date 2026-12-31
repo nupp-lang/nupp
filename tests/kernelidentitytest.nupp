@@ -101,9 +101,10 @@ end
 export record Box<T>
     held: T
 end
-export function Point:moved(by: integer): Point
+export function Point.moved(self, by: integer): Point
     return Point(x = self.x + by)
 end
+
 export function boxed(point: Point): Box<Point>
     return Box(held = point)
 end

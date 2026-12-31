@@ -173,7 +173,7 @@ end
 local held = Decoder.decode
 ]]
         ),
-        "NUPP2126:5"
+        "NUPP2126:12"
     )
 end
 
@@ -220,9 +220,9 @@ end
 
 local decoder = Decoder()
 ]]
-    assert.eq(diagnostics(declaration .. "decoder:decode(true)"), "NUPP2125:6")
-    assert.eq(diagnostics(declaration .. "local value: any = 1\ndecoder:decode(value)"), "NUPP2126:7")
-    assert.eq(diagnostics(declaration .. "local held = decoder.decode"), "NUPP2126:6")
+    assert.eq(diagnostics(declaration .. "decoder:decode(true)"), "NUPP2125:13")
+    assert.eq(diagnostics(declaration .. "local value: any = 1\ndecoder:decode(value)"), "NUPP2126:14")
+    assert.eq(diagnostics(declaration .. "local held = decoder.decode"), "NUPP2126:13")
 end
 
 function M.returnTypesDoNotCreateMethodOverloads(): nil
@@ -241,7 +241,7 @@ function Bad.get(self, value: string): integer
 end
 ]]
         ),
-        "NUPP2118:3"
+        "NUPP2118:8"
     )
 end
 
@@ -497,7 +497,7 @@ function Missing.decode(self, text: string): string
 end
 ]]
         ),
-        "NUPP2118:5"
+        "NUPP2118:4"
     )
 
     assert.eq(
@@ -527,7 +527,7 @@ function Wrong.decode(self, text: string): integer
 end
 ]]
         ),
-        "NUPP2118:7"
+        "NUPP2118:20"
     )
 end
 

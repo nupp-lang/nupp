@@ -1,5 +1,5 @@
-local core = require("nupp.serde.internal.value")
-local errors = require("nupp.serde.internal.errors")
+import nupp.serde.internal.errors
+import nupp.serde.internal.value.{Discard}
 
 --- Discards a value a codec decoded and then has to reject, returning the
 --- failure to raise.
@@ -11,7 +11,7 @@ local errors = require("nupp.serde.internal.errors")
 --- @param value the value to discard
 --- @param cause why it is being rejected
 --- @return the failure to raise
-export function discardfailed<T>(owner: core.Discard<T>, takes value: T, cause: unknown): unknown
+export function discardfailed<T>(owner: Discard<T>, takes value: T, cause: unknown): unknown
     local ok, problem = pcall(owner.discard, owner, value)
     if ok then
         return cause

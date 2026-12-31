@@ -21,12 +21,11 @@ a device attached.
 
 SDL3 is opened by the first [](provider) `open`, never by loading this module.
 ]]
-
-local contracts = require("nupp.gamepad.contracts")
-local slots = require("nupp.gamepad.table")
-local types = require("nupp.gamepad.types")
-local sdl = require("nupp.runtime.provider.sdl")
-local sdlruntime = require("nupp.runtime.provider.sdlruntime")
+import nupp.gamepad.contracts
+import nupp.gamepad.types
+import nupp.runtime.provider.sdl
+import nupp.runtime.provider.sdlruntime
+import nupp.gamepad
 
 -- `SDL_GamepadButton`, by value from zero.
 local BUTTONS = {
@@ -155,14 +154,14 @@ end
 export function create(backend: Backend): contracts.Provider
     local active = false
 
-    local function open(): slots.Handle
+    local function open(): gamepad.table.Handle
         if active then
             error("io.gamepad.open: the gamepad subsystem is already open", 0)
         end
         sdl.library()
         sdl.sethint(sdl.HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1")
         sdlruntime.acquire(sdl.INIT_GAMEPAD)
-        local table = slots.create()
+        local table = gamepad.table.create()
         local devices: {[integer]: Device} = {}
 
         local function added(id: integer): nil
@@ -228,7 +227,7 @@ export function create(backend: Backend): contracts.Provider
         local attachment = sdlruntime.attach()
         active = true
 
-        return slots.open(table, function(): nil
+        return gamepad.table.open(table, function(): nil
             unroute()
             for id in pairs(devices) do
                 removed(id)

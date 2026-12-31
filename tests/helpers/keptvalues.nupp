@@ -7,7 +7,7 @@ loop. So the program counts what a loop allocates with the collector stopped.
 A second loop makes the same objects and keeps none. Optimized code makes none of them,
 which shows that it was the optimizer's code the first loop ran in.
 ]]
-local test = require("assert")
+import assert
 
 const OBJECTS = 20000
 
@@ -73,5 +73,5 @@ export function check(answer: string): nil
     local least = OBJECTS * OBJECT_BYTES // 1024
     assert((tonumber(kept) as number) >= least, "objects given to `keep` were not made: " .. answer)
     assert((tonumber(dropped) as number) < least // 4, "the optimizer's code did not run: " .. answer)
-    test.eq(tonumber(last), OBJECTS + 1, "the last object kept")
+    assert.eq(tonumber(last), OBJECTS + 1, "the last object kept")
 end

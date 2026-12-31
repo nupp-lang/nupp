@@ -24,6 +24,7 @@ import nupp.compiler.types
 import nupp.compiler.check.modulesurface
 import nupp.compiler.types.fixedwidth
 import nupp.compiler.check.syntaxreads
+import nupp.compiler.check.state.{Checker, StatHandlers}
 
 local type View = syntaxview.View
 
@@ -117,7 +118,7 @@ local function writesName(view: View, body: cst.Node?, name: string): boolean
 end
 
 --- Whether `name` resolves to a local rather than a project global at this point.
-local function isLocal(c: check.state.Checker, name: string): boolean
+local function isLocal(c: Checker, name: string): boolean
     local scope = c.scope
     while scope do
         if scope.vars and scope.vars[name] then
@@ -133,7 +134,7 @@ end
 ---
 --- @param c the run's state
 --- @return the statement kinds this family answers
-export function install(c: check.state.Checker): check.state.StatHandlers
+export function install(c: Checker): StatHandlers
     local view = c.view
 
     -- A type constructor cannot in general prove the exact bound of the handle it

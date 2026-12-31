@@ -3,10 +3,10 @@ Hot-reload cases' projects, sessions and watching runs. A case wrapped by
 `guard` closes the watching runs it opened, leaves the project it entered,
 restores the core compiler's environment and removes the projects it made.
 ]]
+import assert
 
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
-local testAssert = require("assert")
 local fs: any = loader("nupp.compiler.fs")
 local hotSession: any = loader("nupp.tools.hotsession")
 local compiler: any = loader("nupp.compiler.vm.corechunk")
@@ -167,8 +167,8 @@ export function commit(state: any, source: any): ...any
             2
         )
     end
-    testAssert.eq(result.generation, before + 1, "committed generation")
-    testAssert.eq(state.reload.generation(), before + 1, "the running generation")
+    assert.eq(result.generation, before + 1, "committed generation")
+    assert.eq(state.reload.generation(), before + 1, "the running generation")
 
     return result
 end

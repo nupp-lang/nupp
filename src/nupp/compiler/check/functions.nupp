@@ -20,6 +20,7 @@ import nupp.compiler.check.typeequalities
 import nupp.compiler.check.comptimefunction
 import nupp.compiler.check.prefercomptime
 import nupp.compiler.check.syntaxreads
+import nupp.compiler.check.state.{Checker, StatHandlers}
 
 local type View = syntaxview.View
 
@@ -66,7 +67,7 @@ local function constSelf(view: View, explicitSelf: any): boolean
     return annotation ~= nil and syntaxreads.kind(view, annotation) == "tconst"
 end
 
-local function receiverContract(c: check.state.Checker, body: any, owner: Type, explicitSelf: any): Type
+local function receiverContract(c: Checker, body: any, owner: Type, explicitSelf: any): Type
     local view = c.view
     local contract = constSelf(view, explicitSelf) and types.constOf(owner) or owner
     local annotation = explicitSelf
@@ -310,7 +311,7 @@ end
 ---
 --- @param c the run's state
 --- @return the statement kinds this family answers
-export function install(c: check.state.Checker): check.state.StatHandlers
+export function install(c: Checker): StatHandlers
     local view = c.view
 
     local ownershipState, pointerShaped = c.ownershipState, c.pointerShaped

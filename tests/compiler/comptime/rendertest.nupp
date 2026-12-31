@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- A body rendered to run while a program is compiled keeps all of what it says.
 --
 -- A sample holds each kind of statement and expression the parser makes. What
@@ -166,7 +167,7 @@ end
 -- A sample's body, rendered.
 local function rendered(source: string, kinds: any, said: {[string]: integer}): string
     local tree = parser.parse("local function sample(...: any): any " .. source .. "\nend", "sample.nupp")
-    testAssert.eq(#tree.errors, 0, "a sample parses: " .. source)
+    assert.eq(#tree.errors, 0, "a sample parses: " .. source)
     local declaration: any = nil
     for _, stat in ipairs(tree.root) do
         declaration = declaration or not cst.isToken(stat) and stat.kind == "localFuncStmt" and stat or nil
@@ -202,7 +203,7 @@ function M.aBodySaysWhatItSaidOrIsRefused(): nil
             wrong[#wrong + 1] = "not refused: " .. source
         end
     end
-    testAssert.eq(table.concat(wrong, "\n"), "")
+    assert.eq(table.concat(wrong, "\n"), "")
 end
 
 -- The statement and expression kinds the tree's module declares, each with
@@ -258,7 +259,7 @@ function M.everyKindAndPartHasASample(): nil
         end
     end
     table.sort(missing)
-    testAssert.eq(table.concat(missing, "\n"), "")
+    assert.eq(table.concat(missing, "\n"), "")
     assert(count > 60, "the tree's module declares its kinds as this reads them, not " .. count)
 end
 

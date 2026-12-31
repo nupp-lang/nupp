@@ -421,8 +421,8 @@ In a separate fixture-only experiment the guard `i < n` proves the unit
 increment safe. Replacing just its overflow branch with equal-width
 padding changed time by −4.2% (−18.8 to +0.3%) and −0.2% (−1.3 to
 +1.2%). This holds layout fixed and leaves the cold stub in place.
-Keep the original checks in the compiler and defer general proofs to
-source loops and variable indexing.
+Milestone 3 kept the original checks. Milestone 5 applies proofs to
+source loops with variable indexing.
 
 All 20 file transfers passed again. With the size check, the two
 suspending fragments used 604 + 236 ARM64 bytes and 657 + 233 x64 bytes.
@@ -503,9 +503,66 @@ A helper body edit can reuse callers at unchanged slots. A changed signature
 or frame requirement is checked before a cache hit.
 
 The existing selectors still handle return trees and straight-line ownership.
-The parser does not yet combine these loops with suspension or variable
-indexing. Add the explicit bounds operations and proof pass together with
-variable indices as specified in [Bounds checks and proofs](compiler-reset.md#bounds-checks-and-proofs).
+Milestone 4 stopped at scalar loops. Suspension across a source loop
+remains open.
+
+## Milestone 5 measurements
+
+The [indexing driver](../../../../bench/first-edit/indexing.nupp) builds
+eight functions on the MacBook Pro. Its timed function writes each index
+into an eight-element local array and reads it back. Both targets keep
+the loop condition. The optimized loop has no bounds branch on either
+access and no overflow branch on the increment.
+
+```sh
+INDEX_TIMINGS=1 ./bin/nupp run bench/first-edit/indexing.nupp
+```
+
+| Target and mode | Fresh (ms) | Edit (ms) | Undo (ms) | All code (bytes) | Loop function (bytes) | Run (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARM64 checked | 8.67 | 6.82 | 5.95 | 1,220 | 292 | 14.00 |
+| ARM64 optimized | 8.87 | 6.84 | 5.91 | 1,124 | 220 | 11.34 |
+| x64 checked | 8.70 | 6.72 | 5.99 | 1,184 | 276 | 21.41 |
+| x64 optimized | 8.18 | 6.47 | 5.89 | 1,092 | 207 | 19.38 |
+
+Times are medians of five samples after one warmup on December 31, 2026.
+Compilation starts with source in memory and one worker. A fresh build
+checks eight functions, an initializer edit checks one and undo checks
+none. Both modes compute facts for effects, so the difference measures
+the cost of applying proofs along with normal timing variation. The
+experiment does not isolate the cost of analysis. Code sizes exclude
+slot padding, the caller and signing.
+
+Each execution includes launch, two million calls and output. The driver
+alternates launch order. Elapsed time fell 19% on ARM64 and 9.5% on x64
+under Rosetta. These results cover this small loop on one machine.
+The 18 probes per mode and target check results, status and source sites,
+including a clear through an alias between the loop condition and load.
+
+### What proves an access
+
+Every subscript produces a guard. For [source loops](compiler-reset.md#bounds-checks-and-proofs)
+each guard reads the current length of the array shared by all its aliases.
+The [analysis](../../../../src/compiler/edit/bounds.nupp) tracks signed
+ranges and comparisons with that length. A clear invalidates those
+relations for the owner. Calls conservatively invalidate them for every
+array. A saved integer length still describes the value read earlier.
+
+Every incoming edge must support a fact at a join. A growing interval
+widens at a back edge. Reduction starts after convergence and records
+the original guard, index, owner, length and evidence for each bound.
+Effects and the storage verifier use those results. The
+[certificate checker](../../../../tests/compiler/ir/boundscheck.nupp)
+checks block entries against every predecessor and checks each proposed
+removal against the original operations. Exceeding 8,192 work units
+discards partial results. Unproved accesses retain their runtime checks.
+A possible failure in an `@noraise` function produces a diagnostic.
+
+The current slice supports local `Array<i64>` literals with fixed
+capacity, aliases, indexed reads and writes, length and `clear()`.
+Straight-line ownership uses the same range test with literal widths
+and keeps the original cleanup order. Array parameters, growth and
+proofs across suspension or function boundaries remain open.
 
 ## Evidence from the loop
 

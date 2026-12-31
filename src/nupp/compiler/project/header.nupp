@@ -310,7 +310,10 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
     for index, token in ipairs(tokens) do
         local path: string? = token.kind == "name" and holders[token.text] or nil
         local before = index > 1 and tokens[index - 1].kind or ""
-        if path ~= nil and before ~= "." and before ~= ":" then
+        -- A name after `:` is an annotation, and a module named only there is still
+        -- read: `direction: internal.value.Direction`. A method's name follows `:` too,
+        -- and no path follows it.
+        if path ~= nil and before ~= "." then
             local reached: string = path
             local at = index as integer
             while tokens[at + 1] and tokens[at + 1].kind == "." and tokens[at + 2] and tokens[at + 2].kind == "name" do

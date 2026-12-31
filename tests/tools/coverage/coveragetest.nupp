@@ -144,10 +144,10 @@ local FIXTURE = table.concat(
     {
         "local record Counter",
         "    count: integer",
+        "end",
         "",
-        "    function bump(self): nil",
-        "        self.count = self.count + 1",
-        "    end",
+        "function Counter.bump(self): nil",
+        "    self.count = self.count + 1",
         "end",
         "",
         "local function classify(n: integer): string",

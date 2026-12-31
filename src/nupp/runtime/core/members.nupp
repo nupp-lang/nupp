@@ -21,19 +21,18 @@ whether an optional number is there, or 0. What it is, is one of the kinds below
 what nupp.runtime.core.dynamic's `is` tells it by, with `BUILTIN` for one of those that no
 layout stands for. A method has the dynamic value of its function for where it is.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const claims = require("nupp.runtime.vm.claims")
-const ownershipcheck = require("nupp.runtime.vm.ownershipcheck")
-const nativeobjects = require("nupp.runtime.vm.nativeobjects")
-const claimtables = require("nupp.runtime.core.claimtables")
-const classes = require("nupp.runtime.core.classes")
-const codes = require("nupp.runtime.core.nativecodes")
-const dynamic = require("nupp.runtime.core.dynamic")
-const nativeclaims = require("nupp.runtime.core.claims")
-const strings = require("nupp.runtime.core.corestrings")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.claims
+import nupp.runtime.vm.ownershipcheck
+import nupp.runtime.vm.nativeobjects
+import nupp.runtime.core.claimtables
+import nupp.runtime.core.classes
+import nupp.runtime.core.dynamic
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.nativecodes
+import nupp.runtime.core
+import nupp.runtime.core.corestrings
 
 --- The kinds. Those up to `F32` are the ones a small number has in its word.
 export const I8: uint64 = 1ULL
@@ -76,16 +75,16 @@ const TAG_SMALL: uint64 = 0x7ffe000000000000ULL
 
 -- Where the member called `key` is in the data at `members`, or 0.
 local function named(members: uint64, key: uint64): uint64
-    local name = strings.header(key)
+    local name = corestrings.header(key)
     if name == 0ULL then
         return 0ULL
     end
-    local count = native.load64(native.pointer(members), COUNT_AT)
+    local count = intrinsics.load64(intrinsics.pointer(members), COUNT_AT)
     local at = members + FIRST_AT
     local index: uint64 = 0ULL
     while index < count do
-        local other = native.load64(native.pointer(at), 0)
-        if other == key or strings.equal(other & values.PAYLOAD, name) then
+        local other = intrinsics.load64(intrinsics.pointer(at), 0)
+        if other == key or corestrings.equal(other & values.PAYLOAD, name) then
             return at
         end
         at = at + MEMBER_BYTES
@@ -97,16 +96,16 @@ end
 
 -- The bits of the number of kind `kind` at `at`, with zeros above them.
 local function numberAt(kind: uint64, at: uint64): uint64
-    local from = native.pointer(at)
+    local from = intrinsics.pointer(at)
     if kind <= U8 or kind == BOOLEAN then
-        return native.word(native.load8(from, 0)) & 0xffULL
+        return intrinsics.word(intrinsics.load8(from, 0)) & 0xffULL
     elseif kind <= U16 then
-        return native.word(native.load16(from, 0)) & 0xffffULL
+        return intrinsics.word(intrinsics.load16(from, 0)) & 0xffffULL
     elseif kind <= F32 then
-        return native.word(native.load32(from, 0)) & values.LOW_WORD
+        return intrinsics.word(intrinsics.load32(from, 0)) & values.LOW_WORD
     end
 
-    return native.load64(from, 0)
+    return intrinsics.load64(from, 0)
 end
 
 -- The dynamic value of what is at `at`, which `what` says, with a claim that is the
@@ -144,7 +143,7 @@ end
 local function elementOf(ctx: voidptr, q: claims.Queue*, list: uint64, what: uint64, key: uint64): uint64
     local position = claimtables.positionOf(claimtables.plain(key))
     @unsafe do
-        local o = native.pointer(list) as heap.Header*
+        local o = intrinsics.pointer(list) as heap.Header*
         if position == 0ULL or position > o.auxLen then
             return values.NIL
         end
@@ -158,27 +157,27 @@ end
 --- that is the caller's.
 export function read(ctx: voidptr, object: uint64, key: uint64): uint64
     @unsafe do
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
         local members = classes.membersOf(q, object)
         if members == 0ULL then
             return values.NIL
         end
-        local element = native.load64(native.pointer(members), ELEMENT_AT)
-        if element ~= 0ULL and strings.header(key) == 0ULL then
+        local element = intrinsics.load64(intrinsics.pointer(members), ELEMENT_AT)
+        if element ~= 0ULL and corestrings.header(key) == 0ULL then
             return elementOf(ctx, q, object, element, key)
         end
         local member = named(members, key)
         if member == 0ULL then
             return values.NIL
         end
-        local place = native.load64(native.pointer(member), PLACE_AT)
-        local what = native.load64(native.pointer(member), WHAT_AT)
+        local place = intrinsics.load64(intrinsics.pointer(member), PLACE_AT)
+        local what = intrinsics.load64(intrinsics.pointer(member), WHAT_AT)
         if what & KIND_MASK == METHOD then
             claims.retain(q, place)
             return place
         end
         local mark = place >> HIGH_SHIFT
-        if mark ~= 0ULL and native.load8(native.pointer(object + mark), 0) == 0 then
+        if mark ~= 0ULL and intrinsics.load8(intrinsics.pointer(object + mark), 0) == 0 then
             return values.NIL
         end
 
@@ -196,7 +195,7 @@ export function after(ctx: voidptr, object: uint64, key: uint64): uint64
         return 0ULL
     end
     @unsafe do
-        local members = classes.membersOf(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, object)
+        local members = classes.membersOf(intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*, object)
         if members == 0ULL then
             return ABSENT
         end
@@ -212,12 +211,12 @@ end
 --- The name of member `place` of `object`, or nil past the last.
 export function nameAt(ctx: voidptr, object: uint64, place: uint64): uint64
     @unsafe do
-        local members = classes.membersOf(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, object)
-        if members == 0ULL or place >= native.load64(native.pointer(members), COUNT_AT) then
+        local members = classes.membersOf(intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*, object)
+        if members == 0ULL or place >= intrinsics.load64(intrinsics.pointer(members), COUNT_AT) then
             return values.NIL
         end
 
-        return native.load64(native.pointer(members + FIRST_AT + place * MEMBER_BYTES), 0)
+        return intrinsics.load64(intrinsics.pointer(members + FIRST_AT + place * MEMBER_BYTES), 0)
     end
 end
 
@@ -240,7 +239,7 @@ local function admits(ctx: voidptr, what: uint64, value: uint64): boolean
 
     local wanted = what >> HIGH_SHIFT
     if kind ~= REFERENCE then
-        wanted = codes.INTEGER
+        wanted = nativecodes.INTEGER
     elseif what & BUILTIN ~= 0ULL then
         wanted = wanted | FIRST_BUILTIN
     end
@@ -250,19 +249,19 @@ end
 
 -- Puts a number or a boolean in the place at `at`.
 local function putNumber(ctx: voidptr, kind: uint64, at: uint64, value: uint64): nil
-    local to = native.pointer(at)
+    local to = intrinsics.pointer(at)
     if kind == BOOLEAN then
-        native.store8(to, 0, native.asWord(value == values.TRUE))
+        intrinsics.store8(to, 0, intrinsics.asWord(value == values.TRUE))
     elseif kind <= U8 then
-        native.store8(to, 0, value & 0xffULL)
+        intrinsics.store8(to, 0, value & 0xffULL)
     elseif kind <= U16 then
-        native.store16(to, 0, value & 0xffffULL)
+        intrinsics.store16(to, 0, value & 0xffffULL)
     elseif kind <= F32 then
-        native.store32(to, 0, native.index(value & values.LOW_WORD))
+        intrinsics.store32(to, 0, intrinsics.index(value & values.LOW_WORD))
     elseif kind <= U64 then
-        native.store64(to, 0, dynamic.unbox(ctx, value))
+        intrinsics.store64(to, 0, dynamic.unbox(ctx, value))
     else
-        native.store64(to, 0, value)
+        intrinsics.store64(to, 0, value)
     end
 end
 
@@ -277,8 +276,8 @@ export const OWNER_CYCLE: uint64 = 9ULL
 --- answers `WRITTEN`, or why it didn't. Then the claims stay the caller's.
 export function write(ctx: voidptr, object: uint64, key: uint64, value: uint64): uint64
     @unsafe do
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local h = intrinsics.pointer(core.claims.heapOf(ctx)) as heap.Heap*
+        local q = intrinsics.pointer(core.claims.queueOf(ctx)) as claims.Queue*
         local members = classes.membersOf(q, object)
         if members == 0ULL then
             return NO_FIELD
@@ -287,8 +286,8 @@ export function write(ctx: voidptr, object: uint64, key: uint64, value: uint64):
         if member == 0ULL then
             return NO_FIELD
         end
-        local place = native.load64(native.pointer(member), PLACE_AT)
-        local what = native.load64(native.pointer(member), WHAT_AT)
+        local place = intrinsics.load64(intrinsics.pointer(member), PLACE_AT)
+        local what = intrinsics.load64(intrinsics.pointer(member), WHAT_AT)
         if not admits(ctx, what, value) then
             return NO_FIELD
         end
@@ -300,7 +299,7 @@ export function write(ctx: voidptr, object: uint64, key: uint64, value: uint64):
         local at = object + (place & values.LOW_WORD)
         local mark = place >> HIGH_SHIFT
         if mark ~= 0ULL then
-            native.store8(native.pointer(object + mark), 0, native.asWord(value ~= values.NIL))
+            intrinsics.store8(intrinsics.pointer(object + mark), 0, intrinsics.asWord(value ~= values.NIL))
         end
         if kind == ANY then
             claims.replaceWithin(h, q, object, at, value)

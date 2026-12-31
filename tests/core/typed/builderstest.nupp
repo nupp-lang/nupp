@@ -1,7 +1,7 @@
 -- The release backend's graph builders, generated from the interpreter's handlers
 -- (nupp.build.declarations.builders), and the walk that calls them
 -- (nupp.core.optimize.construct): one builder call for each instruction.
-local test = require("assert")
+import assert
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.
@@ -91,12 +91,12 @@ local function requireOneCallEach(code: any): any
     local result = build(code)
     local calls = 0
     for index, blocks in ipairs(result.blocks) do
-        test(#blocks <= 1, "instruction " .. index .. " is built once")
+        assert(#blocks <= 1, "instruction " .. index .. " is built once")
         if #blocks == 1 and built()[code[index][1]] ~= nil then
             calls += 1
         end
     end
-    test.eq(result.built, calls, "one builder call for each instruction reached")
+    assert.eq(result.built, calls, "one builder call for each instruction reached")
     passes.run(result.graph)
     flatverify.verify(result.graph)
     boundscheck.check(result.graph)
@@ -113,7 +113,7 @@ function M.everyHandlerHasABuilder(): nil
         end
     end
     table.sort(missing)
-    test.eq(table.concat(missing, " "), "")
+    assert.eq(table.concat(missing, " "), "")
 end
 
 -- A comparison's handler stores a lane's mask in both arms of an `if`.
@@ -132,7 +132,7 @@ function M.bothArmsOfABranchAreBuilt(): nil
             stores += 1
         end
     end
-    test.eq(stores, 4, "a store for each lane in each arm")
+    assert.eq(stores, 4, "a store for each lane in each arm")
 end
 
 -- The graph works out both sides of `and`, so a division it may not reach would trap.
@@ -141,7 +141,7 @@ function M.aDivisionAndMaySkipIsRefused(): nil
     local changed, times = (
         sources.families[path] as string
     ):gsub("if right == 0 then", "if right ~= 0 and left // right == 0 then", 1)
-    test.eq(times, 1, "a check of the divisor")
+    assert.eq(times, 1, "a check of the divisor")
     local families: {[string]: string} = {}
     for name, text in pairs(sources.families) do
         families[name] = text
@@ -157,8 +157,8 @@ function M.aDivisionAndMaySkipIsRefused(): nil
         ["DIV.I64"] = true,
         ["IDIV.I64"] = true
     })
-    test(not ok, "the division is refused")
-    test(tostring(problem):find("needs an `if` of its own", 1, true) ~= nil, tostring(problem))
+    assert(not ok, "the division is refused")
+    assert(tostring(problem):find("needs an `if` of its own", 1, true) ~= nil, tostring(problem))
 end
 
 -- A float in a record moves with every bit, as a float or as a word holding its
@@ -173,15 +173,15 @@ function M.aFloatFieldKeepsItsBits(): nil
     local loaded, stored = 0, 0
     for id = 1, #g.operations do
         local name = g.operations[id]
-        test(name ~= "NativeIntToFloat" and name ~= "NativeFloatToInt", name)
+        assert(name ~= "NativeIntToFloat" and name ~= "NativeFloatToInt", name)
         if name == "NativeLoad" and g.kinds[g.results[id]] == "float64" or name == "NativeFloatFromBits" then
             loaded += 1
         elseif name == "NativeStore" and g.kinds[flat.argument(g, id, 3)] == "float64" or name == "NativeFloatBits" then
             stored += 1
         end
     end
-    test.eq(loaded, 1)
-    test.eq(stored, 1)
+    assert.eq(loaded, 1)
+    assert.eq(stored, 1)
 end
 
 -- Sums the integers below the first argument.
@@ -201,7 +201,7 @@ const LOOP = {
 
 function M.aLoopOverDynamicDataIsNotUnrolled(): nil
     local result = requireOneCallEach(LOOP)
-    test.eq(result.built, #LOOP)
+    assert.eq(result.built, #LOOP)
     -- The header is reached from ahead of the loop and from its end.
     local header = result.blocks[5][1]
     local ways = 0
@@ -211,7 +211,7 @@ function M.aLoopOverDynamicDataIsNotUnrolled(): nil
             ways += 1
         end
     end
-    test.eq(ways, 2)
+    assert.eq(ways, 2)
 end
 
 -- How often the blocks of `g` read whether another thread cancelled.
@@ -246,24 +246,24 @@ function M.aLoopsOwnJumpStaysInTheGraph(): nil
     for at = 1, #g.heads do
         leaves += g.terminators[at] == "leave" and 1 or 0
     end
-    test.eq(ways, 2, "it is reached from ahead of the loop and from its end")
-    test.eq(leaves, 2, "a way out for a cancellation and one for the rest")
-    test.eq(next(result.resumes), nil, "none back in")
-    test.eq(polls(g), 1)
+    assert.eq(ways, 2, "it is reached from ahead of the loop and from its end")
+    assert.eq(leaves, 2, "a way out for a cancellation and one for the rest")
+    assert.eq(next(result.resumes), nil, "none back in")
+    assert.eq(polls(g), 1)
     passes.run(g)
     flatverify.verify(g)
     boundscheck.check(g)
-    test.eq(polls(g), 1, "it stays whole, and no pass takes out what it asks each turn")
+    assert.eq(polls(g), 1, "it stays whole, and no pass takes out what it asks each turn")
 end
 
 -- What unboxes the arguments of an untyped call is ahead of the typed entry,
 -- and only the interpreter runs it.
 function M.aGraphStartsAtTheTypedEntry(): nil
     local result = requireOneCallEach({{"ENTER", 1, 0, 0, 2, 0}, {"UNBOX.I", 0, 1, 0}, {"BOX.I", 0, 0}, {"PANIC", 0}})
-    test.eq(result.entry, 2 * staged.INSTRUCTION_BYTES)
-    test.eq(result.built, 2)
-    test.eq(#result.blocks[1], 0)
-    test.eq(#result.blocks[2], 0)
+    assert.eq(result.entry, 2 * staged.INSTRUCTION_BYTES)
+    assert.eq(result.built, 2)
+    assert.eq(#result.blocks[1], 0)
+    assert.eq(#result.blocks[2], 0)
 end
 
 -- A typed call reads its callee once and has it again where it is refused, past the
@@ -278,7 +278,7 @@ function M.aTypedCallKeepsItsCalleeInItsSlot(): nil
             held = table.concat(slots as {integer}, " ")
         end
     end
-    test.eq(held, "0")
+    assert.eq(held, "0")
 end
 
 -- The runtime turns down all the code an image carries where it knows no function of a
@@ -320,7 +320,7 @@ function M.everyFunctionABuilderCallsIsOneTheRuntimeKnows(): nil
         for word in pairs(words) do
             local called, helper = calls[word], bodies[word]
             if called ~= nil then
-                test(known[called], opcode .. " calls " .. called)
+                assert(known[called], opcode .. " calls " .. called)
             elseif helper ~= nil and not seen[word] then
                 seen[word] = true
                 check(opcode, helper, seen)
@@ -336,7 +336,7 @@ function M.everyFunctionABuilderCallsIsOneTheRuntimeKnows(): nil
             checked += 1
         end
     end
-    test(checked > 100, checked .. " builders were checked")
+    assert(checked > 100, checked .. " builders were checked")
 end
 
 -- What the inliner calls of the runtime is passed as many arguments as its C takes, but
@@ -368,8 +368,8 @@ function M.aBuiltInCallPassesWhatTheRuntimeTakes(): nil
             }
         end
     })
-    test.eq(result.inlined, 1)
-    test.eq(takes["nupp.runtime.core.guestops.callValue"], 7)
+    assert.eq(result.inlined, 1)
+    assert.eq(takes["nupp.runtime.core.guestops.callValue"], 7)
     local g = result.graph
     local seen: {[string]: boolean} = {}
     for id, name in ipairs(g.operations) do
@@ -378,11 +378,14 @@ function M.aBuiltInCallPassesWhatTheRuntimeTakes(): nil
             local full = callee.module .. "." .. callee.name
             seen[full] = true
             if takes[full] ~= nil then
-                test.eq(#callee.params, takes[full], full)
+                assert.eq(#callee.params, takes[full], full)
             end
         end
     end
-    test(seen["nupp.runtime.core.guestops.inlines"] and seen["nupp.runtime.core.guestops.callValue"], "both are called")
+    assert(
+        seen["nupp.runtime.core.guestops.inlines"] and seen["nupp.runtime.core.guestops.callValue"],
+        "both are called"
+    )
 end
 
 -- A graph that has grown large has no more calls built in.
@@ -416,9 +419,9 @@ function M.aLargeGraphHasNoMoreCallsBuiltIn(): nil
         }).inlined
     end
 
-    test.eq(inlined(2), 2)
+    assert.eq(inlined(2), 2)
     local many = inlined(80)
-    test(many > 2 and many < 80, "built in: " .. many)
+    assert(many > 2 and many < 80, "built in: " .. many)
 end
 
 -- A C function is called with its signature's place in the pool, the slot of its own
@@ -434,7 +437,7 @@ function M.aForeignCallNamesItsSlots(): nil
             end
         end
     end
-    test.eq(table.concat(passed, " "), "9 2 1")
+    assert.eq(table.concat(passed, " "), "9 2 1")
 end
 
 -- What `verify` says of `g`, "" when it holds.
@@ -462,12 +465,12 @@ local function passing(kind: string, by: string?): any
 end
 
 function M.aTypedValueReachesABoxedParameterOnlyBoxed(): nil
-    test.eq(problemWith(passing("uint64")), "")
-    test.eq(problemWith(passing("value", "ValueOf")), "")
+    assert.eq(problemWith(passing("uint64")), "")
+    assert.eq(problemWith(passing("value", "ValueOf")), "")
     local unboxed = problemWith(passing("value"))
-    test(unboxed:find("reaches a boxed parameter without ValueOf", 1, true) ~= nil, unboxed)
+    assert(unboxed:find("reaches a boxed parameter without ValueOf", 1, true) ~= nil, unboxed)
     local changed = problemWith(passing("int64"))
-    test(changed:find("uint64 value 1 reaches a int64 parameter", 1, true) ~= nil, changed)
+    assert(changed:find("uint64 value 1 reaches a int64 parameter", 1, true) ~= nil, changed)
 end
 
 -- The operations of block `at` of `g`, in order.
@@ -490,16 +493,16 @@ function M.aPassInsertsRemovesAndMovesInPlace(): nil
     flat.terminate(g, first, "jump", {}, {second}, 0)
     local last = flat.append(g, second, "INot", "uint64", 0, 1)
     flat.terminate(g, second, "return", {g.results[last]}, {}, 0)
-    test.eq(problemWith(g), "")
+    assert.eq(problemWith(g), "")
     flat.insert(g, sum, "INot", "uint64", 0, 1)
     flat.prepend(g, first, "NativeConstant", "uint64", 0, 2)
-    test.eq(operationsOf(g, first), "NativeConstant NativeConstant INot IAdd")
-    test.eq(problemWith(g), "")
+    assert.eq(operationsOf(g, first), "NativeConstant NativeConstant INot IAdd")
+    assert.eq(problemWith(g), "")
     flat.remove(g, sum)
     flat.moveTo(g, one, second)
-    test.eq(operationsOf(g, first), "NativeConstant INot")
-    test.eq(operationsOf(g, second), "INot NativeConstant")
-    test.eq(problemWith(g), "")
+    assert.eq(operationsOf(g, first), "NativeConstant INot")
+    assert.eq(operationsOf(g, second), "INot NativeConstant")
+    assert.eq(problemWith(g), "")
 end
 
 -- What `(value inner first) outer second` adds to `value` once it is one sum, and what
@@ -514,20 +517,20 @@ local function added(inner: string, first: integer, outer: string, second: integ
     local total = flat.append(g, block, outer, "int64", 0, g.results[sum], g.results[two])
     flat.terminate(g, block, "return", {g.results[total]}, {}, 0)
     local from, apart = words.shifted(g, g.results[total])
-    test.eq(arithmetic.run(g), true)
-    test.eq(problemWith(g), "")
-    test.eq(g.operations[total], "IAdd")
-    test.eq(flat.argument(g, total, 1), 1)
+    assert.eq(arithmetic.run(g), true)
+    assert.eq(problemWith(g), "")
+    assert.eq(g.operations[total], "IAdd")
+    assert.eq(flat.argument(g, total, 1), 1)
 
     return words.known(g, flat.argument(g, total, 2)), from == 1 and apart or nil
 end
 
 function M.constantsOfOneSumWrap(): nil
     local sum, apart = added("IAdd", math.maxinteger, "IAdd", 1)
-    test.eq(sum, math.mininteger)
-    test.eq(apart, math.mininteger)
-    test.eq((added("IAdd", 5, "ISub", math.mininteger)), math.mininteger + 5)
-    test.eq((added("ISub", math.mininteger, "ISub", math.mininteger)), 0)
+    assert.eq(sum, math.mininteger)
+    assert.eq(apart, math.mininteger)
+    assert.eq((added("IAdd", 5, "ISub", math.mininteger)), math.mininteger + 5)
+    assert.eq((added("ISub", math.mininteger, "ISub", math.mininteger)), 0)
 end
 
 -- Words at `(index + more) * 8` past one base. 2^60 words are 2^63 bytes, and as far
@@ -547,11 +550,11 @@ function M.anAddressWrapsAsTheMachinesDoes(): nil
     end
 
     local far, back = access("IAdd", FAR), access("ISub", FAR)
-    test.eq(far.distance, math.mininteger)
-    test.eq(addresses.meet(far, back), true)
-    test.eq(addresses.meet(far, access("IAdd", 0)), false)
-    test.eq(addresses.follows(far, access("IAdd", FAR + 1)), true)
-    test.eq(addresses.follows(access("IAdd", FAR - 1), back), true)
+    assert.eq(far.distance, math.mininteger)
+    assert.eq(addresses.meet(far, back), true)
+    assert.eq(addresses.meet(far, access("IAdd", 0)), false)
+    assert.eq(addresses.follows(far, access("IAdd", FAR + 1)), true)
+    assert.eq(addresses.follows(access("IAdd", FAR - 1), back), true)
 end
 
 function M.parametersGrowAndDropWithTheirArguments(): nil
@@ -569,13 +572,13 @@ function M.parametersGrowAndDropWithTheirArguments(): nil
     end
     flat.terminate(g, second, "return", {kept[20]}, {}, 0)
     flat.terminate(g, third, "return", {flat.parameterOf(g, third, 1)}, {}, 0)
-    test.eq(problemWith(g), "")
+    assert.eq(problemWith(g), "")
     for _ = 1, 19 do
         flat.dropParameter(g, second, 1)
         flat.dropCarried(g, edge, 1)
     end
-    test.eq(flat.parameterOf(g, second, 1), kept[20])
-    test.eq(problemWith(g), "")
+    assert.eq(flat.parameterOf(g, second, 1), kept[20])
+    assert.eq(problemWith(g), "")
 end
 
 return M

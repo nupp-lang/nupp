@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- Span checking: removed members, the trusted range, refused indexes, and the
 -- view facts the compiler infers for a function body.
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -12,7 +13,7 @@ local env = envMod.new(HERE .. "/..")
 
 local function checked(src: any): (any, any)
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors")
+    assert.eq(#result.errors, 0, "syntax errors")
     local diagnostics = check.check(result, "test.nupp", env)
     return result, diagnostics
 end
@@ -114,7 +115,7 @@ end
 return Probe
 ]]
     local result, diagnostics = checked(source)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local probe = program.run(result, "nan-probe")
     for _, bad in ipairs({0 / 0, 1.5}) do
         for _, name in ipairs({"writeTail", "writeSlice", "split", "readTail", "sliceFirst", "sliceLast"}) do
@@ -132,11 +133,7 @@ return Probe
                 ("%s(%s): %s"):format(name, tostring(bad), tostring(got))
             )
             for at = 1, 4 do
-                testAssert.eq(
-                    probe.element(storage, at),
-                    at,
-                    ("%s(%s) left element %d"):format(name, tostring(bad), at)
-                )
+                assert.eq(probe.element(storage, at), at, ("%s(%s) left element %d"):format(name, tostring(bad), at))
             end
         end
     end
@@ -205,8 +202,8 @@ function M.bufferLengthUsesItsCheckedCount(): nil
 buffer:put("abc")
 return #buffer
 ]])
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
-    testAssert.eq(program.run(result, "buffer-length"), 3)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(program.run(result, "buffer-length"), 3)
 end
 
 function M.bufferViewsRefreshTheirPointerAndPreserveTheReadCursor(): nil
@@ -219,8 +216,8 @@ for index = 1, #bytes do total += bytes[index] as integer end
 return total
 ]]
     )
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
-    testAssert.eq(program.run(result, "buffer-readable-span"), 294)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(program.run(result, "buffer-readable-span"), 294)
 end
 
 function M.managedArrayViewsReadAndWriteSharedStorage(): nil
@@ -237,8 +234,8 @@ for index = 1, #rows do total += rows[index] as integer end
 return total
 ]]
     )
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
-    testAssert.eq(program.run(result, "array-shared-span"), 6)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(program.run(result, "array-shared-span"), 6)
 end
 
 return M

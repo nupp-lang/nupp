@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local test = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("nupp.compiler.check")
 local environment: any = loader("nupp.compiler.project.env")
@@ -17,7 +18,7 @@ local function checkedProgram(sources: {any}, order: {integer}?, directory: stri
         local file = source.name .. ".nupp"
         local path = directory ~= nil and directory .. "/" .. file or "=" .. file
         local parsed = parser.parse(source.text, path)
-        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
+        assert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
         local diagnostics, moduleType = checker.check(parsed, path, env, {
             moduleName = source.name,
             strict = false,

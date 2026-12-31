@@ -1,7 +1,7 @@
 -- The typed image format (nupp.core.bytecode): every instruction form, `EXT`
 -- and `WIDE`, constant pools and frame layout tables through their encoders
 -- and decoders.
-local test = require("assert")
+import assert
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
@@ -28,7 +28,7 @@ local function roundTrip(codes: any, instruction: {any}): ({integer}, {any})
     local out: {integer} = {}
     words.encode(codes, instruction, out)
     local back, after = words.decode(codes, out, 1)
-    test.eq(after, #out + 1)
+    assert.eq(after, #out + 1)
 
     return out, back
 end
@@ -54,66 +54,66 @@ end
 
 function M.everyOpcodeRoundTripsSmallAndWide(): nil
     local codes = words.opcodeTable()
-    test(#opcodes.LIST > 0)
+    assert(#opcodes.LIST > 0)
     for _, opcode in ipairs(opcodes.LIST) do
         for _, small in ipairs({true, false}) do
             local instruction = operands(opcode, small)
             local out, back = roundTrip(codes, instruction)
-            test.eq(#back, #instruction, opcode.name)
+            assert.eq(#back, #instruction, opcode.name)
             for index = 1, #instruction do
-                test.eq(back[index], instruction[index], ("%s operand %d"):format(opcode.name, index - 1))
+                assert.eq(back[index], instruction[index], ("%s operand %d"):format(opcode.name, index - 1))
             end
             for _, word in ipairs(out) do
-                test(word >= 0 and word <= 0xffffffff, opcode.name)
+                assert(word >= 0 and word <= 0xffffffff, opcode.name)
             end
             local prefixed = out[1] & 0xff == words.WIDE
             -- Every operand needing all its bits needs the prefix.
-            test.eq(prefixed, not small and #opcode.fields > 0, opcode.name)
+            assert.eq(prefixed, not small and #opcode.fields > 0, opcode.name)
         end
     end
 end
 
 function M.formsFollowTheFields(): nil
     local byName = opcodes.BY_NAME
-    test.eq(words.form(byName["ADD.I64"]), "ABC")
-    test.eq(words.form(byName["KINT"]), "AsBx")
-    test.eq(words.form(byName["JMP"]), "sJ")
-    test.eq(words.form(byName["KI64"]), "extended")
-    test.eq(words.form(byName["JLT.I64"]), "extended")
+    assert.eq(words.form(byName["ADD.I64"]), "ABC")
+    assert.eq(words.form(byName["KINT"]), "AsBx")
+    assert.eq(words.form(byName["JMP"]), "sJ")
+    assert.eq(words.form(byName["KI64"]), "extended")
+    assert.eq(words.form(byName["JLT.I64"]), "extended")
 
     local codes = words.opcodeTable()
     -- A head holds what fits: one word for ABC, AsBx and sJ, a word for `d`
     -- beside two registers and two for `w`.
-    test.eq(#roundTrip(codes, {"ADD.I64", 1, 2, 3}), 1)
-    test.eq(#roundTrip(codes, {"KINT", 4, -32768}), 1)
-    test.eq(#roundTrip(codes, {"JMP", -8388608}), 1)
-    test.eq(#roundTrip(codes, {"JLT.I64", 1, 2, -5}), 2)
-    test.eq(#roundTrip(codes, {"KI64", 9, 1 << 40}), 3)
+    assert.eq(#roundTrip(codes, {"ADD.I64", 1, 2, 3}), 1)
+    assert.eq(#roundTrip(codes, {"KINT", 4, -32768}), 1)
+    assert.eq(#roundTrip(codes, {"JMP", -8388608}), 1)
+    assert.eq(#roundTrip(codes, {"JLT.I64", 1, 2, -5}), 2)
+    assert.eq(#roundTrip(codes, {"KI64", 9, 1 << 40}), 3)
     local add = roundTrip(codes, {"ADD.I64", 1, 2, 3})
-    test.eq(add[1], byName["ADD.I64"].number | (1 << 8) | (2 << 16) | (3 << 24))
+    assert.eq(add[1], byName["ADD.I64"].number | (1 << 8) | (2 << 16) | (3 << 24))
 end
 
 function M.wideGivesSlotsSixteenBitsAndDisplacementsThirtyTwo(): nil
     local codes = words.opcodeTable()
     local out, back = roundTrip(codes, {"ADD.I64", 300, 2, 0xffff})
-    test.eq(#out, 2)
-    test.eq(out[1], words.WIDE | (1 << 8) | (0xff << 24))
-    test.eq(back[2], 300)
-    test.eq(back[4], 0xffff)
+    assert.eq(#out, 2)
+    assert.eq(out[1], words.WIDE | (1 << 8) | (0xff << 24))
+    assert.eq(back[2], 300)
+    assert.eq(back[4], 0xffff)
     -- A short displacement keeps its sign when a slot alone needed the prefix.
     local _, kint = roundTrip(codes, {"KINT", 256, -1})
-    test.eq(kint[2], 256)
-    test.eq(kint[3], -1)
+    assert.eq(kint[2], 256)
+    assert.eq(kint[3], -1)
     local _, far = roundTrip(codes, {"KINT", 1, 100000})
-    test.eq(far[3], 100000)
+    assert.eq(far[3], 100000)
     local _, jump = roundTrip(codes, {"JMP", -9000000})
-    test.eq(jump[2], -9000000)
-    test(
+    assert.eq(jump[2], -9000000)
+    assert(
         refusal(function(): any
             return (roundTrip(codes, {"ADD.I64", 0x10000, 0, 0}))
         end):find("does not fit 16 bits", 1, true) ~= nil
     )
-    test(
+    assert(
         refusal(function(): any
             return (roundTrip(codes, {"JMP", 0x80000000}))
         end):find("does not fit 32 signed bits", 1, true) ~= nil
@@ -152,16 +152,16 @@ function M.extPutsAnExtendedOpcodeAheadOfItsOperands(): nil
         opcodes.BY_NAME["ADD.I64"]
     })
     local out, back = roundTrip(codes, {"SAT.ADD.I8", 1, 2, 3})
-    test.eq(#out, 2)
-    test.eq(out[1], words.EXT | (3 << 8))
-    test.eq(out[2], (1 << 8) | (2 << 16) | (3 << 24))
-    test.eq(back[1], "SAT.ADD.I8")
+    assert.eq(#out, 2)
+    assert.eq(out[1], words.EXT | (3 << 8))
+    assert.eq(out[2], (1 << 8) | (2 << 16) | (3 << 24))
+    assert.eq(back[1], "SAT.ADD.I8")
     local wide, wideBack = roundTrip(codes, {"SAT.ADD.I8", 1, 511, 3})
-    test.eq(wide[1] & 0xff, words.WIDE)
-    test.eq(wide[2], words.EXT | (3 << 8))
-    test.eq(wideBack[3], 511)
+    assert.eq(wide[1] & 0xff, words.WIDE)
+    assert.eq(wide[2], words.EXT | (3 << 8))
+    assert.eq(wideBack[3], 511)
     local _, splat = roundTrip(codes, {"SPLAT.I64", 4, -2})
-    test.eq(splat[3], -2)
+    assert.eq(splat[3], -2)
 
     -- A stream of both spaces decodes in order.
     local stream = {
@@ -171,39 +171,39 @@ function M.extPutsAnExtendedOpcodeAheadOfItsOperands(): nil
         {"ADD.I64", 300, 1, 1}
     }
     local decoded = words.decodeAll(codes, words.encodeAll(codes, stream))
-    test.eq(#decoded, #stream)
+    assert.eq(#decoded, #stream)
     for index, instruction in ipairs(stream) do
         for at = 1, #instruction do
-            test.eq(decoded[index][at], instruction[at])
+            assert.eq(decoded[index][at], instruction[at])
         end
     end
 end
 
 function M.malformedStreamsAreRefused(): nil
     local codes = words.opcodeTable()
-    test(
+    assert(
         refusal(function(): any
             return words.decode(codes, {241}, 1)
         end):find("no opcode is numbered 241", 1, true) ~= nil
     )
-    test(
+    assert(
         refusal(function(): any
             return words.decode(codes, {opcodes.BY_NAME["JLT.I64"].number}, 1)
         end):find("cut short", 1, true) ~= nil
     )
-    test(
+    assert(
         refusal(function(): any
             return words.decode(codes, {words.EXT | (1 << 8), 5}, 1)
         end) ~= ""
     )
-    test(
+    assert(
         refusal(function(): any
             return words.opcodeTable({
                 {name = "X", constant = "X", number = words.EXT, extended = false, flow = "next", fields = {}}
             })
         end):find("which the format keeps", 1, true) ~= nil
     )
-    test(
+    assert(
         refusal(function(): any
             return words.encode(codes, {"ADD.I64", 1, 2}, {})
         end):find("takes 3 operands", 1, true) ~= nil
@@ -224,25 +224,25 @@ function M.poolEntriesKeepTheirKindAndBits(): nil
     }
     local out: {integer} = {99}
     pool.encode(entries, out)
-    test.eq(#out, 1 + 1 + 3 * #entries)
+    assert.eq(#out, 1 + 1 + 3 * #entries)
     local back, after = pool.decode(out, 2)
-    test.eq(after, #out + 1)
-    test.eq(#back, #entries)
+    assert.eq(after, #out + 1)
+    assert.eq(#back, #entries)
     for index, entry in ipairs(entries) do
-        test.eq(back[index].kind, entry.kind)
-        test.eq(back[index].value, entry.value)
+        assert.eq(back[index].kind, entry.kind)
+        assert.eq(back[index].value, entry.value)
     end
-    test(
+    assert(
         refusal(function(): any
             return pool.encode({{kind = "type", value = -1}}, {})
         end):find("id past 32 bits", 1, true) ~= nil
     )
-    test(
+    assert(
         refusal(function(): any
             return pool.encode({{kind = "table", value = 1}}, {})
         end):find("no kind table", 1, true) ~= nil
     )
-    test(
+    assert(
         refusal(function(): any
             return pool.decode({1, 9, 0, 0}, 1)
         end):find("no kind numbered 9", 1, true) ~= nil
@@ -269,30 +269,30 @@ function M.frameLayoutTablesRoundTrip(): nil
     local out: {integer} = {}
     layout.encode(frame, out)
     local back, after = layout.decode(out, 1)
-    test.eq(after, #out + 1)
-    test.eq(#back.kinds, #kinds)
+    assert.eq(after, #out + 1)
+    assert.eq(#back.kinds, #kinds)
     for index, kind in ipairs(kinds) do
-        test.eq(back.kinds[index], kind)
+        assert.eq(back.kinds[index], kind)
     end
-    test.eq(#back.structs, 2)
-    test.eq(back.structs[2].first, 30)
-    test.eq(back.structs[2].count, 10)
-    test.eq(back.structs[2].layout, 4)
-    test.eq(#back.safepoints, 3)
+    assert.eq(#back.structs, 2)
+    assert.eq(back.structs[2].first, 30)
+    assert.eq(back.structs[2].count, 10)
+    assert.eq(back.structs[2].layout, 4)
+    assert.eq(#back.safepoints, 3)
     for index, point in ipairs(frame.safepoints) do
-        test.eq(back.safepoints[index].position, point.position)
-        test.eq(table.concat(back.safepoints[index].live, ","), table.concat(point.live, ","))
+        assert.eq(back.safepoints[index].position, point.position)
+        assert.eq(table.concat(back.safepoints[index].live, ","), table.concat(point.live, ","))
     end
-    test.eq(back.cleanups[1].kind, "affine")
-    test.eq(back.cleanups[2].slot, 1)
-    test.eq(back.suspends, true)
+    assert.eq(back.cleanups[1].kind, "affine")
+    assert.eq(back.cleanups[2].slot, 1)
+    assert.eq(back.suspends, true)
 
     -- An empty frame that does not suspend.
     local empty: {integer} = {}
     layout.encode({kinds = {}, structs = {}, safepoints = {}, cleanups = {}, suspends = false}, empty)
     local none = layout.decode(empty, 1)
-    test.eq(#none.kinds, 0)
-    test.eq(none.suspends, false)
+    assert.eq(#none.kinds, 0)
+    assert.eq(none.suspends, false)
 end
 
 -- The runtime refuses an image with a kind past its last one.
@@ -301,7 +301,7 @@ function M.theRuntimeReadsEverySlotKind(): nil
     local source = file:read("*a") as string
     file:close()
     local last = source:match("const LAYOUT_KIND_LAST: uint64 = (%d+)ULL")
-    test.eq(tonumber(last), #layout.KINDS)
+    assert.eq(tonumber(last), #layout.KINDS)
 end
 
 function M.layoutsNameOnlyTracedSlotsInFrame(): nil
@@ -312,26 +312,26 @@ function M.layoutsNameOnlyTracedSlotsInFrame(): nil
         cleanups = {},
         suspends = false
     }
-    test(
+    assert(
         refusal(function(): any
             return layout.encode(frame, {})
         end):find("names slot 0, a raw slot", 1, true) ~= nil
     )
     frame.safepoints = {{position = 1, live = {2}}}
-    test(
+    assert(
         refusal(function(): any
             return layout.encode(frame, {})
         end):find("names slot 2 of a frame of 2", 1, true) ~= nil
     )
     frame.safepoints = {{position = 4, live = {1}}, {position = 4, live = {1}}}
-    test(
+    assert(
         refusal(function(): any
             return layout.encode(frame, {})
         end):find("does not follow", 1, true) ~= nil
     )
     frame.safepoints = {}
     frame.structs = {{first = 1, count = 2, layout = 0}}
-    test(
+    assert(
         refusal(function(): any
             return layout.encode(frame, {})
         end):find("a struct range names slot 2", 1, true) ~= nil
@@ -355,15 +355,15 @@ function M.aFunctionsSectionsReadBackInOrder(): nil
         out
     )
     local code1, after1 = words.decode(codes, out, 1)
-    test.eq(code1[3], 41)
+    assert.eq(code1[3], 41)
     local _, after2 = words.decode(codes, out, after1)
-    test.eq(after2, code + 1)
+    assert.eq(after2, code + 1)
     local entries, afterPool = pool.decode(out, after2)
-    test.eq(entries[1].value, 0x3ff0000000000000)
-    test.eq(afterPool, poolEnd + 1)
+    assert.eq(entries[1].value, 0x3ff0000000000000)
+    assert.eq(afterPool, poolEnd + 1)
     local frame, afterLayout = layout.decode(out, afterPool)
-    test.eq(frame.kinds[2], "box")
-    test.eq(afterLayout, #out + 1)
+    assert.eq(frame.kinds[2], "box")
+    assert.eq(afterLayout, #out + 1)
 end
 
 return M

@@ -1847,14 +1847,15 @@ function M.documentsInheritedContractsMetamethodsAndInlineMethods(): nil
         {
             "--- A callable task.",
             "record Task<T is Value> is Named, Runnable where true",
-            "   --- Builds a task.",
-            "   metamethod __call: function(self, value: T): self",
-            "   --- Describes it.",
-            "   --- @param prefix Leading text.",
-            "   --- @return Description.",
-            "   function describe(prefix: string): string",
-            "      return prefix",
-            "   end",
+            "    --- Builds a task.",
+            "    metamethod __call: function(self, value: T): self",
+            "end",
+            "",
+            "--- Describes it.",
+            "--- @param prefix Leading text.",
+            "--- @return Description.",
+            "function Task.describe(prefix: string): string",
+            "    return prefix",
             "end",
         },
         "\n"
@@ -2052,15 +2053,26 @@ function M.directTypeExportsOwnTheirOutOfLineMethods(): nil
 export struct Point
     x: number
 end
-function Point.origin(): Point return Point(0) end
+function Point.origin(): Point
+    return Point(0)
+end
+
 export record Timer
     @private reset: function(self: Timer): nil
 end
-function Timer:stop(): nil end
-function Timer:reset(): nil end
-local record Hidden end
-function Hidden:leak(): nil end
-function unrelated:leak(): nil end
+function Timer.stop(self): nil
+end
+
+function Timer:reset(): nil
+end
+
+local record Hidden
+end
+function Hidden.leak(self): nil
+end
+
+function unrelated:leak(): nil
+end
 ]],
             "src/example.nupp",
             "example"
@@ -2199,7 +2211,7 @@ end
 
 --- Stops it.
 --- @raises string when already stopped
-function Worker.stop(exclusive self: Worker): nil
+function Worker.stop(exclusive self): nil
 end
 
 --- Private implementation.
@@ -2315,19 +2327,24 @@ function M.omitsImplementationBodiesFromStructureSignatures(): nil
     local source = table.concat(
         {
             "interface Named",
-            "   function label(self): string",
-            "      local prefix = \"name:\"",
-            "      return prefix .. self.name",
-            "   end",
+            "    label: function(self): string",
+            "end",
+            "",
+            "@default",
+            "function Named.label(self): string",
+            "    local prefix = \"name:\"",
+            "    return prefix .. self.name",
             "end",
             "record User is Named",
-            "   name: string",
-            "   constructor(name: string)",
-            "      self.name = name",
-            "   end",
-            "   function label(self): string",
-            "      return self.name",
-            "   end",
+            "    name: string",
+            "end",
+            "",
+            "function User.constructor(name: string)",
+            "    self.name = name",
+            "end",
+            "",
+            "function User.label(self): string",
+            "    return self.name",
             "end",
         },
         "\n"
@@ -3339,18 +3356,22 @@ function M.hidesPrivateMembersFromTheRenderedDeclaration(): nil
     local source = table.concat(
         {
             "record Public",
-            "   visible: number",
-            "   --- The cached total.",
-            "   _secret: number",
-            "   function _calculate(): number",
-            "      return 1",
-            "   end",
-            "   --- @internal",
-            "   spare: number",
-            "   record _Backing",
-            "      slot: number",
-            "   end",
-            "   type _Key = string",
+            "    visible: number",
+            "",
+            "    --- The cached total.",
+            "    _secret: number",
+            "",
+            "    --- @internal",
+            "    spare: number",
+            "",
+            "    record _Backing",
+            "        slot: number",
+            "    end",
+            "    type _Key = string",
+            "end",
+            "",
+            "function Public._calculate(): number",
+            "    return 1",
             "end",
         },
         "\n"
@@ -6109,11 +6130,12 @@ function M.stdlibIndexIsWrittenWhereTheManifestAsked(): nil
         {
             "--- An owned handle.",
             "record Handle is own.Closeable",
-            "   --- Its backing Lua stream.",
-            "   file: io.File",
-            "   --- Closes it.",
-            "   function close(takes self): nil",
-            "   end",
+            "    --- Its backing Lua stream.",
+            "    file: io.File",
+            "end",
+            "",
+            "--- Closes it.",
+            "function Handle.close(takes self): nil",
             "end",
         },
         "\n"
@@ -7377,7 +7399,7 @@ function M.omitsVoidReturnsAndKeepsNullableAndMultipleResults(): nil
     for _, case in ipairs({
         {source = "export function finish(): nil end", returns = false},
         {
-            source = "export record Worker\nfunction finish(self): nil end\nflush: function(self: Worker): nil\nend",
+            source = "export record Worker\n    flush: function(self: Worker): nil\nend\n\nfunction Worker.finish(self): nil\nend",
             returns = false,
             member = "example.Worker.finish"
         },

@@ -1,0 +1,15 @@
+-- Both ownership frames and block SSA use the same obligation.
+export function inRange(low: integer, high: integer, minimumLength: integer, relation: boolean): boolean
+    return low >= 0 and (relation or high < minimumLength)
+end
+
+export type Proof = {
+    op: integer,
+    owner: integer,
+    index: integer,
+    lower: integer,
+    upper: integer,
+    length: integer,
+    minimumLength: integer,
+    relational: boolean
+}

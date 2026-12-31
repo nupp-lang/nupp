@@ -5,8 +5,9 @@
 -- callers asking the same question. Getting either wrong costs no correctness -- a miss
 -- recomputes -- so nothing else in the suite notices, and the project quietly reparses
 -- itself on every command. These are the tests that notice.
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local legacy: any = require("tests.helpers.legacymetatables")
 local cache: any = loader("nupp.tools.build.cache")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -646,7 +647,7 @@ function M.aReaderOfTheLibraryStandsUntilAnInterfaceItReadMoves(): nil
 
     local path = dir .. "/src/reads.nupp"
     local recorded: any = session(outer, inner, function(inc: any): any
-        testAssert.eq(#inc.checkFile(path).diags, 0, "the reader checks")
+        assert.eq(#inc.checkFile(path).diags, 0, "the reader checks")
 
         return inc.projectDependencies(path)
     end)
@@ -665,15 +666,15 @@ function M.aReaderOfTheLibraryStandsUntilAnInterfaceItReadMoves(): nil
         end)
     end
 
-    testAssert.eq(moved(outer, inner), "", "nothing edited")
-    testAssert.eq(moved(outer, (inner:gsub("return 1", "return 2"))), "", "a private body, one module down")
-    testAssert.eq(moved(outer .. "\n-- said\n", inner), "", "a comment")
-    testAssert.eq(
+    assert.eq(moved(outer, inner), "", "nothing edited")
+    assert.eq(moved(outer, (inner:gsub("return 1", "return 2"))), "", "a private body, one module down")
+    assert.eq(moved(outer .. "\n-- said\n", inner), "", "a comment")
+    assert.eq(
         moved(outer, (inner:gsub("size: integer", "size: string"):gsub("step%(%)%)", "\"\")"))),
         "utf8",
         "a field, one module down"
     )
-    testAssert.eq(moved(outer .. "\nexport function more(): nil\nend\n", inner), "warn", "an export")
+    assert.eq(moved(outer .. "\nexport function more(): nil\nend\n", inner), "warn", "an export")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -709,7 +710,7 @@ function M.aReaderOfALibraryTypeThroughAnotherModuleRecordsIt(): nil
     end
 
     local recorded: any = session(part, function(inc: any): any
-        testAssert.eq(#inc.checkFile(dir .. "/src/reads.nupp").diags, 0, "the reader checks")
+        assert.eq(#inc.checkFile(dir .. "/src/reads.nupp").diags, 0, "the reader checks")
 
         return inc.projectDependencies(dir .. "/src/reads.nupp")
     end)
@@ -722,7 +723,7 @@ function M.aReaderOfALibraryTypeThroughAnotherModuleRecordsIt(): nil
 
         return "nothing"
     end)
-    testAssert.eq(moved, "warn", "what the reader recorded that no longer holds")
+    assert.eq(moved, "warn", "what the reader recorded that no longer holds")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -751,8 +752,8 @@ function M.aLibraryTypeIsNotLookedUpInAProjectFileOfItsName(): nil
             end,
         }
     })
-    testAssert.eq(#inc.checkFile(dir .. "/src/reads.nupp").diags, 0, "the reader checks")
-    testAssert.eq(table.concat(checked, " "), "reads.nupp holds.nupp", "the files checked")
+    assert.eq(#inc.checkFile(dir .. "/src/reads.nupp").diags, 0, "the reader checks")
+    assert.eq(table.concat(checked, " "), "reads.nupp holds.nupp", "the files checked")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
