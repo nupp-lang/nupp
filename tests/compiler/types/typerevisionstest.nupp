@@ -1,6 +1,7 @@
 -- Which types a replaced check lets go of (nupp.compiler.types.revisions).
+import assert
+
 local loader: any = require
-local test = require("assert")
 local revisions: any = loader("nupp.compiler.types.revisions")
 local T: any = loader("nupp.compiler.types")
 local generics: any = loader("nupp.compiler.types.generics")
@@ -73,11 +74,11 @@ function M.aTypeGoesWithItsLastRevision(): nil
     local second = check(function(): nil
         interned(arena, "a", {})
     end)
-    test.eq(keys(arena), "a list")
+    assert.eq(keys(arena), "a list")
     revisions.release(first)
-    test.eq(keys(arena), "a")
+    assert.eq(keys(arena), "a")
     revisions.release(second)
-    test.eq(keys(arena), "")
+    assert.eq(keys(arena), "")
 end
 
 function M.aTypeHoldsWhatItIsBuiltFrom(): nil
@@ -89,9 +90,9 @@ function M.aTypeHoldsWhatItIsBuiltFrom(): nil
         interned(arena, "outer", {})
     end)
     revisions.release(first)
-    test.eq(keys(arena), "a inner outer")
+    assert.eq(keys(arena), "a inner outer")
     revisions.release(second)
-    test.eq(keys(arena), "")
+    assert.eq(keys(arena), "")
 end
 
 function M.whatNoRevisionMadeStays(): nil
@@ -103,8 +104,8 @@ function M.whatNoRevisionMadeStays(): nil
     -- Something of the process's made of what a check made keeps that too.
     interned(arena, "later", {arena.own})
     revisions.release(first)
-    test.eq(keys(arena), "later own shared")
-    test.eq(arena.shared, shared)
+    assert.eq(keys(arena), "later own shared")
+    assert.eq(arena.shared, shared)
 end
 
 function M.whatIsAskedForWithNoRevisionStays(): nil
@@ -117,9 +118,9 @@ function M.whatIsAskedForWithNoRevisionStays(): nil
     -- The process asks, as for a library module that is loaded once, and may keep
     -- these.
     interned(arena, "a", {})
-    test.eq(revisions.recall(arena.b), arena.b)
+    assert.eq(revisions.recall(arena.b), arena.b)
     revisions.release(first)
-    test.eq(keys(arena), "a b c")
+    assert.eq(keys(arena), "a b c")
 end
 
 function M.anApplicationGoesThoughItsMembersLeadBack(): nil
@@ -130,9 +131,9 @@ function M.anApplicationGoesThoughItsMembersLeadBack(): nil
         revisions.filled(list, {arena.a}, {interned(arena, "each", {list, iterator})})
         revisions.filled(iterator, {arena.a}, {interned(arena, "source", {iterator, list})})
     end)
-    test.eq(keys(arena), "Iterator<a> List<a> a each source")
+    assert.eq(keys(arena), "Iterator<a> List<a> a each source")
     revisions.release(revision)
-    test.eq(keys(arena), "")
+    assert.eq(keys(arena), "")
 end
 
 function M.aTypeKeepsTheApplicationsItLeadsTo(): nil
@@ -146,9 +147,9 @@ function M.aTypeKeepsTheApplicationsItLeadsTo(): nil
         interned(arena, "optional", {})
     end)
     revisions.release(first)
-    test.eq(keys(arena), "List<a> a each optional pair")
+    assert.eq(keys(arena), "List<a> a each optional pair")
     revisions.release(second)
-    test.eq(keys(arena), "")
+    assert.eq(keys(arena), "")
 end
 
 function M.membersFilledLaterAreHeldByEveryHolder(): nil
@@ -162,14 +163,14 @@ function M.membersFilledLaterAreHeldByEveryHolder(): nil
         revisions.filled(list, {arena.a}, {interned(arena, "each", {list, iterator})})
     end)
     revisions.release(second)
-    test.eq(keys(arena), "Iterator<a> List<a> a each")
+    assert.eq(keys(arena), "Iterator<a> List<a> a each")
     local third = check(function(): nil
         revisions.filled(applied(arena, "List<a>", {}), {arena.a}, {interned(arena, "other", {})})
     end)
     revisions.release(third)
-    test.eq(keys(arena), "Iterator<a> List<a> a other")
+    assert.eq(keys(arena), "Iterator<a> List<a> a other")
     revisions.release(first)
-    test.eq(keys(arena), "")
+    assert.eq(keys(arena), "")
 end
 
 function M.whatOnlyRemembersATypeLosesIt(): nil
@@ -179,12 +180,12 @@ function M.whatOnlyRemembersATypeLosesIt(): nil
     end)
     local made = arena.a
     local second = check(function(): nil
-        test.eq(revisions.recall(made), made)
+        assert.eq(revisions.recall(made), made)
     end)
     revisions.release(first)
-    test.eq(arena.a, made)
+    assert.eq(arena.a, made)
     revisions.release(second)
-    test.eq(revisions.recall(made), nil)
+    assert.eq(revisions.recall(made), nil)
 end
 
 function M.aListLosesTheElementThatGoes(): nil
@@ -201,10 +202,10 @@ function M.aListLosesTheElementThatGoes(): nil
         interned(arena, "b", {})
     end)
     revisions.release(first)
-    test.eq(#all, 1)
-    test.eq(all[1], arena.b)
+    assert.eq(#all, 1)
+    assert.eq(all[1], arena.b)
     revisions.release(second)
-    test.eq(#all, 0)
+    assert.eq(#all, 0)
 end
 
 function M.repeatedChecksHoldNoMoreThanTheLast(): nil
@@ -220,9 +221,9 @@ function M.repeatedChecksHoldNoMoreThanTheLast(): nil
         end
         last = revision
     end
-    test.eq(revisions.counts() - before, 2)
+    assert.eq(revisions.counts() - before, 2)
     revisions.release(last)
-    test.eq(revisions.counts(), before)
+    assert.eq(revisions.counts(), before)
 end
 
 -- `record Box<T> item: T; next: Box<T>?; all: {T}`, made by no check.
@@ -247,10 +248,10 @@ function M.anEditsTypesLeaveTheCompilersTables(): nil
         local revision = check(function(): nil
             local declared = T.nominal("Edited", "record")
             local applied = generics.instantiate(box, {[binder] = declared})
-            test.eq(applied.byname.item, declared)
-            test.eq(applied.byname.next, T.union({applied, T["nil"]}))
-            test.eq(applied.byname.all, T.array(declared))
-            test.eq(generics.instantiate(box, {[binder] = declared}), applied)
+            assert.eq(applied.byname.item, declared)
+            assert.eq(applied.byname.next, T.union({applied, T["nil"]}))
+            assert.eq(applied.byname.all, T.array(declared))
+            assert.eq(generics.instantiate(box, {[binder] = declared}), applied)
             assert(relations.isA(applied, applied.byname.next), "an application is what its optional takes")
             assert(not relations.isA(applied, declared), "a box isn't what it holds")
         end)
@@ -262,7 +263,7 @@ function M.anEditsTypesLeaveTheCompilersTables(): nil
             at10 = revisions.counts()
         end
     end
-    test.eq(revisions.counts(), at10)
+    assert.eq(revisions.counts(), at10)
     revisions.release(last)
 end
 
@@ -299,12 +300,12 @@ function M.aTypeAskedForAgainIsTheOneStillHeld(): nil
         applied = generics.instantiate(box, {[binder] = listed})
     end)
     local second = check(function(): nil
-        test.eq(generics.instantiate(box, {[binder] = T.array(T.array(declared))}), applied)
+        assert.eq(generics.instantiate(box, {[binder] = T.array(T.array(declared))}), applied)
     end)
     revisions.release(first)
     local third = check(function(): nil
-        test.eq(T.array(T.array(declared)), listed)
-        test.eq(generics.instantiate(box, {[binder] = listed}), applied)
+        assert.eq(T.array(T.array(declared)), listed)
+        assert.eq(generics.instantiate(box, {[binder] = listed}), applied)
     end)
     revisions.release(second)
     revisions.release(third)
@@ -339,15 +340,15 @@ function M.whatAReleasedCheckDeclaredIsTakenApart(): nil
         applied(arena, "outer", {})
     end)
     revisions.release(first)
-    test.eq(own.name, "Own")
-    test.eq(own.origin, nil)
-    test.eq(next(own.byname), nil)
-    test.eq(indexed.byname.next, indexed)
-    test.eq(kept.byname.next, kept)
-    test.eq(next(inner.byname), nil)
-    test.eq(outer.byname.next, outer)
+    assert.eq(own.name, "Own")
+    assert.eq(own.origin, nil)
+    assert.eq(next(own.byname), nil)
+    assert.eq(indexed.byname.next, indexed)
+    assert.eq(kept.byname.next, kept)
+    assert.eq(next(inner.byname), nil)
+    assert.eq(outer.byname.next, outer)
     revisions.release(second)
-    test.eq(next(outer.byname), nil)
+    assert.eq(next(outer.byname), nil)
 end
 
 return M

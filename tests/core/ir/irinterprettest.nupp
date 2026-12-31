@@ -4,8 +4,9 @@ the verifier and compares what it does with an answer written out here.
 ]]
 import tests.helpers.typedir
 
+import assert
+
 local loader: any = require
-local test = require("assert")
 local ir: any = loader("nupp.core.ir.graph")
 local checker: any = loader("nupp.core.ir.verify")
 local interpret: any = loader("nupp.core.ir.interpret")
@@ -46,18 +47,18 @@ end
 -- The operations that need another component: foreign memory, the frozen region, and
 -- Lua's tables and operators.
 function M.everyOperationIsKnown(): nil
-    test.eq(table.concat(interpret.missing(), " "), "const.frozen raw.load raw.store raw.address raw.offset")
+    assert.eq(table.concat(interpret.missing(), " "), "const.frozen raw.load raw.store raw.address raw.offset")
 end
 
 function M.aLoopSwapsItsParameters(): nil
     local w = world()
     declareFibonacci(w)
     local status, gives = run(w, "fibonacci", {90})
-    test.eq(status, "done")
-    test.eq(gives[1], 2880067194370816120)
+    assert.eq(status, "done")
+    assert.eq(gives[1], 2880067194370816120)
     local failed, _, task = run(w, "fibonacci", {100})
-    test.eq(failed, "failed")
-    test.eq(errorText(task), "tests.unit:0: integer overflow")
+    assert.eq(failed, "failed")
+    assert.eq(errorText(task), "tests.unit:0: integer overflow")
 end
 
 -- The operations' lines are the unit's, by file, and one that has none is 0.
@@ -69,8 +70,8 @@ function M.anErrorNamesItsLine(): nil
         w.unit.functions[1].positions[at] = 2
     end
     local failed, _, task = run(w, "fibonacci", {100})
-    test.eq(failed, "failed")
-    test.eq(errorText(task), "tests/other.nupp:70000: integer overflow")
+    assert.eq(failed, "failed")
+    assert.eq(errorText(task), "tests/other.nupp:70000: integer overflow")
 end
 
 function M.theLastReleaseDropsAnObjectAndThenWhatItHolds(): nil
@@ -88,9 +89,9 @@ function M.theLastReleaseDropsAnObjectAndThenWhatItHolds(): nil
     effect(g, "return", 0, {})
     raising(g, w, {})
     local status, _, task = run(w, "chain", {})
-    test.eq(status, "done")
-    test.eq(table.concat(names, " "), "first second third")
-    test.eq(task.program.heap.live, 0)
+    assert.eq(status, "done")
+    assert.eq(table.concat(names, " "), "first second third")
+    assert.eq(task.program.heap.live, 0)
 end
 
 -- What a frame owns goes along the failure edge, and a drop that fails there adds to
@@ -110,14 +111,14 @@ function M.aDropsErrorJoinsTheOneOnItsWay(): nil
     raising(g, w, {w.node})
     raising(g, w, {})
     local status, _, task = run(w, "fails", {0})
-    test.eq(status, "failed")
-    test.eq(errorText(task), "tests.unit:0: attempt to divide by zero\ntests.unit:0: no end for bad")
-    test.eq(task.program.heap.live, 0)
+    assert.eq(status, "failed")
+    assert.eq(errorText(task), "tests.unit:0: attempt to divide by zero\ntests.unit:0: no end for bad")
+    assert.eq(task.program.heap.live, 0)
     local done, gives, other = run(w, "fails", {-3})
-    test.eq(done, "done")
-    test.eq(gives[1], -4)
-    test.eq(other.lost[1], "tests.unit:0: no end for bad")
-    test.eq(other.program.heap.live, 0)
+    assert.eq(done, "done")
+    assert.eq(gives[1], -4)
+    assert.eq(other.lost[1], "tests.unit:0: no end for bad")
+    assert.eq(other.program.heap.live, 0)
 end
 
 -- A place gives its value, takes another and releases the old one.
@@ -142,10 +143,10 @@ function M.aPlaceIsReplacedAndTaken(): nil
         effect(g, "return", 0, {text(g, w, answer)})
     end
     local status, gives, task = run(w, "swap", {})
-    test.eq(status, "done")
-    test.eq(gives[1], "empty")
-    test.eq(table.concat(names, " "), "renamed inner")
-    test.eq(task.program.heap.live, 0)
+    assert.eq(status, "done")
+    assert.eq(gives[1], "empty")
+    assert.eq(table.concat(names, " "), "renamed inner")
+    assert.eq(task.program.heap.live, 0)
 end
 
 -- A node may hold another or itself, but not one that leads back to it.
@@ -172,12 +173,12 @@ function M.aStoreThatClosesACycleFails(): nil
         effect(g, "release", w.node, {kept})
         effect(g, "return", 0, {})
         local status, _, task = run(w, "store", {})
-        test.eq(status, case.fails and "failed" or "done")
+        assert.eq(status, case.fails and "failed" or "done")
         if case.fails then
             assert(errorText(task):find("may already own the object", 1, true) ~= nil, errorText(task))
         end
-        test.eq(#names, 2)
-        test.eq(task.program.heap.live, 0)
+        assert.eq(#names, 2)
+        assert.eq(task.program.heap.live, 0)
     end
 end
 
@@ -202,9 +203,9 @@ function M.aRegionEndsAllItsObjects(): nil
     effect(g, "return", 0, {})
     raising(g, w, {w.region, w.maybe, w.string})
     local status, _, task = run(w, "region", {})
-    test.eq(status, "done")
-    test.eq(table.concat(names, " "), "two one")
-    test.eq(task.program.heap.live, 0)
+    assert.eq(status, "done")
+    assert.eq(table.concat(names, " "), "two one")
+    assert.eq(task.program.heap.live, 0)
 end
 
 -- counts down by calls of itself, and at 0 divides by what it is given.
@@ -234,14 +235,14 @@ function M.anErrorLeavesEveryCall(): nil
     local w = world()
     declareDescent(w)
     local status, gives, task = run(w, "descend", {5000, 7})
-    test.eq(status, "done")
-    test.eq(gives[1], 14)
+    assert.eq(status, "done")
+    assert.eq(gives[1], 14)
     status, _, task = run(w, "descend", {5000, 0})
-    test.eq(status, "failed")
-    test.eq(errorText(task), "tests.unit:0: attempt to divide by zero")
+    assert.eq(status, "failed")
+    assert.eq(errorText(task), "tests.unit:0: attempt to divide by zero")
     status, _, task = run(w, "descend", {interpret.FRAMES + 1, 1})
-    test.eq(status, "failed")
-    test.eq(errorText(task), "tests.unit:0: stack overflow")
+    assert.eq(status, "failed")
+    assert.eq(errorText(task), "tests.unit:0: stack overflow")
 end
 
 -- A handler runs while the frames of the error are there, and its answer is the error.
@@ -292,11 +293,11 @@ function M.aHandlerRunsBeforeAnythingUnwinds(): nil
     effect(g, "release", w.any, {q[3]})
     effect(g, "return", 0, {value(g, "error.value", 0, {q[1]}, own(w.any))})
     local status, gives, task = run(w, "protected", {})
-    test.eq(status, "done")
-    test.eq(gives[1].value, "handled")
+    assert.eq(status, "done")
+    assert.eq(gives[1].value, "handled")
     -- `protected`, four calls of `descend` and the handler.
-    test.eq(depth, 6)
-    test.eq(task.program.heap.live, 0)
+    assert.eq(depth, 6)
+    assert.eq(task.program.heap.live, 0)
 end
 
 -- A task gives values and goes on with the answer, or is dropped where it waits.
@@ -332,21 +333,21 @@ function M.aTaskWaitsAndGoesOnOrIsDropped(): nil
         local program = typedir.program(w.unit, w.host)
         local sent = tasks.packOf(program, {objects.NIL})
         local task = interpret.start(program, "waits", {sent})
-        test.eq(interpret.run(task), "yielded")
-        test(objects.same(task.gives[1], sent), "the resumer has what was yielded")
+        assert.eq(interpret.run(task), "yielded")
+        assert(objects.same(task.gives[1], sent), "the resumer has what was yielded")
         objects.release(program.heap, sent)
         if drops then
-            test.eq(interpret.drop(task), "dropped")
+            assert.eq(interpret.drop(task), "dropped")
         else
             local back = tasks.packOf(program, {tasks.textOf(program, "back")})
-            test.eq(interpret.resume(task, {back}), "done")
-            test.eq(task.gives[1].fields[0].value, "back")
+            assert.eq(interpret.resume(task, {back}), "done")
+            assert.eq(task.gives[1].fields[0].value, "back")
             objects.release(program.heap, back)
             interpret.run(task)
         end
-        test.eq(program.heap.live, 0)
+        assert.eq(program.heap.live, 0)
     end
-    test.eq(table.concat(names, " "), "kept kept")
+    assert.eq(table.concat(names, " "), "kept kept")
 end
 
 -- A drop that would wait fails there, and the object it was for still ends.
@@ -373,10 +374,10 @@ function M.nothingWaitsInADrop(): nil
     effect(main, "return", 0, {})
     raising(main, w, {})
     local task = start(w, "main", {})
-    test.eq(interpret.run(task), "done")
-    test.eq(#task.lost, 1)
-    test(task.lost[1]:find("can't wait", 1, true) ~= nil, task.lost[1])
-    test.eq(task.program.heap.live, 0)
+    assert.eq(interpret.run(task), "done")
+    assert.eq(#task.lost, 1)
+    assert(task.lost[1]:find("can't wait", 1, true) ~= nil, task.lost[1])
+    assert.eq(task.program.heap.live, 0)
 end
 
 return M

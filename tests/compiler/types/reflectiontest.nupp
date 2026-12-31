@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local T: any = loader("nupp.compiler.types")
 local generics: any = loader("nupp.compiler.types.generics")
 local reflection: any = loader("nupp.compiler.reflection")
@@ -18,10 +19,10 @@ local M = {}
 
 function M.serializesRecursiveTypesAsAcyclicIndexedGraphs(): nil
     local descriptor = reflection.describe(recursiveNode(T.string), "Node")
-    testAssert.eq(descriptor.schema, 7, "reflection schema")
-    testAssert.eq(descriptor.root, 1, "root index")
-    testAssert.eq(descriptor.fields[1].name, "value", "declaration order begins with value")
-    testAssert.eq(descriptor.fields[2].name, "next", "declaration order retains next")
+    assert.eq(descriptor.schema, 7, "reflection schema")
+    assert.eq(descriptor.root, 1, "root index")
+    assert.eq(descriptor.fields[1].name, "value", "declaration order begins with value")
+    assert.eq(descriptor.fields[2].name, "next", "declaration order retains next")
     local encoded = json.encode(descriptor)
     assert(#encoded > 0, "the recursive descriptor is plain JSON data")
     local reachesRoot = false
@@ -41,18 +42,18 @@ function M.reflectsAssociatedRequirementsAndTheirAnswers(): nil
     lines.associatedAnswers = {Item = {type = T.string, kind = "default"}}
     local descriptor = reflection.describe(lines, "Lines")
     local associated = descriptor.types[descriptor.root].associatedTypes
-    testAssert.eq(#associated, 1, "the associated requirement is reflected")
-    testAssert.eq(associated[1].name, "Item", "associated name")
-    testAssert.eq(descriptor.types[associated[1].bound].kind, "string", "associated bound")
-    testAssert.eq(descriptor.types[associated[1].answer].kind, "string", "associated answer")
-    testAssert.eq(associated[1].default, true, "a default answer is marked as one")
+    assert.eq(#associated, 1, "the associated requirement is reflected")
+    assert.eq(associated[1].name, "Item", "associated name")
+    assert.eq(descriptor.types[associated[1].bound].kind, "string", "associated bound")
+    assert.eq(descriptor.types[associated[1].answer].kind, "string", "associated answer")
+    assert.eq(associated[1].default, true, "a default answer is marked as one")
 end
 
 function M.reflectsExplicitTransferOnlyAffinity(): nil
     local descriptor = reflection.describe(T.affine(T.string, nil, true), "OpaqueString")
     local root = descriptor.types[descriptor.root]
-    testAssert.eq(root.kind, "affine")
-    testAssert.eq(root.transferOnly, true, "reflection erased explicit transfer-only affinity")
+    assert.eq(root.kind, "affine")
+    assert.eq(root.transferOnly, true, "reflection erased explicit transfer-only affinity")
 end
 
 function M.reflectsFieldDefaultsAndFingerprintsTheirValues(): nil
@@ -64,10 +65,10 @@ function M.reflectsFieldDefaultsAndFingerprintsTheirValues(): nil
     changed.fieldDefaults = {value = {value = "second"}}
     local absent = recursiveNode(T.string)
     local firstDescriptor = reflection.describe(first, "Node")
-    testAssert.eq(firstDescriptor.fields[1].hasDefault, true, "default presence")
-    testAssert.eq(firstDescriptor.fields[1].defaultValue, "first", "default value")
-    testAssert.eq(reflection.describe(absent, "Node").fields[1].hasDefault, false, "missing default")
-    testAssert.eq(
+    assert.eq(firstDescriptor.fields[1].hasDefault, true, "default presence")
+    assert.eq(firstDescriptor.fields[1].defaultValue, "first", "default value")
+    assert.eq(reflection.describe(absent, "Node").fields[1].hasDefault, false, "missing default")
+    assert.eq(
         firstDescriptor.fingerprint,
         reflection.describe(same, "Node").fingerprint,
         "equal defaults fingerprint equally"
@@ -83,8 +84,8 @@ function M.omitsPrivateFieldsFromSemanticReflection(): nil
     node.privateFields = {next = true}
     node.moduleName = "models"
     local descriptor = reflection.describe(node, "Node")
-    testAssert.eq(#descriptor.fields, 1, "only the public field is reflected")
-    testAssert.eq(descriptor.fields[1].name, "value", "the reflected field is public")
+    assert.eq(#descriptor.fields, 1, "only the public field is reflected")
+    assert.eq(descriptor.fields[1].name, "value", "the reflected field is public")
 end
 
 function M.hiddenConstructionRequiresAnExplicitFactory(): nil
@@ -92,8 +93,8 @@ function M.hiddenConstructionRequiresAnExplicitFactory(): nil
     node.privateFields = {next = true}
     local description = reflection.describe(node, "Node")
     local construction = description.types[description.root].construction
-    testAssert.eq(construction.requiresFactory, true)
-    testAssert.eq(#construction.params, 1)
+    assert.eq(construction.requiresFactory, true)
+    assert.eq(#construction.params, 1)
     assert(not description.fields[2], "private fields must stay hidden")
 end
 
@@ -108,9 +109,9 @@ function M.storageFactsComeFromDeclarationsRatherThanFunctionTypes(): nil
     for _, field in ipairs(description.fields) do
         stored[field.name] = field.stored
     end
-    testAssert.eq(stored.callback, true)
-    testAssert.eq(stored.method, false)
-    testAssert.eq(description.types[description.root].construction.requiresFactory, false)
+    assert.eq(stored.callback, true)
+    assert.eq(stored.method, false)
+    assert.eq(description.types[description.root].construction.requiresFactory, false)
 end
 
 function M.declaredConstructionRetainsItsEntryAndResult(): nil
@@ -121,18 +122,18 @@ function M.declaredConstructionRetainsItsEntryAndResult(): nil
     node.constructorEntries = {{index = 2, signature = signature, result = node}}
     local description = reflection.describe(node, "Node")
     local construction = description.types[description.root].construction
-    testAssert.eq(construction.declared, true)
-    testAssert.eq(construction.requiresFactory, false)
-    testAssert.eq(construction.index, 2)
-    testAssert.eq(construction.result, description.root)
-    testAssert.eq(construction.params[1].name, "text")
+    assert.eq(construction.declared, true)
+    assert.eq(construction.requiresFactory, false)
+    assert.eq(construction.index, 2)
+    assert.eq(construction.result, description.root)
+    assert.eq(construction.params[1].name, "text")
 end
 
 function M.fingerprintsSemanticsRatherThanNominalAllocationIdentity(): nil
     local first = reflection.describe(recursiveNode(T.string), "Node")
     local second = reflection.describe(recursiveNode(T.string), "Node")
     local changed = reflection.describe(recursiveNode(T.number), "Node")
-    testAssert.eq(first.fingerprint, second.fingerprint, "equivalent declarations ignore process-local nominal ids")
+    assert.eq(first.fingerprint, second.fingerprint, "equivalent declarations ignore process-local nominal ids")
     assert(first.fingerprint ~= changed.fingerprint, "changing a reflected field changes the semantic fingerprint")
 end
 
@@ -151,11 +152,11 @@ function M.fingerprintsResolvedDeclarationAndFieldAnnotations(): nil
     local same = annotated("nodes", "payload")
     local changedRecord = annotated("items", "payload")
     local changedField = annotated("nodes", "value")
-    testAssert.eq(first.fingerprint, same.fingerprint, "equivalent semantic annotations fingerprint identically")
+    assert.eq(first.fingerprint, same.fingerprint, "equivalent semantic annotations fingerprint identically")
     assert(first.fingerprint ~= changedRecord.fingerprint, "record annotation values enter the fingerprint")
     assert(first.fingerprint ~= changedField.fingerprint, "field annotation values enter the fingerprint")
-    testAssert.eq(first.annotations[1].arguments[1].value, "nodes", "record annotations are reflected")
-    testAssert.eq(first.fields[1].annotations[1].arguments[1].value, "payload", "field annotations are reflected")
+    assert.eq(first.annotations[1].arguments[1].value, "nodes", "record annotations are reflected")
+    assert.eq(first.fields[1].annotations[1].arguments[1].value, "payload", "field annotations are reflected")
 end
 
 function M.coversStructuralFunctionsCollectionsAndCapabilities(): nil
@@ -202,15 +203,15 @@ function M.coversStructuralFunctionsCollectionsAndCapabilities(): nil
         assert(kinds[kind], "descriptor includes " .. kind)
     end
     local fn = descriptor.types[descriptor.root]
-    testAssert.eq(fn.parameters[1].name, "values", "parameter name")
-    testAssert.eq(fn.parameters[1].mode, "borrows", "parameter mode")
-    testAssert.eq(fn.noYield, true, "suspension guarantee")
+    assert.eq(fn.parameters[1].name, "values", "parameter name")
+    assert.eq(fn.parameters[1].mode, "borrows", "parameter mode")
+    assert.eq(fn.noYield, true, "suspension guarantee")
     local result = descriptor.types[fn.returns[1]]
-    testAssert.eq(result.fields[1].name, "readable", "shape fields are canonical")
-    testAssert.eq(result.fields[1].readable, true, "read capability")
-    testAssert.eq(result.fields[1].writable, false, "read-only capability")
-    testAssert.eq(result.fields[2].readable, false, "write-only capability")
-    testAssert.eq(result.fields[2].writable, true, "write capability")
+    assert.eq(result.fields[1].name, "readable", "shape fields are canonical")
+    assert.eq(result.fields[1].readable, true, "read capability")
+    assert.eq(result.fields[1].writable, false, "read-only capability")
+    assert.eq(result.fields[2].readable, false, "write-only capability")
+    assert.eq(result.fields[2].writable, true, "write capability")
 end
 
 function M.preservesGenericMetadataAndRecursiveInterningAcrossDeclarationKinds(): nil
@@ -236,16 +237,16 @@ function M.preservesGenericMetadataAndRecursiveInterningAcrossDeclarationKinds()
     for _, declaration in ipairs({node, alias, callable}) do
         local descriptor = reflection.describe(declaration)
         local root = descriptor.types[descriptor.root]
-        testAssert.eq(#root.typeParameters, 2, "type parameter order")
-        testAssert.eq(descriptor.types[root.typeParameters[1]].name, "First")
-        testAssert.eq(descriptor.types[root.typeParameters[2]].name, "Second")
-        testAssert.eq(root.typeBounds[1], nil, "an absent first bound keeps its slot")
+        assert.eq(#root.typeParameters, 2, "type parameter order")
+        assert.eq(descriptor.types[root.typeParameters[1]].name, "First")
+        assert.eq(descriptor.types[root.typeParameters[2]].name, "Second")
+        assert.eq(root.typeBounds[1], nil, "an absent first bound keeps its slot")
         local bound = descriptor.types[root.typeBounds[2]]
-        testAssert.eq(bound.kind, "record", "recursive second bound")
-        testAssert.eq(bound.fields[1].read, root.typeParameters[1], "generic uses reuse the interned parameter")
-        testAssert.eq(descriptor.types[root.packParameters[1]].name, "Rest")
-        testAssert.eq(descriptor.types[root.constParameters[1]].name, "Count")
-        testAssert.eq(table.concat(root.parameterKinds, ","), "type,type,pack,const")
+        assert.eq(bound.kind, "record", "recursive second bound")
+        assert.eq(bound.fields[1].read, root.typeParameters[1], "generic uses reuse the interned parameter")
+        assert.eq(descriptor.types[root.packParameters[1]].name, "Rest")
+        assert.eq(descriptor.types[root.constParameters[1]].name, "Count")
+        assert.eq(table.concat(root.parameterKinds, ","), "type,type,pack,const")
     end
 end
 
@@ -255,14 +256,14 @@ function M.carriesConstBindersAndArrayTermsInTheSharedDescriptorVocabulary(): ni
     local alias = T.genericAlias("Buffer", T.carray(T.uint8, nil, count), nil, nil, nil, {size}, {"const"})
     local descriptor = reflection.describe(alias, "Buffer")
     local root = descriptor.types[descriptor.root]
-    testAssert.eq(root.parameterKinds[1], "const", "generic parameter kind")
+    assert.eq(root.parameterKinds[1], "const", "generic parameter kind")
     local parameter = descriptor.types[root.constParameters[1]]
-    testAssert.eq(parameter.kind, "constVar", "const binder descriptor")
-    testAssert.eq(parameter.domain, "integer", "const binder domain")
+    assert.eq(parameter.kind, "constVar", "const binder descriptor")
+    assert.eq(parameter.domain, "integer", "const binder domain")
     local body = descriptor.types[root.body]
     local term = descriptor.types[body.countTerm]
-    testAssert.eq(term.kind, "constOp", "C array count term")
-    testAssert.eq(term.operation, "*", "C array count operation")
+    assert.eq(term.kind, "constOp", "C array count term")
+    assert.eq(term.operation, "*", "C array count operation")
 end
 
 function M.carriesNominalPackParametersAndArguments(): nil
@@ -274,15 +275,15 @@ function M.carriesNominalPackParametersAndArguments(): nil
 
     local declaration = reflection.describe(matcher, "Matcher")
     local declarationRoot = declaration.types[declaration.root]
-    testAssert.eq(declarationRoot.parameterKinds[1], "pack", "nominal parameter kind")
+    assert.eq(declarationRoot.parameterKinds[1], "pack", "nominal parameter kind")
     local parameter = declaration.types[declarationRoot.packParameters[1]]
-    testAssert.eq(parameter.kind, "packvar", "nominal pack binder")
+    assert.eq(parameter.kind, "packvar", "nominal pack binder")
 
     local application = reflection.describe(concrete, "Matcher<(string, integer)>")
     local applicationRoot = application.types[application.root]
     local argument = application.types[applicationRoot.packArguments[1]]
-    testAssert.eq(argument.kind, "pack", "nominal pack argument")
-    testAssert.eq(#argument.head, 2, "nominal pack arity")
+    assert.eq(argument.kind, "pack", "nominal pack argument")
+    assert.eq(#argument.head, 2, "nominal pack arity")
 end
 
 function M.carriesNominalTypeAndConstParametersAndArguments(): nil
@@ -296,17 +297,17 @@ function M.carriesNominalTypeAndConstParametersAndArguments(): nil
 
     local declaration = reflection.describe(buffer, "Buffer")
     local declarationRoot = declaration.types[declaration.root]
-    testAssert.eq(declaration.types[declarationRoot.typeParameters[1]].kind, "typevar", "nominal type binder")
-    testAssert.eq(declaration.types[declarationRoot.typeBounds[1]].kind, "any", "nominal type bound")
-    testAssert.eq(declaration.types[declarationRoot.constParameters[1]].kind, "constVar", "nominal const binder")
+    assert.eq(declaration.types[declarationRoot.typeParameters[1]].kind, "typevar", "nominal type binder")
+    assert.eq(declaration.types[declarationRoot.typeBounds[1]].kind, "any", "nominal type bound")
+    assert.eq(declaration.types[declarationRoot.constParameters[1]].kind, "constVar", "nominal const binder")
 
     local concrete = generics.instantiate(buffer, {[element] = T.string, [size] = T.constLiteral("integer", 16),})
     local application = reflection.describe(concrete, "Buffer<string, 16>")
     local applicationRoot = application.types[application.root]
-    testAssert.eq(application.types[applicationRoot.typeArguments[1]].kind, "string", "nominal type argument")
+    assert.eq(application.types[applicationRoot.typeArguments[1]].kind, "string", "nominal type argument")
     local constArgument = application.types[applicationRoot.constArguments[1]]
-    testAssert.eq(constArgument.kind, "constLiteral", "nominal const argument")
-    testAssert.eq(constArgument.value, 16, "nominal const argument value")
+    assert.eq(constArgument.kind, "constLiteral", "nominal const argument")
+    assert.eq(constArgument.value, 16, "nominal const argument value")
 end
 
 function M.ordersNamedMetadataAndExcludesSourceIdentityFromFingerprints(): nil
@@ -327,13 +328,13 @@ function M.ordersNamedMetadataAndExcludesSourceIdentityFromFingerprints(): nil
 
     local first = described(false)
     local second = described(true)
-    testAssert.eq(first.fingerprint, second.fingerprint, "map insertion order does not change the semantic fingerprint")
-    testAssert.eq(first.fields[1].name, "z", "ordinary fields retain declaration order")
+    assert.eq(first.fingerprint, second.fingerprint, "map insertion order does not change the semantic fingerprint")
+    assert.eq(first.fields[1].name, "z", "ordinary fields retain declaration order")
     local root = first.types[first.root]
-    testAssert.eq(root.staticFields[1].name, "a", "static fields sort by name")
-    testAssert.eq(root.metamethods[1].name, "__len", "metamethods sort by name")
-    testAssert.eq(root.nestedTypes[1].name, "Alpha", "nested types sort by name")
-    testAssert.eq(
+    assert.eq(root.staticFields[1].name, "a", "static fields sort by name")
+    assert.eq(root.metamethods[1].name, "__len", "metamethods sort by name")
+    assert.eq(root.nestedTypes[1].name, "Alpha", "nested types sort by name")
+    assert.eq(
         root.referenceFingerprint,
         reflection.describe(first.sources[first.root]).fingerprint,
         "source references carry their semantic fingerprint"
