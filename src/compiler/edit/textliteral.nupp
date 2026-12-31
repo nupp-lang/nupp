@@ -54,6 +54,10 @@ local function invalidByte(text: string): integer
     return at
 end
 
+export function valid(text: string): boolean
+    return invalidByte(text) == #text + 1
+end
+
 local function unicode(source: string, at: integer): (string?, integer)
     if source:sub(at, at) ~= "{" then
         return nil, at
@@ -146,13 +150,13 @@ export function scan(source: string, at: integer): (string?, integer)
         end
     end
     local decoded = table.concat(chunks)
-    local valid: integer = invalidByte(decoded) - 1
-    if valid < #decoded then
+    local offset: integer = invalidByte(decoded) - 1
+    if offset < #decoded then
         for i, chunk in ipairs(chunks) do
-            if valid < #chunk then
-                return nil, starts[i] + valid
+            if offset < #chunk then
+                return nil, starts[i] + offset
             end
-            valid -= #chunk
+            offset -= #chunk
         end
     end
     if closed then

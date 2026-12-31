@@ -2,7 +2,7 @@
 -- are package qualified. Only referenced constant values enter body keys.
 import compiler.edit.arguments
 import compiler.edit.exact
-import compiler.edit.flow
+import compiler.edit.arithmetic
 import compiler.edit.layouts
 import compiler.edit.literals
 import compiler.edit.source
@@ -250,6 +250,17 @@ local function bind(
         d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
+        elseif d.textInput and s.op ~= "return" then
+            local other = s.right
+            if other.literal == nil then
+                local value = names.strings[other.text]
+                if value == nil then
+                    tokens.reject(d.source, other.at, "expected a string constant, got " .. other.text)
+                end
+                -- Length-frame the decoded bytes, which may include NUL.
+                d.inputs[#d.inputs + 1] = other.text .. "=" .. tostring(#value) .. ":" .. value
+                s.right = {text = other.text, at = other.at, literal = value}
+            end
         else
             s.left = resolve(s.left)
             if s.op ~= "return" then
@@ -273,7 +284,7 @@ end
 local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope): string
     local values: {string} = {}
     for _, t in ipairs(code) do
-        local kind = flow.arithmetic(t.text)
+        local kind = arithmetic.classify(t.text)
         if kind == 0 then
             local value = constantValue(text, t, names)
             if not value then
@@ -491,6 +502,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.noraise ~= d.noraise
             or before.boolMask ~= d.boolMask
             or before.boolResult ~= d.boolResult
+            or before.textInput ~= d.textInput
             or before.arrayMask ~= d.arrayMask
             or #before.parameters ~= #d.parameters
         then

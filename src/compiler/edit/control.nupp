@@ -2,6 +2,7 @@
 -- Suspendable transfers are explicit on a jump. A child takes a single
 -- bound argument and replaces that parameter with its result on success.
 import compiler.edit.bitwise
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
@@ -139,8 +140,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     or k == flow.ASSERT
                     or k == ir.CONSTANT
                     or k == ir.RETURN
-                    or k == flow.ADD
-                    or k == flow.SUB
+                    or k == arithmetic.ADD
+                    or k == arithmetic.SUB
                     or bitwise.contains(k)
                 )
             end
@@ -233,10 +234,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     local amount = assert(literals[op.y])
                     assert(amount >= 0 and amount < 64)
                 end
-            elseif k == flow.ADD or k == flow.SUB then
+            elseif k == arithmetic.ADD or k == arithmetic.SUB then
                 use(op.x)
                 use(op.y)
-                assert(flow.arithmetic(b.names[cursor]) == k and flow.site(b, cursor) > 0)
+                assert(arithmetic.classify(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
             elseif k == ir.CALL then
                 use(op.x)
@@ -403,9 +404,9 @@ export function evaluate(
                     case ">>" -> a >> c
                     else -> error("invalid bit operation")
                 end
-            elseif k == flow.ADD or k == flow.SUB then
+            elseif k == arithmetic.ADD or k == arithmetic.SUB then
                 local a, c = values[op.x + 1], values[op.y + 1]
-                local sum = safe[i] and (k == flow.ADD and a + c or a - c) or task.compute(k, a, c)
+                local sum = safe[i] and (k == arithmetic.ADD and a + c or a - c) or task.compute(k, a, c)
                 if sum == nil then
                     return 0, flow.site(b, i)
                 end

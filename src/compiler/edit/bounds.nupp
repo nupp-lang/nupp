@@ -4,6 +4,7 @@
 import compiler.edit.capacity
 import compiler.edit.cons
 import compiler.edit.control
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
@@ -156,8 +157,8 @@ end
 
 -- The successful results lie between the saturated endpoints. The
 -- overflow exit itself disappears only if neither endpoint overflowed.
-local function arithmetic(s: State, op: rows.Operation): boolean
-    local add = op.kind == flow.ADD
+local function arithmeticFact(s: State, op: rows.Operation): boolean
+    local add = op.kind == arithmetic.ADD
     local low, high = s.lo[op.y] or MIN, s.hi[op.y] or MAX
     local a, b = add and low or high, add and high or low
     local left = task.compute(op.kind, s.lo[op.x] or MIN, a)
@@ -197,11 +198,11 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         s.lo[v] = math.max(0, s.lo[-owner] or MIN)
         s.hi[v] = math.min(maxLength(g, owner), s.hi[-owner] or MAX)
         s.length[v] = owner
-    elseif k == flow.ADD or k == flow.SUB then
-        if arithmetic(s, op) and facts then
+    elseif k == arithmetic.ADD or k == arithmetic.SUB then
+        if arithmeticFact(s, op) and facts then
             facts.safe[i] = true
         end
-        if k == flow.SUB and (s.lo[y] or MIN) > 0 then
+        if k == arithmetic.SUB and (s.lo[y] or MIN) > 0 then
             local current = s.length[x]
             if current then
                 s.below[v] = 1 << (current - 1)
@@ -331,7 +332,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
             or k == flow.ASSERT
             or k == flow.BORROW and not (safeCalls and safeCalls[g.body.names[i]])
             or k == flow.PUSH
-            or (k == flow.ADD or k == flow.SUB) and not facts.safe[i]
+            or (k == arithmetic.ADD or k == arithmetic.SUB) and not facts.safe[i]
         then
             return i
         end
@@ -379,7 +380,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
                     j
                 ], out.numbers[j], out.positions[j], out.names[j] = op, b.numbers[i], b.positions[i], b.names[i]
                 if facts.safe[i] then
-                    assert(op.kind == flow.ADD or op.kind == flow.SUB)
+                    assert(op.kind == arithmetic.ADD or op.kind == arithmetic.SUB)
                     safe[j] = true
                 end
             end

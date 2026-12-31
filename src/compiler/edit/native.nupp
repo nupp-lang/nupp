@@ -83,6 +83,18 @@ local function compare(target: Target, n: decisions.Node): string
     end
 end
 
+local function textByte(target: Target, offset: integer, value: integer): string
+    if target == "arm64" then
+        return word(0x39400009 | (offset << 10)) .. word(0x7100013f | (value << 10))
+    elseif offset == 0 then
+        return byte(0x80, 0x3f, value)
+    elseif offset < 128 then
+        return byte(0x80, 0x7f, offset, value)
+    end
+
+    return byte(0x80, 0xbf) .. word(offset) .. byte(value)
+end
+
 local function give(target: Target, value: decisions.Input): string
     local code, reg = input(target, value, 0)
     if target == "arm64" then
@@ -227,8 +239,11 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
     local instructions: {string} = {}
     for id, node in ipairs(plan.nodes) do
         if node.yes ~= 0 then
-            local instruction = compare(target, node)
-            instructions[id] = instruction
+            local instruction = ""
+            if node.order ~= "text" then
+                instruction = compare(target, node)
+                instructions[id] = instruction
+            end
             arrive(node.yes, instruction)
             arrive(node.no, instruction)
         end
@@ -246,6 +261,29 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
             parts[#parts + 1] = give(target, n.left)
         elseif n.order == "call" then
             patch(0, "", false, n.target)
+        elseif n.order == "text" then
+            assert(n.left.parameter == 0 and n.right.parameter == 1)
+            local length = #n.target
+            assert(length <= 4096, "text comparison exceeds native byte displacement")
+            tests += 1
+            comparisons += length + 1
+            parts[#parts + 1] = compare(target, {
+                order = "eq",
+                left = n.right,
+                right = {parameter = -1, literal = length},
+                target = "",
+                yes = n.yes,
+                no = n.no
+            })
+            patch(n.no, "ne", false, "")
+            for offset = 0, length - 1 do
+                parts[#parts + 1] = textByte(target, offset, assert(n.target:byte(offset + 1)))
+                patch(n.no, "ne", false, "")
+            end
+            place(n.yes)
+            if labels[n.no] == nil then
+                place(n.no)
+            end
         else
             tests += 1
             if id == plan.root or flags[id] ~= instructions[id] then

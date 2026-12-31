@@ -3,16 +3,20 @@
 -- back-edge verifier in control checks uses of dominating definitions.
 import compiler.edit.source
 import compiler.edit.tokens
+import compiler.edit.textliteral
 import compiler.edit.rows
+import compiler.edit.arithmetic
 import compiler.edit.flow
 
 export const CONSTANT: integer = 1
 export const COMPARE: integer = 38
+export const TEXT_EQ: integer = 39
 export const CALL: integer = 92
 export const BRANCH: integer = 125
 export const RETURN: integer = 127
 export const I64: integer = 0
 export const BOOL: integer = 1
+export const TEXT: integer = 4
 
 local type Operation = rows.Operation
 local type Body = rows.Body
@@ -23,7 +27,7 @@ local function emit(b: Body, kind: integer, x: integer, y: integer, token: token
     local result: integer = 0
     if kind ~= RETURN and kind ~= BRANCH then
         result = #b.types
-        b.types[result + 1] = kind == COMPARE and BOOL or I64
+        b.types[result + 1] = (kind == COMPARE or kind == TEXT_EQ) and BOOL or I64
     end
     b.operations[index] = {kind = kind, result = result, x = x, y = y}
     b.positions[index] = token.at
@@ -32,6 +36,9 @@ local function emit(b: Body, kind: integer, x: integer, y: integer, token: token
 end
 
 local function parameterType(d: source.Declaration, i: integer): integer
+    if d.textInput then
+        return TEXT
+    end
     return (d.boolMask or 0) & (1 << (i - 1)) ~= 0 and BOOL or I64
 end
 
@@ -100,6 +107,27 @@ export function comparison(op: string, x: integer, y: integer): (string, integer
     return name, x, y, op == "~=" or op == "<=" or op == ">="
 end
 
+local function test(text: string, d: source.Declaration, b: Body, s: tokens.Statement): (integer, boolean)
+    if d.textInput then
+        local literal = s.right.literal
+        if literal == nil or s.left.text ~= d.parameters[1] or (s.op ~= "==" and s.op ~= "~=") then
+            tokens.reject(text, s.right.at, "expected a comparison to a string constant")
+        end
+        b.names[#b.operations + 1] = literal
+        return emit(b, TEXT_EQ, 0, 0, s.left), s.op == "~="
+    end
+    local operand = comparisonType(d, s)
+    if operand == BOOL and s.op ~= "==" and s.op ~= "~=" then
+        tokens.reject(text, s.left.at, "booleans have no ordering")
+    end
+    local x = value(text, d, b, s.left, operand)
+    local y = value(text, d, b, s.right, operand)
+    local name, left, right, flip = comparison(s.op, x, y)
+    b.names[#b.operations + 1] = name
+
+    return emit(b, COMPARE, left, right, s.left), flip
+end
+
 export function check(text: string, d: source.Declaration, known: Signatures): Body
     assert(not d.structured, "structured declarations require graph lowering")
     local arity = #d.parameters
@@ -107,8 +135,11 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
     if arity < 1 or arity > 4 or mask >> arity ~= 0 or (mask ~= 0 and not d.boolResult) then
         tokens.reject(text, d.first, "unsupported decision signature")
     end
-    local leaf = arity > 2 or d.boolResult
-    if #d.actions > 0 or flow.arithmetic(d.body[1].op) ~= 0 then
+    if d.textInput and (arity ~= 1 or mask ~= 0 or d.boolResult or d.arrayMask or d.structInputs) then
+        tokens.reject(text, d.first, "expected a string decision signature")
+    end
+    local leaf = arity > 2 or d.boolResult or d.textInput
+    if #d.actions > 0 or arithmetic.classify(d.body[1].op) ~= 0 then
         if leaf then
             tokens.reject(text, d.first, "expected a pure decision")
         end
@@ -137,15 +168,7 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
         elseif s.op == "return" then
             emit(b, RETURN, value(text, d, b, s.left, d.boolResult and BOOL or I64), 0, s.left)
         else
-            local operand = comparisonType(d, s)
-            if operand == BOOL and s.op ~= "==" and s.op ~= "~=" then
-                tokens.reject(text, s.left.at, "booleans have no ordering")
-            end
-            local x = value(text, d, b, s.left, operand)
-            local y = value(text, d, b, s.right, operand)
-            local name, left, right, flip = comparison(s.op, x, y)
-            b.names[#b.operations + 1] = name
-            local condition = emit(b, COMPARE, left, right, s.left)
+            local condition, flip = test(text, d, b, s)
             local edge = #b.edges
             b.edges[edge + 1], b.edges[edge + 2] = (flip and s.no or s.yes) - 1, (flip and s.yes or s.no) - 1
             emit(b, BRANCH, condition, edge, s.left)
@@ -163,10 +186,11 @@ export function verify(b: Body, known: Signatures): nil
         return
     end
     assert(b.arity >= 1 and b.arity <= 4)
+    local stringLeaf = b.arity == 1 and b.types[1] == TEXT
     local predicate = false
     local result: integer? = nil
     for i = 1, b.arity do
-        assert(b.types[i] == I64 or b.types[i] == BOOL)
+        assert(stringLeaf or b.types[i] == I64 or b.types[i] == BOOL)
         predicate = predicate or b.types[i] == BOOL
     end
     local seen: {[integer]: boolean} = {[0] = true}
@@ -175,6 +199,16 @@ export function verify(b: Body, known: Signatures): nil
         assert(seen[id - 1] and block.first == nextOp and block.count >= 1)
         local base = nextValue
         assert(block.count <= 4)
+        if stringLeaf then
+            -- Each block tests the original parameter or returns an i64.
+            -- No other operation is allowed to consume a string.
+            assert(block.count == 2)
+            local first, last = b.operations[nextOp + 1], b.operations[nextOp + 2]
+            assert(
+                first.kind == TEXT_EQ and last.kind == BRANCH
+                or first.kind == CONSTANT and last.kind == RETURN and last.x == first.result
+            )
+        end
 
         local function valid(v: integer): boolean
             return v >= 0 and (v < b.arity or v >= base and v < nextValue)
@@ -192,13 +226,18 @@ export function verify(b: Body, known: Signatures): nil
                 local n = b.numbers[nextOp]
                 assert(op.x == 0 and op.y == 0 and math.type(n) == "integer")
                 assert(kindOfResult == I64 or kindOfResult == BOOL and (n == 0 or n == 1))
+            elseif kind == TEXT_EQ then
+                local literal = b.names[nextOp]
+                assert(stringLeaf and kindOfResult == BOOL and op.x == 0 and op.y == 0)
+                assert(type(literal) == "string" and textliteral.valid(literal))
             elseif kind == COMPARE then
                 assert(valid(op.x) and valid(op.y) and j + 1 == block.count and kindOfResult == BOOL)
                 assert(b.types[op.x + 1] == b.types[op.y + 1])
                 assert(b.names[nextOp] == "lt" and b.types[op.x + 1] == I64 or b.names[nextOp] == "eq")
                 assert(b.operations[nextOp + 1].kind == BRANCH)
             elseif kind == BRANCH then
-                assert(j > 1 and b.operations[nextOp - 1].kind == COMPARE and op.x == nextValue - 1 and op.y == edge)
+                assert(j > 1 and b.operations[nextOp - 1].kind == (stringLeaf and TEXT_EQ or COMPARE))
+                assert(op.x == nextValue - 1 and op.y == edge)
                 for k = 1, 2 do
                     local target = b.edges[edge + k]
                     assert(target >= id and target < #b.blocks)
@@ -225,6 +264,7 @@ export function verify(b: Body, known: Signatures): nil
         end
     end
     assert(not predicate or result == BOOL)
+    assert(not stringLeaf or result == I64)
     assert(#b.blocks > 0 and nextOp == #b.operations and nextValue == #b.types and edge == #b.edges)
 end
 
@@ -253,6 +293,7 @@ export function evaluate(
     local block: integer, condition = 1, false
     while true do
         assert(not b.framed, "use a task to evaluate a framed function")
+        assert(b.types[1] ~= TEXT, "use evaluateText for a string decision")
         local row = b.blocks[block]
         for i = row.first + 1, row.first + row.count do
             local op = b.operations[i]
@@ -270,5 +311,19 @@ export function evaluate(
                 return values[op.x + 1]
             end
         end
+    end
+end
+
+export function evaluateText(b: Body, value: string): integer
+    assert(not b.framed and b.types[1] == TEXT and textliteral.valid(value))
+    verify(b, {})
+    local block: integer = 1
+    while true do
+        local i = b.blocks[block].first + 1
+        if b.operations[i].kind == CONSTANT then
+            return b.numbers[i]
+        end
+        local edge = b.operations[i + 1].y
+        block = b.edges[edge + (value == b.names[i] and 1 or 2)] + 1
     end
 end

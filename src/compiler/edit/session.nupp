@@ -3,7 +3,7 @@
 import compiler.edit.bounds
 import compiler.edit.capacity
 import compiler.edit.control
-import compiler.edit.flow
+import compiler.edit.arithmetic
 import compiler.edit.sourcegraph
 import compiler.edit.selection
 import compiler.edit.ir
@@ -17,6 +17,7 @@ import compiler.edit.store
 export type Entry = {
     arity: integer?,
     boolMask: integer?,
+    textInput: boolean?,
     arrayMask: integer?,
     growth: boolean?,
     key: string,
@@ -87,7 +88,7 @@ export function failure(r: Revision, entry: string, site: integer): string
     if site > 0 and d.source:sub(at, at + 3) == "push" then
         return tokens.diagnostic(d.source, at, "array growth failed in " .. d.name)
     end
-    assert(site > 0 and flow.arithmetic(op) ~= 0)
+    assert(site > 0 and arithmetic.classify(op) ~= 0)
 
     return tokens.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
 end
@@ -133,13 +134,13 @@ local function summary(
             flags = flags | FAILS
         end
         for _, arg in ipairs(a.args) do
-            if flow.arithmetic(arg.op) ~= 0 or arg.left.bracket or arg.right.bracket then
+            if arithmetic.classify(arg.op) ~= 0 or arg.left.bracket or arg.right.bracket then
                 flags = flags | FAILS
             end
         end
     end
     for _, s in ipairs(d.body) do
-        if flow.arithmetic(s.op) ~= 0 or s.left.bracket or s.right.bracket then
+        if arithmetic.classify(s.op) ~= 0 or s.left.bracket or s.right.bracket then
             flags = flags | FRAMED | FAILS
         end
         if s.op == "call" then
@@ -180,6 +181,9 @@ local function identity(
         tostring(flags),
         d.text
     }
+    if d.textInput then
+        parts[#parts + 1] = "borrowed-utf8-v1"
+    end
     for _, input in ipairs(d.inputs) do
         parts[#parts + 1] = input
     end
@@ -475,7 +479,8 @@ local function compileBodies(
         if reuse
             and (
                 index.predicates[d.name] ~= d.boolResult
-                or index.aggregates[d.name] ~= d.structInputs
+                or index.aggregates[d.name] ~= (d.structInputs or d.textInput)
+                or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].boolMask ~= d.boolMask
             )
         then
@@ -495,7 +500,7 @@ local function compileBodies(
         local flags, growth, borrowed = summary(d, effects, known, masks)
         if not reuse then
             masks[d.name] = d.arrayMask or 0
-            if d.structInputs then
+            if d.structInputs or d.textInput then
                 index.aggregates[d.name] = true
             end
             if d.boolResult then
@@ -574,6 +579,7 @@ local function compileBodies(
             arrayMask = d.arrayMask,
             growth = growth,
             arity = #d.parameters,
+            textInput = d.textInput,
             boolMask = d.boolMask
         }
     end

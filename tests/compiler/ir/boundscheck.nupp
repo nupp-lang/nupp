@@ -3,6 +3,7 @@
 -- backedges. The ABI entry has no assumptions about its arguments.
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
@@ -206,17 +207,17 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
     local k, v, x, y = op.kind, op.result, op.x, op.y
     local proof, safe = facts.removed[at], facts.safe[at]
     assert(not proof or k == flow.BOUNDS, "bounds proof for a different opcode")
-    assert(not safe or k == flow.ADD or k == flow.SUB, "overflow proof for a different opcode")
+    assert(not safe or k == arithmetic.ADD or k == arithmetic.SUB, "overflow proof for a different opcode")
     if v >= 0 and k ~= ir.BRANCH and k ~= control.JUMP and k ~= ir.RETURN then
         forget(s, v)
     end
     if k == ir.CONSTANT then
         local n = b.numbers[at]
         setRange(s, v, n, n)
-    elseif k == flow.ADD or k == flow.SUB then
+    elseif k == arithmetic.ADD or k == arithmetic.SUB then
         local xl, xh = range(s, x)
         local yl, yh = range(s, y)
-        local subtract = k == flow.SUB
+        local subtract = k == arithmetic.SUB
         local lo, loFits = endpoint(xl, subtract and yh or yl, subtract)
         local hi, hiFits = endpoint(xh, subtract and yl or yh, subtract)
         assert(not safe or loFits and hiFits, "unproved overflow safety at operation " .. tostring(at))

@@ -5,6 +5,7 @@ import compiler.edit.armfields
 import compiler.edit.binary
 import compiler.edit.cleanup
 import compiler.edit.capacity
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.native
 import compiler.edit.rows
@@ -155,14 +156,14 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
         -- store and every failure can still use the same cleanup tail.
         put(native.load(target, arm and 10 or 1, flow.site(b, i)))
         local label = edge(i, task.OVERFLOW)
-        if arm and op.kind == flow.MUL then
+        if arm and op.kind == arithmetic.MUL then
             -- smulh x9,x0,x1; mul x0,x0,x1; cmp x9,x0,asr #63
             put(binary.words({0x9b417c09, 0x9b017c00, 0xeb80fd3f}))
             jump(label, 1, 0x85)
         else
-            if op.kind == flow.ADD then
+            if op.kind == arithmetic.ADD then
                 put(arm and word(0xab010000) or byte(0x48, 0x01, 0xf0))
-            elseif op.kind == flow.SUB then
+            elseif op.kind == arithmetic.SUB then
                 put(arm and word(0xeb010000) or byte(0x48, 0x29, 0xf0))
             else
                 put(byte(0x48, 0x0f, 0xaf, 0xc6))
@@ -199,7 +200,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
         if k == 1 then
             put(native.load(target, 0, b.numbers[i]))
             store(HEADER + op.result, 0)
-        elseif k >= flow.ADD and k <= flow.MUL then
+        elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
             checked(i, op)
         elseif k == flow.BOUNDS then
             put(native.load(target, arm and 10 or 1, flow.site(b, i)))
