@@ -91,10 +91,13 @@ const PROGRAM_STAGE = "build/core-guest-programs/source"
 -- Whether `name` is a VM host module the core does not answer.
 local function unansweredhost(name: string): boolean
     local graph: any = require("nupp.compiler.vm.graph")
+    -- A source names a module's member by a path like one of its modules.
+    local host = name:match("^(.*)%.[^.]+$")
 
     return name:sub(1, #VM_HOST_PREFIX) == VM_HOST_PREFIX
         and graph.coremodule(name) == name
         and not graph.corecallmodule(name)
+        and not (host ~= nil and graph.corecallmodule(host))
 end
 
 -- The modules the compiler CLI's image carries beside what its entry requires,
