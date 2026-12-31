@@ -1,14 +1,16 @@
 @!internal
-import nupp.runtime.processes
-import nupp.runtime.files
-import nupp.runtime.filecalls
-import nupp.runtime.processcalls
-import nupp.runtime.pollcalls
-import bytes.span
-import nupp.io.internal
-import nupp.runtime.provider.heapstorage
-import io.internal.process.types.{ErrorMode, Interest, StreamMode}
-import io.internal.files.path.{Path}
+
+const processes = require("nupp.runtime.processes")
+const files = require("nupp.runtime.files")
+const filecalls = require("nupp.runtime.filecalls")
+const processcalls = require("nupp.runtime.processcalls")
+const pollcalls = require("nupp.runtime.pollcalls")
+const span = require("bytes.span")
+const byteio = require("nupp.io.internal.bytes")
+const storage = require("nupp.runtime.provider.heapstorage")
+
+const {type Interest, type StreamMode, type ErrorMode} = require("io.internal.process.types")
+const {type Path} = require("io.internal.files.path")
 
 -- Frozen host spawn descriptor, distinct from the public process.Options names.
 export type SpawnOptions = {
@@ -158,7 +160,7 @@ export function readSpan(input: Stream, exclusive destination: span.ByteWriteSpa
     local result: integer?
     do
         local pointer = destination:ref()
-        local target, managed = heapstorage.hostReadTarget(pointer, count)
+        local target, managed = storage.hostReadTarget(pointer, count)
         if managed then
             result = filecalls.read(input.descriptor, target) as integer
         end
@@ -168,7 +170,7 @@ export function readSpan(input: Stream, exclusive destination: span.ByteWriteSpa
         if chunk == nil then
             return nil
         end
-        internal.bytes.copyStringToSpan(destination, chunk)
+        byteio.copyStringToSpan(destination, chunk)
         return #chunk
     elseif result >= 0 then
         return result > 0 and result or nil

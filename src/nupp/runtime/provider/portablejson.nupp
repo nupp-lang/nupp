@@ -1,11 +1,12 @@
 @!internal
-import nupp.codec.json.internal.writerprotocol
-import utf8
-import nupp.internal.metatable
-import serde.json.internal.contracts
-import nupp.codec.json.internal
-import nupp.codec.json.number
-import nupp.io.internal.bytes.{Buffer}
+
+local writerprotocol = require("nupp.codec.json.internal.writerprotocol")
+local recipes = require("nupp.codec.json.internal.recipe")
+
+local utf8 = require("utf8")
+
+local numberSyntax = require("nupp.codec.json.number")
+local metatable = require("nupp.internal.metatable")
 
 --[[
 Portable implementation of `data.json` API 2, in Nupp throughout.
@@ -24,10 +25,13 @@ return the original table and preserve its ownership.
 Native serde compilation hooks are optional and are not supplied here. Portable
 encoding and decoding remain available without a native parser artifact.
 ]]
+const {type Buffer} = require("nupp.io.internal.bytes")
 
+local syntax = require("nupp.codec.json.internal.text")
+local contracts = require("serde.json.internal.contracts")
 local json = {}
 
-local ARRAY_MARKER, OBJECT_MARKER, ARRAY_SHAPE = internal.text.ARRAY, internal.text.OBJECT, {}
+local ARRAY_MARKER, OBJECT_MARKER, ARRAY_SHAPE = syntax.ARRAY, syntax.OBJECT, {}
 local ENCODED_VALUE, ENCODED_STRING = {}, {}
 local encodedStrings: any = metatable.weak("v")
 local verifiedStrings: any = metatable.weak("v")
@@ -112,14 +116,14 @@ end
 -- A string as a JSON string token. Plain ASCII with nothing to escape, which
 -- most strings are, is wrapped in quotes as it stands.
 local function quote(text: string): string
-    if internal.recipe.plain(text, 1, #text) then
+    if recipes.plain(text, 1, #text) then
         return "\"" .. text .. "\""
     end
     if not utf8.isvalid(text) then
         error("cannot encode invalid UTF-8 as JSON", 0)
     end
 
-    return internal.text.quote(text)
+    return syntax.quote(text)
 end
 
 -- A scalar's JSON token, or nil for a value that takes the general encoder.
@@ -153,7 +157,7 @@ local function encodeValue(value: any, nullValue: any?, visiting: {[any]: boolea
             error("invalid type value", 0)
         end
 
-        return internal.text.number(value as number)
+        return syntax.number(value as number)
     end
     if depth >= 1024 then
         error("JSON serialization nesting exceeds 1024", 0)
@@ -196,7 +200,7 @@ function json.decode(text: string, nullvalue: any?): any
         error("invalid UTF-8 in JSON", 0)
     end
 
-    return internal.text.decode(text, nullvalue)
+    return syntax.decode(text, nullvalue)
 end
 
 function json.isArray(value: any): boolean
@@ -259,7 +263,7 @@ function json.encoded(value: any, nullvalue: any?): any
 end
 
 function json.numberToken(text: string): any
-    if not number.valid(text) then
+    if not numberSyntax.valid(text) then
         error("a JSON number token is required", 2)
     end
     return metatable.set({bytes = text}, ENCODED_VALUE)
@@ -273,7 +277,7 @@ function json.encodedString(value: string): any
     if not utf8.isvalid(value) then
         error("cannot encode invalid UTF-8 as JSON", 0)
     end
-    local encoded = metatable.set({bytes = internal.text.quote(value),}, ENCODED_STRING)
+    local encoded = metatable.set({bytes = syntax.quote(value),}, ENCODED_STRING)
     encodedStrings[value] = encoded
 
     return encoded
@@ -456,7 +460,7 @@ local function decodeStringToken(token: string): string?
 end
 
 function json.compileSerde(recipe: any, unknownmembers: string): any
-    return internal.recipe.compile(recipe, unknownmembers, decodeStringToken)
+    return recipes.compile(recipe, unknownmembers, decodeStringToken)
 end
 
 -- Check every member against the canonical JSON provider contract.
@@ -481,7 +485,7 @@ local checked: contracts.Provider = {
     verifiedstring = json.verifiedString,
     fragment = json.fragment,
     compileserde = json.compileSerde,
-    decodeserde = internal.recipe.decode,
+    decodeserde = recipes.decode,
     newwriter = json.newWriter,
     NULL = json.NULL,
     EMPTY_ARRAY = json.EMPTY_ARRAY,
