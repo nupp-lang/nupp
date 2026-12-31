@@ -9,6 +9,7 @@ import nupp.compiler.vm.functioncleanup
 import nupp.compiler.vm.graph
 import nupp.serde.internal.json
 import nupp.compiler.hash
+import nupp.compiler.syntax.namedmodules
 
 export const MAX_OWNERS: integer = 4096
 local scopedCalls: any = metatable.weak("k")
@@ -3885,8 +3886,8 @@ local function requireClosure(root: string, requested: any, seen: any, found: an
             text = file:read("*a") or ""
             file:close()
         end
-        for name in text:gmatch("require%(\"(nupp%.runtime%.[%w%.]+)\"%)") do
-            if not seen[name] and not nativebindings.MODULES[name] then
+        for _, name in ipairs(namedmodules.inText(text)) do
+            if name:sub(1, 13) == "nupp.runtime." and not seen[name] and not nativebindings.MODULES[name] then
                 local base = root .. "/src/" .. name:gsub("%.", "/")
                 local candidate = base .. ".nupp"
                 if not sourceExists(candidate) then

@@ -25,6 +25,7 @@ import nupp.build.declarations.numbering
 import nupp.compiler.fs
 import nupp.build.declarations.families.{Family}
 import nupp.build.declarations.numbering.{Numbering}
+import nupp.compiler.syntax.namedmodules
 
 --- Where the family files and their list are, from the repository root.
 export const FAMILY_DIRECTORY = "src/nupp/runtime/typed/handlers"
@@ -385,9 +386,16 @@ local function bodyOf(byFamily: {[string]: Family}, opcode: Opcode): string
     return handler.body
 end
 
+-- What the name of every module of the runtime starts with.
+const RUNTIME_PREFIX = "nupp.runtime."
+
 local STEP_REQUIRES: {
     [string]: string
-} = {native = "nupp.runtime.vm.intrinsics", program = "nupp.runtime.vm.program", ops = "nupp.runtime.core.guestops"}
+} = {
+    intrinsics = "nupp.runtime.vm.intrinsics",
+    program = "nupp.runtime.vm.program",
+    guestops = "nupp.runtime.core.guestops"
+}
 
 -- Whether byte `byte` may be part of a name.
 local function nameByte(byte: integer?): boolean
@@ -542,7 +550,7 @@ local function step(declared: {Family}, all: {Opcode}): string
         ""
     }
     for _, name in ipairs(names) do
-        out[#out + 1] = ("const %s = require(%q)"):format(name, requires[name])
+        out[#out + 1] = "import " .. requires[name]
     end
     out[#out + 1] = ""
     local inline: {[string]: families.Inline} = {}
@@ -609,9 +617,9 @@ local function step(declared: {Family}, all: {Opcode}): string
     out[#out + 1] = ""
     out[#out + 1] = "    -- A byte no arm takes: Invalid's handler, which records the invalid"
     out[#out + 1] = "    -- instruction."
-    out[#out + 1] = "    ops.fail(ctx, frame, pc, ops.INVALID)"
+    out[#out + 1] = "    guestops.fail(ctx, frame, pc, guestops.INVALID)"
     out[#out + 1] = ""
-    out[#out + 1] = "    return native.fail()"
+    out[#out + 1] = "    return intrinsics.fail()"
     out[#out + 1] = "end"
     out[#out + 1] = ""
 
@@ -893,8 +901,10 @@ export function sourcesAt(root: string): Sources
         if name:match("%.nupp$") then
             local text = read(path)
             sources.families[name] = text
-            for module in text:gmatch("\nconst [%w_]+ = require%(\"(nupp%.runtime%.[%w_%.]+)\"%)") do
-                readRuntime(module as string)
+            for _, module in ipairs(namedmodules.inText(text)) do
+                if module:sub(1, #RUNTIME_PREFIX) == RUNTIME_PREFIX then
+                    readRuntime(module)
+                end
             end
         end
     end

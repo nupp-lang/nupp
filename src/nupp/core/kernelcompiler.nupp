@@ -19,6 +19,7 @@ import nupp.compiler.imagemodules
 import nupp.core.produceridentity
 import nupp.core.producermodules
 import nupp.compiler.vm.nativebindings
+import nupp.compiler.syntax.namedmodules
 
 -- Cache keys use the build's content digest, which the CLI answers natively:
 -- SHA-256 in Nupp ran at about 75 KB/s here, and hashing the lowering's 2 MB
@@ -77,13 +78,10 @@ local function resolve(root: string, name: string): string?
     return nil
 end
 
--- The modules a source names: its requires with a literal name, however
--- spaced, and its declared dynamic requires.
+-- The modules a source names: its imports, its requires with a literal name, and
+-- its declared dynamic requires.
 local function named(source: string): {string}
-    local names = {}
-    for name in source:gmatch("require%s*%(?%s*[\"']([%w_%.]+)[\"']") do
-        names[#names + 1] = name
-    end
+    local names = namedmodules.inText(source)
     for name in source:gmatch("@requires%-dynamically%s+([%w_%.]+)") do
         names[#names + 1] = name
     end

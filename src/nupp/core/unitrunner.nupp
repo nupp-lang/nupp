@@ -18,6 +18,7 @@ import nupp.compiler.vm.nativegraph
 import nupp.compiler.vm.nativecleanup
 import nupp.core.transportbundle
 import nupp.compiler.pe
+import nupp.compiler.syntax.namedmodules
 
 local records = require("nupp.compiler.backend.backend")
 local backends = require("nupp.compiler.backend.list")
@@ -38,7 +39,7 @@ local function moduleDigests(sources: {[string]: string}): {[string]: string}
     local requires = {}
     for name, source in pairs(sources) do
         local list = {}
-        for required in source:gmatch("require%(\"([%w%.]+)\"%)") do
+        for _, required in ipairs(namedmodules.inText(source)) do
             if sources[required] then
                 list[#list + 1] = required
             end

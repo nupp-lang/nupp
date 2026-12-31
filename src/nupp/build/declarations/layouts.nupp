@@ -7,6 +7,8 @@ ordinary program, which has no other way to ask the runtime it runs on.
 Each field is aligned to its size, as the C the runtime is emitted as lays it out.
 ]]
 
+import nupp.compiler.syntax.namedmodules
+
 const WORD = 8
 
 -- The bytes of each type a field may have but a struct. One of another type leaves
@@ -61,7 +63,11 @@ local function place(source: string, name: string, field: string?, modules: Modu
             return own
         end
         local alias, struct_ = kind:match("^([%w_]+)%.([%w_]+)$")
-        local module = alias ~= nil and source:match("\nconst " .. alias .. " = require%(\"([%w_.]+)\"%)") or nil
+        local module = alias ~= nil and namedmodules.boundTo(source, alias as string) or nil
+        if alias == nil then
+            struct_ = kind
+            module = namedmodules.declaring(source, kind)
+        end
         local text = module ~= nil and modules ~= nil and modules(module as string) or nil
         if text == nil then
             return nil

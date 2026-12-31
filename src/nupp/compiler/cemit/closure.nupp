@@ -9,6 +9,7 @@ import nupp.compiler.cemit
 import nupp.compiler.pe.handlers
 import nupp.compiler.cemit.types
 import nupp.compiler.vm.nativeservice
+import nupp.compiler.syntax.namedmodules
 
 const HANDLER_PARAMETERS = 6
 
@@ -47,8 +48,8 @@ local function requiredModules(state: any, start: {string}): {string}
             text = file:read("*a") or ""
             file:close()
         end
-        for name in text:gmatch("require%(\"(nupp%.runtime%.[%w%.]+)\"%)") do
-            if not seen[name] then
+        for _, name in ipairs(namedmodules.inText(text)) do
+            if name:sub(1, 13) == "nupp.runtime." and not seen[name] then
                 seen[name] = true
                 if pcall(state.session.module, name) then
                     order[#order + 1] = name

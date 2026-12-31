@@ -12,6 +12,7 @@ import nupp.internal.metatable
 import nupp.compiler.syntax.triviaarena
 import nupp.compiler.syntax.triviaarena.table
 import nupp.compiler.project.checkinputs
+import nupp.compiler.syntax.namedmodules
 
 local owners: any = metatable.weak("k")
 local options: any = metatable.weak("k")
@@ -332,7 +333,7 @@ local function closureOf(projectRoot: string, roots: {string}, requested: any): 
     end
     local at: integer = 1
     while at <= #files do
-        for name in texts[at]:gmatch("require%(\"([%w_%.]+)\"%)") do
+        for _, name in ipairs(namedmodules.inText(texts[at])) do
             local relative = name:gsub("%.", "/")
             for _, root in ipairs(roots) do
                 local base = (root:sub(1, 1) == "/" or root:match("^%a:")) and root or projectRoot .. "/" .. root

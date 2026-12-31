@@ -153,7 +153,7 @@ const SLOT_ACCESSES: {
 const ARGUMENTS: {[string]: boolean} = {regs = true, ints = true, floats = true, ctx = true, frame = true}
 
 -- The names the builder modules use themselves, which no handler's local takes.
-const RESERVED: {[string]: boolean} = {b = true, staged = true}
+const RESERVED: {[string]: boolean} = {b = true, builder = true}
 
 local type Constant = {
     kind: string,
@@ -454,7 +454,7 @@ static = function(unit: Unit, node: any): string
         elseif name == PROGRAM then
             -- A static float is its bits.
             return (
-                "staged.%s(b, %s, %s)"
+                "builder.%s(b, %s, %s)"
             ):format(
                 field == "readFloat" and "readInteger" or field as string,
                 static(unit, arguments[1]),
@@ -471,7 +471,7 @@ local dynamic: function(Unit, any): string
 -- `node` as a node of the graph, a static value as a constant of `kind`.
 local function lifted(unit: Unit, node: any, kind: string): string
     if unit.isStatic(node) then
-        return ("staged.constant(b, %q, %s)"):format(kind, static(unit, node))
+        return ("builder.constant(b, %q, %s)"):format(kind, static(unit, node))
     end
 
     return dynamic(unit, node)
@@ -498,13 +498,13 @@ local function layoutName(unit: Unit, node: any, field: string): string
     return text
 end
 
--- A call of `native.field`.
+-- A call of `intrinsics.field`.
 local function intrinsic(unit: Unit, node: any, field: string): string
     local arguments = bindingtimes.arguments(node)
     local conversion = (nativegraph.intrinsicUnary as {[string]: {string}})[field]
     if conversion ~= nil then
         return (
-            "staged.convert(b, %q, %q, %s)"
+            "builder.convert(b, %q, %q, %s)"
         ):format(conversion[1], conversion[3], lifted(unit, arguments[1], conversion[2]))
     end
     local memory: any = (nativegraph.memoryIntrinsics as {[string]: any})[field]
@@ -513,33 +513,33 @@ local function intrinsic(unit: Unit, node: any, field: string): string
         local offset = lifted(unit, arguments[2], "int64")
         if memory.write then
             return (
-                "staged.store(b, %d, %s, %s, %s)"
+                "builder.store(b, %d, %s, %s, %s)"
             ):format(memory.width, base, offset, lifted(unit, arguments[3], memory.kind))
         end
-        return ("staged.load(b, %q, %d, %s, %s)"):format(memory.kind, memory.width, base, offset)
+        return ("builder.load(b, %q, %d, %s, %s)"):format(memory.kind, memory.width, base, offset)
     end
     if field == "offset" then
         return (
-            "staged.offset(b, %s, %s)"
+            "builder.offset(b, %s, %s)"
         ):format(lifted(unit, arguments[1], "voidptr"), lifted(unit, arguments[2], "int64"))
     elseif field == "fieldOffset" then
-        return ("staged.layout(b, \"int64\", %q)"):format(layoutName(unit, node, "offset"))
+        return ("builder.layout(b, \"int64\", %q)"):format(layoutName(unit, node, "offset"))
     elseif field == "sizeOf" or field == "alignmentOf" then
-        return ("staged.layout(b, \"uint64\", %q)"):format(layoutName(unit, node, field))
+        return ("builder.layout(b, \"uint64\", %q)"):format(layoutName(unit, node, field))
     end
     local chosen: any = (nativegraph.intrinsicCalls as {[string]: any})[field]
     if chosen == nil then
-        fail(unit, node, "native." .. field .. " has no operation of the graph")
+        fail(unit, node, "intrinsics." .. field .. " has no operation of the graph")
     end
     local operands: {string} = {}
     for index, argument in ipairs(arguments) do
         operands[index] = lifted(unit, argument, chosen.params[index])
     end
     if chosen.op == "NativeSelect" then
-        return ("staged.select(b, %s)"):format(table.concat(operands, ", "))
+        return ("builder.select(b, %s)"):format(table.concat(operands, ", "))
     end
 
-    return ("staged.binary(b, %q, %s)"):format(field == "both" and "and" or "or", table.concat(operands, ", "))
+    return ("builder.binary(b, %q, %s)"):format(field == "both" and "and" or "or", table.concat(operands, ", "))
 end
 
 -- A call: of a slot, an intrinsic, a helper of the step or a runtime function.
@@ -570,9 +570,9 @@ local function called(unit: Unit, node: any): string
         end
         local slot = static(unit, arguments[3])
         if access[2] == nil then
-            return ("staged.%s(b, %s)"):format(access[1], slot)
+            return ("builder.%s(b, %s)"):format(access[1], slot)
         end
-        return ("staged.%s(b, %s, %s)"):format(access[1], slot, lifted(unit, arguments[4], access[2]))
+        return ("builder.%s(b, %s, %s)"):format(access[1], slot, lifted(unit, arguments[4], access[2]))
     end
     local signature = runtimeSignature(unit, node, name as string, field as string)
     local operands: {string} = {}
@@ -581,7 +581,7 @@ local function called(unit: Unit, node: any): string
     end
 
     return (
-        "staged.call(b, %s, {%s})"
+        "builder.call(b, %s, {%s})"
     ):format(declaration(unit, node, name as string, field as string), table.concat(operands, ", "))
 end
 
@@ -616,13 +616,13 @@ dynamic = function(unit: Unit, node: any): string
     elseif node.kind == "name" then
         local text = node.token.text as string
         if ARGUMENTS[text] and unit.result == nil then
-            return ("staged.%s(b)"):format(text)
+            return ("builder.%s(b)"):format(text)
         elseif unit.assigned[text] then
-            return ("staged.read(b, %s)"):format(text)
+            return ("builder.read(b, %s)"):format(text)
         end
         return text
     elseif node.kind == "unop" then
-        return ("staged.unary(b, %q, %s)"):format(operatorOf(node), dynamic(unit, node.operand))
+        return ("builder.unary(b, %q, %s)"):format(operatorOf(node), dynamic(unit, node.operand))
     elseif node.kind == "binop" then
         local op = operatorOf(node)
         if (op == "and" or op == "or") and divides(unit, node.rhs) then
@@ -631,14 +631,14 @@ dynamic = function(unit: Unit, node: any): string
         end
         if unit.isStatic(node.rhs) then
             return (
-                "staged.binaryKnown(b, %q, %s, %s, false)"
+                "builder.binaryKnown(b, %q, %s, %s, false)"
             ):format(op, dynamic(unit, node.lhs), static(unit, node.rhs))
         elseif unit.isStatic(node.lhs) then
             return (
-                "staged.binaryKnown(b, %q, %s, %s, true)"
+                "builder.binaryKnown(b, %q, %s, %s, true)"
             ):format(op, dynamic(unit, node.rhs), static(unit, node.lhs))
         end
-        return ("staged.binary(b, %q, %s, %s)"):format(op, dynamic(unit, node.lhs), dynamic(unit, node.rhs))
+        return ("builder.binary(b, %q, %s, %s)"):format(op, dynamic(unit, node.lhs), dynamic(unit, node.rhs))
     elseif node.kind == "call" then
         return called(unit, node)
     end
@@ -710,7 +710,7 @@ local function leaves(unit: Unit, node: any): nil
     local call = node.exprs[1]
     local name, field = memberOf(unit, call.obj)
     if name == INTRINSICS and field == "fail" then
-        put(unit, "staged.fail(b)")
+        put(unit, "builder.fail(b)")
         return
     elseif name ~= INTRINSICS or field ~= "dispatch" and field ~= "enter" then
         fail(unit, node, "a handler ends by dispatching or failing")
@@ -729,8 +729,8 @@ local function leaves(unit: Unit, node: any): nil
     put(
         unit,
         (
-            "staged.leave(b, {%s}, {%s})"
-        ):format(table.concat(operands, ", "), unit.continues and "pc + staged.INSTRUCTION_BYTES" or "")
+            "builder.leave(b, {%s}, {%s})"
+        ):format(table.concat(operands, ", "), unit.continues and "pc + builder.INSTRUCTION_BYTES" or "")
     )
 end
 
@@ -747,16 +747,16 @@ local function clauses(unit: Unit, node: any, arms: {any}, index: integer, after
         fail(unit, node, "a branch that binds a value")
     end
     local otherwise = fresh(unit, "otherwise")
-    put(unit, ("local %s = staged.branch(b, %s)"):format(otherwise, lifted(unit, clause.cond, "boolean")))
+    put(unit, ("local %s = builder.branch(b, %s)"):format(otherwise, lifted(unit, clause.cond, "boolean")))
     put(unit, "do")
     unit.depth += 1
     block(unit, clause.body)
     unit.depth -= 1
     put(unit, "end")
     if not ends(clause.body) then
-        put(unit, ("staged.reach(b, %s)"):format(after as string))
+        put(unit, ("builder.reach(b, %s)"):format(after as string))
     end
-    put(unit, ("staged.enter(b, %s)"):format(otherwise))
+    put(unit, ("builder.enter(b, %s)"):format(otherwise))
     clauses(unit, node, arms, index + 1, after)
 end
 
@@ -771,12 +771,12 @@ local function branches(unit: Unit, node: any): nil
         return
     end
     local after = fresh(unit, "after")
-    put(unit, ("local %s = staged.newBlock(b)"):format(after))
+    put(unit, ("local %s = builder.newBlock(b)"):format(after))
     clauses(unit, node, arms, 1, after)
     if node.elseClause == nil or not ends(node.elseClause.body) then
-        put(unit, ("staged.reach(b, %s)"):format(after))
+        put(unit, ("builder.reach(b, %s)"):format(after))
     end
-    put(unit, ("staged.settle(b, %s)"):format(after))
+    put(unit, ("builder.settle(b, %s)"):format(after))
 end
 
 -- A `local` or an assignment of one name.
@@ -801,16 +801,16 @@ local function sets(unit: Unit, node: any, token: any, value: any, declares: boo
         local made = dynamic(unit, value)
         put(
             unit,
-            declares and ("local %s = staged.variable(b, %s)"):format(text, made)
-            or ("staged.write(b, %s, %s)"):format(text, made)
+            declares and ("local %s = builder.variable(b, %s)"):format(text, made)
+            or ("builder.write(b, %s, %s)"):format(text, made)
         )
     elseif declares then
-        put(unit, ("local %s = staged.variable(b, %s)"):format(text, lifted(unit, value, kind as string)))
+        put(unit, ("local %s = builder.variable(b, %s)"):format(text, lifted(unit, value, kind as string)))
     else
         put(
             unit,
             (
-                "staged.write(b, %s, staged.constant(b, staged.variableKind(b, %s), %s))"
+                "builder.write(b, %s, builder.constant(b, builder.variableKind(b, %s), %s))"
             ):format(text, text, static(unit, value))
         )
     end
@@ -855,8 +855,8 @@ local function statement(unit: Unit, node: any): nil
             else
                 local value = lifted(unit, node.exprs[1], unit.result as string)
                 if unit.joined then
-                    put(unit, ("staged.write(b, result, %s)"):format(value))
-                    put(unit, "staged.reach(b, exit)")
+                    put(unit, ("builder.write(b, result, %s)"):format(value))
+                    put(unit, "builder.reach(b, exit)")
                 else
                     put(unit, "return " .. value)
                 end
@@ -899,9 +899,9 @@ end
 -- arguments.
 local function pureCall(callee: string): boolean
     return callee:match("^program%.") ~= nil
-        or callee == "native.offset"
-        or callee == "native.word"
-        or callee == "native.index"
+        or callee == "intrinsics.offset"
+        or callee == "intrinsics.word"
+        or callee == "intrinsics.index"
 end
 
 -- A unit for a function named `name` whose parameters are `params` and whose
@@ -961,14 +961,14 @@ local function helper(module: Module, node: any, out: {string}): nil
     unit.joined = returnsInside(node.body.body)
     out[#out + 1] = ("local function %s(%s): integer"):format(name, table.concat(params, ", "))
     if unit.joined then
-        put(unit, "local exit = staged.newBlock(b)")
-        put(unit, ("local result = staged.temporary(b, %q)"):format(signature.result))
+        put(unit, "local exit = builder.newBlock(b)")
+        put(unit, ("local result = builder.temporary(b, %q)"):format(signature.result))
     end
     block(unit, node.body.body)
     if unit.joined then
-        put(unit, "staged.settle(b, exit)")
+        put(unit, "builder.settle(b, exit)")
         unit.lines[#unit.lines + 1] = ""
-        put(unit, "return staged.read(b, result)")
+        put(unit, "return builder.read(b, result)")
     end
     out[#out + 1] = table.concat(unit.lines, "\n")
     out[#out + 1] = "end"
@@ -1134,8 +1134,8 @@ export function generate(step: string, wanted: {Arm}, runtime: {[string]: string
         "-- Generated by nupp.build.declarations from the family files under",
         "-- src/nupp/runtime/typed/handlers. Edit those, not this.",
         "",
-        "const staged = require(\"nupp.core.optimize.builder\")",
-        "const {type Builder, type Runtime} = require(\"nupp.core.optimize.builder\")",
+        "import nupp.core.optimize.builder",
+        "import nupp.core.optimize.builder.{Builder, Runtime}",
         ""
     }
     for _, text in ipairs(module.declarations) do

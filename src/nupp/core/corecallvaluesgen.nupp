@@ -35,7 +35,7 @@ export function source(): string
         ""
     }
     for _, module in ipairs(names) do
-        lines[#lines + 1] = "const " .. module .. " = require(\"" .. PREFIX .. module .. "\")"
+        lines[#lines + 1] = "import " .. PREFIX .. module
     end
     lines[#lines + 1] = ""
     lines[#lines + 1] = "export const modules: {[string]: {[string]: any}} = {"
