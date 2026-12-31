@@ -120,25 +120,6 @@ return {
     })
 end
 
--- A rock that is already in the source tree, so what is proved here is the
--- provider rather than the network: `luarocks make` builds what is there.
-export const TINY_ROCKSPEC: any = [[
-package = "tinyrock"
-version = "1.0-1"
-source = { url = "file://tinyrock.lua" }
-description = { summary = "A rock that ships with the project." }
-dependencies = { "lua >= 5.1" }
-build = { type = "builtin", modules = { tinyrock = "tinyrock.lua" } }
-]]
-
-export function tinyRockFiles(): ...any
-    return {
-        ["vendor/tinyrock/tinyrock.lua"] = "return {answer = 42}\n",
-        ["vendor/tinyrock/tinyrock-1.0-1.rockspec"] = TINY_ROCKSPEC,
-        ["src/main.nupp"] = "return true\n",
-    }
-end
-
 export function compiledRuntimeSources(dir: any, projectModules: any): ...any
     local expected: any, seen: any = {}, {}
     for _, name in ipairs(projectModules) do

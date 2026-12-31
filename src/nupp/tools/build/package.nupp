@@ -553,11 +553,6 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     -- library is then staged from the bindings below, and the package names
     -- no path of the machine that built it.
     require("nupp.core.guestbuild").packageLibraries()
-    -- The rock modules the target names ride along, as a bundle's do.
-    local rocks: {[string]: string} = {}
-    for _, rock in ipairs(deps.rockModules(root, config, target)) do
-        rocks[rock.name] = fs.canonical(rock.path)
-    end
     -- The program's modules are checked for the core in an environment of
     -- their own. The build's has staged the compiler's carried sources it
     -- links, which joins those its index knows nothing of to the project,
@@ -635,7 +630,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
             guestInc,
             embedded,
             inspect,
-            rocks,
+            nil,
             workspace and workspace.producers
         )
     end

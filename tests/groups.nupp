@@ -235,7 +235,7 @@ end
 for name in (
     [[
 hostbinarytest hostembeddingtest spitest bootstraptest bundletest
-releasetest rocktest spipackagetest worktreetest coreruntimestoretest
+releasetest spipackagetest worktreetest coreruntimestoretest
 rusttoolchaintest toolchaintest
 ]]
 ):gmatch("%S+") do
@@ -389,7 +389,6 @@ scopes.projectaottest = "integration"
 scopes.projectclinktest = "integration"
 scopes.projectgeneratortest = "integration"
 scopes.projectfilesystemtest = "integration"
-scopes.projectrocktest = "integration"
 scopes.projecttestcommandtest = "integration"
 scopes.projecttasktest = "integration"
 scopes.projectsyntaxtest = "component"
@@ -835,7 +834,7 @@ packages["tools/cli"] = {cache = false, reason = "CLI integration includes exter
 
 packages[
     "tools/packaging/bundle/delivery"
-] = {cache = false, reason = "Builds a rock through the external LuaRocks installation."}
+] = {cache = false, reason = "Builds binaries through the external native toolchain."}
 
 packages[
     "compiler/types/oracle"
@@ -851,7 +850,7 @@ packages[
 
 packages[
     "compiler/project/contracts/generators"
-] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
+] = {cache = false, reason = "Starts shell processes the cache does not record."}
 
 enable("everysource", [[
 nupp/compiler/syntax

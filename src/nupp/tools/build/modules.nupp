@@ -297,7 +297,6 @@ local function openSession(root: string, outDir: string, config: Config, target:
     for _, name in ipairs(generatorNames) do
         envConfig.include[#envConfig.include + 1] = join(outDir, "generated/" .. name)
     end
-    local rocks = deps.rockPaths(root, config, target, dependencies)
     local checkMs: {[string]: number} = {}
     local stagedRoot = join(root, join(outDir, "cache/runtime-source"))
     local stagedReady = false
@@ -346,7 +345,6 @@ local function openSession(root: string, outDir: string, config: Config, target:
         config = envConfig,
         settleRefused = true,
         nativeCompilerServices = true,
-        typeRoots = rocks and rocks.typeRoots or {},
         runtimeSourceRoots = {stagedRoot},
         observe = observer,
         projectNominals = projectNominals,

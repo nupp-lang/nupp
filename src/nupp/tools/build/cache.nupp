@@ -83,7 +83,7 @@ export type ModuleRecord = {
     }?,
     output: string?,
 
-    --- A declaration carried by an installed rock. It participates in interface
+    --- A declaration carried by a dependency. It participates in interface
     --- invalidation, but it is not project source and produces no Lua artifact.
     external: boolean?,
 
@@ -140,9 +140,9 @@ export type ModuleRecord = {
 
 --- What a
 ---
---- The providers hand back different things -- a native build has an output and a
---- binding, a rock has a tree and the search path it adds -- so this is the union of
---- what any of them says, and `key` is the part they all agree on.
+--- A native build has an output and a binding, and a generator provider has the
+--- search path it loads from. This is the union, and `key` is the part every
+--- record has.
 export type DependencyRecord = {
     key: string?,
 
@@ -176,14 +176,10 @@ export type DependencyRecord = {
     --- library to the same place under it. Anything else is a name for the
     --- platform loader to resolve, and nothing has to travel with it.
     reference: string?,
-    rock: string?,
-    version: string?,
-    tree: string?,
-    luaVersion: string?,
     path: string?,
     cpath: string?,
 
-    --- Where this installed rock carries its Nupp module declarations.
+    --- Where a dependency carries its Nupp module declarations.
     typeRoot: string?
 }
 

@@ -577,7 +577,7 @@ function M.retiredManifestKeysFailAsUnknownKeys(): nil
     )
     reject(
         "return {include = {\"src\"}, dependencies = {native = {kind = \"rust\"}}}\n",
-        "kind must be \"c\", \"luarocks\", or \"project\""
+        "kind must be \"c\" or \"project\""
     )
     reject(
         "return {include = {\"src\"}, build = {targets = {site = {kind = \"docs\", sources = {\"src\"}, all = true}}}}\n",
@@ -653,7 +653,7 @@ function M.editionManifestKeyIsValidated(): nil
 end
 
 -- A docs target is still a build target, so what any target takes belongs on
--- one too. This project's declares the rocks `nupp doc` renders with.
+-- one too.
 function M.aDocsTargetKeepsTheKeysEveryTargetTakes(): nil
     local dir = tempProject({
         [
@@ -661,10 +661,9 @@ function M.aDocsTargetKeepsTheKeysEveryTargetTakes(): nil
         ] = [[
 return {
    include = {"src"},
-   dependencies = {lunamark = {kind = "luarocks", rock = "lunamark",
-      version = "0.6.0-1"}},
+   dependencies = {extra = {kind = "c", sources = {"native/extra.c"}}},
    build = {targets = {site = {
-      kind = "docs", sources = {"src"}, dependencies = {"lunamark"},
+      kind = "docs", sources = {"src"}, dependencies = {"extra"},
       format = "both", name = "N", github = "https://example.com",
       logo = "l.svg", public = "p", customCss = "c.css",
       includePrivate = true,

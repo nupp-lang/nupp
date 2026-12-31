@@ -270,7 +270,7 @@ without reading the message, and none has a `range`:
 | `NUPP0001` | a file could not be read or written |
 | `NUPP0002` | the project manifest exists and could not be used |
 | `NUPP0003` | a target, task, platform, triple, function or position it was given names nothing here |
-| `NUPP0004` | a tool it depends on failed: LuaRocks, a C preprocessor, a stage compiler |
+| `NUPP0004` | a tool it depends on failed: a C preprocessor, a stage compiler |
 | `NUPP0007` | a project dependency's directory has no usable manifest |
 | `NUPP0008` | the project dependency graph contains a cycle |
 

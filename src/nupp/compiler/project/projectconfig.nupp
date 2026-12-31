@@ -1,22 +1,17 @@
 --[[
 What the compiler reads from a project's manifest before it checks a line: the
-target a command selected, and where the declarations the project's
-dependencies installed are.
+target a command selected and the dependencies it names.
 
 The build owns the manifest -- it validates it (`nupp.tools.build.manifest`)
 and fetches and builds what it names (`nupp.tools.build.deps`) -- and an
 environment asks it only these read-only questions. None of them fetches,
 installs or builds anything: an editor has to be able to open a project whose
-dependencies nobody has built, and still type an already-installed rock.
+dependencies nobody has built.
 
 The manifest's shapes are the build's, and the compiler does not depend on the
 build, so they are `any` here; the build hands in tables it has already
 validated and types what comes back (`nupp.tools.build.tasks`).
 ]]
-import nupp.compiler.fs
-
-local normalize, join = fs.normalize, fs.join
-local readFile, exists = fs.readFile, fs.exists
 
 local type Config = any
 local type Target = any
@@ -86,146 +81,6 @@ export function targetNames(config: Config, target: Target?): {string}
     table.sort(names)
 
     return names
-end
-
---- The search-path entries one rock tree adds.
-export type RockPaths = {
-    path: string,
-    cpath: string,
-
-    --- Installed package directories containing checked modules.
-    typeRoots: {string}
-}
-
-local ROCK_LUA_VERSION = "5.1"
-local ROCK_TREE = ".rocks"
-
-local windows = package.config:sub(1, 1) == "\\"
-
-local currentDirectory = nil
-
-export function absolute(path: string?): string
-    path = normalize(path or "")
-    if path:sub(1, 1) == "/" or path:match("^%a:") then
-        return path
-    end
-    if not currentDirectory then
-        currentDirectory = normalize(fs.absolute("."))
-    end
-    if path == "" or path == "." then
-        return currentDirectory
-    end
-
-    return join(currentDirectory, path)
-end
-
-export function treePaths(tree: string, luaVersion: string): {
-    path: string,
-    cpath: string
-}
-    local share = tree .. "/share/lua/" .. luaVersion
-    return {
-        path = share .. "/?.lua;" .. share .. "/?/init.lua",
-        cpath = tree .. "/lib/lua/" .. luaVersion .. (windows and "/?.dll" or "/?.so"),
-    }
-end
-
-export function rockTypeRoot(tree: string, luaVersion: string, rock: string, version: string?): string?
-    if not version or version == "installed" then
-        return nil
-    end
-    return join(tree, "lib/luarocks/rocks-" .. luaVersion .. "/" .. rock .. "/" .. version .. "/nupp")
-end
-
-export function rockTree(root: string, dep: Dependency): string, string
-    return absolute(join(root, dep.tree or ROCK_TREE)), dep.luaVersion or ROCK_LUA_VERSION
-end
-
---- A rockspec's literal string field -- `package = "name"` on a line of its own --
---- or nil when it is not declared as one. The rock publisher reads rockspecs the
---- same way, through this, so the two cannot disagree on what a declaration is.
-export function rockspecField(text: string, field: string): string?
-    return text:match("[\r\n]" .. field .. "%s*=%s*[\"']([^\"']+)[\"']")
-        or text:match("^" .. field .. "%s*=%s*[\"']([^\"']+)[\"']")
-end
-
-export function declaredVersion(rockspec: string?): string?
-    local text = rockspec and readFile(rockspec)
-    if not text then
-        return nil
-    end
-
-    return rockspecField(text, "version")
-end
-
-export function declaredPackage(rockspec: string?): string?
-    local text = rockspec and readFile(rockspec)
-    if not text then
-        return nil
-    end
-
-    return rockspecField(text, "package")
-end
-
--- The rock a dependency is, and its version: the completed record is
--- authoritative, then the manifest, then what the rockspec declares, and the
--- dependency's own name is the last word on the package.
-export function rockIdentity(
-    record: DependencyRecord?,
-    dep: Dependency,
-    rockspec: string?,
-    name: string
-): (string, string?)
-    return record and record.rock
-        or dep.rock
-        or declaredPackage(rockspec)
-        or name, record and record.version
-        or dep.version
-        or declaredVersion(rockspec)
-end
-
---- The search-path entries the rocks a target depends on are installed under.
----
---- A build installs into a tree that belongs to the project, so a program the toolchain
---- starts afterwards -- the project test command above all -- has to be told where
---- that tree is; inside this process the provider has already said so. Returns nil when
---- the target depends on no rocks.
-export function rockPaths(
-    root: string,
-    config: Config,
-    target: Target?,
-    records: {[string]: DependencyRecord}?
-): RockPaths?
-    local paths, cpaths, typeRoots, seen = {}, {}, {}, {}
-    for _, name in ipairs(targetNames(config, target)) do
-        local dep = (config.dependencies or {})[name] as Dependency
-        if type(dep) == "table" and dep.kind == "luarocks" then
-            local tree, luaVersion = rockTree(root, dep)
-            local id = tree .. "\0" .. luaVersion
-            if not seen[id] then
-                seen[id] = true
-                local entries = treePaths(tree, luaVersion)
-                paths[#paths + 1] = entries.path
-                cpaths[#cpaths + 1] = entries.cpath
-            end
-            local record = records and records[name] or nil
-            -- A manifest dependency name is only a local key. The installed rock may
-            -- have a different package name, and the completed dependency record is
-            -- authoritative even when the manifest omitted `rock` and named a
-            -- rockspec whose package field supplied it.
-            local rockspec = dep.rockspec and absolute(join(root, dep.rockspec)) or nil
-            local rock, version = rockIdentity(record, dep, rockspec, name)
-            local typeRoot = record and record.typeRoot or rockTypeRoot(tree, luaVersion, rock, version)
-            if typeRoot then
-                typeRoots[#typeRoots + 1] = typeRoot
-            end
-        end
-    end
-    if #paths == 0 then
-        return nil
-    end
-
-    return {path = table.concat(paths, ";"), cpath = table.concat(cpaths, ";"), typeRoots = typeRoots,}
 end
 
 export function scopeKey(name: string, usage: string): string
