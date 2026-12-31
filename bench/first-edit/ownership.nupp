@@ -13,16 +13,16 @@ import compiler.edit.store
 import compiler.edit.task
 
 local text = link.read("bench/first-edit/owned.nupp")
-local alias = [[export function sum(x: integer, y: integer) yields() resumes(): integer
-    local first: {integer} = {x}
+local alias = [[export function sum(x: i64, y: i64) yields() resumes(): i64
+    local first: Array<i64> = {x}
     local other = first
-    local saved = other[1]
-    first[1] = y
-    local second: {integer} = {saved + y, other[1], saved - y}
+    local saved = other[0]
+    first[0] = y
+    local second: Array<i64> = {saved + y, other[0], saved - y}
     own.drop(other)
-    local third: {integer} = {second[2]}
+    local third: Array<i64> = {second[1]}
     coroutine.yield()
-    return second[1] - third[1]
+    return second[0] - third[0]
 end]]
 local labels = {"original", "scalar", "data"}
 

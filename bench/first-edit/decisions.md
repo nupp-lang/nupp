@@ -5,7 +5,7 @@ Nupp’s experimental native compiler builds a binary decision diagram
 (BDD) so it can emit that answer once.
 
 ```nupp
-export function same(x: integer, y: integer): integer
+export function same(x: i64, y: i64): i64
     if x == y then
         return 5
     end
@@ -179,7 +179,7 @@ For example, `sign(9)` returns 9. The negative result is a sentinel
 that the edit benchmark changes.
 
 ```nupp
-local function sign(x: integer): integer
+local function sign(x: i64): i64
     if x < 0 then
         if 0 > x then
             return -7
@@ -283,7 +283,7 @@ compute a value. The [arithmetic fixture](values.nupp) shows why the
 distinction matters.
 
 ```nupp
-export function difference(x: integer, y: integer): integer
+export function difference(x: i64, y: i64): i64
     local doubled = x * 2
     local left = doubled + y
     local repeated = x + x
@@ -369,6 +369,9 @@ The current encoder already shares compatible cleanup exits within
 a function.
 
 ## How often can the compiler use either pass?
+
+This historical survey predates the edition change. It measures optimization
+opportunities in the old sources. Language coverage follows the adopted specs.
 
 The [survey](survey.nupp) measured the source of the bootstrap compiler
 on the MacBook Pro at commit `0e97568f978ed3147a6fbbf89bb4f8210a89c47a`.
@@ -464,9 +467,8 @@ rewrite rules against an independent four-bit evaluator. They leave
 the full 64-bit domain to boundary tests and the reasoning behind each
 rule.
 
-The [native driver](run.nupp) runs the source functions under the
-bootstrap host and compares their answers with 25 probes on each
-target, with sharing off and on. These include equal negatives, both
+The [native driver](run.nupp) compares 25 probes on each target with
+independently computed answers, with sharing off and on. These include equal negatives, both
 signed extremes and reversed pairs. The arithmetic checks cover success
 and overflow, including a failure after successful doubling.
 

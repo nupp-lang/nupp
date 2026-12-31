@@ -1,0 +1,2 @@
+-- Only the exported bound enters the driver fixture.
+export const COUNT: i64 = 7

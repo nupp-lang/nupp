@@ -1,12 +1,11 @@
 # Editing a module with owned values
 
 The [module driver](closure.nupp) compiles five modules and seven functions.
-Two modules belong to the new compiler itself. [Worker and decision
-limits](../../src/compiler/edit/limits.nupp) import [their constants](../../src/compiler/edit/capacity.nupp).
-The driver also reads the existing [query kind declarations](../../src/nupp/compiler/queries/kindnumbers.nupp)
-as source data. A root module calls the limits and the [ownership
-fixture](owned.nupp). This measures a small dependency closure. The query
-engine and its full session are still outside the subset.
+The [worker limits](edition/limits.nupp) import [their constants](edition/capacity.nupp).
+A driver imports the limits, [a query bound](edition/kinds.nupp) and
+the [ownership fixture](owned.nupp). These are target-edition fixtures.
+The historical run below used bootstrap source files for the limits and
+query constants. The query engine remains outside this subset.
 
 From the repository root on the MacBook Pro, run the following in order
 under the exclusive heavy job lock. Build the host before disabling
@@ -128,11 +127,11 @@ host and language server latency remain unmeasured.
 ## Remaining limits
 
 This subset supports acyclic imports, decimal integer constants, earlier
-callees, fixed fields, literal list indices and straight-line functions
+callees, fixed fields, constant array indices and straight-line functions
 with at most one yield. It rejects conditional transfers to a framed
 function. An unchanged editor buffer set skips parsing. Changed sets
 still traverse the import closure before declaration reuse. General
-generics, dynamic lists, cross-module type layouts, multiple suspension
+generics, growing arrays, cross-module type layouts, multiple suspension
 points, portable task replay and full conformance remain open.
 
 Framed operations use the typed operation columns with in-memory cleanup

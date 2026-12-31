@@ -12,7 +12,7 @@ import compiler.edit.task
 local workers: integer = os.getenv("FOUR") and 4 or 1
 local original = link.read("bench/first-edit/terminal.nupp")
 local edited = original:gsub("return %-7", "return -18")
-local signature = original:gsub("run%(x: integer%)", "run(x: integer, y: integer)")
+local signature = original:gsub("run%(x: i64%)", "run(x: i64, y: i64)")
 local probes: {macho.Probe} = {}
 for _, name in ipairs({"run", "same", "boundary"}) do
     for _, x in ipairs({math.mininteger, -1, 0, 1, math.maxinteger}) do
@@ -20,30 +20,20 @@ for _, name in ipairs({"run", "same", "boundary"}) do
     end
 end
 
--- Keep the timed workload stable. Check additional pairs against the
--- bootstrap execution of the same source outside the measurement.
+-- Independent expected values for the signed comparisons. The frozen
+-- host does not define the input language of the replacement.
 local function edges(): ({macho.Probe}, string)
-    -- A host chunk has no module exports. Preserve the function bodies
-    -- and return the three entries explicitly.
-    local text = original:gsub(
-        "export function",
-        "local function"
-    ) .. "\nreturn { run = run, same = same, boundary = boundary }"
-    local chunk = assert(load(text, "@terminal.nupp"))
-    local fixture: {
-        run: function(integer): integer,
-        same: function(integer, integer): integer,
-        boundary: function(integer, integer): integer
-    } = chunk()
     local cases: {macho.Probe} = {}
     local bytes_ = ""
     for _, x in ipairs({math.mininteger, -1, 0, 1, math.maxinteger}) do
         cases[#cases + 1] = {name = "run", x = x, y = 0}
-        bytes_ ..= binary.wide(fixture.run(x))
+        bytes_ ..= binary.wide(x < 0 and -7 or x)
         for _, y in ipairs({x, ~x}) do
             cases[#cases + 1] = {name = "same", x = x, y = y}
             cases[#cases + 1] = {name = "boundary", x = x, y = y}
-            bytes_ ..= binary.wide(fixture.same(x, y)) .. binary.wide(fixture.boundary(x, y))
+            bytes_ ..= binary.wide(
+                (x == y or x >= 0) and 5 or y
+            ) .. binary.wide(x <= y and -9223372036854775807 or math.maxinteger)
         end
     end
 
@@ -97,9 +87,51 @@ local function expressions(target: native.Target, path: string): nil
     local on = session.compile(text, target, store.new(), nil, true)
     assert(run(link.update(path .. "_values_off", off, cases, nil)) == answers)
     assert(run(link.update(path .. "_values_on", on, cases, nil)) == answers)
-    print("diagnostics", target, session.overflow(on, "difference", times), session.overflow(on, "difference", plus))
+    print("diagnostics", target, session.failure(on, "difference", times), session.failure(on, "difference", plus))
     assert(#on.entries[1].code < #off.entries[1].code)
     print("egraph", target, #cases, #off.entries[1].code, #on.entries[1].code)
+end
+
+local function bounds(target: native.Target, path: string): nil
+    local read = [[export function read(x: i64): i64
+    local a: Array<i64> = {x + 1}
+    coroutine.yield()
+    local b: Array<i64> = {x, a[-1]}
+    return b[0] end]]
+    local write = [[export function write(x: i64): i64
+    local a: Array<i64> = {x}
+    a[#a] = x
+    return x end]]
+    local empty = [[export function empty(x: i64): i64
+    local a: Array<i64> = {}
+    return a[0] end]]
+    local cases: {
+        macho.Probe
+    } = {
+        {name = "read", x = 3, y = 0, mode = "resume", report = true},
+        {name = "read", x = 3, y = 0, mode = "cancel", report = true},
+        {name = "read", x = math.maxinteger, y = 0, mode = "resume", report = true},
+        {name = "write", x = 3, y = 0, mode = "finish", report = true},
+        {name = "empty", x = 3, y = 0, mode = "finish", report = true}
+    }
+    local answers = ""
+
+    local function add(status: integer, drops: integer, prefix: integer, site: integer): nil
+        answers ..= binary.wide(
+            0
+        ) .. binary.wide(status) .. binary.wide(drops) .. binary.wide(prefix) .. binary.wide(site)
+    end
+
+    add(task.BOUNDS, 2, 1, (assert(read:find("[-1]", 1, true))))
+    add(task.CANCELLED, 1, 0, 0)
+    add(task.OVERFLOW, 1, 0, (assert(read:find("+", 1, true))))
+    add(task.BOUNDS, 1, 0, (assert(write:find("[#a]", 1, true))))
+    add(task.BOUNDS, 1, 0, (assert(empty:find("[0]", 1, true))))
+    for _, share in ipairs({false, true}) do
+        local r = session.compile(read .. "\n" .. write .. "\n" .. empty, target, store.new(), nil, share)
+        assert(run(link.update(path .. "_bounds", r, cases, nil)) == answers)
+    end
+    print("bounds", target, #cases, "sharing off and on")
 end
 
 local function exercise(target: native.Target): nil
@@ -204,6 +236,7 @@ local function exercise(target: native.Target): nil
     assert(run(link.update(path .. "_edges_on", on, cases, nil)) == answers)
     print("source", target, #cases, "sharing off and on")
     expressions(target, path)
+    bounds(target, path)
     local restored = link.update(path, on, probes, nil)
     assert(run(restored) == expected(original))
 end

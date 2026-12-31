@@ -21,15 +21,15 @@ import compiler.edit.task
 import compiler.edit.workspace
 
 local M = {}
-const PROGRAM = [[local function sign(x: integer): integer
+const PROGRAM = [[local function sign(x: i64): i64
     if x < 0 then
         if 0 > x then return -7 else return 99 end
     end
     if x == 0 then return 0 end
     return x
 end
-export function run(x: integer): integer return sign(x) end
-export function same(x: integer, y: integer): integer
+export function run(x: i64): i64 return sign(x) end
+export function same(x: i64, y: i64): i64
     if y == x then return 5 end
     if x >= 0 then return 5 end
     return y
@@ -100,13 +100,11 @@ function M.canonicalTestsAndSharedTails(): nil
     compare("x86_64", sign, 2, 5)
     compare("arm64", same, 2, 4)
     compare("x86_64", same, 2, 4)
-    local folded = checked(
-        [[local function f(x: integer): integer
-        if x < 0 then return 8 else return 8 end end]]
-    )
+    local folded = checked([[local function f(x: i64): i64
+        if x < 0 then return 8 else return 8 end end]])
     compare("arm64", assert(folded.f), 0, 1)
     local other = checked(
-        [[local function f(x: integer, y: integer): integer
+        [[local function f(x: i64, y: i64): i64
         if 0 > x then
             if x ~= y then return y else return 5 end
         end
@@ -141,7 +139,7 @@ end
 
 function M.rejectsUnsupportedTextAndBadGraphs(): nil
     for _, fragment in ipairs({"missing", "12 / 3", "9223372036854775808", "-9223372036854775809", "false"}) do
-        local ok, reason = pcall(checked, "local function f(x: integer): integer\n  return " .. fragment .. "\nend")
+        local ok, reason = pcall(checked, "local function f(x: i64): i64\n  return " .. fragment .. "\nend")
         assert(not ok and tostring(reason):match("^2:%d+:"))
     end
     local b = assert(checked(PROGRAM).sign)
@@ -166,7 +164,7 @@ function M.declarationKeysAndCorruption(): nil
     assert(#again.checked == 0 and #again.selected == 0 and #again.changed == 0)
     local undo = session.compile(PROGRAM, "arm64", c, again, true)
     assert(#undo.checked == 0 and undo.entries[1].code == cold.entries[1].code)
-    local wrong = PROGRAM:gsub("sign%(x: integer%)", "sign(x: integer, y: integer)")
+    local wrong = PROGRAM:gsub("sign%(x: i64%)", "sign(x: i64, y: i64)")
     assert(not pcall(session.compile, wrong, "arm64", c, undo, true))
     local saved = store.snapshot(c)
     local restored = store.restore(saved)
@@ -185,13 +183,13 @@ end
 
 function M.transitiveImportsAndConstantReads(): nil
     local files: modules.Sources = {
-        ["compiler.edit.capacity"] = link.read("src/compiler/edit/capacity.nupp"),
-        ["compiler.edit.limits"] = link.read("src/compiler/edit/limits.nupp"),
-        ["query.kinds"] = link.read("src/nupp/compiler/queries/kindnumbers.nupp"),
+        ["compiler.edit.capacity"] = link.read("bench/first-edit/edition/capacity.nupp"),
+        ["compiler.edit.limits"] = link.read("bench/first-edit/edition/limits.nupp"),
+        ["query.kinds"] = link.read("bench/first-edit/edition/kinds.nupp"),
         driver = [[import compiler.edit.limits
 import query.kinds
-export function threads(n: integer): integer return limits.workers(n) end
-export function kind(n: integer): integer
+export function threads(n: i64): i64 return limits.workers(n) end
+export function kind(n: i64): i64
     if n > kinds.COUNT then return 0 end
     return n
 end]]
@@ -205,20 +203,93 @@ end]]
     local cold = build(nil)
     assert(#cold.checked == 4 and #build(cold).checked == 0)
     local original = assert(files["compiler.edit.capacity"])
-    files["compiler.edit.capacity"] = original:gsub("WORKERS: integer = 4", "WORKERS: integer = 3")
+    files["compiler.edit.capacity"] = original:gsub("WORKERS: i64 = 4", "WORKERS: i64 = 3")
     local edit = build(cold)
     assert(table.concat(edit.checked) == "compiler.edit.limits.workers")
     assert(#edit.changed == 1 and edit.entries[3].code == cold.entries[3].code)
     files["compiler.edit.capacity"] = original
     assert(#build(edit).checked == 0)
-    files["query.kinds"] = assert(files["query.kinds"]):gsub("COUNT: integer = 7", "COUNT: integer = 8")
+    files["query.kinds"] = assert(files["query.kinds"]):gsub("COUNT: i64 = 7", "COUNT: i64 = 8")
     assert(table.concat(build(cold).checked) == "driver.kind")
-    files["query.kinds"] = "const COUNT: integer = 7"
+    files["query.kinds"] = "const COUNT: i64 = 7"
     assert(not pcall(build, cold))
     files["query.kinds"] = "import driver"
     assert(not pcall(build, cold))
     files["query.kinds"] = "import missing"
     assert(not pcall(build, cold))
+end
+
+function M.editionTwoArrayContract(): nil
+    local text = [[export function f(x: i64, y: i64): i64
+        local a: Array<i64> = {x, y}
+        local copy = a
+        copy[0] = y
+        return a[0] + a[1] end]]
+    local b = assert(checked(text).f)
+    for _, op in ipairs(b.operations) do
+        assert(op.kind ~= flow.BOUNDS)
+    end
+    local run = task.start(b, 2, 3)
+    task.step(run, false)
+    assert(run.status == task.DONE and run.result == 6 and run.drops == 1)
+    for _, retired in ipairs({"integer", "int64", "number"}) do
+        local old = text:gsub("i64", retired)
+        assert(not pcall(checked, old))
+    end
+    local old = text:gsub("Array<i64>", "{i64}")
+    assert(not pcall(checked, old))
+    local positional = [[local struct Pair left: i64 right: i64 end
+        export function f(x: i64, y: i64): i64
+            local pair = Pair(x, y)
+            return pair.left end]]
+    assert(not pcall(checked, positional))
+end
+
+function M.boundsTrapRespectsEarlierEffects(): nil
+    local text = [[export function f(x: i64): i64
+        local a: Array<i64> = {x + 1}
+        coroutine.yield()
+        local b: Array<i64> = {x, a[-1]}
+        return b[0] end]]
+    local b = assert(checked(text).f)
+    local reduced = expressions.reduce(b, true, 8192)
+    for _, body in ipairs({b, reduced}) do
+        local overflow = task.start(body, math.maxinteger, 0)
+        task.step(overflow, false)
+        assert(overflow.status == task.OVERFLOW and overflow.drops == 1)
+        local cancelled = task.start(body, 0, 0)
+        task.step(cancelled, false)
+        task.step(cancelled, true)
+        assert(cancelled.status == task.CANCELLED and cancelled.drops == 1)
+        local failed = task.start(body, 0, 0)
+        task.step(failed, false)
+        task.step(failed, false)
+        assert(failed.status == task.BOUNDS and failed.drops == 2 and failed.discarded == 1)
+        assert(failed.site == text:find("[-1]", 1, true) and next(failed.objects) == nil)
+    end
+    local atEnd = [[export function f(x: i64): i64
+        local a: Array<i64> = {x}
+        a[#a] = x
+        return x end]]
+    local r = session.compile(atEnd, "arm64", store.new(), nil, true)
+    local failed = task.start(assert(checked(atEnd).f), 5, 0)
+    task.step(failed, false)
+    assert(failed.status == task.BOUNDS and failed.drops == 1)
+    assert(session.failure(r, "f", failed.site) == "3:10: array index out of bounds in f")
+    local empty = [[export function f(x: i64): i64
+        local a: Array<i64> = {}
+        return a[0] end]]
+    failed = task.start(assert(checked(empty).f), 5, 0)
+    task.step(failed, false)
+    assert(failed.status == task.BOUNDS and failed.drops == 1)
+    for _, op in ipairs(b.operations) do
+        if op.kind == flow.BOUNDS then
+            op.y = 0
+            assert(not pcall(flow.verify, b))
+            return
+        end
+    end
+    error("missing bounds trap", 0)
 end
 
 function M.internsCleanupAfterForwardingFields(): nil
@@ -260,15 +331,15 @@ end
 function M.promotionKeepsPreviousLoadsAndExplicitEnds(): nil
     local b = assert(
         checked(
-            [[export function f(x: integer, y: integer) yields() resumes(): integer
-        local a: {integer} = {x}
+            [[export function f(x: i64, y: i64) yields() resumes(): i64
+        local a: Array<i64> = {x}
         local alias = a
-        local saved = a[1]
-        alias[1] = y
-        local other: {integer} = {saved, alias[1]}
+        local saved = a[0]
+        alias[0] = y
+        local other: Array<i64> = {saved, alias[0]}
         own.drop(alias)
         coroutine.yield()
-        return other[1] - other[2] end]]
+        return other[0] - other[1] end]]
         ).f
     )
     local plan = assert(cleanup.analyze(b, true, 8192))
@@ -282,9 +353,9 @@ function M.promotionKeepsPreviousLoadsAndExplicitEnds(): nil
         end
     end
     local tiny = assert(
-        checked([[export function f(x: integer): integer
-        local a: {integer} = {x}
-        return a[1] + x end]]).f
+        checked([[export function f(x: i64): i64
+        local a: Array<i64> = {x}
+        return a[0] + x end]]).f
     )
     assert(frame.selectFrame("arm64", tiny, true).code == frame.promoted("arm64", tiny, false, false).code)
 end
@@ -329,13 +400,13 @@ function M.cancelDoesNotPublishOrEvict(): nil
     local w = workspace.open("app", "arm64", 1, nil)
     local files: modules.Sources = {
         app = [[import job
-export function run(x: integer): integer return job.get(x) end]],
-        job = "export function get(x: integer): integer return x end"
+export function run(x: i64): i64 return job.get(x) end]],
+        job = "export function get(x: i64): i64 return x end"
     }
     local initial = assert(workspace.refresh(w, files))
     assert(#initial.checked == 2 and initial.effects["app.run"] == 0)
     local snapshot = store.snapshot(w.cache)
-    files.job = "export function get(x: integer): integer coroutine.yield() return x end"
+    files.job = "export function get(x: i64): i64 coroutine.yield() return x end"
     local polls: integer = 0
 
     local function cancel(): boolean
@@ -351,7 +422,7 @@ export function run(x: integer): integer return job.get(x) end]],
     assert(#suspended.changed == 1)
     local stable = assert(workspace.refresh(w, files))
     assert(stable.entries == suspended.entries and #stable.selected == 0)
-    files.job = "export function get(x: integer): integer return missing end"
+    files.job = "export function get(x: i64): i64 return missing end"
     assert(not pcall(workspace.refresh, w, files))
     assert(w.current == suspended)
     workspace.close(w)
@@ -361,7 +432,7 @@ end
 
 function M.onlyLiveScalarsSurviveSuspension(): nil
     local program = checked(
-        [[export function hold(x: integer, y: integer): integer
+        [[export function hold(x: i64, y: i64): i64
         local temp = x + y
         coroutine.yield()
         return temp - x
@@ -377,7 +448,7 @@ end
 function M.chooseSmallerNativeLayout(): nil
     -- Moving x < 0 above equality duplicates the equality decision.
     local program = checked(
-        [[local function f(x: integer, y: integer): integer
+        [[local function f(x: i64, y: i64): i64
         if x == y then return 1 end
         if x < 0 then return 2 end
         return 3 end]]
@@ -414,8 +485,8 @@ function M.relaxLocalBranchesAndPreserveTailOffsets(): nil
     for i = 1, 18 do
         cases ..= "if x == " .. tostring(i) .. " then return " .. tostring(i) .. " end "
     end
-    local text = "local function leaf(x: integer): integer return x end "
-        .. "local function f(x: integer): integer if x < 0 then return leaf(x) end "
+    local text = "local function leaf(x: i64): i64 return x end "
+        .. "local function f(x: i64): i64 if x < 0 then return leaf(x) end "
         .. cases
         .. "return 0 end"
     local f = assert(checked(text).f)
@@ -442,7 +513,7 @@ local function decisionTree(order: string): rows.Body
         return "if " .. conditions[index] .. " then " .. yes .. " else " .. no .. " end"
     end
 
-    local text = "local function f(x: integer, y: integer): integer " .. tree(1, 0) .. " end"
+    local text = "local function f(x: i64, y: i64): i64 " .. tree(1, 0) .. " end"
 
     return assert(checked(text).f)
 end
@@ -582,12 +653,12 @@ function M.extractCheapValuesWithoutDroppingOverflow(): nil
     assert(equivalent(b, reduced, 1, math.maxinteger, false) == task.OVERFLOW)
     assert(equivalent(b, reduced, 1, 3, false) == task.DONE)
     local constants = checked(
-        [[local function f(x: integer): integer
+        [[local function f(x: i64): i64
         local a = 40 + 2
         local b = x * 1
         local c = b + 0
         return a + c end
-        local function overflow(x: integer): integer
+        local function overflow(x: i64): i64
         local a = 9223372036854775807 + 1
         return a * 0 end]]
     )
@@ -602,13 +673,13 @@ end
 function M.egraphKeepsCleanupAndSuspensionBoundaries(): nil
     local b = assert(
         checked(
-            [[export function f(x: integer, y: integer) yields() resumes(): integer
+            [[export function f(x: i64, y: i64) yields() resumes(): i64
         local z = x + 0
-        local items: {integer} = {z, z + y}
-        local a = items[1] * 1
-        items[1] = y
+        local items: Array<i64> = {z, z + y}
+        local a = items[0] * 1
+        items[0] = y
         coroutine.yield()
-        local b = items[1] * 1
+        local b = items[0] * 1
         return a - b end]]
         ).f
     )
@@ -623,7 +694,7 @@ end
 function M.sizeTiesKeepSourceOrder(): nil
     local b = assert(
         checked(
-            [[local function f(x: integer, y: integer): integer
+            [[local function f(x: i64, y: i64): i64
         if x == y then
             if x == y then return 1 else return x end
         end
@@ -641,7 +712,7 @@ end
 function M.overflowReportsTheOriginalOperatorAfterAnEdit(): nil
     local text = link.read(
         "bench/first-edit/values.nupp"
-    ) .. "\nexport function run(x: integer, y: integer): integer return difference(x, y) end"
+    ) .. "\nexport function run(x: i64, y: i64): i64 return difference(x, y) end"
     local reduced = expressions.reduce(assert(checked(text).difference), false, 8192)
     assert(reduced.operations[1].kind == flow.ADD and reduced.names[1] == "*")
     local t = task.start(reduced, math.maxinteger, 0)
@@ -652,12 +723,12 @@ function M.overflowReportsTheOriginalOperatorAfterAnEdit(): nil
     local after = session.compile("\n" .. text, "arm64", cache, before, true)
     assert(#after.checked == 0 and #after.changed == 0)
     local msg = "integer overflow in difference at '*'"
-    assert(session.overflow(before, "run", t.site) == "3:23: " .. msg)
-    assert(session.overflow(after, "run", t.site) == "4:23: " .. msg)
+    assert(session.failure(before, "run", t.site) == "3:23: " .. msg)
+    assert(session.failure(after, "run", t.site) == "4:23: " .. msg)
     local plus = task.start(reduced, 1, math.maxinteger)
     task.step(plus, false)
     assert(plus.status == task.OVERFLOW and plus.site ~= t.site)
-    assert(session.overflow(before, "run", plus.site) == "4:26: integer overflow in difference at '+'")
+    assert(session.failure(before, "run", plus.site) == "4:26: integer overflow in difference at '+'")
 end
 
 -- Independent signed four-bit machine. nil means the first overflowing
@@ -709,7 +780,7 @@ function M.fourBitRewriteDomains(): nil
         "local a = x * 2 local b = a + y local c = x + x local d = y + c return b - d"
     }
     for _, expr in ipairs(examples) do
-        local original = assert(checked("local function f(x: integer, y: integer): integer " .. expr .. " end").f)
+        local original = assert(checked("local function f(x: i64, y: i64): i64 " .. expr .. " end").f)
         local reduced = expressions.reduce(original, false, 8192)
         assert(
             #reduced.operations < #original.operations
@@ -734,7 +805,7 @@ function M.fourBitRewriteDomains(): nil
     end
 
     local function grouping(expr: string): integer?
-        local b = assert(checked("local function f(x: integer): integer " .. expr .. " end").f)
+        local b = assert(checked("local function f(x: i64): i64 " .. expr .. " end").f)
         return executeFour(expressions.reduce(b, false, 8192), 7, 0)
     end
 

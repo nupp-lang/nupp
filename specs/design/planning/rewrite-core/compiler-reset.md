@@ -79,10 +79,38 @@ the new dependency graph empty. An existing module enters with a named
 purpose, a small public interface, tests and an inventory of dependencies.
 Reject any transfer that brings back an old execution path.
 
-The old compiler is a useful source of counterexamples. An intentional
-difference from the adopted spec gets a new test. A difference the spec does
-not settle gets a language decision. A violation of the spec is a bug even
-when both compilers agree.
+Judge the replacement against the adopted [language core](language-core.md)
+and [Nupp language contract](../../../todo/language/nupp-language-contract.md).
+Lua compatibility is retired. Use the old compiler for counterexamples and
+differential tests only where the semantics still agree. When they differ,
+test the adopted rule directly. A question the spec leaves open needs a
+language decision. Agreement between compilers cannot overrule the spec.
+
+### What the experiments establish
+
+The executable and module edits prove a path through the backend and
+incremental database for a small subset. They do not establish front-end
+conformance or self-hosting. Keep the bootstrap language used to write
+the compiler separate from the language it accepts as input.
+
+Use the [edition 2 type requirements](../../../todo/language/edition-two-types.md#requirements)
+as implementation tasks. The [first array cases](../../../../bench/first-edit/README.md#bootstrap-boundaries)
+cover `i64`, named struct fields, `Array<i64>` and zero-based indexing.
+Test the first and last elements, out-of-range access, overflow and
+cancellation. Reject retired source forms. Run the same checks through
+the IR interpreter and both native encoders.
+
+| Spec area | Demonstrated subset | Next evidence |
+| --- | --- | --- |
+| Numbers and values | Checked signed 64-bit arithmetic, named struct copies and record aliases | All widths, conversions, mixed-width diagnostics and copies across calls |
+| Collections | Array literals, constant indices, mutation, bounds failures and cleanup | Variable indices, growth, spans, maps and sets |
+| Incremental compilation | Private edits, imported constants, layout and suspension changes, mapped reopen | A complete target-edition module closure and edits that skip untouched dependencies |
+| Execution | Native ARM64 and x64 fragments, one yield, cancellation and partial construction | Ownership across calls, managed fields, portable suspension, FFI and cross-target replay |
+| Bootstrap | The pinned host builds and tests the experimental modules | The replacement compiles itself and reproduces its own output |
+
+Score progress by supported language rules and whole modules written for
+the adopted edition. The old source survey measures potential optimizer
+use on that corpus only.
 
 ## First implementation
 
@@ -447,9 +475,9 @@ no guarantee about its independence.
 2. **Build an executable path.** Compile imports, integer arithmetic, structs,
    records, mutation, failure and one generic collection from source to
    verified IR to native code. Exercise both targets. Include a negative
-   ownership example and an error after partial construction. Use an
-   existing module such as nupp.compiler.queries.session and a real
-   dependency closure. Count an initial reduced fixture separately.
+   ownership example and an error after partial construction. Use a
+   complete module written or migrated to the adopted edition and its real
+   dependency closure. Count a reduced fixture separately.
 3. **Prove edits.** Implement the private edit, a type layout change, a
    body edit that changes suspension, a compile-time dependency change
    and a cancelled editor request. Verify clean and incremental results.

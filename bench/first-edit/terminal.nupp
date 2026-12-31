@@ -1,4 +1,4 @@
-local function sign(x: integer): integer
+local function sign(x: i64): i64
     if x < 0 then
         if 0 > x then
             return -7
@@ -13,11 +13,11 @@ local function sign(x: integer): integer
     return x
 end
 
-export function run(x: integer): integer
+export function run(x: i64): i64
     return sign(x)
 end
 
-export function same(x: integer, y: integer): integer
+export function same(x: i64, y: i64): i64
     if x == y then
         return 5
     end
@@ -28,7 +28,7 @@ export function same(x: integer, y: integer): integer
     return y
 end
 
-export function boundary(x: integer, y: integer): integer
+export function boundary(x: i64, y: i64): i64
     if x <= y then
         return -9223372036854775807
     end

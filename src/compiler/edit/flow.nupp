@@ -12,6 +12,7 @@ export const INIT = 68
 export const SEAL = 69
 export const LOAD = 72
 export const STORE = 73
+export const BOUNDS = 74
 export const RELEASE = 84
 export const YIELD = 99
 export const MAX_VALUES = 32
@@ -93,7 +94,7 @@ export function lower(d: source.Declaration): rows.Body
         end
         b.operations[i] = {kind = kind, result = result, x = x, y = y}
         b.positions[i] = t.at
-        if kind == YIELD or kind >= ADD and kind <= MUL then
+        if kind == YIELD or kind == BOUNDS or kind >= ADD and kind <= MUL then
             local drops: {integer} = {}
             for j = #owners, 1, -1 do
                 local owner = owners[j]
@@ -116,11 +117,31 @@ export function lower(d: source.Declaration): rows.Body
         if binding.dead then
             source.reject(d.source, t.at, "use after drop of " .. root)
         end
+        if t.bracket and binding.kind == "list" then
+            local array = part:match("^%[#([%a_][%w_]*)%]$")
+            if array then
+                local other = names[array]
+                if not other or other.dead or other.kind ~= "list" then
+                    source.reject(d.source, t.at, "expected a live array for length")
+                end
+                part = "[" .. tostring(assert(widths[other.id])) .. "]"
+            end
+            return binding, part
+        end
         if part ~= "" and binding.fields[part] == nil then
             source.reject(d.source, t.at, "invalid field or index " .. t.text)
         end
 
         return binding, part
+    end
+
+    -- Lengths and indices are constants in this slice. In-range accesses
+    -- need no guard. A known bad access still traps at its execution point,
+    -- after prior checked work and only if the task reaches it.
+    local function bounds(t: source.Token, binding: Binding, part: string): integer
+        local bracket = assert(t.bracket)
+        local index = source.integerValue(d.source, {text = part:sub(2, -2), at = bracket + 1})
+        return emit({text = "[", at = bracket}, BOUNDS, binding.id, index, 0)
     end
 
     local function read(t: source.Token): integer
@@ -139,7 +160,12 @@ export function lower(d: source.Declaration): rows.Body
             return assert(binding.fields[part])
         end
 
-        return emit(t, LOAD, binding.id, assert(binding.fields[part]), 0)
+        local index = binding.fields[part]
+        if index == nil then
+            return bounds(t, binding, part)
+        end
+
+        return emit(t, LOAD, binding.id, index, 0)
     end
 
     local function evaluate(expr: source.Expression): integer
@@ -172,7 +198,10 @@ export function lower(d: source.Declaration): rows.Body
             yielded = true
             emit(t, YIELD, 0, 0, -1)
         elseif kind == "drop" then
-            local binding = lookup(t)
+            local binding, part = lookup(t)
+            if part ~= "" then
+                source.reject(d.source, t.at, "expected an owner, got a field")
+            end
             release(t, binding)
         elseif kind == "write" then
             local binding, part = lookup(t)
@@ -184,6 +213,8 @@ export function lower(d: source.Declaration): rows.Body
                 names[t.text] = scalar(value)
             elseif binding.kind == "struct" then
                 binding.fields[part] = value
+            elseif binding.fields[part] == nil then
+                bounds(t, binding, part)
             else
                 b.numbers[#b.operations + 1] = assert(binding.fields[part])
                 emit(t, STORE, binding.id, value, -1)
@@ -212,7 +243,7 @@ export function lower(d: source.Declaration): rows.Body
                 unfinished = binding.id
             end
             for j, expr in ipairs(a.args) do
-                local part = kind == "list" and "[" .. tostring(j) .. "]" or "." .. a.fields[j]
+                local part = kind == "list" and "[" .. tostring(j - 1) .. "]" or "." .. a.fields[j]
                 local value = evaluate(expr)
                 if kind == "struct" then
                     binding.fields[part] = value
@@ -251,7 +282,7 @@ end
 -- relative to its declaration, independent of the selected instruction.
 export function site(b: rows.Body, i: integer): integer
     local at = b.positions[i] - assert(b.first) + 1
-    assert(at > 0 and arithmetic(b.names[i]) ~= 0)
+    assert(at > 0 and (b.operations[i].kind == BOUNDS or arithmetic(b.names[i]) ~= 0))
     return at
 end
 
@@ -276,7 +307,7 @@ export function verify(b: rows.Body): nil
         local k, x, y = op.kind, op.x, op.y
         assert((i == #b.operations) == (k == 127))
         local ty = -1
-        if k == YIELD or k >= ADD and k <= MUL then
+        if k == YIELD or k == BOUNDS or k >= ADD and k <= MUL then
             local drops = assert(cleanup[i])
             assert(#drops == #live)
             for j, id in ipairs(live) do
@@ -296,7 +327,7 @@ export function verify(b: rows.Body): nil
             assert(pending == -1 and x == 0 and y == 0)
             pending = nextValue
             local width = assert(widths[pending])
-            assert(width > 0)
+            assert(width > 0 or k == LIST and width == 0)
             fields += width
             assert(fields <= MAX_FIELDS)
             filled[pending] = 0
@@ -309,6 +340,10 @@ export function verify(b: rows.Body): nil
         elseif k == SEAL then
             assert(x == pending and x >= 0 and filled[x] == widths[x] and y == 0)
             pending, ready[x] = -1, true
+        elseif k == BOUNDS then
+            assert(ready[x] and b.types[x + 1] == 3 and (y < 0 or y >= widths[x]))
+            site(b, i)
+            ty = 0
         elseif k == LOAD or k == STORE then
             local index = k == LOAD and y or b.numbers[i]
             assert(ready[x] and index >= 0 and index < widths[x])
@@ -353,7 +388,7 @@ export function liveAcrossYield(b: rows.Body, forwarded: {[integer]: integer}?):
         if k == YIELD then
             return needed
         end
-        if k == 1 or k == LOAD or k >= ADD and k <= MUL then
+        if k == 1 or k == LOAD or k == BOUNDS or k >= ADD and k <= MUL then
             needed[op.result] = nil
         end
         if k == 127 or k >= ADD and k <= MUL then
