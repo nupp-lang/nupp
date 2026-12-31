@@ -1,0 +1,26 @@
+#!/bin/sh
+# Run a Nupp script on the pinned core seed, without building this
+# checkout's compiler: scripts/seed-run FILE [ARGUMENT...]. The checks that
+# run before any compiler exists use it (scripts/author-checks, the CI
+# coverage map, the manifests), as do scripts that must give the same answer
+# whatever the checkout's compiler is. A script it runs may use only what the
+# pinned seed understands, like the compiler's own sources.
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+[ "$#" -ge 1 ] || { echo "usage: scripts/seed-run FILE [ARGUMENT...]" >&2; exit 2; }
+seed=$(sh "$root/scripts/toolchain" stage0-seed) || { echo "seed-run: the pinned core seed is unavailable" >&2; exit 1; }
+NUPP_CORE_RUNTIME="$seed/runtime"
+if [ -f "$NUPP_CORE_RUNTIME.exe" ]; then
+    NUPP_CORE_RUNTIME="$NUPP_CORE_RUNTIME.exe"
+fi
+NUPP_CORE_COMPILER="$seed/compiler.bundle"
+NUPP_COMPILER_ROOT=${NUPP_COMPILER_ROOT:-"$root"}
+NUPP_RUNTIME=core
+NUPP_CORE_AUTO_REBUILD=0
+# What the seed compiled is kept for its next run, apart from what the
+# checkout's own compiler keeps.
+NUPP_CORE_CHUNK_CACHE="$root/.nupp-cache/seed-run/${seed##*/}"
+mkdir -p "$NUPP_CORE_CHUNK_CACHE" 2>/dev/null || NUPP_CORE_CHUNK_CACHE=
+unset NUPP_VM_BINARY NUPP_VM_CLI_IMAGE NUPP_VM_CLI_ENTRY
+export NUPP_CORE_RUNTIME NUPP_CORE_COMPILER NUPP_COMPILER_ROOT NUPP_RUNTIME NUPP_CORE_AUTO_REBUILD NUPP_CORE_CHUNK_CACHE
+exec "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null run "$@"
