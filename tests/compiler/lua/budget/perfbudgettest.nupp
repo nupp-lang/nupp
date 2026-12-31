@@ -28,10 +28,11 @@
 -- unchanged check and the server's initialize near their floor, the recompile count
 -- keeps an edit cheap, the allocation budget keeps a check linear in the project, and
 -- the bytecode budget keeps the benchmarks' kernels what was measured.
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local json: any = loader("testjson")
-local test = require("assert")
 
 local HERE: any = loader("tests.helpers.paths").absoluteTests
 if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
@@ -181,7 +182,7 @@ function M.theBenchmarkProgramsStayWithinTheirBytecodeBudgets(): nil
     if selected then
         selected:close()
     end
-    test.suite.requirecapability("vm-hosted-cli", os.getenv("NUPP_VM_CLI_IMAGE") ~= nil or selected ~= nil)
+    assert.suite.requirecapability("vm-hosted-cli", os.getenv("NUPP_VM_CLI_IMAGE") ~= nil or selected ~= nil)
     local names = {}
     for name in pairs(BYTECODE) do
         names[#names + 1] = name

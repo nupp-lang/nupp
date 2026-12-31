@@ -1,6 +1,6 @@
 -- A struct as an edition 2 value: each new place holds bytes of its own, reading in
 -- place shares them, and `==` compares them field by field.
-local test = require("assert")
+import assert
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it by name.
 local loader: any = require
@@ -55,7 +55,7 @@ end
 local function gives(body: string, expected: any): nil
     for _, typed in ipairs({false, true}) do
         local label = (typed and "typed" or "plain") .. ":\n" .. body
-        test.eq(answer(POINT .. body, typed, 2), expected, label)
+        assert.eq(answer(POINT .. body, typed, 2), expected, label)
     end
 end
 
@@ -309,7 +309,7 @@ end
 -- How many copies `body` makes, as the checker marks them.
 local function copies(body: string): integer
     local parsed = parser.parse(POINT .. body, "structcopies.nupp")
-    test.eq(#parsed.errors, 0, body)
+    assert.eq(#parsed.errors, 0, body)
     for _, found in ipairs((check.check(parsed, "structcopies.nupp", envs.new(".", {cache = false}), {edition = 2}))) do
         assert(found.severity ~= "error", tostring(found.message) .. "\n" .. body)
     end
@@ -334,19 +334,23 @@ const WRITES = "local function set(p: Point): nil\n    p.x = 2\nend\n"
 const KEEPS = "local function keep(p: Point): function(): i64\n    return || -> p.x\nend\n"
 
 function M.aCopyNobodyCanTellIsLeftOut(): nil
-    test.eq(copies(READS .. "local a = Point(x = 1)\nreturn sum(a)"), 0, "a function that only reads")
-    test.eq(copies("local a = Point(x = 1)\nlocal b = a\nreturn a.x + b.x"), 0, "two names nobody writes")
+    assert.eq(copies(READS .. "local a = Point(x = 1)\nreturn sum(a)"), 0, "a function that only reads")
+    assert.eq(copies("local a = Point(x = 1)\nlocal b = a\nreturn a.x + b.x"), 0, "two names nobody writes")
     local made = "local function made(): Point\n    local p = Point(x = 1)\n    p.y = 2\n    return p\nend\n"
-    test.eq(copies(made .. "return made().x"), 0, "a struct the function made")
+    assert.eq(copies(made .. "return made().x"), 0, "a struct the function made")
 end
 
 function M.aCopySomeoneCanTellIsKept(): nil
-    test.eq(copies("local a = Point(x = 1)\nlocal b = a\nb.x = 2\nreturn a.x"), 1, "the new name is written")
-    test.eq(copies("local a = Point(x = 1)\nlocal b = a\na.x = 2\nreturn b.x"), 1, "the old name is written")
-    test.eq(copies(WRITES .. "local a = Point(x = 1)\nset(a)\nreturn a.x"), 1, "the function writes it")
-    test.eq(copies(KEEPS .. "local a = Point(x = 1)\nlocal f = keep(a)\na.x = 2\nreturn f()"), 1, "a closure keeps it")
+    assert.eq(copies("local a = Point(x = 1)\nlocal b = a\nb.x = 2\nreturn a.x"), 1, "the new name is written")
+    assert.eq(copies("local a = Point(x = 1)\nlocal b = a\na.x = 2\nreturn b.x"), 1, "the old name is written")
+    assert.eq(copies(WRITES .. "local a = Point(x = 1)\nset(a)\nreturn a.x"), 1, "the function writes it")
+    assert.eq(
+        copies(KEEPS .. "local a = Point(x = 1)\nlocal f = keep(a)\na.x = 2\nreturn f()"),
+        1,
+        "a closure keeps it"
+    )
     local captured = "local a = Point(x = 1)\nlocal function read(): i64\n    return a.x\nend\nlocal b = a\n"
-    test.eq(copies(captured .. "return b.x + read()"), 1, "a closure holds the old name")
+    assert.eq(copies(captured .. "return b.x + read()"), 1, "a closure holds the old name")
 end
 
 function M.aSharedNameIsStillCopiedWhenItIsReturned(): nil
@@ -366,7 +370,7 @@ end
 
 function M.editionOneKeepsItsReferences(): nil
     local source = "local struct Point\n    x: int64\nend\nlocal a = Point(1)\nlocal b = a\nb.x = 2\nreturn a.x"
-    test.eq(answer(source, false, 1), 2)
+    assert.eq(answer(source, false, 1), 2)
 end
 
 return M

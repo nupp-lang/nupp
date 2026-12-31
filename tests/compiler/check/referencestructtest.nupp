@@ -1,6 +1,6 @@
 -- A struct that holds references, as an edition 2 value: a copy has fields of its own,
 -- and shares the objects they refer to (nupp.compiler.check.referencestructs).
-local test = require("assert")
+import assert
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it by name.
 local loader: any = require
@@ -63,14 +63,14 @@ end
 
 local function gives(body: string, expected: any): nil
     for _, typed in ipairs({false, true}) do
-        test.eq(answer(body, typed), expected, (typed and "typed" or "plain") .. ":\n" .. body)
+        assert.eq(answer(body, typed), expected, (typed and "typed" or "plain") .. ":\n" .. body)
     end
 end
 
 -- The errors checking `source` reports, `code: message` a line.
 local function errors(source: string, allowed: boolean, edition: integer): string
     local parsed = parser.parse(source, "referencestruct.nupp")
-    test.eq(#parsed.errors, 0, source)
+    assert.eq(#parsed.errors, 0, source)
     referencestructs.allow(allowed)
     local ok, found = pcall(
         check.check,
@@ -101,39 +101,39 @@ local M = {}
 
 function M.onlyATestCanDeclareOne(): nil
     const REFUSED = "NUPP2201: struct field \"name\": string is not reifiable (use a record for GC types, or a pointer)"
-    test.eq(errors(NAMED, false, 2), REFUSED)
-    test.eq(errors(NAMED, true, 1), REFUSED)
-    test.eq(errors(NAMED, true, 2), "")
+    assert.eq(errors(NAMED, false, 2), REFUSED)
+    assert.eq(errors(NAMED, true, 1), REFUSED)
+    assert.eq(errors(NAMED, true, 2), "")
 end
 
 function M.whatOnlyBytesHaveIsRefused(): nil
-    test.eq(
+    assert.eq(
         errors("local struct Mixed\n    name: string\n    raw: u8[4]\nend\n", true, 2),
         "NUPP2201: struct field \"raw\" is a fixed array, and Mixed holds references"
     )
-    test.eq(
+    assert.eq(
         errors("local struct Mixed\n    name: string\n    flag: u32 : 3\nend\n", true, 2),
         "NUPP2201: struct field \"flag\" has a bit width, and Mixed holds references"
     )
 end
 
 function M.aStructCannotHoldItself(): nil
-    test.eq(
+    assert.eq(
         errors("local struct Node\n    name: string\n    next: Node?\nend\n", true, 2),
         "NUPP2201: struct field \"next\" makes Node contain itself, which has no size"
     )
-    test.eq(errors("local struct Node\n    name: string\n    children: Array<Node>\nend\n", true, 2), "")
+    assert.eq(errors("local struct Node\n    name: string\n    children: Array<Node>\nend\n", true, 2), "")
 end
 
 function M.aHeldStructIsDeclaredFirst(): nil
-    test.eq(
+    assert.eq(
         errors("local struct Outer\n    named: Named\nend\n" .. NAMED, true, 2),
         "NUPP2201: struct Named holds references, so it must come before Outer, which holds it"
     )
 end
 
 function M.aReferenceLeftOutIsRefused(): nil
-    test.eq(
+    assert.eq(
         errors(NAMED .. "local a = Named()\nreturn a.name\n", true, 2),
         "NUPP2208: construction of Named leaves required fields unset: name"
     )
