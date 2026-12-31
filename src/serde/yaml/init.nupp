@@ -71,9 +71,9 @@ rule: its array mark ([](serde.json.asarray)), or keys 1 through n.
 import nupp.serde.internal.errors
 import serde.yaml.internal.reader
 import serde.yaml.internal.writer
-import nupp.serde.internal
 import nupp.serde.internal.document
 import nupp.serde.internal.documentwriter
+import nupp.serde.internal.value.{Binding}
 
 const construction = require("serde.yaml.internal.binding")
 
@@ -135,7 +135,7 @@ end
 --- @param options the bounds on the decode, or nil for the defaults
 --- @return the value
 --- @raises serde.Error with the path, byte offset, line and column of the failure
-export function decode<T>(binding: internal.value.Binding<T>, text: string, options: DecodeOptions?): T
+export function decode<T>(binding: Binding<T>, text: string, options: DecodeOptions?): T
     local builder, locations = reader.treebuilder()
     local tree = one(text, builder, options) as document.Document
 
@@ -190,7 +190,7 @@ end
 --- @param value the value
 --- @return the YAML text
 --- @raises serde.Error when a value has no YAML form, at its path
-export function encode<T>(binding: internal.value.Binding<T>, borrows value: T): string
+export function encode<T>(binding: Binding<T>, borrows value: T): string
     local ok, tree = pcall(documentwriter.from, binding, value)
     if not ok then
         error(failure(tree), 0)

@@ -9,7 +9,7 @@ used entry, never one whose build is running.
 Building is split into `start` and `finish` around the caller's own protected
 call, so a lookup that hits allocates nothing and a miss allocates no closure.
 ]]
-import nupp.serde.internal
+import nupp.serde.internal.value.{Direction}
 
 --- One direction's build for one key.
 export record Slot
@@ -45,7 +45,7 @@ end
 --- @return what that build returned
 --- @raises unknown the failure that build raised
 --- @raises string when the build for that slot is still running
-function Memo.find(self, key: unknown, direction: internal.value.Direction): (boolean, unknown)
+function Memo.find(self, key: unknown, direction: Direction): (boolean, unknown)
     local entry = self.lastKey == key and self.lastEntry or nil
     if entry == nil then
         entry = self.entries[key]
@@ -79,7 +79,7 @@ end
 --- @param direction which of the key's two slots to fill
 --- @return the slot to hand to [](finish)
 --- @raises string when the cache is full of builds still running
-function Memo.start(self, key: unknown, direction: internal.value.Direction): Slot
+function Memo.start(self, key: unknown, direction: Direction): Slot
     local entry = self.entries[key]
     if entry == nil then
         if self.count >= self.capacity then

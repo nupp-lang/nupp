@@ -9,6 +9,7 @@ import nupp.serde.internal.json
 import nupp.serde.internal.json.lower
 import nupp.serde.internal.declaration
 import nupp.serde.internal.structure
+import nupp.serde.internal.json.plan.{Plan}
 
 local interface Assign<S is own.Closeable>
     apply: function(self, exclusive state: S, value: unknown): nil
@@ -24,7 +25,7 @@ end
 
 local record Field<T, S is own.Closeable, M is internal.value.Member> is structure.FieldConsumer<T, S, M, boolean>
     @readonly resolver: lower.Resolver<M>
-    @readonly plan: json.plan.Plan<M>
+    @readonly plan: Plan<M>
     @readonly path: string
     @readonly syntax: {any}
     @readonly setters: {Assign<S>}
@@ -88,7 +89,7 @@ end
 
 local record Structure<T, M is internal.value.Member> is structure.StructureConsumer<T, M, lower.Recipe<T>?>
     @readonly resolver: lower.Resolver<M>
-    @readonly plan: json.plan.Plan<M>
+    @readonly plan: Plan<M>
     @readonly path: string
 end
 
@@ -147,7 +148,7 @@ end
 function Resolver.resolve<T>(
     self,
     adapter: internal.value.Adapter<T, M>,
-    plan: json.plan.Plan<M>,
+    plan: Plan<M>,
     path: string,
     present: boolean?
 ): lower.Recipe<T>?
@@ -222,7 +223,7 @@ end
 
 export function select<T, M is internal.value.Member>(
     adapter: internal.value.Adapter<T, M>,
-    plan: json.plan.Plan<M>,
+    plan: Plan<M>,
     backend: contracts.Provider?
 ): Decoder<T>?
     local selected = backend or provider
@@ -247,9 +248,6 @@ export function select<T, M is internal.value.Member>(
 end
 
 -- Deterministic capability evidence does not require a native host provider.
-export function supports<T, M is internal.value.Member>(
-    adapter: internal.value.Adapter<T, M>,
-    plan: json.plan.Plan<M>
-): boolean
+export function supports<T, M is internal.value.Member>(adapter: internal.value.Adapter<T, M>, plan: Plan<M>): boolean
     return (Resolver<M>()):resolve(adapter, plan, "$") ~= nil
 end

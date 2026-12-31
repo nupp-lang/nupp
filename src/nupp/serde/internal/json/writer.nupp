@@ -3,9 +3,9 @@ import nupp.util.internal.encoding
 import nupp.serde.internal.numbers
 import nupp.serde.internal.json.extensions
 import nupp.serde.internal
-import nupp.serde.internal.json
 import nupp.serde.internal.json.values
 import nupp.serde.internal.json.document
+import nupp.serde.internal.json.plan.{Plan, Policy, PolicyFactory}
 
 export record Budget
     @readonly maxDepth: integer = 128
@@ -18,14 +18,14 @@ local writeContents: function<D>(
     adapter: internal.value.DocumentAdapter<D>,
     borrows value: D,
     exclusive sink: values.Writer,
-    factory: json.plan.PolicyFactory,
+    factory: PolicyFactory,
     cache: extensions.Scope?,
     budget: Budget
 ): nil
 
 local record Frame<M is internal.value.Member>
     kind: "object" | "array" | "map"
-    plan: json.plan.Plan<M>
+    plan: Plan<M>
     count: integer
     seen: {[string]: boolean}
     currentName: string?
@@ -35,9 +35,9 @@ end
 export record Output<M is internal.value.Member> is internal.value.Writer<M>
     @private @readonly anchor: unknown
     @private sink: values.Writer borrows (anchor)
-    @private @readonly factory: json.plan.PolicyFactory
-    @private @readonly policy: json.plan.Policy<M>
-    @private @readonly root: json.plan.Plan<M>
+    @private @readonly factory: PolicyFactory
+    @private @readonly policy: Policy<M>
+    @private @readonly root: Plan<M>
     @private @readonly cache: extensions.Scope?
     @private @readonly budget: Budget
     @private frames: {Frame<M>}
@@ -313,7 +313,7 @@ function Output.writedocument<D>(
     end
 end
 
-function Output.child(exclusive self, member: M): json.plan.Plan<M>
+function Output.child(exclusive self, member: M): Plan<M>
     self:live()
     local frame = self.frames[#self.frames]
     if frame == nil then
@@ -462,9 +462,9 @@ end
 
 export function output<M is internal.value.Member>(
     exclusive sink: values.Writer,
-    factory: json.plan.PolicyFactory,
-    policy: json.plan.Policy<M>,
-    root: json.plan.Plan<M>,
+    factory: PolicyFactory,
+    policy: Policy<M>,
+    root: Plan<M>,
     cache: extensions.Scope?,
     budget: Budget?
 ): affine(Output<M>) borrows (sink)
@@ -487,7 +487,7 @@ export function output<M is internal.value.Member>(
 end
 
 local record ContentsConsumer<D> is internal.value.IntoConsumer<D, D, values.Writer, nil>
-    @readonly factory: json.plan.PolicyFactory
+    @readonly factory: PolicyFactory
     @readonly cache: extensions.Scope
     @readonly budget: Budget
 end
@@ -508,7 +508,7 @@ writeContents = function<D>(
     adapter: internal.value.DocumentAdapter<D>,
     borrows value: D,
     exclusive sink: values.Writer,
-    factory: json.plan.PolicyFactory,
+    factory: PolicyFactory,
     cache: extensions.Scope?,
     budget: Budget
 ): nil

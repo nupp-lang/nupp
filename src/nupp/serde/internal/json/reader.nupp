@@ -4,14 +4,14 @@ import nupp.serde.internal.json.syntax
 import nupp.serde.internal.numbers
 import nupp.util.internal.encoding
 import nupp.serde.internal
-import nupp.serde.internal.json
 import nupp.serde.internal.json.document
 import nupp.serde.internal.json.values
+import nupp.serde.internal.json.plan.{Plan, Policy}
 
 export record Input<M is internal.value.Member> is internal.value.Reader<M>
     @private @readonly cursor: syntax.Cursor
-    @private @readonly policy: json.plan.Policy<M>
-    @private @readonly plan: json.plan.Plan<M>
+    @private @readonly policy: Policy<M>
+    @private @readonly plan: Plan<M>
     @private @readonly sourceContext: internal.value.Context?
     @private @readonly mapKey: string?
     @private usedKey: boolean
@@ -369,8 +369,8 @@ end
 
 export function input<M is internal.value.Member>(
     cursor: syntax.Cursor,
-    policy: json.plan.Policy<M>,
-    plan: json.plan.Plan<M>,
+    policy: Policy<M>,
+    plan: Plan<M>,
     context: internal.value.Context?
 ): Input<M>
     return Input<M>(

@@ -3,11 +3,11 @@ import nupp.serde.internal.numbers
 import nupp.serde.internal.errors
 import assert
 import nupp.serde.internal
-import nupp.serde.internal.json
 import nupp.serde.internal.json.lower
 import nupp.serde.internal.declaration
 import nupp.serde.internal.structure
 import nupp.serde.internal.json.values
+import nupp.serde.internal.json.plan.{Plan}
 
 local interface Entry<T>
     @readonly dynamic: boolean
@@ -67,7 +67,7 @@ end
 
 local record Field<T, S is own.Closeable, M is internal.value.Member> is structure.FieldConsumer<T, S, M, boolean>
     @readonly resolver: lower.EncodeResolver<M>
-    @readonly plan: json.plan.Plan<M>
+    @readonly plan: Plan<M>
     @readonly path: string
     @readonly fields: {Entry<T>}
 end
@@ -141,7 +141,7 @@ end
 
 local record SelectStructure<T, M is internal.value.Member> is structure.StructureConsumer<T, M, lower.Encoding<T>?>
     @readonly resolver: lower.EncodeResolver<M>
-    @readonly plan: json.plan.Plan<M>
+    @readonly plan: Plan<M>
     @readonly path: string
 end
 
@@ -214,7 +214,7 @@ end
 function Resolver.resolve<T>(
     self,
     adapter: internal.value.Adapter<T, M>,
-    plan: json.plan.Plan<M>,
+    plan: Plan<M>,
     path: string,
     present: boolean?
 ): lower.Encoding<T>?
@@ -247,7 +247,7 @@ end
 -- access operations. Descriptions alone never authorize bypassing a callback.
 export function select<T, M is internal.value.Member>(
     adapter: internal.value.Adapter<T, M>,
-    plan: json.plan.Plan<M>
+    plan: Plan<M>
 ): lower.Encoding<T>?
     return (Resolver<M>()):resolve(adapter, plan, "$")
 end

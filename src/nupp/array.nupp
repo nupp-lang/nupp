@@ -11,7 +11,7 @@ local nativeStorage: any = nil
 
 local function storage(): any
     if nativeStorage == nil then
-        nativeStorage = internal.storage
+        nativeStorage = require("nupp.array.internal.storage")
     end
     return nativeStorage
 end

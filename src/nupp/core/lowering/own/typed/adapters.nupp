@@ -11,9 +11,9 @@ by the object's layout number.
 import nupp.core.ir.operations
 import nupp.core.ir.graph
 import nupp.compiler.ir.ownedblocks
-import nupp.core.ir
 import nupp.core.ir.graph.{Defined, Graph, Passed, Signature, Types}
 import nupp.compiler.ir.ownedblocks.{Open, Ways, Writer}
+import nupp.core.ir.unit.{Unit}
 
 const PLAIN, OWN, REF = graph.PLAIN, graph.OWN, graph.REF
 const CLOSURE, CONSTANT = operations.numberOf("closure"), operations.numberOf("const.function")
@@ -204,7 +204,7 @@ end
 
 --- Adds to `unit` an adapter for each signature of the functions it makes objects of.
 --- Gives the adapter's name for each of those functions.
-export function add(unit: ir.unit.Unit): {[string]: string}
+export function add(unit: Unit): {[string]: string}
     local signatures: {[string]: Signature} = {}
     for _, g in ipairs(unit.functions) do
         signatures[g.name] = g.signature
