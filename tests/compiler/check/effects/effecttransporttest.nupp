@@ -362,8 +362,8 @@ function M.overloadedNominalMethodsKeepTheRightGuarantee(): nil
 
     -- The other overload yields instead, and says so.
     local reversed = source:gsub("%) yields%(%) resumes%(%): string", "): string")
-        :gsub("text: string%): string\n", "text: string) yields() resumes(): string\n        coroutine.yield()\n")
-        :gsub("        coroutine.yield%(%)\n        return tostring", "        return tostring")
+        :gsub("text: string%): string\n", "text: string) yields() resumes(): string\n    coroutine.yield()\n")
+        :gsub("    coroutine.yield%(%)\n    return tostring", "    return tostring")
     local _, _, reversedExports = moduleTypeOf(reversed)
     assert(
         exports.nominalEffectFingerprint ~= reversedExports.nominalEffectFingerprint,

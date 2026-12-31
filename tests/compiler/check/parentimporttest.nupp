@@ -39,7 +39,8 @@ local function onlyCall(source: string, filename: string): any
     sharedEnv = sharedEnv or envMod.new(HERE .. "/..", {config = {include = {"src"}}})
     local parsed = parser.parse(source, filename)
     assert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
-    checker.check(parsed, filename, sharedEnv)
+    -- Checked as one of the library's own modules, which may reach its private ones.
+    checker.check(parsed, filename, sharedEnv, checker.library("parentimport"))
     local found: any = nil
 
     local function walk(node: any): nil
