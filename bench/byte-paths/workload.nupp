@@ -1,23 +1,35 @@
 -- One native-core workload per invocation. The driver interleaves fresh processes.
-local bytes = require("bytes")
-local streams = require("io")
-local path, route, file, port, chunk, rounds, expectedDigest = table.unpack(arg)
-port, chunk, rounds = tonumber(port), tonumber(chunk), tonumber(rounds)
+--
+-- The readers, buffers, leases and spans are held as `any`: each route makes
+-- the calls it is measured for, in the order it is measured in, and a library
+-- a workload does not use is not loaded, so it is not in the memory reported.
+local loader: any = require
+local bytes: any = loader("bytes")
+local streams: any = loader("io")
+local arguments = io.cli.args
+local path, route, file, expectedDigest = arguments[1], arguments[2], arguments[3], arguments[7]
+local port: number = assert(tonumber(arguments[4]), "PORT is a number")
+local chunk: number = assert(tonumber(arguments[5]), "CHUNK is a number")
+local rounds: number = assert(tonumber(arguments[6]), "ROUNDS is a number")
 
-local dataFile = assert(io.open(file, "rb"))
-local expected = dataFile:read("*a")
-dataFile:close()
-local destination
-local format, compressed
-if path == "compression" then
-    format = bytes.compress("gzip")
-    local fixture = assert(io.open(file .. ".gz", "rb"))
-    compressed = fixture:read("*a")
-    fixture:close()
+local function slurp(name: string): string
+    local handle = assert(io.open(name, "rb"))
+    local text = handle:read("*a")
+    handle:close()
+
+    return text or ""
 end
 
-local function closer(resource, view)
-    return function()
+local expected = slurp(file)
+local destination: any
+local format: any, compressed: any
+if path == "compression" then
+    format = bytes.compress("gzip")
+    compressed = slurp(file .. ".gz")
+end
+
+local function closer(resource: any, view: any): function(): nil
+    return function(): nil
         if view then
             view:close()
         end
@@ -25,44 +37,44 @@ local function closer(resource, view)
     end
 end
 
-local function openReader()
+local function openReader(): any, function(): nil
     if path == "file" then
-        local input = assert(io.open(file, "rb"))
-        local view = input:reader()
+        local input: any = assert(streams.open(file, "rb"))
+        local view: any = input:reader()
         return view, closer(input, view)
     elseif path == "process" then
-        local child = assert(streams.popen({"/bin/cat", file}, {stdin = "null", stdout = "pipe", stderr = "null"}))
-        return child.stdout, function()
+        local child: any = assert(streams.popen({"/bin/cat", file}, {stdin = "null", stdout = "pipe", stderr = "null"}))
+        return child.stdout, function(): nil
             assert(child:wait().exitcode == 0)
             child:_drop()
         end
     elseif path == "network" then
-        local connection = assert(require("io.net").connect({host = "127.0.0.1", port = port}))
+        local connection: any = assert(loader("io.net").connect({host = "127.0.0.1", port = port}))
         return connection, closer(connection)
     elseif path == "http" then
-        local client = require("io.http").Client.create({timeoutms = 10000})
-        local url = assert(require("io.internal.uri").newuri("http://127.0.0.1:" .. port .. "/payload"))
-        local response = assert(client:send({url = url}))
-        return response.body, function()
+        local client: any = loader("io.http").Client.create({timeoutms = 10000})
+        local url: any = assert(loader("io.internal.uri").newuri("http://127.0.0.1:" .. port .. "/payload"))
+        local response: any = assert(client:send({url = url}))
+        return response.body, function(): nil
             response:close()
             client:close()
         end
     elseif path == "compression" then
-        local reader = format:reader(streams.Reader.of(compressed), {workspacebytes = chunk})
+        local reader: any = format:reader(streams.Reader.of(compressed), {workspacebytes = chunk})
         return reader, closer(reader)
     end
     error("unknown workload " .. tostring(path))
 end
 
-local function littleEndian32(text, at)
+local function littleEndian32(text: string, at: number): number
     return text:byte(at) + text:byte(at + 1) * 256 + text:byte(at + 2) * 65536 + text:byte(at + 3) * 16777216
 end
 
-local function scalar()
-    local reader = streams.Reader.of(expected):scalar()
-    local sum = 0
+local function scalar(_: boolean): number, number, number, any
+    local reader: any = streams.Reader.of(expected):scalar()
+    local sum: number = 0
     while reader:remaining() ~= 0 do
-        local word
+        local word: number
         if route == "read" then
             word = littleEndian32(reader:readbytes(4), 1)
         else
@@ -74,18 +86,18 @@ local function scalar()
     return #expected, #expected // 4, 0, sum
 end
 
-local function transfer(verify)
+local function transfer(verify: boolean): number, number, number, any
     local source, close = openReader()
-    local total, reads, short = 0, 0, 0
-    local lease, span
+    local total: number, reads: number, short: number = 0, 0, 0
+    local lease: any, span: any
     if route == "span" then
         lease = destination:reserve(chunk)
         span = lease:span()
     end
     while true do
-        local count
+        local count: number
         if route == "read" then
-            local part = assert(source:read(chunk))
+            local part: string = assert(source:read(chunk))
             count = #part
             if verify then
                 assert(part == expected:sub(total + 1, total + count), path .. " string differs")
@@ -126,12 +138,12 @@ local function transfer(verify)
     return total, reads, short, 0
 end
 
-local quiet
+local quiet: any
 if path == "pending" then
     quiet = assert(streams.popen({"/bin/cat"}, {stdin = "pipe", stdout = "pipe", stderr = "null"}))
 end
 
-local function quietPoll()
+local function quietPoll(_: boolean): number, number, number, any
     local polls = 256
     for _ = 1, polls do
         local result, over = quiet.stdout:poll(chunk, 0)
@@ -141,28 +153,31 @@ local function quietPoll()
     return 0, polls, 0, 0
 end
 
-local function digestInput()
-    local format = bytes.digest("sha256")
-    local context = format:create()
+local function digestInput(_: boolean): number, number, number, any
+    local sha: any = bytes.digest("sha256")
+    local context: any = sha:create()
     if route == "span" then
-        assert(context:writespan(require("bytes.span").fromstring(expected)) == #expected)
+        assert(context:writespan(loader("bytes.span").fromstring(expected)) == #expected)
     else
         assert(context:write(expected))
     end
 
-    local digest = context:hexdigest()
+    local digest: string = context:hexdigest()
     assert(digest == expectedDigest, "digest differs from the reference")
 
     return #expected, 1, 0, digest
 end
 
-local operation = ({scalar = scalar, pending = quietPoll, digest = digestInput})[path] or transfer
+local operations: {
+    [string]: function(verify: boolean): (number, number, number, any)
+} = {scalar = scalar, pending = quietPoll, digest = digestInput,}
+local operation = operations[path] or transfer
 if (route == "span" or route == "lease") and path ~= "scalar" and path ~= "digest" then
     destination = bytes.Buffer.create(chunk)
 end
 local _, _, _, referenceSum = operation(true)
 if path == "scalar" then
-    local expectedSum = 0
+    local expectedSum: number = 0
     local offset = 1
     while offset <= #expected do
         expectedSum = expectedSum + littleEndian32(expected, offset)
@@ -173,7 +188,7 @@ end
 collectgarbage("collect")
 local before = collectgarbage("count")
 local time = os.monotonic()
-local total, reads, short = 0, 0, 0
+local total: number, reads: number, short: number = 0, 0, 0
 local round = 0
 while round < rounds do
     local count, calls, partial, sum = operation(false)
