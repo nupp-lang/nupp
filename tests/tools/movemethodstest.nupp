@@ -232,6 +232,28 @@ end
     )
 end
 
+function M.aResultBorrowedFromSelfListsTheReceiverType(): nil
+    becomes(
+        [[
+local interface Cursor<T>
+    function skip(borrows self, count: integer): Cursor<T> borrows (self)
+        return self
+    end
+end
+]],
+        [[
+local interface Cursor<T>
+    skip: function(borrows self: Cursor<T>, count: integer): Cursor<T> borrows (self)
+end
+
+@default
+function Cursor.skip(borrows self, count: integer): Cursor<T> borrows (self)
+    return self
+end
+]]
+    )
+end
+
 function M.structsAndTypesInFunctionsMove(): nil
     becomes(
         [[

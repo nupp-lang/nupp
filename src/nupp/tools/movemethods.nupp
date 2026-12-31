@@ -241,7 +241,7 @@ local function annotated(annotations: {any}, name: string): boolean
 end
 
 -- The signature an interface's block lists for the function `body`, or why it has none.
-local function listedSignature(body: any, written: Spelling, annotations: {any}): (string?, string?)
+local function listedSignature(body: any, owner: Owner, written: Spelling, annotations: {any}): (string?, string?)
     for index, parameter in ipairs(body.params or {}) do
         if parameter.type == nil and not (index == 1 and parameter.name and parameter.name.text == "self") then
             return nil, "a parameter has no written type, which the block has to list"
@@ -272,7 +272,26 @@ local function listedSignature(body: any, written: Spelling, annotations: {any})
         end
     end
 
-    return prefix .. "function" .. render(body, listed, 0, false), nil
+    local text = render(body, listed, 0, false)
+    if text:find("borrows%s*%(%s*self") then
+        -- A result that borrows from `self` names a parameter, and in a function type a
+        -- bare `self` is a type, so the listed signature writes the receiver's type.
+        local receiver = owner.path
+        local names = parameterNames(owner.declaration.generics)
+        if #names > 0 then
+            receiver = receiver .. "<" .. table.concat(names, ", ") .. ">"
+        end
+        local typed = text:gsub(
+            "([%(%s])self(%s*[,%)])",
+            function(before: string, after: string): string
+                return before .. "self: " .. receiver .. after
+            end,
+            1
+        )
+        text = typed
+    end
+
+    return prefix .. "function" .. text, nil
 end
 
 function Reading.edit(self, offset: integer, length: integer, text: string): nil
@@ -318,7 +337,7 @@ local function outside(entry: any, owner: Owner, outdent: integer): (string?, st
     local isInterface = declaration.declKind == "interface"
     local signature: string? = nil
     if isInterface then
-        signature, why = listedSignature(body, written, annotations)
+        signature, why = listedSignature(body, owner, written, annotations)
         if signature == nil then
             return nil, nil, why
         end
@@ -406,7 +425,7 @@ function Reading.respell(self, whole: any, stat: any, owner: Owner, annotations:
     local why = receive(body, owner, written, implicit) or dropRepeated(body, owner, written)
     local signature: string? = nil
     if why == nil and isInterface and #outsidemembers.listed(owner.declaration, token.text) == 0 then
-        signature, why = listedSignature(body, written, annotations)
+        signature, why = listedSignature(body, owner, written, annotations)
     end
     if why then
         self:leave(firstToken(stat), name, why)
