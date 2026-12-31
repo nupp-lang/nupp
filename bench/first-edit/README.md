@@ -65,6 +65,26 @@ five samples per compile and seven launches per target and entry point.
 Each timed launch makes one million calls. See the
 [measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-9-compiler-modules).
 
+## One-buffer edits
+
+[The scaling driver](scaling.nupp) changes one private function with 1,
+32 or 128 unrelated modules reachable from the root. It compares
+`workspace.edit` and a full `workspace.refresh` against a clean build on
+both targets. It checks the patched native code, undo and rejection of
+a modified executable.
+
+```sh
+./bin/nupp run bench/first-edit/scaling.nupp
+SCALE_TIMINGS=1 ./bin/nupp run bench/first-edit/scaling.nupp
+```
+
+The `counts` rows give the target, unrelated module count, method,
+modules visited, parsed and bound, declaration keys built, functions
+checked and selected, and unpadded code bytes. The `link` rows give
+image size, bytes read, slot bytes written, patch time and signing time.
+Times are in milliseconds. See the
+[measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-11-one-buffer-edits).
+
 ## Borrowed calls and resume slots
 
 The [borrow driver](borrow.nupp) compiles the resume slot functions and

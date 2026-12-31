@@ -1317,6 +1317,7 @@ function M.rewriteEditsSelectOnlyTheAffectedSuites(): nil
         "tests/compiler/ir/bitops.nupp",
         "tests/compiler/ir/borrowcases.nupp",
         "tests/compiler/ir/spanbinding.nupp",
+        "tests/compiler/ir/localedits.nupp",
         "tests/compiler/ir/fieldcases.nupp",
         "tests/compiler/ir/moduleedits.nupp",
         "tests/compiler/ir/sourceloops.nupp",

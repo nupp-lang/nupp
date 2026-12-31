@@ -18,6 +18,7 @@ local type Unit = {
 }
 export type Cache = {[string]: Unit}
 export type Resolution = {
+    visited: integer,
     units: Cache,
     declarations: {source.Declaration},
     parsed: {string},
@@ -282,8 +283,86 @@ local function specialize(result: Resolution): nil
     result.declarations = emitted
 end
 
-export function stage(root: string, files: Sources, previous: Cache, checkpoint: (function(): nil)?): Resolution
-    local result: Resolution = {units = {}, declarations = {}, parsed = {}, bound = {}}
+-- A full traversal can still consume the parse and binding if selection
+-- discovers that a caller needs to be reconsidered.
+export type Edit = {
+    path: string,
+    syntax: source.Module,
+    unit: Unit?,
+    changes: {source.Declaration}?
+}
+
+local function sameOutline(old: Unit, text: string, syntax: source.Module): boolean
+    if #old.declarations ~= #syntax.functions then
+        return false
+    end
+    local left, right = 1, 1
+    for i, d in ipairs(syntax.functions) do
+        local before = old.syntax.functions[i]
+        -- Everything between functions, including imports, layouts and
+        -- constant declarations, must match the last completed revision.
+        if old.text:sub(left, before.first - 1) ~= text:sub(right, d.first - 1)
+            or before.name ~= d.name
+            or before.public ~= d.public
+            or before.generic
+            or d.generic
+            or before.noraise ~= d.noraise
+            or before.arrayMask ~= d.arrayMask
+            or #before.parameters ~= #d.parameters
+        then
+            return false
+        end
+        for j, name in ipairs(d.parameters) do
+            if name ~= before.parameters[j] then
+                return false
+            end
+        end
+        left, right = before.first + #before.text, d.first + #d.text
+    end
+
+    return old.text:sub(left) == text:sub(right)
+end
+
+export function prepareEdit(path: string, text: string, previous: Cache): Edit
+    local old = assert(previous[path])
+    local syntax = source.parseModule(text)
+    local edit: Edit = {path = path, syntax = syntax}
+    if not sameOutline(old, text, syntax) then
+        return edit
+    end
+    local unit = bindModule(path, text, syntax, previous, old)
+    edit.unit = unit
+    if next(old.requests) or next(unit.requests) then
+        return edit
+    end
+    local changes: {source.Declaration} = {}
+    for i, d in ipairs(unit.declarations) do
+        local before = old.declarations[i]
+        if d.text ~= before.text then
+            if #d.inputs ~= #before.inputs then
+                return edit
+            end
+            for j, input in ipairs(d.inputs) do
+                if before.inputs[j] ~= input then
+                    return edit
+                end
+            end
+            changes[#changes + 1] = d
+        end
+    end
+    edit.changes = changes
+
+    return edit
+end
+
+export function stage(
+    root: string,
+    files: Sources,
+    previous: Cache,
+    checkpoint: (function(): nil)?,
+    edit: Edit?
+): Resolution
+    local result: Resolution = {visited = 0, units = {}, declarations = {}, parsed = {}, bound = {}}
     local loading: {[string]: boolean} = {}
 
     local function visit(path: string): Scope
@@ -294,7 +373,9 @@ export function stage(root: string, files: Sources, previous: Cache, checkpoint:
         if checkpoint then
             checkpoint()
         end
+        result.visited += 1
         local text = assert(files[path], "missing module " .. path)
+        local candidate = edit and edit.path == path and edit or nil
         loading[path] = true
         local old = previous[path]
         local reuse = old and old.text == text
@@ -302,7 +383,7 @@ export function stage(root: string, files: Sources, previous: Cache, checkpoint:
         if old and reuse then
             syntax = old.syntax
         else
-            syntax = source.parseModule(text)
+            syntax = candidate and candidate.syntax or source.parseModule(text)
             result.parsed[#result.parsed + 1] = path
         end
         for _, item in ipairs(syntax.imports) do
@@ -321,7 +402,7 @@ export function stage(root: string, files: Sources, previous: Cache, checkpoint:
         end
         local unit = old
         if not unit or not reuse then
-            unit = bindModule(path, text, syntax, result.units, old)
+            unit = (candidate and candidate.unit) or bindModule(path, text, syntax, result.units, old)
             result.bound[#result.bound + 1] = path
         end
         for _, d in ipairs(unit.declarations) do

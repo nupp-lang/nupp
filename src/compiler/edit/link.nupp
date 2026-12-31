@@ -12,6 +12,8 @@ export type Executable = {
     probes: string,
     revision: session.Revision,
     written: integer,
+    -- Bytes read by update, excluding external tools and later verify calls.
+    bytesRead: integer,
     linkMs: number,
     signMs: number
 }
@@ -38,23 +40,35 @@ export function verify(exe: Executable): nil
     assert(read(exe.path) == exe.contents, "executable changed since linking")
 end
 
-local function needsGrowth(r: session.Revision): boolean
-    for _, entry in ipairs(r.entries) do
-        if entry.growth then
-            return true
-        end
+local function probeIndex(r: session.Revision): ({[string]: integer}, boolean)
+    local index = r.index
+    if index then
+        return index.byName, index.growthCount > 0
     end
 
-    return false
+    -- Synthetic revisions can supply just the entries.
+    local byName: {[string]: integer} = {}
+    local growth = false
+    for i, entry in ipairs(r.entries) do
+        byName[entry.name] = i
+        growth = growth or entry.growth == true
+    end
+
+    return byName, growth
 end
 
-local function cold(r: session.Revision, probes: {macho.Probe}, path: string): (integer, integer)
+local function cold(
+    r: session.Revision,
+    probes: {macho.Probe},
+    path: string,
+    growth: boolean
+): (integer, integer, integer)
     local slots: native.Slots, fragments: {string} = {}, {}
     for i, entry in ipairs(r.entries) do
         slots[entry.name] = i * macho.SLOT
         fragments[i] = binary.pad(entry.code, macho.SLOT)
     end
-    local object = macho.object(r.target, slots, probes, fragments, needsGrowth(r))
+    local object = macho.object(r.target, slots, probes, fragments, growth)
     publish(path .. ".o", object)
     shell(
         "/usr/bin/ld -arch "
@@ -69,12 +83,18 @@ local function cold(r: session.Revision, probes: {macho.Probe}, path: string): (
     local first = assert(text:find(table.concat(fragments), 1, true))
     assert(first > macho.SLOT)
 
-    return first - 1 - macho.SLOT, #fragments * macho.SLOT
+    return first - 1 - macho.SLOT, #fragments * macho.SLOT, #text
 end
 
 local function patch(r: session.Revision, base: Executable, path: string): integer
     shell("/bin/cp -c " .. base.path .. " " .. path)
     local file = assert(io.open(path, "r+b"))
+    -- Check the exact inode we will patch, including the bytes we replace.
+    if file:read("*a") ~= base.contents then
+        file:close()
+        os.remove(path)
+        error("executable changed since linking")
+    end
     local written: integer = 0
     for _, i in ipairs(r.changed) do
         local bytes_ = r.entries[i].code
@@ -100,18 +120,15 @@ local function argumentKey(items: {integer}?): string
     return data
 end
 
-local function probeKey(probes: {macho.Probe}, r: session.Revision): string
-    local masks: {[string]: integer} = {}
-    for _, entry in ipairs(r.entries) do
-        masks[entry.name] = entry.arrayMask or 0
-    end
+local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean)
+    local byName, growth = probeIndex(r)
     local count = probes[1] and probes[1].countFrees == true
-    local growth = needsGrowth(r)
     local parts: {string} = {count and "count" or growth and "grow" or "fixed"}
     for i, p in ipairs(probes) do
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
         local mask = (p.xs and 1 or 0) | ((p.ys or p.alias) and 2 or 0)
-        assert(mask == masks[p.name], "wrong array arguments for " .. p.name)
+        local entry = r.entries[assert(byName[p.name], "unknown entry point")]
+        assert(entry.name == p.name and mask == (entry.arrayMask or 0), "wrong array arguments for " .. p.name)
         assert(not p.alias or (p.xs and not p.ys), "invalid argument alias")
         assert(mask == 0 or (p.mode == "finish" and not p.transfer))
         local flags = assert(r.effects[p.name], "unknown entry point")
@@ -137,22 +154,22 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): string
         ) .. p.name .. binary.wide(p.x) .. binary.wide(p.y) .. binary.wide(p.iterations or 0) .. (p.transfer or "")
     end
 
-    return binary.digest(table.concat(parts))
+    return binary.digest(table.concat(parts)), growth
 end
 
 export function update(path: string, r: session.Revision, probes: {macho.Probe}, base: Executable?): Executable
     assert(path:match("^[%w_./]+$"), "expected a simple development path")
-    local key = probeKey(probes, r)
-    local start: integer, written: integer = 0, 0
     local began = os.monotonic()
+    local key, growth = probeKey(probes, r)
+    local start: integer, written: integer, bytesRead: integer = 0, 0, 0
     local pending = path .. ".next"
     assert(not base or r.layoutChanged or base.revision.entries == r.parent, "stale link base")
     if base == nil or r.layoutChanged or key ~= base.probes or path ~= base.path then
-        start, written = cold(r, probes, pending)
+        start, written, bytesRead = cold(r, probes, pending, growth)
     else
-        verify(base)
-        start = base.start
+        start, bytesRead = base.start, #base.contents
         if #r.changed == 0 then
+            verify(base)
             return {
                 path = path,
                 contents = base.contents,
@@ -160,6 +177,7 @@ export function update(path: string, r: session.Revision, probes: {macho.Probe},
                 probes = key,
                 revision = r,
                 written = 0,
+                bytesRead = bytesRead,
                 linkMs = os.monotonic() - began,
                 signMs = 0
             }
@@ -178,6 +196,7 @@ export function update(path: string, r: session.Revision, probes: {macho.Probe},
         probes = key,
         revision = r,
         written = written,
+        bytesRead = bytesRead + #contents,
         linkMs = signing - began,
         signMs = os.monotonic() - signing
     }
