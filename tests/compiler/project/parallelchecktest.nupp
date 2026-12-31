@@ -1752,7 +1752,7 @@ end
             assert(found.severity ~= "error", found.message)
         end
 
-        return stable(assert(result.exports.callGuarantees, "no facts were recorded"))
+        return stable((assert(result.exports.callGuarantees, "no facts were recorded")))
     end
 
     local both = open()
