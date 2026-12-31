@@ -2894,7 +2894,7 @@ export function exportedConstants(root: any): {[string]: any}
     for _, part in ipairs(root.blocks) do
         for _, item in ipairs(part.stats) do
             local stat = item.kind == "exportStmt" and item.stat or nil
-            if stat and stat.kind == "localStmt" and stat.isConst and #stat.names == 1 and #stat.exprs == 1 then
+            if stat and stat.kind == "localStmt" and stat.isConst and #stat.names == 1 and #(stat.exprs or {}) == 1 then
                 local e = stat.exprs[1]
                 local value = e.kind == "number" and tonumber((e.token.text:gsub("_", ""):gsub("[Uu]?[Ll][Ll]$", "")))
                 if math.type(value) == "integer" then
