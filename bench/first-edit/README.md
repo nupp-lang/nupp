@@ -181,8 +181,11 @@ The driver checks assertion positions relative to the declaration.
 Run only the signed probes for literal offsets with
 `BYTE_OFFSETS=1 ./bin/nupp run bench/first-edit/sourceloops.nupp`.
 This checks positions and limits on raw byte spans without running
-the timing loops. The probes use the same four scanner functions as
-the [literal decoder](../../src/compiler/edit/textliteral.nupp).
+the timing loops. It also checks both return values from the
+[Unicode scanner](../../src/compiler/edit/literals.nupp), including
+the first bad byte in malformed escapes.
+Use `SCALAR_UTF8=1` instead to check the encoder's packed bytes,
+lengths and assertion sites for invalid scalars.
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The

@@ -303,6 +303,9 @@ local function bind(
                         arg.right = resolve(arg.right)
                     end
                 end
+                if action.second then
+                    action.second = resolve(action.second)
+                end
                 local kind = action.kind
                 if kind == "bind" or kind == "alias" or kind == "list" or kind == "struct" or kind == "record" then
                     if records[action.key.text] then
@@ -360,6 +363,9 @@ local function bind(
             if s.op ~= "return" then
                 s.right = resolve(s.right)
             end
+        end
+        if s.second then
+            s.second = resolve(s.second)
         end
     end
 
@@ -605,6 +611,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.boolMask ~= d.boolMask
             or before.boolResult ~= d.boolResult
             or before.optionalResult ~= d.optionalResult
+            or before.pairResult ~= d.pairResult
             or before.textInput ~= d.textInput
             or before.textResult ~= d.textResult
             or before.byteSpan ~= d.byteSpan

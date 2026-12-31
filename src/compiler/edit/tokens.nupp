@@ -22,6 +22,7 @@ export type Token = {
     index: Index?
 }
 export type Statement = {
+    second: Token?,
     left: Token,
     op: string,
     operatorAt: integer?,
@@ -31,6 +32,7 @@ export type Statement = {
     arguments: {Token}
 }
 export type Cursor = {
+    pairResult: boolean?,
     byteSpan: string?,
     source: string,
     next: integer,
@@ -106,6 +108,20 @@ export function expect(c: Cursor, text: string): nil
     if not take(c, text) then
         reject(c.source, c.token.at, "expected '" .. text .. "', got '" .. c.token.text .. "'")
     end
+end
+
+-- A nil return means that no result pair begins at the cursor.
+export function resultPair(c: Cursor): boolean?
+    if not take(c, "(") then
+        return nil
+    end
+    expect(c, "i64")
+    local optional = take(c, "?")
+    expect(c, ",")
+    expect(c, "i64")
+    expect(c, ")")
+
+    return optional
 end
 
 const RESERVED = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while export const global continue "

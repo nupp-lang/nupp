@@ -3,6 +3,7 @@
 import compiler.edit.bitwise
 import compiler.edit.consteval
 import compiler.edit.literals
+import compiler.edit.mapliteral
 import compiler.edit.tokens
 import compiler.edit.typesyntax
 import compiler.edit.predicates
@@ -29,6 +30,7 @@ export type Region = {
     finish: integer
 }
 export type Action = {
+    second: tokens.Token?,
     constructor: tokens.Token?,
     span: boolean?,
     region: Region?,
@@ -51,6 +53,7 @@ export type Declaration = {
     recordFields: {[string]: RecordField}?,
     byteSpan: boolean?,
     optionalResult: boolean?,
+    pairResult: boolean?,
     textInput: boolean?,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
@@ -78,14 +81,10 @@ export type Import = {
     path: string,
     alias: tokens.Token
 }
-export type Pair = {
-    key: tokens.Token,
-    value: tokens.Token
-}
 export type Constant = {
     stringType: boolean?,
     expression: {tokens.Token}?,
-    entries: {Pair}?,
+    entries: {mapliteral.Pair}?,
     stringValues: boolean?,
     typed: boolean,
     name: tokens.Token,
@@ -160,6 +159,32 @@ local function lookup(c: Cursor, parameter: string): tokens.Statement?
     return {left = {text = path, at = root.at}, op = "lookup", right = key, yes = 0, no = 0, arguments = {}}
 end
 
+local function expression(c: Cursor): Expression
+    local left = operand(c)
+    if binaryOperator(c.token.text) then
+        local op = advance(c)
+        return {left = left, op = op.text, operatorAt = op.at, right = operand(c)}
+    end
+
+    return {left = left, right = left, op = ""}
+end
+
+local function returnValues(c: Cursor): (Expression, tokens.Token?)
+    local first: Expression
+    if c.token.text == "nil" then
+        local absent = advance(c)
+        first = {op = "", left = absent, right = absent}
+    else
+        first = expression(c)
+    end
+    if c.pairResult then
+        expect(c, ",")
+        return first, operand(c)
+    end
+
+    return first, nil
+end
+
 local function statement(
     c: Cursor,
     body: {tokens.Statement},
@@ -175,6 +200,22 @@ local function statement(
     local branch = continuation or take(c, "if")
     if not branch then
         expect(c, "return")
+    end
+    if not branch and c.pairResult then
+        local first, second = returnValues(c)
+        body[
+            id
+        ] = {
+            left = first.left,
+            right = first.right,
+            op = first.op == "" and "return" or first.op,
+            operatorAt = first.operatorAt,
+            second = second,
+            yes = 0,
+            no = 0,
+            arguments = {}
+        }
+        return id
     end
     if not branch and c.token.text == "nil" then
         local absent = advance(c)
@@ -241,16 +282,6 @@ local function arrayType(c: Cursor): nil
     expect(c, "<")
     expect(c, "i64")
     expect(c, ">")
-end
-
-local function expression(c: Cursor): Expression
-    local left = operand(c)
-    if binaryOperator(c.token.text) then
-        local op = advance(c)
-        return {left = left, op = op.text, operatorAt = op.at, right = operand(c)}
-    end
-
-    return {left = left, right = left, op = ""}
 end
 
 local function comparison(c: Cursor): Expression
@@ -449,7 +480,8 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
     while true do
         local token = c.token
         local kind = token.text
-        if depth == 0 and (kind == "return" or (kind == "if" and not c.byteSpan and #actions == 0 and returns(c))) then
+        local decision = kind == "if" and not c.byteSpan and not c.pairResult and #actions == 0
+        if depth == 0 and (kind == "return" or decision and returns(c)) then
             break
         end
         if depth > 0 and (kind == "else" or kind == "elseif" or kind == "end") then
@@ -457,11 +489,12 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
         end
         if kind == "return" and depth > 0 then
             advance(c)
+            local first, second = returnValues(c)
             local args: {Expression} = {}
-            if not take(c, "nil") then
-                args[1] = expression(c)
+            if first.left.text ~= "nil" then
+                args[1] = first
             end
-            actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args}
+            actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args, second = second}
             if c.token.text ~= "else" and c.token.text ~= "elseif" and c.token.text ~= "end" then
                 reject(c.source, c.token.at, "unreachable statement after return")
             end
@@ -518,7 +551,10 @@ const SCALAR_ACTIONS: {
     [string]: boolean
 } = {bind = true, write = true, call = true, assert = true, ["if"] = true, ["while"] = true, ["return"] = true}
 
-export function requireWideGraph(d: Declaration): nil
+export function requireScalarGraph(d: Declaration): nil
+    if d.pairResult and (#d.parameters < 1 or #d.parameters > 2 or d.parameterTypes or d.resultType) then
+        reject(d.source, d.first, "paired scalar results require one or two i64 parameters")
+    end
     if d.arrayMask
         or d.byteSpan
         or d.recordWidths
@@ -531,16 +567,19 @@ export function requireWideGraph(d: Declaration): nil
         or d.suspended
         or d.optionalResult
     then
-        reject(d.source, d.first, "expected a synchronous scalar graph with i64 inputs and result")
+        reject(d.source, d.first, "expected a synchronous scalar graph with i64 inputs and results")
     end
     for _, a in ipairs(d.actions) do
         if not SCALAR_ACTIONS[a.kind] or a.span then
-            reject(d.source, a.key.at, "expected a scalar statement in a wide graph")
+            reject(d.source, a.key.at, "expected a scalar statement in this graph")
+        end
+        if d.pairResult and a.kind == "return" and not a.args[1] then
+            reject(d.source, a.key.at, "nil requires an optional result")
         end
     end
     for _, step in ipairs(d.body) do
         if step.op == "call" then
-            reject(d.source, step.left.at, "a wide scalar graph cannot tail transfer")
+            reject(d.source, step.left.at, "a scalar graph cannot tail transfer")
         end
     end
 end
@@ -612,40 +651,6 @@ export function dependencies(text: string): {Import}
     return readImports({source = text, next = 1, token = {text = "", at = 1}}, {})
 end
 
-local function map(c: Cursor): ({Pair}, boolean)
-    expect(c, "Map")
-    expect(c, "<")
-    expect(c, "string")
-    expect(c, ",")
-    local stringValues = take(c, "string")
-    if not stringValues then
-        expect(c, "i64")
-    end
-    expect(c, ">")
-    expect(c, "=")
-    expect(c, "{")
-    local entries: {Pair} = {}
-    local seen: {[string]: boolean} = {}
-    if not take(c, "}") then
-        repeat
-            expect(c, "[")
-            local key = advance(c)
-            local decoded = key.literal
-            if decoded == nil or seen[decoded] then
-                reject(c.source, key.at, "expected a distinct string key")
-            end
-            seen[decoded] = true
-            expect(c, "]")
-            expect(c, "=")
-            local value = stringValues and c.token.literal ~= nil and advance(c) or operand(c)
-            entries[#entries + 1] = {key = key, value = value}
-        until not take(c, ",")
-        expect(c, "}")
-    end
-
-    return entries, stringValues
-end
-
 export function parseModule(text: string): Module
     local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
     local known: {[string]: boolean} = {}
@@ -679,7 +684,7 @@ export function parseModule(text: string): Module
             if typed then
                 expect(c, ":")
                 if c.token.text == "Map" then
-                    local entries, stringValues = map(c)
+                    local entries, stringValues = mapliteral.parse(c)
                     constants[
                         #constants + 1
                     ] = {
@@ -796,13 +801,15 @@ export function parseModule(text: string): Module
             expect(c, ")")
         end
         expect(c, ":")
-        local booleanResult = take(c, "boolean")
-        local textResult = not booleanResult and take(c, "string")
+        local optionalPair = tokens.resultPair(c)
+        local pairResult = optionalPair ~= nil
+        local booleanResult = not pairResult and take(c, "boolean")
+        local textResult = not pairResult and not booleanResult and take(c, "string")
         local resultType: tokens.Token? = nil
-        if not booleanResult and not textResult and not take(c, "i64") then
+        if not pairResult and not booleanResult and not textResult and not take(c, "i64") then
             resultType = typesyntax.namedType(c)
         end
-        local optionalResult = not booleanResult and take(c, "?")
+        local optionalResult = optionalPair or not pairResult and not booleanResult and take(c, "?")
         if byteSpan then
             if #params > 3
                 or arrayMask ~= 0
@@ -817,7 +824,7 @@ export function parseModule(text: string): Module
                 reject(
                     text,
                     fn.at,
-                    "expected Span<u8> followed by up to two i64 parameters and a synchronous i64 or i64? result"
+                    "expected Span<u8> followed by up to two i64 parameters and synchronous integer results"
                 )
             end
             arrayMask = 1
@@ -832,7 +839,7 @@ export function parseModule(text: string): Module
         local actions: {Action}, inputs: {string} = {}, {}
         local structured = false
         local wide = #params > 2 and not byteSpan
-        c.byteSpan = byteSpan
+        c.byteSpan, c.pairResult = byteSpan, pairResult or nil
         if booleanResult then
             body = predicates.parse(c, params, boolMask)
         else
@@ -841,7 +848,7 @@ export function parseModule(text: string): Module
             end
             statement(c, body, 1, textInput, textResult)
         end
-        c.byteSpan = nil
+        c.byteSpan, c.pairResult = nil, nil
         for _, s in ipairs(body) do
             if s.op == "return" and s.left.text == "nil" and not optionalResult and not resultType then
                 reject(text, s.left.at, "nil requires an optional result")
@@ -859,6 +866,7 @@ export function parseModule(text: string): Module
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured
             or byteSpan ~= nil
+            or pairResult
             or arrayMask ~= 0 and not forwarding
             or wide and (#actions > 0 or suspended)
         if (structured or noraise or #actions > 0) and (#body ~= 1 or body[1].op == "call") then
@@ -877,6 +885,7 @@ export function parseModule(text: string): Module
             textResult = textResult or nil,
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
+            pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
             resultType = resultType,
             suspended = suspended or nil,
@@ -893,8 +902,8 @@ export function parseModule(text: string): Module
             first = first
         }
         local d = result[#result]
-        if wide and d.structured then
-            requireWideGraph(d)
+        if pairResult and not byteSpan or wide and d.structured then
+            requireScalarGraph(d)
         elseif wide or booleanResult or textInput or optionalResult and not byteSpan then
             requireDecision(d)
         end

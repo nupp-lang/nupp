@@ -27,6 +27,7 @@ export type Graph = {
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
     optionalResult: boolean?,
+    pairResult: boolean?,
     span: boolean?,
     arrays: {integer}?,
     arrayParams: {[integer]: integer}?,
@@ -77,12 +78,30 @@ local function requireReachable(b: rows.Body): nil
     end
 end
 
+-- Scalar pairs have two result words, no presence tag and no hidden
+-- input words or borrowed storage.
+export function scalarPair(g: Graph): boolean
+    return g.pairResult == true
+        and not g.byteSpan
+        and not g.optionalResult
+        and g.body.arity >= 1
+        and g.body.arity <= 2
+        and not g.span
+        and not g.arrays
+        and not g.arrayParams
+        and not g.recordWidths
+        and not g.waits
+end
+
 -- A use propagates backward on every predecessor until it meets its
 -- definition. With unique definitions and reachable blocks, a use that
 -- reaches entry unsatisfied witnesses a path bypassing its definition.
 export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
     assert(b.framed and b.arity >= 1 and b.arity <= 4 and #g.parameters[1] == b.arity)
+    if g.pairResult then
+        assert(g.byteSpan and not g.waits or scalarPair(g), "expected a synchronous byte span or scalar pair")
+    end
     if b.arity > 2 then
         assert(not g.waits and not g.span and not g.recordWidths)
         assert(g.byteSpan or not g.arrays and not g.optionalResult)
@@ -291,7 +310,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(b.names[cursor] == "eq" or b.names[cursor] == "lt")
                 assert(j + 1 == block.count and b.operations[cursor + 1].kind == ir.BRANCH)
+            elseif k == flow.SECOND then
+                assert(g.pairResult and j + 1 == block.count and b.operations[cursor + 1].kind == ir.RETURN)
+                assert(op.y == 0 and v == -1)
+                use(op.x)
+                produces = false
             elseif k == ir.RETURN then
+                assert(not g.pairResult or (j >= 2 and b.operations[cursor - 1].kind == flow.SECOND))
                 use(op.x)
                 if g.optionalResult then
                     assert(op.y == ir.PRESENT or op.y == ir.ABSENT and literals[op.x] == 0)
@@ -394,7 +419,7 @@ local function interpret(
     helpers: {[string]: Graph}?,
     z: integer?,
     w: integer?
-): (integer, integer, boolean)
+): (integer, integer, boolean, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
     assert((z ~= nil) == (b.arity >= 3) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
@@ -411,6 +436,7 @@ local function interpret(
         assert(#assert(arguments)[arg] == width, "record argument has the wrong width")
     end
     local arrays: {{integer}} = {}
+    local second: integer = 0
     local id: integer = 1
     for step = 1, 100000 do
         local block = b.blocks[id]
@@ -437,13 +463,13 @@ local function interpret(
             elseif k == flow.PUSH then
                 local cells = arrays[owner]
                 if #cells >= flow.MAX_LENGTH then
-                    return 0, flow.site(b, i), false
+                    return 0, flow.site(b, i), false, 0
                 end
                 cells[#cells + 1] = values[op.x + 1]
             elseif k == flow.BOUNDS then
                 local index = values[op.x + 1]
                 if index < 0 or index >= values[op.y + 1] then
-                    return 0, flow.site(b, i), false
+                    return 0, flow.site(b, i), false, 0
                 end
             elseif k == flow.INIT or k == flow.STORE then
                 arrays[owner][values[op.x + 1] + 1] = values[op.y + 1]
@@ -456,7 +482,7 @@ local function interpret(
                     or name == "eq" and a ~= c
                     or name == "ne" and a == c
                 then
-                    return 0, flow.site(b, i), false
+                    return 0, flow.site(b, i), false, 0
                 end
             elseif k == ir.CONSTANT then
                 values[v] = b.numbers[i]
@@ -475,7 +501,7 @@ local function interpret(
                 -- Keep the evaluator independent of the selector's overflow proofs.
                 local result = task.compute(k, a, c)
                 if result == nil then
-                    return 0, flow.site(b, i), false
+                    return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
             elseif k == flow.BORROW then
@@ -483,7 +509,7 @@ local function interpret(
                 assert(child.span)
                 local result: integer, site: integer = interpret(child, 0, 0, leaf, {arrays[owner]})
                 if site ~= 0 then
-                    return 0, BORROW_SITE | site, false
+                    return 0, BORROW_SITE | site, false, 0
                 end
                 values[v] = result
             elseif k == ir.CALL then
@@ -491,8 +517,10 @@ local function interpret(
             elseif k == ir.COMPARE then
                 local a, c = values[op.x + 1], values[op.y + 1]
                 take = (b.names[i] == "lt" and a < c) or (b.names[i] == "eq" and a == c)
+            elseif k == flow.SECOND then
+                second = values[op.x + 1]
             elseif k == ir.RETURN then
-                return values[op.x + 1], 0, op.y ~= ir.ABSENT
+                return values[op.x + 1], 0, op.y ~= ir.ABSENT, second
             else
                 local e = op.y + ((k == JUMP or take) and 1 or 2)
                 id = b.edges[e] + 1
@@ -519,7 +547,7 @@ export function evaluate(
     z: integer?,
     w: integer?
 ): (integer, integer)
-    assert(not g.optionalResult)
+    assert(not g.optionalResult and not g.pairResult)
     local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w)
     return value, site
 end
@@ -531,7 +559,31 @@ export function evaluateOptional(
     z: integer?,
     w: integer?
 ): (integer?, integer)
-    assert(g.optionalResult and g.byteSpan)
+    assert(g.optionalResult and g.byteSpan and not g.pairResult)
     local value, site, present = interpret(g, 0, 0, leaf, {data}, nil, z, w)
     return present and value or nil, site
+end
+
+export function evaluatePair(
+    g: Graph,
+    data: {integer},
+    leaf: function(string, integer): integer,
+    z: integer?,
+    w: integer?
+): (integer?, integer, integer)
+    assert(g.pairResult and g.byteSpan)
+    local value, site, present, second = interpret(g, 0, 0, leaf, {data}, nil, z, w)
+    return present and value or nil, second, site
+end
+
+export function evaluateScalarPair(
+    g: Graph,
+    x: integer,
+    y: integer?,
+    leaf: function(string, integer): integer
+): (integer, integer, integer)
+    assert(scalarPair(g) and (y ~= nil) == (g.body.arity == 2), "wrong scalar pair signature")
+    local value, site, _, second = interpret(g, x, y or 0, leaf)
+
+    return value, second, site
 end

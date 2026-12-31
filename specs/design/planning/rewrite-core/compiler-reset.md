@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 60
-modules. Twenty compile as roots after the measurement harness migrates
+as a prerequisite to milestone 17. The editor and linker reach 62
+modules. Twenty-one compile as roots after the measurement harness migrates
 supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
@@ -597,6 +597,9 @@ run on both targets. The [hash-consing helpers](unified-backend.md#borrowed-reco
 exercise an aliased record update and a three-argument key. The seed
 still drives compilation and linking. The [byte scans](unified-backend.md#byte-offsets-and-limits)
 now handle the literal decoder's escape digits, whitespace and delimiters.
+The [Unicode decoder](unified-backend.md#two-return-values) returns a
+scalar or nil alongside the next byte offset. Its encoder returns up
+to four packed bytes and their length.
 
 - [ ] **16. Migrate the complete compiler.** The resolver now handles
   imported layouts and aliases, callback fields, flat integer struct
