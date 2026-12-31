@@ -47,6 +47,7 @@ errors.
 ]]
 
 --- @namespace io
+
 import nupp.internal.metatable
 
 import nupp

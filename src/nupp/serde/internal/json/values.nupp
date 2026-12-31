@@ -146,10 +146,10 @@ export type EncodedString = contracts.EncodedString
 --- ```nupp
 --- local record Money is serde.json.JSONEncodable
 ---     cents: integer
+--- end
 ---
----     function writejson(self, exclusive out: serde.json.Writer): nil
----         out:startobject():key("cents"):write(self.cents):endobject()
----     end
+--- function Money.writejson(self, exclusive out: serde.json.Writer): nil
+---     out:startobject():key("cents"):write(self.cents):endobject()
 --- end
 --- ```
 --- @export

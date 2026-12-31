@@ -1,5 +1,9 @@
 -- `nupp completions`: print shell completion generated from the CLI schema.
 
+import io.cli
+
+import nupp.tools
+
 --- Print a shell completion script.
 ---
 --- Examples:
@@ -7,10 +11,6 @@
 ---     nupp completions bash
 ---     nupp completions zsh
 ---     nupp completions fish
-import io.cli
-
-import nupp.tools
-
 @cli("completions")
 @derive(cli.command)
 local record Completions

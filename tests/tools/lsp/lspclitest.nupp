@@ -158,7 +158,7 @@ function M.aNameFindsWhatNuppGrepFinds(): nil
     assert.eq(searched.definitions[1].uses[1].relation, "interface")
     assert.eq(searched.definitions[1].uses[2].relation, "call")
     contains(capture(dir, "grep --callers pool.File.close"), "pool.nupp:14", "the caller is listed")
-    contains(capture(dir, "grep --outline File"), "function close(self)", "the outline lists its method")
+    contains(capture(dir, "grep --outline File"), "function File.close(self)", "the outline lists its method")
     local lines = 0
     for line in captureJson(dir, "grep --json-lines File.close"):gmatch("[^\n]+") do
         lines = lines + 1

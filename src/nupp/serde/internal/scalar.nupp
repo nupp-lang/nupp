@@ -110,12 +110,12 @@ end
 ---     degrees: number
 --- end
 --- local record Degrees is adapters.Conversion<Celsius, number>
----     function project(self, borrows value: Celsius): number
----         return value.degrees
----     end
----     function restore(self, value: number): Celsius
----         return Celsius(degrees = value)
----     end
+--- end
+--- function Degrees.project(self, borrows value: Celsius): number
+---     return value.degrees
+--- end
+--- function Degrees.restore(self, value: number): Celsius
+---     return Celsius(degrees = value)
 --- end
 --- local member = Member(name = "temperature")
 --- local temperature: serde.Binding<Celsius> = serde.Bound<Celsius, Member>(

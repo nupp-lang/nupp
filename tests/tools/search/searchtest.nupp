@@ -319,11 +319,11 @@ function M.methodsOutsideTheBlockBelongToTheirType(): nil
     assert.deepeq(members, {"close 2 nil", "both 19 true"})
 end
 
--- `function Other:close(): nil` and `function File.open()` below their types.
+-- `function Other.close(self): nil` and `function File.open()` below their types.
 function M.bothFormsOutsideTheBlockAreShownAndOutlined(): nil
     for name, source in pairs({
-        ["Other.close"] = "function Other:close(): nil\n    self.n = 0\nend",
-        ["Other:close"] = "function Other:close(): nil\n    self.n = 0\nend",
+        ["Other.close"] = "function Other.close(self): nil\n    self.n = 0\nend",
+        ["Other:close"] = "function Other.close(self): nil\n    self.n = 0\nend",
         [
             "File.open"
         ] = "function File.open(name: string): File\n" .. "    return File(name = name, limits = {low = 1})\nend",
@@ -421,10 +421,7 @@ function M.showAndOutlineReadTheSource(): nil
     local shown = only("File.close", {show = true})
     assert.eq(
         shown.source,
-        table.concat(
-            {"    --- Closes it.", "    function close(self): nil", "        print(self.name)", "    end",},
-            "\n"
-        )
+        table.concat({"--- Closes it.", "function File.close(self): nil", "    print(self.name)", "end",}, "\n")
     )
     local lines: {string} = {}
     for _, member in ipairs((only("shapes.File", {outline = true})).members) do
@@ -588,7 +585,7 @@ function M.textGroupsUsesByHowTheyReachIt(): nil
         table.concat(parts),
         table.concat(
             {
-                "shapes.nupp:9    function close(self): nil",
+                "shapes.nupp:10    function File.close(self): nil",
                 "",
                 "pool.nupp:4    file:close()",
                 "",

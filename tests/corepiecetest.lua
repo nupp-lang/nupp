@@ -518,12 +518,13 @@ end
 
 function M.unannotatedImportedMethodsRetainTheirOpenResultSummary()
     local alpha = ALPHA:gsub(
-        "    function bump",
+        "function Counter%.bump",
         [[
-    function touch(self, by: integer, optional: integer?)
-        self.value = self.value + by
-    end
-    function bump]],
+function Counter.touch(self, by: integer, optional: integer?)
+    self.value = self.value + by
+end
+
+function Counter.bump]],
         1
     )
     local fixtures = sources(alpha)
@@ -655,8 +656,8 @@ function M.linkingHoldsSymbolsToTheirTargets()
     local renamed = alone(ALPHA:gsub("bump", "raise"))
     local retyped = alone(
         ALPHA:gsub(
-            "function bump%(self, by: integer%): integer",
-            "function bump(self, by: integer, more: integer): integer"
+            "function Counter%.bump%(self, by: integer%): integer",
+            "function Counter.bump(self, by: integer, more: integer): integer"
         )
     )
 

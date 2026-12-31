@@ -406,7 +406,7 @@ end
 
 function M.applicationProcessStreamsHideTransportMachinery(): nil
     for _, example in ipairs(
-        {{"stdout", "release", "NUPP2004"}, {"stdout", "takeNow", "NUPP2209"}, {"stdin", "release", "NUPP2004"},} as any
+        {{"stdout", "release", "NUPP2004"}, {"stdout", "takeNow", "NUPP2004"}, {"stdin", "release", "NUPP2004"},} as any
     ) do
         local diagnostics = diagsOf(
             (

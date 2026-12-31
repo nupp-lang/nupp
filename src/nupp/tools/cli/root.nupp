@@ -1,10 +1,3 @@
---- Nupp compiler and project tool.
----
---- Examples:
----
----     nupp check
----     nupp build
----     nupp run src/main.nupp
 import io.cli
 
 import nupp.tools.cli.initcommand
@@ -36,6 +29,13 @@ import nupp.tools.cli.lsp
 import nupp.tools.cli.snapshot
 import nupp.tools.cli.version
 
+--- Nupp compiler and project tool.
+---
+--- Examples:
+---
+---     nupp check
+---     nupp build
+---     nupp run src/main.nupp
 @cli(name = "nupp", group = true)
 @derive(cli.command)
 export record Root
