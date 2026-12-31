@@ -1,0 +1,60 @@
+--[[
+Which module a call or a member read goes to: the one question every pass that
+treats a module's members by name asks of a dot read, answered for both ways of
+writing it.
+
+`import nupp.runtime.vm.claims` binds `claims`, and `claims.queueOf` reads a
+member of the module that name holds: the name's definition says which
+(`requiredModule`).
+
+Two modules of one last name cannot both be bound, so the second is reached
+through its parent: `import nupp.runtime.core`, then `core.claims.queueOf`. The
+parent is a path with no module of its own. The checker settles such a read as a
+whole path and records on it the module the path reaches (`qualifiedModule`) and
+the members read past that module (`qualifiedMembers`). It marks the member's
+name with the declaration the module exports, as it does for the short form,
+and leaves the parent's name without a definition.
+]]
+
+--- The module the dot read `node` takes its one member from, or nil when it
+--- reads no module's member.
+---
+--- @return the module's path
+--- @return the definition of the name that holds the module, when the object is a name
+export function of(node: any): (string?, any)
+    if type(node) ~= "table" or node.kind ~= "dotIndex" or type(node.obj) ~= "table" then
+        return nil, nil
+    end
+    local object = node.obj
+    if object.kind == "name" then
+        local definition = object.token and object.token.definition
+        return definition and definition.requiredModule or nil, definition or nil
+    end
+    local members = node.qualifiedMembers
+    if object.kind ~= "dotIndex"
+        or type(node.qualifiedModule) ~= "string"
+        or type(members) ~= "table"
+        or #members ~= 1
+        or not node.name
+        or members[1] ~= node.name.text
+    then
+        return nil, nil
+    end
+    -- The path is names alone, down to its first.
+    local root = object
+    while type(root) == "table" and root.kind == "dotIndex" do
+        root = root.obj
+    end
+    if type(root) ~= "table" or root.kind ~= "name" then
+        return nil, nil
+    end
+
+    return node.qualifiedModule, nil
+end
+
+--- Whether `node` reads its member through a longer path than one name.
+export function through(node: any): boolean
+    local path, holder = of(node)
+
+    return path ~= nil and holder == nil and node.obj.kind == "dotIndex"
+end

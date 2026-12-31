@@ -112,6 +112,7 @@ cheadertest                   | keep        | -                     | C interop:
 checktest                     | keep        | -                     | the checker: interning identity; union
 checkpointencodertest         | port        | -                     | integration: the native checkpoint walk writes the bytes the codec writes
 importconstantstest           | keep        | -                     | the build steps: a module's numeric constants are read past its imports, an import of types among them
+membermoduletest              | keep        | -                     | the build steps: the module a dot read takes its member from, by an imported name or through an imported parent
 snapshotchaintest             | keep        | -                     | recorded captures put together are the checkpoint they were taken from byte for byte
 snapshotrecordingtest         | keep        | -                     | captures of what random changes, collections and refusals left are together an ordinary checkpoint
 cichangeclassifiertest        | keep        | -                     | the tools: The classifier decides which correctness obligations a change has, so a mistake in it is a defect reaching `main` with a green tick beside it; keeps the process starts that run the CI scripts' own tests
@@ -356,6 +357,7 @@ packtest                      | keep        | -                     | the checke
 parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | keep        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; keeps the process starts that test exit codes and signals
 paralleljobstest              | keep        | -                     | the checker: a running job refuses overlapping access, changes to its owners and escapes; disjoint regions and shared inputs are admitted
+parentimporttest              | keep        | -                     | the checker: a call through an imported folder goes to the same module and declaration as a call through the module's own import
 parsertest                    | keep        | -                     | the parser: protocol clauses before results keep the existing packs; protocol clauses after results have machine applicable fixes
 partitionworkloadtest         | port        | -                     | integration: serial and worker-copied game storage kernels produce the same rows
 pathtest                      | keep        | -                     | the standard library: `io.Path` through the real provider

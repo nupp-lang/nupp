@@ -3,6 +3,7 @@ local unit = require("nupp.compiler.vm.nativeunit")
 local nativebindings = require("nupp.compiler.vm.nativebindings")
 local targetlayout = require("nupp.compiler.targetlayout")
 local nativeos = require("nupp.compiler.vm.nativeos")
+local membermodule = require("nupp.compiler.syntax.membermodule")
 local metatable = require("nupp.internal.metatable")
 export const MAX_OWNERS: integer = 4096
 local scopedCalls: any = metatable.weak("k")
@@ -95,12 +96,12 @@ local function pageCall(owner: any, target: any): nil
 end
 
 local function member(node: any): (string?, string?)
-    if node.kind ~= "dotIndex" or node.obj.kind ~= "name" then
+    local moduleName = membermodule.of(node)
+    if node.kind ~= "dotIndex" or node.obj.kind ~= "name" and not moduleName then
         return nil, nil
     end
-    local definition = node.obj.token.definition
 
-    return definition and definition.requiredModule, node.name.text
+    return moduleName, node.name.text
 end
 
 local function held(signature: any): any

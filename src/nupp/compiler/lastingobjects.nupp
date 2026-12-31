@@ -16,6 +16,7 @@ let go of it.
 ]]
 import nupp.compiler.syntax.cst
 import nupp.compiler.storeeffects
+import nupp.compiler.syntax.membermodule
 
 --- For each record type a module makes, by the name the caller gives it: whether the
 --- module keeps every one.
@@ -47,8 +48,11 @@ local function handsOver(call: any): boolean
     if call.kind ~= "call" or callee == nil or callee.kind ~= "dotIndex" then
         return false
     end
+    -- Through parentheses and casts, the name that holds the module; or the
+    -- module a path through an imported parent reaches.
     local module = storeeffects.definition(callee.obj)
-    local functions = module ~= nil and module.requiredModule ~= nil and OWNERS[module.requiredModule] or nil
+    local path = module ~= nil and module.requiredModule or membermodule.of(callee)
+    local functions = path ~= nil and OWNERS[path] or nil
 
     return functions ~= nil and functions[callee.name.text] == true
 end
