@@ -582,7 +582,7 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 62
+as a prerequisite to milestone 17. The editor and linker reach 63
 modules. Twenty-one compile as roots after the measurement harness migrates
 supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
@@ -614,6 +614,8 @@ now unpacks that pair and appends the bytes to a
   optional codes and offsets from both hex and Unicode readers.
   Nested integer expressions preserve checked evaluation order.
   The UTF-8 validator can read a packed array as a borrowed span.
+  A [decoder](unified-backend.md#decoding-into-a-byte-array) can
+  grow a separate destination without invalidating input bounds.
   Publish an owned string after validation succeeds. Use these
   operations to compile the complete string literal decoder, the
   hash-consing index and the binary writer.

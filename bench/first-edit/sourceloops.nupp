@@ -842,6 +842,101 @@ local function nativeByteViews(target: native.Target): nil
     workspace.close(work)
 end
 
+local function nativeDecoderBuffers(target: native.Target): nil
+    local sources: modules.Sources = {}
+    for _, root in ipairs({"compiler.edit.literals", "compiler.edit.utf8encode", "compiler.edit.utf8scan"}) do
+        for path, text in pairs(realmodules.capture(root)) do
+            sources[path] = text
+        end
+    end
+    sources.byteparameters = link.read("bench/first-edit/edition/byteparameters.nupp")
+    sources.decoderbuffers = link.read("bench/first-edit/edition/decoderbuffers.nupp")
+    local work = workspace.open("decoderbuffers", target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function check(input: string, output: {integer}, result: integer): nil
+        probes[
+            #probes + 1
+        ] = {
+            name = "decoderbuffers.decode",
+            x = 0,
+            y = 0,
+            byteSpan = input,
+            ys = output,
+            byteMask = 2,
+            mode = "finish",
+            report = true
+        }
+        expected ..= record(result, 0)
+    end
+
+    local function run(suffix: string): nil
+        local exe = link.update(".nupp/source_" .. target .. "_decoder_" .. suffix, revision, probes, nil)
+        link.verify(exe)
+        launch(exe.path, expected)
+        probes, expected = {}, ""
+    end
+
+    check("", {65, 0}, 2)
+    check([[\xC3\xA9\u{1F30D}\x00]], {65}, 8)
+    check([[\x41\xFF]], {}, 1)
+    run("bytes")
+
+    check([[\x41\xG0]], {66}, -7)
+    check([[\u{D800}]], {66}, -8)
+    check([[\xC3\u{E9}]], {}, 0)
+    run("errors")
+
+    local body = assert(sources.decoderbuffers)
+    local first = assert(body:find("export function copy", 1, true))
+    local failure = assert(body:find("assert(", first, true)) - first + 1
+    for i, input in ipairs({"", string.char(0, 255, 42), "A"}) do
+        probes[
+            i
+        ] = {
+            name = "decoderbuffers.copy",
+            x = 0,
+            y = 0,
+            byteSpan = input,
+            ys = {7},
+            byteMask = 2,
+            mode = "finish",
+            report = true,
+            pairResult = true,
+            optionalResult = true,
+            countFrees = true
+        }
+    end
+
+    local function pair(
+        result: integer,
+        status: integer,
+        releases: integer,
+        site: integer,
+        present: integer,
+        after: integer
+    ): string
+        return binary.wide(
+            result
+        ) .. binary.wide(
+            status
+        ) .. binary.wide(releases) .. binary.wide(0) .. binary.wide(site) .. binary.wide(present) .. binary.wide(after)
+    end
+
+    expected = pair(
+        0,
+        task.DONE,
+        0,
+        0,
+        0,
+        1
+    ) .. pair(4, task.DONE, 1, 0, 1, 3) .. pair(0, task.ASSERTION, 1, failure, 0, 0)
+    run("copies")
+    workspace.close(work)
+end
+
 local function nativeInfix(target: native.Target): nil
     local program = [[export function product(x: i64, y: i64): i64
         return (x + 1) * (y - 1)
@@ -888,6 +983,7 @@ elseif os.getenv("BYTE_OFFSETS") == "1" then
         local revision = compileBytes("compiler.edit.literals", target, nil)
         nativeByteOffsets(".nupp/source_" .. target .. "_offsets", revision)
         nativeScanFailures(target)
+        nativeDecoderBuffers(target)
     end
 
     verifyOffsets("arm64")

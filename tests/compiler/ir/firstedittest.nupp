@@ -19,6 +19,7 @@ import tests.compiler.ir.unpackcases
 import tests.compiler.ir.bytearrays
 import tests.compiler.ir.byteparameters
 import tests.compiler.ir.byteviews
+import tests.compiler.ir.decoderbuffers
 import tests.compiler.ir.boundstestcases
 import tests.compiler.ir.growthcases
 import tests.compiler.ir.growthproofs
@@ -1111,6 +1112,7 @@ M.byteTypes = bytearrays.byteTypes
 M.borrowedBytes = byteparameters.borrowedBytes
 M.packedByteViews = byteviews.packedViews
 M.byteViewTypes = byteviews.viewTypes
+M.decoderBuffers = decoderbuffers.adoption
 M.byteWidthEdits = bytearrays.widthEdits
 M.byteLengthAcrossCall = bytearrays.lengthAcrossCall
 M.hexadecimalSource = literalcases.moduleResolution

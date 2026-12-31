@@ -187,7 +187,9 @@ the first bad byte in malformed escapes. The hex escape cases check
 two calls on a borrowed span, including a zero byte and invalid
 digits in both positions. Two failing readers have identical local
 assertion offsets. Their site words must identify different declarations
-through the high 32 bits.
+through the high 32 bits. The [mixed input probes](edition/decoderbuffers.nupp)
+decode into an existing byte array. They also check the release count
+after growth on a normal return and a failed assertion.
 Use `SCALAR_UTF8=1` instead to check the encoder's packed bytes,
 lengths and assertion sites for invalid scalars. The same run checks
 imported calls, discarded results and nested failure locations.

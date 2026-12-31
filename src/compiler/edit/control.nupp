@@ -108,6 +108,10 @@ local function scanPair(b: rows.Body, at: integer): boolean
     return b.operations[at + 2].kind == flow.UNPACK
 end
 
+local function hasSpanDestination(g: Graph): boolean
+    return g.byteSpan == true and g.byteMask == 2
+end
+
 -- A use propagates backward on every predecessor until it meets its
 -- definition. With unique definitions and reachable blocks, a use that
 -- reaches entry unsatisfied witnesses a path bypassing its definition.
@@ -130,13 +134,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local arrays = g.arrays or {}
     local accesses = g.accesses or {}
     local paramsByOwner = g.arrayParams or {}
+    local mixed = hasSpanDestination(g)
     local growing = g.growing or {}
     local pushed: {[integer]: boolean} = {}
     local borrowed: {[integer]: boolean} = {}
     for owner, arg in pairs(paramsByOwner) do
         assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
         assert(arg >= 1 and arg <= b.arity and not borrowed[arg - 1])
-        assert(not g.byteSpan or owner == 1)
+        assert(not g.byteSpan or owner == 1 or (mixed and owner == 2 and arg == 3))
         borrowed[arg - 1] = true
     end
     local byteArrays = g.byteArrays or {}
@@ -145,8 +150,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(packed and arrays[owner] ~= nil)
         local arg = paramsByOwner[owner]
         if arg then
-            assert(not g.span and not g.byteSpan and arg <= 2)
-            byteMask = byteMask | (1 << (arg - 1))
+            assert(not g.span and (not g.byteSpan and arg <= 2 or mixed and owner == 2 and arg == 3))
+            byteMask = byteMask | (1 << (arg - (mixed and 2 or 1)))
         end
     end
     assert(byteMask == (g.byteMask or 0), "byte array parameter mismatch")
@@ -156,9 +161,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(not g.waits and not g.byteSpan and not g.span and next(paramsByOwner) == nil)
     end
     if g.byteSpan then
-        -- The span occupies the first two words. Any remaining arguments
-        -- are scalar i64 values, never additional descriptor pointers.
+        -- The span occupies two words. A mutable byte destination uses
+        -- the third word instead of an extra scalar.
         assert(b.arity >= 2 and paramsByOwner[1] == 1 and not g.span)
+        if mixed then
+            assert(b.arity == 3 and paramsByOwner[2] == 3 and byteArrays[2] and not g.waits)
+        end
     end
     if g.span then
         assert(b.arity == 1 and #arrays == 1 and paramsByOwner[1] == 1)
@@ -515,6 +523,13 @@ local function helperSite(caller: Graph, callee: Graph, site: integer): integer
     return distance * BORROW_SITE + site
 end
 
+local function validateBytes(items: {integer}): nil
+    for i = 1, #items do
+        local item = items[i]
+        assert(math.type(item) == "integer" and item >= 0 and item < 256, "invalid u8 argument")
+    end
+end
+
 local function interpret(
     g: Graph,
     x: integer,
@@ -527,7 +542,8 @@ local function interpret(
 ): (integer, integer, boolean, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
-    assert((z ~= nil) == (b.arity >= 3) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
+    local mixed = hasSpanDestination(g)
+    assert((z ~= nil) == (b.arity >= 3 and not mixed) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
     if g.byteSpan then
         values[2] = #assert(arguments)[1]
     end
@@ -540,13 +556,17 @@ local function interpret(
     for arg, width in pairs(g.recordWidths or {}) do
         assert(#assert(arguments)[arg] == width, "record argument has the wrong width")
     end
-    if g.byteMask then
+    if mixed then
+        local data = assert(arguments)
+        local input, output = assert(data[1]), assert(data[2], "missing destination byte array")
+        assert(#data == 2 and input ~= output, "span and destination must be distinct byte buffers")
+        validateBytes(input)
+        validateBytes(output)
+    elseif g.byteMask then
         local data = assert(arguments)
         for _, arg in pairs(g.arrayParams or {}) do
             if g.byteMask & (1 << (arg - 1)) ~= 0 then
-                for _, item in ipairs(data[arg]) do
-                    assert(math.type(item) == "integer" and item >= 0 and item < 256, "invalid u8 argument")
-                end
+                validateBytes(data[arg])
             end
         end
         if #data == 2 and data[1] == data[2] then
@@ -570,7 +590,8 @@ local function interpret(
             elseif k == flow.LIST then
                 arrays[owner] = {}
             elseif k == flow.ARGARRAY then
-                arrays[owner] = assert(assert(arguments)[op.x + 1])
+                local argument = mixed and owner == 2 and 2 or op.x + 1
+                arrays[owner] = assert(assert(arguments)[argument])
             elseif k == flow.LENGTH then
                 values[v] = #arrays[owner]
             elseif k == flow.CLEAR then
@@ -743,4 +764,17 @@ export function evaluateScalarPair(
     local value, site, _, second = interpret(g, x, y or 0, leaf, nil, helpers)
 
     return value, second, site
+end
+
+export function evaluatePairInto(
+    g: Graph,
+    input: {integer},
+    output: {integer},
+    leaf: function(string, integer): integer,
+    helpers: {[string]: Graph}?
+): (integer?, integer, integer)
+    assert(g.pairResult and hasSpanDestination(g), "expected a span and destination pair signature")
+    local value, site, present, second = interpret(g, 0, 0, leaf, {input, output}, helpers)
+
+    return present and value or nil, second, site
 end

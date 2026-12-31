@@ -631,11 +631,14 @@ export function lower(d: source.Declaration): control.Graph
         local bit = 1 << (i - 1)
         if mask & bit ~= 0 then
             local owner = #arrays + 1
-            arrays[owner], scope.arrays[key], borrowed[owner] = 0, owner, i
+            -- A leading span consumes a second word for its length.
+            -- Keep element widths keyed by source parameter throughout.
+            local word = i == 1 and i or i + lengthWord
+            arrays[owner], scope.arrays[key], borrowed[owner] = 0, owner, word
             if byteMask & bit ~= 0 then
                 byteArrays[owner] = true
             end
-            arrayOp(flow.ARGARRAY, owner, args[i], -1, d.first)
+            arrayOp(flow.ARGARRAY, owner, args[word], -1, d.first)
         elseif not recordWidths or not recordWidths[i] then
             scope.order[#scope.order + 1], scope.values[key] = key, args[i + lengthWord]
         end

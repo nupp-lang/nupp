@@ -1554,6 +1554,25 @@ Rosetta x64 probes identify all three operators and return the minimum
 signed integer for a product of −2³¹ and 2³². Evaluation never regroups
 these operations.
 
+### Decoding into a byte array
+
+A synchronous function can read a `Span<u8>` while growing a separate
+`Array<u8>`. The input occupies the first two argument words. The
+destination descriptor follows the task pointer in x3 on ARM64 and
+rcx on x64. A write through the descriptor may move its storage. It
+cannot change the borrowed input or its length. Both the bounds pass
+and its independent checker retain the input facts across that write.
+
+The [decoder fixture](../../../../bench/first-edit/edition/decoderbuffers.nupp)
+reads hex bytes and Unicode escapes, appends them to existing output,
+then calls the compiler's UTF-8 validator. A bad escape leaves earlier
+bytes in the destination. A second function copies every input byte,
+then checks the first input byte again. Signed probes on both targets
+count one release after growth, including when the last assertion fails,
+and none on empty input. The caller owns the destination throughout.
+This exercises the storage and error paths of a decoder. The compiler
+still builds the final string using the seed.
+
 ## Evidence from the loop
 
 ### What the original listings establish

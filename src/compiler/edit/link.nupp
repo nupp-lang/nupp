@@ -190,12 +190,25 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             and p.mode == "finish"
             and not p.transfer
             and not p.xs
-            and not p.ys
             and not p.alias
-            and not p.countFrees,
+            and (not p.countFrees or p.ys ~= nil),
             "wrong byte span arguments for " .. p.name
         )
-        local trailing = extraKey(p, logical + 1)
+        local trailing = ""
+        if p.ys then
+            -- The destination replaces the third physical word. Its contents
+            -- and byte mask already participate in the probe key.
+            assert(
+                logical == 2
+                and p.byteMask == 2
+                and p.z == nil
+                and p.w == nil
+                and (p.optionalResult == true) == (p.pairResult == true),
+                "wrong byte destination arguments for " .. p.name
+            )
+        else
+            trailing = extraKey(p, logical + 1)
+        end
         return "byte span" .. binary.word(logical) .. binary.word(#span) .. span .. trailing
     end
     assert(span == nil, "unexpected byte span argument for " .. p.name)
@@ -348,7 +361,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
                 and p.mode == "finish"
                 and not p.transfer
                 and not p.textResult
-                and not p.countFrees,
+                and (not p.countFrees or p.ys ~= nil),
                 "result pairs require synchronous scalar or byte span arguments"
             )
             extra = "pair result" .. extra

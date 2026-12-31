@@ -224,6 +224,15 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
         local mask = probe.byteMask or 0
+        local buffered = probe.byteSpan ~= nil and probe.ys ~= nil
+        if buffered then
+            assert(
+                mask == 2
+                and (probe.optionalResult == true) == (probe.pairResult == true)
+                and (not probe.countFrees or growth and probe.report),
+                "invalid byte destination probe"
+            )
+        end
         if mask ~= 0 then
             local arrays = (probe.xs and 1 or 0) | ((probe.ys or probe.alias) and 2 or 0)
             assert(mask & arrays == mask and (not probe.alias or mask == 3), "invalid byte array probe")
@@ -235,11 +244,10 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
                 and not probe.textResult
                 and not probe.text
                 and not probe.xs
-                and not probe.ys
+                and (buffered or not probe.ys and not probe.countFrees)
                 and not probe.alias
                 and not probe.recordX
                 and not probe.recordY
-                and not probe.countFrees
                 and (probe.byteSpan ~= nil or (probe.z == nil and probe.w == nil)),
                 "result pairs require synchronous scalar or byte span arguments"
             )
@@ -291,7 +299,8 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         local payload = probe.text or probe.byteSpan
         if payload ~= nil then
             assert(probe.x == 0 and probe.y == 0)
-            assert(not probe.xs and not probe.ys and not probe.alias and not probe.transfer and not probe.countFrees)
+            assert(not probe.xs and not probe.alias and not probe.transfer)
+            assert(buffered or not probe.ys and not probe.countFrees)
             if probe.byteSpan ~= nil then
                 assert(probe.text == nil and probe.mode == "finish", "invalid byte span probe")
             else
@@ -426,6 +435,11 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
                 code ..= byte(0x48, 0x8d, 0x3d) .. word(displacement - 7)
             end
             code ..= native.load(target, b, #payload)
+            if ys then
+                -- The input stays in the text slot. Build an independent
+                -- descriptor on the stack, then publish it in x3/rcx.
+                code ..= argument(target, ys, second, arm and 3 or 1, rightBytes)
+            end
             nextBuffer += #payload
         elseif recordX or recordY then
             local firstByte = first * 8
