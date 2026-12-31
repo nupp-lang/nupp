@@ -558,11 +558,123 @@ removal against the original operations. Exceeding 8,192 work units
 discards partial results. Unproved accesses retain their runtime checks.
 A possible failure in an `@noraise` function produces a diagnostic.
 
-The current slice supports local `Array<i64>` literals with fixed
+Milestone 5 supported local `Array<i64>` literals with fixed
 capacity, aliases, indexed reads and writes, length and `clear()`.
 Straight-line ownership uses the same range test with literal widths
-and keeps the original cleanup order. Array parameters, growth and
-proofs across suspension or function boundaries remain open.
+and keeps the original cleanup order.
+
+## Milestones 6 through 8
+
+The [growth driver](../../../../bench/first-edit/growth.nupp) builds
+eight functions from source. A caller can pass the same array in two
+argument positions. A push through one parameter then changes the length
+seen through both. With two distinct arrays the same read can fail.
+
+```nupp
+export function growAliased(xs: Array<i64>, ys: Array<i64>): i64
+    xs:push(42)
+    return ys[#xs - 1]
+end
+```
+
+For two names for the same one-element array, the result is 42. For
+distinct one-element arrays, the load fails at the opening bracket.
+The compiler keeps that check because the signature permits both calls.
+
+### 6. Array parameters
+
+A borrowed `Array<i64>` uses one argument register. It points to a
+descriptor containing length, capacity, element address and a flag
+that distinguishes heap storage from inline storage. A local alias
+shares the same descriptor. The caller owns the allocation across
+both successful and failed calls. Direct tail transfers forward the
+leading parameters in order. A cached caller must still agree with
+the callee on which arguments are arrays.
+
+### 7. Growth
+
+The first push beyond capacity allocates space and copies the inline
+elements. Later expansions use `realloc`. Capacity doubles with a
+minimum of four elements and a limit of 2⁶⁰ − 1, keeping the byte count
+within signed 64 bits. A failed expansion leaves the original descriptor
+intact. The common exit releases heap storage owned by the function.
+Arrays that never grow retain the compact frame layout.
+
+The linker includes one pair of [growth and release routines](../../../../src/compiler/edit/arrayruntime.nupp)
+if any function pushes. Adding the first push or removing the last
+changes the image layout. Editing the pushed value patches one slot.
+The driver checks all three edits and launches each result. A separate
+link test made the allocator return null on the first or a subsequent
+allocation. Both targets preserved the failing push site and the earlier
+bounds failure in a separate probe.
+
+### 8. Proofs after mutation
+
+The [analysis](../../../../src/compiler/edit/bounds.nupp) can use a
+successful push to prove that the old length indexes the new element.
+Growth preserves an existing strict upper bound on an index. Only the
+actual target is known to have gained an element. Another parameter may
+still have its previous length. A clear loses the old lower bound and
+all index relations for every possible alias. A saved integer length
+does not track a later mutation.
+
+A nonempty guard proves `xs[#xs - 1]` safe. The independent checker
+replays each transfer and rejects a fabricated proof after a clear.
+A push can fail even when the following access is proved safe, so
+`@noraise` still rejects it.
+
+### Measurements
+
+Run `GROWTH_TIMINGS=1 ./bin/nupp run bench/first-edit/growth.nupp`
+on the MBP. This run used an Apple M5 Pro on macOS 26.6 on December 31,
+2026, with x64 under Rosetta. The base was `8ef22ad7f` with the changes
+in this section. The installed bootstrap compiler bundle had SHA-256
+`442df64f1a77905ec4356fc06a6faacae0c01040fd4bfd4244f200c432d0cda3`.
+
+| Target | Proof removal | Workers | Fresh (ms) | Edit (ms) | Undo (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ARM64 | Off | 1 | 10.84 | 8.16 | 6.90 |
+| ARM64 | On | 1 | 10.36 | 7.91 | 7.00 |
+| ARM64 | Off | 4 | 169.25 | 8.42 | 6.95 |
+| ARM64 | On | 4 | 171.20 | 8.10 | 6.99 |
+| x64 | Off | 1 | 10.58 | 8.23 | 7.05 |
+| x64 | On | 1 | 10.18 | 7.60 | 6.73 |
+| x64 | Off | 4 | 172.15 | 8.41 | 6.93 |
+| x64 | On | 4 | 167.88 | 7.93 | 6.88 |
+
+Each compile time is the median of five runs after a warmup, starting
+from in-memory source. A new fragment cache checks eight declarations,
+an initializer edit checks one and undo checks none. Both modes compute
+facts for effects. Both worker counts produce identical fragments.
+The four-worker dispatch costs far more than it saves at this scale.
+One worker remains the default.
+
+| Target | Proof removal | Function bytes | Shared bytes | Sum (ms) | Growth (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ARM64 | Off | 1,616 | 236 | 11.28 | 65.31 |
+| ARM64 | On | 1,272 | 236 | 9.71 | 65.21 |
+| x64 | Off | 1,656 | 196 | 18.83 | 91.01 |
+| x64 | On | 1,324 | 196 | 18.17 | 91.35 |
+
+Code includes both helpers once and excludes the launch probe, slot
+padding, linker stubs and signing. The sum runs a million calls over
+eight borrowed elements. Growth runs 200,000 calls, each starting with
+one inline element, growing to 65 and freeing the allocation. Each time
+includes launch, argument setup and output. The table gives medians of
+11 runs per executable after a warmup, alternating launch order.
+
+Taking the median of the paired changes gives a different estimate
+from dividing the two medians. The sum took 15.1% less time on ARM64
+and 2.5% less on x64. The growth workload showed a small possible
+slowdown on ARM64 and no clear change on x64. The 95% bootstrap intervals
+for the paired changes were −17.6% to −11.0% and −8.0% to −0.02% for
+the sum, +0.1% to +5.3% and −5.2% to +3.2% for growth. These are
+measurements of the two loops on one host.
+
+This slice specializes the `i64` operations. The general library
+implementation, arrays as results, live spans, inference across calls
+and proofs across suspension remain open. The development linker still
+reserves 1,024 bytes per function.
 
 ## Evidence from the loop
 

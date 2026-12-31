@@ -38,13 +38,23 @@ export function verify(exe: Executable): nil
     assert(read(exe.path) == exe.contents, "executable changed since linking")
 end
 
+local function needsGrowth(r: session.Revision): boolean
+    for _, entry in ipairs(r.entries) do
+        if entry.growth then
+            return true
+        end
+    end
+
+    return false
+end
+
 local function cold(r: session.Revision, probes: {macho.Probe}, path: string): (integer, integer)
     local slots: native.Slots, fragments: {string} = {}, {}
     for i, entry in ipairs(r.entries) do
         slots[entry.name] = i * macho.SLOT
         fragments[i] = binary.pad(entry.code, macho.SLOT)
     end
-    local object = macho.object(r.target, slots, probes, fragments)
+    local object = macho.object(r.target, slots, probes, fragments, needsGrowth(r))
     publish(path .. ".o", object)
     shell(
         "/usr/bin/ld -arch "
@@ -78,9 +88,29 @@ local function patch(r: session.Revision, base: Executable, path: string): integ
     return written
 end
 
+local function argumentKey(items: {integer}?): string
+    if not items then
+        return binary.word(-1)
+    end
+    local data = binary.word(#items)
+    for _, item in ipairs(items) do
+        data ..= binary.wide(item)
+    end
+
+    return data
+end
+
 local function probeKey(probes: {macho.Probe}, r: session.Revision): string
-    local parts: {string} = {}
+    local masks: {[string]: integer} = {}
+    for _, entry in ipairs(r.entries) do
+        masks[entry.name] = entry.arrayMask or 0
+    end
+    local parts: {string} = {needsGrowth(r) and "grow" or "fixed"}
     for i, p in ipairs(probes) do
+        local mask = (p.xs and 1 or 0) | ((p.ys or p.alias) and 2 or 0)
+        assert(mask == masks[p.name], "wrong array arguments for " .. p.name)
+        assert(not p.alias or (p.xs and not p.ys), "invalid argument alias")
+        assert(mask == 0 or (p.mode == "finish" and not p.transfer))
         local flags = assert(r.effects[p.name], "unknown entry point")
         assert((p.mode ~= nil) == (flags & session.FRAMED ~= 0), "wrong frame ABI for " .. p.name)
         assert(not p.report or p.mode, "report requires a frame")
@@ -88,8 +118,14 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): string
             assert(p.mode ~= "finish" or flags & session.SUSPENDS == 0, "expected a synchronous call")
         end
         parts[
-            i
-        ] = (
+            i + 1
+        ] = argumentKey(
+            p.xs
+        ) .. argumentKey(
+            p.ys
+        ) .. (
+            p.alias and "a" or "b"
+        ) .. (
             p.report and "report" or ""
         ) .. (
             p.mode or ""

@@ -17,6 +17,8 @@ export type Wait = {
 }
 export type Graph = {
     arrays: {integer}?,
+    arrayParams: {[integer]: integer}?,
+    growing: {[integer]: boolean}?,
     safe: {[integer]: boolean}?,
     accesses: {[integer]: refinement.Proof}?,
     waits: {[integer]: Wait}?,
@@ -77,6 +79,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local literals: {[integer]: integer} = {}
     local arrays = g.arrays or {}
     local accesses = g.accesses or {}
+    local paramsByOwner = g.arrayParams or {}
+    local growing = g.growing or {}
+    local pushed: {[integer]: boolean} = {}
+    local borrowed: {[integer]: boolean} = {}
+    for owner, arg in pairs(paramsByOwner) do
+        assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
+        assert(arg >= 1 and arg <= b.arity and not borrowed[arg - 1])
+        borrowed[arg - 1] = true
+    end
     assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not g.waits))
     local allocated, total = 0, 0
     local filled: {integer} = {}
@@ -88,7 +99,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     for i, block in ipairs(b.blocks) do
         local need: integer, made: integer, bound: integer = 0, 0, 0
 
-        local function use(v: integer): nil
+        local function use(v: integer, descriptor: boolean?): nil
+            assert((borrowed[v] == true) == (descriptor == true), "array argument used as a scalar")
             assert(v >= 0 and v < #b.types and b.types[v + 1] == ir.I64)
             need = need | ((1 << v) & ~made)
         end
@@ -112,6 +124,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             assert(last == (k == JUMP or k == ir.BRANCH or k == ir.RETURN))
             local produces = not last
             if k == flow.LIST
+                or k == flow.ARGARRAY
+                or k == flow.PUSH
                 or k == flow.INIT
                 or k == flow.STORE
                 or k == flow.LOAD
@@ -122,7 +136,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local owner = b.numbers[cursor]
                 local width = assert(arrays[owner])
                 produces = k == flow.LOAD or k == flow.LENGTH
-                if k == flow.LIST then
+                if k == flow.LIST or k == flow.ARGARRAY then
+                    if k == flow.ARGARRAY then
+                        assert(paramsByOwner[owner] == op.x + 1 and op.y == -1)
+                        use(op.x, true)
+                    else
+                        assert(not paramsByOwner[owner])
+                    end
                     allocated += 1
                     assert(i == 1 and allocated == owner and width >= 0)
                     total += width
@@ -135,7 +155,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     filled[owner] += 1
                 else
                     assert(filled[owner] == width, "array not initialized")
-                    if k == flow.BOUNDS then
+                    if k == flow.PUSH then
+                        assert(op.y == -1 and flow.site(b, cursor) > 0)
+                        use(op.x)
+                        assert(paramsByOwner[owner] or growing[owner])
+                        calls = true
+                        pushed[owner] = true
+                    elseif k == flow.BOUNDS then
                         use(op.x)
                         use(op.y)
                         local length = b.operations[cursor - 1]
@@ -235,6 +261,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         incoming[i], outgoing[i] = need, 0
     end
     assert(allocated == #arrays)
+    for owner, dynamic in pairs(growing) do
+        assert(dynamic and pushed[owner] and not paramsByOwner[owner])
+    end
     for owner, capacity in ipairs(arrays) do
         assert(filled[owner] == capacity)
     end
@@ -274,10 +303,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
 end
 
 -- Test oracle over portable operations, independent of selection and layout.
-export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string, integer): integer): (integer, integer)
+export function evaluate(
+    g: Graph,
+    x: integer,
+    y: integer,
+    leaf: function(string, integer): integer,
+    arguments: {{integer}}?
+): (integer, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
-    local arrays: {{integer}}, lengths: {integer} = {}, {}
+    local arrays: {{integer}} = {}
     local safe = g.safe or {}
     local id: integer = 1
     for step = 1, 100000 do
@@ -288,11 +323,22 @@ export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string
             local k, v = op.kind, op.result + 1
             local owner = b.numbers[i]
             if k == flow.LIST then
-                arrays[owner], lengths[owner] = {}, assert(g.arrays)[owner]
+                arrays[owner] = {}
+            elseif k == flow.ARGARRAY then
+                arrays[owner] = assert(assert(arguments)[op.x + 1])
             elseif k == flow.LENGTH then
-                values[v] = lengths[owner]
+                values[v] = #arrays[owner]
             elseif k == flow.CLEAR then
-                lengths[owner] = 0
+                local cells = arrays[owner]
+                for j = #cells, 1, -1 do
+                    table.remove(cells)
+                end
+            elseif k == flow.PUSH then
+                local cells = arrays[owner]
+                if #cells >= flow.MAX_LENGTH then
+                    return 0, flow.site(b, i)
+                end
+                cells[#cells + 1] = values[op.x + 1]
             elseif k == flow.BOUNDS then
                 local index = values[op.x + 1]
                 if index < 0 or index >= values[op.y + 1] then

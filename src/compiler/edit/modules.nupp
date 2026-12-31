@@ -13,14 +13,14 @@ local function scope(): Scope
 end
 
 local function bind(d: source.Declaration, names: Scope): nil
-    local function parameter(name: string): boolean
-        for _, p in ipairs(d.parameters) do
-            if p == name then
-                return true
-            end
-        end
+    local parameters: {[string]: integer} = {}
+    local mask = d.arrayMask or 0
+    for i, p in ipairs(d.parameters) do
+        parameters[p] = 1 << (i - 1)
+    end
 
-        return false
+    local function arrayParameter(name: string): boolean
+        return (parameters[name] or 0) & mask ~= 0
     end
 
     local locals: {[string]: boolean} = {}
@@ -28,17 +28,17 @@ local function bind(d: source.Declaration, names: Scope): nil
     local function resolveScalar(t: source.IndexOperand): string
         local length = t.text:match("^#([%a_][%w_]*)$")
         if length then
-            if not locals[length] then
+            if not locals[length] and not arrayParameter(length) then
                 source.reject(d.source, t.at, "unknown array " .. length)
             end
 
             return t.text
         end
-        if locals[t.text:match("^[%a_][%w_]*") or ""] or parameter(t.text) or t.text:match("^%-?%d+$") then
+        if locals[t.text:match("^[%a_][%w_]*") or ""] or parameters[t.text] or t.text:match("^%-?%d+$") then
             return t.text
         end
         local value = names.constants[t.text]
-        if value == nil or parameter(t.text:match("^([^.]+)") or "") then
+        if value == nil or parameters[t.text:match("^([^.]+)") or ""] then
             source.reject(d.source, t.at, "unknown integer " .. t.text)
         end
         d.inputs[#d.inputs + 1] = t.text .. "=" .. value
@@ -50,7 +50,7 @@ local function bind(d: source.Declaration, names: Scope): nil
         local index = t.index
         if index then
             local root = assert(t.text:match("^([%a_][%w_]*)"))
-            if not locals[root] then
+            if not locals[root] and not arrayParameter(root) then
                 source.reject(d.source, t.at, "unknown array " .. root)
             end
             index.left.text = resolveScalar(index.left)
@@ -72,7 +72,7 @@ local function bind(d: source.Declaration, names: Scope): nil
     local function call(t: source.Token): source.Token
         local fn = names.functions[t.text]
         local root = t.text:match("^([^.]+)") or ""
-        if fn == nil or parameter(root) or locals[root] then
+        if fn == nil or parameters[root] or locals[root] then
             source.reject(d.source, t.at, "unknown function " .. t.text)
         end
 

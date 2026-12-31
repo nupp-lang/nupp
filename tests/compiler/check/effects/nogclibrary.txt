@@ -8,6 +8,7 @@ compiler.edit.ir comparison
 compiler.edit.ir evaluate
 compiler.edit.limits budget
 compiler.edit.limits workers
+compiler.edit.machine clobbers
 compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.task compute

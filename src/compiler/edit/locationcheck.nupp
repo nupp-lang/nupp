@@ -1,6 +1,7 @@
 -- Interpret moves symbolically, separately from the allocator. Each block
 -- assumes only its live-in homes. Prove that assumption on every incoming
 -- edge, including back edges, without following runtime loop iterations.
+import compiler.edit.arrayabi
 import compiler.edit.coloring
 import compiler.edit.allocation
 import compiler.edit.flow
@@ -80,10 +81,22 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     local words = p.words + p.saved + (f.facts.calls and 1 or 0)
     local arrays = g.arrays or {}
     assert(#p.arrays == #arrays)
+    local params, growing = g.arrayParams or {}, g.growing or {}
+    local owned: integer = 0
     for owner, length in ipairs(arrays) do
         assert(length >= 0 and p.arrays[owner] == words)
-        words += 1 + length
+        if params[owner] then
+            assert(length == 0)
+            words += 1
+        elseif growing[owner] then
+            owned += 1
+            assert(p.owned[owned] == owner)
+            words += arrayabi.WORDS + length
+        else
+            words += 1 + length
+        end
     end
+    assert(#p.owned == owned)
     assert(p.bytes < 4096 and p.bytes == ((words + 1) // 2) * 16)
     if p.homes then
         for v, color in pairs(assert(p.homes)) do
@@ -125,6 +138,8 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
             if ins.kind == ir.CALL then
                 assert(s.dst == A)
+            end
+            if machine.clobbers(ins.kind) then
                 state[A], state[B] = nil, nil
                 for r = coloring.FIRST, coloring.PRESERVED - 1 do
                     state[r] = nil

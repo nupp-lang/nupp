@@ -1,6 +1,8 @@
 -- Emit the checked block plan. A and B are x0/x1 or rax/rsi. The
 -- incoming frame pointer is x2 or rdx and is private to the encoder.
 import compiler.edit.allocation
+import compiler.edit.arrayabi
+import compiler.edit.arraycode
 import compiler.edit.binary
 import compiler.edit.coloring
 import compiler.edit.capacity
@@ -18,6 +20,8 @@ const byte = string.char
 const FINISH = -2
 const FAILURE = -100
 const FAILURE_SITE = -2000
+const PUSH_ENTRY = "$array.push"
+const FREE_ENTRY = "$array.free"
 
 local type Failure = {
     site: integer,
@@ -44,6 +48,14 @@ local function rex(src: integer, dst: integer): integer
     return 0x48 | ((src >> 3) << 2) | (dst >> 3)
 end
 
+local function moveRegister(arm: boolean, src: integer, dst: integer): string
+    if src == dst then
+        return ""
+    end
+
+    return arm and word(0xaa0003e0 | (src << 16) | dst) or byte(rex(src, dst), 0x89, 0xc0 + (src & 7) * 8 + (dst & 7))
+end
+
 local function moves(f: machine.Function, list: {allocation.Move}): string
     local arm = f.target == "arm64"
     local code = ""
@@ -56,9 +68,8 @@ local function moves(f: machine.Function, list: {allocation.Move}): string
             code ..= native.load(f.target, reg, assert(f.facts.literals[-3 - m.src]))
         else
             local src = register(arm, m.src)
-            if not spill and src ~= reg then
-                code ..= arm and word(0xaa0003e0 | (src << 16) | reg)
-                    or byte(rex(src, reg), 0x89, 0xc0 + (src & 7) * 8 + (reg & 7))
+            if not spill then
+                code ..= moveRegister(arm, src, reg)
             end
             reg = src
         end
@@ -113,39 +124,32 @@ local function arithmetic(arm: boolean, ins: machine.Instruction, step: allocati
     )
 end
 
--- The length precedes the cells, and neither can alias a spill.
+local function borrowed(f: machine.Function, owner: integer): boolean
+    local params = f.graph.arrayParams
+    return params ~= nil and params[owner] ~= nil
+end
+
 local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instruction, step: allocation.Step): string
     local arm = f.target == "arm64"
     local slot = p.arrays[ins.owner]
-    if ins.kind == flow.LENGTH then
-        return stack(arm, slot, register(arm, step.dst), true)
-    end
-    if ins.kind == flow.LIST or ins.kind == flow.CLEAR then
-        local length = ins.kind == flow.LIST and assert(f.graph.arrays)[ins.owner] or 0
-        local temp: integer = arm and 9 or 1
-
-        return native.load(f.target, temp, length) .. stack(arm, slot, temp, false)
+    local fromArgument = borrowed(f, ins.owner)
+    local growing = f.graph.growing
+    local owns = growing ~= nil and growing[ins.owner] == true
+    if ins.kind == flow.ARGARRAY then
+        return stack(arm, slot, register(arm, step.left), false)
+    elseif ins.kind == flow.LENGTH then
+        return arraycode.length(arm, slot, fromArgument, register(arm, step.dst))
+    elseif ins.kind == flow.LIST then
+        return arraycode.init(f.target, slot, assert(f.graph.arrays)[ins.owner], owns)
+    elseif ins.kind == flow.CLEAR then
+        return arraycode.clear(f.target, slot, fromArgument)
     end
 
     local load = ins.kind == flow.LOAD
     local index = register(arm, step.left)
     local value = register(arm, load and step.dst or step.right)
-    local offset = (slot + 1) * 8
-    if arm then
-        -- x9 is outside the allocator's register set.
-        return word(
-            0x910003e9 | (offset << 10)
-        ) .. word((load and 0xf8607800 or 0xf8207800) | (index << 16) | (9 << 5) | value)
-    end
-    local prefix = 0x48 | ((value >> 3) << 2) | ((index >> 3) << 1)
-    local sib = 0xc4 + (index & 7) * 8
 
-    local op = load and 0x8b or 0x89
-    if offset < 128 then
-        return byte(prefix, op, 0x44 + (value & 7) * 8, sib, offset)
-    end
-
-    return byte(prefix, op, 0x84 + (value & 7) * 8, sib) .. word(offset)
+    return arraycode.cell(arm, slot, fromArgument, owns, index, value, load)
 end
 
 -- Intern edge programs by destination and exact ordered moves. The
@@ -269,6 +273,8 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     if f.facts.calls then
         put(stack(arm, p.words, 2, false))
     end
+    put(arraycode.zeroHeap(f.target, p.arrays, p.owned))
+    local runtime = false
     local writer: resumecode.Writer? = nil
     local point: integer = 0
 
@@ -305,6 +311,14 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
                 put(arithmetic(arm, ins, step))
                 local bounds = ins.kind == flow.BOUNDS
                 guard(ins, bounds and task.BOUNDS or task.ASSERTION, ins.name, not bounds)
+            elseif ins.kind == flow.PUSH then
+                runtime = true
+                tests += 1
+                put(moveRegister(arm, register(arm, step.left), arm and 1 or 6))
+                put(arraycode.descriptor(arm, p.arrays[ins.owner], borrowed(f, ins.owner), arm and 0 or 7))
+                patch(0, "", false, PUSH_ENTRY)
+                put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
+                guard(ins, task.ALLOCATION, "eq", false)
             elseif ins.owner > 0 then
                 put(array(f, p, ins, step))
             elseif ins.kind == ir.CALL then
@@ -361,7 +375,7 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     for _, fail in ipairs(failures) do
         lastStatus = math.max(lastStatus, fail.status)
     end
-    for _, status in ipairs({task.OVERFLOW, task.BOUNDS, task.ASSERTION}) do
+    for _, status in ipairs({task.OVERFLOW, task.BOUNDS, task.ASSERTION, task.ALLOCATION}) do
         local previous = false
         for i, fail in ipairs(failures) do
             if fail.status == status then
@@ -385,8 +399,24 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     end
     labels[FINISH] = #parts + 1
     put(arm and binary.words({0xf9000c40, 0xf9000041}) or byte(0x48, 0x89, 0x42, 24, 0x48, 0x89, 0x32))
+    for _, owner in ipairs(p.owned) do
+        runtime = true
+        put(arraycode.descriptor(arm, p.arrays[owner], false, arm and 0 or 7))
+        patch(0, "", false, FREE_ENTRY)
+    end
+    if #p.owned > 0 and arm then
+        -- x0 carries the descriptor into free. Reload the published result.
+        put(word(0xf9400c40))
+    end
     put(leave)
-    local code = native.resolve(f.target, parts, labels, patches, base, slots)
+    local destinations = slots
+    if runtime then
+        destinations = {[PUSH_ENTRY] = arrayabi.PUSH, [FREE_ENTRY] = arrayabi.FREE}
+        for name, offset in pairs(slots) do
+            destinations[name] = offset
+        end
+    end
+    local code = native.resolve(f.target, parts, labels, patches, base, destinations)
 
     return {
         code = code,

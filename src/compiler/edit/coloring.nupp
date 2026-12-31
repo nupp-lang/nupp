@@ -48,7 +48,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
         for _, ins in ipairs(block) do
             local defined = ins.result < 0 and 0 or 1 << ins.result
             simultaneous(ins.after | defined)
-            if ins.kind == ir.CALL then
+            if machine.clobbers(ins.kind) then
                 across = across | (ins.after & ~defined)
             end
             local before = ins.after & ~defined
