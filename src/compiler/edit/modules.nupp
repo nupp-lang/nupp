@@ -210,6 +210,34 @@ local function bind(
     return d
 end
 
+-- A private name for a known function binds to the original declaration.
+-- Keep that target in the call dependency, without allocating a new slot.
+local function bindConstant(text: string, item: source.Constant, names: Scope, public: Scope): nil
+    local t, key = item.value, item.name.text
+    local value = names.constants[t.text]
+    if t.text:match("^%-?%d+$") then
+        value = tostring(source.integerValue(text, t))
+    end
+    if value then
+        names.constants[key] = value
+        if item.public then
+            public.constants[key] = value
+        end
+        return
+    end
+    if not item.typed then
+        local fn, generic = names.functions[t.text], names.generics[t.text]
+        if fn then
+            names.functions[key] = fn
+            return
+        elseif generic then
+            names.generics[key] = generic
+            return
+        end
+    end
+    source.reject(text, t.at, "expected a constant of the declared type, got " .. t.text)
+end
+
 local function bindModule(path: string, text: string, syntax: source.Module, units: Cache, old: Unit?): Unit
     local names, public = scope(), scope()
     for _, item in ipairs(syntax.imports) do
@@ -225,16 +253,23 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
             names.generics[prefix .. name] = fn
         end
     end
-    for _, item in ipairs(syntax.constants) do
-        local value = tostring(source.integerValue(text, item.value))
-        names.constants[item.name.text] = value
-        if item.public then
-            public.constants[item.name.text] = value
-        end
-    end
     local declarations: {source.Declaration} = {}
     local requests: {[string]: boolean} = {}
+    local nextConstant: integer = 1
+
+    local function constantsBefore(at: integer): nil
+        while nextConstant <= #syntax.constants do
+            local item = syntax.constants[nextConstant]
+            if item.name.at >= at then
+                break
+            end
+            bindConstant(text, item, names, public)
+            nextConstant += 1
+        end
+    end
+
     for i, raw in ipairs(syntax.functions) do
+        constantsBefore(raw.first)
         local d = bind(raw, names, path, requests)
         declarations[i] = d
         local visible = raw.generic and names.generics or names.functions
@@ -244,6 +279,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
             exported[raw.name] = d.name
         end
     end
+    constantsBefore(#text + 1)
     -- Identity represents the exact surface used by binding. The session
     -- checks call signatures and effects against this revision separately.
     if old

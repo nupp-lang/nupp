@@ -4,28 +4,28 @@ import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.source
 
-export const ADD = 7
-export const SUB = 8
-export const MUL = 9
-export const NEW = 66
-export const LIST = 67
-export const INIT = 68
-export const SEAL = 69
-export const LOAD = 72
-export const STORE = 73
-export const BOUNDS = 74
-export const LENGTH = 75
-export const CLEAR = 76
-export const ASSERT = 77
-export const ARGARRAY = 78
-export const PUSH = 79
-export const BORROW = 80
+export const ADD: integer = 7
+export const SUB: integer = 8
+export const MUL: integer = 9
+export const NEW: integer = 66
+export const LIST: integer = 67
+export const INIT: integer = 68
+export const SEAL: integer = 69
+export const LOAD: integer = 72
+export const STORE: integer = 73
+export const BOUNDS: integer = 74
+export const LENGTH: integer = 75
+export const CLEAR: integer = 76
+export const ASSERT: integer = 77
+export const ARGARRAY: integer = 78
+export const PUSH: integer = 79
+export const BORROW: integer = 80
 -- Eight bytes per element, keeping the byte count within signed i64.
 export const MAX_LENGTH: integer = 0xfffffffffffffff
-export const RELEASE = 84
-export const YIELD = 99
-export const MAX_VALUES = 32
-export const MAX_FIELDS = 24
+export const RELEASE: integer = 84
+export const YIELD: integer = 99
+export const MAX_VALUES: integer = 32
+export const MAX_FIELDS: integer = 24
 
 local type Binding = {
     kind: string,

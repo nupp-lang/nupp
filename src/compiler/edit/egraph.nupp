@@ -5,8 +5,8 @@ import compiler.edit.cons
 import compiler.edit.flow
 import compiler.edit.task
 
-export const INPUT = 0
-export const LITERAL = 1
+export const INPUT: integer = 0
+export const LITERAL: integer = 1
 const MAX_NODES = 256
 const MAX_ROUNDS = 8
 

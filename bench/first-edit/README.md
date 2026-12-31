@@ -119,13 +119,16 @@ signature bytes written. Times are in milliseconds. Run without flags
 for the separate cold-image, undo, grouped patch and tamper checks.
 
 The [lifetime driver](lifetime.nupp) tracks explicitly released leases,
-task cleanup and the bootstrap host's heap. The [replay driver](resume.nupp)
-checks a compatible patch, a refused migration and replay from an earlier
-checkpoint in each direction. It records effects in a single-writer file.
+task cleanup and the bootstrap host's heap. On macOS, `memory` rows report
+open or closed state, edit count, cache bytes, collected guest heap bytes,
+resident bytes and physical footprint bytes for the host process. The
+[replay driver](resume.nupp) checks a compatible patch, a refused migration
+and replay from an earlier checkpoint in each direction. It records effects in a single-writer file.
 
-The [encoder driver](selfhost.nupp) runs the production branch encoders
-and builds a second executable from the emitted jump. The
-[bootstrap census](bootstrap.nupp) then tries every replacement module as
+The [encoder driver](selfhost.nupp) runs the production branch and
+ARM64 memory operand encoders and builds a second executable from the
+emitted jump. The [bootstrap census](bootstrap.nupp) then tries every
+replacement module as
 a root, first verbatim and then with the measured annotation migration.
 The census counts type and constant modules separately from roots that
 emit code. A successful encoder run alone cannot establish self-hosting.

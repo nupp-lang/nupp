@@ -97,4 +97,52 @@ function M.boundedIdentities(): nil
     assert(#store.restore(store.snapshot(c)).inputs == 0)
 end
 
+-- The alias has no slot. A changed target still changes the caller's key.
+function M.constantBindings(): nil
+    local base = [[import lib
+const read = lib.first
+const invoke = read
+const limit = lib.N
+export const COUNT: i64 = limit
+export function run(x: i64): i64 return invoke(x) end]]
+    local files: modules.Sources = {
+        lib = [[export const N: i64 = 3
+export function first(x: i64): i64 return 5 end
+export function second(x: i64): i64 return 7 end]],
+        mid = base,
+        app = [[import mid
+export function count(x: i64): i64 return mid.COUNT end
+export function run(x: i64): i64 return mid.run(x) end]]
+    }
+    local w = workspace.open("app", "arm64", 1)
+    local cold = assert(workspace.refresh(w, files))
+    assert(#cold.entries == 5)
+    local app = assert(w.units.app)
+    local switched = base:gsub("lib.first", "lib.second")
+    local edit = assert(workspace.edit(w, "mid", switched))
+    assert(table.concat(edit.checked) == "mid.run" and w.units.app == app)
+    assert(edit.entries[3].key ~= cold.entries[3].key and edit.entries[3].code ~= cold.entries[3].code)
+    local restored = assert(workspace.edit(w, "mid", base))
+    assert(#restored.selected == 0 and restored.entries[3].code == cold.entries[3].code)
+    local lib = assert(files.lib):gsub("= 3", "= -4")
+    local rebound = assert(workspace.edit(w, "lib", lib))
+    assert(table.concat(rebound.checked) == "app.count")
+    assert(app.declarations[1].body[1].left.text == "3")
+    assert(assert(w.units.app).declarations[1].body[1].left.text == "-4")
+    local units = w.units
+    for _, invalid in ipairs({
+        "const bad: i64 = lib.first",
+        "export const BAD: i64 = invoke",
+        "const bad = lib.missing",
+        "const bad = bad",
+        "const bad = lib.N[0]",
+        "const bad = #limit",
+        "const bad = 9223372036854775808"
+    }) do
+        local ok, err = pcall(workspace.edit, w, "mid", base .. "\n" .. invalid)
+        assert(not ok and tostring(err):match("^7:%d+: "), tostring(err))
+        assert(w.current == rebound and w.units == units and w.files.mid == base)
+    end
+end
+
 return M

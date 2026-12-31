@@ -5,13 +5,13 @@ import compiler.edit.source
 import compiler.edit.rows
 import compiler.edit.flow
 
-export const CONSTANT = 1
-export const COMPARE = 38
-export const CALL = 92
-export const BRANCH = 125
-export const RETURN = 127
-export const I64 = 0
-export const BOOL = 1
+export const CONSTANT: integer = 1
+export const COMPARE: integer = 38
+export const CALL: integer = 92
+export const BRANCH: integer = 125
+export const RETURN: integer = 127
+export const I64: integer = 0
+export const BOOL: integer = 1
 
 local type Operation = rows.Operation
 local type Body = rows.Body

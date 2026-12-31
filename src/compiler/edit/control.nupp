@@ -8,9 +8,9 @@ import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.task
 
-export const JUMP = 126
+export const JUMP: integer = 126
 -- A read-only, length-only span has a distinct ABI from a unary scalar.
-export const SPAN = -1
+export const SPAN: integer = -1
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,

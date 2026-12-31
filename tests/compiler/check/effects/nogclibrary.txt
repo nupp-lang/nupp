@@ -1,4 +1,6 @@
 compiler.edit.allocation home
+compiler.edit.armfields indexed
+compiler.edit.armfields scaled
 compiler.edit.bitwise contains
 compiler.edit.bounds failure
 compiler.edit.branches armConditional
