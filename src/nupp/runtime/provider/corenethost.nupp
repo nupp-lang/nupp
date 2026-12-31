@@ -1,11 +1,10 @@
 @!internal
-
-const netcalls = require("nupp.runtime.netcalls")
-const pollcalls = require("nupp.runtime.pollcalls")
-const operations = require("nupp.runtime.operations")
-const span = require("bytes.span")
-const byteio = require("nupp.io.internal.bytes")
-const storage = require("nupp.runtime.provider.heapstorage")
+import nupp.runtime.netcalls
+import nupp.runtime.pollcalls
+import nupp.runtime.operations
+import bytes.span
+import nupp.io.internal
+import nupp.runtime.provider.heapstorage
 
 const LISTEN = 1
 const CONNECT = 2
@@ -161,7 +160,7 @@ export function readSpan(stream: integer, exclusive destination: span.ByteWriteS
     local result: integer?
     do
         local pointer = destination:ref()
-        local target, managed = storage.hostReadTarget(pointer, count)
+        local target, managed = heapstorage.hostReadTarget(pointer, count)
         if managed then
             result = netcalls.receive(READ, keyOf(stream), target) as integer
         end
@@ -171,7 +170,7 @@ export function readSpan(stream: integer, exclusive destination: span.ByteWriteS
         if chunk == nil then
             return nil, problem
         end
-        byteio.copyStringToSpan(destination, chunk)
+        internal.bytes.copyStringToSpan(destination, chunk)
         return #chunk
     elseif result >= 0 then
         return result

@@ -13,10 +13,11 @@
 -- task runs.
 import tests.helpers.taskscopes
 
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
-local testAssert = require("assert")
 local tasks: any = require("coroutine")
 local time: any = require("coroutine")
 
@@ -51,7 +52,7 @@ function M.aLongLivedScopeHoldsOnlyItsLiveChildren(): nil
             end
         end
     end)
-    testAssert.eq(ran, total, "every child ran")
+    assert.eq(ran, total, "every child ran")
     assert(mostListed <= 8, "the scope listed more than its live children: " .. mostListed)
     assert(mostQueued <= 8, "the queue outgrew the live children: " .. mostQueued)
 end
@@ -62,7 +63,7 @@ function M.aSettledChildsHandleAnswersAfterItLeavesTheScope(): nil
             return 1, nil, 3
         end)
         local a, b, c = kept:await()
-        testAssert.eq(a, 1, "first")
+        assert.eq(a, 1, "first")
         for _ = 1, 20 do
             scope:spawn(function()
             end)
@@ -70,11 +71,11 @@ function M.aSettledChildsHandleAnswersAfterItLeavesTheScope(): nil
         assert(held(scope).listed <= 2, "settled children are still listed")
         -- Long gone from the scope, and the handle answers exactly as it did.
         local x, y, z = kept:await()
-        testAssert.eq(x, a, "first again")
-        testAssert.eq(y, b, "the nil position again")
-        testAssert.eq(z, c, "third again")
-        testAssert.eq(select("#", kept:await()), 3, "the pack kept its length")
-        testAssert.eq(kept:status(), "done", "status")
+        assert.eq(x, a, "first again")
+        assert.eq(y, b, "the nil position again")
+        assert.eq(z, c, "third again")
+        assert.eq(select("#", kept:await()), 3, "the pack kept its length")
+        assert.eq(kept:status(), "done", "status")
     end)
 end
 
@@ -89,8 +90,8 @@ function M.childrenCancelledBeforeTheyRunLeaveNothingQueued(): nil
             child:cancel()
         end
         local counts = held(scope)
-        testAssert.eq(counts.live, 0, "a cancelled child is still live")
-        testAssert.eq(counts.ready, 0, "a settled child still counts as runnable")
+        assert.eq(counts.live, 0, "a cancelled child is still live")
+        assert.eq(counts.ready, 0, "a settled child still counts as runnable")
         assert(counts.queued <= 64, "stale queue entries piled up: " .. counts.queued)
     end)
 end
@@ -121,10 +122,10 @@ function M.runAnswersTheBodysWholeResultPack(): nil
             return 1
         end):await(), nil, 3
     end)
-    testAssert.eq(a, 1, "first")
-    testAssert.eq(b, nil, "the nil position")
-    testAssert.eq(c, 3, "third")
-    testAssert.eq(
+    assert.eq(a, 1, "first")
+    assert.eq(b, nil, "the nil position")
+    assert.eq(c, 3, "third")
+    assert.eq(
         select(
             "#",
             tasks.run(function()
@@ -163,7 +164,7 @@ function M.runCancelsChildrenWhenTheBodyFails(): nil
             error("the body failed", 0)
         end)
     end)
-    testAssert.eq(problem, "the body failed", "the body's own failure is what run raises")
+    assert.eq(problem, "the body failed", "the body's own failure is what run raises")
     assert(unwound, "the child was not cancelled through its cleanup")
     assert(os.monotonic() - started < 1000, "the body's failure waited for its child")
 end
@@ -200,9 +201,9 @@ function M.runKeepsTheBodysFailurePrimaryOverACleanupFailure(): nil
             error("the body failed", 0)
         end)
     end)
-    testAssert.eq(type(problem), "table", "the cleanup failure was dropped or replaced the body's")
-    testAssert.eq(problem.primary, "the body failed", "primary")
-    testAssert.eq(problem.suppressed[1], "cleanup failed", "suppressed")
+    assert.eq(type(problem), "table", "the cleanup failure was dropped or replaced the body's")
+    assert.eq(problem.primary, "the body failed", "primary")
+    assert.eq(problem.suppressed[1], "cleanup failed", "suppressed")
     local text = tostring(problem)
     assert(
         text:find("the body failed", 1, true) ~= nil and text:find("cleanup failed", 1, true) ~= nil,
@@ -237,7 +238,7 @@ function M.runInsideAChildFailsThatChild(): nil
             end)
         end)
     end)
-    testAssert.eq(problem, "the inner body failed", "the outer scope did not answer with the inner failure")
+    assert.eq(problem, "the inner body failed", "the outer scope did not answer with the inner failure")
 end
 
 function M.runRefusesABadLimit(): nil
@@ -252,19 +253,19 @@ end
 -- nativeCoroutineFacadeReusesTaskConstructorsAndCompleteResults.
 function M.canonicalTaskCompletionRetiresThePrecedingMethod(): nil
     taskscopes.scoped(nil, function(scope: any)
-        testAssert.eq(scope.fork, nil, "the preceding worker method is absent")
-        testAssert.eq(type(scope.work), "function", "and work replaces it")
+        assert.eq(scope.fork, nil, "the preceding worker method is absent")
+        assert.eq(type(scope.work), "function", "and work replaces it")
         local child = scope:spawn(function()
             return 17, nil, "tail"
         end)
-        testAssert.eq(child.isDone, nil, "the preceding public method is absent")
-        testAssert.eq(child:isdone(), false)
+        assert.eq(child.isDone, nil, "the preceding public method is absent")
+        assert.eq(child:isdone(), false)
         local first, middle, last = child:await()
-        testAssert.eq(first, 17)
-        testAssert.eq(middle, nil)
-        testAssert.eq(last, "tail")
-        testAssert.eq(child:isdone(), true)
-        testAssert.eq(child.isDone, nil)
+        assert.eq(first, 17)
+        assert.eq(middle, nil)
+        assert.eq(last, "tail")
+        assert.eq(child:isdone(), true)
+        assert.eq(child.isDone, nil)
     end)
 end
 
@@ -281,14 +282,14 @@ function M.threadsTakeCoroutineMethodsAndBoundArguments(): nil
         4
     )
     local ok, seven = co:resume(99)
-    testAssert.eq(ok, true)
-    testAssert.eq(seven, 7)
-    testAssert.eq(co:status(), "suspended")
+    assert.eq(ok, true)
+    assert.eq(seven, 7)
+    assert.eq(co:status(), "suspended")
     local again, total = co:resume(5)
-    testAssert.eq(again, true)
-    testAssert.eq(total, 309)
-    testAssert.eq(co:status(), "dead")
-    testAssert.eq((legacy.get(co) as any).__index, coroutine)
+    assert.eq(again, true)
+    assert.eq(total, 309)
+    assert.eq(co:status(), "dead")
+    assert.eq((legacy.get(co) as any).__index, coroutine)
 end
 
 -- A raw coroutine started inside a managed task inherits its frame: the raw wait is
