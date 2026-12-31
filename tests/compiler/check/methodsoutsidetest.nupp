@@ -326,6 +326,49 @@ return tostring(closed) .. Point():show() .. Point(3):show("t") .. Point():show(
     )
 end
 
+-- A constructor outside its type may assign its locals and parameters before it
+-- fills the fields: those are not the instance, so the fields still count as set.
+function M.aConstructorOutsideAssignsLocalsBeforeItsFields(): nil
+    assert.eq(
+        runs(
+            [[
+local record Pool
+    size: integer
+    label: string
+end
+function Pool.constructor(self, size: integer?, label: string)
+    local initial = 0
+    if size ~= nil then
+        initial = size
+    end
+    label = label .. "!"
+    self.size = initial
+    self.label = label
+end
+local pool = Pool(3, "p")
+return pool.label .. tostring(pool.size)
+]]
+        ),
+        "p!3"
+    )
+    refuses(
+        [[
+local record Pool
+    size: integer
+    label: string
+end
+function Pool.constructor(self, size: integer)
+    local initial = 0
+    initial = size
+    self.size = initial
+end
+return Pool
+]],
+        "NUPP2208",
+        "leaves label unset"
+    )
+end
+
 function M.constructorIsNoOrdinaryName(): nil
     assert.truthy(
         #problems(
