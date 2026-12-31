@@ -10,14 +10,16 @@ import compiler.edit.rows
 import compiler.edit.session
 import compiler.edit.store
 
-local function checked(root: string, files: modules.Sources): rows.Body
+local function checked(root: string, files: modules.Sources, entry: string?): rows.Body
     local declarations = modules.resolve(root, files)
-    assert(#declarations == 1)
-    local d = declarations[1]
-    local b = ir.check(d.source, d, {})
-    ir.verify(b, {})
-
-    return b
+    for _, d in ipairs(declarations) do
+        if entry and d.name == entry or not entry and #declarations == 1 then
+            local b = ir.check(d.source, d, {})
+            ir.verify(b, {})
+            return b
+        end
+    end
+    error("expected a decision function in " .. root)
 end
 
 local function single(text: string): rows.Body
@@ -29,7 +31,7 @@ export function predicates(): nil
     local range = checked(root, realmodules.capture(root))
     assert(range.arity == 4 and range.types[4] == ir.BOOL)
     root = "compiler.edit.bitwise"
-    local contains = checked(root, realmodules.capture(root))
+    local contains = checked(root, realmodules.capture(root), root .. ".contains")
     local program: {[string]: rows.Body} = {range = range, contains = contains}
     local limits = {math.mininteger, -1, 0, 1, math.maxinteger}
     for _, low in ipairs(limits) do

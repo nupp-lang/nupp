@@ -2,6 +2,7 @@ import compiler.edit.ir
 import compiler.edit.image
 import compiler.edit.modules
 import compiler.edit.session
+import compiler.edit.source
 import compiler.edit.store
 import compiler.edit.workspace
 
@@ -75,4 +76,84 @@ export function dependencies(): nil
     local unchanged = assert(workspace.refresh(work, {model = original, app = app}))
     assert(#unchanged.selected == 0 and unchanged.entries == baseline.entries)
     workspace.close(work)
+end
+
+const MAP_DATA = [[export const values: Map<string, i64> = {
+    [""] = 0,
+    ["a\0b"] = -9223372036854775808,
+    ["café"] = 7
+}
+export const other: Map<string, i64> = {["café"] = 31}
+export const empty: Map<string, i64> = {}]]
+
+local function lookup(declaration: source.Declaration, key: string): integer?
+    local body = ir.check(declaration.source, declaration, {})
+    ir.verify(body, {})
+    return ir.evaluateOptionalText(body, key)
+end
+
+export function mapLookup(): nil
+    local reader = [[export function get(s: string): i64? return values[s] end]]
+    local localData = MAP_DATA:gsub("export const", "const")
+    local localGet = modules.resolve("app", {app = localData .. "\n" .. reader})[1]
+    local app = [[import data
+export function get(s: string): i64? return data.values[s] end
+export function unrelated(s: string): i64? return data.other[s] end
+export function empty(s: string): i64? return data.empty[s] end]]
+    local files: modules.Sources = {app = app, data = MAP_DATA}
+    local imported = modules.resolve("app", files)
+    for _, d in ipairs({localGet, imported[1]}) do
+        assert(lookup(d, "") == 0)
+        assert(lookup(d, "a\0b") == math.mininteger)
+        assert(lookup(d, "café") == 7)
+        assert(lookup(d, "a") == nil and lookup(d, "a\0c") == nil and lookup(d, "cafe") == nil)
+    end
+    assert(lookup(imported[3], "") == nil and lookup(imported[3], "café") == nil)
+
+    for _, bad in ipairs({
+        [[const tableName: Map<i64, i64> = {[1] = 1}]],
+        [[const tableName: Map<string, string> = {["x"] = "value"}]],
+        [[const tableName: i64 = 4 export function get(s: string): i64? return tableName[s] end]],
+        [[export function get(s: i64): i64? return data.values[s] end]],
+        [[export function get(s: string): i64 return data.values[s] end]],
+        [[export function get(values: string): i64? return values[values] end]],
+        [[export function get(data: string): i64? return data.values[data] end]]
+    }) do
+        local text = "import data\n" .. localData .. "\n" .. bad
+        assert(not pcall(modules.resolve, "app", {app = text, data = MAP_DATA}), bad)
+    end
+
+    local w = workspace.open("app", "arm64", 1)
+    local baseline = assert(workspace.refresh(w, files))
+    local changedData = MAP_DATA:gsub("= 7", "= 8")
+    local changed = assert(workspace.edit(w, "data", changedData))
+    assert(table.concat(changed.checked, ",") == "app.get")
+    assert(changed.entries[1].key ~= baseline.entries[1].key and changed.entries[1].code ~= baseline.entries[1].code)
+    assert(changed.entries[2].key == baseline.entries[2].key and changed.entries[2].code == baseline.entries[2].code)
+    assert(lookup(assert(w.units.app).declarations[1], "café") == 8)
+
+    local clean = workspace.open("app", "arm64", 1)
+    local rebuilt = assert(workspace.refresh(clean, {app = app, data = changedData}))
+    for i, entry in ipairs(changed.entries) do
+        assert(entry.key == rebuilt.entries[i].key and entry.code == rebuilt.entries[i].code)
+    end
+    workspace.close(clean)
+
+    local unrelatedData = changedData:gsub("= 31", "= 32")
+    local unrelated = assert(workspace.edit(w, "data", unrelatedData))
+    assert(table.concat(unrelated.checked, ",") == "app.unrelated")
+    assert(unrelated.entries[1].key == changed.entries[1].key)
+    assert(lookup(assert(w.units.app).declarations[2], "café") == 32)
+
+    local restored = assert(workspace.edit(w, "data", MAP_DATA))
+    assert(#restored.selected == 0)
+    for i, entry in ipairs(baseline.entries) do
+        assert(entry.key == restored.entries[i].key and entry.code == restored.entries[i].code)
+    end
+    local units = w.units
+    local hidden = MAP_DATA:gsub("export const values", "const values")
+    assert(not pcall(workspace.edit, w, "data", hidden))
+    assert(w.current == restored and w.units == units and w.files.data == MAP_DATA)
+    assert(lookup(assert(w.units.app).declarations[1], "café") == 7)
+    workspace.close(w)
 end

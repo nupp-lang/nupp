@@ -106,7 +106,7 @@ local function structuredOperand(t: tokens.Token): boolean
 end
 
 local function binaryOperator(op: string): boolean
-    return op == "+" or op == "-" or op == "*" or bitwise.operators[op] ~= nil
+    return op == "+" or op == "-" or op == "*" or bitwise.classify(op) ~= nil
 end
 
 const ORDERS: {
@@ -133,6 +133,32 @@ local function textComparison(c: Cursor, item: tokens.Statement, parameter: stri
     end
 end
 
+-- Only a whole return from a string leaf may index a constant map.
+-- Keep qualified map names out of the scalar array operand grammar.
+local function lookup(c: Cursor, parameter: string): tokens.Statement?
+    if not c.token.text:match("^[%a_]") then
+        return nil
+    end
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local root = name(peek)
+    local path = root.text
+    if take(peek, ".") then
+        path ..= "." .. name(peek).text
+    end
+    if not take(peek, "[") then
+        return nil
+    end
+    if root.text == parameter then
+        reject(c.source, root.at, "expected a constant map, got the string parameter")
+    end
+    local key = peek.token
+    expect(peek, parameter)
+    expect(peek, "]")
+    c.next, c.token = peek.next, peek.token
+
+    return {left = {text = path, at = root.at}, op = "lookup", right = key, yes = 0, no = 0, arguments = {}}
+end
+
 local function statement(
     c: Cursor,
     body: {tokens.Statement},
@@ -152,6 +178,13 @@ local function statement(
         local absent = advance(c)
         body[id] = {left = absent, op = "return", right = absent, yes = 0, no = 0, arguments = {}}
         return id
+    end
+    if not branch and depth == 1 and parameter then
+        local read = lookup(c, parameter)
+        if read then
+            body[id] = read
+            return id
+        end
     end
     local value = branch and parameter and c.token.literal ~= nil and advance(c) or operand(c)
     local item: tokens.Statement = {left = value, op = "return", right = value, yes = 0, no = 0, arguments = {}}
@@ -436,7 +469,7 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
                 or structuredOperand(a.key)
             for _, arg in ipairs(a.args) do
                 structured = structured
-                    or bitwise.operators[arg.op] ~= nil
+                    or bitwise.classify(arg.op) ~= nil
                     or structuredOperand(arg.left)
                     or structuredOperand(arg.right)
             end
@@ -516,6 +549,9 @@ export function requireDecision(d: Declaration): nil
         reject(d.source, d.first, "expected a pure scalar decision")
     end
     for _, step in ipairs(d.body) do
+        if step.op == "lookup" and d.textInput and (d.optionalResult or d.resultType) and #d.body == 1 then
+            continue
+        end
         if step.op ~= "return" and not ORDERS[step.op] then
             reject(d.source, step.left.at, "expected a pure scalar decision")
         end
@@ -819,7 +855,7 @@ export function parseModule(text: string): Module
                 reject(text, s.left.at, "nil requires an optional result")
             end
             structured = structured
-                or bitwise.operators[s.op] ~= nil
+                or bitwise.classify(s.op) ~= nil
                 or structuredOperand(s.left)
                 or structuredOperand(s.right)
         end
@@ -886,6 +922,9 @@ export function parse(text: string): {Declaration}
     end
 
     for _, d in ipairs(unit.functions) do
+        if d.body[1].op == "lookup" then
+            reject(text, d.body[1].left.at, "use the module resolver for constant maps")
+        end
         if d.parameterTypes or d.resultType then
             reject(text, d.first, "use the module resolver for named signature types")
         end

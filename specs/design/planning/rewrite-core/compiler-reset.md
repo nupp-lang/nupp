@@ -595,7 +595,8 @@ The seed still runs parsing, selection and linking.
 - [ ] **16. Migrate the complete compiler.** The resolver now handles
   imported layouts and aliases, callback fields, flat integer struct
   arguments on leaf functions, exact integer expressions, UTF-8 string
-  constants and the bitwise operator map. Implement general argument
+  constants and [constant map lookups](unified-backend.md#constant-map-lookups)
+  in the bitwise classifier. Implement general argument
   and result types, record parameters, calls with struct values, function
   values, optional narrowing and operations on strings, bytes and maps. Extend
   exact constants to the remaining numeric operators and types.

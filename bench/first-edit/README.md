@@ -143,7 +143,8 @@ workspace refresh time and launch through exit for 250,000 calls to
 outside the timers.
 
 The [string driver](stringabi.nupp) passes borrowed UTF-8 inputs to the
-production arithmetic classifier. It checks an edit and undo, then
+production arithmetic and bitwise classifiers. It checks edits to both
+a comparison and a constant map entry, verifies undo, then
 exercises embedded zeros, a changed input of the same length and jumps
 over a long literal. A separate leaf returns an absent integer, zero,
 the signed minimum or another input. Each optional result writes its

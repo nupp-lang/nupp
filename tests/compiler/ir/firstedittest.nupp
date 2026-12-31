@@ -1089,6 +1089,7 @@ M.constantArithmetic = literalcases.arithmetic
 M.integerLiterals = literalcases.conversion
 M.hexadecimalSource = literalcases.moduleResolution
 M.realRowLayouts = rowlayouts.realRowLayouts
+M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
 M.stringDependencies = stringabi.dependencies

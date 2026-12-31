@@ -172,7 +172,7 @@ export function lower(d: source.Declaration): control.Graph
         if e.op == "" then
             return x
         end
-        local bit = bitwise.operators[e.op]
+        local bit = bitwise.classify(e.op)
         if bit then
             if bit == bitwise.SHL or bit == bitwise.SHR then
                 local t = e.right

@@ -1,8 +1,9 @@
--- Darwin probes for string decisions in the production arithmetic classifier.
+-- Darwin probes for string decisions in the production operator classifiers.
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.arithmetic
 import compiler.edit.binary
+import compiler.edit.bitwise
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.modules
@@ -63,6 +64,41 @@ local function production(target: native.Target): nil
     local restored = link.update(path, undo, probes, patch)
     assert(restored.contents == first.contents)
     launch(restored, coldOutput)
+    workspace.close(work)
+end
+
+local function bitwiseMap(target: native.Target): nil
+    local root = "compiler.edit.bitwise"
+    local entry = root .. ".classify"
+    local path = ".nupp/bitwise_text_" .. target
+    local files = realmodules.capture(root)
+    local original = assert(files[root])
+    local work = workspace.open(root, target, 1)
+    local probes: {macho.Probe} = {}
+    local expected, editedOutput = "", ""
+    for _, value in ipairs({"&", "|", "~", "<<", ">>", "<>", "<\0", ">>\0", "é", "", "^"}) do
+        probes[#probes + 1] = {name = entry, optionalResult = true, x = 0, y = 0, text = value}
+        local kind = bitwise.operators[value]
+        expected ..= result(kind)
+        editedOutput ..= result(value == ">>" and -17 or kind)
+    end
+    local cold = assert(workspace.refresh(work, files))
+    local first = link.update(path, cold, probes, nil)
+    launch(first, expected)
+
+    local edited, changes = original:gsub([[%[">>"%] = SHR]], [[[">>"] = -17]])
+    assert(changes == 1, "expected a single right shift map entry")
+    local changed = assert(workspace.edit(work, root, edited))
+    assert(table.concat(changed.checked) == entry and #changed.changed == 1)
+    local patch = link.update(path, changed, probes, first)
+    assert(patch.probes == first.probes and patch.written > 0 and patch.written <= macho.SLOT)
+    launch(patch, editedOutput)
+
+    local undo = assert(workspace.edit(work, root, original))
+    assert(#undo.selected == 0 and #undo.changed == 1)
+    local restored = link.update(path, undo, probes, patch)
+    assert(restored.contents == first.contents)
+    launch(restored, expected)
     workspace.close(work)
 end
 
@@ -153,6 +189,7 @@ end
 
 local function run(target: native.Target): nil
     production(target)
+    bitwiseMap(target)
     exactBytes(target)
     longLiteral(target)
     registers(target)

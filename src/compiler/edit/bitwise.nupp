@@ -11,3 +11,7 @@ export const operators: {[string]: integer} = {["&"] = BAND, ["|"] = BOR, ["~"] 
 export function contains(kind: integer): boolean
     return kind >= BAND and kind <= SHR
 end
+
+export function classify(op: string): integer?
+    return operators[op]
+end
