@@ -186,6 +186,7 @@ function M.aBodyCannotShapeAnExportedSignature(): nil
     local source = [[
 export record Point
     x: integer
+    read: function(borrows self: Point): integer
 end
 
 function Point.read(self)
@@ -244,7 +245,7 @@ end
         end
     end
     table.sort(found)
-    testAssert.eq(table.concat(found, " "), "NUPP2106:10 NUPP2106:14 NUPP2106:18 NUPP2106:33 NUPP2106:42")
+    testAssert.eq(table.concat(found, " "), "NUPP2106:10 NUPP2106:14 NUPP2106:18 NUPP2106:34 NUPP2106:42")
 end
 
 -- Whether a function only reopens files is said of it and all it calls, so an edit to

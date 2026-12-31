@@ -172,6 +172,8 @@ function M.auditedRecordNamespacePreservesThePublicConstructor(): nil
     local source = [=[
 local record api
     answer: integer
+    make: function(): api.Point
+    readPoint: function(api.Point): integer
 end
 record api.Point
     x: integer

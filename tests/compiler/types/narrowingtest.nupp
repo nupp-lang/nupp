@@ -1667,7 +1667,7 @@ function M.aUnionMethodTakesOnlyWhatEveryAlternativeAccepts(): nil
                 "\n"
             )
         ),
-        "NUPP2006:12"
+        "NUPP2006:14"
     )
 end
 
