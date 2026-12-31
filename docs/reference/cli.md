@@ -1924,16 +1924,14 @@ Arguments:
   ARG   Arguments passed to the program.
 
 Options:
-  --root DIR            Project directory, overriding manifest discovery.
-  --watch               Keep named function identities patchable at poll
-                        points.
-  --debug               Save each failure's stack and variables for `nupp
-                        debug`.
-  --gpu-costs PATH      Write GPU operation costs and device timestamps to this
-                        JSONL file.
-  -h, --help            Show this help
-  --color[=WHEN]        When to color output: always, never, or auto
-  --no-color            Never color output
+  --root DIR        Project directory, overriding manifest discovery.
+  --watch           Keep named function identities patchable at poll points.
+  --debug           Save each failure's stack and variables for `nupp debug`.
+  --gpu-costs PATH  Write GPU operation costs and device timestamps to this
+                    JSONL file.
+  -h, --help        Show this help
+  --color[=WHEN]    When to color output: always, never, or auto
+  --no-color        Never color output
 ```
 
 The first non-option argument names the program. The remaining arguments,
