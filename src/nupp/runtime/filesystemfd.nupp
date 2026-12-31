@@ -15,9 +15,10 @@ export const DIRECTORY = 128
 export record Descriptor is own.Closeable
     @private _value: integer
     @private _closed: boolean
+    close: @nosuspend function(takes self: Descriptor): nil
 end
 
-function Descriptor.close(takes self): nil
+function Descriptor.close(takes self: Descriptor): nil
     local state = @unsafe own.release(self)
     if not state._closed then
         state._closed = true

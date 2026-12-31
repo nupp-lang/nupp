@@ -255,6 +255,7 @@ local record File is io.Reader, io.Writer
 
     @private _handle: integer
     @private _closed: boolean
+    close: @nosuspend function(takes self: File): nil
 end
 
 function File.scalar(takes self): affine(privateIo.ScalarStream)
@@ -436,7 +437,7 @@ function File.isreleased(borrows self): boolean
     return self._closed
 end
 
-function File.close(takes self): nil
+function File.close(takes self: File): nil
     local state = @unsafe own.release(self)
     if state._closed then
         return

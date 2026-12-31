@@ -101,6 +101,9 @@ local record TaskImpl
     _after: any
     _times: inspection.Times?
     inspectionId: integer?
+    isdone: @nosuspend function(TaskImpl): boolean
+    status: @nosuspend function(TaskImpl): string
+    cancel: @nosuspend function(TaskImpl, string?): boolean
 end
 
 type workers.Scope = contracts.Scope

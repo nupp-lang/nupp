@@ -87,6 +87,7 @@ export record File is io.Reader, io.Writer
 
     @private _handle: integer
     @private _closed: boolean
+    close: @nosuspend function(takes self: File): nil
 end
 
 --- Takes this file and adds scalar reads and writes at its shared cursor.
@@ -212,7 +213,7 @@ end
 
 byteio.readercompat(File as table)
 
-function File.close(takes self): nil
+function File.close(takes self: File): nil
     local state = @unsafe own.release(self)
     if state._closed then
         return
@@ -249,6 +250,7 @@ export record TemporaryPath is own.Closeable
     @private _closed: boolean
 
     metamethod __tostring: function(borrows self: TemporaryPath): string
+    close: @nosuspend function(takes self: TemporaryPath): nil
 end
 
 --- Returns the native path text.
@@ -280,7 +282,7 @@ function TemporaryPath.isreleased(self): boolean
     return self._closed
 end
 
-function TemporaryPath.close(takes self): nil
+function TemporaryPath.close(takes self: TemporaryPath): nil
     local state = @unsafe own.release(self)
     if state._closed then
         return

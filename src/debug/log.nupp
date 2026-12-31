@@ -340,38 +340,41 @@ local function renderline(
 end
 
 local record StderrSink is Sink
+    close: @nosuspend function(takes self: StderrSink): nil
 end
 
 function StderrSink.emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
     local _ = io.stderr:write(renderline(severity, module, line, message, nil))
 end
 
-function StderrSink.close(takes self): nil
+function StderrSink.close(takes self: StderrSink): nil
     local _ = @unsafe own.release(self)
 end
 
 local record CallbackSink is Sink
     @private callback: SinkCallback
+    close: @nosuspend function(takes self: CallbackSink): nil
 end
 
 function CallbackSink.emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
     self.callback(severity, module, line, message)
 end
 
-function CallbackSink.close(takes self): nil
+function CallbackSink.close(takes self: CallbackSink): nil
     local _ = @unsafe own.release(self)
 end
 
 local record WriterSink is Sink
     @private destination: affine(io.Writer)
     @private formatter: Formatter?
+    close: @nosuspend function(takes self: WriterSink): nil
 end
 
 function WriterSink.emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
     local _ = self.destination:write(renderline(severity, module, line, message, self.formatter))
 end
 
-function WriterSink.close(takes self): nil
+function WriterSink.close(takes self: WriterSink): nil
     self.destination:close()
 end
 
