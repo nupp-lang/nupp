@@ -22,22 +22,24 @@ made through it (a process pipe, a child's exit) parks the task like any
 other park, and the scheduler polls that wait's readiness sources whenever
 nothing else can run.
 ]]
-import nupp.runtime.pollcalls
-import nupp.runtime.reactor
-import nupp.runtime.operations
-import nupp.suspension
-import nupp.suspension.internal.coroutines
-import nupp.runtime.taskfailures
-import nupp.runtime.taskownership
-import nupp.runtime.taskqueue
-import nupp.workers.inspection
-import nupp.workers.progress
-import nupp.internal.metatable
-import nupp.runtime.taskcalls
-import nupp.runtime.provider.nativetime
-import nupp.suspension.internal
-import nupp.suspension.host
-import nupp.runtime.schedulerinspection
+
+local calls = require("nupp.runtime.taskcalls")
+local pollcalls = require("nupp.runtime.pollcalls")
+local reactor = require("nupp.runtime.reactor")
+const operations = require("nupp.runtime.operations")
+local nativeTimers = require("nupp.runtime.provider.nativetime")
+local suspension = require("nupp.suspension")
+local taskCancellation = require("nupp.suspension.cancellation")
+local coroutines = require("nupp.suspension.internal.coroutines")
+local readiness = require("nupp.suspension.internal.provider")
+local suspensionHost = require("nupp.suspension.host")
+local taskfailures = require("nupp.runtime.taskfailures")
+local taskownership = require("nupp.runtime.taskownership")
+local taskqueue = require("nupp.runtime.taskqueue")
+local inspection = require("nupp.workers.inspection")
+local schedulerInspection = require("nupp.runtime.schedulerinspection")
+local progress = require("nupp.workers.progress")
+local metatable = require("nupp.internal.metatable")
 
 -- The provider worker tasks run on, which a scope loads by name when it
 -- first starts one: a program that calls `work` carries it
@@ -69,8 +71,8 @@ local CANCEL: any = {}
 -- Cancellation
 ----------------------------------------------------------------------------
 
-local cancellation = suspension.cancellation.create
-local iscancelled = suspension.cancellation.is
+local cancellation = taskCancellation.create
+local iscancelled = taskCancellation.is
 
 ----------------------------------------------------------------------------
 -- Waiting and running
@@ -121,7 +123,7 @@ local function waitSource(): boolean
         end
         suspendCursor = suspendCursor % count + 1
         local entry = suspended[suspendCursor]
-        if entry ~= nil and internal.provider.waitOnce(entry.waiting) then
+        if entry ~= nil and readiness.waitOnce(entry.waiting) then
             return true
         end
     end
@@ -142,11 +144,11 @@ local function wait(milliseconds: number, poll: reactor.OwnerWait?): nil
     if milliseconds >= 1 and reactor.pending() == 0 and not nativeOwnerWork() and waitSource() then
         suspension.poll()
     elseif poll ~= nil then
-        ownerTurn(poll, (taskcalls.now() as number) + milliseconds)
+        ownerTurn(poll, (calls.now() as number) + milliseconds)
     elseif reactor.pending() > 0 then
-        reactor.wait((taskcalls.now() as number) + milliseconds)
+        reactor.wait((calls.now() as number) + milliseconds)
     else
-        taskcalls.sleep(milliseconds)
+        calls.sleep(milliseconds)
     end
 end
 
@@ -195,14 +197,14 @@ local function step(): nil
     end
     local poll = ownerWait
     if taskqueue.ready() > 0 and poll ~= nil and ownerWork() then
-        ownerTurn(poll, taskcalls.now() as number)
+        ownerTurn(poll, calls.now() as number)
     end
     if taskqueue.ready() > 0 then
         runReady()
         return
     end
     -- A source wakes its task through `wake`, whatever count it answers.
-    local polling = #suspended > 0 or nativetime.hasPending()
+    local polling = #suspended > 0 or nativeTimers.hasPending()
     if polling then
         suspension.poll()
         if taskqueue.ready() > 0 then
@@ -215,8 +217,8 @@ local function step(): nil
         if #suspended > 0
             and reactor.pending() == 0
             and not nativeOwnerWork()
-            and not internal.provider.hosted()
-            and not internal.provider.hasActiveSources()
+            and not readiness.hosted()
+            and not readiness.hasActiveSources()
         then
             local first = suspended[1]
             if first ~= nil then
@@ -239,18 +241,18 @@ local function step(): nil
         end
         error("nupp: nothing can wake this wait: every task is parked", 0)
     end
-    local now = taskcalls.now() as number
+    local now = calls.now() as number
     local at = taskqueue.timers[1].at as number
-    if at > now and not polling and owner == nil and reactor.pending() == 0 and #held == 0 and taskcalls.hasclock() then
+    if at > now and not polling and owner == nil and reactor.pending() == 0 and #held == 0 and calls.hasclock() then
         -- A supervised game's clock is its driver's, which steps it again then.
-        taskcalls.waituntil(at)
-        now = taskcalls.now() as number
+        calls.waituntil(at)
+        now = calls.now() as number
     elseif at > now and #held > 0 then
         reactor.wait(os.monotonic() + SOURCE_SLICE_MS)
-        now = taskcalls.now() as number
+        now = calls.now() as number
     elseif at > now then
         wait((polling or owner ~= nil) and math.min(at - now, SOURCE_SLICE_MS) or at - now, owner)
-        now = taskcalls.now() as number
+        now = calls.now() as number
     end
     fireDueTimers(now)
 end
@@ -260,12 +262,12 @@ end
 ----------------------------------------------------------------------------
 
 local current: @nosuspend function(): any = function(): any
-    local thread = taskcalls.current()
+    local thread = calls.current()
     if thread == nil then
         return nil
     end
 
-    return taskcalls.data(thread)
+    return calls.data(thread)
 end
 
 -- The innermost `nupp.snapshot.atomic` section of the code outside any task;
@@ -349,7 +351,7 @@ local function hostPark(operation: string, box: any): nil
             if signalled then
                 return 0
             end
-            local now = taskcalls.now() as number
+            local now = calls.now() as number
             local poll = ownerWait
             if poll ~= nil and nativeOwnerWork() then
                 reactor.waitOwner(poll, now)
@@ -357,7 +359,7 @@ local function hostPark(operation: string, box: any): nil
                 reactor.wait(now)
             end
             taskqueue.discardStaleTimers()
-            fireDueTimers(taskcalls.now() as number)
+            fireDueTimers(calls.now() as number)
             if box.done or taskqueue.ready() > 0 then
                 signalled = true
                 resume(true)
@@ -374,15 +376,15 @@ end
 
 local function drive(box: any, operation: string): nil
     while not box.done do
-        if not internal.provider.hosted() then
+        if not readiness.hosted() then
             step()
         elseif taskqueue.ready() == 0 then
             hostPark(operation, box)
-        elseif host.turnavailable() then
-            host.consumeturn()
+        elseif suspensionHost.turnavailable() then
+            suspensionHost.consumeturn()
             runReady()
         else
-            host.deferturn()
+            suspensionHost.deferturn()
         end
     end
 end
@@ -406,7 +408,7 @@ local function park(arm: function(any): nil, shielded: boolean, operation: strin
         end
         record.status = "parked"
         record.inspectionWaiter = waiter
-        local value = taskcalls.park()
+        local value = calls.park()
         record.inspectionWaiter = nil
         record.status = "running"
         if scope ~= nil then
@@ -443,19 +445,19 @@ end
 
 local function sleepuntil(deadline: number): nil
     checkDuration(deadline, "deadline")
-    if deadline <= (taskcalls.now() as number) then
+    if deadline <= (calls.now() as number) then
         return
     end
     local record = current()
-    if record == nil and bodyScope(record) == nil and internal.provider.hosted() then
-        nativetime.sleepuntil(deadline)
+    if record == nil and bodyScope(record) == nil and readiness.hosted() then
+        nativeTimers.sleepuntil(deadline)
         return
     end
     if not suspension.canSuspend() then
         error("nupp: time.sleep cannot suspend here", 0)
     end
-    if record == nil and bodyScope(record) == nil and taskcalls.hasclock() then
-        taskcalls.waituntil(deadline)
+    if record == nil and bodyScope(record) == nil and calls.hasclock() then
+        calls.waituntil(deadline)
         return
     end
     park(
@@ -470,7 +472,7 @@ end
 local function sleep(milliseconds: number): nil
     checkDuration(milliseconds, "sleep duration")
     if milliseconds > 0 then
-        sleepuntil((taskcalls.now() as number) + milliseconds)
+        sleepuntil((calls.now() as number) + milliseconds)
     end
 end
 
@@ -486,7 +488,7 @@ local INTERRUPTED = reactor.Completion(value = -2)
 -- A suspended wait parks its task through the reactor's park until the
 -- wait's own waker fires. A cancellation that wakes the park abandons the
 -- wait before it is raised. Either way the task stops counting as suspended.
-local function suspendpark(_: host.Handler, waiting: host.Waiting, cancel: function(): nil): nil
+local function suspendpark(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
     while not waiting:ready() do
         local answer = reactor.suspend(function(resume: reactor.Waker): function(): nil
             operations.change()
@@ -588,7 +590,7 @@ local function awaitRaw(frame: any, entry: any): nil
     end
 end
 
-local function parkRaw(frame: any, waiting: host.Waiting): nil
+local function parkRaw(frame: any, waiting: suspensionHost.Waiting): nil
     local thread = running()
     local entry: any = {thread = thread, waiting = waiting, queued = false}
     frame.continuations[thread] = entry
@@ -626,16 +628,16 @@ end
 -- continuation also ends, so the frame can resume it and wait on.
 local function parkFrame(
     frame: any,
-    handler: host.Handler,
-    waiting: host.Waiting,
+    handler: suspensionHost.Handler,
+    waiting: suspensionHost.Waiting,
     cancel: function(): nil,
-    outward: function(host.Handler, host.Waiting, function(): nil): nil
+    outward: function(suspensionHost.Handler, suspensionHost.Waiting, function(): nil): nil
 ): nil
     if next(frame.continuations) == nil and #frame.ready == 0 then
         outward(handler, waiting, cancel)
         return
     end
-    local combined = host.derive(
+    local combined = suspensionHost.derive(
         waiting,
         function(): boolean
             return #frame.ready > 0
@@ -646,7 +648,7 @@ local function parkFrame(
     )
     while not waiting:ready() do
         if #frame.ready > 0 then
-            internal.provider.beginning(waiting)
+            readiness.beginning(waiting)
         end
         if not serviceRaw(frame) then
             local parked, problem = pcall(outward, handler, combined, cancel)
@@ -662,21 +664,21 @@ end
 -- coroutines' waits are kept to be resumed with it.
 local function frameDriver(
     frame: any,
-    outward: function(host.Handler, host.Waiting, function(): nil): nil,
+    outward: function(suspensionHost.Handler, suspensionHost.Waiting, function(): nil): nil,
     canpark: function(): boolean
-): host.Handler
-    return host.Handler(
-        park = function(handler: host.Handler, waiting: host.Waiting, cancel: function(): nil): nil
+): suspensionHost.Handler
+    return suspensionHost.Handler(
+        park = function(handler: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
             if running() ~= frame.owner then
                 parkRaw(frame, waiting)
                 return
             end
             parkFrame(frame, handler, waiting, cancel, outward)
         end,
-        canpark = function(_: host.Handler): boolean
+        canpark = function(_: suspensionHost.Handler): boolean
             return canpark()
         end,
-        shutdown = function(_: host.Handler): nil
+        shutdown = function(_: suspensionHost.Handler): nil
             -- Closing has cancelled and woken every raw wait still outstanding.
             while serviceRaw(frame) do
             end
@@ -686,10 +688,10 @@ end
 
 -- A task's body, entered under the driver and leaving it however it ends.
 local function entered(body: any): any
-    local canpark = host.delegatedcanpark()
+    local canpark = suspensionHost.delegatedcanpark()
 
     return function(...: any): ...any
-        local handling = internal.provider.installscheduler(frameDriver(rawFrame(), suspendpark, canpark))
+        local handling = readiness.installscheduler(frameDriver(rawFrame(), suspendpark, canpark))
         local results = packed(pcall(body, ...))
         handling:close()
         if not results[1] then
@@ -822,7 +824,7 @@ runone = function(record: any): nil
     end
     record.started = true
     record.status = "running"
-    local answer = taskcalls.run(record.thread, value)
+    local answer = calls.run(record.thread, value)
     local code = answer[1]
     if code == RETURNED then
         settle(record, "done", answer)
@@ -914,7 +916,7 @@ local function open(limit: integer?, timeoutms: number?, inspect: boolean?, obse
     local owner = current()
     local deadline: number? = nil
     if timeoutms ~= nil then
-        deadline = (taskcalls.now() as number) + timeoutms
+        deadline = (calls.now() as number) + timeoutms
     end
     -- A scope inside another takes the earlier deadline.
     local opened = openedScopes(owner)
@@ -1016,7 +1018,7 @@ local function prepareChild(scope: any, name: string, body: any, arguments: any)
         checkScope(scope)
     end
 
-    return taskcalls.new(entered(body), arguments), lender
+    return calls.new(entered(body), arguments), lender
 end
 
 local function start(scope: any, name: any, body: any, arguments: any, releaseOnRefusal: boolean?): any
@@ -1047,7 +1049,7 @@ local function start(scope: any, name: any, body: any, arguments: any, releaseOn
         section = sectionHere(),
         index = #scope.children + 1
     }
-    taskcalls.setdata(thread, record)
+    calls.setdata(thread, record)
     scope.children[record.index] = record
     scope.live = scope.live + 1
     if lender ~= nil then
@@ -1364,13 +1366,13 @@ local function run(...: any): ...any
     end
     local scope = open(limit, timeoutms)
     -- The body's raw coroutines wait with it, and are cancelled when it leaves.
-    local parkOutward = host.delegatedpark()
+    local parkOutward = suspensionHost.delegatedpark()
 
-    local function outward(_: host.Handler, waiting: host.Waiting, cancel: function(): nil): nil
+    local function outward(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
         parkOutward(waiting, cancel)
     end
 
-    local handling = internal.provider.installscheduler(frameDriver(rawFrame(), outward, host.delegatedcanpark()))
+    local handling = readiness.installscheduler(frameDriver(rawFrame(), outward, suspensionHost.delegatedcanpark()))
     local installation: any = @unsafe own.release(handling)
     local answer = packed(pcall(body, scope))
     local released, releaseProblem = pcall(installation.close, installation)
@@ -1426,7 +1428,7 @@ export function race(takes bodies: {function(): any}): (any, integer?)
     local entered, entryProblem = pcall(function(): nil
         for index, body in ipairs(branches) do
             local thread = start(scope, "a racing branch", body, {[0] = 0})
-            local record = taskcalls.data(thread)
+            local record = calls.data(thread)
             record.raceIndex = index
         end
     end)
@@ -1476,7 +1478,7 @@ export function gather<T>(takes bodies: {function(): T}): ({T?}, {any})
     local entered, entryProblem = pcall(function(): nil
         for index, body in ipairs(branches) do
             local thread = start(scope, "branch " .. tostring(index), body, {[0] = 0})
-            records[index] = taskcalls.data(thread)
+            records[index] = calls.data(thread)
         end
     end)
     if not entered then
@@ -1518,7 +1520,7 @@ end
 ----------------------------------------------------------------------------
 
 local function taskof(thread: any): any
-    local record = taskcalls.data(thread)
+    local record = calls.data(thread)
     if record == nil then
         error("nupp: not a task", 3)
     end
@@ -1572,11 +1574,11 @@ local function closetask(thread: any): any
     return {[0] = 1, true}
 end
 
-ScopeMethods.inspect = schedulerinspection.scope
+ScopeMethods.inspect = schedulerInspection.scope
 
 local methods: any = {
     status = function(thread: any): string
-        local record = taskcalls.data(thread)
+        local record = calls.data(thread)
         if record == nil then
             return coroutine.status(thread)
         end
@@ -1595,7 +1597,7 @@ local methods: any = {
     end,
     await = await,
     inspect = function(thread: any): inspection.TaskSnapshot
-        return schedulerinspection.task(taskof(thread), inspection.now())
+        return schedulerInspection.task(taskof(thread), inspection.now())
     end,
     isdone = function(thread: any): boolean
         return final(taskof(thread).status)
@@ -1624,7 +1626,7 @@ local updateReport: @nosuspend function(
     string?
 ): nil = function(record: any, phase: string?, completed: number?, total: number?, unit: string?): nil
     if phase ~= nil or completed ~= nil or total ~= nil or unit ~= nil then
-        record.report = progress.update(record.report, phase, completed, total, unit, taskcalls.now() as number)
+        record.report = progress.update(record.report, phase, completed, total, unit, calls.now() as number)
     end
 end
 
@@ -1654,13 +1656,13 @@ local function checkpoint(phase: string?, completed: number?, total: number?, un
             workerReport(phase, completed, total, unit)
         end
         -- The main thread's stack lets what is runnable now run once.
-        if nativetime.hasPending() then
+        if nativeTimers.hasPending() then
             suspension.poll()
         end
         local count = taskqueue.ready()
         local poll = ownerWait
         if count == 0 and poll ~= nil and ownerWork() then
-            ownerTurn(poll, taskcalls.now() as number)
+            ownerTurn(poll, calls.now() as number)
         end
         for _ = 1, count do
             if taskqueue.ready() > 0 then
@@ -1690,7 +1692,7 @@ local function deadline(): number?
 end
 
 local threadMetatables: {table} = {{__index = methods}}
-taskcalls.install(threadMetatables, closetask)
+calls.install(threadMetatables, closetask)
 
 export function installCoroutineMetatable(library: table): nil
     threadMetatables[2] = {__index = library}
@@ -1768,7 +1770,7 @@ end
 
 --- Waits `milliseconds`, as `waitfor` waits.
 export function pause(milliseconds: number, shielded: boolean): nil
-    local deadline = (taskcalls.now() as number) + milliseconds
+    local deadline = (calls.now() as number) + milliseconds
     park(
         function(waiter: any): nil
             taskqueue.addtimer({at = deadline, waiter = waiter})
@@ -1847,7 +1849,7 @@ export function pendingOperations(): {operations.PendingOperation}
     for _, entry in ipairs(suspended) do
         add(entry.waiting)
     end
-    for _, waiting in ipairs(internal.provider.blocked()) do
+    for _, waiting in ipairs(readiness.blocked()) do
         add(waiting)
     end
     for _, section in ipairs(sections) do
@@ -1863,7 +1865,7 @@ end
 --- What a capture's drain leaves for a restored game: the waits the capture
 --- interrupts and the tasks the drain holds. Nil when there is neither.
 export function captureDrained(): any
-    local blocked = internal.provider.blocked()
+    local blocked = readiness.blocked()
     -- A restored game captured before its next step still has waits to fail.
     local parked: {any} = {table.unpack(interrupted or {})}
     for _, entry in ipairs(suspended) do
@@ -1926,7 +1928,7 @@ export function waitProblem(): string?
         return "the scheduler is changing its waits"
     elseif #sections > 0 then
         return "a nupp.snapshot.atomic section is running"
-    elseif not operations.interrupting() and (#suspended > 0 or #internal.provider.blocked() > 0) then
+    elseif not operations.interrupting() and (#suspended > 0 or #readiness.blocked() > 0) then
         return "a task waits on a suspension source"
     end
 
@@ -1958,7 +1960,7 @@ end
 
 --- Whether `thread` is a task's.
 export function istask(thread: thread): boolean
-    return taskcalls.data(thread) ~= nil
+    return calls.data(thread) ~= nil
 end
 
 --- Takes in what a restored game kept here: each coroutine's scopes, the
@@ -1993,5 +1995,5 @@ export const functions: {
     ["coroutine.run"] = run,
     ["coroutine.sleep"] = sleep,
     ["coroutine.sleepuntil"] = sleepuntil,
-    ["coroutine.wakeat"] = nativetime.wakeat
+    ["coroutine.wakeat"] = nativeTimers.wakeat
 }

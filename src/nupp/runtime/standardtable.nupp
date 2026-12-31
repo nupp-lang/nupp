@@ -25,19 +25,17 @@ record pools remain available on every backend.
 ]]
 
 --- @namespace table
-import nupp.util.internal.pool
 
-import nupp.runtime.hashset
-import nupp.array
-import nupp.runtime
-import nupp.array.internal.api
+local pool = require("nupp.util.internal.pool")
+
+local arrays = require("nupp.array")
 
 --- Mutable typed elements in packed or columnar storage.
 ---
 --- See [bytes.md](docs/learn/runtime/data/bytes.md) for managed and owned arrays.
-export type Array<T, const Layout: string = "packed"> = array.Array<T, Layout>
+export type Array<T, const Layout: string = "packed"> = arrays.Array<T, Layout>
 
-export const Array = api
+export const Array = require("nupp.array.internal.api")
 
 --- A pool of instances of a record or struct declaration.
 export type Pool<T> = pool.Pool<T>
@@ -52,7 +50,9 @@ export const Pool = pool.Pool
 --- @param source the table whose keys the view follows
 --- @return a live view of the keys
 export function keyset<K, V>(source: {@readonly [K]: V}): Set<K>
-    return runtime.keyset.view(source)
+    local keyviews = require("nupp.runtime.keyset")
+
+    return keyviews.view(source)
 end
 
 local function index(value: any, position: integer): integer
@@ -125,6 +125,8 @@ end
 --- @return the new set
 --- @raises string when an element is `nil` or NaN, or the hash is not an integer
 export function newhashset<T>(hash: function(T): integer, ...: T): Set<T>
+    local hashset = require("nupp.runtime.hashset")
+
     return hashset.new(hash, ...)
 end
 

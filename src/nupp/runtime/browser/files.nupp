@@ -1,19 +1,19 @@
 @!internal
-import nupp.runtime.systeminfo
-import nupp.runtime.browser.effects
-import io.internal.files.messages
-import bytes.span
-import nupp.suspension
-import nupp.io.internal
-import io.internal.files
-import nupp
-import nupp.io.internal.scalars
-import nupp.runtime.browser
-import nupp.mem
-import io.internal.files.contracts.{Entries}
 
+local byteapi = require("nupp.io.internal.bytes")
+
+const systeminfo = require("nupp.runtime.systeminfo")
+
+local effects = require("nupp.runtime.browser.effects")
+local messages = require("io.internal.files.messages")
 const paths = require("io.internal.path")
-local memory = browser.memory as any
+local appPaths = require("io.internal.files.path")
+local privateIo = require("nupp.io")
+local scalarAdapters = require("nupp.io.internal.scalars")
+local span = require("bytes.span")
+local suspension = require("nupp.suspension")
+local memory = require("nupp.runtime.browser.memory") as any
+const {type Entries} = require("io.internal.files.contracts")
 
 local pending: integer = 0
 local READ_SIZE: integer = 65536
@@ -27,10 +27,10 @@ local function unavailable(operation: string): string
 end
 
 local function descriptor(value: any, level: integer): any
-    if not files.path.is(value) then
+    if not appPaths.is(value) then
         error("nupp: browser file paths must come from an app path", level)
     end
-    local described = files.path.descriptor(value as paths.Path)
+    local described = appPaths.descriptor(value as paths.Path)
     if described.provider ~= "browser" then
         error("nupp: browser file paths must come from this browser provider", level)
     end
@@ -124,7 +124,7 @@ export function apppath(kind: string, organization: string, app: string): (paths
     if APP_KINDS[kind] == nil then
         return nil, "unknown app path kind"
     end
-    local path = files.path.browser(kind, organization, app)
+    local path = appPaths.browser(kind, organization, app)
     local value, reason = effect("create-directory", path)
     if reason ~= nil then
         return nil, reason
@@ -257,8 +257,8 @@ local record File is io.Reader, io.Writer
     @private _closed: boolean
 end
 
-function File.scalar(takes self): affine(nupp.io.ScalarStream)
-    return scalars.duplex(self)
+function File.scalar(takes self): affine(privateIo.ScalarStream)
+    return scalarAdapters.duplex(self)
 end
 
 function File.read(exclusive self, count: integer): (string?, string?)
@@ -266,8 +266,8 @@ function File.read(exclusive self, count: integer): (string?, string?)
         return nil, "the file is closed"
     end
     local wanted = math.min(positive(count, "File:read count", 2), READ_SIZE)
-    local destination = internal.bytes.Buffer.create(wanted)
-    local lease = internal.bytes.reserveAt(destination, 0, wanted)
+    local destination = byteapi.Buffer.create(wanted)
+    local lease = require("nupp.io.internal.bytes").reserveAt(destination, 0, wanted)
     local got: integer?
     local reason: string?
     do
@@ -306,13 +306,13 @@ end
 
 function File.readinto(
     exclusive self,
-    exclusive destination: internal.bytes.Buffer,
+    exclusive destination: byteapi.Buffer,
     offset: integer?,
     count: integer?
 ): (integer?, string?)
     local from = counted(offset or 0, "File:readinto offset", 2)
     local wanted = math.min(positive(count or READ_SIZE, "File:readinto count", 2), READ_SIZE)
-    local lease = internal.bytes.reserveAt(destination, from, wanted)
+    local lease = require("nupp.io.internal.bytes").reserveAt(destination, from, wanted)
     local got: integer?
     local reason: string?
     do
@@ -384,11 +384,11 @@ function File.size(borrows self): (integer?, io.Error?)
     end
     local value, reason = effect("file-size", nil, {handle = self._handle,})
     if value == nil then
-        return nil, nupp.io.toError(reason)
+        return nil, privateIo.toError(reason)
     end
     local size, invalid = protocol(value, "size", 0)
 
-    return size, nupp.io.toError(invalid, "invalid")
+    return size, privateIo.toError(invalid, "invalid")
 end
 
 function File.seek(exclusive self, offset: integer?, origin: messages.Origin?): (integer?, io.Error?)
@@ -406,11 +406,11 @@ function File.seek(exclusive self, offset: integer?, origin: messages.Origin?): 
         origin = whence,
     })
     if value == nil then
-        return nil, nupp.io.toError(reason)
+        return nil, privateIo.toError(reason)
     end
     local position, invalid = protocol(value, "position", 0)
 
-    return position, nupp.io.toError(invalid, "invalid")
+    return position, privateIo.toError(invalid, "invalid")
 end
 
 function File.position(exclusive self): (integer?, io.Error?)
@@ -463,7 +463,7 @@ local function closeOrphan(response: any): nil
     end
 end
 
-internal.bytes.readercompat(File as table)
+require("nupp.io.internal.bytes").readercompat(File as table)
 
 export function open(path: any, mode: messages.Mode?): (affine(File?), string?)
     local selected = mode or "r"
@@ -526,7 +526,7 @@ local function wholeWrite(path: any, bytes: any, mode: messages.Mode): (boolean,
     if type(bytes) == "string" then
         wrote, failure = file:write(bytes as string)
     else
-        local _, count = (mem.span as any).__sharedRef(bytes)
+        local _, count = (require("nupp.mem.span") as any).__sharedRef(bytes)
         if count == nil then
             file:close()
             pending = pending - 1
