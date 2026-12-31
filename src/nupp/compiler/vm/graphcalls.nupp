@@ -10,6 +10,7 @@ local escapeeffects = require("nupp.compiler.escapeeffects")
 local scalarintrinsics = require("nupp.compiler.scalarintrinsics")
 local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
+local membermodule = require("nupp.compiler.syntax.membermodule")
 
 local RAW_COROUTINE_MODULE = "nupp.runtime.rawcoroutine"
 
@@ -1674,15 +1675,13 @@ local function libraryName(call: any): string?
         and call.obj
         and call.obj.kind == "dotIndex"
         and call.obj.name
-        and call.obj.obj
-        and call.obj.obj.kind == "name"
-        and call.obj.obj.token
-        and call.obj.obj.token.definition
-        and corecallmodules[call.obj.obj.token.definition.requiredModule or ""] ~= nil
+        and corecallmodules[membermodule.of(call.obj) or ""] ~= nil
     then
-        -- A core call module's function: `calls.allocbytes(n)`.
-        name = tostring(corecallmodules[call.obj.obj.token.definition.requiredModule]) .. "." .. call.obj.name.text
-        rawConstructor = call.obj.obj.token.definition.requiredModule == RAW_COROUTINE_MODULE
+        -- A core call module's function: `calls.allocbytes(n)`, or through
+        -- its imported parent, `runtime.storagecalls.allocbytes(n)`.
+        local required = membermodule.of(call.obj)
+        name = tostring(corecallmodules[required or ""]) .. "." .. call.obj.name.text
+        rawConstructor = required == RAW_COROUTINE_MODULE
     elseif call and call.kind == "call" and call.obj and call.obj.namespacePath == "math.random" then
         -- `math.random` is also a standard module path, which the checker
         -- resolves as one: its root is then not the prelude's name.

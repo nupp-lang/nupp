@@ -11,7 +11,7 @@ local framecontract = require("nupp.compiler.vm.framecontract")
 
 local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
-local membermodule = require("nupp.compiler.vm.membermodule")
+local membermodule = require("nupp.compiler.syntax.membermodule")
 
 local exactKinds = {voidptr = true, int64 = true, uint64 = true, boolean = true, float32 = true, float64 = true}
 local projectedKinds = {int32 = true, uint32 = true}

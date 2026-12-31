@@ -203,7 +203,7 @@ for name in (
     [[
 aotblockguardtest aotbudgettest aotbuildtest aotchecktest aotclitest
 aotdifferentialtest aotexpressiontest aotincrementaltest aotmixedwidthtest aotnativeonlytest
-aotsimdconditiontest aotsymboltest aotvectorfieldtest apiidentitytest 
+aotsimdconditiontest aotsymboltest aotvectorfieldtest apiidentitytest parentimporttest 
 effectregiontest effecttransporttest eventschecktest ownershiptest comptimetest foldtest rendertest
 deriveprovidertest materializeirtest cdeftest cheadertest importctest
 perfbudgettest cachestamptest declaredmoduletest importtest incrementaltest releasedanswerstest edgestest parallelchecktest

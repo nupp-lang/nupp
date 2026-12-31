@@ -357,6 +357,7 @@ packtest                      | keep        | -                     | the checke
 parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | keep        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; keeps the process starts that test exit codes and signals
 paralleljobstest              | keep        | -                     | the checker: a running job refuses overlapping access, changes to its owners and escapes; disjoint regions and shared inputs are admitted
+parentimporttest              | keep        | -                     | the checker: a call through an imported folder goes to the same module and declaration as a call through the module's own import
 parsertest                    | keep        | -                     | the parser: protocol clauses before results keep the existing packs; protocol clauses after results have machine applicable fixes
 partitionworkloadtest         | port        | -                     | integration: serial and worker-copied game storage kernels produce the same rows
 pathtest                      | keep        | -                     | the standard library: `io.Path` through the real provider

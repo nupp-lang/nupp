@@ -1,6 +1,7 @@
 --[[
-Which module a dot read takes its member from, for the generators that compile
-the runtime's own modules.
+Which module a call or a member read goes to: the one question every pass that
+treats a module's members by name asks of a dot read, answered for both ways of
+writing it.
 
 `import nupp.runtime.vm.claims` binds `claims`, and `claims.queueOf` reads a
 member of the module that name holds: the name's definition says which

@@ -4,7 +4,7 @@ local testAssert = require("assert")
 -- its member from. The short form says it by the definition of the imported name;
 -- a path through an imported parent says it by what the checker recorded on the
 -- read, and its first name has no definition.
-local membermodule: any = loader("nupp.compiler.vm.membermodule")
+local membermodule: any = loader("nupp.compiler.syntax.membermodule")
 
 local M = {}
 

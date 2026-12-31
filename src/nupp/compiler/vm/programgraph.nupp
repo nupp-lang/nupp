@@ -1829,6 +1829,8 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     -- it starts: one site each, at the first path that names the module.
     local currentChunk: any = nil
     local loaded: {[any]: {[string]: any}} = {}
+    -- The names the folder imports of the module being collected bind.
+    local folderImports: {[string]: boolean} = {}
 
     -- One qualified source site, shared by eager paths and callable factories.
     local function qualifiedload(owner: any, module: any, node: any): any
@@ -2349,7 +2351,16 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     end
                     base = seen[name]
                 end
-                if not seen[node.qualifiedModule] then
+                -- A path through an imported folder (`import nupp.runtime.core`,
+                -- then `core.claims.queueOf`) stands where a `require` of the
+                -- module stood: it loads the module where it is read, once this
+                -- module's exports are made. Loaded as this module starts, two
+                -- modules that read each other would each start before the
+                -- other had anything to give.
+                local throughFolder = not projection
+                    and rootDefinition == nil
+                    and folderImports[root.token.text] == true
+                if not seen[node.qualifiedModule] and not throughFolder then
                     seen[
                         node.qualifiedModule
                     ] = eagerLoad(currentChunk, qualified, projection and projection.token or root.token, false)
@@ -3237,6 +3248,14 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     local stringbase = moduleNames[graph.libraryModule("string")]
     for _, module in ipairs(p.modules) do
         currentChunk = p.owners[module.chunk + 1]
+        folderImports = {}
+        for _, part in ipairs(module.parsed.root.blocks or {}) do
+            for _, stat in ipairs(part.stats or {}) do
+                if stat.kind == "localStmt" and stat.namespaceOnly and stat.names and stat.names[1] then
+                    folderImports[stat.names[1].text] = true
+                end
+            end
+        end
         if stringbase and stringbase ~= module and graph.mayTakeLibraryValue(module.parsed.root) then
             local seen = loaded[currentChunk] or {}
             loaded[currentChunk] = seen
