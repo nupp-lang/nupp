@@ -85,6 +85,14 @@ image size, bytes read, slot bytes written, patch time and signing time.
 Times are in milliseconds. See the
 [measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-11-one-buffer-edits).
 
+Use `SCALE_WORKERS=1 ./bin/nupp run bench/first-edit/scaling.nupp` to
+compare worker limits without launching native programs. The
+`workers_ms` rows give the target, unrelated module count, worker limit,
+sample number, fresh build, local edit and undo times, then background
+task counts for those three operations. This mode checks all fragments
+against one-worker builds. See the
+[worker measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-12-selection-batches).
+
 ## Borrowed calls and resume slots
 
 The [borrow driver](borrow.nupp) compiles the resume slot functions and

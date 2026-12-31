@@ -46,6 +46,7 @@ local function unchanged(r: session.Revision): session.Revision
     return {
         index = r.index,
         keyCount = 0,
+        tasks = 0,
         parent = r.entries,
         entries = r.entries,
         target = r.target,

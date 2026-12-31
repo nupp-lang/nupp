@@ -569,9 +569,13 @@ The editor still copies an array of slot references. The Darwin linker
 reads two images and spends most of the elapsed time signing and
 verifying the result.
 
-Next, measure the full edit through launch. Separate the cost of copying
-slot references, checking the old image, writing changed pages and
-signing the new image. Retain rejection of a stale or modified base
+[Milestone 12](unified-backend.md#milestone-12-selection-batches)
+measures the edit through first launch. It also batches native selection
+and avoids background tasks for simple returns and tail transfers.
+
+Next, isolate the cost of first launch on a newly signed executable.
+Measure slot reference copies, old image checks, page writes and signing
+separately. Retain rejection of a stale or modified base
 and verify the complete result against clean builds. A faster path
 must preserve snapshots held by earlier editor requests.
 

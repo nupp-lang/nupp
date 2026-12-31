@@ -108,4 +108,25 @@ end]]
     assert(#undo.checked == 0 and undo.proofs["app.run"] == proof)
 end
 
+function M.selectionBatches(): nil
+    local functions: {string} = {}
+    for i = 1, 259 do
+        local body = i == 1 and "1" or i <= 3 and "f1(x)" or "x + " .. tostring(i)
+        functions[i] = ("export function f%d(x: i64): i64 return %s end"):format(i, body)
+    end
+    local text = table.concat(functions, "\n")
+    local serial, parallel = store.new(), store.new()
+    local one = session.compile(text, "arm64", serial, nil, true, 1)
+    local four = session.compile(text, "arm64", parallel, nil, true, 4)
+    assert(one.tasks == 0 and four.tasks == 3)
+    assert(#one.selected == #functions and table.concat(one.selected, ",") == table.concat(four.selected, ","))
+    assert(table.concat(serial.order) == table.concat(parallel.order))
+    assert(store.snapshot(serial) == store.snapshot(parallel))
+    for i, entry in ipairs(one.entries) do
+        assert(four.entries[i].code == entry.code)
+    end
+    local warm = session.compile(text, "arm64", parallel, four, true, 4)
+    assert(warm.tasks == 0 and #warm.selected == 0 and #warm.changed == 0)
+end
+
 return M
