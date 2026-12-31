@@ -1,0 +1,78 @@
+import compiler.edit.ir
+import compiler.edit.image
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.store
+import compiler.edit.workspace
+
+const CODE = [[export function pick(x: i64, y: i64, z: i64): i64?
+    if x < 0 then return nil end
+    if x == 0 then return y end
+    return z
+end
+export function lookup(value: string): i64?
+    if value == "" then return 0 end
+    if "a\0b" == value then return -9223372036854775808 end
+    return nil
+end]]
+
+export function decisions(): nil
+    local files: modules.Sources = {fixture = CODE}
+    local declarations = modules.resolve("fixture", files)
+    local pick = ir.check(declarations[1].source, declarations[1], {})
+    local lookup = ir.check(declarations[2].source, declarations[2], {})
+    ir.verify(pick, {})
+    ir.verify(lookup, {})
+    assert(not pcall(ir.evaluateText, lookup, ""))
+    assert(not pcall(ir.evaluate, {pick = pick}, "pick", 0, 1, 2))
+    local alias = "local type Index = i64 local type Result = Index? export function get(x: Index): Result return x end"
+    local get = modules.resolve("aliases", {aliases = alias})[1]
+    local aliased = ir.check(alias, get, {})
+    assert(ir.evaluateOptional(aliased, 0, 0) == 0)
+    local accepted, reason = pcall(image.write, {get = aliased})
+    assert(not accepted and tostring(reason):find("wire signatures require plain i64 results", 1, true))
+    local returned = aliased.operations[#aliased.operations]
+    returned.y = ir.ABSENT
+    assert(not pcall(ir.verify, aliased, {}))
+    returned.y = 3
+    assert(not pcall(ir.verify, aliased, {}))
+
+    assert(ir.evaluateOptional(pick, -1, 5, 7, nil) == nil)
+    assert(ir.evaluateOptional(pick, 0, 0, 7, nil) == 0)
+    assert(ir.evaluateOptional(pick, 0, math.mininteger, 7, nil) == math.mininteger)
+    assert(ir.evaluateOptional(pick, 1, 7, 91, nil) == 91)
+    assert(ir.evaluateOptional(pick, 1, 7, 0, nil) == 0)
+    assert(ir.evaluateOptionalText(lookup, "") == 0)
+    assert(ir.evaluateOptionalText(lookup, "a\0b") == math.mininteger)
+    assert(ir.evaluateOptionalText(lookup, "a\0c") == nil)
+
+    local arm = session.compileDeclarations(declarations, "arm64", store.new(), nil, true, 1)
+    local x64 = session.compileDeclarations(declarations, "x86_64", store.new(), nil, true, 1)
+    assert(#arm.entries[1].code > 0 and #arm.entries[2].code > 0)
+    assert(#x64.entries[1].code > 0 and #x64.entries[2].code > 0)
+
+    for _, text in ipairs({
+        [[export function f(x: i64): i64 return nil end]],
+        [[export function f(x: i64): i64? return true end]],
+        [[export function f(x: i64): i64? return "x" end]]
+    }) do
+        assert(not pcall(session.compile, text, "arm64", store.new(), nil, true, 1), text)
+    end
+end
+
+export function dependencies(): nil
+    local original = "export function get(x: i64): i64 return x end"
+    local optional = "export function get(x: i64): i64? return nil end"
+    local app = "import model export function read(x: i64): i64 return model.get(x) end"
+    local work = workspace.open("app", "arm64", 1)
+    local baseline = assert(workspace.refresh(work, {model = original, app = app}))
+    assert(#baseline.entries == 2 and #baseline.selected == 2)
+
+    local ok, message = pcall(workspace.edit, work, "model", optional)
+    assert(not ok and tostring(message):find("expected an integer result", 1, true), tostring(message))
+    assert(work.current == baseline and work.files.model == original)
+
+    local unchanged = assert(workspace.refresh(work, {model = original, app = app}))
+    assert(#unchanged.selected == 0 and unchanged.entries == baseline.entries)
+    workspace.close(work)
+end

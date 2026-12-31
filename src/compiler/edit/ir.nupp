@@ -14,6 +14,10 @@ export const TEXT_EQ: integer = 39
 export const CALL: integer = 92
 export const BRANCH: integer = 125
 export const RETURN: integer = 127
+-- RETURN.y is zero for an ordinary result. Optional leaves retain a
+-- separate tag so every i64 payload, including zero, remains available.
+export const PRESENT: integer = 1
+export const ABSENT: integer = 2
 export const I64: integer = 0
 export const BOOL: integer = 1
 export const TEXT: integer = 4
@@ -138,8 +142,14 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
     if d.textInput and (arity ~= 1 or mask ~= 0 or d.boolResult or d.arrayMask or d.structInputs) then
         tokens.reject(text, d.first, "expected a string decision signature")
     end
-    local leaf = arity > 2 or d.boolResult or d.textInput
-    if #d.actions > 0 or arithmetic.classify(d.body[1].op) ~= 0 then
+    if d.optionalResult then
+        if d.boolResult or d.structInputs then
+            tokens.reject(text, d.first, "expected integer or string inputs and an optional i64 result")
+        end
+        source.requireDecision(d)
+    end
+    local leaf = arity > 2 or d.boolResult or d.textInput or d.optionalResult
+    if #d.actions > 0 or arithmetic.classify(d.body[1].op) ~= nil then
         if leaf then
             tokens.reject(text, d.first, "expected a pure decision")
         end
@@ -166,7 +176,14 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
             end
             tail(text, d, b, s, known)
         elseif s.op == "return" then
-            emit(b, RETURN, value(text, d, b, s.left, d.boolResult and BOOL or I64), 0, s.left)
+            local payload = s.left
+            local tag = d.optionalResult and PRESENT or 0
+            if d.optionalResult and payload.text == "nil" then
+                payload = {text = "0", at = payload.at}
+                tag = ABSENT
+            end
+            local id = value(text, d, b, payload, d.boolResult and BOOL or I64)
+            emit(b, RETURN, id, tag, s.left)
         else
             local condition, flip = test(text, d, b, s)
             local edge = #b.edges
@@ -189,6 +206,7 @@ export function verify(b: Body, known: Signatures): nil
     local stringLeaf = b.arity == 1 and b.types[1] == TEXT
     local predicate = false
     local result: integer? = nil
+    local optional: boolean? = nil
     for i = 1, b.arity do
         assert(stringLeaf or b.types[i] == I64 or b.types[i] == BOOL)
         predicate = predicate or b.types[i] == BOOL
@@ -251,10 +269,26 @@ export function verify(b: Body, known: Signatures): nil
                     known[b.names[nextOp]] == op.y
                     and b.operations[nextOp + 1].kind == RETURN
                     and b.operations[nextOp + 1].x == op.result
+                    and b.operations[nextOp + 1].y == 0
                 )
             else
-                assert(kind == RETURN and valid(op.x) and op.y == 0)
+                assert(kind == RETURN and valid(op.x))
+                local tagged = op.y ~= 0
+                assert(optional == nil or optional == tagged)
+                optional = tagged
                 local returned = b.types[op.x + 1]
+                if tagged then
+                    assert(returned == I64 and not predicate and (op.y == PRESENT or op.y == ABSENT))
+                    if op.y == ABSENT then
+                        local payload = b.operations[nextOp - 1]
+                        assert(
+                            j == 2
+                            and payload.kind == CONSTANT
+                            and payload.result == op.x
+                            and b.numbers[nextOp - 1] == 0
+                        )
+                    end
+                end
                 assert(result == nil or result == returned)
                 result = returned
             end
@@ -270,15 +304,16 @@ end
 
 -- The native ABI passes a boolean as one canonical word. Check even
 -- arguments skipped by short-circuiting before entering the first block.
-export function evaluate(
+local function run(
+    b: Body,
     program: {[string]: Body},
-    entry: string,
+    text: string?,
+    optional: boolean,
     x: integer,
     y: integer,
     z: integer?,
     w: integer?
-): integer
-    local b: Body = assert(program[entry])
+): integer?
     local values: {integer} = {x, y}
     assert((z ~= nil) == (b.arity >= 3) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
     if z ~= nil then
@@ -293,12 +328,14 @@ export function evaluate(
     local block: integer, condition = 1, false
     while true do
         assert(not b.framed, "use a task to evaluate a framed function")
-        assert(b.types[1] ~= TEXT, "use evaluateText for a string decision")
+        assert((b.types[1] == TEXT) == (text ~= nil), "wrong decision input type")
         local row = b.blocks[block]
         for i = row.first + 1, row.first + row.count do
             local op = b.operations[i]
             if op.kind == CONSTANT then
                 values[op.result + 1] = b.numbers[i]
+            elseif op.kind == TEXT_EQ then
+                condition = text == b.names[i]
             elseif op.kind == COMPARE then
                 local a, other = values[op.x + 1], values[op.y + 1]
                 condition = b.names[i] == "lt" and a < other or b.names[i] == "eq" and a == other
@@ -308,22 +345,43 @@ export function evaluate(
             elseif op.kind == BRANCH then
                 block = b.edges[op.y + (condition and 1 or 2)] + 1
             else
+                assert(op.kind == RETURN and (op.y ~= 0) == optional, "wrong decision result type")
+                if op.y == ABSENT then
+                    return nil
+                end
                 return values[op.x + 1]
             end
         end
     end
 end
 
-export function evaluateText(b: Body, value: string): integer
-    assert(not b.framed and b.types[1] == TEXT and textliteral.valid(value))
+export function evaluate(
+    program: {[string]: Body},
+    entry: string,
+    x: integer,
+    y: integer,
+    z: integer?,
+    w: integer?
+): integer
+    local b = assert(program[entry])
+    return assert(run(b, program, nil, false, x, y, z, w))
+end
+
+export function evaluateOptional(b: Body, x: integer, y: integer, z: integer?, w: integer?): integer?
     verify(b, {})
-    local block: integer = 1
-    while true do
-        local i = b.blocks[block].first + 1
-        if b.operations[i].kind == CONSTANT then
-            return b.numbers[i]
-        end
-        local edge = b.operations[i + 1].y
-        block = b.edges[edge + (value == b.names[i] and 1 or 2)] + 1
-    end
+    return run(b, {}, nil, true, x, y, z, w)
+end
+
+local function runText(b: Body, text: string, optional: boolean): integer?
+    assert(not b.framed and b.types[1] == TEXT and textliteral.valid(text))
+    verify(b, {})
+    return run(b, {}, text, optional, 0, 0)
+end
+
+export function evaluateText(b: Body, value: string): integer
+    return assert(runText(b, value, false))
+end
+
+export function evaluateOptionalText(b: Body, value: string): integer?
+    return runText(b, value, true)
 end

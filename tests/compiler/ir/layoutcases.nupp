@@ -274,7 +274,7 @@ export function same(x: model.Index): model.Index return x end]]
     )
     local wrong = other:gsub("Index = i64", "Index = string")
     local valid, reason = pcall(workspace.edit, w, "model", wrong)
-    assert(not valid and tostring(reason):find("expected an i64 result type", 1, true), tostring(reason))
+    assert(not valid and tostring(reason):find("expected an i64 or i64? result type", 1, true), tostring(reason))
     assert(w.current == retargeted)
     workspace.close(w)
 

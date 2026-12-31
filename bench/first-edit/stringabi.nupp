@@ -23,6 +23,10 @@ local function launch(exe: link.Executable, expected: string): nil
     arrayprobes.launch(exe.path, expected)
 end
 
+local function result(kind: integer?): string
+    return binary.wide(kind or 0) .. binary.wide(kind and 1 or 0)
+end
+
 local function production(target: native.Target): nil
     local path = ".nupp/arithmetic_text_" .. target
     local files = realmodules.capture(ROOT)
@@ -31,20 +35,21 @@ local function production(target: native.Target): nil
     local probes: {macho.Probe} = {}
     local coldOutput, editedOutput = "", ""
     for _, value in ipairs({"+", "-", "*", "++", "+\0", "", "é", string.rep("+", 32)}) do
-        probes[#probes + 1] = {name = ENTRY, x = 0, y = 0, text = value}
-        coldOutput ..= binary.wide(arithmetic.classify(value))
-        local after = value == "+" and 0 or (value == "++" and arithmetic.classify("+") or arithmetic.classify(value))
-        editedOutput ..= binary.wide(after)
+        probes[#probes + 1] = {name = ENTRY, optionalResult = true, x = 0, y = 0, text = value}
+        coldOutput ..= result(arithmetic.classify(value))
+        local after = value == "+" and "++" or value == "++" and "+" or value
+        editedOutput ..= result(arithmetic.classify(after))
     end
     local cold = assert(workspace.refresh(work, files))
     local first = link.update(path, cold, probes, nil)
     launch(first, coldOutput)
-    rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0})
-    rejects(path .. "_reject", cold, {name = ENTRY, x = 1, y = 0, text = ""})
-    rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0, z = 0, text = ""})
-    rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0, text = "", mode = "finish"})
+    rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0, text = "+"})
+    rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 0, y = 0})
+    rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 1, y = 0, text = ""})
+    rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 0, y = 0, z = 0, text = ""})
+    rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 0, y = 0, text = "", mode = "finish"})
 
-    rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0, text = string.char(0xff)})
+    rejects(path .. "_reject", cold, {name = ENTRY, optionalResult = true, x = 0, y = 0, text = string.char(0xff)})
     local edited, changes = original:gsub([["%+"]], [["++"]])
     assert(changes == 1, "classifier has no unique addition comparison")
     local changed = assert(workspace.edit(work, ROOT, edited))
@@ -116,10 +121,41 @@ end]]
     workspace.close(w)
 end
 
+local function registers(target: native.Target): nil
+    local path = ".nupp/optional_registers_" .. target
+    local files: modules.Sources = {
+        fixture = [[export function pick(x: i64, y: i64, z: i64): i64?
+    if x < 0 then return nil end
+    if x == 0 then return y end
+    return z
+end
+export function ordinary(x: i64): i64 return x end]]
+    }
+    local probes: {
+        macho.Probe
+    } = {
+        {name = "fixture.pick", x = -1, y = 4, z = 9, optionalResult = true},
+        {name = "fixture.pick", x = 0, y = 0, z = 9, optionalResult = true},
+        {name = "fixture.pick", x = 0, y = math.mininteger, z = 9, optionalResult = true},
+        {name = "fixture.pick", x = 1, y = 4, z = 91, optionalResult = true},
+        {name = "fixture.pick", x = 1, y = 4, z = 0, optionalResult = true}
+    }
+    local work = workspace.open("fixture", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    launch(
+        link.update(path, revision, probes, nil),
+        result(nil) .. result(0) .. result(math.mininteger) .. result(91) .. result(0)
+    )
+    rejects(path .. "_reject", revision, {name = "fixture.pick", x = 0, y = 0, z = 0})
+    rejects(path .. "_reject", revision, {name = "fixture.ordinary", x = 0, y = 0, optionalResult = true})
+    workspace.close(work)
+end
+
 local function run(target: native.Target): nil
     production(target)
     exactBytes(target)
     longLiteral(target)
+    registers(target)
     print("string ABI native probes", target)
 end
 

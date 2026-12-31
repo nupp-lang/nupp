@@ -51,6 +51,7 @@ export type Layout = {
 }
 local type Layouts = {[string]: Layout}
 export type Declaration = {
+    optionalResult: boolean?,
     textInput: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
     resultType: tokens.Token?,
@@ -146,6 +147,11 @@ local function statement(
     local branch = continuation or take(c, "if")
     if not branch then
         expect(c, "return")
+    end
+    if not branch and c.token.text == "nil" then
+        local absent = advance(c)
+        body[id] = {left = absent, op = "return", right = absent, yes = 0, no = 0, arguments = {}}
+        return id
     end
     local value = branch and parameter and c.token.literal ~= nil and advance(c) or operand(c)
     local item: tokens.Statement = {left = value, op = "return", right = value, yes = 0, no = 0, arguments = {}}
@@ -790,6 +796,7 @@ export function parseModule(text: string): Module
         if not booleanResult and not take(c, "i64") then
             resultType = namedType(c)
         end
+        local optionalResult = not booleanResult and take(c, "?")
         if textInput and (#params ~= 1 or booleanResult) then
             reject(text, fn.at, "expected a single string parameter and an i64 result")
         end
@@ -808,6 +815,9 @@ export function parseModule(text: string): Module
             statement(c, body, 1, textInput)
         end
         for _, s in ipairs(body) do
+            if s.op == "return" and s.left.text == "nil" and not optionalResult and not resultType then
+                reject(text, s.left.at, "nil requires an optional result")
+            end
             structured = structured
                 or bitwise.operators[s.op] ~= nil
                 or structuredOperand(s.left)
@@ -832,6 +842,7 @@ export function parseModule(text: string): Module
             public = public,
             parameters = params,
             textInput = textInput and true or nil,
+            optionalResult = optionalResult or nil,
             parameterTypes = parameterTypes,
             resultType = resultType,
             suspended = suspended or nil,
@@ -847,7 +858,7 @@ export function parseModule(text: string): Module
             inputs = inputs,
             first = first
         }
-        if #params > 2 or booleanResult or textInput then
+        if #params > 2 or booleanResult or textInput or optionalResult then
             requireDecision(result[#result])
         end
     end

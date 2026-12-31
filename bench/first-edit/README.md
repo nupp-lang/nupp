@@ -145,7 +145,9 @@ outside the timers.
 The [string driver](stringabi.nupp) passes borrowed UTF-8 inputs to the
 production arithmetic classifier. It checks an edit and undo, then
 exercises embedded zeros, a changed input of the same length and jumps
-over a long literal. See the [calling convention](../../specs/design/planning/rewrite-core/unified-backend.md#borrowed-string-input).
+over a long literal. A separate leaf returns an absent integer, zero,
+the signed minimum or another input. Each optional result writes its
+payload followed by the presence flag. See the [calling convention](../../specs/design/planning/rewrite-core/unified-backend.md#borrowed-string-input).
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The

@@ -3,7 +3,7 @@ export const ADD: integer = 7
 export const SUB: integer = 8
 export const MUL: integer = 9
 
-export function classify(op: string): integer
+export function classify(op: string): integer?
     if op == "+" then
         return ADD
     elseif op == "-" then
@@ -12,5 +12,5 @@ export function classify(op: string): integer
         return MUL
     end
 
-    return 0
+    return nil
 end

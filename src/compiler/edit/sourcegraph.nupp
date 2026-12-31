@@ -144,7 +144,7 @@ export function lower(d: source.Declaration): control.Graph
         if right then
             local op = assert(sub.op)
             local offset = readScalar(s, {text = right.text, at = right.at})
-            index = emit(arithmetic.classify(op), index, offset, op, assert(sub.operatorAt))
+            index = emit(assert(arithmetic.classify(op)), index, offset, op, assert(sub.operatorAt))
         end
 
         return owner, index
@@ -186,7 +186,7 @@ export function lower(d: source.Declaration): control.Graph
             tokens.reject(d.source, assert(e.operatorAt), "expected checked addition or subtraction in scalar graph")
         end
 
-        return emit(arithmetic.classify(e.op), x, read(s, e.right), e.op, assert(e.operatorAt))
+        return emit(assert(arithmetic.classify(e.op)), x, read(s, e.right), e.op, assert(e.operatorAt))
     end
 
     local function edge(): integer

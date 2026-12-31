@@ -18,6 +18,7 @@ export type Entry = {
     arity: integer?,
     boolMask: integer?,
     textInput: boolean?,
+    optionalResult: boolean?,
     arrayMask: integer?,
     growth: boolean?,
     key: string,
@@ -37,7 +38,7 @@ local type Index = {
     known: ir.Signatures,
     slots: native.Slots,
     masks: {[string]: integer},
-    predicates: {[string]: boolean},
+    nonIntegerResults: {[string]: boolean},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
     growthCount: integer
@@ -88,7 +89,7 @@ export function failure(r: Revision, entry: string, site: integer): string
     if site > 0 and d.source:sub(at, at + 3) == "push" then
         return tokens.diagnostic(d.source, at, "array growth failed in " .. d.name)
     end
-    assert(site > 0 and arithmetic.classify(op) ~= 0)
+    assert(site > 0 and arithmetic.classify(op) ~= nil)
 
     return tokens.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
 end
@@ -134,13 +135,13 @@ local function summary(
             flags = flags | FAILS
         end
         for _, arg in ipairs(a.args) do
-            if arithmetic.classify(arg.op) ~= 0 or arg.left.bracket or arg.right.bracket then
+            if arithmetic.classify(arg.op) ~= nil or arg.left.bracket or arg.right.bracket then
                 flags = flags | FAILS
             end
         end
     end
     for _, s in ipairs(d.body) do
-        if arithmetic.classify(s.op) ~= 0 or s.left.bracket or s.right.bracket then
+        if arithmetic.classify(s.op) ~= nil or s.left.bracket or s.right.bracket then
             flags = flags | FRAMED | FAILS
         end
         if s.op == "call" then
@@ -181,6 +182,9 @@ local function identity(
         tostring(flags),
         d.text
     }
+    if d.optionalResult then
+        parts[#parts + 1] = "optional-i64-v1"
+    end
     if d.textInput then
         parts[#parts + 1] = "borrowed-utf8-v1"
     end
@@ -399,7 +403,7 @@ local function newIndex(): Index
         known = {},
         slots = {},
         masks = {},
-        predicates = {},
+        nonIntegerResults = {},
         aggregates = {},
         safeCalls = {},
         growthCount = 0
@@ -412,7 +416,7 @@ local function scalarCall(index: Index, text: string, target: tokens.Token): nil
     if index.aggregates[target.text] then
         tokens.reject(text, target.at, "cannot pass scalar arguments to " .. target.text)
     end
-    if index.predicates[target.text] then
+    if index.nonIntegerResults[target.text] then
         tokens.reject(text, target.at, "expected an integer result")
     end
 end
@@ -478,7 +482,8 @@ local function compileBodies(
         local base = i * macho.SLOT
         if reuse
             and (
-                index.predicates[d.name] ~= d.boolResult
+                index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult)
+                or revision.entries[i].optionalResult ~= d.optionalResult
                 or index.aggregates[d.name] ~= (d.structInputs or d.textInput)
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].boolMask ~= d.boolMask
@@ -503,8 +508,8 @@ local function compileBodies(
             if d.structInputs or d.textInput then
                 index.aggregates[d.name] = true
             end
-            if d.boolResult then
-                index.predicates[d.name] = true
+            if d.boolResult or d.optionalResult then
+                index.nonIntegerResults[d.name] = true
             end
         end
         local key = identity(cache, d, known, slots, base, target, share, flags, effects, masks)
@@ -580,6 +585,7 @@ local function compileBodies(
             growth = growth,
             arity = #d.parameters,
             textInput = d.textInput,
+            optionalResult = d.optionalResult,
             boolMask = d.boolMask
         }
     end

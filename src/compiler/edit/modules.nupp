@@ -250,6 +250,10 @@ local function bind(
         d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
+        elseif s.op == "return" and s.left.text == "nil" then
+            if not d.optionalResult then
+                tokens.reject(d.source, s.left.at, "nil requires an optional result")
+            end
         elseif d.textInput and s.op ~= "return" then
             local other = s.right
             if other.literal == nil then
@@ -285,7 +289,7 @@ local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope
     local values: {string} = {}
     for _, t in ipairs(code) do
         local kind = arithmetic.classify(t.text)
-        if kind == 0 then
+        if kind == nil then
             local value = constantValue(text, t, names)
             if not value then
                 tokens.reject(text, t.at, "expected an integer constant, got " .. t.text)
@@ -502,6 +506,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.noraise ~= d.noraise
             or before.boolMask ~= d.boolMask
             or before.boolResult ~= d.boolResult
+            or before.optionalResult ~= d.optionalResult
             or before.textInput ~= d.textInput
             or before.arrayMask ~= d.arrayMask
             or #before.parameters ~= #d.parameters
