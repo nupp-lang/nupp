@@ -17,6 +17,7 @@ factory call and retained for later operations.
 import nupp.digest.internal.catalog
 import nupp.digest.internal.digestprovider
 import nupp.digest.internal.contracts
+import nupp.digest.internal.context
 import bytes.span.{Span}
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.digest"
@@ -40,7 +41,7 @@ end
 --- @return the unfinished incremental context
 function DigestFormat.create(self): Digest
     local state = self.implementation:create()
-    return require("nupp.digest.internal.context").wrap(state, self.name, self.digestsize)
+    return context.wrap(state, self.name, self.digestsize)
 end
 
 --- Computes a complete value and closes its context.

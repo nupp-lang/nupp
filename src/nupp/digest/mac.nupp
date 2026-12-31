@@ -1,6 +1,7 @@
 @!internal
 import nupp.digest.internal.catalog
 import nupp.digest.internal.macprovider
+import nupp.digest.internal.context
 import bytes.span.{Span}
 import nupp.digest.internal.contracts.{Digest}
 
@@ -26,7 +27,7 @@ end
 --- @return the unfinished incremental context
 function MacFormat.create(self, key: string): Mac
     local state = self.implementation:create(key)
-    return require("nupp.digest.internal.context").wrap(state, self.name, self.digestsize)
+    return context.wrap(state, self.name, self.digestsize)
 end
 
 --- Computes a complete value and closes its context.
