@@ -223,7 +223,6 @@ local MODULES: {[string]: {
 }
 
 local BROWSER_IMPLEMENTATIONS = {
-    ["nupp.runtime.browser.crc"] = true,
     ["nupp.runtime.browser.system"] = true,
     ["nupp.runtime.browser.host"] = true,
     ["nupp.runtime.browser.webgpu.internal"] = true,

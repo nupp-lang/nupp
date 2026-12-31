@@ -124,10 +124,6 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/runtime/provider/nativefiles.nupp"
     },
     {
-        source = "src/nupp/runtime/provider/nativegpurelease.nupp",
-        output = "nupp/compiler/nupp/runtime/provider/nativegpurelease.nupp"
-    },
-    {
         source = "src/nupp/runtime/provider/nativegpu.nupp",
         output = "nupp/compiler/nupp/runtime/provider/nativegpu.nupp"
     },
@@ -444,7 +440,6 @@ local RESOURCES = {
         source = "src/nupp/runtime/provider/nativecrc.nupp",
         output = "nupp/compiler/nupp/runtime/provider/nativecrc.nupp"
     },
-    {source = "src/nupp/runtime/browser/crc.nupp", output = "nupp/compiler/nupp/runtime/browser/crc.nupp"},
     {source = "src/nupp/compression.nupp", output = "nupp/compiler/nupp/compression.nupp"},
     {source = "src/nupp/snapshot.nupp", output = "nupp/compiler/nupp/snapshot.nupp"},
     {source = "src/nupp/compression/contracts.nupp", output = "nupp/compiler/nupp/compression/contracts.nupp"},
@@ -566,7 +561,6 @@ local RESOURCES = {
     {source = "src/nupp/runtime/browser/uri.nupp", output = "nupp/compiler/nupp/runtime/browser/uri.nupp"},
     {source = "src/nupp/io/uri/whatwg.nupp", output = "nupp/compiler/nupp/io/uri/whatwg.nupp"},
     {source = "src/nupp/io/uri/provider.nupp", output = "nupp/compiler/nupp/io/uri/provider.nupp"},
-    {source = "src/nupp/runtime/browser/init.nupp", output = "nupp/compiler/nupp/runtime/browser/init.nupp"},
     {source = "src/nupp/compiler/init.nupp", output = "nupp/compiler/nupp/compiler/init.nupp"},
     {source = "src/nupp/compiler/hostpid.nupp", output = "nupp/compiler/nupp/compiler/hostpid.nupp"},
     {source = "src/nupp/compiler/nativehash.nupp", output = "nupp/compiler/nupp/compiler/nativehash.nupp"},
@@ -613,7 +607,6 @@ local RESOURCES = {
     {source = "src/nupp/runtime/temporaryhooks.nupp", output = "nupp/compiler/nupp/runtime/temporaryhooks.nupp"},
     {source = "src/nupp/compiler/corecdecl.nupp", output = "nupp/compiler/nupp/compiler/corecdecl.nupp"},
     {source = "src/nupp/compiler/nativecdecl.nupp", output = "nupp/compiler/nupp/compiler/nativecdecl.nupp"},
-    {source = "src/nupp/generator.nupp", output = "nupp/compiler/nupp/generator.nupp"},
     {source = "src/nupp/runtime/files.nupp", output = "nupp/compiler/nupp/runtime/files.nupp"},
     {source = "src/nupp/runtime/processes.nupp", output = "nupp/compiler/nupp/runtime/processes.nupp"},
     {
