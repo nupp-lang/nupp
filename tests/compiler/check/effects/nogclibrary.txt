@@ -1,3 +1,4 @@
+compiler.edit.allocation home
 compiler.edit.cons charge grows 1
 compiler.edit.cons triple
 compiler.edit.flow arithmetic

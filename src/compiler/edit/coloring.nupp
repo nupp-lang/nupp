@@ -1,0 +1,117 @@
+-- Dense interference masks for the bounded scalar graph. Collapse an
+-- affinity only if no pair in the two groups can be live together.
+import compiler.edit.ir
+import compiler.edit.flow
+import compiler.edit.machine
+
+-- 0..32 are private words including the parallel-copy scratch. Four
+-- volatile colors and four preserved colors exclude A, B and ABI state.
+export const FIRST: integer = 33
+export const PRESERVED: integer = 37
+export const LIMIT: integer = 41
+export type Homes = {[integer]: integer}
+
+export function assign(f: machine.Function, available: integer): (Homes, integer)
+    assert(available >= 0 and available <= 4)
+    local g = f.graph
+    local n = #g.body.types
+    local clash: Homes, members: Homes = {}, {}
+    local across: integer, pinned: integer = 0, 0
+    for v = 0, n - 1 do
+        clash[v], members[v] = 0, 1 << v
+        if f.facts.literals[v] ~= nil or g.body.types[v + 1] ~= ir.I64 then
+            pinned = pinned | (1 << v)
+        end
+    end
+
+    local function simultaneous(live: integer): nil
+        for v = 0, n - 1 do
+            if live & (1 << v) ~= 0 then
+                clash[v] = assert(clash[v]) | live
+            end
+        end
+    end
+
+    for i, block in ipairs(f.blocks) do
+        local start = f.facts.incoming[i]
+        for _, v in ipairs(g.parameters[i]) do
+            start = start | (1 << v)
+        end
+        simultaneous(start)
+        local waits = g.waits
+        if waits and waits[i] then
+            -- The suspension ABI uses fixed homes on both sides of a
+            -- transfer. All other regions still participate in coloring.
+            local dest = g.body.edges[block[#block].edge] + 1
+            pinned = pinned | f.facts.outgoing[i] | f.facts.incoming[dest]
+        end
+        for _, ins in ipairs(block) do
+            local defined = ins.result < 0 and 0 or 1 << ins.result
+            simultaneous(ins.after | defined)
+            if ins.kind == ir.CALL then
+                across = across | (ins.after & ~defined)
+            end
+            local before = ins.after & ~defined
+            if ins.x >= 0 then
+                before = before | (1 << ins.x)
+            end
+            if ins.y >= 0 then
+                before = before | (1 << ins.y)
+            end
+            simultaneous(before)
+        end
+    end
+
+    local function combine(a: integer, b: integer): nil
+        local x, y = assert(members[a]), assert(members[b])
+        if x == y or (x | y) & pinned ~= 0 or assert(clash[a]) & y ~= 0 then
+            return
+        end
+        local conflicts = assert(clash[a]) | assert(clash[b])
+        for v = 0, n - 1 do
+            if (x | y) & (1 << v) ~= 0 then
+                members[v], clash[v] = x | y, conflicts
+            end
+        end
+    end
+
+    -- Prefer removing loop edge copies to removing a single local move.
+    for e = #g.arguments, 1, -1 do
+        local params = g.parameters[g.body.edges[e] + 1]
+        for j, v in ipairs(g.arguments[e]) do
+            combine(params[j], v)
+        end
+    end
+    for _, block in ipairs(f.blocks) do
+        for _, ins in ipairs(block) do
+            if ins.kind == flow.ADD then
+                combine(ins.result, ins.x)
+            end
+        end
+    end
+
+    local homes: Homes, occupied: Homes = {}, {}
+    local assigned: integer, saved: integer = pinned, 0
+    for v = 0, n - 1 do
+        if assigned & (1 << v) == 0 then
+            local group = assert(members[v])
+            local first = across & group ~= 0 and PRESERVED or FIRST
+            for color = first, PRESERVED + available - 1 do
+                local taken = occupied[color] or 0
+                if taken & assert(clash[v]) == 0 then
+                    occupied[color] = taken | group
+                    saved = math.max(saved, color - PRESERVED + 1)
+                    for u = v, n - 1 do
+                        if group & (1 << u) ~= 0 then
+                            homes[u] = color
+                        end
+                    end
+                    break
+                end
+            end
+            assigned = assigned | group
+        end
+    end
+
+    return homes, saved
+end

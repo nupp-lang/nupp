@@ -18,12 +18,14 @@ const byte = string.char
 
 export function load(target: Target, reg: integer, n: integer): string
     if target == "x86_64" then
+        local high = reg >= 8
+        reg = reg & 7
         if n >= 0 and n <= 0xffffffff then
-            return byte(0xb8 + reg) .. word(n)
+            return (high and byte(0x41) or "") .. byte(0xb8 + reg) .. word(n)
         elseif n >= -2147483648 and n < 0 then
-            return byte(0x48, 0xc7, 0xc0 + reg) .. word(n)
+            return byte(high and 0x49 or 0x48, 0xc7, 0xc0 + reg) .. word(n)
         end
-        return byte(0x48, 0xb8 + reg) .. binary.wide(n)
+        return byte(high and 0x49 or 0x48, 0xb8 + reg) .. binary.wide(n)
     else
         local invert = n < 0
         local rest = invert and ~n or n

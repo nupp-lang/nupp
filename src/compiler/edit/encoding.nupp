@@ -2,6 +2,7 @@
 -- incoming frame pointer is x2 or rdx and is private to the encoder.
 import compiler.edit.allocation
 import compiler.edit.binary
+import compiler.edit.coloring
 import compiler.edit.capacity
 import compiler.edit.cons
 import compiler.edit.flow
@@ -18,24 +19,43 @@ const FINISH = -2
 
 const stack = resumecode.stack
 
+local function register(arm: boolean, location: integer): integer
+    if location == machine.A then
+        return 0
+    elseif location == machine.B then
+        return arm and 1 or 6
+    end
+    assert(location >= coloring.FIRST and location < coloring.LIMIT)
+    if arm then
+        return location < coloring.PRESERVED and 10 + location - coloring.FIRST or 19 + location - coloring.PRESERVED
+    end
+
+    return 8 + location - coloring.FIRST
+end
+
+local function rex(src: integer, dst: integer): integer
+    return 0x48 | ((src >> 3) << 2) | (dst >> 3)
+end
+
 local function moves(f: machine.Function, list: {allocation.Move}): string
     local arm = f.target == "arm64"
-    local b = arm and 1 or 6
     local code = ""
     for _, m in ipairs(list) do
-        local reg = m.dst == machine.B and b or 0
-        if m.src >= 0 then
+        local spill = m.dst >= 0 and m.dst < coloring.FIRST
+        local reg = spill and 0 or register(arm, m.dst)
+        if m.src >= 0 and m.src < coloring.FIRST then
             code ..= stack(arm, m.src, reg, true)
         elseif m.src < machine.B then
             code ..= native.load(f.target, reg, assert(f.facts.literals[-3 - m.src]))
         else
-            local src = m.src == machine.B and b or 0
-            if m.dst < 0 and src ~= reg then
-                code ..= arm and word(0xaa0003e0 | (src << 16) | reg) or byte(0x48, 0x89, 0xc0 + src * 8 + reg)
+            local src = register(arm, m.src)
+            if not spill and src ~= reg then
+                code ..= arm and word(0xaa0003e0 | (src << 16) | reg)
+                    or byte(rex(src, reg), 0x89, 0xc0 + (src & 7) * 8 + (reg & 7))
             end
             reg = src
         end
-        if m.dst >= 0 then
+        if spill then
             code ..= stack(arm, m.dst, reg, false)
         end
     end
@@ -61,20 +81,24 @@ local function frame(arm: boolean, bytes_: integer, calls: boolean): (string, st
     return byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(bytes_) .. arg, byte(0xc9, 0xc3)
 end
 
-local function arithmetic(arm: boolean, ins: machine.Instruction): string
+local function arithmetic(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
     local n = ins.immediate
     local add = ins.kind == flow.ADD
+    local left = register(arm, step.left)
+    local right = n == nil and register(arm, step.right) or 0
     if arm then
+        local dst = add and register(arm, step.dst) or 31
+        local fields = (left << 5) | dst
         if n ~= nil then
-            return word((add and 0xb1000000 or 0xf100001f) | (n << 10))
+            return word((add and 0xb1000000 or 0xf1000000) | (n << 10) | fields)
         end
-        return word(add and 0xab010000 or 0xeb01001f)
+        return word((add and 0xab000000 or 0xeb000000) | (right << 16) | fields)
     end
     if n ~= nil then
-        return byte(0x48, 0x83, add and 0xc0 or 0xf8, n & 255)
+        return byte(rex(0, left), 0x83, (add and 0xc0 or 0xf8) + (left & 7), n & 255)
     end
 
-    return byte(0x48, add and 0x01 or 0x39, 0xf0)
+    return byte(rex(right, left), add and 0x01 or 0x39, 0xc0 + (right & 7) * 8 + (left & 7))
 end
 
 -- Intern edge programs by destination and exact ordered moves. The
@@ -83,7 +107,7 @@ local function edgeKey(index: cons.Index, list: {allocation.Move}, dest: integer
     local id = cons.intern(index, 0, dest, 0, #index.keys + 1)
     for i = #list, 1, -1 do
         local m = list[i]
-        id = cons.intern(index, m.src + 64, m.dst, id, #index.keys + 1)
+        id = cons.intern(index, m.src + 64, m.dst + 64, id, #index.keys + 1)
     end
 
     return id
@@ -92,6 +116,21 @@ end
 export function encode(f: machine.Function, p: allocation.Plan, base: integer, slots: native.Slots): native.Fragment
     local arm = f.target == "arm64"
     local enter, leave = frame(arm, p.bytes, f.facts.calls)
+    local saved: integer = 1
+    while saved <= p.saved do
+        local slot = p.words + (f.facts.calls and 1 or 0) + saved - 1
+        local reg = register(arm, coloring.PRESERVED + saved - 1)
+        if arm and saved < p.saved then
+            local pair = (slot << 15) | ((reg + 1) << 10) | (31 << 5) | reg
+            enter ..= word(0xa9000000 | pair)
+            leave = word(0xa9400000 | pair) .. leave
+            saved += 2
+        else
+            enter ..= stack(arm, slot, reg, false)
+            leave = stack(arm, slot, reg, true) .. leave
+            saved += 1
+        end
+    end
     local parts: {string}, patches: {native.Patch}, labels: {[integer]: integer} = {enter}, {}, {}
     local sites: {integer}, split: {integer}, shared: {[integer]: integer} = {}, {}, {}
     local edges = f.graph.body.edges
@@ -151,10 +190,11 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     for id, block in ipairs(f.blocks) do
         labels[id] = #parts + 1
         for j, ins in ipairs(block) do
-            put(moves(f, p.blocks[id][j].moves))
+            local step = p.blocks[id][j]
+            put(moves(f, step.moves))
             if ins.kind == flow.ADD then
                 sites[#sites + 1] = ins.site
-                put(arithmetic(arm, ins))
+                put(arithmetic(arm, ins, step))
                 patch(FINISH - #sites, "overflow", false, "")
             elseif ins.kind == ir.CALL then
                 if not arm then
@@ -168,7 +208,7 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
             elseif ins.kind == ir.BRANCH then
                 tests += 1
                 local yes, no = target(ins.edge), target(ins.edge + 1)
-                put(arithmetic(arm, ins))
+                put(arithmetic(arm, ins, step))
                 if yes == id + 1 and id < #f.blocks then
                     patch(no, ins.name, true, "")
                 else
@@ -192,6 +232,9 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
                         patch(dest, "", false, "")
                     end
                 end
+            end
+            if step.post then
+                put(moves(f, assert(step.post)))
             end
         end
     end
@@ -220,7 +263,6 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     put(arm and binary.words({0xf9000c40, 0xf9000041}) or byte(0x48, 0x89, 0x42, 24, 0x48, 0x89, 0x32))
     put(leave)
     local code = native.resolve(f.target, parts, labels, patches, base, slots)
-    assert(#code <= 1024, "machine fragment outgrew its development slot")
 
     return {
         code = code,
