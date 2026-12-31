@@ -1,5 +1,11 @@
 -- A selection job owns exactly one verified body. Its only link inputs
 -- are the locations of declarations that the body calls.
+import compiler.edit.allocation
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.ir
+import compiler.edit.locationcheck
+import compiler.edit.machine
 import compiler.edit.decisions
 import compiler.edit.rows
 import compiler.edit.capacity
@@ -52,4 +58,45 @@ export function selectBody(job: Job): Result
     end
 
     return {fragment = fragment, optimizeMs = selected - started, encodeMs = os.monotonic() - selected}
+end
+
+export type Timings = {
+    fragment: native.Fragment,
+    verifyMs: number,
+    selectMs: number,
+    allocateMs: number,
+    checkMs: number,
+    encodeMs: number
+}
+
+-- Keep the experimental join columns out of the portable wire format.
+export type GraphJob = {
+    graph: control.Graph,
+    target: native.Target,
+    leaves: ir.Signatures,
+    base: integer,
+    slots: native.Slots
+}
+
+export function selectGraph(job: GraphJob): Timings
+    local g, target, leaves, base, slots = job.graph, job.target, job.leaves, job.base, job.slots
+    local start = os.monotonic()
+    local facts = control.verify(g, leaves)
+    local verified = os.monotonic()
+    local f = machine.select(g, target, facts)
+    local selected = os.monotonic()
+    local plan = allocation.allocate(f)
+    local allocated = os.monotonic()
+    locationcheck.check(f, plan)
+    local checked = os.monotonic()
+    local fragment = encoding.encode(f, plan, base, slots)
+
+    return {
+        fragment = fragment,
+        verifyMs = verified - start,
+        selectMs = selected - verified,
+        allocateMs = allocated - selected,
+        checkMs = checked - allocated,
+        encodeMs = os.monotonic() - checked
+    }
 end

@@ -198,6 +198,30 @@ Skip standalone order search. Measure switch lowering and wider coverage
 of framed bodies before revisiting sifting. A call needs a proof that it
 can move, including operand availability, totality and effects.
 
+### One native backend
+
+Follow [One code generation path](unified-backend.md) for the three contracts
+and the acceptance cases. A definition can be used wherever it dominates
+the use. Bind block parameters simultaneously on incoming edges. Keep
+checked arithmetic and its overflow branch indivisible until encoding.
+
+1. Verify hand-built typed loops, select backward, allocate within blocks,
+   check independently and encode for both targets. Exercise a critical
+   edge with a swap and a non-inlined call on every iteration. Measure
+   each compiler stage, edit latency, fragment bytes and execution time.
+2. Keep that allocator while testing suspension, cancellation, partial
+   construction and cleanup-only values. Restore fixed-slot saves in
+   both directions across architectures using the logical resume schema.
+3. Allocate across blocks. Measure register allocation, loop rotation,
+   range proofs and block placement separately before switching over.
+
+The [first measurements](unified-backend.md#milestone-1-measurements)
+cover all three loops on ARM64 and x64 under Rosetta. The worked loop
+took about 0.23 ms to compile for either target. On a matched checked
+increment, the smaller fragment ran faster and the time from edit to
+execution stayed within 5% of the frame path. Keep the block allocator
+for the suspension milestone.
+
 ### Reducing native code size
 
 Start with work the compiler can prove unnecessary. Measure each step on
@@ -375,6 +399,46 @@ For generics, share a body when representation and operations agree. Generate
 a distinct implementation when a concrete type removes dispatch or changes
 layout. Record the reason and bytes for every specialization. Refuse a
 fallback which silently changes static operations into dynamic ones.
+
+### Bounds checks and proofs
+
+Implement this with source loops and variable indexing. The hand-built
+backend loops do not start this work. Follow
+[Predicate refinements](language-core.md#predicate-refinements).
+
+1. Lower every indexed read and write, including a constant index, to an
+   explicit `BOUNDS` operation at the original access. Keep its source
+   site, failure edge and cleanup order. Lowering never elides a check.
+2. Maintain one set of facts per function in typed SSA. Track integer
+   ranges, lengths and linear comparisons such as `i < #xs` at each
+   program point. Learn from loop guards, branch edges, successful
+   assertions and earlier checks on their success paths. At a join keep
+   only what holds on every incoming path. Revisit loop back edges.
+3. Invalidate a length and every fact that depends on it when an operation
+   might change that length, including through aliases or a call with
+   unknown effects. A fresh length read after a possible resize cannot
+   reuse the old bound.
+4. In a separate pass remove `BOUNDS` only with evidence for both
+   `0 <= i` and `i < #xs` for this array and its current length. Record
+   the operation ID and the facts that discharged it. In tests, independently
+   check each removal against the original graph, including dominance,
+   edge conditions and invalidation. Exercise interpreted and native code.
+5. Effects and ownership query the same facts. Cache obligations by function
+   revision and dependencies. Use deterministic abstract interpretation
+   with a fixed work budget per function and conservative widening. Use no
+   external or embedded solver. Unknown facts or exhausted work leave the
+   runtime check in place. Diagnose an unmet proof only where the language
+   requires one, such as a possible escaping failure in `@noraise`.
+6. Start within a single function. Leave a way to seed entry facts from
+   signatures later. Defer propagation between functions and introduce
+   no `requires` or `ensures` syntax.
+
+| Acceptance case | Required result |
+| --- | --- |
+| Iterate from zero while `i < #xs` with stable length | No bounds check in the loop body |
+| Read or write at an unknown index | Keep the runtime check |
+| Shrink the array between the guard and access, directly or through a possible call | Keep the check against the new length |
+| Access outside the valid range | Trap at the original access after the same prior effects, with the same cleanup |
 
 ### Incrementality
 
