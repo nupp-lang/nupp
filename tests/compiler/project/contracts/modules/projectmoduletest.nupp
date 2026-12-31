@@ -128,12 +128,6 @@ function M.moduleSourceChecksReuseOnlyMatchingSourceAndContext(): nil
     assert(declared ~= strict, "a declaration check must not reuse an implementation check")
     local implemented = compilerEnv.checkModuleSource(env, path, source, {strict = false})
     assert(implemented ~= declared, "an implementation check must not reuse declaration mode")
-    local compatible, compatDiagnostics = compilerEnv.checkModuleSource(env, path, source, {
-        strict = false,
-        compat = "lua51"
-    })
-    testAssert.eq(#compatDiagnostics, 0, "native checking has no Lua compatibility profile")
-    assert(compatible ~= strict, "changed compatibility must not reuse the earlier check")
     local named, namedDiagnostics = compilerEnv.checkModuleSource(env, dir .. "/context.nupp", "return 1\n", {
         moduleName = "first"
     })
@@ -188,30 +182,20 @@ function M.warmingBundledMetadataPreservesProjectModulePrecedence(): nil
     fixture.remove(dir)
 end
 
-function M.malformedBundledDeclarationsAreRefusedInBothProfiles(): nil
+function M.malformedBundledDeclarationsAreRefused(): nil
     local parser = loader("nupp.compiler.syntax.parser")
     local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
-    local environments = {
-        compilerEnv.new(dir, {
-            cache = false
-        }),
-        compilerEnv.new(dir, {
-            cache = false,
-            compat = "lua51"
-        }),
-    }
+    local env = compilerEnv.new(dir, {cache = false})
     local provider = "nupp.host.internal.ffi"
     local original = parser.parse
     parser.parse = function(source, filename, ...)
         return original(filename == provider and "local =" or source, filename, ...)
     end
     local ok, reason = pcall(function()
-        for _, env in ipairs(environments) do
-            testAssert.eq(env.bundled.ffi, false, "syntax errors cannot become unknown-but-accepted modules")
-            testAssert.eq(env.bundled[provider], false)
-            for _, name in ipairs({"ffi", provider}) do
-                assert(env.loaded[name] == nil and env.loadedPaths[name] == nil, "refused bundle retained " .. name)
-            end
+        testAssert.eq(env.bundled.ffi, false, "syntax errors cannot become unknown-but-accepted modules")
+        testAssert.eq(env.bundled[provider], false)
+        for _, name in ipairs({"ffi", provider}) do
+            assert(env.loaded[name] == nil and env.loadedPaths[name] == nil, "refused bundle retained " .. name)
         end
     end)
     parser.parse = original

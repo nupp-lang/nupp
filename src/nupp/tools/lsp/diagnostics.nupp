@@ -18,8 +18,6 @@ local packagemanifest = require("nupp.compiler.packagemanifest")
 local text = require("nupp.tools.lsp.text")
 local wire = require("nupp.tools.lsp.wire")
 
-local isFatal = require("nupp.compiler.diagnostics").isFatal
-
 local uriToPath, pathToUri = text.uriToPath, text.pathToUri
 local positionAtOffset = text.positionAtOffset
 local readFile = text.readFile
@@ -133,29 +131,6 @@ export function install(s: Session): Api
         return out
     end
 
-    --- What a build of the project's default target would refuse about a file's
-    --- `@gpu` functions, as `nupp check` reports it.
-    ---
-    --- Worked out once per check result rather than per request: the result is the
-    --- same object until the file or something it depends on changes, so an edit
-    --- elsewhere, a hover or a completion lowers nothing. Only a file that checks,
-    --- mentions `@gpu`, and is one the target's build would lower gets that far.
-    local function aotRefusals(doc: any, path: string, root: string, r: any): {any}
-        if doc.aotFor == r then
-            return doc.aotRefusals as {any}
-        end
-        local found: {any} = {}
-        local text = s.inc.fileText(path) or doc.text
-        local fatal = false
-        for _, e in ipairs(r.diags or {}) do
-            fatal = fatal or isFatal(e)
-        end
-        doc.aotFor = r
-        doc.aotRefusals = found
-
-        return found
-    end
-
     -- Diagnostics flow through the incremental engine: an edit rechecks this file;
     -- dependents revalidate against the interned interface and are only rechecked when
     -- the interface actually changed.
@@ -196,7 +171,7 @@ export function install(s: Session): Api
         -- A file is checked by the folder that owns it, whichever folder's request or
         -- edit set this refresh going: the lint levels and strictness a file is read
         -- under are its own project's.
-        local root = s.useRoot(path)
+        s.useRoot(path)
         local r = s.inc.checkFile(path)
         local changed = r ~= doc.checkResult
         keepCheck(doc, path, r.result ~= nil and not r.syntax)
@@ -214,20 +189,8 @@ export function install(s: Session): Api
             -- drops them rather than showing squiggles against text it no longer has,
             -- and one that sent no version is told none.
             local published = r.diags
-            local refused: {any} = {}
             if path:match("[^/\\]+$") == packagemanifest.FILE and packagemanifest.isManifest(doc.text) then
                 published = require("nupp.tools.build.manifest").diagnose(doc.text, path)
-            else
-                refused = aotRefusals(doc, path, root, r)
-            end
-            if #refused > 0 then
-                published = {}
-                for _, e in ipairs(r.diags or {}) do
-                    published[#published + 1] = e
-                end
-                for _, e in ipairs(refused) do
-                    published[#published + 1] = e
-                end
             end
             notify("textDocument/publishDiagnostics", {
                 uri = uri,
