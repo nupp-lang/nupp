@@ -1,12 +1,9 @@
 -- Shared source migration planner. The CLI and editor adapter consume these exact
 -- edits so they cannot grow separate interpretations of a migration.
-import nupp.compiler.syntax.parser
-import nupp.compiler.syntax.cst
-import nupp.compiler.syntax.lexer
-import nupp.compiler.diagnostic
-import nupp.compiler.project
-import nupp.compiler.check
-import nupp.tools.importmigrate
+
+local diagnosticMod = require("nupp.compiler.diagnostic")
+local parser = require("nupp.compiler.syntax.parser")
+local cst = require("nupp.compiler.syntax.cst")
 
 export record Edit
     offset: integer
@@ -23,7 +20,7 @@ export record Plan
     destination: string
     text: string
     edits: {Edit}
-    warnings: {diagnostic.Diagnostic}
+    warnings: {diagnosticMod.Diagnostic}
     dialect: string
 end
 
@@ -61,8 +58,9 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     if #parsed.errors > 0 then
         return nil, parsed.errors[1].message, parsed.errors[1]
     end
-    local env = given or project.env.new(".", {cache = false})
-    check.check(parsed, path, env as {[string]: any}, {legacySerializationMigration = true})
+    local env = given or require("nupp.compiler.project.env").new(".", {cache = false})
+    require("nupp.compiler.check").check(parsed, path, env as {[string]: any}, {legacySerializationMigration = true})
+    local lexer = require("nupp.compiler.syntax.lexer")
     local edits: {Edit} = {}
     local problem: any = nil
     local used: {[string]: boolean} = {}
@@ -87,7 +85,7 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     local function refuse(node: any, message: string): nil
         local token = cst.firstToken(node)
         problem = problem
-            or diagnostic.at(path, token and token.offset or 0, token and #token.text or 0, "NUPP0003", message)
+            or diagnosticMod.at(path, token and token.offset or 0, token and #token.text or 0, "NUPP0003", message)
     end
 
     local function replace(node: any, text: string): nil
@@ -515,7 +513,7 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     for _, edit in ipairs(edits) do
         if edit.offset < finish then
             local message = "migrate nested serialization calls separately"
-            return nil, message, diagnostic.about(path, "NUPP0003", message)
+            return nil, message, diagnosticMod.about(path, "NUPP0003", message)
         end
         finish = edit.offset + edit.length
     end
@@ -545,16 +543,16 @@ end
 export function plan(source: string, path: string, dialect: string?, env: table?): (Plan?, string?, any)
     if path:match("%.nupp$") then
         if dialect == "imports" then
-            local env = env or project.env.new(".", {cache = false})
-            return importmigrate.plan(source, path, env)
+            local env = env or require("nupp.compiler.project.env").new(".", {cache = false})
+            return require("nupp.tools.importmigrate").plan(source, path, env)
         end
         if dialect ~= nil and dialect ~= "auto" and dialect ~= "serde" then
             local message = "a Nupp source migration requires the serde or imports dialect"
-            return nil, message, diagnostic.about(path, "NUPP0003", message)
+            return nil, message, diagnosticMod.about(path, "NUPP0003", message)
         end
         return serdePlan(source, path, env)
     end
     local message = "unsupported migration source extension in " .. path
 
-    return nil, message, diagnostic.about(path, "NUPP0003", message)
+    return nil, message, diagnosticMod.about(path, "NUPP0003", message)
 end
