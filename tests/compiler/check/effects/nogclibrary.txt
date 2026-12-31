@@ -13,6 +13,7 @@ compiler.edit.branches x64Transfer
 compiler.edit.control scalarPair
 compiler.edit.encoding minimum
 compiler.edit.escapes simple
+compiler.edit.infix binaryOperator
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
 compiler.edit.layouts equal

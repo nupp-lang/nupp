@@ -13,7 +13,16 @@ export type Index = {
     op: string?,
     operatorAt: integer?
 }
+-- A flat postfix stream cannot contain a nested stream.
+export type Term = {
+    widenByte: boolean?,
+    text: string,
+    at: integer,
+    bracket: integer?,
+    index: Index?
+}
 export type Token = {
+    infix: {Term}?,
     widenByte: boolean?,
     literal: string?,
     text: string,
@@ -21,6 +30,10 @@ export type Token = {
     bracket: integer?,
     index: Index?
 }
+export function fromTerm(term: Term): Token
+    return {text = term.text, at = term.at, bracket = term.bracket, index = term.index, widenByte = term.widenByte}
+end
+
 export type Import = {
     path: string,
     alias: Token
@@ -272,23 +285,6 @@ export function operand(c: Cursor): Token
     return item
 end
 
--- A leading tree of returns still takes the decision path. An assignment
--- or loop in the first arm requires a join and the structured path.
-export function startsDecision(c: Cursor, orders: {[string]: boolean}): boolean
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token, byteSpan = c.byteSpan}
-    while take(peek, "if") do
-        operand(peek)
-        if not orders[peek.token.text] then
-            return false
-        end
-        advance(peek)
-        operand(peek)
-        expect(peek, "then")
-    end
-
-    return peek.token.text == "return"
-end
-
 -- The string leaf has one runtime operand. Put it on the left before
 -- binding the literal or constant on the other side.
 export function textComparison(c: Cursor, item: Statement, parameter: string): nil
@@ -326,8 +322,18 @@ local function root(text: string): string?
 end
 
 export function references(t: Token, key: string): boolean
+    local infix = t.infix
+    if infix then
+        for _, part in ipairs(infix) do
+            if references(fromTerm(part), key) then
+                return true
+            end
+        end
+        return false
+    end
     local index = t.index
     local right = index and index.right
+
     return root(t.text) == key
         or index ~= nil and root(index.left.text) == key
         or right ~= nil and root(right.text) == key

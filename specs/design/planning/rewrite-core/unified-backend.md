@@ -1504,6 +1504,23 @@ bytes. Neither root builds yet. The full decoder still needs paired
 call results and a validated conversion from a buffer to an owned
 string.
 
+### Nested integer expressions
+
+The parser preserves grouping for checked addition, subtraction,
+multiplication, bitwise operations and constant shifts. It writes a
+flat sequence in evaluation order. A binary operator follows its two
+operands and retains its original byte offset. The binder resolves each
+operand against the current imports without changing the cached syntax.
+An edit to a constant inside parentheses invalidates the expression in
+the same way as an edit to a constant used alone.
+
+For `(x + 1) * (y - 1)` the first possible failure is the addition.
+The subtraction can fail even if the left operand evaluated to zero.
+Only after both succeed can the product overflow. Signed ARM64 and
+Rosetta x64 probes identify all three operators and return the minimum
+signed integer for a product of −2³¹ and 2³². Evaluation never regroups
+these operations.
+
 ## Evidence from the loop
 
 ### What the original listings establish

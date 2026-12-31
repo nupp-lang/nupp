@@ -12,6 +12,7 @@ import tests.compiler.ir.localedits
 import tests.compiler.ir.spanbinding
 import tests.compiler.ir.fieldcases
 import tests.compiler.ir.bitops
+import tests.compiler.ir.infixcases
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.sourceloops
 import tests.compiler.ir.unpackcases
@@ -1129,6 +1130,9 @@ M.layoutInvalidation = layoutcases.invalidation
 M.layoutDiagnostics = layoutcases.diagnostics
 M.registerPairs = fieldcases.registerPairs
 M.scalarBits = bitops.scalarValues
+M.infixPrecedence = infixcases.precedence
+M.infixFailures = infixcases.failureOrder
+M.infixConstants = infixcases.constants
 M.shiftChecks = bitops.invalidShiftsAndMetadata
 M.bitSelection = bitops.nativeSelection
 M.wideScalarInputs = bitops.wideInputs

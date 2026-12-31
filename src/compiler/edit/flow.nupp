@@ -4,6 +4,7 @@ import compiler.edit.arithmetic
 import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.infix
 import compiler.edit.tokens
 
 export const NEW: integer = 66
@@ -177,7 +178,7 @@ export function lower(d: source.Declaration): rows.Body
         return emit(t, LOAD, binding.id, index, 0)
     end
 
-    local function evaluate(expr: source.Expression): integer
+    local function evaluate(expr: infix.Expression): integer
         local x = read(expr.left)
         if expr.op == "" then
             return x

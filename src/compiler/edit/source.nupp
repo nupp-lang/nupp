@@ -2,6 +2,7 @@
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.bitwise
 import compiler.edit.consteval
+import compiler.edit.infix
 import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.tokens
@@ -17,13 +18,7 @@ const operand = tokens.operand
 
 const reject = tokens.reject
 
-export type Expression = {
-    narrowAt: integer?,
-    left: tokens.Token,
-    right: tokens.Token,
-    operatorAt: integer?,
-    op: string
-}
+local type Expression = infix.Expression
 -- Nested statements occupy half-open ranges in declaration order.
 export type Region = {
     test: Expression,
@@ -106,22 +101,9 @@ export type Module = {
     functions: {Declaration}
 }
 
--- Straight-line ownership also accepts literal subscripts and subscripts
--- formed by the length of a local array. Dynamic operands need a graph.
-local function structuredOperand(t: tokens.Token): boolean
-    local index = t.index
-    return t.widenByte == true
-        or t.text:sub(1, 1) == "#"
-        or index ~= nil and (index.op ~= nil or index.left.text:match("^[%a_]") ~= nil)
-end
-
-local function binaryOperator(op: string): boolean
-    return op == "+" or op == "-" or op == "*" or bitwise.classify(op) ~= nil
-end
-
-const ORDERS: {
-    [string]: boolean
-} = {["=="] = true, ["~="] = true, ["<"] = true, [">"] = true, ["<="] = true, [">="] = true}
+const ORDERS = infix.ORDERS
+const structuredOperand = infix.structuredOperand
+const binaryOperator = infix.binaryOperator
 
 -- Only a whole return from a string leaf may index a constant map.
 -- Keep qualified map names out of the scalar array operand grammar.
@@ -149,31 +131,8 @@ local function lookup(c: Cursor, parameter: string): tokens.Statement?
     return {left = {text = path, at = root.at}, op = "lookup", right = key, yes = 0, no = 0, arguments = {}}
 end
 
-local function expression(c: Cursor): Expression
-    local left = operand(c)
-    if binaryOperator(c.token.text) then
-        local op = advance(c)
-        return {left = left, op = op.text, operatorAt = op.at, right = operand(c)}
-    end
-
-    return {left = left, right = left, op = ""}
-end
-
-local function returnValues(c: Cursor): (Expression, tokens.Token?)
-    local first: Expression
-    if c.token.text == "nil" then
-        local absent = advance(c)
-        first = {op = "", left = absent, right = absent}
-    else
-        first = expression(c)
-    end
-    if c.pairResult then
-        expect(c, ",")
-        return first, operand(c)
-    end
-
-    return first, nil
-end
+const expression = infix.expression
+const returnValues = infix.returnValues
 
 local function statement(
     c: Cursor,
@@ -220,8 +179,25 @@ local function statement(
         end
     end
     local acceptsText = branch and parameter ~= nil or not branch and textResult == true
-    local value = acceptsText and c.token.literal ~= nil and advance(c) or operand(c)
-    local item: tokens.Statement = {left = value, op = "return", right = value, yes = 0, no = 0, arguments = {}}
+    local value: tokens.Token
+    local returned: Expression? = nil
+    if acceptsText or parameter then
+        value = acceptsText and c.token.literal ~= nil and advance(c) or operand(c)
+    elseif branch then
+        value = infix.parse(c)
+    else
+        returned = expression(c)
+        value = returned.left
+    end
+    local item: tokens.Statement = {
+        left = value,
+        op = returned and returned.op ~= "" and returned.op or "return",
+        right = returned and returned.right or value,
+        operatorAt = returned and returned.operatorAt,
+        yes = 0,
+        no = 0,
+        arguments = {}
+    }
     body[id] = item
     if branch then
         if not ORDERS[c.token.text] then
@@ -229,7 +205,11 @@ local function statement(
         end
         local op = advance(c)
         item.op, item.operatorAt = op.text, op.at
-        item.right = parameter and c.token.literal ~= nil and advance(c) or operand(c)
+        if parameter then
+            item.right = c.token.literal ~= nil and advance(c) or operand(c)
+        else
+            item.right = infix.parse(c)
+        end
         if parameter then
             tokens.textComparison(c, item, parameter)
         end
@@ -247,11 +227,7 @@ local function statement(
         end
     elseif parameter and value.literal == nil and value.text:match("^[%a_][%w_]*") == parameter then
         reject(c.source, value.at, textResult and "expected a string constant result" or "expected an i64 result")
-    elseif depth == 1 and binaryOperator(c.token.text) then
-        item.operatorAt = c.token.at
-        item.op = advance(c).text
-        item.right = operand(c)
-    elseif take(c, "(") then
+    elseif item.op == "return" and not value.infix and take(c, "(") then
         if value.widenByte then
             reject(c.source, value.at, "cannot call a converted byte")
         end
@@ -267,26 +243,9 @@ local function statement(
     return id
 end
 
-local function element(c: Cursor): Expression
-    local conversion = tokens.takeNarrowing(c)
-    local result = expression(c)
-    if conversion then
-        expect(c, ")")
-        result.narrowAt = conversion.at
-    end
-
-    return result
-end
-
-local function comparison(c: Cursor): Expression
-    local left = operand(c)
-    if not ORDERS[c.token.text] then
-        reject(c.source, c.token.at, "expected a signed comparison")
-    end
-    local op = advance(c)
-
-    return {left = left, right = operand(c), op = op.text, operatorAt = op.at}
-end
+const element = infix.element
+const comparison = infix.comparison
+const startsDecision = infix.startsDecision
 
 -- A qualified call with named initializers can be parsed before we
 -- know the imported layout. Binding validates its field order and types.
@@ -433,22 +392,16 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         end
         expect(c, ")")
     elseif take(c, "(") then
-        local argument = operand(c)
+        local argument = expression(c)
         expect(c, ")")
 
-        return {
-            kind = "call",
-            key = key,
-            callee = key,
-            fields = {},
-            args = {{left = argument, right = argument, op = ""}}
-        }
+        return {kind = "call", key = key, callee = key, fields = {}, args = {argument}}
     elseif c.token.text == "+=" or c.token.text == "-=" then
         local op = advance(c)
         if not key.text:match("^[%a_][%w_]*$") and not key.text:match("^[%a_][%w_]*%.[%a_][%w_]*$") then
             reject(c.source, key.at, "expected a scalar or field assignment")
         end
-        args[1] = {left = key, right = operand(c), op = op.text:sub(1, 1), operatorAt = op.at}
+        args[1] = {left = key, right = infix.parse(c), op = op.text:sub(1, 1), operatorAt = op.at}
     else
         expect(c, "=")
         args[1] = key.index and element(c) or expression(c)
@@ -463,18 +416,23 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         methodAt = methodAt,
         byteArray = byteArray or nil
     }
-    if (kind == "bind" or kind == "write") and not args[1].narrowAt and args[1].op == "" and take(c, "(") then
+    if (kind == "bind" or kind == "write")
+        and not args[1].narrowAt
+        and args[1].op == ""
+        and not args[1].left.infix
+        and take(c, "(")
+    then
         if args[1].left.widenByte then
             reject(c.source, args[1].left.at, "cannot call a converted byte")
         end
         result.callee = args[1].left
-        local argument = operand(c)
-        args[1] = {left = argument, right = argument, op = ""}
+        local argument = expression(c)
+        args[1] = argument
         if take(c, ",") then
-            if kind ~= "bind" or not argument.text:match("^[%a_][%w_]*$") then
-                reject(c.source, argument.at, "expected a byte array name as the first argument")
+            if kind ~= "bind" or argument.op ~= "" or not argument.left.text:match("^[%a_][%w_]*$") then
+                reject(c.source, argument.left.at, "expected a byte array name as the first argument")
             end
-            result.scan = argument.text == c.byteSpan or nil
+            result.scan = argument.left.text == c.byteSpan or nil
             result.byteCall = not result.scan or nil
             args[2] = expression(c)
         end
@@ -505,7 +463,7 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
         local token = c.token
         local kind = token.text
         local decision = kind == "if" and not c.byteSpan and not c.pairResult and #actions == 0
-        if depth == 0 and (kind == "return" or decision and tokens.startsDecision(c, ORDERS)) then
+        if depth == 0 and (kind == "return" or decision and startsDecision(c)) then
             break
         end
         if depth > 0 and (kind == "else" or kind == "elseif" or kind == "end") then
@@ -628,6 +586,12 @@ end
 -- the length produces an integer without inspecting or retaining T.
 local function checkSpan(text: string, param: string, actions: {Action}, body: {tokens.Statement}): nil
     local function scalar(t: tokens.Token): nil
+        local parts = t.infix
+        if parts then
+            for _, part in ipairs(parts) do
+                scalar(tokens.fromTerm(part))
+            end
+        end
         if t.index or t.text:match("^[%a_][%w_]*") == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
             reject(text, t.at, "expected a scalar or the length of the borrowed span")
         end
@@ -874,9 +838,10 @@ export function parseModule(text: string): Module
             end
             structured = structured
                 or bitwise.classify(s.op) ~= nil
-                or wide and binaryOperator(s.op)
+                or (wide or #body > 1) and binaryOperator(s.op)
                 or structuredOperand(s.left)
                 or structuredOperand(s.right)
+                or s.second ~= nil and structuredOperand(s.second)
         end
         if generic then
             checkSpan(text, params[1], actions, body)
@@ -889,7 +854,14 @@ export function parseModule(text: string): Module
             or pairResult
             or arrayMask ~= 0 and not forwarding
             or wide and (#actions > 0 or suspended)
-        if (structured or noraise or #actions > 0) and (#body ~= 1 or body[1].op == "call") then
+        if structured or noraise or #actions > 0 then
+            for _, s in ipairs(body) do
+                if s.op == "call" then
+                    reject(text, s.left.at, "expected a scalar return after local statements")
+                end
+            end
+        end
+        if #actions > 0 and #body ~= 1 then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
         local last = c.token.at + 2

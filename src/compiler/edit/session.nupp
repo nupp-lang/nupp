@@ -111,6 +111,22 @@ local function arraySignature(d: source.Declaration): integer
     return (d.arrayMask or 0) | ((d.byteMask or 0) << 4)
 end
 
+local function mayFail(t: tokens.Token?): boolean
+    if not t then
+        return false
+    end
+    local parts = t.infix
+    if parts then
+        for _, term in ipairs(parts) do
+            if term.bracket or arithmetic.classify(term.text) then
+                return true
+            end
+        end
+    end
+
+    return t.bracket ~= nil
+end
+
 local function summary(
     d: source.Declaration,
     effects: {[string]: integer},
@@ -173,17 +189,22 @@ local function summary(
         if a.kind == "yield" then
             flags = flags | SUSPENDS
         end
-        if a.key.bracket or a.kind == "assert" or a.second and a.second.bracket then
+        local region = a.region
+        if a.key.bracket
+            or a.kind == "assert"
+            or mayFail(a.second)
+            or region and (mayFail(region.test.left) or mayFail(region.test.right))
+        then
             flags = flags | FAILS
         end
         for _, arg in ipairs(a.args) do
-            if arithmetic.classify(arg.op) ~= nil or arg.left.bracket or arg.right.bracket then
+            if arithmetic.classify(arg.op) ~= nil or mayFail(arg.left) or mayFail(arg.right) then
                 flags = flags | FAILS
             end
         end
     end
     for _, s in ipairs(d.body) do
-        if arithmetic.classify(s.op) ~= nil or s.left.bracket or s.right.bracket or s.second and s.second.bracket then
+        if arithmetic.classify(s.op) ~= nil or mayFail(s.left) or mayFail(s.right) or mayFail(s.second) then
             flags = flags | FRAMED | FAILS
         end
         if s.op == "call" then

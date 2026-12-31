@@ -748,7 +748,39 @@ local function nativeByteParameters(target: native.Target): nil
     workspace.close(work)
 end
 
+local function nativeInfix(target: native.Target): nil
+    local program = [[export function product(x: i64, y: i64): i64
+        return (x + 1) * (y - 1)
+    end
+    export function limbs(x: i64, y: i64): i64
+        return (x & 0xffffffff) << 32 | y & 0xffffffff
+    end]]
+    local work = workspace.open("infix", target, 1)
+    local revision = assert(workspace.refresh(work, {infix = program}))
+    local probes: {macho.Probe} = {}
+    local reference = ""
+
+    local function check(x: integer, y: integer, expected: integer, marker: string?): nil
+        local site = marker and assert(program:find(marker, 1, true)) or 0
+        probes[#probes + 1] = {name = "infix.product", x = x, y = y, report = true, mode = "finish"}
+        reference ..= record(expected, site)
+    end
+
+    check(math.maxinteger, math.mininteger, 0, "+ 1")
+    check(-1, math.mininteger, 0, "- 1")
+    check(0x7fffffff, 0x100000001, 0, "* (y")
+    check(-2147483649, 0x100000001, math.mininteger)
+    probes[#probes + 1] = {name = "infix.limbs", x = -1, y = 1, report = true, mode = "finish"}
+    reference ..= record(-4294967295, 0)
+    local exe = link.update(".nupp/source_" .. target .. "_infix", revision, probes, nil)
+    link.verify(exe)
+    launch(exe.path, reference)
+    workspace.close(work)
+end
+
 if os.getenv("SCALAR_UTF8") == "1" then
+    nativeInfix("arm64")
+    nativeInfix("x86_64")
     scalarUtf8("arm64")
     scalarUtf8("x86_64")
     nativeByteArrays("arm64")

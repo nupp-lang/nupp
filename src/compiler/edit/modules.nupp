@@ -3,9 +3,11 @@
 import compiler.edit.arguments
 import compiler.edit.exact
 import compiler.edit.arithmetic
+import compiler.edit.bitwise
 import compiler.edit.layouts
 import compiler.edit.literals
 import compiler.edit.source
+import compiler.edit.infix
 import compiler.edit.task
 import compiler.edit.tokens
 
@@ -206,7 +208,7 @@ local function bind(
         end
     end
 
-    local function resolve(t: tokens.Token): tokens.Token
+    local function resolveOperand(t: tokens.Token): tokens.Token
         if t.widenByte then
             checkConversion("i64", t.at)
         end
@@ -233,6 +235,25 @@ local function bind(
         end
 
         return {at = t.at, text = value}
+    end
+
+    local function resolve(t: tokens.Token): tokens.Token
+        local terms = t.infix
+        if not terms then
+            return resolveOperand(t)
+        end
+        -- Never mutate a term retained by the parsed revision. The same
+        -- syntax can resolve to a different imported constant after an edit.
+        local bound: {tokens.Term} = {}
+        for i, term in ipairs(terms) do
+            if arithmetic.classify(term.text) or bitwise.classify(term.text) then
+                bound[i] = term
+            else
+                bound[i] = resolveOperand(tokens.fromTerm(term))
+            end
+        end
+
+        return {text = t.text, at = t.at, infix = bound}
     end
 
     local function call(t: tokens.Token, action: source.Action?): tokens.Token
@@ -273,7 +294,7 @@ local function bind(
             d.actions[i] = action
             local region = action.region
             if region then
-                local test: source.Expression = table.clone(region.test)
+                local test: infix.Expression = table.clone(region.test)
                 test.left, test.right = resolve(test.left), resolve(test.right)
                 action.region = {test = test, alternate = region.alternate, finish = region.finish}
                 bindRange(i + 1, region.alternate)
@@ -320,7 +341,7 @@ local function bind(
                 end
                 action.args = {}
                 for j, original in ipairs(raw.actions[i].args) do
-                    local arg: source.Expression = table.clone(original)
+                    local arg: infix.Expression = table.clone(original)
                     action.args[j] = arg
                     if arg.narrowAt then
                         checkConversion("u8", arg.narrowAt)

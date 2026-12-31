@@ -192,7 +192,9 @@ imported calls, discarded results and nested failure locations.
 It appends encoded scalars to a local `Array<u8>` and checks byte
 growth, aliases, narrowing and bounds failures after clearing.
 The byte parameter probes pass the buffer to a helper, check the
-caller's view after growth and count releases on both exits.
+caller's view after growth and count releases on both exits. This
+run also checks the three overflow sites of a nested product and
+reconstructs a signed word from two 32-bit parts.
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The
