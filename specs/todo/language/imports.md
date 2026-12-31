@@ -284,7 +284,8 @@ new pinned compiler.
 - **Outside this work, found on the way.** The seed package leaves `catalog-facts`
   out, so a packaged compiler falls back to untyped code and accepts calls a normal
   build refuses. The guest `threadsclose` expects function records at byte 160; they
-  start at 168, on main too.
+  start at 168, on main too: `v4Bytes` in `tests/core/guests/run.nupp` wants `168`, and
+  `callarguments` uses it as well.
 - **Lua files.** `nupp/array/internal/storage.lua` and `nupp/serde/internal/identity.lua`
   are reached by `require`; the checker follows a folder path only to a Nupp module.
   They go with `imports-lua-files`.
