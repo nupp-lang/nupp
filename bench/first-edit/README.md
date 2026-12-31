@@ -44,6 +44,27 @@ For edits confined to the rewrite, `scripts/test-changed` selects
 `firstedittest`. It adds `nogclibrarytest` when the heap inventory changes
 with the rewrite. Changes outside these paths keep the usual selection.
 
+## Compiler modules
+
+[The module driver](realmodule.nupp) reads the production worker limits
+and x64 register encoders and follows their imports. The bootstrap host
+still needs `integer`. The [reader](../realmodules.nupp) converts only
+the `integer` annotations on exported functions and constants to `i64`
+before the timer.
+The replacement parser rejects the old annotation.
+
+```sh
+./bin/nupp run bench/first-edit/realmodule.nupp
+MODULE_TIMINGS=1 ./bin/nupp run bench/first-edit/realmodule.nupp
+```
+
+Both commands check a cold build, an imported constant edit and undo on
+ARM64 and x64. Each counts modules parsed and bound, declarations checked
+and selected, changed fragments and total code bytes for the module. The linker reports bytes written separately. The timed run adds
+five samples per compile and seven launches per target and entry point.
+Each timed launch makes one million calls. See the
+[measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-9-compiler-modules).
+
 ## Variable indexing
 
 The [indexing driver](indexing.nupp) compiles eight functions with and

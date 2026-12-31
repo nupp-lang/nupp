@@ -1,4 +1,5 @@
 compiler.edit.allocation home
+compiler.edit.bitwise contains
 compiler.edit.bounds failure
 compiler.edit.cons charge grows 1
 compiler.edit.cons triple
@@ -9,9 +10,13 @@ compiler.edit.ir evaluate
 compiler.edit.limits budget
 compiler.edit.limits workers
 compiler.edit.machine clobbers
+compiler.edit.modules equal
 compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.task compute
+compiler.edit.x64fields indexedRex
+compiler.edit.x64fields modrm
+compiler.edit.x64fields rex
 debug.bench FrameSession:more
 debug.log callback
 debug.log level

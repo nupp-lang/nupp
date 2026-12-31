@@ -1,4 +1,0 @@
--- Limits for one compilation job.
-export const WORKERS: i64 = 4
-export const NODES: i64 = 2048
-export const WORK: i64 = 8192

@@ -1,0 +1,200 @@
+-- Validate production modules on Darwin. MODULE_TIMINGS=1 also samples
+-- in-memory refreshes and full native launches. Round zero warms each run.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+
+const LIMITS = "compiler.edit.limits"
+const FIELDS = "compiler.edit.x64fields"
+const ITERATIONS = 1000000
+local timings = os.getenv("MODULE_TIMINGS") == "1"
+
+local function edit(files: modules.Sources, fields: boolean): modules.Sources
+    local result: modules.Sources = {}
+    for path, text in pairs(files) do
+        result[path] = text
+    end
+    local path = fields and "compiler.edit.x64abi" or "compiler.edit.capacity"
+    local key = fields and "REG_MASK: i64 = " or "WORKERS: i64 = "
+    local text, count = assert(files[path]):gsub(key .. (fields and "7" or "4"), key .. "3")
+    assert(count == 1, path)
+    result[path] = text
+
+    return result
+end
+
+local function validate(path: string, root: string, revisions: {session.Revision}): nil
+    local probes: {macho.Probe} = {}
+    local before, after = "", ""
+
+    local function check(name: string, x: integer, y: integer, expected: integer, changed: integer?): nil
+        local probe: macho.Probe = {name = root .. "." .. name, x = x, y = y}
+        if root == FIELDS then
+            probe.mode, probe.report = "finish", true
+            before ..= arrayprobes.record(expected, task.DONE, 0)
+            after ..= arrayprobes.record(changed or expected, task.DONE, 0)
+        else
+            before ..= binary.wide(expected)
+            after ..= binary.wide(changed or expected)
+        end
+        probes[#probes + 1] = probe
+    end
+
+    if root == FIELDS then
+        check("rex", 7, 7, 72)
+        check("rex", 8, 15, 77)
+        check("indexedRex", 0, 8, 74)
+        check("indexedRex", 15, 8, 78)
+        check("modrm", 8, 8, 0)
+        check("modrm", 15, 14, 62, 26)
+    else
+        check("workers", 0, 0, 0)
+        check("workers", 1, 0, 1)
+        check("workers", 4, 0, 4, 0)
+        check("workers", 5, 0, 0)
+        check("budget", -1, 0, 0)
+        check("budget", 8191, 0, 8191)
+        check("budget", 8193, 0, 8192)
+    end
+    local base: link.Executable? = nil
+    for i, revision in ipairs(revisions) do
+        local exe = link.update(path, revision, probes, base)
+        link.verify(exe)
+        if base then
+            local slot = revision.changed[1]
+            assert(
+                #revision.changed == 1
+                and exe.written == math.max(#revision.entries[slot].code, #base.revision.entries[slot].code)
+            )
+        end
+        print("written", revision.target, root, i, exe.written)
+        arrayprobes.launch(path, i == 2 and after or before)
+        base = exe
+    end
+end
+
+local function measure(path: string, root: string, cold: session.Revision): nil
+    local probe: macho.Probe = {name = root .. ".workers", x = 4, y = 0, iterations = ITERATIONS}
+    local expected = binary.wide(4)
+    if root == FIELDS then
+        probe.name, probe.x, probe.y = root .. ".modrm", 15, 14
+        probe.mode, probe.report = "finish", true
+        expected = arrayprobes.record(62, task.DONE, 0)
+    end
+    local exe = link.update(path, cold, {probe}, nil)
+    link.verify(exe)
+    for round = 0, 7 do
+        local elapsed = arrayprobes.launch(path, expected)
+        if round > 0 then
+            print("launch_ms", cold.target, probe.name, ITERATIONS, round, elapsed)
+        end
+    end
+end
+
+local function compare(a: session.Revision, b: session.Revision): nil
+    assert(#a.entries == #b.entries)
+    for i, e in ipairs(a.entries) do
+        assert(e.name == b.entries[i].name and e.code == b.entries[i].code, e.name)
+    end
+end
+
+local function run(target: native.Target, root: string): nil
+    local fields = root == FIELDS
+    local path = ".nupp/module_" .. target .. (fields and "_fields" or "_limits")
+    local files = realmodules.capture(root)
+    local edited = edit(files, fields)
+    local reference: {session.Revision} = {}
+    for _, workers in ipairs({1, 4}) do
+        for round = 0, timings and 5 or 0 do
+            local w = workspace.open(root, target, workers)
+            local revisions: {session.Revision} = {}
+            for i, stage in ipairs({"cold", "edit", "undo"}) do
+                local inputs = i == 2 and edited or files
+                local start = os.monotonic()
+                local r = assert(workspace.refresh(w, inputs))
+                local elapsed = os.monotonic() - start
+                revisions[i] = r
+                if round == 0 then
+                    local bytes: integer = 0
+                    for _, e in ipairs(r.entries) do
+                        bytes += #e.code
+                    end
+                    print(
+                        "counts",
+                        target,
+                        root,
+                        workers,
+                        stage,
+                        #w.parsed,
+                        #w.bound,
+                        #r.checked,
+                        #r.selected,
+                        #r.changed,
+                        bytes
+                    )
+                else
+                    print("refresh_ms", target, root, workers, round, stage, elapsed)
+                end
+                if workers == 1 and round == 0 then
+                    reference[i] = r
+                else
+                    compare(reference[i], r)
+                end
+            end
+            assert(#revisions[1].checked == (fields and 3 or 2))
+            assert(table.concat(revisions[2].checked) == root .. (fields and ".modrm" or ".workers"))
+            assert(#revisions[2].changed == 1 and #revisions[3].selected == 0)
+            compare(revisions[1], revisions[3])
+        end
+    end
+    validate(path, root, reference)
+    if timings then
+        measure(path .. "_repeat", root, reference[1])
+    end
+end
+
+-- Outside the timer, check the full bit width, including XOR and the
+-- logical right shift of a negative value, through the native ABI.
+local function edges(target: native.Target): nil
+    local path = ".nupp/module_" .. target .. "_edges"
+    local w = workspace.open("edges", target, 1)
+    local r = assert(
+        workspace.refresh(w, {
+            edges = [[
+export function signbit(x: i64): i64 return x >> 63 end
+export function high(x: i64): i64 return x << 63 end
+export function keep(x: i64): i64 return x >> 0 end
+export function flip(x: i64, y: i64): i64 return x ~ y end]]
+        })
+    )
+    local probes: {
+        macho.Probe
+    } = {
+        {name = "edges.signbit", x = math.mininteger, y = 0, mode = "finish", report = true},
+        {name = "edges.high", x = 3, y = 0, mode = "finish", report = true},
+        {name = "edges.keep", x = -1, y = 0, mode = "finish", report = true},
+        {name = "edges.flip", x = math.mininteger, y = -1, mode = "finish", report = true}
+    }
+    link.verify(link.update(path, r, probes, nil))
+    local expected = ""
+    for _, value in ipairs({1, math.mininteger, -1, math.maxinteger}) do
+        expected ..= arrayprobes.record(value, task.DONE, 0)
+    end
+    arrayprobes.launch(path, expected)
+end
+
+local function both(target: native.Target): nil
+    edges(target)
+    run(target, LIMITS)
+    run(target, FIELDS)
+end
+
+both("arm64")
+both("x86_64")

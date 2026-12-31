@@ -676,6 +676,91 @@ implementation, arrays as results, live spans, inference across calls
 and proofs across suspension remain open. The development linker still
 reserves 1,024 bytes per function.
 
+## Milestone 9. Compiler modules
+
+The [module driver](../../../../bench/first-edit/realmodule.nupp) compiles
+two complete import trees from the checkout. [Worker limits](../../../../src/compiler/edit/limits.nupp)
+import three job limits. [Register encoders](../../../../src/compiler/edit/x64fields.nupp)
+import two constants to build x64 instruction fields. Both native targets
+run all five functions. The x64 scalar and array encoders use the register
+helpers in production. The test checks 256 register pairs per helper against
+an independent calculation and the host functions.
+
+The [input reader](../../../../bench/realmodules.nupp) changes exported
+integer annotations to `i64` in four files. Reversing that edit recovers
+the exact files. The compiler requires types on exported constants and
+rejects the seed's `integer`. The host still runs the compiler. A rejected
+input produces a diagnostic without a fallback.
+
+Scalar graphs support AND, OR, XOR and logical shifts by integer constants
+from 0 through 63. Lowering checks the count and the IR verifier checks
+the defining constant again. Dynamic counts remain outside this subset.
+The native driver covers both shift boundaries and the sign bit.
+
+### Edit work
+
+A cold build parses and binds both files per root. Changing `WORKERS`
+from 4 to 3 or `REG_MASK` from 7 to 3 parses the constants file, rebinds
+both files and checks and selects one function. Undo reuses every
+fragment. A body edit with the same exported names and constant values
+lets importers keep their bindings. The session still walks declarations
+and checks call contracts. An edit publishes new syntax, bindings, keys,
+proofs and fragments together after the last cancellation check.
+
+The editor interns up to 128 complete declaration key inputs of at most
+4 KiB each. A hit reuses the digest. Larger inputs still get hashed.
+The mapped cache format is unchanged. The selector runs batches of up
+to three bodies on the caller even if four workers are available.
+
+| Target | Module | Fresh (ms) | Edit (ms) | Undo (ms) | Fresh with a four-worker limit (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ARM64 | `limits` | 1.925 | 0.836 | 0.074 | 1.900 |
+| ARM64 | `x64fields` | 3.092 | 0.942 | 0.088 | 3.107 |
+| x64 | `limits` | 1.943 | 0.855 | 0.077 | 1.857 |
+| x64 | `x64fields` | 3.394 | 1.007 | 0.094 | 3.404 |
+
+The first three columns of times use one worker. Before the dispatch
+change, the four-worker limit took 65 to 76 ms for a fresh build. Before
+key reuse, one-worker edits took 1.6 to 2.4 ms and undo took 1.6 to 2.3 ms.
+That exploratory run also used inferred types on the constants. These
+small workloads measure worker startup and repeated hashing. They cannot
+predict whole-compiler speed.
+
+### Native output
+
+| Target | Module | Code bytes | Bytes patched on edit or undo | Timed function | Million calls (ms) |
+| --- | --- | ---: | ---: | --- | ---: |
+| ARM64 | `limits` | 72 | 32 | `workers` | 5.063 |
+| ARM64 | `x64fields` | 160 | 52 | `modrm` | 5.850 |
+| x64 | `limits` | 58 | 26 | `workers` | 12.878 |
+| x64 | `x64fields` | 160 | 48 | `modrm` | 11.982 |
+
+The selector compares both allocators on single-block scalar chains.
+It keeps the block plan on a size tie. A final return falls through
+to the epilogue if no edge copies, resume code or failures intervene.
+Together these changes took the register encoders from 220 to 160 bytes
+on ARM64 and from 234 to 160 on x64. The disassembly for `modrm` has no
+spills. Comparing plans costs compile time. The earlier one-worker fresh
+builds took 2.909 and 2.855 ms respectively. The earlier launches took
+6.335 and 13.769 ms. The runs were sequential and include startup, so
+the difference cannot isolate the cost of a call.
+
+Code bytes count the whole module before slot padding. Patch bytes count
+one function. After each link, the driver checks the executable and the
+return values. Timed launches include startup, the fixed-input call loop,
+one output record and exit. These numbers include Rosetta on x64.
+
+Run `MODULE_TIMINGS=1 ./bin/nupp run bench/first-edit/realmodule.nupp`.
+The MBP used an Apple M5 Pro, macOS 26.6 and the bootstrap bundle above
+on December 31, 2026. The change is based on `a20e80046`. Each sample
+series drops a warmup. Compile medians use five new workspaces with
+in-memory buffers, excluding discovery, migration, linking and signing.
+Launch medians use seven runs. For the register encoder, 95% percentile
+intervals from 10,000 bootstrap resamples were 0.916 to 0.995 ms for the
+one-worker ARM64 edit and 0.989 to 1.078 ms on x64. Launch intervals
+for `modrm` were 5.359 to 5.999 ms and 11.837 to 12.896 ms, respectively.
+These intervals describe variation within one session.
+
 ## Evidence from the loop
 
 ### What the original listings establish

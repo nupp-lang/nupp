@@ -4,7 +4,6 @@
 import compiler.edit.arrayabi
 import compiler.edit.coloring
 import compiler.edit.allocation
-import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.recovery
@@ -147,7 +146,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
             if ins.result >= 0 then
                 assert(register(p, s.dst))
-                if (f.target == "x86_64" or not p.homes) and (ins.kind == flow.ADD or ins.kind == flow.SUB) then
+                if (f.target == "x86_64" or not p.homes) and machine.twoAddress(ins.kind) then
                     assert(s.dst == s.left, "illegal tied result")
                 end
                 state[s.dst] = ins.result

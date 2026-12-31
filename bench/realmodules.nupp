@@ -1,0 +1,41 @@
+-- The seed still builds the host with integer annotations. Migrate only
+-- single-line exported signatures before handing buffers to the new parser.
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.source
+
+local function read(path: string): string
+    assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
+    local stem = path:gsub("%.", "/")
+    local text = link.read("src/" .. stem .. ".nupp")
+    local lines: {string} = {}
+    for line in text:gmatch("[^\n]*\n?") do
+        if line:match("^export function [%a_][%w_]*%([^)]*%): integer%s*$")
+            or line:match("^export const [%a_][%w_]*: integer = %-?%d+%s*$")
+        then
+            line = line:gsub(": integer%f[^%w_]", ": i64")
+        end
+        lines[#lines + 1] = line
+    end
+
+    return table.concat(lines)
+end
+
+export function capture(root: string): modules.Sources
+    local files: modules.Sources = {}
+
+    local function visit(path: string): nil
+        if files[path] then
+            return
+        end
+        local text = read(path)
+        files[path] = text
+        for _, item in ipairs(source.parseModule(text).imports) do
+            visit(item.path)
+        end
+    end
+
+    visit(root)
+
+    return files
+end

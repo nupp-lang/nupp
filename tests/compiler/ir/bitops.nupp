@@ -1,0 +1,109 @@
+import compiler.edit.allocation
+import compiler.edit.binary
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.bitwise
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+local M = {}
+
+const MIX = [[@noraise
+export function mix(x: i64, y: i64): i64
+    local low = x & 7
+    local high = y << 63
+    local joined = low | high
+    local changed = joined ~ x
+    return changed >> 1
+end]]
+
+local function expression(expr: string): control.Graph
+    local text = "export function f(x: i64, y: i64): i64 return " .. expr .. " end"
+    local g = sourcegraph.lower(source.parse(text)[1])
+    control.verify(g, {})
+    return g
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function expect(expr: string, x: integer, y: integer, expected: integer): nil
+    local value, site = control.evaluate(expression(expr), x, y, unexpected)
+    assert(value == expected and site == 0, expr)
+end
+
+function M.scalarValues(): nil
+    expect("x & y", 13, 6, 4)
+    expect("x | y", 13, 6, 15)
+    expect("x ~ y", 13, 6, 11)
+    expect("x << 0", -1, 0, -1)
+    expect("x >> 0", math.mininteger, 0, math.mininteger)
+    expect("x << 63", 3, 0, math.mininteger)
+    expect("x >> 63", math.mininteger, 0, 1)
+    expect("x >> 1", -1, 0, math.maxinteger)
+    local g = sourcegraph.lower(source.parse(MIX)[1])
+    control.verify(g, {})
+    local value, site = control.evaluate(g, 13, 1, unexpected)
+    assert(value == 0x4000000000000004 and site == 0)
+    local r = session.compile(MIX, "arm64", store.new(), nil, true)
+    assert(r.effects.mix == session.FRAMED and r.origins.mix == nil)
+end
+
+function M.invalidShiftsAndMetadata(): nil
+    for _, shift in ipairs({" << ", " >> "}) do
+        for _, count in ipairs({"-1", "64", "y"}) do
+            assert(not pcall(expression, "x" .. shift .. count))
+        end
+        local g = expression("x" .. shift .. "63")
+        local ops = g.body.operations
+        g.body.numbers[1] = 64
+        assert(not pcall(control.verify, g, {}))
+        g.body.numbers[1] = 63
+        ops[#ops - 1].y = 1
+        assert(not pcall(control.verify, g, {}))
+    end
+    local g = expression("x & y")
+    g.body.names[1] = "|"
+    assert(not pcall(control.verify, g, {}))
+end
+
+local function checkTarget(target: native.Target): nil
+    local g = sourcegraph.lower(source.parse(MIX)[1])
+    local f = machine.select(g, target, control.verify(g, {}))
+    local block = f.blocks[1]
+    assert(block[1].kind == bitwise.BAND and block[1].immediate == nil)
+    assert(block[2].kind == bitwise.SHL and block[2].immediate == 63)
+    assert(block[3].kind == bitwise.BOR and block[4].kind == bitwise.BXOR)
+    assert(block[5].kind == bitwise.SHR and block[5].immediate == 1)
+    for _, ins in ipairs(block) do
+        assert(ins.site == 0)
+    end
+    for _, plan in ipairs({allocation.allocate(f), allocation.allocate(f, 4)}) do
+        locationcheck.check(f, plan)
+        local fragment = encoding.encode(f, plan, 0, {})
+        assert(fragment.tests == 0 and fragment.branches == 0)
+        if not plan.homes then
+            assert(encoding.minimum(f, plan) <= #fragment.code)
+        end
+    end
+
+    -- The block allocator keeps x in x0 or rax. Require a logical shift.
+    local sign = expression("x >> 63")
+    local selected = machine.select(sign, target, control.verify(sign, {}))
+    local code = encoding.encode(selected, allocation.allocate(selected), 0, {}).code
+    local shift = target == "arm64" and binary.word(0xd37ffc00) or string.char(0x48, 0xc1, 0xe8, 63)
+    assert(code:find(shift, 1, true))
+end
+
+function M.nativeSelection(): nil
+    checkTarget("arm64")
+    checkTarget("x86_64")
+end
+
+return M

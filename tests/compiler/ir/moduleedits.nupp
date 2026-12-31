@@ -1,0 +1,100 @@
+import compiler.edit.binary
+import compiler.edit.modules
+import compiler.edit.store
+import compiler.edit.workspace
+
+local M = {}
+
+function M.reuseAndEviction(): nil
+    local files: modules.Sources = {
+        app = [[import left
+import right
+export function run(x: i64): i64 return left.get(x) end]],
+        left = [[import settings
+export function get(x: i64): i64 return settings.VALUE end]],
+        right = [[import settings
+export function get(x: i64): i64 return x end]],
+        settings = "export const VALUE: i64 = 1",
+        unused = "invalid"
+    }
+    local w = workspace.open("app", "arm64", 1, nil)
+    local first = assert(workspace.refresh(w, files))
+    assert(table.concat(w.parsed, ",") == "app,left,settings,right")
+    assert(table.concat(w.bound, ",") == "settings,left,right,app")
+    assert(first.entries[1].name == "left.get" and first.entries[2].name == "right.get")
+    local app = assert(w.units.app)
+    local left = assert(w.units.left)
+    files.right = "import settings\nexport function get(x: i64): i64 return 2 end"
+    assert(workspace.refresh(w, files))
+    assert(table.concat(w.parsed) == "right" and table.concat(w.bound) == "right")
+    assert(w.units.app == app and w.units.left == left)
+    files.settings = "export const VALUE: i64 = 3"
+    local changed = assert(workspace.refresh(w, files))
+    assert(table.concat(w.parsed) == "settings" and table.concat(w.bound, ",") == "settings,left,right")
+    assert(w.units.app == app and assert(w.units.left).syntax == left.syntax)
+    assert(table.concat(changed.checked) == "left.get")
+    assert(left.declarations[1].body[1].left.text == "1")
+    assert(assert(w.units.left).declarations[1].body[1].left.text == "3")
+    assert(workspace.refresh(w, files))
+    assert(#w.parsed == 0 and #w.bound == 0)
+    files.app = "export function run(x: i64): i64 return x end"
+    assert(workspace.refresh(w, files))
+    assert(w.units.left == nil and w.units.right == nil and w.units.settings == nil)
+    files.app = app.text
+    assert(workspace.refresh(w, files))
+    assert(table.concat(w.parsed, ",") == "app,left,settings,right")
+    workspace.close(w)
+    assert(next(w.units) == nil and #w.parsed == 0 and #w.bound == 0)
+end
+
+function M.transactionalRebinding(): nil
+    local files: modules.Sources = {
+        app = [[import settings
+export function run(x: i64): i64
+    local xs: Array<i64> = {4, 5}
+    return xs[settings.INDEX]
+end]],
+        settings = "export const INDEX: i64 = 1"
+    }
+    local w = workspace.open("app", "arm64", 1, nil)
+    local first = assert(workspace.refresh(w, files))
+    local units, parsed, bound = w.units, w.parsed, w.bound
+    local app = assert(units.app)
+    for _, bad in ipairs({"import app", "import missing", "const INDEX: i64 = 2"}) do
+        files.settings = bad
+        assert(not pcall(workspace.refresh, w, files))
+        assert(w.current == first and w.units == units and w.parsed == parsed and w.bound == bound)
+    end
+    files.settings = "export const INDEX: i64 = 2"
+    local polls: integer = 0
+
+    local function cancel(): boolean
+        polls += 1
+        return polls == 4
+    end
+
+    assert(workspace.refresh(w, files, cancel) == nil)
+    assert(w.current == first and w.units == units and w.parsed == parsed and w.bound == bound)
+    local changed = assert(workspace.refresh(w, files))
+    assert(table.concat(changed.checked) == "app.run")
+    assert(table.concat(w.parsed) == "settings" and table.concat(w.bound, ",") == "settings,app")
+    local original = assert(app.declarations[1].body[1].left.index).left
+    local current = assert(assert(w.units.app).declarations[1].body[1].left.index).left
+    assert(original.text == "1" and current.text == "2" and original.at == current.at)
+    assert(assert(app.syntax.functions[1].body[1].left.index).left.text == "settings.INDEX")
+end
+
+function M.boundedIdentities(): nil
+    local c = store.new()
+    for i = 1, 129 do
+        local text = "same prefix\0" .. tostring(i)
+        assert(store.identity(c, text) == binary.digest(text))
+    end
+    assert(#c.inputs == 128 and c.inputs[1] == "same prefix\0" .. "2")
+    assert(c.identities["same prefix\0" .. "1"] == nil)
+    local large = string.rep("x", 4097)
+    assert(store.identity(c, large) == binary.digest(large) and not c.identities[large])
+    assert(#store.restore(store.snapshot(c)).inputs == 0)
+end
+
+return M

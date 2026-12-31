@@ -5,7 +5,6 @@ import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.sourcegraph
-import compiler.edit.binary
 import compiler.edit.selection
 import compiler.edit.ir
 import compiler.edit.limits
@@ -71,7 +70,7 @@ local function summary(
     masks: {[string]: integer}
 ): (integer, boolean)
     local growth = false
-    local flags = #d.actions > 0 and FRAMED or 0
+    local flags = (d.structured or #d.actions > 0) and FRAMED or 0
     for _, a in ipairs(d.actions) do
         local callee = a.callee
         if callee and (known[callee.text] ~= 1 or effects[callee.text] ~= 0) then
@@ -88,7 +87,7 @@ local function summary(
             flags = flags | FAILS
         end
         for _, arg in ipairs(a.args) do
-            if arg.op ~= "" or arg.left.bracket or arg.right.bracket then
+            if flow.arithmetic(arg.op) ~= 0 or arg.left.bracket or arg.right.bracket then
                 flags = flags | FAILS
             end
         end
@@ -115,6 +114,7 @@ local function summary(
 end
 
 local function identity(
+    cache: store.Cache,
     d: source.Declaration,
     known: ir.Signatures,
     slots: native.Slots,
@@ -126,7 +126,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v3" or "edition2-i64-frame-v9",
+        d.structured and "edition2-loop-v5" or "edition2-i64-frame-v9",
         target,
         tostring(share),
         tostring(effects),
@@ -156,7 +156,7 @@ local function identity(
         end
     end
 
-    return binary.digest(table.concat(parts, "\0"))
+    return store.identity(cache, table.concat(parts, "\0"))
 end
 
 local type Work = {
@@ -198,6 +198,11 @@ local function selectAll(
     workers: integer,
     checkpoint: (function(): nil)?
 ): nil
+    -- Starting workers for two or three bodies costs more than selecting
+    -- both measured compiler modules. Keep these edits on the caller.
+    if #work <= 3 then
+        workers = 1
+    end
     local results: {selection.Result} = {}
     for i = 1, #work, workers do
         dispatch(work, results, i, math.min(#work, i + workers - 1))
@@ -289,7 +294,7 @@ export function compileDeclarations(
         local base = i * macho.SLOT
         local flags, growth = summary(d, effects, known, masks)
         masks[d.name] = d.arrayMask or 0
-        local key = identity(d, known, slots, base, target, share, flags)
+        local key = identity(cache, d, known, slots, base, target, share, flags)
         local code = cache.entries[key] or cache.lookup(key)
         local prepared: control.Graph? = nil
         if d.structured and needsProofs(d) then
