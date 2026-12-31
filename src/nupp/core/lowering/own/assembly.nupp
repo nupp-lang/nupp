@@ -9,11 +9,10 @@ data, since its code cannot be written.
 runtime runs it in place of a copy when the image's section is the one it was written
 for (native/corec/nativelinked.h).
 ]]
-
-const pieces = require("nupp.core.lowering.own.piece")
-const section = require("nupp.core.native.section")
-const stubs = require("nupp.core.lowering.own.stubs")
-const {type Piece} = require("nupp.core.lowering.own.piece")
+import nupp.core.native.section
+import nupp.core.lowering.own.stubs
+import nupp.core.lowering.own
+import nupp.core.lowering.own.piece.{Piece}
 
 const WORD: integer = 8
 
@@ -51,7 +50,7 @@ export function text(piece: Piece, platform: string): string
         "\n",
         symbol,
         ":\n  .quad ",
-        tostring(pieces.identity(piece)),
+        tostring(own.piece.identity(piece)),
         ",0\n",
         data(piece.code:sub(1, piece.stubs[1] or piece.slots))
     }

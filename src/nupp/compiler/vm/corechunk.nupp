@@ -6,42 +6,50 @@ by nupp.compiler.vm.coreartifact. Its chunk is a function of `...`; a name no
 declaration binds is a field of the running program's `_G`, and a module it
 requires is the running program's, found by name as the call runs.
 ]]
-const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
-local parser = require("nupp.compiler.syntax.parser")
-local types = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local triviaarena = require("nupp.compiler.syntax.triviaarena")
+import nupp.compiler.syntax.parser
+import nupp.compiler
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.triviaarena
+import nupp.compiler.bundled
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.pe.route
+import nupp.compiler.vm.coretarget
+import nupp.runtime.chunkcode
+import nupp.compiler.vm.variablerows
+import nupp.compiler.syntax.lexer
+import nupp.compiler.vm.recordcallables
+import nupp.compiler.fs
+import nupp.compiler.hash
+import nupp.compiler.builtinextensions
+import nupp.compiler.diagnosticsource
+import nupp.compiler.vm.programgraph
+import nupp.compiler.vm.coregraphexecutable
+import nupp.compiler.vm.coreartifact
+import nupp.compiler.ir.program
+import nupp.core.ir.seal
+import nupp.compiler.vm.corewatchmanifest
+import nupp.runtime.provider.corerecord
+import nupp.runtime.provider.corederive
+import nupp.runtime.provider.coreforeignvalue
+import nupp.runtime.provider.coremanaged
+import nupp.runtime.provider.corecallable
+import nupp.runtime.provider.corefrozen
+import nupp.compiler.project.incremental
+import nupp.compiler.project.edges
+import nupp.compiler.project.store
+import nupp.compiler.project.fingerprint
+import nupp.compiler.stable
+import nupp.compiler.cinterop.cheader
+import nupp.runtime.provider.coresha256
+
 local checker: any = require("nupp.compiler.check")
 local environment: any = require("nupp.compiler.project.env")
-local bundled = require("nupp.compiler.bundled")
-local program = require("nupp.compiler.vm.programgraph")
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local route = require("nupp.compiler.pe.route")
-local executable = require("nupp.compiler.vm.coregraphexecutable")
-local coretarget = require("nupp.compiler.vm.coretarget")
-local writer = require("nupp.compiler.vm.coreartifact")
-const programs = require("nupp.compiler.ir.program")
-const seals = require("nupp.core.ir.seal")
-const chunkcode = require("nupp.runtime.chunkcode")
-local variablerows = require("nupp.compiler.vm.variablerows")
-local watchmanifest = require("nupp.compiler.vm.corewatchmanifest")
-local lexer = require("nupp.compiler.syntax.lexer")
-local recordcallables = require("nupp.compiler.vm.recordcallables")
-local recordruntime = require("nupp.runtime.provider.corerecord")
-local deriveruntime = require("nupp.runtime.provider.corederive")
-local foreignruntime = require("nupp.runtime.provider.coreforeignvalue")
 -- A chunk's `own.manage` calls this factory module through its require
 -- (managedcalls), so the compiler's image carries it.
-local managedruntime = require("nupp.runtime.provider.coremanaged")
 -- So is the factory a chunk's function taking owned captures calls
 -- (ownedcallables).
-local callableruntime = require("nupp.runtime.provider.corecallable")
 -- And the reader of the tables a chunk's `comptime` blocks produced
 -- (frozenvalues).
-local frozenruntime = require("nupp.runtime.provider.corefrozen")
-local fs = require("nupp.compiler.fs")
-local hash = require("nupp.compiler.hash")
-local builtinextensions = require("nupp.compiler.builtinextensions")
 
 -- The module cache's parts, required on first use rather than with this module.
 -- The store reads plain data through a codec a core compiles from Lua source,
@@ -53,11 +61,11 @@ local cacheParts: any = nil
 local function cache(): any
     if cacheParts == nil then
         cacheParts = {
-            incremental = require("nupp.compiler.project.incremental"),
-            edges = require("nupp.compiler.project.edges"),
-            store = require("nupp.compiler.project.store"),
-            fingerprint = require("nupp.compiler.project.fingerprint"),
-            stable = require("nupp.compiler.stable"),
+            incremental = incremental,
+            edges = edges,
+            store = store,
+            fingerprint = fingerprint,
+            stable = stable,
         }
     end
 
@@ -135,13 +143,13 @@ end
 local function untyped(node: any): nil
     for _, argument in ipairs(node.exprs or {}) do
         if argument.inferredType == nil then
-            argument.inferredType = types.any
+            argument.inferredType = compiler.types.any
         end
     end
 end
 
 -- The core has no FFI: the lexer keeps its trivia in tables.
-triviaarena.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
+triviaarena.installDefault(triviaarena.table)
 
 -- Whether module instances are checked in a project's environment
 -- (`useEnvironment`), which keeps nothing.
@@ -184,7 +192,7 @@ local function checkingEnvironment(moduleInstance: boolean?): any
             -- C declarations a checked module makes (`cdef`, import-c) are read
             -- by the C-header service: the VM's libclang on the host, the
             -- core's corecdecl over the same library on the core.
-            compilerServices = {cheader = require("nupp.compiler.cinterop.cheader")},
+            compilerServices = {cheader = cheader},
             -- The checkout's nupp.lua configures its projects, not a chunk;
             -- reading it would load Lua text from within `load`.
             config = {include = roots}
@@ -243,7 +251,7 @@ local function recordingSession(): any
             cache = false,
             nativeCompilerServices = false,
             settleCycles = true,
-            compilerServices = {cheader = require("nupp.compiler.cinterop.cheader")},
+            compilerServices = {cheader = cheader},
             config = {include = roots}
         })
     end
@@ -345,7 +353,7 @@ local function parsed(text: string, path: string, display: string): (any, string
     local tree: any = parser.parse(text, path)
     if #tree.errors > 0 then
         local problem = tree.errors[1]
-        return nil, positioned(display, (lineAndColumn(text, problem.span.offset)), problem.message)
+        return nil, positioned(display, (diagnosticsource.lineAndColumn(text, problem.span.offset)), problem.message)
     end
     markOpening(tree.root)
 
@@ -360,7 +368,7 @@ local factoryRead: string? = nil
 -- chunk. Tokens, rather than lines, keep comments out and strings intact;
 -- the opening stays on one line, preserving the user's source lines.
 local function recordOpening(text: string): (string, string)
-    assert(type(recordruntime.create) == "function", "record factory implementation missing")
+    assert(type(corerecord.create) == "function", "record factory implementation missing")
     -- The factory belongs to the compiler. A project's include roots need
     -- only cover that project's modules.
     local root = environment.compilerRoot()
@@ -522,7 +530,7 @@ export function describe(
     local diagnostics = checked(tree, path, MODULE, nil, nil, closed, sourceIdentity(CHUNK_SOURCE, text))
     tree.moduleName = tree.moduleName or MODULE
     eachArguments(tree.root, untyped)
-    local catalog = program.describe(
+    local catalog = programgraph.describe(
         {
             {
                 name = MODULE,
@@ -586,7 +594,7 @@ local function requiresThroughEnvironment(root: any, path: string): nil
             end
             -- What the environment's require answers is any value.
             node.runtimeLoader = nil
-            node.inferredType = node.inferredType or types.any
+            node.inferredType = node.inferredType or compiler.types.any
             if node.args ~= nil then
                 untyped(node.args)
             end
@@ -758,14 +766,18 @@ export function describeModule(
         and locatedFactory(tree, factoryName as string, factorySource, (openingAt as integer) + openingBytes)
         or nil
     local diagnostics = checked(tree, path, name as string, true, strict, nil, nil, edition)
-    assert(type(deriveruntime.register) == "function", "derive factory implementation missing")
-    assert(type(foreignruntime.bind) == "function", "foreign factory implementation missing")
-    assert(type(managedruntime.create) == "function", "managed cell factory implementation missing")
-    assert(type(frozenruntime.value) == "function", "comptime table reader implementation missing")
-    assert(type(callableruntime.create) == "function", "owned callable factory implementation missing")
+    assert(type(corederive.register) == "function", "derive factory implementation missing")
+    assert(type(coreforeignvalue.bind) == "function", "foreign factory implementation missing")
+    assert(type(coremanaged.create) == "function", "managed cell factory implementation missing")
+    assert(type(corefrozen.value) == "function", "comptime table reader implementation missing")
+    assert(type(corecallable.create) == "function", "owned callable factory implementation missing")
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            return nil, positioned(display, (lineAndColumn(tree.source, diagnostic.span.offset)), diagnostic.message)
+            return nil, positioned(
+                display,
+                (diagnosticsource.lineAndColumn(tree.source, diagnostic.span.offset)),
+                diagnostic.message
+            )
         end
     end
     if pinLibraries ~= nil then
@@ -775,7 +787,7 @@ export function describeModule(
     -- untyped; the call still passes it as a value.
     eachArguments(tree.root, untyped)
     requiresThroughEnvironment(tree.root, path)
-    local catalog = program.describe(
+    local catalog = programgraph.describe(
         {{name = name, path = path, chunkname = source or "@" .. display, parsed = tree, diagnostics = diagnostics}},
         name,
         {
@@ -840,18 +852,18 @@ local function compiled(
         return described(describer, text, display, source, function(catalog: any): any
             catalog.runtimeTarget = snapshot
             catalog.replaceable = watched == true
-            local compiled = program.compile(catalog, profile(watched))
+            local compiled = programgraph.compile(catalog, profile(watched))
             if isTyped then
-                return seals.seal(programs.of(compiled).unit)
+                return seal.seal(program.of(compiled).unit)
             end
-            local code = executable.fromChecked(compiled, VERSION, true)
-            local bytes = writer.chunk(code, compileTime)
+            local code = coregraphexecutable.fromChecked(compiled, VERSION, true)
+            local bytes = coreartifact.chunk(code, compileTime)
             local recorded = lastCheck
             if recorded ~= nil then
                 recorded.target = snapshot
             end
             if watched then
-                return {code = bytes, manifest = watchmanifest.describe(catalog, code, compiled.graphs)}
+                return {code = bytes, manifest = corewatchmanifest.describe(catalog, code, compiled.graphs)}
             end
 
             return bytes
@@ -1049,7 +1061,7 @@ export function compileUnit(unit: CheckedUnit): (string?, string?)
             eachArguments(root, untyped)
             requiresThroughEnvironment(root, unit.path)
 
-            return program.describe(
+            return programgraph.describe(
                 {
                     {
                         name = unit.module,
@@ -1080,7 +1092,7 @@ end
 --- all of it (program.inventory), or nil and a message where it does not parse.
 export function inventory(text: string, display: string): (any, string?)
     return described(describe, text, display, nil, function(catalog: any): any
-        return program.inventory(catalog, profile())
+        return programgraph.inventory(catalog, profile())
     end)
 end
 
@@ -1127,7 +1139,7 @@ local function cacheStamp(target: coretarget.Snapshot): string?
     local digest = cache().edges.contentDigest
 
     -- A chunk built for the typed interpreter is kept apart from one that is not.
-    local typed = executable.typedRequested() and "\0typed" or ""
+    local typed = coregraphexecutable.typedRequested() and "\0typed" or ""
     -- And one with debug rows from one without.
     local debugged = variablerows.requested() and "\0debug" or ""
 
@@ -1167,7 +1179,7 @@ local function userKey(): string?
 end
 
 local function sha256(text: string): string
-    local hex = require("nupp.runtime.provider.coresha256").sha256(text)
+    local hex = coresha256.sha256(text)
 
     return (hex:gsub("%x%x", function(pair: string): string
         return string.char(tonumber(pair, 16) as integer)

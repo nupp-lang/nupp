@@ -10,42 +10,44 @@ The FFI intrinsics live here too. `ffi.new<T>` and the rest take a type rather
 than a value, and the constant type strings that ordinary LuaJIT code is written
 with are read the same way, so existing code types without being rewritten.
 ]]
+import nupp.compiler.apiidentity
+import nupp.compiler.types.relations
+import nupp.compiler.types.narrowing
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.lexer
+import nupp.compiler.check.operators
+import nupp.compiler.check
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.stable
+import nupp.compiler.types.predicate
+import nupp.compiler.types.generics
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.types.fixedwidth
+import nupp.compiler.builtinextensions
+import nupp.compiler
+import nupp.compiler.comptime.materialize.providers
+import nupp.compiler.comptime.materialize.ir
 
-local apiidentity = require("nupp.compiler.apiidentity")
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local narrowing = require("nupp.compiler.types.narrowing")
-local cst = require("nupp.compiler.syntax.cst")
-local mutationSummaries = require("nupp.compiler.check.mutation")
-local lexer = require("nupp.compiler.syntax.lexer")
-local operators = require("nupp.compiler.check.operators")
-local index = require("nupp.compiler.check.index")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local callexpr = require("nupp.compiler.check.callexpr") as {install: function(state.Checker): state.ExprHandlers}
-local comptime = require(
-    "nupp.compiler.comptime"
-) as {evaluate: function(any, any, any, any, any, any?, any?): (string?, any, any, any)}
-local materializeProviders = require("nupp.compiler.comptime.materialize.providers") as {
+local callexpr = check.callexpr as {install: function(check.state.Checker): check.state.ExprHandlers}
+local comptime = compiler.comptime as {
+    evaluate: function(any, any, any, any, any, any?, any?): (string?, any, any, any)
+}
+local materializeProviders = providers as {
     ABI: integer,
     lower: function(any, any, any): (any, any, any, any)
 }
-local materializeIR = require("nupp.compiler.comptime.materialize.ir") as {
+local materializeIR = ir as {
     ABI: integer,
     render: function(any): (string?, any)
 }
-local stable = require("nupp.compiler.stable")
-local fixedWidth = require("nupp.compiler.types.fixedwidth")
-local builtinExtensions = require("nupp.compiler.builtinextensions")
-local predicate = require("nupp.compiler.types.predicate")
 
 local isA = relations.isA
-local rawType = T.unwrapOwnership
+local rawType = types.unwrapOwnership
 local subtract = narrowing.subtract
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 --- A node of the tree being checked.
 local type Node = cst.Node
@@ -65,7 +67,7 @@ export const EXPANDS: {[string]: boolean} = {call = true, methodCall = true, saf
 --- every other pass already asks, so there is nothing for it to hand back.
 ---
 --- @param c the run's state
-export function install(c: state.Checker): nil
+export function install(c: check.state.Checker): nil
     local function retainInputs(node: any, inputs: {any}, result: integer?): nil
         if #inputs == 0 then
             return
@@ -101,7 +103,7 @@ export function install(c: state.Checker): nil
         end
         c.own.capabilityFacts(node).roots = roots
 
-        return c.ownershipKind(inferred) and inferred or T.borrowed(inferred)
+        return c.ownershipKind(inferred) and inferred or types.borrowed(inferred)
     end
 
     local function retainTakenCaptureRoots(node: any, body: any): nil
@@ -110,7 +112,7 @@ export function install(c: state.Checker): nil
         end
         local facts = c.own.capabilityFacts(node)
         local roots, seen = {}, {}
-        local loans: {T.Loan}? = nil
+        local loans: {types.Loan}? = nil
         for _, root in ipairs(facts.roots or {}) do
             roots[#roots + 1], seen[root] = root, true
         end
@@ -162,13 +164,13 @@ export function install(c: state.Checker): nil
                     local raw = rawType(present)
                     if raw.tag == "func" then
                         return "a function"
-                    elseif raw == T.thread or raw.tag == "protocolThread" then
+                    elseif raw == types.thread or raw.tag == "protocolThread" then
                         return "a thread"
-                    elseif raw == T.userdata then
+                    elseif raw == types.userdata then
                         return "userdata"
-                    elseif raw == T.cdata or raw == T.cstring then
+                    elseif raw == types.cdata or raw == types.cstring then
                         return "cdata"
-                    elseif raw == T.voidptr or raw.tag == "ptr" or raw.tag == "carray" then
+                    elseif raw == types.voidptr or raw.tag == "ptr" or raw.tag == "carray" then
                         return "a C pointer"
                     elseif raw.tag == "array" then
                         pending[#pending + 1] = raw.elem
@@ -204,10 +206,10 @@ export function install(c: state.Checker): nil
             return infer()
         end
         if node.sendableCaptures then
-            return T.withSendable(infer())
+            return types.withSendable(infer())
         end
-        local entries: {[any]: state.Binding} = {}
-        local watch = state.CaptureWatch(depth = (c.scope.depth or 0) + 1, captured = false, entries = entries)
+        local entries: {[any]: check.state.Binding} = {}
+        local watch = check.state.CaptureWatch(depth = (c.scope.depth or 0) + 1, captured = false, entries = entries)
         c.captureWatches[#c.captureWatches + 1] = watch
         local inferred = infer()
         for index = #c.captureWatches, 1, -1 do
@@ -275,7 +277,7 @@ export function install(c: state.Checker): nil
         c.result.sendableLiterals = c.result.sendableLiterals or {}
         c.result.sendableLiterals[#c.result.sendableLiterals + 1] = node
 
-        return T.withSendable(inferred)
+        return types.withSendable(inferred)
     end
 
     local function visibleNames()
@@ -309,21 +311,21 @@ export function install(c: state.Checker): nil
     --- a value of unknown type. Lua decides its operators and calls at run
     --- time, so such a file is not refused them and their result is unknown.
     c.dynamicOperand = function(t)
-        return c.plainLua() and (t == T.any or isA(t, T.table_))
+        return c.plainLua() and (t == types.any or isA(t, types.table_))
     end
 
     c.numericOperand = function(t, node, op)
-        if t == T.any or isA(t, T.number) then
+        if t == types.any or isA(t, types.number) then
             return true
         end
         -- A boxed 64-bit integer is not a Lua number, but the operators take
         -- one, and so does a numeric `for`, whose control variable is then the
         -- box's type: the loop counts in it, as the lowering spells out.
-        local raw = T.unwrapOwnership(t)
+        local raw = types.unwrapOwnership(t)
         if raw.tag == "int64" or raw.tag == "uint64" then
             return true
         end
-        c.diag("NUPP2003", node, ("cannot apply '%s' to %s"):format(op, T.tostring(t)))
+        c.diag("NUPP2003", node, ("cannot apply '%s' to %s"):format(op, types.tostring(t)))
 
         return false
     end
@@ -332,28 +334,28 @@ export function install(c: state.Checker): nil
     local function numberLiteralType(text: string): Type
         local lower = text:gsub("_", ""):lower()
         if lower:find("ull", 1, true) then
-            return T.uint64
+            return types.uint64
         end
         if lower:find("ll", 1, true) then
-            return T.integer
+            return types.integer
         end
         if lower:sub(-1) == "i" then
-            return T.number
+            return types.number
         end
         if lower:sub(1, 2) == "0x" then
-            return (lower:find("%.") or lower:find("p")) and T.float or T.integer
+            return (lower:find("%.") or lower:find("p")) and types.float or types.integer
         end
         if lower:find("%.") or lower:find("e") then
-            return T.float
+            return types.float
         end
         local digits = lower:gsub("^0+", "")
         -- Edition 2 keeps an integer constant an integer however large it is
         -- written, and refuses it where it meets a type that cannot hold it.
         if c.edition ~= 2 and (#digits > 19 or (#digits == 19 and digits > "9223372036854775807")) then
-            return T.float
+            return types.float
         end
 
-        return T.integer
+        return types.integer
     end
 
     -- `comptime do ... end`: check the block, run it, and type what it produced.
@@ -414,7 +416,7 @@ export function install(c: state.Checker): nil
                 nil,
                 failure.help and {help = failure.help} or nil
             )
-            return T.any
+            return types.any
         end
         if envelope then
             local lowered, lowerFailure, lowering, inferredTarget = materializeProviders.lower(
@@ -430,12 +432,12 @@ export function install(c: state.Checker): nil
                     nil,
                     lowerFailure.help and {help = lowerFailure.help} or nil
                 )
-                return T.any
+                return types.any
             end
             local rendered, renderFailure = materializeIR.render(lowered)
             if renderFailure then
                 c.diag("NUPP2416", node, renderFailure.message)
-                return T.any
+                return types.any
             end
             node.materializedIR = lowered
             -- The native core lowers the IR itself rather than its rendering, so
@@ -485,11 +487,11 @@ export function install(c: state.Checker): nil
                 node.comptimeResultType = node.materializationExpected
                 return node.materializationExpected
             end
-            node.comptimeResultType = inferredTarget or T.any
+            node.comptimeResultType = inferredTarget or types.any
             return node.comptimeResultType
         end
         node.comptimeValue = region
-        node.comptimeResultType = resultType or T.any
+        node.comptimeResultType = resultType or types.any
 
         return node.comptimeResultType
     end
@@ -498,7 +500,7 @@ export function install(c: state.Checker): nil
     -- table. What is left in this file is the syntax whose type is the syntax itself:
     -- the literals, a name, and the forms built directly out of other expressions.
     local handlers = {}
-    for _, installed in ipairs({operators.install(c), index.install(c), callexpr.install(c),}) do
+    for _, installed in ipairs({operators.install(c), check.index.install(c), callexpr.install(c),}) do
         for kind, handle in pairs(installed) do
             handlers[kind] = handle
         end
@@ -525,12 +527,12 @@ export function install(c: state.Checker): nil
             return staticCaseShape(syntaxview.read(c.view, node, "expr"))
         elseif kind == "dotIndex" then
             -- A constant an imported module exports: `case syntax.SET`.
-            return F.NameExpr.is(c.view, syntaxview.read(c.view, node, "obj"))
+            return syntaxfields.NameExpr.is(c.view, syntaxview.read(c.view, node, "obj"))
         elseif kind == "unop" then
             return syntaxview.read(c.view, node, "op") ~= nil
                 and syntaxview.read(c.view, node, "op").kind == "-"
                 and syntaxview.read(c.view, node, "operand") ~= nil
-                and F.NumberLit.is(c.view, syntaxview.read(c.view, node, "operand"))
+                and syntaxfields.NumberLit.is(c.view, syntaxview.read(c.view, node, "operand"))
         end
 
         return false
@@ -543,24 +545,24 @@ export function install(c: state.Checker): nil
         end
         local valueT = c.infer(node)
         local literalNode = node
-        while F.Paren.is(c.view, literalNode) and F.Paren.expr(c.view, literalNode) do
+        while syntaxfields.Paren.is(c.view, literalNode) and syntaxfields.Paren.expr(c.view, literalNode) do
             literalNode = syntaxview.read(c.view, literalNode, "expr")
         end
-        if F.StringLit.is(c.view, literalNode) and F.StringLit.token(c.view, literalNode) then
-            local value = lexer.stringValue(F.StringLit.token(c.view, literalNode).text)
+        if syntaxfields.StringLit.is(c.view, literalNode) and syntaxfields.StringLit.token(c.view, literalNode) then
+            local value = lexer.stringValue(syntaxfields.StringLit.token(c.view, literalNode).text)
             if value then
-                valueT = T.literal(value, T.string)
+                valueT = types.literal(value, types.string)
             end
         end
-        if F.Unop.is(c.view, literalNode) and F.Unop.operand(c.view, literalNode) then
-            local operand = F.Unop.operand(c.view, literalNode) as cst.NumberLit
+        if syntaxfields.Unop.is(c.view, literalNode) and syntaxfields.Unop.operand(c.view, literalNode) then
+            local operand = syntaxfields.Unop.operand(c.view, literalNode) as cst.NumberLit
             local token = syntaxview.read(c.view, operand, "token")
             local value = token and tonumber((token.text:gsub("_", ""))) or nil
             if value then
-                valueT = T.literal(-value, T.number)
+                valueT = types.literal(-value, types.number)
             end
         end
-        if valueT == T.nil_ or valueT.tag == "literal" then
+        if valueT == types.nil_ or valueT.tag == "literal" then
             if valueT.tag == "literal"
                 and type(valueT.constant) == "number"
                 and (
@@ -576,10 +578,10 @@ export function install(c: state.Checker): nil
     end
 
     local function scalarKey(t: Type): string
-        if t == T.nil_ then
+        if t == types.nil_ then
             return "nil"
         end
-        local literal = t as T.Literal
+        local literal = t as types.Literal
 
         local value = literal.constant
         if type(value) == "number" then
@@ -596,10 +598,10 @@ export function install(c: state.Checker): nil
     local function finiteMembers(t: Type?): {Type}?
         if not t then
             return nil
-        elseif t == T.nil_ or t.tag == "literal" then
+        elseif t == types.nil_ or t.tag == "literal" then
             return {t}
-        elseif t == T.boolean then
-            return {T.literal(false, T.boolean), T.literal(true, T.boolean)}
+        elseif t == types.boolean then
+            return {types.literal(false, types.boolean), types.literal(true, types.boolean)}
         elseif t.tag == "union" then
             local out = {}
             for _, member in ipairs(t.members) do
@@ -622,11 +624,11 @@ export function install(c: state.Checker): nil
     local function openMember(t: Type?): boolean
         if not t then
             return false
-        elseif t == T.open then
+        elseif t == types.open then
             return true
         elseif t.tag == "union" then
             for _, member in ipairs(t.members) do
-                if member == T.open then
+                if member == types.open then
                     return true
                 end
             end
@@ -686,7 +688,7 @@ export function install(c: state.Checker): nil
     end
 
     blockCompletesSwitch = function(block: Node?): boolean
-        local stats = block and F.Block.is(c.view, block) and F.Block.stats(c.view, block) or {}
+        local stats = block and syntaxfields.Block.is(c.view, block) and syntaxfields.Block.stats(c.view, block) or {}
         for index, stat in ipairs(stats) do
             if statCompletesSwitch(stat) then
                 if index < #stats then
@@ -707,7 +709,7 @@ export function install(c: state.Checker): nil
     -- Exit suffixes
     ---------------------------------------------------------------------
 
-    local FALSE_T = T.literal(false, T.boolean)
+    local FALSE_T = types.literal(false, types.boolean)
 
     --- What the operand's first result still admits where the suffix did not exit.
     ---
@@ -716,15 +718,15 @@ export function install(c: state.Checker): nil
     --- literal `true`. `never` is the answer when nothing is left, which is what makes
     --- an operand that can only fail report rather than check.
     local function truthyPart(t: Type): Type
-        if t == T.any or t == T.unknown or t.tag == "typevar" then
+        if t == types.any or t == types.unknown or t.tag == "typevar" then
             return t
         end
-        if isA(t, T.nil_) or isA(t, FALSE_T) then
-            return T.never
+        if isA(t, types.nil_) or isA(t, FALSE_T) then
+            return types.never
         end
-        local rest = subtract(t, T.nil_)
-        if isA(rest, T.nil_) or isA(rest, FALSE_T) then
-            return T.never
+        local rest = subtract(t, types.nil_)
+        if isA(rest, types.nil_) or isA(rest, FALSE_T) then
+            return types.never
         end
 
         return subtract(rest, FALSE_T)
@@ -732,28 +734,31 @@ export function install(c: state.Checker): nil
 
     --- What it admits where the suffix did exit: whichever of nil and `false` it held.
     local function falsyPart(t: Type): Type
-        if t == T.any or t == T.unknown or t.tag == "typevar" then
-            return T.union({T.nil_, FALSE_T})
+        if t == types.any or t == types.unknown or t.tag == "typevar" then
+            return types.union({types.nil_, FALSE_T})
         end
         local parts: {Type} = {}
-        if isA(T.nil_, t) then
-            parts[#parts + 1] = T.nil_
+        if isA(types.nil_, t) then
+            parts[#parts + 1] = types.nil_
         end
         if isA(FALSE_T, t) then
             parts[#parts + 1] = FALSE_T
         end
         if #parts == 0 then
-            return T.never
+            return types.never
         end
 
-        return T.union(parts)
+        return types.union(parts)
     end
 
     --- Which protected built-in a direct call resolves to. A local of the same
     --- name keeps its ordinary result-pack semantics.
     local function protectedBuiltin(operand: Node): string?
-        local callee = F.Call.is(c.view, operand) and F.Call.obj(c.view, operand) or nil
-        local token = callee and F.NameExpr.is(c.view, callee) and F.NameExpr.token(c.view, callee) or nil
+        local callee = syntaxfields.Call.is(c.view, operand) and syntaxfields.Call.obj(c.view, operand) or nil
+        local token = callee
+            and syntaxfields.NameExpr.is(c.view, callee)
+            and syntaxfields.NameExpr.token(c.view, callee)
+            or nil
         local text = token and token.text or nil
         if text == "pcall" or text == "xpcall" then
             local entry = c.lookupEntry(text)
@@ -779,7 +784,7 @@ export function install(c: state.Checker): nil
     --- which is what makes a wrapper fit without inventing values: a `(boolean, E?)`
     --- helper forwards `(false, E?)`, where a literal nil would not have fitted.
     local function checkExitReturn(node: cst.OrExitExpr, pack: any, failure: Type): nil
-        local at: any = F.OrExitExpr.exitToken(c.view, node) or node
+        local at: any = syntaxfields.OrExitExpr.exitToken(c.view, node) or node
         local dynamic: any = node
         if c.result.declaredModuleName and #c.retStack == 0 then
             c.diag("NUPP1002", at, "a module returns its value once, at the end of the file")
@@ -795,7 +800,7 @@ export function install(c: state.Checker): nil
         for index = 2, #pack.head do
             head[index] = pack.head[index]
         end
-        local forwarded = T.pack(head)
+        local forwarded = types.pack(head)
         dynamic.orExitReturnPack = forwarded
         local annotated = c.retPackStack[#c.retPackStack]
         local observed = c.observedReturnStack[#c.observedReturnStack]
@@ -805,13 +810,13 @@ export function install(c: state.Checker): nil
         if node.orExitProtected then
             for index, value in ipairs(forwarded.head) do
                 local kind = c.ownershipKind(value)
-                local expected = annotated and T.packAt(annotated, index) or nil
+                local expected = annotated and types.packAt(annotated, index) or nil
                 if kind == "borrowed" then
                     c.diag("NUPP2608", at, "a borrowed failure needs an explicit return with its source contract")
                 elseif kind == "affine" or kind == "pinned" then
                     if not expected or c.ownershipKind(expected) ~= kind then
                         c.diag(
-                            expected == T.any and "NUPP2611" or "NUPP2603",
+                            expected == types.any and "NUPP2611" or "NUPP2603",
                             at,
                             kind .. " forwarded result needs a matching ownership annotation"
                         )
@@ -836,11 +841,11 @@ export function install(c: state.Checker): nil
             return
         end
         for index, expected in ipairs(annotated.head) do
-            local got = T.packAt(forwarded, index) or T.nil_
+            local got = types.packAt(forwarded, index) or types.nil_
             local ok, why, reported = c.fixedWidth.fits(got, expected, at)
             if not ok and not reported then
                 c.diag("NUPP2002", at, ("forwarded result %d: %s"):format(index, why), nil, {
-                    help = got == T.unknown
+                    help = got == types.unknown
                     and "`unknown` fits nowhere until it is narrowed; declare this result `unknown` too, "
                     .. "or narrow it in an explicit conditional before returning"
                     or explicitForm("return"),
@@ -878,17 +883,17 @@ export function install(c: state.Checker): nil
     --- yield result two unchanged on success, and forward nil plus the error on
     --- failure. Later successful results are discarded in both cases.
     local function inferOrExit(node: cst.OrExitExpr): Type
-        local operand = F.OrExitExpr.operand(c.view, node)
+        local operand = syntaxfields.OrExitExpr.operand(c.view, node)
         local exitKind = node.exitKind
         if not operand then
-            return T.any
+            return types.any
         end
         local dynamic: any = node
         dynamic.orExitProtected = nil
         local first = c.infer(operand)
         local dynamicOperand: any = operand
-        local pack = dynamicOperand.valuePack or T.pack({first})
-        local at: any = F.OrExitExpr.exitToken(c.view, node) or node
+        local pack = dynamicOperand.valuePack or types.pack({first})
+        local at: any = syntaxfields.OrExitExpr.exitToken(c.view, node) or node
         -- The exit leaves from here, with whatever the operand left behind.
         if exitKind == "break" or exitKind == "continue" then
             c.recordLoopExit(exitKind, at)
@@ -897,7 +902,7 @@ export function install(c: state.Checker): nil
         if protectedBuiltin(operand) and pack.alternatives then
             local succeeded, failed
             for _, arm in ipairs(pack.alternatives) do
-                if arm.head[1] == T.literal(true, T.boolean) then
+                if arm.head[1] == types.literal(true, types.boolean) then
                     succeeded = arm
                 elseif arm.head[1] == FALSE_T then
                     failed = arm
@@ -905,21 +910,21 @@ export function install(c: state.Checker): nil
             end
             if succeeded and failed then
                 dynamic.orExitProtected = true
-                local value = T.packAt(succeeded, 2) or T.nil_
-                local problem = T.packAt(failed, 2) or T.nil_
+                local value = types.packAt(succeeded, 2) or types.nil_
+                local problem = types.packAt(failed, 2) or types.nil_
                 -- Status is slot one; the expression retains slot two. Every later
                 -- successful result is discarded, including a variadic tail.
                 c.checkPackDiscard(succeeded, 3, operand)
                 if exitKind == "return" then
-                    checkExitReturn(node, T.pack({T.nil_, problem}), T.nil_)
+                    checkExitReturn(node, types.pack({types.nil_, problem}), types.nil_)
                 else
                     c.checkPackDiscard(failed, 2, operand)
                 end
                 dynamic.orExitSuccess = value
-                dynamic.orExitFailure = T.nil_
+                dynamic.orExitFailure = types.nil_
                 dynamic.orExitWidth = 2
                 local facts = c.own.capabilityFacts(operand, 2, false)
-                dynamic.capabilityFacts = T.CapabilityFacts(
+                dynamic.capabilityFacts = types.CapabilityFacts(
                     origin = facts.origin,
                     loans = facts.loans,
                     roots = facts.roots,
@@ -953,7 +958,7 @@ export function install(c: state.Checker): nil
             local remaining: any = nil
             local absent = false
             for _, arm in ipairs(pack.alternatives) do
-                if #arm.head == 1 and not arm.tail and arm.head[1] == T.nil_ then
+                if #arm.head == 1 and not arm.tail and arm.head[1] == types.nil_ then
                     absent = true
                 elseif remaining then
                     remaining = nil
@@ -974,39 +979,39 @@ export function install(c: state.Checker): nil
                 nil,
                 {help = explicitForm(exitKind)}
             )
-            return T.any
+            return types.any
         end
         if #pack.head == 0 and not pack.tail then
             c.diag("NUPP2149", at, "this operand produces no value to test", nil, {help = explicitForm(exitKind)})
-            return T.any
+            return types.any
         end
         if pack.tail then
             c.diag("NUPP2149", at, "this operand's result count is not fixed", nil, {help = explicitForm(exitKind)})
-            return T.any
+            return types.any
         end
 
         local primary = pack.head[1] as Type
         local success = truthyPart(primary)
         local failure = falsyPart(primary)
-        if failure == T.never then
+        if failure == types.never then
             c.diag(
                 "NUPP2149",
                 at,
-                ("this operand's first result is %s, which is never nil or false"):format(T.tostring(primary)),
+                ("this operand's first result is %s, which is never nil or false"):format(types.tostring(primary)),
                 nil,
                 {help = "the suffix would never exit; drop it, or return an optional result"}
             )
             return success
         end
-        if success == T.never then
+        if success == types.never then
             c.diag(
                 "NUPP2149",
                 at,
-                ("this operand's first result is %s, which is never a value"):format(T.tostring(primary)),
+                ("this operand's first result is %s, which is never a value"):format(types.tostring(primary)),
                 nil,
                 {help = "the suffix would always exit; write the exit statement instead"}
             )
-            return T.never
+            return types.never
         end
         -- Every slot but the first is dropped on the successful path, so an owner in
         -- one of them is abandoned there whatever the failure path does with it.
@@ -1051,9 +1056,9 @@ export function install(c: state.Checker): nil
             scope = scope.parent
         end
         c.blockYieldStack[#c.blockYieldStack + 1] = yielded
-        c.checkBlock(F.DoExpr.body(c.view, node))
+        c.checkBlock(syntaxfields.DoExpr.body(c.view, node))
         c.blockYieldStack[#c.blockYieldStack] = nil
-        local completes = blockCompletesSwitch(F.DoExpr.body(c.view, node))
+        local completes = blockCompletesSwitch(syntaxfields.DoExpr.body(c.view, node))
         if not completes then
             c.diag("NUPP2141", node, "this do expression can finish without yielding a value", nil, {
                 help = "end every completing path with `yield value`, or return from the enclosing function"
@@ -1069,7 +1074,7 @@ export function install(c: state.Checker): nil
                 c.fixedWidth.intersect(node, node, expression)
             end
         end
-        local result = #yielded > 0 and T.union(yielded) or (completes and T.never or T.any)
+        local result = #yielded > 0 and types.union(yielded) or (completes and types.never or types.any)
         node.switchResultType = result
         if c.ownershipKind(result) == "affine" then
             c.own.temporaryProduced(node)
@@ -1085,12 +1090,12 @@ export function install(c: state.Checker): nil
     --- Whether a case covers every value the residue still admits. Gradual `any` fits
     --- every case without being covered by one, so a switch over it keeps its `else`.
     local function coveredBy(residue: Type, case: Type): boolean
-        return residue ~= T.never and residue ~= T.any and isA(residue, case)
+        return residue ~= types.never and residue ~= types.any and isA(residue, case)
     end
 
     local function inferSwitch(node: cst.SwitchExpr): Type
-        local selector = F.SwitchExpr.selector(c.view, node)
-        local selectorT = selector and c.infer(selector) or T.any
+        local selector = syntaxfields.SwitchExpr.selector(c.view, node)
+        local selectorT = selector and c.infer(selector) or types.any
         local selectorKey = selector and c.pathKey(selector) or nil
         local residue = selectorT
         local seen: {[string]: cst.Node} = {}
@@ -1143,7 +1148,7 @@ export function install(c: state.Checker): nil
                 end
                 local completes = blockCompletesSwitch(syntaxview.field(c.view, arm, "body"))
                 if #yielded == 0 and completes then
-                    results[#results + 1] = T.never
+                    results[#results + 1] = types.never
                 end
                 if not completes then
                     c.diag(
@@ -1156,13 +1161,13 @@ export function install(c: state.Checker): nil
                 end
             else
                 expressionResultsOnly = false
-                results[#results + 1] = T.any
+                results[#results + 1] = types.any
             end
         end
 
-        for _, arm in ipairs(F.SwitchExpr.cases(c.view, node) or {}) do
+        for _, arm in ipairs(syntaxfields.SwitchExpr.cases(c.view, node) or {}) do
             c.pushScope()
-            local armReachable = residue ~= T.never
+            local armReachable = residue ~= types.never
             -- A `where` arm may decline a value its pattern admits, so it proves
             -- nothing about coverage: the residue it leaves behind is the residue it
             -- found. Everything else about the arm is checked exactly as usual.
@@ -1183,16 +1188,16 @@ export function install(c: state.Checker): nil
                             seen[key] = value
                         end
                         narrowed[#narrowed + 1] = exact
-                        if selectorT ~= T.any and not isA(exact, selectorT) then
+                        if selectorT ~= types.any and not isA(exact, selectorT) then
                             c.diag("NUPP2139", value, "this case value is not admitted by the selector type")
                         end
                         if not guarded then
-                            residue = coveredBy(residue, exact) and T.never or subtract(residue, exact)
+                            residue = coveredBy(residue, exact) and types.never or subtract(residue, exact)
                         end
                     end
                 end
                 if selectorKey and #narrowed > 0 then
-                    c.applyFacts({[selectorKey] = T.union(narrowed)})
+                    c.applyFacts({[selectorKey] = types.union(narrowed)})
                     -- A case on a discriminant field selects the members of the value
                     -- it belongs to, the way the same test in an `if` does.
                     local baseKey, kept = c.facts.discriminantBase(selector as cst.Node, narrowed)
@@ -1234,8 +1239,12 @@ export function install(c: state.Checker): nil
                     end
                     local fieldT, definition = c.fieldType(rawType(target), name)
                     if not fieldT then
-                        c.diag("NUPP2137", field.name or field, ("no field %q in %s"):format(name, T.tostring(target)))
-                        fieldT = T.any
+                        c.diag(
+                            "NUPP2137",
+                            field.name or field,
+                            ("no field %q in %s"):format(name, types.tostring(target))
+                        )
+                        fieldT = types.any
                     end
                     c.markToken(field.name, definition, fieldT, "property")
                     if binding then
@@ -1243,7 +1252,7 @@ export function install(c: state.Checker): nil
                     end
                 end
                 if not guarded then
-                    residue = coveredBy(residue, target) and T.never or subtract(residue, target)
+                    residue = coveredBy(residue, target) and types.never or subtract(residue, target)
                 end
             end
             if not armReachable then
@@ -1253,31 +1262,35 @@ export function install(c: state.Checker): nil
                 c.infer(arm.guard.expr)
             end
             checkResult(arm)
-            if not (arm.expr and arm.switchResultType == T.never or arm.body and c.alwaysExits(arm.body)) then
+            if not (arm.expr and arm.switchResultType == types.never or arm.body and c.alwaysExits(arm.body)) then
                 c.noteArmEnd(join)
             end
             c.popScope()
             c.ownershipRewind(
                 ownershipBefore,
                 branchMoved,
-                not (arm.expr and arm.switchResultType == T.never or arm.body and c.alwaysExits(arm.body)),
+                not (arm.expr and arm.switchResultType == types.never or arm.body and c.alwaysExits(arm.body)),
                 join
             )
         end
-        if F.SwitchExpr.elseCase(c.view, node) then
+        if syntaxfields.SwitchExpr.elseCase(c.view, node) then
             c.pushScope()
             if selectorKey then
                 c.applyFacts({[selectorKey] = residue})
             end
-            if residue == T.never then
-                c.diag("NUPP2139", F.SwitchExpr.elseCase(c.view, node), "this switch else arm is unreachable")
+            if residue == types.never then
+                c.diag(
+                    "NUPP2139",
+                    syntaxfields.SwitchExpr.elseCase(c.view, node),
+                    "this switch else arm is unreachable"
+                )
             end
-            checkResult(F.SwitchExpr.elseCase(c.view, node))
+            checkResult(syntaxfields.SwitchExpr.elseCase(c.view, node))
             if not (
-                syntaxview.read(c.view, F.SwitchExpr.elseCase(c.view, node), "expr")
-                and F.SwitchExpr.elseCase(c.view, node).switchResultType == T.never
-                or syntaxview.read(c.view, F.SwitchExpr.elseCase(c.view, node), "body")
-                and c.alwaysExits(syntaxview.read(c.view, F.SwitchExpr.elseCase(c.view, node), "body"))
+                syntaxview.read(c.view, syntaxfields.SwitchExpr.elseCase(c.view, node), "expr")
+                and syntaxfields.SwitchExpr.elseCase(c.view, node).switchResultType == types.never
+                or syntaxview.read(c.view, syntaxfields.SwitchExpr.elseCase(c.view, node), "body")
+                and c.alwaysExits(syntaxview.read(c.view, syntaxfields.SwitchExpr.elseCase(c.view, node), "body"))
             ) then
                 c.noteArmEnd(join)
             end
@@ -1286,10 +1299,10 @@ export function install(c: state.Checker): nil
                 ownershipBefore,
                 branchMoved,
                 not (
-                    syntaxview.read(c.view, F.SwitchExpr.elseCase(c.view, node), "expr")
-                    and F.SwitchExpr.elseCase(c.view, node).switchResultType == T.never
-                    or syntaxview.read(c.view, F.SwitchExpr.elseCase(c.view, node), "body")
-                    and c.alwaysExits(syntaxview.read(c.view, F.SwitchExpr.elseCase(c.view, node), "body"))
+                    syntaxview.read(c.view, syntaxfields.SwitchExpr.elseCase(c.view, node), "expr")
+                    and syntaxfields.SwitchExpr.elseCase(c.view, node).switchResultType == types.never
+                    or syntaxview.read(c.view, syntaxfields.SwitchExpr.elseCase(c.view, node), "body")
+                    and c.alwaysExits(syntaxview.read(c.view, syntaxfields.SwitchExpr.elseCase(c.view, node), "body"))
                 ),
                 join
             )
@@ -1297,16 +1310,16 @@ export function install(c: state.Checker): nil
             c.diag("NUPP2140", node, "switch is not exhaustive: the selector type is open", nil, {
                 help = "add an `else` arm, which is what `types.nonexhaustive()` asks every switch for"
             })
-        elseif residue ~= T.never then
+        elseif residue ~= types.never then
             local missing = finiteMembers(residue)
             local detail = ""
             if missing and #missing > 0 then
                 local names = {}
                 for index, member in ipairs(missing) do
-                    if member == T.nil_ then
+                    if member == types.nil_ then
                         names[index] = "nil"
                     else
-                        names[index] = tostring((member as T.Literal).constant)
+                        names[index] = tostring((member as types.Literal).constant)
                     end
                 end
                 table.sort(names)
@@ -1317,7 +1330,7 @@ export function install(c: state.Checker): nil
             })
         end
         c.auditOwnershipJoin(branchMoved, join, node)
-        local result = #results > 0 and T.union(results) or T.any
+        local result = #results > 0 and types.union(results) or types.any
         node.switchResultType = result
         c.own.capabilityFacts(node).roots = #resultRoots > 0 and resultRoots or nil
         -- An owner an arm produced is carried by the switch, so the switch is the
@@ -1331,7 +1344,7 @@ export function install(c: state.Checker): nil
         if expressionResultsOnly then
             local copied = false
             for index, value in ipairs(resultExpressions) do
-                if resultExpressionTypes[index] ~= T.never then
+                if resultExpressionTypes[index] ~= types.never then
                     if copied then
                         c.fixedWidth.intersect(node, node, value)
                     else
@@ -1360,49 +1373,49 @@ export function install(c: state.Checker): nil
         if kind == "number" then
             local literal = syntaxview.read(c.view, node, "token")
             if not literal then
-                return T.number
+                return types.number
             end
             local base = numberLiteralType(literal.text)
             local value = tonumber((literal.text:gsub("_", "")))
-            if value and (base == T.integer or base == T.float or base == T.number) then
+            if value and (base == types.integer or base == types.float or base == types.number) then
                 c.fixedWidth.markLiteral(node, value)
-                return T.literal(value, base)
+                return types.literal(value, base)
             end
             return base
         elseif kind == "string" then
             local literal = syntaxview.read(c.view, node, "token")
             if not literal then
-                return T.string
+                return types.string
             end
             local value = lexer.stringValue(literal.text)
             if value then
-                return T.literal(value, T.string)
+                return types.literal(value, types.string)
             end
-            return T.string
+            return types.string
         elseif kind == "dedentString" then
-            return T.string
+            return types.string
         elseif kind == "nilExpr" then
-            return T.nil_
+            return types.nil_
         elseif kind == "trueExpr" then
-            return T.literal(true, T.boolean)
+            return types.literal(true, types.boolean)
         elseif kind == "falseExpr" then
-            return T.literal(false, T.boolean)
+            return types.literal(false, types.boolean)
         elseif kind == "vararg" then
             local pack = c.varargPackStack[#c.varargPackStack]
             if not pack then
-                return T.any
+                return types.any
             end
             node.valuePack = pack
             c.lastCallRets = pack.head
-            return T.packAt(pack, 1) or T.nil_
+            return types.packAt(pack, 1) or types.nil_
         elseif kind == "name" then
             local nameTok = syntaxview.read(c.view, node, "token")
             if not nameTok then
-                return T.any
+                return types.any
             end
             local nameText = nameTok.text
             local entry = c.lookupEntry(nameText)
-            local extendedBuiltin = builtinExtensions.read(c, node, nameText, entry)
+            local extendedBuiltin = builtinextensions.read(c, node, nameText, entry)
             if not entry
                 and not c.published[nameText]
                 and c.result.declaredModuleName
@@ -1513,7 +1526,7 @@ export function install(c: state.Checker): nil
                     if capture then
                         c.own.capabilityFacts(node).roots = {capture.root}
                         retainInputDependencies(node, capture.outer or capture.root)
-                        capturedType = T.borrowed(rawType(entry.t))
+                        capturedType = types.borrowed(rawType(entry.t))
                     elseif not node.ownershipCaptureReported then
                         -- The branch above is what proves it has one.
                         local capturedKind = c.ownershipKind(entry.t) as string
@@ -1531,7 +1544,7 @@ export function install(c: state.Checker): nil
             c.markToken(
                 nameTok,
                 entry and entry.definition,
-                extendedBuiltin or entry and entry.t or T.any,
+                extendedBuiltin or entry and entry.t or types.any,
                 entry and entry.definition and entry.definition.kind or "variable"
             )
 
@@ -1565,7 +1578,7 @@ export function install(c: state.Checker): nil
                     or nil,
                     help = (
                         "assign it first, or declare it as %s? if it is " .. "meant to start empty"
-                    ):format(T.tostring(entry.t))
+                    ):format(types.tostring(entry.t))
                 })
                 -- Said once. A binding nobody assigned is usually read more than once,
                 -- and the second report adds nothing to the first.
@@ -1574,10 +1587,10 @@ export function install(c: state.Checker): nil
             c.fixedWidth.copyBinding(node, entry)
             return capturedType
                 or extendedBuiltin
-                or (entry and entry.t or T.any) -- an unknown name is any in plain Lua
+                or (entry and entry.t or types.any) -- an unknown name is any in plain Lua
         elseif kind == "paren" then
             local inner = syntaxview.read(c.view, node, "expr")
-            local out = inner and c.infer(inner) or T.any
+            local out = inner and c.infer(inner) or types.any
             if inner and inner.valuePack then
                 c.checkPackDiscard(inner.valuePack, 2, node)
             end
@@ -1594,7 +1607,7 @@ export function install(c: state.Checker): nil
                 "cond"
             ), syntaxview.read(c.view, node, "ifTrue"), syntaxview.read(c.view, node, "ifFalse")
             if not cond or not ifTrue or not ifFalse then
-                return T.any
+                return types.any
             end
             c.infer(cond)
             local facts = c.analyzeCond(cond)
@@ -1614,7 +1627,7 @@ export function install(c: state.Checker): nil
                 })
             end
             c.fixedWidth.intersect(node, ifTrue, ifFalse)
-            return T.union({tt, ft})
+            return types.union({tt, ft})
         elseif kind == "castExpr" then
             local cast = syntaxview.read(c.view, node, "expr")
             if not cast then
@@ -1622,7 +1635,7 @@ export function install(c: state.Checker): nil
             end
             local source = c.infer(cast)
             local target = c.resolveType(syntaxview.read(c.view, node, "type"))
-            if T.hasSelfContainedInput(source) and not isA(source, target) then
+            if types.hasSelfContainedInput(source) and not isA(source, target) then
                 c.diag("NUPP2608", node, "a cast cannot erase a self-contained input contract")
             end
             retainInputDependencies(node, cast)
@@ -1630,15 +1643,19 @@ export function install(c: state.Checker): nil
             -- `as` is erased, so it can say a value is one of these but cannot make it
             -- one. A constrained type is exactly the claim that has to be established,
             -- which is why this is refused the way an unproved `as int32` is.
-            if T.constraintOf(target) and not isA(source, target) then
+            if types.constraintOf(target) and not isA(source, target) then
                 c.diag(
                     "NUPP2013",
                     node,
                     (
                         "%s is not established as %s, and `as` does not establish it"
-                    ):format(T.tostring(source), T.tostring(target)),
+                    ):format(types.tostring(source), types.tostring(target)),
                     nil,
-                    {help = "use types.admit(value) to check it, or `value is " .. T.tostring(target) .. "` to test it"}
+                    {
+                        help = "use types.admit(value) to check it, or `value is " .. types.tostring(
+                            target
+                        ) .. "` to test it"
+                    }
                 )
             end
             node.fixedWidthEstablished = nil
@@ -1651,7 +1668,7 @@ export function install(c: state.Checker): nil
                 return target
             end
             if source.tag == "affine" then
-                return T.affine(target, source.cleanups, source.transferOnly, source.obligation)
+                return types.affine(target, source.cleanups, source.transferOnly, source.obligation)
             elseif c.ownershipKind(source) == "borrowed" then
                 -- The cast changes the type and not where the value came from, so
                 -- a binding made from it is rooted where the operand was.
@@ -1659,9 +1676,9 @@ export function install(c: state.Checker): nil
                 if #roots > 0 then
                     c.own.capabilityFacts(node).roots = roots
                 end
-                return T.borrowed(target)
+                return types.borrowed(target)
             elseif c.ownershipKind(source) == "pinned" then
-                return T.pinned(target)
+                return types.pinned(target)
             end
             return target
         elseif kind == "isExpr" then
@@ -1687,10 +1704,10 @@ export function install(c: state.Checker): nil
                 and target
                 and subject
                 and c.pathKey(subject)
-                and sourceType ~= T.any
+                and sourceType ~= types.any
                 and sourceType.tag ~= "typevar"
-                and sourceType ~= T.never
-                and targetType ~= T.any
+                and sourceType ~= types.never
+                and targetType ~= types.any
                 and targetType.tag ~= "typevar"
             then
                 -- The nil an optional admits is the only part its declaration does not
@@ -1700,21 +1717,21 @@ export function install(c: state.Checker): nil
                 -- question back regardless is how `x is nil`, on a subject narrowing
                 -- has already reduced to nil, came to compile into `x ~= nil` and
                 -- answer its own question backwards.
-                local admitsNil = isA(T.nil_, from)
-                local present = admitsNil and subtract(from, T.nil_) or from
+                local admitsNil = isA(types.nil_, from)
+                local present = admitsNil and subtract(from, types.nil_) or from
                 -- A subject that is nil and nothing else has no present part, so nil is
                 -- the whole of what it holds and the target is asked about that.
-                if present == T.never then
+                if present == types.never then
                     present = from
                 end
                 local presentType = rawType(present)
-                if presentType ~= T.never
-                    and presentType ~= T.any
+                if presentType ~= types.never
+                    and presentType ~= types.any
                     and presentType.tag ~= "typevar"
                     and isA(present, target)
                 then
                     node.provenStatically = true
-                    node.provenNeedsNil = admitsNil and not isA(T.nil_, target) or nil
+                    node.provenNeedsNil = admitsNil and not isA(types.nil_, target) or nil
                     -- A declaration's own table is not one of the values it stamps, so
                     -- this pairing is settled the other way and the test would spend a
                     -- metatable lookup to say false. The only pairing answered so: `as`
@@ -1727,20 +1744,20 @@ export function install(c: state.Checker): nil
             end
             local typeNode: any = syntaxview.read(c.view, node, "type")
             local builtin = typeNode
-                and F.Tname.is(c.view, typeNode)
-                and F.Tname.base(c.view, typeNode)
+                and syntaxfields.Tname.is(c.view, typeNode)
+                and syntaxfields.Tname.base(c.view, typeNode)
                 and (
-                    F.Tname.base(c.view, typeNode).kind == "nil"
+                    syntaxfields.Tname.base(c.view, typeNode).kind == "nil"
                     or #typeNode == 1
                     and (
-                        F.Tname.base(c.view, typeNode).text == "boolean"
-                        or F.Tname.base(c.view, typeNode).text == "string"
-                        or F.Tname.base(c.view, typeNode).text == "number"
-                        or F.Tname.base(c.view, typeNode).text == "integer"
-                        or F.Tname.base(c.view, typeNode).text == "table"
-                        or F.Tname.base(c.view, typeNode).text == "thread"
-                        or F.Tname.base(c.view, typeNode).text == "userdata"
-                        or F.Tname.base(c.view, typeNode).text == "cdata"
+                        syntaxfields.Tname.base(c.view, typeNode).text == "boolean"
+                        or syntaxfields.Tname.base(c.view, typeNode).text == "string"
+                        or syntaxfields.Tname.base(c.view, typeNode).text == "number"
+                        or syntaxfields.Tname.base(c.view, typeNode).text == "integer"
+                        or syntaxfields.Tname.base(c.view, typeNode).text == "table"
+                        or syntaxfields.Tname.base(c.view, typeNode).text == "thread"
+                        or syntaxfields.Tname.base(c.view, typeNode).text == "userdata"
+                        or syntaxfields.Tname.base(c.view, typeNode).text == "cdata"
                     )
                 )
             -- A primitive is testable however it was spelled. The list above reads the
@@ -1748,13 +1765,15 @@ export function install(c: state.Checker): nil
             -- both resolve to the same interned type, so the resolved type is asked
             -- too and the answer travels to the generator the way a refinement's does.
             if typeNode and not builtin then
-                typeNode.primitiveTest = T.luaTypeName(T.unconstrained(target)) or target == T.nil_ and "nil" or nil
+                typeNode.primitiveTest = types.luaTypeName(types.unconstrained(target))
+                    or target == types.nil_ and "nil"
+                    or nil
             end
             -- A constrained type answers `is` with its base test and its refinement,
             -- and the base test comes first so the refinement reads a value whose shape
             -- it already knows. Both travel as one predicate, which is the form the
             -- generator already evaluates once and inlines.
-            local constraint = T.constraintOf(target)
+            local constraint = types.constraintOf(target)
             if typeNode and constraint and typeNode.primitiveTest then
                 typeNode.wherePredicate = predicate.normalize(
                     predicate.Node(
@@ -1788,7 +1807,7 @@ export function install(c: state.Checker): nil
                     node,
                     (
                         "%s and %s share no value, so this test can never hold"
-                    ):format(T.tostring(from), T.tostring(target)),
+                    ):format(types.tostring(from), types.tostring(target)),
                     nil,
                     {help = "test a type the subject can hold, or cast with `as` first"}
                 )
@@ -1798,7 +1817,7 @@ export function install(c: state.Checker): nil
                 or typeNode and typeNode.primitiveTest
                 or node.refutedStatically
                 or builtin
-                or typeNode and F.Tfunc.is(c.view, typeNode)
+                or typeNode and syntaxfields.Tfunc.is(c.view, typeNode)
                 or typeNode and typeNode.wherePredicate
                 or typeNode and typeNode.recordName
                 or typeNode and typeNode.recordNames
@@ -1817,7 +1836,7 @@ export function install(c: state.Checker): nil
                     {help = "test a runtime-reified type, or give the interface a satisfies refinement"}
                 )
             end
-            return T.boolean
+            return types.boolean
         elseif kind == "orExitExpr" then
             return inferOrExit(node as cst.OrExitExpr)
         elseif kind == "doExpr" then
@@ -1827,7 +1846,7 @@ export function install(c: state.Checker): nil
         elseif kind == "funcExpr" then
             local body = syntaxview.read(c.view, node, "body") as cst.Funcbody
             local inferred = inferSendableLiteral(node, function(): Type
-                return body and c.checkFuncbody(body) or T.any
+                return body and c.checkFuncbody(body) or types.any
             end)
             local dynamicNode: any = node
             dynamicNode.mutatesParams = body and (body as any).mutatesParams or nil
@@ -1859,21 +1878,21 @@ export function install(c: state.Checker): nil
                 if expected then
                     local expectedFunc = rawType(expected)
                     if expectedFunc.tag == "func" then
-                        local generics = require("nupp.compiler.types.generics")
                         expectedParams = generics.expectedParameters(expectedFunc, c.reductionControl)
                         expectedModes = generics.expectedParameterModes(expectedFunc, c.reductionControl)
                     end
                 end
                 for _, p in ipairs(syntaxview.read(c.view, node, "params")) do
-                    if F.Param.is(c.view, p) then
-                        local pt = F.Param.type(c.view, p) and c.resolveType(F.Param.type(c.view, p))
+                    if syntaxfields.Param.is(c.view, p) then
+                        local pt = syntaxfields.Param.type(c.view, p)
+                            and c.resolveType(syntaxfields.Param.type(c.view, p))
                             or (expectedParams and expectedParams[#params + 1])
-                            or T.any
-                        local pname = F.Param.name(c.view, p)
+                            or types.any
+                        local pname = syntaxfields.Param.name(c.view, p)
                         if p.namedVararg then
                             vararg = true
                             if pname then
-                                c.bindVar(pname.text, T.table_, false, pname, "parameter", true)
+                                c.bindVar(pname.text, types.table_, false, pname, "parameter", true)
                             end
                         else
                             params[#params + 1] = pt
@@ -1889,14 +1908,14 @@ export function install(c: state.Checker): nil
                             end
                             paramModes[#params] = mode
                             if pname then
-                                if F.Param.type(c.view, p) then
-                                    c.fixedWidth.storageOnly(F.Param.type(c.view, p), pt, "a parameter")
+                                if syntaxfields.Param.type(c.view, p) then
+                                    c.fixedWidth.storageOnly(syntaxfields.Param.type(c.view, p), pt, "a parameter")
                                 end
-                                local bound = mode ~= "plain" and T.borrowed(pt) or pt
+                                local bound = mode ~= "plain" and types.borrowed(pt) or pt
                                 local parameter = c.bindVar(
                                     pname.text,
                                     bound,
-                                    F.Param.type(c.view, p) ~= nil,
+                                    syntaxfields.Param.type(c.view, p) ~= nil,
                                     pname,
                                     "parameter"
                                 )
@@ -1915,7 +1934,7 @@ export function install(c: state.Checker): nil
                 if syntaxview.read(c.view, node, "expr") then
                     local savedYields = c.blockYieldStack
                     c.blockYieldStack = {}
-                    local observed: {T.Pack} = {}
+                    local observed: {types.Pack} = {}
                     c.retStack[#c.retStack + 1] = false
                     c.retPackStack[#c.retPackStack + 1] = false
                     c.observedReturnStack[#c.observedReturnStack + 1] = observed
@@ -1924,17 +1943,17 @@ export function install(c: state.Checker): nil
                     c.retPackStack[#c.retPackStack] = nil
                     c.retStack[#c.retStack] = nil
                     c.blockYieldStack = savedYields
-                    retPack = syntaxview.read(c.view, node, "expr").valuePack or T.pack({first})
+                    retPack = syntaxview.read(c.view, node, "expr").valuePack or types.pack({first})
                     if #observed > 0 then
-                        if first ~= T.never then
+                        if first ~= types.never then
                             observed[#observed + 1] = retPack
                         end
-                        retPack = T.packUnion(observed)
+                        retPack = types.packUnion(observed)
                     end
                     rets = retPack.head
                     for index, result in ipairs(rets) do
                         syntaxview.read(c.view, node, "expr").fixedWidthResultIndex = index
-                        if fixedWidth.isTracked(result)
+                        if fixedwidth.isTracked(result)
                             and not c.fixedWidth.established(syntaxview.read(c.view, node, "expr"), result)
                         then
                             node.fixedWidthCallableUntrusted = true
@@ -1948,8 +1967,8 @@ export function install(c: state.Checker): nil
                     c.retStack[#c.retStack] = nil
                     c.retPackStack[#c.retPackStack] = nil
                     c.observedReturnStack[#c.observedReturnStack] = nil
-                    rets = {T.any}
-                    retPack = T.pack({}, {kind = "unknown", type = T.any})
+                    rets = {types.any}
+                    retPack = types.pack({}, {kind = "unknown", type = types.any})
                     node.fixedWidthCallableUntrusted = true
                 end
                 c.popScope()
@@ -1957,7 +1976,7 @@ export function install(c: state.Checker): nil
                 c.functionDepth = c.functionDepth - 1
                 c.unsafeDepth = savedUnsafe
 
-                local callable = T.func(
+                local callable = types.func(
                     params,
                     rets,
                     vararg,
@@ -1971,14 +1990,14 @@ export function install(c: state.Checker): nil
                     nil,
                     nil,
                     nil,
-                    T.pack(params, vararg and {kind = "unknown", type = T.any} or nil, paramModes),
+                    types.pack(params, vararg and {kind = "unknown", type = types.any} or nil, paramModes),
                     retPack,
                     nil,
                     nil,
                     nil,
                     nil,
                     paramNames
-                ) as T.Func
+                ) as types.Func
                 -- Published on the literal, its own body, as checkFuncbody publishes a
                 -- body's: lowerings read the resolved signature from this one fact.
                 node.signatureType = callable
@@ -1992,13 +2011,13 @@ export function install(c: state.Checker): nil
             for _, e in ipairs(syntaxview.read(c.view, node, "parts")) do
                 c.infer(e)
             end
-            return T.string
+            return types.string
         elseif kind == "tableExpr" then
             local positional, named = {}, {}
             local elems: {Type} = {}
             local expanded = false
             local aggregateMoves, aggregateRoots = {}, {}
-            local aggregateSourceLoans: {T.Loan}? = nil
+            local aggregateSourceLoans: {types.Loan}? = nil
             local ownsElements = false
             local computedKey = false
             local rootSeen = {}
@@ -2014,7 +2033,7 @@ export function install(c: state.Checker): nil
             -- literal by accident.
             local function widened(t)
                 if t.tag == "literal" then
-                    return t.base or T.string
+                    return t.base or types.string
                 end
                 return t
             end
@@ -2035,7 +2054,7 @@ export function install(c: state.Checker): nil
                     local rootType = state and rawType(state.t) or nil
                     local origin = rootType
                         and rootType.tag == "nominal"
-                        and ((rootType.origin or rootType) as T.Nominal)
+                        and ((rootType.origin or rootType) as types.Nominal)
                         or nil
                     taskScoped = taskScoped
                         and origin ~= nil
@@ -2088,18 +2107,18 @@ export function install(c: state.Checker): nil
                     if aggregateSourceLoans then
                         c.own.extendSourceLoans(c.own.capabilityFacts(node), aggregateSourceLoans)
                     end
-                    return T.affine(valueT, {}, true)
+                    return types.affine(valueT, {}, true)
                 elseif #aggregateRoots > 0 then
                     c.own.capabilityFacts(node).roots = aggregateRoots
-                    return T.borrowed(valueT)
+                    return types.borrowed(valueT)
                 end
 
                 return valueT
             end
 
             for fieldIndex, f in ipairs(syntaxview.read(c.view, node, "fields")) do
-                if F.FieldItem.is(c.view, f) then
-                    local value = F.FieldItem.value(c.view, f)
+                if syntaxfields.FieldItem.is(c.view, f) then
+                    local value = syntaxfields.FieldItem.value(c.view, f)
                     if value then
                         local valueT = c.infer(value)
                         local expands = fieldIndex == #syntaxview.read(c.view, node, "fields")
@@ -2119,13 +2138,13 @@ export function install(c: state.Checker): nil
                                 end
                             end
                             for resultIndex = 2, width do
-                                local resultT = T.packAt(expands, resultIndex)
+                                local resultT = types.packAt(expands, resultIndex)
                                 if resultT then
                                     positional[#positional + 1] = widened(tableValue(value, resultT, resultIndex))
                                 end
                             end
                             if expands.tail then
-                                positional[#positional + 1] = widened(expands.tail.type or T.any)
+                                positional[#positional + 1] = widened(expands.tail.type or types.any)
                             end
                         else
                             local elem = tableValue(value, valueT)
@@ -2133,8 +2152,11 @@ export function install(c: state.Checker): nil
                             elems[#elems + 1] = elem
                         end
                     end
-                elseif F.FieldNamed.is(c.view, f) then
-                    local value, fieldName = F.FieldNamed.value(c.view, f), F.FieldNamed.name(c.view, f)
+                elseif syntaxfields.FieldNamed.is(c.view, f) then
+                    local value, fieldName = syntaxfields.FieldNamed.value(
+                        c.view,
+                        f
+                    ), syntaxfields.FieldNamed.name(c.view, f)
                     if value and fieldName then
                         local valueT = c.infer(value)
                         valueT = tableValue(value, valueT)
@@ -2142,7 +2164,7 @@ export function install(c: state.Checker): nil
                         -- discriminant is written, and keeping it is the only way to
                         -- build a value of a discriminated union. Numbers widen, since
                         -- a counter initialized to 1 is not a value of the type 1.
-                        local keep = valueT.tag == "literal" and (f.isConst or valueT.base == T.string)
+                        local keep = valueT.tag == "literal" and (f.isConst or valueT.base == types.string)
                         local fieldT = keep and valueT or widened(valueT)
                         local field = {name = fieldName.text, read = fieldT}
                         if not f.isConst then
@@ -2150,10 +2172,10 @@ export function install(c: state.Checker): nil
                         end
                         named[#named + 1] = field
                     end
-                elseif F.FieldBracket.is(c.view, f) then
-                    local value = F.FieldBracket.value(c.view, f)
-                    if F.FieldBracket.key(c.view, f) then
-                        c.infer(F.FieldBracket.key(c.view, f))
+                elseif syntaxfields.FieldBracket.is(c.view, f) then
+                    local value = syntaxfields.FieldBracket.value(c.view, f)
+                    if syntaxfields.FieldBracket.key(c.view, f) then
+                        c.infer(syntaxfields.FieldBracket.key(c.view, f))
                     end
                     if value then
                         tableValue(value, c.infer(value))
@@ -2168,24 +2190,24 @@ export function install(c: state.Checker): nil
                 end
             end
             if computedKey then
-                return aggregateType(T.table_) -- computed keys: generic table in v0
+                return aggregateType(types.table_) -- computed keys: generic table in v0
             end
             if #named > 0 and #positional == 0 then
-                return aggregateType(T.shape(named, nil, true))
+                return aggregateType(types.shape(named, nil, true))
             elseif #positional > 0 and #named == 0 then
                 -- The positions are kept while the literal is checked in place, so it
                 -- can be a tuple where one is expected. A call expanding into the
                 -- last position writes an unknown number of them, so those are not.
-                return aggregateType(T.array(T.union(positional), not expanded and elems or nil, true))
+                return aggregateType(types.array(types.union(positional), not expanded and elems or nil, true))
             elseif #positional == 0 and #named == 0 then
-                return T.table_ -- {} is compatible with any table type
+                return types.table_ -- {} is compatible with any table type
             end
-            return aggregateType(T.table_)
+            return aggregateType(types.table_)
         elseif kind == "errorExpr" then
-            return T.any
+            return types.any
         end
 
-        return T.any
+        return types.any
     end
 
     ---------------------------------------------------------------------
@@ -2221,27 +2243,27 @@ export function install(c: state.Checker): nil
     local function markCallMutation(node: Node)
         local dynamic: any = node
         local callee = syntaxview.read(c.view, dynamic, "obj")
-        local isMethod = F.MethodCall.is(c.view, node)
-            or F.SafeCall.is(c.view, node) and syntaxview.read(c.view, dynamic, "name") ~= nil
+        local isMethod = syntaxfields.MethodCall.is(c.view, node)
+            or syntaxfields.SafeCall.is(c.view, node) and syntaxview.read(c.view, dynamic, "name") ~= nil
         local entry = not isMethod
             and callee
-            and F.NameExpr.is(c.view, callee)
-            and F.NameExpr.token(c.view, callee)
-            and c.lookupEntry(F.NameExpr.token(c.view, callee).text)
+            and syntaxfields.NameExpr.is(c.view, callee)
+            and syntaxfields.NameExpr.token(c.view, callee)
+            and c.lookupEntry(syntaxfields.NameExpr.token(c.view, callee).text)
             or nil
         local definition = isMethod
             and syntaxview.read(c.view, dynamic, "name")
             and syntaxview.read(c.view, dynamic, "name").definition
             or callee
-            and F.DotIndex.is(c.view, callee)
-            and F.DotIndex.name(c.view, callee)
-            and F.DotIndex.name(c.view, callee).definition
+            and syntaxfields.DotIndex.is(c.view, callee)
+            and syntaxfields.DotIndex.name(c.view, callee)
+            and syntaxfields.DotIndex.name(c.view, callee).definition
             or nil
         local summaries = c.facts.summaries()
-        local syntactic, calleeKnown = mutationSummaries.callEffects(c.view, summaries, node)
+        local syntactic, calleeKnown = check.mutation.callEffects(c.view, summaries, node)
         local mutation: any = definition or entry and (entry.definition or entry) or {}
         local checked = entry and entry.mutationSummaryKnown or mutation.mutationSummaryKnown or false
-        local key = not isMethod and mutationSummaries.keyOf(c.view, callee) or nil
+        local key = not isMethod and check.mutation.keyOf(c.view, callee) or nil
         -- A declaration from elsewhere: a builtin, or a function another file
         -- checked. A field holding a function value is not that; whatever was
         -- stored there is unknown here.
@@ -2254,7 +2276,7 @@ export function install(c: state.Checker): nil
         end
 
         local function add(value, paths)
-            while value and (F.Paren.is(c.view, value) or F.CastExpr.is(c.view, value)) do
+            while value and (syntaxfields.Paren.is(c.view, value) or syntaxfields.CastExpr.is(c.view, value)) do
                 value = value.expr
             end
             local key = value and c.pathKey(value) or nil
@@ -2290,7 +2312,7 @@ export function install(c: state.Checker): nil
         -- value carries, and any of them may write to it.
         local receiverT = isMethod
             and syntaxview.read(c.view, dynamic, "obj")
-            and rawType(syntaxview.read(c.view, dynamic, "obj").inferredType or T.any)
+            and rawType(syntaxview.read(c.view, dynamic, "obj").inferredType or types.any)
             or nil
         local throughInterface = receiverT ~= nil and receiverT.tag == "nominal" and receiverT.declKind == "interface"
         if isMethod and throughInterface then
@@ -2306,17 +2328,18 @@ export function install(c: state.Checker): nil
         local declaredWrites = key and DECLARED_WRITES[key] or nil
         local unknown = not calleeKnown and not checked and not declared and not declaredWrites
         local suspends = key ~= nil and SUSPENDS[key] == true
-        if args and F.Args.is(c.view, args) then
+        if args and syntaxfields.Args.is(c.view, args) then
             local position: integer = 0
-            for _, argument in ipairs(F.Args.exprs(c.view, args) or {}) do
+            for _, argument in ipairs(syntaxfields.Args.exprs(c.view, args) or {}) do
                 if not syntaxview.isToken(argument) then
                     position = position + 1
                     local value = argument
                     local index: integer = position
-                    if F.NamedArg.is(c.view, argument) then
-                        value = F.NamedArg.value(c.view, argument)
+                    if syntaxfields.NamedArg.is(c.view, argument) then
+                        value = syntaxfields.NamedArg.value(c.view, argument)
                         index = 0
-                        local wanted = F.NamedArg.name(c.view, argument) and F.NamedArg.name(c.view, argument).text
+                        local wanted = syntaxfields.NamedArg.name(c.view, argument)
+                            and syntaxfields.NamedArg.name(c.view, argument).text
                             or nil
                         local names = paramNames or syntactic and syntactic.paramNames or {}
                         for j, paramName in ipairs(names) do
@@ -2325,8 +2348,8 @@ export function install(c: state.Checker): nil
                                 break
                             end
                         end
-                    elseif F.PluckArg.is(c.view, argument) then
-                        value = F.PluckArg.value(c.view, argument)
+                    elseif syntaxfields.PluckArg.is(c.view, argument) then
+                        value = syntaxfields.PluckArg.value(c.view, argument)
                     end
                     local written = mutatesParams and mutatesParams[index]
                     for _, at in ipairs(declaredWrites or {}) do
@@ -2342,7 +2365,7 @@ export function install(c: state.Checker): nil
         end
         -- What the syntactic pass says the call writes, as paths from the bindings
         -- at this call site.
-        mutationSummaries.eachWrite(
+        check.mutation.eachWrite(
             c.view,
             summaries,
             node,
@@ -2365,7 +2388,7 @@ export function install(c: state.Checker): nil
                         return
                     end
                 end
-                sets[#sets + 1] = mutationSummaries.WriteSet(root = root, index = index)
+                sets[#sets + 1] = check.mutation.WriteSet(root = root, index = index)
             end
         )
         if suspends or (unknown or syntactic and syntactic.unknown) and CONSERVATIVE_UNKNOWN then
@@ -2421,17 +2444,19 @@ export function install(c: state.Checker): nil
     end
 
     local function recordInferredValue(node: Node, inferred: Type): Type
-        if F.Binop.is(c.view, node) and F.Binop.op(c.view, node) then
-            local op = F.Binop.op(c.view, node).kind
+        if syntaxfields.Binop.is(c.view, node) and syntaxfields.Binop.op(c.view, node) then
+            local op = syntaxfields.Binop.op(c.view, node).kind
             if op == "and" or op == "or" or op == "??" or c.ownershipKind(inferred) == "borrowed" then
-                retainInputDependencies(node, F.Binop.lhs(c.view, node))
-                retainInputDependencies(node, F.Binop.rhs(c.view, node))
+                retainInputDependencies(node, syntaxfields.Binop.lhs(c.view, node))
+                retainInputDependencies(node, syntaxfields.Binop.rhs(c.view, node))
             end
         end
         for _, root in ipairs(c.own.capabilityFacts(node, nil, false).roots or {}) do
             retainInputDependencies(node, root)
         end
-        local called = F.Call.is(c.view, node) or F.MethodCall.is(c.view, node) or F.SafeCall.is(c.view, node)
+        local called = syntaxfields.Call.is(c.view, node)
+            or syntaxfields.MethodCall.is(c.view, node)
+            or syntaxfields.SafeCall.is(c.view, node)
         if called then
             markCallMutation(node)
         end
@@ -2440,7 +2465,7 @@ export function install(c: state.Checker): nil
         (node as any).inferredType = inferred
         local constant: any = node
         if c.edition == 2
-            and (F.NumberLit.is(c.view, node) or F.Unop.is(c.view, node))
+            and (syntaxfields.NumberLit.is(c.view, node) or syntaxfields.Unop.is(c.view, node))
             and not constant.editionConstant
         then
             -- Held to the type it meets once the whole file is typed.
@@ -2470,11 +2495,14 @@ export function install(c: state.Checker): nil
         -- The owners a call moves are appended as it is inferred; an earlier
         -- inference of the same call (a literal argument's first pass) names
         -- owners that later one replaced.
-        if F.Call.is(c.view, node) or F.MethodCall.is(c.view, node) or F.SafeCall.is(c.view, node) then
+        if syntaxfields.Call.is(c.view, node)
+            or syntaxfields.MethodCall.is(c.view, node)
+            or syntaxfields.SafeCall.is(c.view, node)
+        then
             node.automaticOwnerMoves = nil
         end
         local first = recordInferredValue(node, inferExpr(node))
-        if fixedWidth.isTracked(first) and not node.fixedWidthUntrustedResult then
+        if fixedwidth.isTracked(first) and not node.fixedWidthUntrustedResult then
             c.fixedWidth.mark(node, first)
         end
         if not node.fixedWidthUntrustedResult then
@@ -2485,16 +2513,16 @@ export function install(c: state.Checker): nil
         -- nothing, as an unresolvable method, an intrinsic or a resolved `require` can,
         -- and without a pack of their own the reader would take whichever call ran last
         -- while the arguments were inferred, which is one of this call's own arguments.
-        node.valuePack = not (node as any).widthResult and node.valuePack or T.pack({first})
+        node.valuePack = not (node as any).widthResult and node.valuePack or types.pack({first})
         for index, result in ipairs(node.valuePack.head or {}) do
             for _, root in ipairs(c.own.capabilityFacts(node, index, false).roots or {}) do
                 retainInputs(node, c.own.inputDependenciesOf(root), index)
             end
-            if fixedWidth.isTracked(result) and not node.fixedWidthUntrustedResult then
+            if fixedwidth.isTracked(result) and not node.fixedWidthUntrustedResult then
                 node.fixedWidthResultEstablished = node.fixedWidthResultEstablished or {}
-                node.fixedWidthResultEstablished[index] = {[T.unwrapOwnership(result).tag] = true}
+                node.fixedWidthResultEstablished[index] = {[types.unwrapOwnership(result).tag] = true}
             end
-            if fixedWidth.requiresTrust(result) and not node.fixedWidthUntrustedResult then
+            if fixedwidth.requiresTrust(result) and not node.fixedWidthUntrustedResult then
                 node.fixedWidthResultTrusted = node.fixedWidthResultTrusted or {}
                 node.fixedWidthResultTrusted[index] = true
             end
@@ -2566,11 +2594,13 @@ export function install(c: state.Checker): nil
             return c.infer(node)
         end
         local expectedFunc = rawType(expected)
-        local contextualNoSuspend = expectedFunc.tag == "func" and (expectedFunc as T.Func).noYield == true
-        if contextualNoSuspend and (F.Shortfn.is(c.view, node) or F.FuncExpr.is(c.view, node)) then
-            local body = F.FuncExpr.is(c.view, node)
-                and F.FuncExpr.body(c.view, node)
-                and syntaxview.read(c.view, F.FuncExpr.body(c.view, node), "body")
+        local contextualNoSuspend = expectedFunc.tag == "func" and (expectedFunc as types.Func).noYield == true
+        if contextualNoSuspend
+            and (syntaxfields.Shortfn.is(c.view, node) or syntaxfields.FuncExpr.is(c.view, node))
+        then
+            local body = syntaxfields.FuncExpr.is(c.view, node)
+                and syntaxfields.FuncExpr.body(c.view, node)
+                and syntaxview.read(c.view, syntaxfields.FuncExpr.body(c.view, node), "body")
                 or syntaxview.field(c.view, node, "body")
             c.nosuspend.region({body = body})
             c.noSuspendDepth = c.noSuspendDepth + 1
@@ -2578,49 +2608,56 @@ export function install(c: state.Checker): nil
 
         -- A function literal in a `@nogc` slot promises what the slot asks.
         local contextualNoGc = expectedFunc.tag == "func"
-            and (expectedFunc as T.Func).noGc == true
-            and (F.Shortfn.is(c.view, node) or F.FuncExpr.is(c.view, node))
+            and (expectedFunc as types.Func).noGc == true
+            and (syntaxfields.Shortfn.is(c.view, node) or syntaxfields.FuncExpr.is(c.view, node))
         if contextualNoGc then
-            local literal = F.FuncExpr.is(c.view, node) and F.FuncExpr.body(c.view, node) or node
+            local literal = syntaxfields.FuncExpr.is(c.view, node) and syntaxfields.FuncExpr.body(c.view, node) or node
             c.nogc.hold(literal, syntaxview.firstToken(c.view, node), "a function given here")
         end
 
         local function finish(inferred: Type): Type
             if contextualNoGc and rawType(inferred).tag == "func" then
-                inferred = T.withOwnershipPayload(inferred, T.funcWith(rawType(inferred) as T.Func, {noGc = true}))
+                inferred = types.withOwnershipPayload(
+                    inferred,
+                    types.funcWith(rawType(inferred) as types.Func, {
+                        noGc = true
+                    })
+                )
             end
-            if contextualNoSuspend and (F.Shortfn.is(c.view, node) or F.FuncExpr.is(c.view, node)) then
+            if contextualNoSuspend
+                and (syntaxfields.Shortfn.is(c.view, node) or syntaxfields.FuncExpr.is(c.view, node))
+            then
                 c.noSuspendDepth = c.noSuspendDepth - 1
-                return T.withOwnershipPayload(inferred, T.withYields(rawType(inferred), false))
+                return types.withOwnershipPayload(inferred, types.withYields(rawType(inferred), false))
             end
 
             return inferred
         end
 
-        if F.Shortfn.is(c.view, node) then
-            if rawType(expected).tag == "func" and (rawType(expected) as T.Func).sendable then
+        if syntaxfields.Shortfn.is(c.view, node) then
+            if rawType(expected).tag == "func" and (rawType(expected) as types.Func).sendable then
                 node.sendableContext = true
             end
             expectedShortfns[node] = expected
             local inferred = c.infer(node)
             expectedShortfns[node] = nil
             return finish(inferred)
-        elseif F.FuncExpr.is(c.view, node) and F.FuncExpr.body(c.view, node) then
+        elseif syntaxfields.FuncExpr.is(c.view, node) and syntaxfields.FuncExpr.body(c.view, node) then
             -- Contextual function checking bypasses infer, but its annotations
             -- still have to satisfy the same attachment rules.
             for _, application in ipairs(node.expressionAnnotations or {}) do
                 validateExpressionAnnotation(application, node)
             end
-            if rawType(expected).tag == "func" and (rawType(expected) as T.Func).sendable then
+            if rawType(expected).tag == "func" and (rawType(expected) as types.Func).sendable then
                 node.sendableContext = true
             end
             local inferred = inferSendableLiteral(node, function(): Type
                 return c.apply.checkFuncbodyExpected(syntaxview.read(c.view, node, "body"), expected)
             end)
-            if not syntaxview.read(c.view, F.FuncExpr.body(c.view, node), "returnPack") then
+            if not syntaxview.read(c.view, syntaxfields.FuncExpr.body(c.view, node), "returnPack") then
                 node.fixedWidthCallableUntrusted = true
             end
-            local captures = (F.FuncExpr.body(c.view, node) as cst.Funcbody).borrowCaptures or {}
+            local captures = (syntaxfields.FuncExpr.body(c.view, node) as cst.Funcbody).borrowCaptures or {}
             if #captures > 0 then
                 local roots = {}
                 for _, capture in ipairs(captures) do
@@ -2629,10 +2666,10 @@ export function install(c: state.Checker): nil
                 end
                 c.own.capabilityFacts(node).roots = roots
                 if not c.ownershipKind(inferred) then
-                    inferred = T.borrowed(inferred)
+                    inferred = types.borrowed(inferred)
                 end
             end
-            retainTakenCaptureRoots(node, F.FuncExpr.body(c.view, node))
+            retainTakenCaptureRoots(node, syntaxfields.FuncExpr.body(c.view, node))
             return finish(inferred)
         end
 

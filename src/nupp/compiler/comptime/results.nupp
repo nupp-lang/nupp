@@ -7,13 +7,13 @@ The region keeps a value's identity, so a table reached by two paths stays one
 table and a cycle stays a cycle. A NaN and the infinities are values like any
 other. What a region cannot hold is refused at the block that returned it.
 ]]
+import nupp.compiler.comptime.execute
+import nupp.internal.metatable
+import nupp.compiler.numbertext
+import nupp.core.bytecode.frozen
+import nupp.compiler
+import nupp.compiler.comptime.materialize.providers
 
-local T = require("nupp.compiler.types")
-local execute = require("nupp.compiler.comptime.execute")
-local materializeProviders = require("nupp.compiler.comptime.materialize.providers")
-local metatable = require("nupp.internal.metatable")
-local numbertext = require("nupp.compiler.numbertext")
-local frozen = require("nupp.core.bytecode.frozen")
 const {MAX_RESULT_BYTES, fail} = execute
 
 --- The most values, keys included, a result may reach.
@@ -88,7 +88,7 @@ local function admit(root: any, node: any, state: any): nil
         elseif kind ~= "table" then
             fail("NUPP2413", node, ("a %s cannot be a comptime result"):format(kind))
         end
-        if materializeProviders.isOpaque(state, value) then
+        if providers.isOpaque(state, value) then
             fail("NUPP2414", node, "an opaque comptime value needs a directly declared materialization boundary")
         end
         if seen[value] then
@@ -136,34 +136,37 @@ export function freeze(value: any, node: any, state: any): string
     return bytes
 end
 
-local function scalarType(value: any): T.Type
+local function scalarType(value: any): compiler.types.Type
     local kind = type(value)
     if value == nil then
-        return T.nil_
+        return compiler.types.nil_
     elseif kind == "boolean" then
-        return T.literal(value, T.boolean)
+        return compiler.types.literal(value, compiler.types.boolean)
     elseif kind == "string" then
-        return T.literal(value, T.string)
+        return compiler.types.literal(value, compiler.types.string)
     elseif kind ~= "number" then
-        return T.any
+        return compiler.types.any
     elseif value ~= value or value == math.huge or value == -math.huge then
         -- No literal is written for these, so no literal type names one.
-        return T.float64
+        return compiler.types.float64
     end
 
-    return T.literal(value, math.type(value) == "integer" and T.integer or T.float64)
+    return compiler.types.literal(
+        value,
+        math.type(value) == "integer" and compiler.types.integer or compiler.types.float64
+    )
 end
 
 --- The type a finished value has, built the way the checker builds a table literal's:
 --- a scalar is its own literal type, an array is `{union of its widened elements}`, and
 --- a table with names is a fresh shape. A table inside itself is a plain `table` there.
-export function typeOf(root: any): T.Type
+export function typeOf(root: any): compiler.types.Type
     -- A table's type, or `false` while it is being built.
     local types: {[any]: any} = {}
 
-    local visit: function(any): T.Type
+    local visit: function(any): compiler.types.Type
 
-    local function tableType(value: any): T.Type
+    local function tableType(value: any): compiler.types.Type
         local count = arrayLength(value)
         local elements, named = {}, {}
         for index = 1, count do
@@ -171,28 +174,28 @@ export function typeOf(root: any): T.Type
             -- Positional entries in an ordinary table literal widen for the same reason
             -- inferred mutable locals do: a sequence of numbers is `{integer}`, not a
             -- union carrying every value it happened to contain at this instant.
-            elements[#elements + 1] = element.tag == "literal" and (element.base or T.string) or element
+            elements[#elements + 1] = element.tag == "literal" and (element.base or compiler.types.string) or element
         end
         for _, key in ipairs(sortedKeys(value)) do
             if not inArray(key, count) then
                 if type(key) ~= "string" then
                     -- A computed key answers the way a computed key in a literal does.
-                    return T.table_
+                    return compiler.types.table_
                 end
                 local field = visit(value[key])
                 named[#named + 1] = {name = key, read = field, write = field}
             end
         end
         if #named > 0 and #elements == 0 then
-            return T.shape(named, nil, true)
+            return compiler.types.shape(named, nil, true)
         elseif #elements > 0 and #named == 0 then
-            return T.array(T.union(elements), elements)
+            return compiler.types.array(compiler.types.union(elements), elements)
         end
 
-        return T.table_
+        return compiler.types.table_
     end
 
-    visit = function(value: any): T.Type
+    visit = function(value: any): compiler.types.Type
         if type(value) ~= "table" then
             return scalarType(value)
         end
@@ -203,7 +206,7 @@ export function typeOf(root: any): T.Type
             types[value] = known
         end
 
-        return known or T.table_
+        return known or compiler.types.table_
     end
 
     return visit(root)
