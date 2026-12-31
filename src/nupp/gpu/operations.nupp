@@ -1,11 +1,11 @@
 @!internal
-import nupp.gpu.api
-import nupp.gpu.types
-import nupp.array
-import nupp.gpu
-import nupp.gpu.layoutfacts
-import nupp.runtime.storage
-import nupp.gpu.layout.{Layout}
+
+local api = require("nupp.gpu.api")
+local types = require("nupp.gpu.types")
+local tensorlayout = require("nupp.gpu.layout")
+local layoutFacts = require("nupp.gpu.layoutfacts").layoutFacts
+local {type Layout as TensorLayout} = require("nupp.gpu.layout")
+local array = require("nupp.array")
 
 --- The storage kind each scalar array witness names.
 const SCALAR_KINDS: {
@@ -207,7 +207,7 @@ end
 export function elementType(element: any): any
     local kind = SCALAR_KINDS[element]
     if kind ~= nil then
-        return storage.scalar(kind)
+        return require("nupp.runtime.storage").scalar(kind)
     end
 
     return element
@@ -243,22 +243,22 @@ end
 
 function Buffer.isdense<T>(borrows buffer: Buffer<T>): boolean
     liveBuffer(buffer._state)
-    local _, _, dense = layoutfacts.layoutFacts(buffer._shape, buffer._strides, 2)
+    local _, _, dense = layoutFacts(buffer._shape, buffer._strides, 2)
     return dense
 end
 
 function Buffer.isinjective<T>(borrows buffer: Buffer<T>): boolean
     liveBuffer(buffer._state)
-    local _, _, _, injective = layoutfacts.layoutFacts(buffer._shape, buffer._strides, 2)
+    local _, _, _, injective = layoutFacts(buffer._shape, buffer._strides, 2)
     return injective
 end
 
-function Buffer.layout<T>(borrows buffer: Buffer<T>): Layout
+function Buffer.layout<T>(borrows buffer: Buffer<T>): TensorLayout
     liveBuffer(buffer._state)
-    return gpu.layout.Layout(buffer._shape, buffer._strides, buffer._offset)
+    return tensorlayout.Layout(buffer._shape, buffer._strides, buffer._offset)
 end
 
-function Buffer.view<T>(borrows buffer: Buffer<T>, layout: Layout): affine(Buffer<T>) borrows (buffer)
+function Buffer.view<T>(borrows buffer: Buffer<T>, layout: TensorLayout): affine(Buffer<T>) borrows (buffer)
     liveBuffer(buffer._state)
     local offset = layout:offset()
     local extent = layout:extent()
@@ -290,7 +290,7 @@ function Buffer.subview<T>(
     if #origin ~= #self._shape or #shape ~= #self._shape then
         error("nupp: GPU tensor subview rank does not match its buffer", 2)
     end
-    local count, extent = layoutfacts.layoutFacts(shape, self._strides, 2)
+    local count, extent = layoutFacts(shape, self._strides, 2)
     local offset = self._offset
     for index = #shape, 1, -1 do
         local first = origin[index]

@@ -16,10 +16,11 @@ A value read from memory, answered by a call or carried by a parameter that may 
 either is a reference where it is boxed. One that is computed or constant is a
 number, which a collection has no need of.
 ]]
-import nupp.compiler.vm.graphflat
-import nupp.core.optimize
-import nupp.core.optimize.flow.{Flow}
-import nupp.compiler.vm.graphflat.{Graph}
+
+const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
+const {type Flow} = require("nupp.core.optimize.flow")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 --- By runtime call that may collect, the value slots of its live references, in
 --- order.
@@ -47,17 +48,17 @@ local function mayCollect(g: Graph, id: integer): boolean
     if g.operations[id] ~= "RuntimeCall" then
         return false
     end
-    local effect = graphflat.argument(g, id, 1).effect
+    local effect = flat.argument(g, id, 1).effect
 
     return effect == "safepoint" or effect == "opaque"
 end
 
 -- Calls `take` with each value instruction `id` reads.
 local function eachOperand(g: Graph, id: integer, take: function(integer): nil): nil
-    local operation = graphflat.operationNamed(g.operations[id])
+    local operation = flat.operationNamed(g.operations[id])
     for index = 1, g.argumentCounts[id] do
-        if graphflat.isValueClass(graphflat.operandClass(operation, index)) then
-            take(graphflat.argument(g, id, index) as integer)
+        if flat.isValueClass(flat.operandClass(operation, index)) then
+            take(flat.argument(g, id, index) as integer)
         end
     end
 end
@@ -68,16 +69,16 @@ local function eachPassed(g: Graph, at: integer, take: function(integer): nil): 
         take(g.arguments[place] as integer)
     end
     for index = 1, g.edgeCounts[at] do
-        local edge = graphflat.edgeOf(g, at, index)
+        local edge = flat.edgeOf(g, at, index)
         for place = 1, g.carriedCounts[edge] do
-            take(graphflat.carriedOf(g, edge, place))
+            take(flat.carriedOf(g, edge, place))
         end
     end
 end
 
 -- How many of the first parameters of what block `at` goes on to a dispatch gives.
 local function givenBy(g: Graph, at: integer): integer
-    return g.terminators[at] == "leave" and graphflat.RESUMED or 0
+    return g.terminators[at] == "leave" and flat.RESUMED or 0
 end
 
 -- Gives each conversion in block `at` the root of what it converts.
@@ -85,7 +86,7 @@ local function convert(g: Graph, roots: {integer}, at: integer): nil
     local id = g.heads[at]
     while id ~= 0 do
         if g.operations[id] == "ValueOf" or g.operations[id] == "ValueBits" then
-            roots[g.results[id]] = roots[graphflat.argument(g, id, 1) as integer]
+            roots[g.results[id]] = roots[flat.argument(g, id, 1) as integer]
         end
         id = g.nexts[id]
     end
@@ -97,10 +98,10 @@ local function divide(g: Graph, flow: Flow, roots: {integer}, at: integer): bool
     local firsts: {[string]: integer} = {}
     local divided = false
     for index = 1, g.parameterCounts[at] do
-        local id = graphflat.parameterOf(g, at, index)
+        local id = flat.parameterOf(g, at, index)
         local parts = {tostring(roots[id])}
         for _, edge in ipairs(flow.edges[at]) do
-            parts[#parts + 1] = tostring(roots[graphflat.carriedOf(g, edge, index)])
+            parts[#parts + 1] = tostring(roots[flat.carriedOf(g, edge, index)])
         end
         local key = table.concat(parts, " ")
         local first = firsts[key] or id
@@ -123,7 +124,7 @@ local function rootsOf(g: Graph, flow: Flow): {integer}
     end
     for _, at in ipairs(flow.order) do
         for index = 1, flow.resumed[at] and 0 or g.parameterCounts[at] do
-            roots[graphflat.parameterOf(g, at, index)] = graphflat.parameterOf(g, at, 1)
+            roots[flat.parameterOf(g, at, index)] = flat.parameterOf(g, at, 1)
         end
     end
     for _, at in ipairs(flow.order) do
@@ -159,10 +160,10 @@ local function carriedBetween(f: Finding): ({[integer]: {integer}}, {[integer]: 
     for _, at in ipairs(f.flow.order) do
         local given = givenBy(g, at)
         for index = 1, g.edgeCounts[at] do
-            local edge = graphflat.edgeOf(g, at, index)
+            local edge = flat.edgeOf(g, at, index)
             for place = 1, g.carriedCounts[edge] do
-                local from = f.roots[graphflat.carriedOf(g, edge, place)]
-                local into = f.roots[graphflat.parameterOf(g, g.targets[edge], place + given)]
+                local from = f.roots[flat.carriedOf(g, edge, place)]
+                local into = f.roots[flat.parameterOf(g, g.targets[edge], place + given)]
                 add(onward, from, into)
                 add(back, into, from)
             end
@@ -266,14 +267,14 @@ local function step(f: Finding, held: Held, id: integer): nil
     local g = f.graph
     local name = g.operations[id]
     if name == "SlotLoad" and g.kinds[g.results[id]] == "value" then
-        local slot = graphflat.argument(g, id, 2) as integer
+        local slot = flat.argument(g, id, 2) as integer
         local same: Values = {[g.results[id]] = true}
         for other in pairs(held[slot] or {}) do
             same[other] = true
         end
         held[slot] = same
-    elseif name == "SlotStore" and g.kinds[graphflat.argument(g, id, 2) as integer] == "value" then
-        local root = f.roots[graphflat.argument(g, id, 2) as integer]
+    elseif name == "SlotStore" and g.kinds[flat.argument(g, id, 2) as integer] == "value" then
+        local root = f.roots[flat.argument(g, id, 2) as integer]
         local same: Values = {[root] = true}
         for _, values in pairs(held) do
             if values[root] then
@@ -282,8 +283,8 @@ local function step(f: Finding, held: Held, id: integer): nil
                 end
             end
         end
-        held[graphflat.argument(g, id, 3) as integer] = same
-    elseif name == "RuntimeCall" and graphflat.argument(g, id, 1).effect == "opaque" then
+        held[flat.argument(g, id, 3) as integer] = same
+    elseif name == "RuntimeCall" and flat.argument(g, id, 1).effect == "opaque" then
         -- It may have written any slot.
         for slot in pairs(held) do
             held[slot] = nil
@@ -306,8 +307,8 @@ local function across(f: Finding, held: Held, at: integer, edge: integer): Held
             end
         end
         for place = 1, g.carriedCounts[edge] do
-            if values[f.roots[graphflat.carriedOf(g, edge, place)]] then
-                same[f.roots[graphflat.parameterOf(g, target, place + given)]] = true
+            if values[f.roots[flat.carriedOf(g, edge, place)]] then
+                same[f.roots[flat.parameterOf(g, target, place + given)]] = true
             end
         end
         out[slot] = same
@@ -363,7 +364,7 @@ local function findHeld(f: Finding): {[integer]: Held}
                 id = g.nexts[id]
             end
             for index = 1, g.edgeCounts[at] do
-                local edge = graphflat.edgeOf(g, at, index)
+                local edge = flat.edgeOf(g, at, index)
                 local target = g.targets[edge]
                 local passed = across(f, held, at, edge)
                 if entered[target] == nil then
@@ -394,7 +395,7 @@ local function slotsOf(f: Finding, id: integer, live: Values, held: Held): {inte
             error(
                 (
                     "instruction %d keeps a reference across its call of %s that no slot holds"
-                ):format(g.positions[id], graphflat.argument(g, id, 1).name),
+                ):format(g.positions[id], flat.argument(g, id, 1).name),
                 0
             )
         end
@@ -457,7 +458,7 @@ export function find(g: Graph): Maps
     if not collects then
         return maps
     end
-    local flow = optimize.flow.of(g)
+    local flow = flows.of(g)
     local f: Finding = {graph = g, flow = flow, roots = rootsOf(g, flow), references = {}, live = {}}
     findReferences(f)
     findLive(f)

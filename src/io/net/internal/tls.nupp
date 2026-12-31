@@ -11,7 +11,6 @@ import nupp.io.internal.scalars
 import nupp.runtime.storage
 import io.net.internal.contracts
 import io.net.internal.tlstypes
-import nupp.io.internal
 import nupp.io.{Reader, Writer}
 import nupp.io.internal.bytes.{Buffer}
 
@@ -73,7 +72,7 @@ local function await(operation: string, borrows ready: function(): boolean): nil
     -- The suspension contract unregisters its sources before returning or raising.
     -- Keep the actual closure and its captured span roots; only the scheduler's
     -- temporary callback registration lies outside lexical borrow tracking.
-    local held = internal.bytes.waitCallback(ready)
+    local held = require("nupp.io.internal.bytes").waitCallback(ready)
     local state = @unsafe own.release(held)
     local pollReady = state.callback
     if pollReady() then
@@ -546,7 +545,7 @@ function TlsSession.close(takes self): nil
     self._provider:destroy(self._session)
 end
 
-internal.bytes.readercompat(TlsSession as table)
+require("nupp.io.internal.bytes").readercompat(TlsSession as table)
 
 --- Encrypts a connection as the client.
 ---

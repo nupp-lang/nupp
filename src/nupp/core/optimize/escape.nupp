@@ -26,16 +26,17 @@ say.
 The states are found over the open graph by iteration, from the guess that a loop
 changes nothing, and the graph is rewritten once from what was found.
 ]]
-import nupp.core.optimize.allocations
-import nupp.core.optimize.scope
-import nupp.core.optimize.virtual
-import nupp.compiler.vm.graphflat
-import nupp.core.optimize
-import nupp.core.optimize.allocations.{Site}
-import nupp.core.optimize.flow.{Flow}
-import nupp.core.optimize.liveness.{Living}
-import nupp.core.optimize.virtual.{Owed, Pass, State}
-import nupp.compiler.vm.graphflat.{Graph}
+
+const allocations = require("nupp.core.optimize.allocations")
+const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
+const scope = require("nupp.core.optimize.scope")
+const virtual = require("nupp.core.optimize.virtual")
+const {type Site} = require("nupp.core.optimize.allocations")
+const {type Flow} = require("nupp.core.optimize.flow")
+const {type Living} = require("nupp.core.optimize.liveness")
+const {type State, type Owed, type Pass} = require("nupp.core.optimize.virtual")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 -- How often the states are found again before the graph is left as it is.
 const MOST_ROUNDS = 60
@@ -82,7 +83,7 @@ local function isReadFrom(p: Pass, key: integer, at: integer): boolean
     end
     local anchor, id = allocations.anchorOf(g, at), g.heads[at]
     while id ~= anchor do
-        if g.operations[id] == "SlotLoad" and graphflat.argument(g, id, 2) == virtual.slotOf(key) then
+        if g.operations[id] == "SlotLoad" and flat.argument(g, id, 2) == virtual.slotOf(key) then
             return true
         end
         id = g.nexts[id]
@@ -165,7 +166,7 @@ end
 local function taken(p: Pass, at: integer, edge: integer): boolean
     local decided = decision(p, at)
 
-    return p.left[at] ~= nil and (decided == nil or (edge == graphflat.edgeOf(p.graph, at, 1)) == decided)
+    return p.left[at] ~= nil and (decided == nil or (edge == flat.edgeOf(p.graph, at, 1)) == decided)
 end
 
 -- Leaves out of `state`, which block `at` is entered with, the virtual objects nothing
@@ -330,7 +331,7 @@ local function saves(p: Pass, site: Site): boolean
             return true
         end
         for index = 1, p.graph.edgeCounts[at] do
-            local edge = graphflat.edgeOf(p.graph, at, index)
+            local edge = flat.edgeOf(p.graph, at, index)
             local target = p.graph.targets[edge]
             if taken(p, at, edge) then
                 if target == home then
@@ -403,13 +404,13 @@ local function enter(p: Pass, at: integer): State
         local fields = state.virtual[site] as {integer}
         for word, field in ipairs(fields) do
             if field == virtual.VARIES then
-                fields[word] = graphflat.parameter(p.graph, at, virtual.kindOf(p.sites[site], word))
+                fields[word] = flat.parameter(p.graph, at, virtual.kindOf(p.sites[site], word))
                 owed[#owed + 1] = {site = site, word = word}
             end
         end
     end
     for _, site in ipairs(virtual.sorted(state.real)) do
-        state.real[site] = graphflat.parameter(p.graph, at, "value")
+        state.real[site] = flat.parameter(p.graph, at, "value")
         owed[#owed + 1] = {site = site, word = 0}
     end
     p.owed[at] = owed
@@ -439,7 +440,7 @@ local function settleDebts(p: Pass): nil
                 if value == nil or (value as integer) <= 0 then
                     error(("escape: block %d brings no word %d of object %d"):format(from, owed.word, owed.site), 0)
                 end
-                graphflat.carry(g, edge, value as integer)
+                flat.carry(g, edge, value as integer)
             end
         end
     end
@@ -471,7 +472,7 @@ local function dropUntaken(p: Pass): boolean
         local decided = decision(p, at)
         if p.left[at] ~= nil and decided ~= nil then
             g.terminators[at], g.terminatorCounts[at] = "jump", 0
-            g.edgeStarts[at], g.edgeCounts[at] = graphflat.edgeOf(g, at, decided and 1 or 2), 1
+            g.edgeStarts[at], g.edgeCounts[at] = flat.edgeOf(g, at, decided and 1 or 2), 1
             found = true
         end
     end
@@ -483,18 +484,18 @@ end
 --- they do. `living` says which slots the function may still read, all of them when it
 --- is left out. Answers whether anything was removed.
 export function run(g: Graph, living: Living?): boolean
-    local flow = optimize.flow.of(g)
+    local flow = flows.of(g)
     local sites = allocations.sitesOf(g, flow)
     if #sites == 0 then
         return false
     end
     if living ~= nil then
         allocations.clearDead(g, flow, sites, living as Living)
-        flow = optimize.flow.of(g)
+        flow = flows.of(g)
     end
     scope.open(g, flow)
     allocations.splitEdges(g, flow)
-    flow = optimize.flow.of(g)
+    flow = flows.of(g)
     local p: Pass = {
         graph = g,
         flow = flow,
@@ -525,7 +526,7 @@ export function run(g: Graph, living: Living?): boolean
     end
     local found = find(p)
     while found and dropUntaken(p) do
-        flow = optimize.flow.of(g)
+        flow = flows.of(g)
         scope.dropUnreached(g, flow)
         p.flow = flow
         for _, site in ipairs(p.sites) do

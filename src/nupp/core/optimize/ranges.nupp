@@ -13,12 +13,13 @@ Each access the check guarded cites the compare that proves it, and
 nupp.core.optimize.boundscheck proves it again from the finished graph. A check
 that no compare proves stays, so a bad index still panics where it did.
 ]]
-import nupp.core.optimize.scope
-import nupp.core.optimize.words
-import nupp.compiler.vm.graphflat
-import nupp.core.optimize
-import nupp.core.optimize.flow.{Flow}
-import nupp.compiler.vm.graphflat.{Graph}
+
+const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
+const scope = require("nupp.core.optimize.scope")
+const words = require("nupp.core.optimize.words")
+const {type Flow} = require("nupp.core.optimize.flow")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 -- The bytes from a span's address to its count and to its first element, and
 -- those of an element (nupp.runtime.typed.handlers.element).
@@ -30,13 +31,13 @@ const ELEMENT_BYTES = 8
 export function countedSpan(g: Graph, id: integer): integer
     local load = words.made(g, words.bare(g, id), "NativeLoad")
     if load == 0
-        or graphflat.argument(g, load, 3) ~= ELEMENT_BYTES
-        or words.known(g, graphflat.argument(g, load, 2) as integer) ~= SPAN_COUNT
+        or flat.argument(g, load, 3) ~= ELEMENT_BYTES
+        or words.known(g, flat.argument(g, load, 2) as integer) ~= SPAN_COUNT
     then
         return 0
     end
 
-    return graphflat.argument(g, load, 1) as integer
+    return flat.argument(g, load, 1) as integer
 end
 
 --- The index of the span's element that is `offset` bytes from the span's
@@ -61,8 +62,8 @@ export function orderOf(g: Graph, id: integer, holds: boolean): Order?
     if id == 0 or g.operations[id] ~= "NativeICmp" then
         return nil
     end
-    local left, right = graphflat.argument(g, id, 1) as integer, graphflat.argument(g, id, 2) as integer
-    local op = graphflat.argument(g, id, 3) as string
+    local left, right = flat.argument(g, id, 1) as integer, flat.argument(g, id, 2) as integer
+    local op = flat.argument(g, id, 3) as string
     local kind = g.kinds[left]
     if kind ~= "int64" and kind ~= "uint64" then
         return nil
@@ -88,7 +89,7 @@ local function eachDecided(g: Graph, flow: Flow, at: integer, visit: function(in
         if #sources == 1 and not flow.resumed[at] and g.terminators[sources[1]] == "branch" then
             local from = sources[1]
             local condition = g.definitions[g.arguments[g.terminatorStarts[from]] as integer]
-            local first, second = g.targets[graphflat.edgeOf(g, from, 1)], g.targets[graphflat.edgeOf(g, from, 2)]
+            local first, second = g.targets[flat.edgeOf(g, from, 1)], g.targets[flat.edgeOf(g, from, 2)]
             if condition ~= 0 and first ~= second and visit(condition, first == at) then
                 return true
             end
@@ -113,12 +114,12 @@ local function neverNegative(g: Graph, flow: Flow, id: integer): boolean
     end
     local place: integer = 0
     for index = 1, g.parameterCounts[home] do
-        if graphflat.parameterOf(g, home, index) == id then
+        if flat.parameterOf(g, home, index) == id then
             place = index
         end
     end
     for index, edge in ipairs(flow.edges[home]) do
-        local carried = words.bare(g, graphflat.carriedOf(g, edge, place))
+        local carried = words.bare(g, flat.carriedOf(g, edge, place))
         local start = words.known(g, carried)
         local steps = words.apart(g, carried, "IAdd", 1) == id and eachDecided(
             g,
@@ -147,7 +148,7 @@ local type Check = {
 -- What compare `id` checks, where it holds for an index outside the span.
 local function checkOf(g: Graph, id: integer): Check?
     local order = orderOf(g, id, false)
-    if order == nil or not order.unsigned or graphflat.argument(g, id, 3) ~= ">=" then
+    if order == nil or not order.unsigned or flat.argument(g, id, 3) ~= ">=" then
         return nil
     end
     local span = countedSpan(g, order.more)
@@ -178,15 +179,15 @@ end
 -- cite `compare`.
 local function citeAccesses(g: Graph, flow: Flow, at: integer, check: Check, compare: integer): nil
     for _, block in ipairs(flow.order) do
-        local id = optimize.flow.dominates(flow, at, block) and g.heads[block] or 0
+        local id = flows.dominates(flow, at, block) and g.heads[block] or 0
         while id ~= 0 do
             local name = g.operations[id]
             if (name == "NativeLoad" or name == "NativeStore")
                 and g.facts[id] == 0
-                and graphflat.argument(g, id, 1) == check.span
+                and flat.argument(g, id, 1) == check.span
             then
-                if elementIndex(g, graphflat.argument(g, id, 2) as integer) == check.index then
-                    graphflat.cite(g, id, compare)
+                if elementIndex(g, flat.argument(g, id, 2) as integer) == check.index then
+                    flat.cite(g, id, compare)
                 end
             end
             id = g.nexts[id]
@@ -197,13 +198,13 @@ end
 -- Has block `at` go on by edge `index` alone.
 local function goBy(g: Graph, at: integer, index: integer): nil
     g.terminators[at], g.terminatorCounts[at] = "jump", 0
-    g.edgeStarts[at], g.edgeCounts[at] = graphflat.edgeOf(g, at, index), 1
+    g.edgeStarts[at], g.edgeCounts[at] = flat.edgeOf(g, at, index), 1
 end
 
 --- Takes out each branch that a compare ahead of it decides. Answers whether
 --- there was one.
 export function run(g: Graph): boolean
-    local flow = optimize.flow.of(g)
+    local flow = flows.of(g)
     scope.open(g, flow)
     local changed = false
     for _, at in ipairs(flow.order) do
@@ -225,7 +226,7 @@ export function run(g: Graph): boolean
                 taken = compare ~= 0 and 2 or 0
             end
             if taken ~= 0 then
-                local target = g.targets[graphflat.edgeOf(g, at, taken)]
+                local target = g.targets[flat.edgeOf(g, at, taken)]
                 if check ~= nil and taken == 2 and #flow.sources[target] == 1 then
                     citeAccesses(g, flow, target, check, compare)
                 end
@@ -235,7 +236,7 @@ export function run(g: Graph): boolean
         end
     end
     if changed then
-        flow = optimize.flow.of(g)
+        flow = flows.of(g)
         scope.dropUnreached(g, flow)
     end
     scope.close(g, flow)
