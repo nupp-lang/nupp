@@ -112,6 +112,20 @@ local function replacement(node: any, text: string): any
     return {offset = offset, length = length, newText = text}
 end
 
+--- An edit that takes `node` out, and its line with it when nothing else is on it.
+local function removal(c: state.Checker, node: any): any
+    local offset, length = extent(node)
+    local source = c.result.source
+    local before = source:sub(1, offset - 1):match("[ \t]*$") as string
+    local start = offset - #before
+    local after = source:match("^[ \t]*\r?\n()", offset + length) as integer?
+    if after == nil or start > 1 and source:sub(start - 1, start - 1) ~= "\n" then
+        return replacement(node, "")
+    end
+
+    return {offset = start, length = after - start, newText = ""}
+end
+
 --- The refused global that the name or `_G` member `node` is, or nil.
 local function refused(c: state.Checker, node: any): string?
     local token: any = nil
@@ -230,7 +244,10 @@ local function refuseMetamethod(c: state.Checker, entry: any, declaration: any, 
         local method = stat ~= nil and body ~= nil and asMethod(c, declaration.name.text .. "." .. name, entry, body)
             or nil
         if method ~= nil then
-            fixes[1] = c.edits.fix("define it as a method", replacement(entry, ""), replacement(stat, method))
+            -- A blank line stands between the block and the function.
+            local above = c.result.source:sub(1, (extent(stat)) - 1)
+            local gap = above:find("\n[ \t]*\r?\n[ \t]*$") == nil and "\n" or ""
+            fixes[1] = c.edits.fix("define it as a method", removal(c, entry), replacement(stat, gap .. method))
         end
     end
     c.diag(METAMETHOD, entry, ("metamethod %s is not a declaration in Nupp"):format(name), fixes, {

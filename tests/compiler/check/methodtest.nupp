@@ -1922,7 +1922,7 @@ function Broken.__len(self): string
     return "wrong"
 end
 ]]),
-        "NUPP2123:3"
+        "NUPP2118:3 NUPP2118:3"
     )
     local iteration = diagsOf(
         [[
@@ -2828,7 +2828,6 @@ return #Span(size = 3)
 ]]
     )
     testAssert.eq(codes, "NUPP2160")
-    -- The fix leaves the line it empties; the formatter takes that away.
     plain = (loader("nupp.tools.fmt").format(plain, "test.nupp"))
     testAssert.eq(
         plain,

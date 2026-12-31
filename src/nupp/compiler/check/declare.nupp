@@ -1450,13 +1450,40 @@ export function install(
         end
 
         local finish = point({}, nil)
+        -- Whether a local has taken the receiver's name where the walk stands. Only a
+        -- body that is read before it is checked needs this: its names have no
+        -- definitions to tell the two apart.
+        local hidden = false
+
+        -- The first statement of `stats` that declares a local with the receiver's
+        -- name.
+        local function hidesReceiver(stats: {any}): integer?
+            if receiver == nil or receiver.definition ~= nil then
+                return nil
+            end
+            for j, stat in ipairs(stats) do
+                if syntaxfields.LocalStmt.is(view, stat) then
+                    for _, name in ipairs(syntaxfields.LocalStmt.names(view, stat) or {}) do
+                        if name.text == receiver.text then
+                            return j
+                        end
+                    end
+                end
+            end
+
+            return nil
+        end
+
         local buildBlock, buildStatement
         buildBlock = function(block, nextNode, breakNode, continueNode)
             local entry = nextNode
             local stats = block and fieldOf(view, block, "stats") or {}
+            local outer, hiding = hidden, hidesReceiver(stats)
             for j = #stats, 1, -1 do
+                hidden = outer or hiding ~= nil and j > hiding
                 entry = buildStatement(stats[j], entry, breakNode, continueNode)
             end
+            hidden = outer
 
             return entry
         end
@@ -1544,7 +1571,7 @@ export function install(
                     -- is it.
                     local same = token ~= nil and receiver ~= nil and token.definition == receiver.definition
                     if same and token.definition == nil then
-                        same = token.text == receiver.text
+                        same = token.text == receiver.text and not hidden
                     end
                     if same then
                         local reassignment = point({entry}, nil)
@@ -1560,6 +1587,7 @@ export function install(
                         and baseToken.text == "self"
                         and receiver
                         and baseToken.definition == receiver.definition
+                        and not hidden
                     then
                         local name = syntaxfields.DotIndex.is(view, target) and syntaxfields.DotIndex.name(view, target)
                             or nil
