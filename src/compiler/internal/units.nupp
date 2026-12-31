@@ -7,15 +7,14 @@ The checker sends each call here with one more argument, the types written at th
 call (nupp.compiler.check.compilercalls), because the public functions cannot show
 an argument no caller writes.
 ]]
+import nupp.runtime.files
+import nupp.runtime.luaload
+import nupp.compiler.diagnostic
+import nupp.compiler
+import nupp.runtime.coderecipe
 
-const diagnosticMod = require("nupp.compiler.diagnostic")
-const diagnosticsMod = require("nupp.compiler.diagnostics")
-const admittedCode = require("nupp.runtime.coderecipe")
-const files = require("nupp.runtime.files")
-const luaload = require("nupp.runtime.luaload")
-
-local type Diagnostic = diagnosticMod.Diagnostic
-local type Diagnostics = diagnosticsMod.Diagnostics
+local type Diagnostic = diagnostic.Diagnostic
+local type Diagnostics = compiler.diagnostics.Diagnostics
 
 --- The checked type of the imports a unit takes. Made by `compiler.imports`.
 export record Interfaces<I>
@@ -60,7 +59,7 @@ local function starter(key: string, imports: any): function(any): any
     return code.start
 end
 
-admittedCode.starters.unit = starter
+coderecipe.starters.unit = starter
 
 --- Source that compiled: something to run, any number of times.
 export record Unit<T, I>
@@ -101,7 +100,7 @@ local function compilerService(): any
 end
 
 local function failure(diagnostics: {Diagnostic}, texts: {[string]: string}): CompileError
-    return CompileError(diagnostics = diagnosticsMod.list(diagnostics, texts))
+    return CompileError(diagnostics = compiler.diagnostics.list(diagnostics, texts))
 end
 
 local function compiled<T, I>(
@@ -115,7 +114,7 @@ local function compiled<T, I>(
     if carried == nil then
         return nil, failure(
             {
-                diagnosticMod.about(name, "NUPP6005", "this program was packaged without the compiler", {
+                diagnostic.about(name, "NUPP6005", "this program was packaged without the compiler", {
                     help = "compile the source at build time, or package the compiler with the program"
                 })
             },
@@ -137,7 +136,7 @@ local function compiled<T, I>(
         installed[key] = {start = luaload.unitStarter(made.chunk, name, made.builtins), refuse = made.refuse}
     end
 
-    return Unit<T, I>(diagnostics = diagnosticsMod.list(made.diagnostics, texts), key = key), nil
+    return Unit<T, I>(diagnostics = compiler.diagnostics.list(made.diagnostics, texts), key = key), nil
 end
 
 --- Names the types of a unit's imports.
@@ -222,7 +221,7 @@ export function load<T = unknown, I = table>(
     local source, reason, code = contents(path)
     if source == nil then
         local message = code == "NUPP6007" and "permission to read the file was refused: " or "cannot read the file: "
-        return nil, failure({diagnosticMod.about(path, code or "NUPP6006", message .. tostring(reason))}, {})
+        return nil, failure({diagnostic.about(path, code or "NUPP6006", message .. tostring(reason))}, {})
     end
 
     return compiled<T, I>(source, path, interfaces, contract)

@@ -1,9 +1,10 @@
-const assert2 = require("assert")
+import nupp.serde.internal.scalar
+import assert
+import nupp.serde.internal
+import nupp.serde.internal.document
+import nupp.serde.internal.documentcodec
 
-local core = require("nupp.serde.internal.value")
 local util = require("nupp.util.internal.store")
-local documents = require("nupp.serde.internal.document")
-local bridge = require("nupp.serde.internal.documentcodec")
 
 --- Upgrades a saved entry from an older version to the current one.
 export interface Migration
@@ -15,7 +16,7 @@ export interface Migration
     --- @param previousversion the version the entry was saved at
     --- @param value the saved document
     --- @return the document at the registered version
-    apply: function(self, previousversion: integer, value: documents.Document): documents.Document
+    apply: function(self, previousversion: integer, value: document.Document): document.Document
 end
 
 --- One saved store entry: its name, version, and document.
@@ -27,7 +28,7 @@ export record StoreEntry
     @readonly version: integer
 
     --- The entry's value, as a document.
-    @readonly value: documents.Document
+    @readonly value: document.Document
 end
 
 --- The saved entries of a store.
@@ -48,7 +49,7 @@ local record Selected<T is own.Copyable> is Registered
     @readonly name: string
     @readonly version: integer
     @readonly key: util.Key<T>
-    @readonly binding: core.Binding<T>
+    @readonly binding: internal.value.Binding<T>
     @readonly migration: Migration?
 end
 
@@ -58,21 +59,21 @@ function Selected.save(self, borrows store: util.Store): StoreEntry?
         return nil
     end
 
-    return StoreEntry(name = self.name, version = self.version, value = bridge.fromBinding(self.binding, value))
+    return StoreEntry(name = self.name, version = self.version, value = documentcodec.fromBinding(self.binding, value))
 end
 
 function Selected.restore(self, store: util.Store, entry: StoreEntry): nil
     local value = entry.value
-    assert2(entry.version >= 1 and entry.version % 1 == 0, "invalid persisted key version")
+    assert(entry.version >= 1 and entry.version % 1 == 0, "invalid persisted key version")
     if entry.version ~= self.version then
-        assert2(
+        assert(
             entry.version < self.version and self.migration ~= nil,
             "unsupported persisted key version: " .. self.name
         )
         value = (self.migration as Migration):apply(entry.version, value)
     end
-    local restored = bridge.into(self.binding, value)
-    assert2(restored ~= nil, "persisted key value cannot be nil")
+    local restored = documentcodec.into(self.binding, value)
+    assert(restored ~= nil, "persisted key value cannot be nil")
     store:set(self.key, restored)
 end
 
@@ -116,7 +117,7 @@ export interface StoreRegistry
         self,
         name: string,
         key: util.Key<T>,
-        binding: core.Binding<T>,
+        binding: internal.value.Binding<T>,
         version: integer,
         migration: Migration?
     ): nil
@@ -160,13 +161,13 @@ function Owned.register<T is own.Copyable>(
     self,
     name: string,
     key: util.Key<T>,
-    binding: core.Binding<T>,
+    binding: internal.value.Binding<T>,
     version: integer,
     migration: Migration?
 ): nil
-    assert2(name ~= "" and self.names[name] == nil, "duplicate or empty persistent name")
-    assert2(not self.keys[key.id], "store key already has a persistence binding")
-    assert2(version >= 1 and version % 1 == 0, "invalid persistence version")
+    assert(name ~= "" and self.names[name] == nil, "duplicate or empty persistent name")
+    assert(not self.keys[key.id], "store key already has a persistence binding")
+    assert(version >= 1 and version % 1 == 0, "invalid persistence version")
     local entry = Selected<T>(name = name, key = key, binding = binding, version = version, migration = migration)
     self.names[name] = entry
     self.keys[key.id] = true
@@ -186,17 +187,17 @@ function Owned.save(self, borrows store: util.Store): StoreSnapshot
 end
 
 function Owned.load(self, snapshot: StoreSnapshot, unknown: "reject" | "skip"): util.Store
-    assert2(snapshot.format == 1, "unsupported persistence snapshot version")
+    assert(snapshot.format == 1, "unsupported persistence snapshot version")
     local result = util.newStore()
     local seen: {[string]: boolean} = {}
     for _, entry in ipairs(snapshot.entries) do
-        assert2(not seen[entry.name], "duplicate persisted key: " .. entry.name)
+        assert(not seen[entry.name], "duplicate persisted key: " .. entry.name)
         seen[entry.name] = true
         local selected = self.names[entry.name]
         if selected ~= nil then
             selected:restore(result, entry)
         else
-            assert2(unknown == "skip", "unknown persisted key: " .. entry.name)
+            assert(unknown == "skip", "unknown persisted key: " .. entry.name)
         end
     end
 
@@ -208,41 +209,40 @@ export function storeregistry(): StoreRegistry
     return Owned()
 end
 
-local scalar = require("nupp.serde.internal.scalar")
-local record Mapping is scalar.Conversion<StoreSnapshot, documents.Document>
+local record Mapping is scalar.Conversion<StoreSnapshot, document.Document>
 end
 
-function Mapping.project(self, borrows value: StoreSnapshot): documents.Document
-    local entries: {documents.Document} = {}
+function Mapping.project(self, borrows value: StoreSnapshot): document.Document
+    local entries: {document.Document} = {}
     for _, entry in ipairs(value.entries) do
-        entries[#entries + 1] = documents.object({
-            documents.Entry(name = "name", value = documents.string(entry.name)),
-            documents.Entry(name = "version", value = documents.numbertoken(tostring(entry.version))),
-            documents.Entry(name = "value", value = documents.boundary(entry.value))
+        entries[#entries + 1] = document.object({
+            document.Entry(name = "name", value = document.string(entry.name)),
+            document.Entry(name = "version", value = document.numbertoken(tostring(entry.version))),
+            document.Entry(name = "value", value = document.boundary(entry.value))
         })
     end
 
-    return documents.object({
-        documents.Entry(name = "format", value = documents.numbertoken(tostring(value.format))),
-        documents.Entry(name = "entries", value = documents.list(entries))
+    return document.object({
+        document.Entry(name = "format", value = document.numbertoken(tostring(value.format))),
+        document.Entry(name = "entries", value = document.list(entries))
     })
 end
 
-function Mapping.restore(self, value: documents.Document): StoreSnapshot
-    assert2(value.kind == "structure" and value:size() == 2, "invalid persistence snapshot")
-    assert2(assert2(value:get("format")):numbertoken() == "1", "unsupported persistence snapshot version")
-    local entries = assert2(value:get("entries"))
-    assert2(entries.kind == "list", "invalid persisted entries")
+function Mapping.restore(self, value: document.Document): StoreSnapshot
+    assert(value.kind == "structure" and value:size() == 2, "invalid persistence snapshot")
+    assert(assert(value:get("format")):numbertoken() == "1", "unsupported persistence snapshot version")
+    local entries = assert(value:get("entries"))
+    assert(entries.kind == "list", "invalid persisted entries")
     local result: {StoreEntry} = {}
     for index = 1, entries:size() do
         local entry = entries:at(index)
-        assert2(entry.kind == "structure" and entry:size() == 3, "invalid persisted entry")
-        local version = tonumber(assert2(entry:get("version")):numbertoken())
-        assert2(
+        assert(entry.kind == "structure" and entry:size() == 3, "invalid persisted entry")
+        local version = tonumber(assert(entry:get("version")):numbertoken())
+        assert(
             version ~= nil and version >= 1 and version <= 9007199254740991 and version % 1 == 0,
             "invalid persisted key version"
         )
-        local contents = assert2(entry:get("value"))
+        local contents = assert(entry:get("value"))
         -- JSON document contents have no explicit boundary tag; a native
         -- persistence document retains it. Both use this explicit mapping.
         if contents.kind == "document" then
@@ -250,19 +250,19 @@ function Mapping.restore(self, value: documents.Document): StoreSnapshot
         end
         result[
             #result + 1
-        ] = StoreEntry(name = assert2(entry:get("name")):string(), version = version as integer, value = contents)
+        ] = StoreEntry(name = assert(entry:get("name")):string(), version = version as integer, value = contents)
     end
 
     return StoreSnapshot(entries = result)
 end
 
 -- A document member, so every codec's default policy reads the snapshot.
-local member = documents.Member(name = "$store")
-local selected: core.Binding<StoreSnapshot> = core.Bound<StoreSnapshot, documents.Member>(
-    adapter = scalar.convert(scalar.document(member, documents.adapter()), Mapping())
+local member = document.Member(name = "$store")
+local selected: internal.value.Binding<StoreSnapshot> = internal.value.Bound<StoreSnapshot, document.Member>(
+    adapter = scalar.convert(scalar.document(member, document.adapter()), Mapping())
 )
 
 --- Returns the binding a codec writes and reads a [](StoreSnapshot) through.
-export function storebinding(): core.Binding<StoreSnapshot>
+export function storebinding(): internal.value.Binding<StoreSnapshot>
     return selected
 end

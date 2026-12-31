@@ -7,11 +7,10 @@ name parts become strings only when asked for. Every scan is a call to the
 runtime's pattern functions, which is what keeps the per-byte work out of
 interpreted code.
 ]]
-
-local text = require("serde.xml.internal.text")
-local encodings = require("serde.xml.internal.encoding")
-local chars = require("serde.xml.internal.chars")
-local doctypes = require("serde.xml.internal.doctype")
+import serde.xml.internal.text
+import serde.xml.internal.chars
+import serde.xml.internal
+import serde.xml.internal.doctype
 
 local find = string.find
 local sub = string.sub
@@ -627,7 +626,7 @@ end
 --- returns the offset after its `>`. Nothing it declares is applied.
 function Cursor.doctypeEnd(self, p: integer): integer
     if self.strict then
-        return doctypes.parse(
+        return doctype.parse(
             self.src,
             p,
             function(offset: integer, rule: string, message: string): never
@@ -1172,7 +1171,7 @@ end
 export function openstream(pull: function(): string?, options: Options?, maxtoken: integer?): Cursor
     local transcoded = false
     if options ~= nil and options.encoding then
-        pull, transcoded = encodings.transcodestream(pull)
+        pull, transcoded = internal.encoding.transcodestream(pull)
     end
     local cursor = Cursor(
         src = "",
@@ -1229,7 +1228,7 @@ end
 ---     encoding
 export function open(source: string, options: Options?, transcoded: boolean?): Cursor
     if options ~= nil and options.encoding then
-        source, transcoded = encodings.transcode(source)
+        source, transcoded = internal.encoding.transcode(source)
     end
     -- XML reads every line ending as a newline before anything else.
     if find(source, "\r", 1, true) then

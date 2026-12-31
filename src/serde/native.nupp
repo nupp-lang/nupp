@@ -44,21 +44,20 @@ assert(stream:get(3) == "raw")
 assert(native.decodevaluefrom(stream) == 7 and #stream == 0)
 ```
 ]]
-
-local core = require("nupp.serde.internal.value")
-local target = require("nupp.runtime.target")
-local publication = require("nupp.serde.internal.publication")
-local documents = require("nupp.serde.internal.document")
-local bridge = require("nupp.serde.internal.native.reader")
-local readers = require("nupp.serde.internal.documentreader")
-local writers = require("nupp.serde.internal.native.writer")
-local wire = require("nupp.serde.internal.native.wire")
-local numbers = require("nupp.serde.internal.numbers")
-local json = require("nupp.serde.internal.json.values")
-local contexts = require("nupp.serde.internal.context")
-local memos = require("nupp.serde.internal.memo")
-const {type Buffer} = require("nupp.io.internal.bytes")
-local metatable = require("nupp.internal.metatable")
+import nupp.runtime.target
+import nupp.serde.internal.publication
+import nupp.serde.internal.native.wire
+import nupp.serde.internal.numbers
+import nupp.internal.metatable
+import nupp.serde.internal
+import nupp.serde.internal.document
+import nupp.serde.internal.native
+import nupp.serde.internal.documentreader
+import nupp.serde.internal.native.writer
+import nupp.serde.internal.json
+import nupp.serde.internal.context
+import nupp.serde.internal.memo
+import nupp.io.internal.bytes.{Buffer}
 
 --- Identifies this codec in a [](serde.Context) it attaches.
 export const identity: table = {}
@@ -71,7 +70,7 @@ local header = "NUPP\0LJ\1"
 local maxBytes: integer = wire.MAX_BYTES
 local maxDepth: integer = 128
 local maxNodes: integer = 1000000
-local materialize: bridge.Materialize
+local materialize: native.reader.Materialize
 local supported: {
     [string]: boolean
 } = {
@@ -98,10 +97,10 @@ local function requireNativeHost(): nil
     assert(target.host == "native" and rawget(_G, "__nuppBrowser") == nil, "native persistence requires a native host")
 end
 
-local function validate<M is core.Member>(
-    description: core.Description<M>,
-    direction: core.Direction,
-    seen: {[core.Description<M>]: boolean}
+local function validate<M is internal.value.Member>(
+    description: internal.value.Description<M>,
+    direction: internal.value.Direction,
+    seen: {[internal.value.Description<M>]: boolean}
 ): nil
     if seen[description] then
         return
@@ -114,60 +113,64 @@ local function validate<M is core.Member>(
     end
 end
 
-local function selectDecoder<T, M is core.Member>(
-    adapter: core.Adapter<T, M>,
-    binding: core.Binding<T>,
-    direction: core.Direction
-): bridge.Decoder<T>?
+local function selectDecoder<T, M is internal.value.Member>(
+    adapter: internal.value.Adapter<T, M>,
+    binding: internal.value.Binding<T>,
+    direction: internal.value.Direction
+): native.reader.Decoder<T>?
     local description = adapter:describe(direction)
     validate(description, direction, {})
     if direction == "read" then
-        return bridge.decoderFor(adapter, description, binding, materialize)
+        return native.reader.decoderFor(adapter, description, binding, materialize)
     else
         return nil
     end
 end
 
 local record Scope
-    @readonly memo: memos.Memo
+    @readonly memo: memo.Memo
 end
 
-function Scope.resolve<T, M is core.Member>(
+function Scope.resolve<T, M is internal.value.Member>(
     self,
-    adapter: core.Adapter<T, M>,
-    binding: core.Binding<T>,
-    direction: core.Direction
-): bridge.Decoder<T>?
+    adapter: internal.value.Adapter<T, M>,
+    binding: internal.value.Binding<T>,
+    direction: internal.value.Direction
+): native.reader.Decoder<T>?
     local found, cached = self.memo:find(binding, direction)
     if found then
-        return cached as bridge.Decoder<T>?
+        return cached as native.reader.Decoder<T>?
     end
     local slot = self.memo:start(binding, direction)
     local ok, result = pcall(selectDecoder, adapter, binding, direction)
 
-    return self.memo:finish(slot, ok, result) as bridge.Decoder<T>?
+    return self.memo:finish(slot, ok, result) as native.reader.Decoder<T>?
 end
 
 function Scope.clear(self): nil
     self.memo:clear()
 end
 
-local record Check<T> is core.Consumer<T, nil, nil>
-    @readonly binding: core.Binding<T>
-    @readonly direction: core.Direction
+local record Check<T> is internal.value.Consumer<T, nil, nil>
+    @readonly binding: internal.value.Binding<T>
+    @readonly direction: internal.value.Direction
     @readonly scope: Scope
 end
 
-function Check.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
+function Check.apply<M is internal.value.Member>(self, adapter: internal.value.Adapter<T, M>, borrows state: nil): nil
     self.scope:resolve(adapter, self.binding, self.direction)
 end
 
-local record Read<T> is core.Consumer<T, nil, bridge.Decoder<T>>
-    @readonly binding: core.Binding<T>
+local record Read<T> is internal.value.Consumer<T, nil, native.reader.Decoder<T>>
+    @readonly binding: internal.value.Binding<T>
     @readonly scope: Scope
 end
 
-function Read.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): bridge.Decoder<T>
+function Read.apply<M is internal.value.Member>(
+    self,
+    adapter: internal.value.Adapter<T, M>,
+    borrows state: nil
+): native.reader.Decoder<T>
     local selected = assert(self.scope:resolve(adapter, self.binding, "read"), "missing native decoder")
     return selected
 end
@@ -208,87 +211,90 @@ local function nodeHeader(value: unknown): ({unknown}, integer, string)
     return node, size, kind
 end
 
-local function unpack(value: unknown, budget: Budget, depth: integer): documents.Document
+local function unpack(value: unknown, budget: Budget, depth: integer): document.Document
     budget:take(depth)
     local node, size, kind = nodeHeader(value)
     if kind == "null" then
         assert(size == 1, "invalid native null")
-        return documents.null()
+        return document.null()
     elseif kind == "string" or kind == "bytes" or kind == "numberToken" or kind == "bigInteger" then
         assert(size == 2, "invalid native scalar")
         local scalar = text(node[2])
         if kind == "string" then
-            return documents.string(scalar)
+            return document.string(scalar)
         elseif kind == "bytes" then
-            return documents.bytes(scalar)
+            return document.bytes(scalar)
         elseif kind == "numberToken" then
-            return documents.numbertoken(scalar)
+            return document.numbertoken(scalar)
         else
-            return documents.biginteger(scalar)
+            return document.biginteger(scalar)
         end
     elseif kind == "boolean" then
         assert(size == 2 and type(node[2]) == "boolean", "invalid native boolean")
-        return documents.bool(node[2] as boolean)
+        return document.bool(node[2] as boolean)
     elseif kind == "integer" then
         assert(size == 4 and type(node[4]) == "boolean", "invalid native integer")
         local width = integer(node[3])
         assert(width == 8 or width == 16 or width == 32 or width == 64, "invalid native integer width")
-        return documents.integer(numbers.integer(text(node[2]), width as(8 | 16 | 32 | 64), node[4] as boolean))
+        return document.integer(numbers.integer(text(node[2]), width as(8 | 16 | 32 | 64), node[4] as boolean))
     elseif kind == "float" then
         assert(size == 3 and type(node[2]) == "number", "invalid native float")
         local width = integer(node[3])
         assert(width == 32 or width == 64, "invalid native float width")
-        return documents.float(
-            core.Float(value = numbers.float(node[2] as number, width as(32 | 64), true), width = width as(32 | 64))
+        return document.float(
+            internal.value.Float(
+                value = numbers.float(node[2] as number, width as(32 | 64), true),
+                width = width as(32 | 64)
+            )
         )
     elseif kind == "decimal" then
         assert(size == 3, "invalid native decimal")
         local coefficient = text(node[2])
-        documents.biginteger(coefficient)
-        return documents.decimal(core.Decimal(coefficient = coefficient, exponent = integer(node[3])))
+        document.biginteger(coefficient)
+        return document.decimal(internal.value.Decimal(coefficient = coefficient, exponent = integer(node[3])))
     elseif kind == "timestamp" then
         assert(size == 3, "invalid native timestamp")
         local seconds = numbers.integer(text(node[2]), 64, true).decimal
-        return documents.timestamp(core.Timestamp(seconds = seconds, nanos = integer(node[3])))
+        return document.timestamp(internal.value.Timestamp(seconds = seconds, nanos = integer(node[3])))
     elseif kind == "document" then
         assert(size == 2, "invalid native document boundary")
-        return documents.boundary(unpack(node[2], budget, depth + 1))
+        return document.boundary(unpack(node[2], budget, depth + 1))
     elseif kind == "structure" or kind == "union" then
         assert(size % 2 == 1 and (kind ~= "union" or size == 3), "invalid native named aggregate")
-        local fields: {documents.Entry} = {}
+        local fields: {document.Entry} = {}
         for index = 2, size, 2 do
             fields[
                 #fields + 1
-            ] = documents.Entry(name = text(node[index]), value = unpack(node[index + 1], budget, depth + 1))
+            ] = document.Entry(name = text(node[index]), value = unpack(node[index + 1], budget, depth + 1))
         end
         if kind == "union" then
-            return documents.union(fields[1].name, fields[1].value)
+            return document.union(fields[1].name, fields[1].value)
         else
-            return documents.object(fields)
+            return document.object(fields)
         end
     elseif kind == "list" or kind == "tuple" then
-        local values: {documents.Document} = {}
+        local values: {document.Document} = {}
         for index = 2, size do
             values[#values + 1] = unpack(node[index], budget, depth + 1)
         end
-        return kind == "list" and documents.list(values) or documents.tuple(values)
+        return kind == "list" and document.list(values) or document.tuple(values)
     elseif kind == "map" then
         assert(size % 2 == 1, "invalid native map")
-        local values: {documents.MapEntry} = {}
+        local values: {document.MapEntry} = {}
         for index = 2, size, 2 do
             values[
                 #values + 1
-            ] = documents.MapEntry(
+            ] = document.MapEntry(
                 key = unpack(node[index], budget, depth + 1),
                 value = unpack(node[index + 1], budget, depth + 1)
             )
         end
-        return documents.map(values)
+        return document.map(values)
     end
     error("unsupported native value tag: " .. kind, 2)
 end
 
-materialize = function(value: unknown): documents.Document
+materialize = function(value: unknown): document.Document
     return unpack(value, Budget(), 0)
 end
 
@@ -322,7 +328,7 @@ local function validateTree(value: unknown, budget: Budget, depth: integer): nil
         assert(size == 2, "invalid native scalar")
         local scalar = text(node[2])
         if kind == "numberToken" then
-            json.numbertoken(scalar)
+            json.values.numbertoken(scalar)
         elseif kind == "bigInteger" then
             assert(
                 scalar:match("^-?[0-9]+$") and (scalar == "0" or scalar == "-0" or scalar:match("^-?[1-9][0-9]*$")),
@@ -360,34 +366,34 @@ local function validateTree(value: unknown, budget: Budget, depth: integer): nil
     end
 end
 
-local function encodeValue<T>(binding: core.Binding<T>, borrows value: T, scope: Scope): string
+local function encodeValue<T>(binding: internal.value.Binding<T>, borrows value: T, scope: Scope): string
     requireNativeHost()
     binding:accept(Check<T>(binding = binding, direction = "write", scope = scope), nil)
-    local tree = writers.value(binding, value)
+    local tree = writer.value(binding, value)
     local result = header .. wire.encode(tree)
     assert(#result <= maxBytes, "native persistence output exceeds byte limit")
 
     return result
 end
 
-local function decodeValue<T>(binding: core.Binding<T>, bytes: string, scope: Scope): T
+local function decodeValue<T>(binding: internal.value.Binding<T>, bytes: string, scope: Scope): T
     requireNativeHost()
     local selected = binding:accept(Read<T>(binding = binding, scope = scope), nil)
     assert(#bytes <= maxBytes and bytes:sub(1, #header) == header, "unsupported native persistence frame")
     local value = wire.decode(bytes:sub(#header + 1))
     validateTree(value, Budget(), 0)
 
-    return selected:read(value as bridge.Value, contexts.contextbuilder(identity, profile):freeze())
+    return selected:read(value as native.reader.Value, context.contextbuilder(identity, profile):freeze())
 end
 
-local function decodeContents<D>(adapter: core.DocumentAdapter<D>, bytes: string): D
+local function decodeContents<D>(adapter: internal.value.DocumentAdapter<D>, bytes: string): D
     requireNativeHost()
     assert(#bytes <= maxBytes and bytes:sub(1, #header) == header, "unsupported native persistence frame")
-    local value = documents.withcontext(
+    local value = document.withcontext(
         unpack(wire.decode(bytes:sub(#header + 1)), Budget(), 0),
-        contexts.contextbuilder(identity, profile):freeze()
+        context.contextbuilder(identity, profile):freeze()
     )
-    local reader = readers.reader(value)
+    local reader = documentreader.reader(value)
     local result = adapter:readcontents(reader)
     local complete, problem = pcall(reader.finish, reader)
     if not complete then
@@ -400,16 +406,16 @@ end
 --- A native codec with its own cache of what it selected for each binding.
 export interface Codec
     --- Encodes a value. See [](encode).
-    encode: function<T>(self, binding: core.Binding<T>, borrows value: T): string
+    encode: function<T>(self, binding: internal.value.Binding<T>, borrows value: T): string
 
     --- Decodes a value. See [](decode).
-    decode: function<T>(self, binding: core.Binding<T>, bytes: string): T
+    decode: function<T>(self, binding: internal.value.Binding<T>, bytes: string): T
 
     --- Encodes a document's contents. See [](encodedocument).
-    encodedocument: function<D>(self, adapter: core.DocumentAdapter<D>, borrows value: D): string
+    encodedocument: function<D>(self, adapter: internal.value.DocumentAdapter<D>, borrows value: D): string
 
     --- Decodes document contents. See [](decodedocument).
-    decodedocument: function<D>(self, adapter: core.DocumentAdapter<D>, bytes: string): D
+    decodedocument: function<D>(self, adapter: internal.value.DocumentAdapter<D>, bytes: string): D
 
     --- Forgets every binding's selections.
     clear: function(self): nil
@@ -422,19 +428,19 @@ local record Cached is Codec
     @readonly scope: Scope
 end
 
-function Cached.encode<T>(self, binding: core.Binding<T>, borrows value: T): string
+function Cached.encode<T>(self, binding: internal.value.Binding<T>, borrows value: T): string
     return encodeValue(binding, value, self.scope)
 end
 
-function Cached.decode<T>(self, binding: core.Binding<T>, bytes: string): T
+function Cached.decode<T>(self, binding: internal.value.Binding<T>, bytes: string): T
     return decodeValue(binding, bytes, self.scope)
 end
 
-function Cached.encodedocument<D>(self, adapter: core.DocumentAdapter<D>, borrows value: D): string
+function Cached.encodedocument<D>(self, adapter: internal.value.DocumentAdapter<D>, borrows value: D): string
     return encodeValue(adapter:contents(), value, self.scope)
 end
 
-function Cached.decodedocument<D>(self, adapter: core.DocumentAdapter<D>, bytes: string): D
+function Cached.decodedocument<D>(self, adapter: internal.value.DocumentAdapter<D>, bytes: string): D
     return decodeContents(adapter, bytes)
 end
 
@@ -453,10 +459,10 @@ end
 --- @raises string when the host is not native, or capacity is not a positive integer
 export function codec(capacity: integer?): Codec
     requireNativeHost()
-    return Cached(scope = Scope(memo = memos.new("native extension", capacity)))
+    return Cached(scope = Scope(memo = memo.new("native extension", capacity)))
 end
 
-local defaultCodec = Cached(scope = Scope(memo = memos.new("native extension", 256)))
+local defaultCodec = Cached(scope = Scope(memo = memo.new("native extension", 256)))
 
 --- Encodes a value as a frame.
 ---
@@ -464,7 +470,7 @@ local defaultCodec = Cached(scope = Scope(memo = memos.new("native extension", 2
 --- @param value the value
 --- @return the frame
 --- @raises serde.Error when a value cannot be represented, at its path
-export function encode<T>(binding: core.Binding<T>, borrows value: T): string
+export function encode<T>(binding: internal.value.Binding<T>, borrows value: T): string
     return defaultCodec:encode(binding, value)
 end
 
@@ -475,7 +481,7 @@ end
 --- @return the value
 --- @raises serde.Error when the frame is malformed, of an unknown version, or does
 ---     not fit the binding
-export function decode<T>(binding: core.Binding<T>, bytes: string): T
+export function decode<T>(binding: internal.value.Binding<T>, bytes: string): T
     return defaultCodec:decode(binding, bytes)
 end
 
@@ -492,7 +498,7 @@ end
 --- @param adapter the document adapter, such as [](serde.document.adapter)
 --- @param value the document
 --- @return the frame
-export function encodedocument<D>(adapter: core.DocumentAdapter<D>, borrows value: D): string
+export function encodedocument<D>(adapter: internal.value.DocumentAdapter<D>, borrows value: D): string
     return defaultCodec:encodedocument(adapter, value)
 end
 
@@ -502,7 +508,7 @@ end
 --- @param bytes the frame
 --- @return the document
 --- @raises serde.Error when the frame is malformed or of an unknown version
-export function decodedocument<D>(adapter: core.DocumentAdapter<D>, bytes: string): D
+export function decodedocument<D>(adapter: internal.value.DocumentAdapter<D>, bytes: string): D
     return defaultCodec:decodedocument(adapter, bytes)
 end
 
