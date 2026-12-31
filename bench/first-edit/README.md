@@ -178,6 +178,12 @@ work budget and three-part hash-consing key on both targets. The
 four-argument case keeps all inputs live across checked arithmetic.
 The driver checks assertion positions relative to the declaration.
 
+Run only the signed probes for literal offsets with
+`BYTE_OFFSETS=1 ./bin/nupp run bench/first-edit/sourceloops.nupp`.
+This checks positions and limits on raw byte spans without running
+the timing loops. The probes use the same four scanner functions as
+the [literal decoder](../../src/compiler/edit/textliteral.nupp).
+
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The
 `annotations` label includes declaration migration and conversion of

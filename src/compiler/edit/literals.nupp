@@ -79,3 +79,75 @@ export function integer(text: string): integer?
 
     return 0 - value
 end
+
+-- Byte positions used by the text literal decoder are zero based.
+export function hex(text: string, at: integer): integer?
+    if at < 0 then
+        return nil
+    end
+    if at >= #text then
+        return nil
+    end
+    local part = digit(assert(text:byte(at + 1)))
+    if part == 16 then
+        return nil
+    end
+
+    return part
+end
+
+-- Return the exclusive end of a bounded run of decimal digits.
+export function decimalEnd(text: string, at: integer, limit: integer): integer
+    assert(at >= 0)
+    while at < #text do
+        if limit <= 0 then
+            return at
+        end
+        local byte = assert(text:byte(at + 1))
+        if byte < 48 then
+            return at
+        end
+        if byte > 57 then
+            return at
+        end
+        at += 1
+        limit -= 1
+    end
+
+    return at
+end
+
+export function skipSpace(text: string, at: integer): integer
+    assert(at >= 0)
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        if byte ~= 32 then
+            if byte < 9 then
+                return at
+            end
+            if byte > 13 then
+                return at
+            end
+        end
+        at += 1
+    end
+
+    return at
+end
+
+export function chunkEnd(text: string, at: integer): integer
+    assert(at >= 0)
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        if byte == 34 then
+            return at
+        elseif byte == 92 then
+            return at
+        elseif byte == 10 then
+            return at
+        end
+        at += 1
+    end
+
+    return at
+end

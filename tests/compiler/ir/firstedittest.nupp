@@ -1092,6 +1092,7 @@ M.constantArithmetic = literalcases.arithmetic
 M.integerLiterals = literalcases.conversion
 M.byteCapture = literalcases.byteCapture
 M.literalInputs = literalcases.nativeInputs
+M.byteOffsets = literalcases.byteOffsets
 M.hexadecimalSource = literalcases.moduleResolution
 M.realRowLayouts = rowlayouts.realRowLayouts
 M.optionalMapLookup = optionalcases.mapLookup

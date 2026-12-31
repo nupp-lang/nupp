@@ -1,5 +1,6 @@
 -- Measure the source path including module resolution, declaration keys
 -- and fragment publication. Both executables come from workspace edits.
+import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.binary
 import compiler.edit.link
@@ -22,17 +23,10 @@ local edited: modules.Sources = {loops = text:gsub("i == k", "i <= k"), weights 
 
 local function record(value: integer, site: integer, failure: integer?): string
     local status = site == 0 and task.DONE or (failure or task.OVERFLOW)
-    return binary.wide(value) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site)
+    return arrayprobes.record(value, status, site)
 end
 
-local function launch(path: string, reference: string): number
-    local start = os.monotonic()
-    assert(os.execute(path .. " > " .. path .. ".out") == 0)
-    local elapsed = os.monotonic() - start
-    assert(link.read(path .. ".out") == reference, path)
-
-    return elapsed
-end
+const launch = arrayprobes.launch
 
 local function validate(path: string, w: workspace.Workspace, cold: session.Revision): nil
     local probes: {macho.Probe} = {}
@@ -215,21 +209,82 @@ local type LiteralCase = {
     expected: integer?
 }
 
-local function compileBytes(root: string, target: native.Target, label: string): session.Revision
-    local began = os.monotonic()
+local function compileBytes(root: string, target: native.Target, label: string?): session.Revision
+    local began = label and os.monotonic() or 0
     local captured = realmodules.capture(root)
     local w = workspace.open(root, target, 1)
-    local constructed = os.monotonic()
+    local constructed = label and os.monotonic() or 0
     local revision = assert(workspace.refresh(w, captured))
-    local compiled = os.monotonic()
-    print(label .. "-capture", target, constructed - began)
-    print(label .. "-compile", target, compiled - constructed)
-    for _, entry in ipairs(revision.entries) do
-        print(label .. "-size", target, entry.name, #entry.code)
+    if label then
+        local compiled = os.monotonic()
+        print(label .. "-capture", target, constructed - began)
+        print(label .. "-compile", target, compiled - constructed)
+        for _, entry in ipairs(revision.entries) do
+            print(label .. "-size", target, entry.name, #entry.code)
+        end
     end
     workspace.close(w)
 
     return revision
+end
+
+local function nativeByteOffsets(path: string, revision: session.Revision): nil
+    local root = "compiler.edit.literals."
+    local probes: {macho.Probe} = {}
+    local reference = ""
+
+    local function check(name: string, input: string, at: integer, expected: integer?, limit: integer?): nil
+        local optional = name == "hex"
+        probes[
+            #probes + 1
+        ] = {
+            name = root .. name,
+            x = 0,
+            y = 0,
+            z = at,
+            w = limit,
+            byteSpan = input,
+            optionalResult = optional,
+            mode = "finish",
+            report = true
+        }
+        reference ..= record(expected or 0, 0)
+        if optional then
+            reference ..= binary.wide(expected == nil and 0 or 1)
+        end
+    end
+
+    local function run(suffix: string): nil
+        local exe = link.update(path .. suffix, revision, probes, nil)
+        link.verify(exe)
+        launch(exe.path, reference)
+        probes, reference = {}, ""
+    end
+
+    check("hex", "0f?", 0, 0)
+    check("hex", "0f?", 1, 15)
+    check("hex", "0f?", 2, nil)
+    check("hex", "0f?", 3, nil)
+    run("_hex")
+
+    check("decimalEnd", "x1234y", 1, 3, 2)
+    check("decimalEnd", "x1234y", 1, 1, 0)
+    check("chunkEnd", "x\0a\\tail", 1, 3)
+    check("skipSpace", "x \t\r\nz", 1, 5)
+    run("_runs")
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = root .. "hex", x = 0, y = 0, byteSpan = "f", optionalResult = true, mode = "finish"},
+        {name = root .. "hex", x = 0, y = 0, z = 0, w = 0, byteSpan = "f", optionalResult = true, mode = "finish"},
+        {name = root .. "decimalEnd", x = 0, y = 0, z = 0, byteSpan = "5", mode = "finish"},
+        {name = root .. "decimalEnd", x = 0, y = 0, w = 0, byteSpan = "5", mode = "finish"}
+    }
+    for _, p in ipairs(invalid) do
+        local accepted, reason = pcall(link.update, path .. "_invalid", revision, {p}, nil)
+        assert(not accepted and tostring(reason):find("wrong scalar arity", 1, true), tostring(reason))
+    end
 end
 
 local function nativeLiterals(path: string, target: native.Target): nil
@@ -310,6 +365,7 @@ local function nativeLiterals(path: string, target: native.Target): nil
             #cases * (probes[1].iterations or 1)
         )
     end
+    nativeByteOffsets(path .. "_offsets", revision)
 end
 
 local function nativeUtf8(path: string, target: native.Target): nil
@@ -406,5 +462,15 @@ local function measure(target: native.Target): nil
     end
 end
 
-measure("arm64")
-measure("x86_64")
+if os.getenv("BYTE_OFFSETS") == "1" then
+    local function verifyOffsets(target: native.Target): nil
+        local revision = compileBytes("compiler.edit.literals", target, nil)
+        nativeByteOffsets(".nupp/source_" .. target .. "_offsets", revision)
+    end
+
+    verifyOffsets("arm64")
+    verifyOffsets("x86_64")
+else
+    measure("arm64")
+    measure("x86_64")
+end

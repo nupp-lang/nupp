@@ -1,32 +1,14 @@
 -- Decode the adopted double-quoted literal and validate the resulting bytes.
 import compiler.edit.escapes
+import compiler.edit.literals
 import compiler.edit.utf8scan
-
-local function hex(source: string, at: integer): integer?
-    return math.tointeger(tonumber(source:sub(at, at), 16))
-end
-
-local function encode(code: integer): string
-    local last = 0x80 | (code & 0x3f)
-    if code < 0x80 then
-        return string.char(code)
-    elseif code < 0x800 then
-        return string.char(0xc0 | (code >> 6), last)
-    end
-    local middle = 0x80 | ((code >> 6) & 0x3f)
-    if code < 0x10000 then
-        return string.char(0xe0 | (code >> 12), middle, last)
-    end
-
-    return string.char(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), middle, last)
-end
 
 local function unicode(source: string, at: integer): (string?, integer)
     if source:sub(at, at) ~= "{" then
         return nil, at
     end
     at += 1
-    local digit = hex(source, at)
+    local digit = literals.hex(source, at - 1)
     if digit == nil then
         return nil, at
     end
@@ -37,13 +19,13 @@ local function unicode(source: string, at: integer): (string?, integer)
             return nil, at
         end
         at += 1
-        digit = hex(source, at)
+        digit = literals.hex(source, at - 1)
     end
     if source:sub(at, at) ~= "}" or (code >= 0xd800 and code <= 0xdfff) then
         return nil, at
     end
 
-    return encode(code), at + 1
+    return string.fromcodes(code), at + 1
 end
 
 local function escape(source: string, at: integer): (string?, integer)
@@ -56,14 +38,13 @@ local function escape(source: string, at: integer): (string?, integer)
         local pair = following ~= kind and (following == "\n" or following == "\r")
         return "\n", at + (pair and 2 or 1)
     elseif kind == "z" then
-        local _, last = source:find("^[ \t\n\v\f\r]*", at + 1)
-        return "", assert(last) + 1
+        return "", literals.skipSpace(source, at) + 1
     elseif kind == "x" then
-        local high = hex(source, at + 1)
+        local high = literals.hex(source, at)
         if high == nil then
             return nil, at + 1
         end
-        local low = hex(source, at + 2)
+        local low = literals.hex(source, at + 1)
         if low == nil then
             return nil, at + 2
         end
@@ -71,16 +52,19 @@ local function escape(source: string, at: integer): (string?, integer)
     elseif kind == "u" then
         return unicode(source, at + 1)
     end
-    local digits = source:match("^[0-9][0-9]?[0-9]?", at)
-    local value = digits and math.tointeger(tonumber(digits))
-    if not digits or value == nil then
+    local last = literals.decimalEnd(source, at - 1, 3)
+    if last < at then
         return nil, at
     end
+    local value: integer = 0
+    for i = at, last do
+        value = value * 10 + assert(source:byte(i)) - 48
+    end
     if value > 255 then
-        return nil, at + #digits - 1
+        return nil, last
     end
 
-    return string.char(value), at + #digits
+    return string.char(value), last + 1
 end
 
 -- Offsets refer to the source, including when several escapes make one scalar.
@@ -92,7 +76,7 @@ export function scan(source: string, at: integer): (string?, integer)
     local closed = false
     at += 1
     while at <= #source do
-        local stop: integer = source:find("[\"\\\n]", at) or #source + 1
+        local stop = literals.chunkEnd(source, at - 1) + 1
         if stop > at then
             starts[#chunks + 1] = at
             chunks[#chunks + 1] = source:sub(at, stop - 1)

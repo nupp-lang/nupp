@@ -17,7 +17,11 @@ compiler.edit.ir evaluate
 compiler.edit.layouts equal
 compiler.edit.limits budget
 compiler.edit.limits workers
+compiler.edit.literals chunkEnd
+compiler.edit.literals decimalEnd
+compiler.edit.literals hex
 compiler.edit.literals integer
+compiler.edit.literals skipSpace
 compiler.edit.live position
 compiler.edit.machine clobbers
 compiler.edit.modules equal

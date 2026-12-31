@@ -1373,6 +1373,31 @@ distinct variants occupy 3,716 ARM64 bytes and 3,594 x64 bytes. The two
 new roots factor out code previously in the index. The number of blocked
 roots remains 40. Neither driver compiles.
 
+### Byte offsets and limits
+
+The [literal decoder](../../../../src/compiler/edit/textliteral.nupp)
+uses a read-only byte span and zero-based positions to scan raw chunks,
+skip escape whitespace, read a hex digit or find the end of a bounded
+decimal run. This removes pattern matching and the host number parser
+from these operations. Converting between the seed's one-based source
+positions and a span offset happens at the call site.
+
+A span takes one logical argument and two entry words. The next two
+words can pass an offset and a limit. The call signature and the
+probe key distinguish an omitted integer from zero. The optional hex
+result distinguishes a missing digit from a zero digit. Each index
+lowers to a bounds operation before the refinement pass.
+
+After checking the scalar range and excluding surrogates, the decoder
+uses the adopted `string.fromcodes` function. The seed supplies it today.
+The replacement still needs the native runtime implementation.
+
+The census now finds 422 named definitions. Twenty of 60 migrated roots
+compile, seven with no functions. The 29 distinct variants total 4,376
+ARM64 bytes and 4,204 x64 bytes. The four added scans account for
+660 and 610 bytes respectively. Dynamic construction of UTF-8 and
+binary data still blocks the complete decoder and binary writer.
+
 ## Evidence from the loop
 
 ### What the original listings establish

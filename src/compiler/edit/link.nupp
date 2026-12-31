@@ -152,29 +152,42 @@ local function argumentKey(items: {integer}?): string
     return data
 end
 
+local function extraKey(p: macho.Probe, words: integer): string
+    local z, w = p.z, p.w
+    assert((z ~= nil) == (words >= 3) and (w ~= nil) == (words == 4), "wrong scalar arity for " .. p.name)
+    if z == nil then
+        return ""
+    elseif w == nil then
+        return "3" .. binary.wide(z)
+    end
+
+    return "4" .. binary.wide(z) .. binary.wide(w)
+end
+
 local function scalarKey(p: macho.Probe, entry: session.Entry): string
     local arity, bools = entry.arity or 2, entry.boolMask or 0
-    local z, w = p.z, p.w
     local text = p.text
     local span = p.byteSpan
     if entry.byteSpan then
         assert(span ~= nil, "expected byte span argument for " .. p.name)
+        local logical = assert(entry.arity, "missing byte span arity for " .. p.name)
         assert(
-            arity == 1
+            logical >= 1
+            and logical <= 3
             and bools == 0
             and p.x == 0
             and p.y == 0
-            and z == nil
-            and w == nil
             and text == nil
             and p.mode == "finish"
             and not p.transfer
             and not p.xs
             and not p.ys
-            and not p.alias,
+            and not p.alias
+            and not p.countFrees,
             "wrong byte span arguments for " .. p.name
         )
-        return "byte span" .. binary.word(#span) .. span
+        local trailing = extraKey(p, logical + 1)
+        return "byte span" .. binary.word(logical) .. binary.word(#span) .. span .. trailing
     end
     assert(span == nil, "unexpected byte span argument for " .. p.name)
     if entry.textInput then
@@ -184,8 +197,8 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             and bools == 0
             and p.x == 0
             and p.y == 0
-            and z == nil
-            and w == nil
+            and p.z == nil
+            and p.w == nil
             and not p.mode
             and not p.transfer
             and not p.xs
@@ -197,26 +210,21 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
         return "text" .. binary.word(#text) .. text
     end
     assert(text == nil, "unexpected text argument for " .. p.name)
-    assert((z ~= nil) == (arity >= 3) and (w ~= nil) == (arity == 4), "wrong scalar arity for " .. p.name)
+    local extra = extraKey(p, arity)
     assert(
-        not p.mode or (bools == 0 and (z == nil or (p.mode == "finish" and not p.transfer))),
+        not p.mode or (bools == 0 and (p.z == nil or (p.mode == "finish" and not p.transfer))),
         "expected an integer frame ABI for " .. p.name
     )
     if bools ~= 0 then
-        local values: {integer} = {p.x, p.y, z or 0, w or 0}
+        local values: {integer} = {p.x, p.y, p.z or 0, p.w or 0}
         for i = 1, arity do
             if bools & (1 << (i - 1)) ~= 0 then
                 assert(values[i] == 0 or values[i] == 1, "expected a boolean argument for " .. p.name)
             end
         end
     end
-    if z == nil then
-        return ""
-    elseif w == nil then
-        return "3" .. binary.wide(z)
-    end
 
-    return "4" .. binary.wide(z) .. binary.wide(w)
+    return extra
 end
 
 local function recordKey(p: macho.Probe, entry: session.Entry): string

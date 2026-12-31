@@ -767,6 +767,9 @@ export function parseModule(text: string): Module
                 expect(c, ">")
                 break
             elseif take(c, "Span") then
+                if #params ~= 1 then
+                    reject(text, param.at, "Span<u8> must be the first parameter")
+                end
                 expect(c, "<")
                 expect(c, "u8")
                 expect(c, ">")
@@ -801,11 +804,20 @@ export function parseModule(text: string): Module
         end
         local optionalResult = not booleanResult and take(c, "?")
         if byteSpan then
-            if #params ~= 1 or suspended or booleanResult or resultType then
+            if #params > 3
+                or arrayMask ~= 0
+                or boolMask ~= 0
+                or textInput
+                or parameterTypes
+                or suspended
+                or booleanResult
+                or textResult
+                or resultType
+            then
                 reject(
                     text,
                     fn.at,
-                    "expected a synchronous function with one Span<u8> parameter and an i64 or i64? result"
+                    "expected Span<u8> followed by up to two i64 parameters and a synchronous i64 or i64? result"
                 )
             end
             arrayMask = 1
@@ -819,7 +831,7 @@ export function parseModule(text: string): Module
         local body: {tokens.Statement} = {}
         local actions: {Action}, inputs: {string} = {}, {}
         local structured = false
-        local wide = #params > 2
+        local wide = #params > 2 and not byteSpan
         c.byteSpan = byteSpan
         if booleanResult then
             body = predicates.parse(c, params, boolMask)

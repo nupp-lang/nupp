@@ -249,13 +249,17 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         end
         local payload = probe.text or probe.byteSpan
         if payload ~= nil then
-            assert(probe.x == 0 and probe.y == 0 and probe.z == nil and probe.w == nil)
+            assert(probe.x == 0 and probe.y == 0)
             assert(not probe.xs and not probe.ys and not probe.alias and not probe.transfer and not probe.countFrees)
             if probe.byteSpan ~= nil then
                 assert(probe.text == nil and probe.mode == "finish", "invalid byte span probe")
             else
                 assert(
-                    not probe.mode and not probe.report and utf8scan.invalidOffset(payload) == #payload,
+                    not probe.mode
+                    and not probe.report
+                    and probe.z == nil
+                    and probe.w == nil
+                    and utf8scan.invalidOffset(payload) == #payload,
                     "invalid text probe"
                 )
             end

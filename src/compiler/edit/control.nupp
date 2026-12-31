@@ -84,14 +84,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
     assert(b.framed and b.arity >= 1 and b.arity <= 4 and #g.parameters[1] == b.arity)
     if b.arity > 2 then
-        assert(
-            not g.waits
-            and not g.span
-            and not g.byteSpan
-            and not g.arrays
-            and not g.recordWidths
-            and not g.optionalResult
-        )
+        assert(not g.waits and not g.span and not g.recordWidths)
+        assert(g.byteSpan or not g.arrays and not g.optionalResult)
     end
     assert(#b.types <= VALUES and #b.blocks >= 1 and #b.blocks <= 62 and #b.operations <= 128)
     assert(#g.parameters == #b.blocks and #g.arguments == #b.edges)
@@ -108,6 +102,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     for owner, arg in pairs(paramsByOwner) do
         assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
         assert(arg >= 1 and arg <= b.arity and not borrowed[arg - 1])
+        assert(not g.byteSpan or owner == 1)
         borrowed[arg - 1] = true
     end
     local widths = g.recordWidths or {}
@@ -116,7 +111,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(not g.waits and not g.byteSpan and not g.span and next(paramsByOwner) == nil)
     end
     if g.byteSpan then
-        assert(b.arity == 2 and paramsByOwner[1] == 1 and not borrowed[1] and not g.span)
+        -- The span occupies the first two words. Any remaining arguments
+        -- are scalar i64 values, never additional descriptor pointers.
+        assert(b.arity >= 2 and paramsByOwner[1] == 1 and not g.span)
     end
     if g.span then
         assert(b.arity == 1 and #arrays == 1 and paramsByOwner[1] == 1)
@@ -401,6 +398,9 @@ local function interpret(
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
     assert((z ~= nil) == (b.arity >= 3) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
+    if g.byteSpan then
+        values[2] = #assert(arguments)[1]
+    end
     if z ~= nil then
         values[3] = z
     end
@@ -527,9 +527,11 @@ end
 export function evaluateOptional(
     g: Graph,
     data: {integer},
-    leaf: function(string, integer): integer
+    leaf: function(string, integer): integer,
+    z: integer?,
+    w: integer?
 ): (integer?, integer)
     assert(g.optionalResult and g.byteSpan)
-    local value, site, present = interpret(g, 0, 0, leaf, {data})
+    local value, site, present = interpret(g, 0, 0, leaf, {data}, nil, z, w)
     return present and value or nil, site
 end
