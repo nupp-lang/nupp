@@ -1174,6 +1174,33 @@ on a string parameter or result. Some functions now reach their body
 before the parser rejects them. Seeing an error later in the source
 does not mean that the signature passed binding.
 
+### Borrowed string input
+
+The [arithmetic classifier](../../../../src/compiler/edit/arithmetic.nupp)
+is the function the compiler uses to map `+`, `-` and `*` to operation IDs.
+It takes a borrowed pointer to UTF-8 bytes and a byte count. The two
+words use `x0` and `x1` on ARM64 and `rdi` and `rsi` on x64. This first
+calling convention covers one string input and an integer result.
+
+String equality stays one predicate in the decision graph. Its identity
+includes the exact bytes. The encoder checks the length before reading
+any byte and sends each mismatch to the same successor. A different
+length cannot trigger an out-of-bounds read even when the selector
+changes the test order.
+
+The [native probes](../../../../bench/first-edit/stringabi.nupp) compare
+the new code with the compiler's classifier, replace `+` with `++` and
+undo the edit on both targets. Separate inputs cover empty strings,
+embedded zeros and multibyte UTF-8. The input resides in the Mach-O
+entry slot, separate from the function being tested.
+
+The classifier adds 92 ARM64 bytes and 57 x64 bytes. After extraction
+the editor and linker reach 55 modules and 387 named definitions.
+Fifteen roots compile after migration, seven without function bodies.
+The 18 distinct variants total 1,644 ARM64 bytes and 1,476 x64 bytes.
+The editor reaches an optional parameter and the linker still stops
+at a foreign declaration. Neither can build the next generation.
+
 ## Evidence from the loop
 
 ### What the original listings establish

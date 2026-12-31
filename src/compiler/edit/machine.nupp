@@ -3,6 +3,7 @@
 -- x64 ties the first input to the result. Calls and push clobber both registers.
 import compiler.edit.control
 import compiler.edit.bitwise
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.native
@@ -34,7 +35,7 @@ end
 
 -- x64 overwrites the left operand of these operations.
 export function twoAddress(kind: integer): boolean
-    return kind == flow.ADD or kind == flow.SUB or bitwise.contains(kind)
+    return kind == arithmetic.ADD or kind == arithmetic.SUB or bitwise.contains(kind)
 end
 
 -- The comparison's only user is the adjacent terminator. Select them
@@ -72,7 +73,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         assert(count >= 0 and count < 64)
                         ins.immediate = count
                     end
-                elseif k == flow.ADD or k == flow.SUB then
+                elseif k == arithmetic.ADD or k == arithmetic.SUB then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     local safe = g.safe
                     ins.site = safe and safe[i] and 0 or flow.site(b, i)
@@ -146,8 +147,8 @@ export function listing(f: Function): string
             local s = "v" .. tostring(ins.result) .. " = "
             if ins.kind == ir.BRANCH then
                 s = ins.name .. " " .. x .. ", " .. y
-            elseif ins.kind == flow.ADD or ins.kind == flow.SUB then
-                local operation = ins.kind == flow.ADD and "add " or "sub "
+            elseif ins.kind == arithmetic.ADD or ins.kind == arithmetic.SUB then
+                local operation = ins.kind == arithmetic.ADD and "add " or "sub "
                 s ..= (ins.site > 0 and "checked." or "") .. operation .. x .. ", " .. y
                 if ins.site > 0 then
                     s ..= " overflow@" .. tostring(ins.site)

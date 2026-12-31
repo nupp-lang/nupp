@@ -1,13 +1,11 @@
 -- Straight-line ownership and failure edges in the same typed IR. Struct
 -- fields are scalar SSA values. Records and lists own frame storage.
+import compiler.edit.arithmetic
 import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.tokens
 
-export const ADD: integer = 7
-export const SUB: integer = 8
-export const MUL: integer = 9
 export const NEW: integer = 66
 export const LIST: integer = 67
 export const INIT: integer = 68
@@ -34,18 +32,6 @@ local type Binding = {
     fields: {[string]: integer},
     dead: boolean
 }
-
-export function arithmetic(op: string): integer
-    if op == "+" then
-        return ADD
-    elseif op == "-" then
-        return SUB
-    elseif op == "*" then
-        return MUL
-    end
-
-    return 0
-end
 
 local function copy(binding: Binding): Binding
     if binding.kind ~= "struct" then
@@ -104,7 +90,7 @@ export function lower(d: source.Declaration): rows.Body
         end
         b.operations[i] = {kind = kind, result = result, x = x, y = y}
         b.positions[i] = t.at
-        if kind == YIELD or kind == BOUNDS or kind >= ADD and kind <= MUL then
+        if kind == YIELD or kind == BOUNDS or kind >= arithmetic.ADD and kind <= arithmetic.MUL then
             local drops: {integer} = {}
             for j = #owners, 1, -1 do
                 local owner = owners[j]
@@ -190,7 +176,7 @@ export function lower(d: source.Declaration): rows.Body
         end
 
         local operator: tokens.Token = {text = expr.op, at = assert(expr.operatorAt)}
-        local result = emit(operator, arithmetic(expr.op), x, read(expr.right), 0)
+        local result = emit(operator, arithmetic.classify(expr.op), x, read(expr.right), 0)
         b.names[#b.operations] = expr.op
 
         return result
@@ -308,7 +294,7 @@ export function site(b: rows.Body, i: integer): integer
             b.operations[i].kind == BOUNDS
             or b.operations[i].kind == ASSERT
             or b.operations[i].kind == PUSH
-            or arithmetic(b.names[i]) ~= 0
+            or arithmetic.classify(b.names[i]) ~= 0
         )
     )
 
@@ -336,7 +322,7 @@ export function verify(b: rows.Body, raw: boolean?): nil
         local k, x, y = op.kind, op.x, op.y
         assert((i == #b.operations) == (k == 127))
         local ty = -1
-        if k == YIELD or k == BOUNDS or k >= ADD and k <= MUL then
+        if k == YIELD or k == BOUNDS or k >= arithmetic.ADD and k <= arithmetic.MUL then
             local drops = assert(cleanup[i])
             assert(#drops == #live)
             for j, id in ipairs(live) do
@@ -348,7 +334,7 @@ export function verify(b: rows.Body, raw: boolean?): nil
         if k == 1 then
             assert(math.type(b.numbers[i]) == "integer" and x == 0 and y == 0)
             ty = 0
-        elseif k >= ADD and k <= MUL then
+        elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
             assert(scalar(x) and scalar(y))
             site(b, i)
             ty = 0
@@ -481,13 +467,13 @@ export function liveAcrossYield(b: rows.Body, forwarded: {[integer]: integer}?):
         if k == YIELD then
             return needed
         end
-        if k == 1 or k == LOAD or k == BOUNDS or k >= ADD and k <= MUL then
+        if k == 1 or k == LOAD or k == BOUNDS or k >= arithmetic.ADD and k <= arithmetic.MUL then
             needed[op.result] = nil
         end
-        if k == 127 or k >= ADD and k <= MUL then
+        if k == 127 or k >= arithmetic.ADD and k <= arithmetic.MUL then
             needed[forwarded and forwarded[op.x] or op.x] = true
         end
-        if not forwarded and (k == INIT or k == STORE) or k >= ADD and k <= MUL then
+        if not forwarded and (k == INIT or k == STORE) or k >= arithmetic.ADD and k <= arithmetic.MUL then
             needed[forwarded and forwarded[op.y] or op.y] = true
         end
     end

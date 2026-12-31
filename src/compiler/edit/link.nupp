@@ -5,6 +5,7 @@ import compiler.edit.binary
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.session
+import compiler.edit.textliteral
 
 cdef function clonefile(source: string, target: string, flags: uint32): int32
 
@@ -154,6 +155,27 @@ end
 local function scalarKey(p: macho.Probe, entry: session.Entry): string
     local arity, bools = entry.arity or 2, entry.boolMask or 0
     local z, w = p.z, p.w
+    local text = p.text
+    if entry.textInput then
+        assert(text ~= nil, "expected text argument for " .. p.name)
+        assert(
+            arity == 1
+            and bools == 0
+            and p.x == 0
+            and p.y == 0
+            and z == nil
+            and w == nil
+            and not p.mode
+            and not p.transfer
+            and not p.xs
+            and not p.ys
+            and not p.alias,
+            "wrong text arguments for " .. p.name
+        )
+        assert(textliteral.valid(text), "invalid UTF-8 argument for " .. p.name)
+        return "text" .. binary.word(#text) .. text
+    end
+    assert(text == nil, "unexpected text argument for " .. p.name)
     assert((z ~= nil) == (arity >= 3) and (w ~= nil) == (arity == 4), "wrong scalar arity for " .. p.name)
     assert(not p.mode or (z == nil and bools == 0), "expected an integer frame ABI for " .. p.name)
     if bools ~= 0 then

@@ -110,6 +110,7 @@ PATCH_ONLY=1 ./bin/nupp run bench/first-edit/resume.nupp
 ./bin/nupp run bench/first-edit/selfhost.nupp
 ./bin/nupp run bench/first-edit/rowcode.nupp
 ./bin/nupp run bench/first-edit/predicates.nupp
+./bin/nupp run bench/first-edit/stringabi.nupp
 ./bin/nupp run bench/first-edit/bootstrap.nupp
 ```
 
@@ -140,6 +141,11 @@ Set `PREDICATE_TIMINGS=1` to collect five samples after warmup. Each
 workspace refresh time and launch through exit for 250,000 calls to
 `inRange`. Both times are in milliseconds. Capture and linking are
 outside the timers.
+
+The [string driver](stringabi.nupp) passes borrowed UTF-8 inputs to the
+production arithmetic classifier. It checks an edit and undo, then
+exercises embedded zeros, a changed input of the same length and jumps
+over a long literal. See the [calling convention](../../specs/design/planning/rewrite-core/unified-backend.md#borrowed-string-input).
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The

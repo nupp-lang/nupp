@@ -1,0 +1,97 @@
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.store
+import compiler.edit.workspace
+import compiler.edit.image
+
+const CLASSIFY = [[export function classify(value: string): i64
+    if "" == value then return 1
+    elseif value == "café" then return 2 end
+    if "a\0b" == value then return 3 end
+    if value == "prefix-one" then return 4 end
+    if "prefix-two" ~= value then return 6 end
+    return 5
+end]]
+
+export function comparisons(): nil
+    local files: modules.Sources = {probe = CLASSIFY}
+    local declarations = modules.resolve("probe", files)
+    local d = declarations[1]
+    assert(#declarations == 1 and d.name == "probe.classify")
+    local body = ir.check(d.source, d, {})
+    ir.verify(body, {})
+    assert(not pcall(image.write, {probe = body}))
+    assert(not pcall(ir.evaluateText, body, string.char(0xff)))
+    assert(not pcall(ir.evaluate, {probe = body}, "probe", 0, 0))
+
+    local expected: {
+        [string]: integer
+    } = {
+        [""] = 1,
+        ["café"] = 2,
+        ["a\0b"] = 3,
+        ["prefix-one"] = 4,
+        ["prefix-two"] = 5,
+        ["cafe"] = 6,
+        ["café!"] = 6,
+        ["a"] = 6,
+        ["a\0c"] = 6,
+        ["prefix"] = 6,
+        ["prefix-twx"] = 6,
+        ["prefix-two prefix-two prefix-two"] = 6
+    }
+    for value, result in pairs(expected) do
+        assert(ir.evaluateText(body, value) == result, value)
+    end
+
+    local arm = session.compileDeclarations(declarations, "arm64", store.new(), nil, true, 1)
+    local x64 = session.compileDeclarations(declarations, "x86_64", store.new(), nil, true, 1)
+    assert(#arm.entries[1].code > 0 and #x64.entries[1].code > 0)
+end
+
+export function rejections(): nil
+    for _, text in ipairs({
+        [[export function f(x: string): i64 elseif x == "" then return 1 end return 0 end]],
+        [[export function f(x: string): i64 if x == "\xFF" then return 1 end return 0 end]],
+        [[export function f(x: string): i64 if x == "\xC0\xAF" then return 1 end return 0 end]],
+        [[export function f(x: string): i64 if x == "\u{D800}" then return 1 end return 0 end]],
+        [[export function f(x: string): i64 if x == "\x1" then return 1 end return 0 end]],
+        [[export function f(x: string, y: i64): i64 if x == "" then return y end return 0 end]],
+        [[export function f(x: string): i64 if x == 0 then return 1 end return 0 end]],
+        [[export function f(x: string): i64 if x < "y" then return 1 end return 0 end]],
+        [[export function f(x: i64): i64 if x == "y" then return 1 end return 0 end]]
+    }) do
+        local ok, err = pcall(session.compile, text, "arm64", store.new(), nil, true, 1)
+        assert(not ok and tostring(err):match("^1:%d+: "), text .. "\n" .. tostring(err))
+    end
+end
+
+export function dependencies(): nil
+    local w = workspace.open("app", "arm64", 1)
+    local code = [[import model
+export function matches(value: string): i64
+    if model.LABEL == value then return 1 end
+    return 0
+end]]
+    local original = [[export const LABEL: string = "a\0b"]]
+    local cold = assert(workspace.refresh(w, {model = original, app = code}))
+    local changed = assert(workspace.edit(w, "model", [[export const LABEL: string = "a\0c"]]))
+    assert(#changed.selected == 1 and changed.entries[1].code ~= cold.entries[1].code)
+    local restored = assert(workspace.edit(w, "model", original))
+    assert(#restored.selected == 0 and restored.entries[1].code == cold.entries[1].code)
+    workspace.close(w)
+
+    local calls = workspace.open("app", "arm64", 1)
+    local pass = "import model export function run(x: i64): i64 return model.get(x) end"
+    local prior = assert(
+        workspace.refresh(calls, {
+            app = pass,
+            model = "export function get(x: i64): i64 return x end"
+        })
+    )
+    local ok, message = pcall(workspace.edit, calls, "model", "export function get(x: string): i64 return 1 end")
+    assert(not ok and tostring(message):find("cannot pass scalar arguments", 1, true), tostring(message))
+    assert(calls.current == prior)
+    workspace.close(calls)
+end

@@ -9,6 +9,7 @@ import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.cons
 import compiler.edit.bitwise
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.machine
@@ -101,9 +102,9 @@ local function frame(arm: boolean, bytes_: integer, calls: boolean): (string, st
     return byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(bytes_) .. arg, byte(0xc9, 0xc3)
 end
 
-local function arithmetic(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
+local function encodeArithmetic(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
     local n = ins.immediate
-    local add = ins.kind == flow.ADD
+    local add = ins.kind == arithmetic.ADD
     local left = register(arm, step.left)
     local right = n == nil and register(arm, step.right) or 0
     if arm then
@@ -116,11 +117,15 @@ local function arithmetic(arm: boolean, ins: machine.Instruction, step: allocati
         return word((add and 0x8b000000 or 0xcb000000) | (right << 16) | fields)
     end
     if n ~= nil then
-        local extension = add and 0 or ins.kind == flow.SUB and 5 or 7
+        local extension = add and 0 or ins.kind == arithmetic.SUB and 5 or 7
         return byte(rex(0, left), 0x83, 0xc0 | modrm(extension, left), n & 255)
     end
 
-    return byte(rex(right, left), add and 0x01 or ins.kind == flow.SUB and 0x29 or 0x39, 0xc0 | modrm(right, left))
+    return byte(
+        rex(right, left),
+        add and 0x01 or ins.kind == arithmetic.SUB and 0x29 or 0x39,
+        0xc0 | modrm(right, left)
+    )
 end
 
 local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
@@ -223,7 +228,7 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += 4
             elseif ins.kind >= bitwise.BAND and ins.kind <= bitwise.BXOR then
                 size += arm and 4 or 3
-            elseif ins.kind == flow.ADD or ins.kind == flow.SUB then
+            elseif ins.kind == arithmetic.ADD or ins.kind == arithmetic.SUB then
                 -- Arithmetic, overflow branch and a distinct cold site.
                 size += ins.site > 0 and (arm and 12 or 10) or (arm and 4 or 3)
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
@@ -336,14 +341,14 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
             put(moves(f, step.moves))
             if bitwise.contains(ins.kind) then
                 put(encodeBits(arm, ins, step))
-            elseif ins.kind == flow.ADD or ins.kind == flow.SUB then
-                put(arithmetic(arm, ins, step))
+            elseif ins.kind == arithmetic.ADD or ins.kind == arithmetic.SUB then
+                put(encodeArithmetic(arm, ins, step))
                 if ins.site > 0 then
                     guard(ins, task.OVERFLOW, "overflow", false)
                 end
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
                 tests += 1
-                put(arithmetic(arm, ins, step))
+                put(encodeArithmetic(arm, ins, step))
                 local bounds = ins.kind == flow.BOUNDS
                 guard(ins, bounds and task.BOUNDS or task.ASSERTION, ins.name, not bounds)
             elseif ins.kind == flow.PUSH then
@@ -386,7 +391,7 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
             elseif ins.kind == ir.BRANCH then
                 tests += 1
                 local yes, no = target(ins.edge), target(ins.edge + 1)
-                put(arithmetic(arm, ins, step))
+                put(encodeArithmetic(arm, ins, step))
                 if yes == id + 1 and id < #f.blocks then
                     patch(no, ins.name, true, "")
                 else

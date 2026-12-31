@@ -8,6 +8,7 @@ import compiler.edit.binary
 import compiler.edit.native
 import compiler.edit.frame
 import compiler.edit.recovery
+import compiler.edit.textliteral
 
 const words = binary.words
 const word = binary.word
@@ -20,6 +21,7 @@ export type Probe = {
     y: integer,
     z: integer?,
     w: integer?,
+    text: string?,
     xs: {integer}?,
     ys: {integer}?,
     alias: boolean?,
@@ -98,7 +100,15 @@ local function argument(target: native.Target, items: {integer}, slot: integer, 
 end
 
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
+    local strings: {string} = {}
     for _, probe in ipairs(probes) do
+        local text = probe.text
+        if text ~= nil then
+            assert(probe.x == 0 and probe.y == 0 and probe.z == nil and probe.w == nil)
+            assert(not probe.xs and not probe.ys and not probe.mode and not probe.alias and not probe.transfer)
+            assert(not probe.report and not probe.countFrees and textliteral.valid(text), "invalid text probe")
+            strings[#strings + 1] = text
+        end
         assert(probe.w == nil or probe.z ~= nil, "the fourth argument requires a third")
         assert(
             probe.z == nil
@@ -106,6 +116,12 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             "extra arguments require a scalar leaf"
         )
     end
+    -- The borrowed bytes live at the back of the entry slot. The addresses
+    -- are relative to the current instruction and survive Mach-O placement.
+    local data = table.concat(strings)
+    local dataAt: integer = SLOT - #data
+    assert(dataAt >= 0, "text arguments exceed the development entry slot")
+    local nextText: integer = dataAt
     if probes[1] and probes[1].transfer then
         assert(#probes == 1)
         return checkpoint(target, assert(slots[probes[1].name]), probes[1])
@@ -181,12 +197,24 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         local xs, ys = probe.xs, probe.ys
         local second = first + space(xs)
         local a, b = native.parameterRegister(target, 1), native.parameterRegister(target, 2)
-        code ..= xs and argument(target, xs, first, a) or native.load(target, a, probe.x)
-        if probe.alias then
-            assert(xs and not ys)
-            code ..= arraycode.descriptor(arm, first, false, b)
+        local text = probe.text
+        if text ~= nil then
+            local displacement = nextText - #code
+            if arm then
+                code ..= word(0x10000000 | ((displacement & 3) << 29) | (((displacement >> 2) & 0x7ffff) << 5))
+            else
+                code ..= byte(0x48, 0x8d, 0x3d) .. word(displacement - 7)
+            end
+            code ..= native.load(target, b, #text)
+            nextText += #text
         else
-            code ..= ys and argument(target, ys, second, b) or native.load(target, b, probe.y)
+            code ..= xs and argument(target, xs, first, a) or native.load(target, a, probe.x)
+            if probe.alias then
+                assert(xs and not ys)
+                code ..= arraycode.descriptor(arm, first, false, b)
+            else
+                code ..= ys and argument(target, ys, second, b) or native.load(target, b, probe.y)
+            end
         end
         local z, w = probe.z, probe.w
         if z ~= nil then
@@ -249,7 +277,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         0xd65f03c0
     }) or byte(0xe8, 0, 0, 0, 0, 0x31, 0xc0, 0xc9, 0xc3)
 
-    return pad(code, SLOT), relocation
+    return pad(code, dataAt) .. data, relocation
 end
 
 export function object(

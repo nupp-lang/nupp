@@ -1,6 +1,7 @@
 -- A task owns a single caller-allocated frame. Only one suspension point
 -- is admitted, so the saved state uniquely identifies the continuation.
 import compiler.edit.rows
+import compiler.edit.arithmetic
 import compiler.edit.flow
 
 export const INITIAL: integer = 0
@@ -82,12 +83,12 @@ end
 
 export function compute(kind: integer, a: integer, b: integer): integer?
     local low, high = math.mininteger, math.maxinteger
-    if kind == flow.ADD then
+    if kind == arithmetic.ADD then
         if b > 0 and a > high - b or b < 0 and a < low - b then
             return nil
         end
         return a + b
-    elseif kind == flow.SUB then
+    elseif kind == arithmetic.SUB then
         if b > 0 and a < low + b or b < 0 and a > high + b then
             return nil
         end
@@ -117,7 +118,7 @@ export function step(t: Task, cancel: boolean): nil
         local k, x, y, out = op.kind, op.x, op.y, op.result + 1
         if k == 1 then
             values[out] = b.numbers[i]
-        elseif k >= flow.ADD and k <= flow.MUL then
+        elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
             local value = compute(k, values[x + 1], values[y + 1])
             if value == nil then
                 t.site = flow.site(b, i)

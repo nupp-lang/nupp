@@ -582,11 +582,13 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 54
-modules. Fourteen compile as roots after the measurement harness migrates
+as a prerequisite to milestone 17. The editor and linker reach 55
+modules. Fifteen compile as roots after the measurement harness migrates
 supported declarations. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
+The [arithmetic classifier](unified-backend.md#borrowed-string-input)
+also runs natively with a borrowed UTF-8 string.
 The seed still runs parsing, selection and linking.
 
 - [ ] **16. Migrate the complete compiler.** The resolver now handles

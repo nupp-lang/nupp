@@ -1,4 +1,5 @@
 compiler.edit.allocation home
+compiler.edit.arithmetic classify
 compiler.edit.armfields indexed
 compiler.edit.armfields scaled
 compiler.edit.bitwise contains
@@ -11,7 +12,6 @@ compiler.edit.branches x64Transfer
 compiler.edit.cons charge grows 1
 compiler.edit.cons triple
 compiler.edit.encoding minimum
-compiler.edit.flow arithmetic
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
 compiler.edit.layouts equal
@@ -25,6 +25,7 @@ compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.task compute
 compiler.edit.task readWeak
+compiler.edit.textliteral valid
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm
 compiler.edit.x64fields rex
