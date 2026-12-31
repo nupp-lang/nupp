@@ -5,13 +5,12 @@ This consumes effects recorded by the checker.  It deliberately does not read
 the manifest: project dependencies and compiler-native features have different
 owners and must not be conflated.
 ]]
-
-local envMod = require("nupp.compiler.project.env")
-local native = require("nupp.compiler.native")
-local check = require("nupp.compiler.check")
-local parser = require("nupp.compiler.syntax.parser")
-local fs = require("nupp.compiler.fs")
-local process = require("nupp.compiler.process")
+import nupp.compiler.native
+import nupp.compiler.check
+import nupp.compiler.syntax.parser
+import nupp.compiler.fs
+import nupp.compiler.process
+import nupp.compiler.project
 
 local join = fs.join
 local windows = package.config:sub(1, 1) == "\\"
@@ -70,7 +69,7 @@ end
 --- native `facilities` its image reaches -- "net", "http" --
 --- and none it does not.
 export function vmRuntime(facilities: {string}): string?, string?
-    local compilerRoot = envMod.compilerRoot()
+    local compilerRoot = project.env.compilerRoot()
     if not compilerRoot then
         return nil, "the VM program runtime needs compiler source; use a source checkout"
     end
@@ -87,7 +86,7 @@ end
 --- linked with the runner archive and the native `facilities` it reaches.
 --- The result carries no code generator and runs only that image.
 export function vmProgramRuntime(facilities: {string}, payloadPath: string): string?, string?
-    local compilerRoot = envMod.compilerRoot()
+    local compilerRoot = project.env.compilerRoot()
     if not compilerRoot then
         return nil, "the VM program runtime needs compiler source; use a source checkout"
     end

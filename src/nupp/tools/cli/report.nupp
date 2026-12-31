@@ -9,19 +9,20 @@ is read once and walked to turn offsets into positions.
 
 See `docs/reference/diagnostics.md` for what the fields mean.
 ]]
-
-local diagnosticValue = require("nupp.compiler.diagnostic")
-const json = require("serde.json")
-
-const {type Source, positionAtByte, sourceReader} = require("nupp.compiler.diagnosticsource")
-local explain = require("nupp.tools.explain")
-local diagnosticMod = require("nupp.compiler.diagnostics")
+import serde.json
+import nupp.tools.explain
+import nupp.compiler
+import nupp.compiler.diagnosticsource
+import nupp.compiler.diagnosticsource.{Source}
 
 local function rangeAt(source: Source?, offset: number?, length: number?): any
-    local start = positionAtByte(source, offset or 1)
+    local start = diagnosticsource.positionAtByte(source, offset or 1)
     local span = length or 0
     if source then
-        return {start = start, ["end"] = positionAtByte(source, math.min(#source.text + 1, (offset or 1) + span))}
+        return {
+            start = start,
+            ["end"] = diagnosticsource.positionAtByte(source, math.min(#source.text + 1, (offset or 1) + span))
+        }
     end
 
     return {
@@ -227,14 +228,14 @@ end
 --- file that could not be read, a manifest that could not be used, a tool that failed.
 --- Leaving the range out says that; a range at line 0 would be a position the schema
 --- calls 1-based and a reader would have to know to discard.
-local function diagnosticRange(source: Source?, span: diagnosticValue.Span): any
+local function diagnosticRange(source: Source?, span: compiler.diagnostic.Span): any
     return span.offset >= 1 and rangeAt(source, span.offset, span.length) or nil
 end
 
 --- The diagnostics as `--json` promises them: every range resolved to line,
 --- column and offset, including the ranges inside fixes and related locations.
-export function diagnosticValues(diagnostics: {diagnosticValue.Diagnostic}): {any}
-    local read = sourceReader()
+export function diagnosticValues(diagnostics: {compiler.diagnostic.Diagnostic}): {any}
+    local read = diagnosticsource.sourceReader()
     local values: {any} = {}
     for _, e in ipairs(diagnostics) do
         local fixes: {any} = {}
@@ -264,7 +265,7 @@ export function diagnosticValues(diagnostics: {diagnosticValue.Diagnostic}): {an
         local file = e.span.file ~= "" and e.span.file or nil
         values[#values + 1] = {
             file = file,
-            severity = diagnosticMod.severityOf(e),
+            severity = compiler.diagnostics.severityOf(e),
             code = e.code ~= "" and e.code or nil,
             lint = e.lint,
             -- Derived from the code rather than carried on every diagnostic: one code
@@ -294,23 +295,23 @@ export const TOOL_FAILED = "NUPP0004"
 --- A diagnostic about a file rather than a place in it: a path that could not be read
 --- or written has no position, so it carries none, and the code is the one every
 --- command reports for a file the run never got inside.
-export function fileDiagnostic(path: string, msg: string?, help: string): diagnosticValue.Diagnostic
-    return diagnosticValue.about(path, UNREADABLE, msg or "cannot access " .. path, {help = help})
+export function fileDiagnostic(path: string, msg: string?, help: string): compiler.diagnostic.Diagnostic
+    return compiler.diagnostic.about(path, UNREADABLE, msg or "cannot access " .. path, {help = help})
 end
 
 --- A diagnostic about the run rather than a place in source, carrying one of the codes
 --- above and, where there is one, the file it concerns. A message that arrives already
 --- spelled for the terminal loses its `nupp:`: in a document the code says who is
 --- speaking.
-export function runDiagnostic(code: string, msg: string, help: string?, file: string?): diagnosticValue.Diagnostic
+export function runDiagnostic(code: string, msg: string, help: string?, file: string?): compiler.diagnostic.Diagnostic
     local text = tostring(msg):gsub("^nupp: ", "")
-    return diagnosticValue.about(file, code, text, {help = help})
+    return compiler.diagnostic.about(file, code, text, {help = help})
 end
 
 --- Says that a file could not be read or written, the way every command says it: as a
 --- diagnostic appended to `collected` when the run is gathering them for `--json`, and
 --- as one line on stderr when it is not. Returns the diagnostic either way.
-export function fileFailure(path: string, err: string?, help: string, collected: {any}?): diagnosticValue.Diagnostic
+export function fileFailure(path: string, err: string?, help: string, collected: {any}?): compiler.diagnostic.Diagnostic
     local diagnostic = fileDiagnostic(path, err, help)
     if collected then
         collected[#collected + 1] = diagnostic

@@ -11,14 +11,14 @@ spelling alone. Where the name an import would bind is already used for somethin
 else, the module's parent is imported and the path written from there. A call it
 cannot rewrite is reported and left as it is.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local importplan = require("nupp.compiler.check.importplan")
-local lexer = require("nupp.compiler.syntax.lexer")
-local migrate = require("nupp.tools.migrate")
-local parser = require("nupp.compiler.syntax.parser")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.importplan
+import nupp.compiler.syntax.lexer
+import nupp.tools.migrate
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.diagnostic
+import nupp.compiler.check
 
 local type Token = lexer.Token
 
@@ -89,12 +89,12 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
     if #result.errors > 0 then
         return nil, result.errors[1].message, result.errors[1]
     end
-    require("nupp.compiler.check").check(result, path, env)
-    local warnings: {diagnosticMod.Diagnostic} = {}
+    check.check(result, path, env)
+    local warnings: {diagnostic.Diagnostic} = {}
     local edits: {migrate.Edit} = {}
 
     local function leave(token: Token, why: string): nil
-        warnings[#warnings + 1] = diagnosticMod.at(path, token.offset, #token.text, "NUPP2157", why, {
+        warnings[#warnings + 1] = diagnostic.at(path, token.offset, #token.text, "NUPP2157", why, {
             severity = "warning"
         })
     end

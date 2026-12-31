@@ -3,11 +3,13 @@ The test runner as a program of its own: build.targets.testRunner, and the guest
 the native core's delivery path runs. `nupp test` runs the same runner in the
 compiler (nupp.tools.cli.testrunner).
 ]]
-
-const byteapi = require("bytes")
-const runner = require("nupp.tools.test.runner")
-const shell = require("nupp.tools.test.shell")
-const terminal = require("io.cli")
+import nupp.tools.test.runner
+import nupp.tools.test.shell
+import bytes
+import io.cli
+import assert
+import utf8
+import serde.json
 
 -- What suites load by name, which nothing here says to carry: a suite's `require`
 -- of a compiler module is then the carried one rather than a compile from source.
@@ -23,25 +25,25 @@ const _DYNAMIC_REQUIRES = [[
 ]]
 
 -- A suite that requires the assertion module reaches this instance.
-package.loaded["assert"] = require("assert")
+package.loaded["assert"] = assert
 
 -- The library a suite may use from Lua text, where no import carries it.
 @allow("unused-binding")
 const _CARRIED: {
     any
 } = {
-    terminal.style,
+    cli.style,
     math.Random,
     table.Pool,
     os.randombytes,
     os.info,
-    require("utf8"),
-    byteapi.compress,
-    byteapi.Buffer,
-    require("serde.json"),
+    utf8,
+    bytes.compress,
+    bytes.Buffer,
+    json,
     io.Path.of,
     io.URI.of,
-    require("coroutine"),
+    coroutine,
     io.popen
 }
 
