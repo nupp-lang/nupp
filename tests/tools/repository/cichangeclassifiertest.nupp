@@ -1129,7 +1129,6 @@ function M.everyBenchmarkRunnerInputReachesTheMeasurementSurface(): nil
     for _, path in ipairs({
         "bench/presize.bench.nupp",
         "bench/compression/throughput.nupp",
-        "bench/compression/providerdecode.lua",
         "bench/compression/README.md",
         "src/debug/bench.nupp",
         "src/nupp/bench/internal/statistics.nupp",
@@ -1342,7 +1341,7 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion(): nil
     local measurement = localPolicy.select({"bench/serde-spike/matrix.lua"})
     test.eq(measurement.groups[1], "measurement")
     test.eq(measurement.suites[1], "benchtest")
-    local codec = localPolicy.select({"bench/compression/throughput.nupp", "src/nupp/compression/deflate/inflate.nupp"})
+    local codec = localPolicy.select({"bench/compression/throughput.nupp", "src/nupp/compression/contracts.nupp"})
     test(codec.all)
     test.eq(#codec.excludeGroups, 0)
     test.eq(table.concat(batch.excludeGroups, ","), "measurement")
