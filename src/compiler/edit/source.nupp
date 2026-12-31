@@ -316,10 +316,16 @@ local function callArguments(c: Cursor, action: Action): nil
     expect(c, ")")
     if action.scan then
         local key = action.key
+        local at = tokens.scanGuard(c, key.text)
+        if not at then
+            if action.unpack then
+                reject(c.source, key.at, "expected an immediate nil guard on the first result")
+            end
+            return
+        end
         if action.scalar then
             reject(c.source, key.at, "cannot assign an optional result to i64")
         end
-        local at = tokens.scanGuard(c, key.text)
         local first, second = returnValues(c)
         if tokens.references(first.left, key.text)
             or tokens.references(first.right, key.text)

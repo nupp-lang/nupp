@@ -332,6 +332,12 @@ local function nativeByteOffsets(path: string, revision: session.Revision): nil
     pair("escapedCode", "u", 1, nil, 1)
     run("_escaped_invalid")
 
+    pair("escapedCode", "2550", 0, 255, 3)
+    pair("escapedCode", "256", 0, nil, 2)
+    pair("escapedCode", "!z \t\nb", 1, -1, 5)
+    pair("escapedCode", "z", 0, -1, 1)
+    run("_escaped_decimal")
+
     local invalid: {
         macho.Probe
     } = {
@@ -888,6 +894,10 @@ local function nativeDecoderBuffers(target: native.Target): nil
     check([[\u{D800}]], {66}, -8)
     check([[\xC3\u{E9}]], {}, 0)
     run("errors")
+
+    check([[\195\z   \169]], {65}, 3)
+    check([[\65\256]], {}, -7)
+    run("decimal")
 
     local body = assert(sources.decoderbuffers)
     local first = assert(body:find("export function copy", 1, true))

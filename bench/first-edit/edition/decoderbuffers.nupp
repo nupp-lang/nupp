@@ -17,10 +17,10 @@ export function decode(text: Span<u8>, output: Array<u8>): i64
         if code == nil then
             return -1 - nextAt
         end
-        if i64(input[marker]) == 120 then
-            bytes:push(u8(code))
-        else
+        if i64(input[marker]) == 117 then
             local size = byteparameters.append(bytes, code)
+        elseif code >= 0 then
+            bytes:push(u8(code))
         end
         at = nextAt
     end

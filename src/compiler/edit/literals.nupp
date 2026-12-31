@@ -113,6 +113,43 @@ export function hexByte(text: string, at: integer): (integer?, integer)
     return scaled + low, after
 end
 
+-- Read up to three decimal digits. An overflowing escape points at
+-- the digit that took it outside the byte range, even at EOF.
+export function decimalByte(text: string, at: integer): (integer?, integer)
+    if at < 0 then
+        return nil, at
+    end
+    local remaining = 3
+    local value: integer = 0
+    while at < #text do
+        if remaining == 0 then
+            return value, at
+        end
+        local byte = assert(text:byte(at + 1))
+        local digit = byte - 48
+        if digit < 0 then
+            digit = 10
+        end
+        if digit > 9 then
+            if remaining == 3 then
+                return nil, at
+            end
+            return value, at
+        end
+        value = value * 10 + digit
+        if value > 255 then
+            return nil, at
+        end
+        at += 1
+        remaining -= 1
+    end
+    if remaining == 3 then
+        return nil, at
+    end
+
+    return value, at
+end
+
 -- Return the exclusive end of a bounded run of decimal digits.
 export function decimalEnd(text: string, at: integer, limit: integer): integer
     assert(at >= 0)
@@ -213,7 +250,8 @@ export function unicode(text: string, at: integer): (integer?, integer)
     return nil, at
 end
 
--- Dispatch a hexadecimal or braced Unicode escape from its marker.
+-- Decode a numeric escape or skip whitespace after z. A negative
+-- result consumes input without producing a byte. Nil means malformed.
 export function escapedCode(text: string, at: integer): (integer?, integer)
     if at < 0 then
         return nil, at
@@ -235,7 +273,14 @@ export function escapedCode(text: string, at: integer): (integer?, integer)
             return nil, nextAt
         end
         return value, nextAt
+    elseif kind == 122 then
+        local after = skipSpace(text, start)
+        return -1, after
+    end
+    local byte, nextAt = decimalByte(text, at)
+    if byte == nil then
+        return nil, nextAt
     end
 
-    return nil, at
+    return byte, nextAt
 end

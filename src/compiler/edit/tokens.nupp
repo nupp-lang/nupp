@@ -305,11 +305,14 @@ export function textComparison(c: Cursor, item: Statement, parameter: string): n
     end
 end
 
-export function scanGuard(c: Cursor, key: string): integer
-    expect(c, "if")
-    expect(c, key)
-    expect(c, "==")
-    expect(c, "nil")
+-- A comparison on a plain offset starts the next statement. Consume
+-- only a nil guard here. The session checks the resolved result type.
+export function scanGuard(c: Cursor, key: string): integer?
+    local first, after = c.token, c.next
+    if not (take(c, "if") and take(c, key) and take(c, "==") and take(c, "nil")) then
+        c.token, c.next = first, after
+        return nil
+    end
     expect(c, "then")
     local at = c.token.at
     expect(c, "return")

@@ -44,6 +44,8 @@ export function adoption(): nil
     assert(workspace.refresh(work, sources))
     local leaves: ir.Signatures = {
         ["compiler.edit.literals.hex"] = control.SCAN,
+        ["compiler.edit.literals.decimalByte"] = control.SCAN_PAIR,
+        ["compiler.edit.literals.skipSpace"] = control.OFFSET,
         ["compiler.edit.literals.hexByte"] = control.SCAN_PAIR,
         ["compiler.edit.literals.unicode"] = control.SCAN_PAIR,
         [DIGIT] = 1,
@@ -95,6 +97,8 @@ export function adoption(): nil
     check([[\xC3\u{E9}]], "", string.char(195) .. "é", 0)
     check([[\x41\xG0]], "B", "BA", -7)
     check([[\u{D800}]], "B", "B", -8)
+    check([[\195\z   \169]], "A", "Aé", 3)
+    check([[\65\256]], "", "A", -7)
     check("!", "", "", -1)
     check("\\", "", "", -2)
     check(string.rep([[\x41]], 140), "B", "B" .. string.rep("A", 140), 141)
