@@ -6,7 +6,7 @@ def t(s):
 
 runs = {l.split('\t')[0]: l.rstrip('\n').split('\t') for l in open('runs.tsv')}
 rows = []
-# The worker count each leg runs with, from compose-integration-matrix.lua: its
+# The worker count each leg runs with, from compose-integration-matrix.nupp: its
 # `jobs`, where 0 is one per core (4 on both runners) and gates run one.
 WORKERS = {}
 for title, n in [('native gates', 1), ('native core', 2), ('worker channels', 1), ('shared', 4), ('shared cases', 1),

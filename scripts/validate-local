@@ -37,7 +37,10 @@ for rev in "$base" "$candidate"; do
 done
 git merge-base --is-ancestor "$base" "$candidate" || unavailable "base is not an ancestor"
 [[ "$base" != "$candidate" ]] || unavailable "empty candidate"
-for tool in luajit jq; do command -v "$tool" >/dev/null || unavailable "missing $tool"; done
+command -v jq >/dev/null || unavailable "missing jq"
+# The selection scripts run on the pinned seed, which builds nothing.
+launcher=$PWD/scripts/seed-run
+[[ -x $launcher ]] || unavailable "missing scripts/seed-run"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Match changed-paths.txt in the queue, including Git's quoting. A quoted
@@ -45,8 +48,9 @@ trap 'rm -rf "$work"' EXIT
 git -c core.quotePath=true diff --no-renames --name-only "$base" "$candidate" > "$work/paths"
 [[ -s "$work/paths" ]] || unavailable "no paths changed"
 mkdir -p "$work/.github/scripts"
-git show "$base:.github/scripts/classify-changes.lua" > "$work/.github/scripts/classify-changes.lua"
-git show "$base:.github/scripts/compose-integration-matrix.lua" > "$work/composer.lua"
+git show "$base:scripts/script.nupp" > "$work/script.nupp"
+git show "$base:.github/scripts/classify-changes.nupp" > "$work/.github/scripts/classify-changes.nupp"
+git show "$base:.github/scripts/compose-integration-matrix.nupp" > "$work/composer.nupp"
 # Read policy only from the base, and suite text only from the proposed
 # tree. --plan can run with a different checkout. A missing policy on an
 # older base, unusual file names or a symlink keep the full matrix.
@@ -55,69 +59,86 @@ suite_inputs() {
     while IFS= read -r path; do
         case "$path" in tests/*test.lua|tests/*test.nupp) ;; *) return 0 ;; esac
     done < "$work/paths"
-    git cat-file -e "$base:scripts/test-selection.lua" 2>/dev/null || return 0
-    # A base older than the Nupp test runner names its groups in Lua.
-    local groups=tests/groups.nupp
-    git cat-file -e "$base:$groups" 2>/dev/null || groups="${groups%.nupp}.lua"
-    git cat-file -e "$base:$groups" 2>/dev/null || return 0
+    git cat-file -e "$base:scripts/test-selection.nupp" 2>/dev/null || return 0
+    git cat-file -e "$base:tests/groups.nupp" 2>/dev/null || return 0
     git -c core.quotePath=true ls-tree -r "$candidate" -- tests > "$work/files"
     if grep -Eq $'\t"|^(120000|160000) ' "$work/files"; then return 0; fi
-    git show "$base:scripts/test-selection.lua" > "$work/selector.lua"
-    git show "$base:$groups" > "$work/groups.lua"
+    git show "$base:scripts/test-selection.nupp" > "$work/selector.nupp"
+    git show "$base:tests/groups.nupp" > "$work/groups.nupp"
     awk -F '\t' '/\/[a-zA-Z0-9_]+test\.(lua|nupp)$/ {split($1, meta, " "); print meta[3], $2}' "$work/files" |
         git cat-file --batch='%(objectsize) %(rest)' > "$work/suites"
 }
 suite_inputs
 # The composer reads SELECTED_FAST_CHECKS when it loads. Keep classification
 # and composition separate so tree-format is omitted only when covered.
-(cd "$work" && luajit -) <<'LUA' > "$work/selection"
-local classifier = dofile(".github/scripts/classify-changes.lua")
-local paths = {}
-for name in io.lines("paths") do
-    paths[#paths + 1] = name
-end
-assert(#paths > 0)
-local suites = ""
-local input = io.open("suites", "rb")
-if input then
-    local sources = {}
-    for header in input:lines() do
-        local size, path = header:match("^(%d+) (.+)$")
-        sources[path] = input:read(tonumber(size)) or ""
-        assert(input:read(1) == "\n")
+cat > "$work/select.nupp" <<'NUPP'
+local M = {}
+
+function M.main(_: {string}): integer
+    local classifier: any = dofile(".github/scripts/classify-changes.nupp")
+    local paths: {string} = {}
+    for name in io.lines("paths") do
+        paths[#paths + 1] = name
     end
-    input:close()
-    local reached = dofile("selector.lua").suitesReached(paths, sources)
-    if reached then suites = table.concat(reached, " ") end
+    assert(#paths > 0)
+    local suites = ""
+    local input: any = io.open("suites", "rb")
+    if input then
+        local sources: {[string]: string} = {}
+        for header in input:lines() do
+            local size, path = header:match("^(%d+) (.+)$")
+            sources[path] = input:read(tonumber(size)) or ""
+            assert(input:read(1) == "\n")
+        end
+        input:close()
+        local reached = dofile("selector.nupp").suitesReached(paths, sources)
+        if reached then
+            suites = table.concat(reached, " ")
+        end
+    end
+    local selected = classifier.withMacosSmoke(classifier.classify(paths, suites), false)
+    print(classifier.encode(selected))
+    print(table.concat(selected.proofs, " "))
+    print(suites)
+
+    return 0
 end
-local selected = classifier.withMacosSmoke(classifier.classify(paths, suites), false)
-print(classifier.encode(selected))
-print(table.concat(selected.proofs, " "))
-print(suites)
-LUA
+
+return M
+NUPP
+(cd "$work" && "$launcher" script.nupp select.nupp) > "$work/selection"
 selection=$(head -1 "$work/selection")
 proofs=$(sed -n '2p' "$work/selection")
 suites=$(sed -n '3p' "$work/selection")
 fast=$(jq -er '."fast-checks"|tostring' <<< "$selection")
-(cd "$work" && SELECTED_FAST_CHECKS="$fast" luajit - "$selection" "$suites") <<'LUA' > "$work/legs"
-local composer = dofile("composer.lua")
-local suites = {}
-for name in arg[2]:gmatch("%S+") do
-    suites[#suites + 1] = name
-end
-local groups = #suites > 0 and dofile("groups.lua")
-local function has(word)
-    return arg[1]:find('"' .. word .. '"', 1, true) ~= nil
-end
-local core = has("core") or has("everything") or has("unclassified")
-for _, platform in ipairs(composer.platforms) do
-    if platform.key ~= "macos" then
-        local legs = groups and composer.changedSuites(platform, suites, groups)
-            or composer.compose(platform, false, core)
-        print(('{"%s":%s}'):format(platform.key, composer.encode(legs)))
+cat > "$work/legs.nupp" <<'NUPP'
+local M = {}
+
+function M.main(arguments: {string}): integer
+    local composer: any = dofile("composer.nupp")
+    local suites: {string} = {}
+    for name in arguments[2]:gmatch("%S+") do
+        suites[#suites + 1] = name
     end
+    local groups: any = #suites > 0 and dofile("groups.nupp")
+    local function has(word: string): boolean
+        return arguments[1]:find("\"" .. word .. "\"", 1, true) ~= nil
+    end
+    local core = has("core") or has("everything") or has("unclassified")
+    for _, platform in ipairs(composer.platforms) do
+        if platform.key ~= "macos" then
+            local legs = groups and composer.changedSuites(platform, suites, groups)
+                or composer.compose(platform, false, core)
+            print(("{\"%s\":%s}"):format(platform.key, composer.encode(legs)))
+        end
+    end
+
+    return 0
 end
-LUA
+
+return M
+NUPP
+(cd "$work" && SELECTED_FAST_CHECKS="$fast" "$launcher" script.nupp legs.nupp "$selection" "$suites") > "$work/legs"
 jq -es --argjson jobs "$selection" --arg proofs "$proofs" '
     add |
     if (keys == ["linux", "windows-arm64"]) then
@@ -142,12 +163,12 @@ git diff --check "$base" "$candidate"
 for check in required-ci merge-suite-timings trunk-compiler-keys lens-gate; do
     script=".github/scripts/test-$check"
     found=false
-    for interpreter in sh lua mjs py; do
+    for interpreter in sh nupp mjs py; do
         [[ -f $script.$interpreter ]] || continue
         found=true
         case "$interpreter" in
             sh) bash "$script.sh" ;;
-            lua) luajit "$script.lua" ;;
+            nupp) "$launcher" scripts/script.nupp "$script.nupp" ;;
             mjs) node --test "$script.mjs" ;;
             py) python3 "$script.py" ;;
         esac
@@ -160,7 +181,7 @@ done
 if [[ -z "$suites" && -f .github/scripts/test-validate-local.mjs ]]; then
     node --test .github/scripts/test-validate-local.mjs
 fi
-luajit .github/scripts/validate-ci-coverage.lua
+"$launcher" scripts/script.nupp .github/scripts/validate-ci-coverage.nupp
 scripts/author-checks "$base"
 scripts/author-checks "$base" --only "Test strength,Diff coverage" --list-cases "$work/cases"
 compiler_slot() {

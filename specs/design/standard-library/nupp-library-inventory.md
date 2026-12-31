@@ -701,7 +701,7 @@ ownership and `defer` cover errors, cancellation and abandonment.
 | Collector controls and finalizers | [Benchmarks](../../../src/debug/bench.nupp) pause collection. [Guest tests](../../../tests/core/catalog-gc-options.nupp) cover modes and parameters. | Keep byte counts. Remove collection requests, tuning and modes. Use owned resources for cleanup. |
 
 Scripts executed by a separate Lua host, including the
-[CI coverage check](../../../.github/scripts/validate-ci-coverage.lua),
+[CI coverage check](../../../.github/scripts/validate-ci-coverage.nupp),
 can still load Lua files. The [provider test double](../../../tests/helpers/providerstate.nupp)
 can still supply an environment to its host interpreter.
 

@@ -175,7 +175,7 @@ end
 
 local invokedDirectly = arg ~= nil and type(arg[0]) == "string" and arg[0]:match("run%-compiler%-check%.lua$") ~= nil
 if invokedDirectly then
-    local classifier = dofile(".github/scripts/classify-changes.lua")
+    local classifier = dofile(".github/scripts/classify-changes.nupp")
     local names = {}
     if arg[1] == "--changed" then
         local paths = {}

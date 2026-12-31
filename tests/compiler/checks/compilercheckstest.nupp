@@ -13,7 +13,7 @@ local function runner(): any
 end
 
 local function classifier(): any
-    return dofile(".github/scripts/classify-changes.lua")
+    return dofile(".github/scripts/classify-changes.nupp")
 end
 
 --- A budget on a clock that moves `step` milliseconds each time it is read,

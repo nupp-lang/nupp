@@ -1,7 +1,6 @@
--- This file is read as Nupp by the checker and formatter, and as plain Lua by
--- the CI classifier under LuaJIT, so it keeps to the syntax the two languages
--- share: no annotations, no `module` line, nothing only Nupp has. The CI gate
--- that loads it with LuaJIT (validate-ci-coverage.lua) fails on anything else.
+-- The test runner and the CI gate (`.github/scripts/validate-ci-coverage.nupp`)
+-- both load this file as it stands, with `loadfile` and `dofile`, so it
+-- returns its tables and exports nothing.
 --
 -- Named sets of suites, so a workflow can say what coverage it wants rather
 -- than repeating a list of suite names on a command line. Two steps that name

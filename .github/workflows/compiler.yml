@@ -184,7 +184,7 @@ jobs:
       - name: Select the jobs
         id: classify
         if: steps.last.outputs.trunk-run == ''
-        run: luajit .github/scripts/classify-changes.lua < /dev/null
+        run: scripts/seed-run scripts/script.nupp .github/scripts/classify-changes.nupp < /dev/null
 
       # The classifier and the workflow have to agree about which jobs exist.
       # They are two files, so the only thing that keeps them agreeing is this
@@ -202,12 +202,12 @@ jobs:
         run: node --test .github/scripts/test-validate-local.mjs
 
       - name: Validate the workflow against the classifier
-        run: luajit .github/scripts/validate-ci-coverage.lua
+        run: scripts/seed-run scripts/script.nupp .github/scripts/validate-ci-coverage.nupp
 
       # Its check runs stand in for lens statuses, so on a PR head they would
       # pass lenses that never ran.
       - name: Check the lens gate runs only in the merge queue
-        run: luajit .github/scripts/test-lens-gate.lua
+        run: scripts/seed-run scripts/script.nupp .github/scripts/test-lens-gate.nupp
 
       # Each platform's legs as data, and which platforms need a compiler built.
       - name: Compose the integration matrices
@@ -233,7 +233,7 @@ jobs:
             || steps.classify.outputs.gpu-linux == 'true'
             || steps.classify.outputs.proofs == 'true'
             || steps.classify.outputs.fixpoint == 'true' }}
-        run: luajit .github/scripts/compose-integration-matrix.lua
+        run: scripts/seed-run scripts/script.nupp .github/scripts/compose-integration-matrix.nupp
 
       - name: Restore merged suite history
         id: timing-history
@@ -657,7 +657,7 @@ jobs:
           ./bin/nupp run .github/scripts/run-compiler-check.lua "$CHECK" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # One leg of one platform: its native gates, or a shard of one of its lanes
-  # (`.github/scripts/compose-integration-matrix.lua` is the list). A leg
+  # (`.github/scripts/compose-integration-matrix.nupp` is the list). A leg
   # starts with the harness the compiler already carries. macOS guest
   # legs also use the prepared catalog kernels. The platform jobs share
   # one list of steps.
@@ -937,7 +937,7 @@ jobs:
 
       # The benchmark runner's process suites have legs of their own, which the
       # composer leaves out when the classifier did not select their surface.
-      # Every path that can move what those suites answer reaches it (`classify-changes.lua`). The rest of the bench
+      # Every path that can move what those suites answer reaches it (`classify-changes.nupp`). The rest of the bench
       # surface is not gated: `benchtest` runs in the lanes on every change.
       #
       # One shard of one lane. `core_pattern` already pipes to systemd-coredump

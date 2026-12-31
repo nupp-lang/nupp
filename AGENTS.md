@@ -291,7 +291,7 @@ on `PATH` or uses the executable named by `CBMC`. See
   benchmark runner, the GPU adapters and the C proofs. Its failures are listed
   in one issue, "Nightly failures"; fix them forward. Start it by hand with
   `gh workflow run compiler.yml --ref BRANCH`, as for a compiler release.
-- `.github/scripts/classify-changes.lua` names the surfaces a path reaches,
+- `.github/scripts/classify-changes.nupp` names the surfaces a path reaches,
   which is how `scripts/test-changed` and `scripts/validate-local` pick what to
   run. `tests/tools/repository/cichangeclassifiertest.nupp` and
   `.github/ci-coverage.json` hold the classifier, the nightly workflow and the

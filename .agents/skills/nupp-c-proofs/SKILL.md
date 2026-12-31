@@ -25,7 +25,7 @@ for code and Doxygen comments.
 Register a stable task argument, harness filename, and unwind bound in
 [proofs.nupp](../../../native/proofs/proofs.nupp). Allow for the loop's final exit
 check and keep the task's unwinding assertions enabled. Add the same name to
-`proofInputs` in [classify-changes.lua](../../../.github/scripts/classify-changes.lua).
+`PROOF_INPUTS` in [classify-changes.nupp](../../../.github/scripts/classify-changes.nupp).
 List the harness and the production C sources and headers that affect its
 contract. CI runs only the proofs matching the changed C paths. The shared
 `proofintrinsics.h` selects every proof.

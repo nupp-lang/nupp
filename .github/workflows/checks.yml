@@ -87,8 +87,8 @@ jobs:
 
       - name: Check that the nightly run covers every suite and job
         run: |
-          luajit .github/scripts/validate-ci-coverage.lua
-          luajit .github/scripts/test-lens-gate.lua
+          scripts/seed-run scripts/script.nupp .github/scripts/validate-ci-coverage.nupp
+          scripts/seed-run scripts/script.nupp .github/scripts/test-lens-gate.nupp
 
       - name: Look for C changes
         id: c

@@ -1,8 +1,21 @@
 -- Repository policy only. The CI classifier remains the source of surfaces.
-local classifier = dofile(".github/scripts/classify-changes.lua")
+local classifier: any = dofile(".github/scripts/classify-changes.nupp")
 local M = {}
 
-local function suiteName(path)
+--- What a change runs locally. `validator`, `extension`, `all`, `fixpoint`
+--- and `inspect` are obligations of their own; the rest name what to test.
+local type Choice = {
+    groups: {string},
+    suites: {string}?,
+    excludeGroups: {string}?,
+    all: boolean?,
+    fixpoint: boolean?,
+    inspect: boolean?,
+    validator: boolean?,
+    extension: boolean?
+}
+
+local function suiteName(path: string): string?
     return path:match("^tests/.*/([%w_]+test)%.lua$")
         or path:match("^tests/([%w_]+test)%.lua$")
         or path:match("^tests/.*/([%w_]+test)%.nupp$")
@@ -10,14 +23,14 @@ local function suiteName(path)
 end
 
 -- The suite files of the checkout, by path, with their text.
-local function checkedOutSuites()
-    local suites = {}
-    local listing = io.popen("git ls-files --cached --others --exclude-standard -- tests")
+local function checkedOutSuites(): {[string]: string}
+    local suites: {[string]: string} = {}
+    local listing = assert(io.popen("git ls-files --cached --others --exclude-standard -- tests"))
     for path in listing:lines() do
         if suiteName(path) then
             local file = io.open(path, "rb")
             if file then
-                suites[path] = file:read("*a")
+                suites[path] = file:read("*a") or ""
                 file:close()
             end
         end
@@ -31,16 +44,18 @@ end
 --- suites and each suite that requires or loads one of them, transitively.
 --- Nil for any other change, or a suite file that is gone. `suites` maps each
 --- suite file of the checkout to its text; the checkout's when nil.
-function M.suitesReached(paths, suites)
+function M.suitesReached(paths: {string}, suites: {[string]: string}?): {string}?
     for _, path in ipairs(paths) do
         if not suiteName(path) then
             return nil
         end
     end
-    suites = suites or checkedOutSuites()
-    local reached, order, pending = {}, {}, {}
+    local sources = suites or checkedOutSuites()
+    local reached: {[string]: boolean} = {}
+    local order: {string} = {}
+    local pending: {string} = {}
     for _, path in ipairs(paths) do
-        if suites[path] == nil then
+        if sources[path] == nil then
             return nil
         end
         if not reached[path] then
@@ -56,20 +71,21 @@ function M.suitesReached(paths, suites)
         "tests/tools/repository/cichangeclassifiertest.nupp",
         "tests/tools/test/testcachetest.nupp",
     }) do
-        if suites[checker] ~= nil and not reached[checker] then
+        if sources[checker] ~= nil and not reached[checker] then
             reached[checker] = true
             pending[#pending + 1] = checker
         end
     end
     while #pending > 0 do
-        local path = table.remove(pending)
-        order[#order + 1] = suiteName(path)
+        local path = table.remove(pending) as string
+        order[#order + 1] = suiteName(path) as string
         -- Required as `integration.reload.hotreloadtest`, loaded by its path.
         local relative = path:gsub("^tests/", ""):gsub("%.lua$", ""):gsub("%.nupp$", "")
         local module = relative:gsub("/", ".")
-        for other, text in pairs(suites) do
-            -- Lua admits single quotes and long strings too. Match the name
-            -- itself in either form. An extra match only schedules more tests.
+        for other, text in pairs(sources) do
+            -- A string may be written in more than one quote form. Match the
+            -- name itself in either form. An extra match only schedules more
+            -- tests.
             if not reached[other] and (text:find(module, 1, true) or text:find(relative, 1, true)) then
                 reached[other] = true
                 pending[#pending + 1] = other
@@ -81,7 +97,26 @@ function M.suitesReached(paths, suites)
     return order
 end
 
-function M.select(paths, suites)
+-- These surfaces select CI's broad fast and integration jobs. Locally one
+-- broad run covers their union, rather than repeating it per platform.
+const BROAD: {
+    string
+} = {
+    "everything",
+    "unclassified",
+    "compiler",
+    "library",
+    "native",
+    "tests",
+    "cli",
+    "editors",
+    "browser",
+    "aot",
+    "gpu",
+    "packaging",
+}
+
+function M.select(paths: {string}, suites: {[string]: string}?): Choice
     if #paths == 0 then
         return {groups = {}}
     end
@@ -90,12 +125,12 @@ function M.select(paths, suites)
     if reached then
         return {groups = {}, suites = reached}
     end
-    local selection = classifier.classify(paths)
-    local surfaces = selection.surfaces
+    local selection: any = classifier.classify(paths)
+    local surfaces: {[string]: boolean} = selection.surfaces
     if surfaces["local-validation"] or surfaces["vscode-manifest"] then
-        local rest = {}
+        local rest: {string} = {}
         for _, path in ipairs(paths) do
-            local own = classifier.surfacesOf(path)
+            local own: {[string]: boolean} = classifier.surfacesOf(path)
             if not own["local-validation"] and not own["vscode-manifest"] then
                 rest[#rest + 1] = path
             end
@@ -113,52 +148,41 @@ function M.select(paths, suites)
     if prose and not surfaces.unclassified and not surfaces.everything then
         return {groups = {}, inspect = true}
     end
-    -- These surfaces select CI's broad fast and integration jobs. Locally one
-    -- broad run covers their union, rather than repeating it per platform.
-    for _, surface in ipairs({
-        "everything",
-        "unclassified",
-        "compiler",
-        "library",
-        "native",
-        "tests",
-        "cli",
-        "editors",
-        "browser",
-        "aot",
-        "gpu",
-        "packaging"
-    }) do
+    for _, surface in ipairs(BROAD) do
         if surfaces[surface] then
-            local excludeGroups = {}
+            local excludeGroups: {string} = {}
             if not surfaces.everything and not surfaces.unclassified then
                 if not surfaces.measurement then
                     excludeGroups[1] = "measurement"
                 end
             end
-            return {all = true, groups = {}, excludeGroups = excludeGroups, fixpoint = selection.jobs.fixpoint == true,}
+
+            return {all = true, groups = {}, excludeGroups = excludeGroups, fixpoint = selection.jobs.fixpoint == true}
         end
     end
-    local groups, suites = {}, {}
+    local groups: {string} = {}
+    local named: {string} = {}
     if surfaces.docs then
         groups[#groups + 1] = "docs"
     end
     if surfaces.measurement then
         groups[#groups + 1] = "measurement"
-        suites = {"benchtest", "benchprojectstest"}
+        named = {"benchtest", "benchprojectstest"}
     end
     -- An unhandled classifier surface must never turn into an empty green run.
     if surfaces.evals or #groups == 0 then
         return {all = true, groups = {}}
     end
 
-    return {groups = groups, suites = suites}
+    return {groups = groups, suites = named}
 end
 
-if arg and arg[0] and arg[0]:match("test%-selection%.lua$") then
-    local file = assert(io.open(assert(arg[1]), "rb"))
-    local paths = {}
-    for path in file:read("*a"):gmatch("([^%z]+)") do
+--- Run as a program: `arguments[1]` names a file of NUL-separated paths, and
+--- each obligation of the change goes to standard output on a line of its own.
+function M.main(arguments: {string}): integer
+    local file = assert(io.open(assert(arguments[1]), "rb"))
+    local paths: {string} = {}
+    for path in (file:read("*a") or ""):gmatch("([^%z]+)") do
         paths[#paths + 1] = path
     end
     file:close()
@@ -187,5 +211,8 @@ if arg and arg[0] and arg[0]:match("test%-selection%.lua$") then
     if result.inspect then
         print("inspect")
     end
+
+    return 0
 end
+
 return M

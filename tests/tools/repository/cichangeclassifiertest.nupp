@@ -104,7 +104,7 @@ function M.buildTraceSummariesPreserveTimingsAndOmitRunnerDetails(): nil
 end
 
 local function classifier(): ...any
-    return dofile(".github/scripts/classify-changes.lua")
+    return dofile(".github/scripts/classify-changes.nupp")
 end
 
 --- The selected jobs for one changed path, as a set.
@@ -211,7 +211,7 @@ function M.partialEvaluatorChangesSelectTheCompilersChecks(): nil
     test.eq(policy.scopeGlobs["pe*test"], "component")
     test.eq(policy.scopes.pecoreformtest, nil, "a PE suite takes its scope from the glob")
     test(
-        dofile("scripts/test-selection.lua").select({
+        dofile("scripts/test-selection.nupp").select({
             "src/nupp/compiler/pe/coreform.nupp"
         }).all,
         "an evaluator change runs the whole suite locally"
@@ -532,7 +532,7 @@ end
 -- is selected or the run is a full one, for the triple of the runner they are
 -- on; no other platform carries it yet.
 function M.theCoreLegsRunOnlyOnMacosWhenTheCoreIsSelected(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
 
     local function coreLegs(platform: any, full: any, core: any): any
         local legs = {}
@@ -575,7 +575,7 @@ function M.theCoreLegsRunOnlyOnMacosWhenTheCoreIsSelected(): nil
 end
 
 function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
     for _, platform in ipairs(composer.platforms) do
         local expected = platform.key == "macos" and 1 or 2
         local count = 0
@@ -593,7 +593,7 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform(): nil
 end
 
 function M.bundleCasesRunApartFromTheIsolatedLaneOnEveryPlatform(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
     for _, platform in ipairs(composer.platforms) do
         local dealt, excluded, isolated = nil, nil, 0
         for _, entry in ipairs(composer.compose(platform, true, true)) do
@@ -646,7 +646,7 @@ function M.linuxX64KeepsTheBackendUnlessOnlyUnrelatedSuitesChanged(): nil
 end
 
 function M.xmlSuitesShareOneWorkerAcrossTheFullLinuxAndWindowsLanes(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
     for _, platform in ipairs(composer.platforms) do
         if platform.key ~= "macos" then
             local shared, xml = {}, {}
@@ -674,7 +674,7 @@ function M.xmlSuitesShareOneWorkerAcrossTheFullLinuxAndWindowsLanes(): nil
 end
 
 function M.balancedShellCasesExcludeTheSameSuitesFromTheShellLane(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
     local expected = {
         linux = {shards = 6, cases = {"lsptest"}},
         windows = {shards = 7, cases = {"lsptest", "parallelchecktest", "hotreloadtest", "builtinpackagetest"}},
@@ -843,7 +843,7 @@ end
 
 function M.extensionManifestUsesItsNodeCheckWithoutCompilerJobs(): nil
     local ci = classifier()
-    local policy = dofile("scripts/test-selection.lua")
+    local policy = dofile("scripts/test-selection.nupp")
     local manifest = "editors/vscode/package.json"
     local checker = "editors/vscode/scripts/check-extension.js"
     local step = assert(compilerWorkflow():match("name: Check the VS Code manifest\n(.-)\n      %- name:"))
@@ -869,7 +869,7 @@ function M.extensionManifestUsesItsNodeCheckWithoutCompilerJobs(): nil
 end
 
 function M.localValidationChecksTheDriverWithoutBuildingTheCompiler(): nil
-    local policy = dofile("scripts/test-selection.lua")
+    local policy = dofile("scripts/test-selection.nupp")
     for _, path in ipairs({"scripts/validate-local", ".github/scripts/test-validate-local.mjs"}) do
         local selection = classifier().classify({path})
         test(selection.surfaces["local-validation"])
@@ -904,7 +904,7 @@ function M.workLoopStatusWorkflowsDoNotBuildTheCompiler(): nil
         ".github/workflows/minimal.yml",
         ".github/workflows/lens-gate.yml",
         ".github/workflows/spec-status.yml",
-        ".github/scripts/test-lens-gate.lua",
+        ".github/scripts/test-lens-gate.nupp",
     }) do
         local selection = classifier().classify({path})
         test(selection.surfaces.automation)
@@ -913,7 +913,7 @@ function M.workLoopStatusWorkflowsDoNotBuildTheCompiler(): nil
 end
 
 function M.theLensGateHasExactlyTheMergeGroupTrigger(): nil
-    local validator = dofile(".github/scripts/test-lens-gate.lua")
+    local validator = dofile(".github/scripts/test-lens-gate.nupp")
     local file = assert(io.open(".github/workflows/lens-gate.yml", "rb"))
     local text = file:read("*a")
     file:close()
@@ -959,14 +959,14 @@ end
 -- run as a subprocess, so this suite stays in the lane the fast gate runs and a
 -- classification mistake is reported before any platform is provisioned.
 function M.theCoverageMapAgreesWithTheWorkflow(): nil
-    local validator = dofile(".github/scripts/validate-ci-coverage.lua")
+    local validator = dofile(".github/scripts/validate-ci-coverage.nupp")
     local problems, jobs = validator.problems()
     test.eq(table.concat(problems, "; "), "")
     test(jobs > 0, "the workflow should define at least one job")
 end
 
 function M.onlyDocumentationAndSpecsAreDocsOnly(): nil
-    local classifier = dofile(".github/scripts/classify-changes.lua")
+    local classifier = dofile(".github/scripts/classify-changes.nupp")
     test.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "docs/guide.md"}), true)
     test.eq(
         classifier.docsOnly({
@@ -1047,7 +1047,7 @@ end
 -- Each classifier boundary names the platform and fixpoint jobs it requires,
 -- and the validator refuses a boundary that has none.
 function M.theValidatorRefusesABoundaryWithoutTheJobsItNeeds(): nil
-    local validator = dofile(".github/scripts/validate-ci-coverage.lua")
+    local validator = dofile(".github/scripts/validate-ci-coverage.nupp")
     local ci = classifier()
     local claimed = {["windows-integration"] = "integration-windows-arm64", fixpoint = "fixpoint"}
     local path = "src/nupp/compiler/check/callexpr.nupp"
@@ -1113,7 +1113,7 @@ end
 -- Every group the coverage map says a step runs or excludes has to be a group
 -- that exists, which is the other half of the same drift.
 function M.everyGroupTheWorkflowNamesIsDefined(): nil
-    local validator = dofile(".github/scripts/validate-ci-coverage.lua")
+    local validator = dofile(".github/scripts/validate-ci-coverage.nupp")
     local problems = validator.problems()
     for _, problem in ipairs(problems) do
         test(not problem:find("group", 1, true), problem)
@@ -1199,7 +1199,7 @@ end
 -- time, beside the native gates and every shard of a case-dealt lane it
 -- reaches; a suite in a lane-owned group runs every lane.
 function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
     local groups = dofile("tests/groups.nupp")
     for _, platform in ipairs(composer.platforms) do
         local legs = composer.changedSuites(platform, {"cichangeclassifiertest", "filestest", "bundletest"}, groups)
@@ -1247,7 +1247,7 @@ end
 -- The benchmark process suites have legs of their own. Each runs when its
 -- surface is selected, also beside a suite-only change, and in no other leg.
 function M.selectedSurfacesRunInTheirOwnLegs(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
     local groups = dofile("tests/groups.nupp")
     local wanted: any = {
         linux = {measurement = {select = "--case-shards=" .. table.concat(groups.measurement, ","), legs = 2},},
@@ -1284,7 +1284,7 @@ function M.selectedSurfacesRunInTheirOwnLegs(): nil
 end
 
 function M.suiteDependenciesKeepLiteralImportsInEveryQuoteForm(): nil
-    local policy = dofile("scripts/test-selection.lua")
+    local policy = dofile("scripts/test-selection.nupp")
     local path = "tests/a/leaftest.nupp"
     for _, literal in ipairs({
         "\"a.leaftest\"",
@@ -1304,7 +1304,7 @@ function M.suiteDependenciesKeepLiteralImportsInEveryQuoteForm(): nil
 end
 
 function M.localBatchSelectionUsesTheCiSurfaceUnion(): nil
-    local localPolicy = dofile("scripts/test-selection.lua")
+    local localPolicy = dofile("scripts/test-selection.nupp")
     test(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)
     test(localPolicy.select({"some/new/place"}).all)
     test(localPolicy.select({"some/new/style.css"}).all)

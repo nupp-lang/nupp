@@ -18,8 +18,46 @@
 
 local composer = {}
 
+--- A lane, gate or core run of one platform, before it is dealt into jobs.
+local type Leg = {
+    kind: string,
+    title: string,
+    select: string?,
+    shards: integer?,
+    batch: integer?,
+    jobs: integer?,
+    timeout: integer?,
+    fullOnly: boolean?,
+    coreOnly: boolean?,
+    surface: string?
+}
+
+local type Platform = {
+    key: string,
+    variable: string,
+    name: string,
+    target: string,
+    timeout: integer,
+    legs: {Leg}
+}
+
+--- One job of a platform's matrix.
+local type Entry = {
+    name: string,
+    id: string,
+    timeout: integer,
+    kind: string,
+    select: string,
+    shard: integer,
+    shards: integer,
+    batch: integer,
+    jobs: integer,
+    target: string,
+    surface: string?
+}
+
 -- What a platform's lanes leave to the legs that run a group by name.
-local GROUPED = "external-corpus,measurement,native-runtime,awaits-core"
+local GROUPED: string = "external-corpus,measurement,native-runtime,awaits-core"
 -- The fast checks already require canonical formatting for the whole tree.
 if os.getenv("SELECTED_FAST_CHECKS") == "true" then
     GROUPED = GROUPED .. ",tree-format"
@@ -27,38 +65,38 @@ end
 
 -- The surfaces whose suites have legs of their own. A run composes those legs
 -- only when the classifier selected the surface.
-local SURFACES = {["measurement"] = "SELECTED_MEASUREMENT"}
+const SURFACES: {[string]: string} = {measurement = "SELECTED_MEASUREMENT"}
 
 -- These suites own each fixture within its case. Dealing their cases
 -- together prevents the largest suites from setting the runtime of a shard.
-local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest,lsptest,"
+const SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest,lsptest,"
     .. "serdecontracttest"
-local WINDOWS_SHELL_CASES = SHELL_CASES .. ",parallelchecktest,hotreloadtest,builtinpackagetest"
+const WINDOWS_SHELL_CASES = SHELL_CASES .. ",parallelchecktest,hotreloadtest,builtinpackagetest"
 -- guestartifactcallstest is the heaviest shared suite, so the deal always
 -- gives it to the first shard, where four workers ran its guest builds
 -- at once: on Linux arm64 that shard's runner shut down six minutes into
 -- the set holding it, in about half the runs of 8 December.
-local SHARED_CASES = "builtinclosuretest,guestartifactcallstest"
+const SHARED_CASES = "builtinclosuretest,guestartifactcallstest"
 
 -- The macOS runner has seven gigabytes, so one worker builds these bundles.
-local MACOS_BUNDLE_CASES = "bundletest,bundleschedulertest"
+const MACOS_BUNDLE_CASES = "bundletest,bundleschedulertest"
 
 -- These suites check the same typed import. One worker pays for serde.xml
 -- once. The external conformance corpus stays in its own group.
-local XML_SUITES = "xmlcodecdecodetest xmlcodecencodetest xmldifferentialtest xmlencodingtest xmlfeedstest"
+const XML_SUITES = "xmlcodecdecodetest xmlcodecencodetest xmldifferentialtest xmlencodingtest xmlfeedstest"
     .. " xmlnamespacestest xmlreadertest xmlstreamingtest xmltreetest xmlwritertest"
-local SHARED_EXCLUSIONS = SHARED_CASES .. "," .. XML_SUITES:gsub(" ", ",")
+const SHARED_EXCLUSIONS = SHARED_CASES .. "," .. (XML_SUITES:gsub(" ", ","))
 
-local function xmlLeg()
+local function xmlLeg(): Leg
     return {kind = "lane", title = "xml", select = XML_SUITES, jobs = 1}
 end
 
-local function caseLeg(title, suites, shards)
+local function caseLeg(title: string, suites: string, shards: integer): Leg
     return {kind = "lane", title = title, select = "--case-shards=" .. suites, shards = shards, jobs = 1}
 end
 
 --- A leg that runs only when the change reaches `surface`, a key of `SURFACES`.
-local function when(surface, leg)
+local function when(surface: string, leg: Leg): Leg
     assert(SURFACES[surface], surface)
     leg.surface = surface
 
@@ -68,7 +106,7 @@ end
 --- A leg with its own deadline in minutes. Each deadline is twice the leg's
 --- healthy p99, and at least five minutes past its longest healthy run,
 --- rounded up to five (docs/evidence/ci-job-deadlines/README.md).
-local function deadline(minutes, leg)
+local function deadline(minutes: integer, leg: Leg): Leg
     leg.timeout = minutes
 
     return leg
@@ -79,7 +117,15 @@ end
 --- which is what bounds memory in the shared lane (#115); `jobs` is the worker
 --- count (0: the runner's own, one per core).
 --- `fullOnly` keeps the lane out of a run that is not a full one.
-local function lane(name, excluded, shards, batch, jobs, fullOnly, suites)
+local function lane(
+    name: string,
+    excluded: string,
+    shards: integer,
+    batch: integer?,
+    jobs: integer?,
+    fullOnly: boolean?,
+    suites: string?
+): Leg
     return {
         kind = "lane",
         title = name,
@@ -216,7 +262,7 @@ composer.platforms = {
             -- The core's own guests and units on the core, held to their
             -- inventoried baseline (tests/core/guests/acceptance.nupp --ci),
             -- in slices: run only when the selection names the `core` surface
-            -- (classify-changes.lua) or the run is a full one.
+            -- (classify-changes.nupp) or the run is a full one.
             {
                 kind = "core",
                 title = "core guests",
@@ -321,17 +367,17 @@ composer.platforms = {
 --- left out unless `full` is true, and one marked `coreOnly` unless `full` or
 --- `core` is. `surfaces` is the set of selected `SURFACES`; a leg of any other
 --- surface is left out.
-function composer.compose(platform, full, core, surfaces)
-    local entries = {}
+function composer.compose(platform: Platform, full: boolean?, core: boolean?, surfaces: {[string]: boolean}?): {Entry}
+    local entries: {Entry} = {}
     for _, leg in ipairs(platform.legs) do
         if leg.fullOnly and not full then
-            goto continue
+            continue
         end
         if leg.coreOnly and not (full or core) then
-            goto continue
+            continue
         end
         if leg.surface and not (surfaces and surfaces[leg.surface]) then
-            goto continue
+            continue
         end
         local shards = leg.shards or 1
         for shard = 1, shards do
@@ -354,7 +400,6 @@ function composer.compose(platform, full, core, surfaces)
                 surface = leg.surface,
             }
         end
-        ::continue::
     end
 
     return entries
@@ -362,7 +407,7 @@ end
 
 -- Whether suite `name` is one of the entries of a `tests/groups.nupp` group:
 -- a name, or a `*` glob over names.
-local function inGroup(entries, name)
+local function inGroup(entries: {string}?, name: string): boolean
     for _, entry in ipairs(entries or {}) do
         local pattern = "^" .. entry:gsub("%*", ".*") .. "$"
         if name:match(pattern) then
@@ -386,7 +431,12 @@ composer.SLICE_LEGS = 16
 --- two hours of cases); and the other reached suites in up to `SLICE_LEGS` legs that
 --- `run-suite-shard.sh` deals by recorded time, two workers each as the heavy lanes
 --- run, so no leg holds more than the longest suite does in a full run.
-function composer.changedSuites(platform, suites, groups, surfaces)
+function composer.changedSuites(
+    platform: Platform,
+    suites: {string},
+    groups: {[string]: {string}},
+    surfaces: {[string]: boolean}?
+): {Entry}?
     for _, name in ipairs(suites) do
         for group in (GROUPED .. ",windows-preflight"):gmatch("[^,]+") do
             if inGroup(groups[group], name) then
@@ -394,11 +444,12 @@ function composer.changedSuites(platform, suites, groups, surfaces)
             end
         end
     end
-    local reached = {}
+    local reached: {[string]: boolean} = {}
     for _, name in ipairs(suites) do
         reached[name] = true
     end
-    local legs, dealt = {}, {}
+    local legs: {Entry} = {}
+    local dealt: {[string]: boolean} = {}
     for _, entry in ipairs(composer.compose(platform, false, false, surfaces)) do
         local cases = entry.select:match("^%-%-case%-shards=(.+)$")
         local deals = false
@@ -412,7 +463,7 @@ function composer.changedSuites(platform, suites, groups, surfaces)
             end
         end
     end
-    local rest = {}
+    local rest: {string} = {}
     for _, name in ipairs(suites) do
         if not dealt[name] then
             rest[#rest + 1] = name
@@ -439,20 +490,20 @@ function composer.changedSuites(platform, suites, groups, surfaces)
     return legs
 end
 
-local FIELDS = {"name", "id", "timeout", "kind", "select", "shard", "shards", "batch", "jobs", "target"}
+const FIELDS: {string} = {"name", "id", "timeout", "kind", "select", "shard", "shards", "batch", "jobs", "target"}
 
 --- The matrix as JSON, hand-encoded for the reason the classifier's selection
 --- is: this runs before any library exists. Every string here is written in
 --- this file from letters, digits, spaces and `-/=,_`, so the escaping this
 --- omits cannot arise.
-function composer.encode(entries)
-    local encoded = {}
+function composer.encode(entries: {Entry}): string
+    local encoded: {string} = {}
     for index, entry in ipairs(entries) do
-        local parts = {}
+        local parts: {string} = {}
         for _, field in ipairs(FIELDS) do
-            local value = entry[field]
-            parts[#parts + 1] = type(value) == "number" and ('"%s":%d'):format(field, value)
-                or ('"%s":"%s"'):format(field, value)
+            local value: any = (entry as any)[field]
+            parts[#parts + 1] = type(value) == "number" and ("\"%s\":%d"):format(field, value)
+                or ("\"%s\":\"%s\""):format(field, value)
         end
         encoded[index] = "{" .. table.concat(parts, ",") .. "}"
     end
@@ -460,49 +511,54 @@ function composer.encode(entries)
     return "[" .. table.concat(encoded, ",") .. "]"
 end
 
-local invokedDirectly = arg ~= nil
-    and type(arg[0]) == "string"
-    and arg[0]:match("compose%-integration%-matrix%.lua$") ~= nil
-if invokedDirectly then
-    local selected = {}
+--- Run as a program: composes each platform the environment selects.
+function composer.main(_: {string}): integer
+    local selected: {[string]: boolean} = {}
     for _, platform in ipairs(composer.platforms) do
         selected[platform.key] = os.getenv(platform.variable) == "true"
     end
     -- Linux also builds for the jobs that are not legs: the fast checks, the
     -- documentation and the fixpoint all run the compiler it saves.
-    local builds = {
+    local builds: {
+        [string]: boolean
+    } = {
         linux = selected.linux or os.getenv("SELECTED_LINUX_COMPILER") == "true",
         macos = selected.macos or os.getenv("SELECTED_MACOS_SMOKE") == "true",
         ["windows-arm64"] = selected["windows-arm64"] or os.getenv("SELECTED_WINDOWS_ARM64_COMPILER") == "true",
     }
 
-    local surfaces = {}
+    local surfaces: {[string]: boolean} = {}
     for surface, variable in pairs(SURFACES) do
         surfaces[surface] = os.getenv(variable) == "true"
     end
 
-    local output = os.getenv("GITHUB_OUTPUT")
-    local handle = output and assert(io.open(output, "a"))
+    local written: {string} = {}
     for _, platform in ipairs(composer.platforms) do
-        local legs = selected[platform.key]
-            and composer.compose(
+        local legs: {Entry} = {}
+        if selected[platform.key] then
+            legs = composer.compose(
                 platform,
                 os.getenv("MACOS_FULL") == "true",
                 os.getenv("SELECTED_CORE") == "true",
                 surfaces
             )
-            or {}
-        local lines = (
+        end
+        written[
+            #written + 1
+        ] = (
             "%s-legs=%s\nbuild-%s=%s\n"
         ):format(platform.key, composer.encode(legs), platform.key, builds[platform.key] and "true" or "false")
-        io.stdout:write(lines)
-        if handle then
-            handle:write(lines)
-        end
     end
-    if handle then
+    local lines = table.concat(written)
+    io.stdout:write(lines)
+    local output = os.getenv("GITHUB_OUTPUT")
+    if output then
+        local handle = assert(io.open(output, "a"))
+        handle:write(lines)
         handle:close()
     end
+
+    return 0
 end
 
 return composer
