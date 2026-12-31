@@ -1,5 +1,7 @@
 -- A source process returns its suspension buffer. The host saves only
 -- logical values, reopens the file and materializes the destination ABI.
+import compiler.edit.binary
+import compiler.edit.ir
 import compiler.edit.link
 import compiler.edit.loopexamples
 import compiler.edit.macho
@@ -22,7 +24,7 @@ local blockOnly = os.getenv("ALLOCATE") == nil
 local pilot = os.getenv("PILOT") ~= nil
 local read = recovery.read
 
-local function compile(target: native.Target, reverse: boolean, sample: integer): Artifact
+local function compile(target: native.Target, reverse: boolean, sample: integer, increment: integer?): Artifact
     local step: selection.GraphJob = {
         target = target,
         base = 2048,
@@ -32,6 +34,11 @@ local function compile(target: native.Target, reverse: boolean, sample: integer)
         slots = {},
         reverse = reverse
     }
+    if increment then
+        local body = step.graph.body
+        assert(body.operations[2].kind == ir.CONSTANT and body.numbers[2] == 1)
+        body.numbers[2] = increment
+    end
     local main: selection.GraphJob = {
         target = target,
         base = 1024,
@@ -177,6 +184,108 @@ local function cross(a: Artifact, b: Artifact): nil
     verify(run(transfer(a, b, late, "late"), "resume"), task.OVERFLOW, 0, 4, 2, -1)
 end
 
+-- Keep the launcher, including its input frame, identical across the
+-- patch. Run the updated executable only after verifying its new slots.
+local function patched(base: Artifact, edited: Artifact, input: string, resume: boolean): string
+    local path = ".nupp/patch_" .. base.target
+    local probe: macho.Probe = {name = "run", x = -1, y = -99, transfer = input, mode = "pause"}
+    if resume then
+        probe.mode = "resume"
+    end
+    local original = link.update(path, base.revision, {probe}, nil)
+    local change: session.Revision = table.clone(edited.revision)
+    change.layoutChanged, change.parent, change.changed = false, base.revision.entries, {}
+    for i, entry in ipairs(change.entries) do
+        if entry.code ~= base.revision.entries[i].code then
+            change.changed[#change.changed + 1] = i
+        end
+    end
+    local exe = link.update(path, change, {probe}, original)
+    link.verify(exe)
+    assert(exe.written > 0 and exe.written < #change.entries * macho.SLOT)
+    for i, entry in ipairs(change.entries) do
+        local at = exe.start + i * macho.SLOT
+        assert(exe.contents:sub(at + 1, at + macho.SLOT) == binary.pad(entry.code, macho.SLOT))
+    end
+    print("patch", base.target, #change.changed, exe.written)
+    local output = launch(path)
+
+    return output
+end
+
+-- A run owns one append-only file. Each observed suspension publishes
+-- its point and rollback token once, keyed by the parent's commit number.
+local function publishOnce(path: string, frame: string): boolean
+    assert(read(frame, 0) == task.WAITING)
+    local entry = binary.wide(read(frame, recovery.POINT)) .. binary.wide(read(frame, recovery.OWNER))
+    local offset = (read(frame, recovery.COMMITS) - 1) * #entry
+    local saved = link.read(path)
+    if offset < #saved then
+        assert(saved:sub(offset + 1, offset + #entry) == entry)
+        return false
+    end
+    assert(offset == #saved)
+    local out = assert(io.open(path, "ab"))
+    assert(out:write(entry))
+    assert(out:close())
+
+    return true
+end
+
+local function replay(a: Artifact, b: Artifact): nil
+    local path = ".nupp/replay_" .. a.target
+    link.publish(path, "")
+    local first = launch(build(a, empty, 3, -8, "pause"))
+    assert(publishOnce(path, first))
+    local nested = launch(build(a, first, 0, 0, "pause"))
+    assert(publishOnce(path, nested))
+    local recorded = link.read(path)
+    local compatible = compile(b.target, true, 0)
+    local changed = compile(b.target, true, 0, 2)
+    assert(compatible.layout.revision == a.layout.revision and changed.layout.revision ~= a.layout.revision)
+
+    local function capture(frame: string): recovery.Ticket
+        link.publish(path .. "_save", recovery.save(a.layout, a.child, frame))
+        return {bytes = link.read(path .. "_save"), consumed = false}
+    end
+
+    -- Only the child's increment changed. The first parent yield
+    -- precedes every child invocation. No later checkpoint can migrate.
+    local function migrate(ticket: recovery.Ticket): string
+        assert(not ticket.consumed)
+        local frame = recovery.restore(compatible.layout, compatible.child, {bytes = ticket.bytes, consumed = false})
+        assert(read(frame, recovery.POINT) == 11 and read(frame, recovery.COMMITS) == 1, "child already invoked")
+        local data = recovery.save(changed.layout, changed.child, frame)
+        local input = recovery.restore(changed.layout, changed.child, {bytes = data, consumed = false})
+        ticket.consumed = true
+
+        return input
+    end
+
+    local later = capture(nested)
+    local ok, why = pcall(recovery.restore, changed.layout, changed.child, later)
+    assert(not ok and tostring(why):find("wrong function revision", 1, true) and not later.consumed)
+    local accepted, reason = pcall(migrate, later)
+    assert(not accepted and tostring(reason):find("child already invoked", 1, true) and not later.consumed)
+    local input = recovery.restore(compatible.layout, compatible.child, later)
+    verify(patched(b, compatible, input, true), task.DONE, -2, 6, 0, -1)
+    assert(not pcall(recovery.restore, compatible.layout, compatible.child, later))
+
+    local earlier = capture(first)
+    assert(not pcall(recovery.restore, changed.layout, changed.child, earlier) and not earlier.consumed)
+    local migrated = migrate(earlier)
+    assert(not pcall(migrate, earlier))
+    local repeated = patched(compatible, changed, migrated, false)
+    assert(not publishOnce(path, repeated) and link.read(path) == recorded)
+    local nextTrip = patched(compatible, changed, repeated, false)
+    verify(nextTrip, task.WAITING, 0, 3, 0, -1)
+    assert(publishOnce(path, nextTrip))
+    assert(link.read(path) == recorded .. binary.wide(11) .. binary.wide(43))
+    local done = patched(compatible, changed, nextTrip, true)
+    verify(done, task.DONE, 1, 6, 0, -1)
+    print("replay", a.target, b.target, #recorded, #link.read(path))
+end
+
 local function measure(a: Artifact): nil
     local trips = pilot and 10000 or 2000000
     local path = build(a, empty, trips, 0, "resume")
@@ -195,10 +304,14 @@ end
 
 local arm = compile("arm64", false, 0)
 local intel = compile("x86_64", false, 0)
-cross(arm, intel)
-cross(intel, arm)
-cross(arm, compile("x86_64", true, 0))
-cross(intel, compile("arm64", true, 0))
+replay(arm, intel)
+replay(intel, arm)
+if os.getenv("PATCH_ONLY") ~= "1" then
+    cross(arm, intel)
+    cross(intel, arm)
+    cross(arm, compile("x86_64", true, 0))
+    cross(intel, compile("arm64", true, 0))
+end
 if pilot or os.getenv("RESUME_TIMINGS") == "1" then
     measure(arm)
     measure(intel)

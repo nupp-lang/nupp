@@ -103,22 +103,20 @@ local function retained(target: native.Target, workers: integer): nil
         local original = assert(workspace.refresh(editor, files))
         assert(#original.checked == 7)
         for i = 1, 300 do
-            files[
-                "bench.owned"
-            ] = owned:gsub("alias.value = copied.left", "alias.value = copied.left + " .. tostring(i))
+            local text = owned:gsub("alias.value = copied.left", "alias.value = copied.left + " .. tostring(i))
             local previous = editor.current
             if i % 10 == 0 then
-                assert(workspace.refresh(editor, files, stop) == nil and previous == editor.current)
+                assert(workspace.edit(editor, "bench.owned", text, stop) == nil and previous == editor.current)
             end
             local start = os.monotonic()
-            local revision = assert(workspace.refresh(editor, files))
+            local revision = assert(workspace.edit(editor, "bench.owned", text))
             times[#times + 1] = os.monotonic() - start
             assert(table.concat(revision.checked) == "bench.owned.sum" and #revision.changed == 1)
             if i % 100 == 0 then
                 print("retained", target, workers, cycle, i, editor.cache.size)
             end
-            files["bench.owned"] = owned
-            assert(#assert(workspace.refresh(editor, files)).checked == 0)
+            assert(editor.visited == 1 and revision.keyCount == 1)
+            assert(#assert(workspace.edit(editor, "bench.owned", owned)).checked == 0)
         end
         workspace.close(editor)
         assert(editor.current == nil and editor.cache.size == 0 and next(editor.files) == nil)
@@ -134,10 +132,11 @@ local function exercise(target: native.Target, workers: integer): nil
     local cases = probes
     local editor = workspace.open("driver", target, workers, cache)
 
-    local function build(label: string, count: integer): nil
+    local function build(label: string, count: integer, changed: string?): nil
         local reference = expected(cases)
         local start = os.monotonic()
-        local revision = assert(workspace.refresh(editor, files))
+        local revision = changed and assert(workspace.edit(editor, changed, assert(files[changed])))
+            or assert(workspace.refresh(editor, files))
         local exe = link.update(path, revision, cases, previous)
         if previous then
             assert(exe.written <= macho.SLOT, "unexpected relink")
@@ -148,8 +147,11 @@ local function exercise(target: native.Target, workers: integer): nil
         local clean = session.compileDeclarations(modules.resolve("driver", files), target, store.new(), nil, true)
         execute(link.update(path .. "_clean", clean, cases, nil), reference)
         assert(#revision.checked == count and #revision.selected == count)
+        assert(#revision.entries == #clean.entries)
         for i, entry in ipairs(revision.entries) do
-            assert(entry.code == clean.entries[i].code)
+            local other = clean.entries[i]
+            assert(entry.name == other.name and entry.key == other.key and entry.code == other.code)
+            assert(revision.effects[entry.name] == clean.effects[entry.name])
         end
         print(
             target,
@@ -175,8 +177,8 @@ local function exercise(target: native.Target, workers: integer): nil
             files[
                 "bench.owned"
             ] = owned:gsub("alias.value = copied.left", "alias.value = copied.left + " .. tostring(i))
-            build("edit", 1)
-            build("unchanged", 0)
+            build("edit", 1, "bench.owned")
+            build("unchanged", 0, "bench.owned")
             files["bench.owned"] = owned
         end
         return
@@ -186,7 +188,7 @@ local function exercise(target: native.Target, workers: integer): nil
             editor = workspace.open("driver", target, workers, restored)
             build("open", 0)
             files["bench.owned"] = owned:gsub("numbers%[1%] %- numbers%[0%]", "numbers[1] + numbers[0]")
-            build("repeat", 0)
+            build("repeat", 0, "bench.owned")
             files["bench.owned"] = owned
         end)
         assert(reads.decoded > 0)
@@ -194,31 +196,33 @@ local function exercise(target: native.Target, workers: integer): nil
     end
     build("cold", 7)
     files["compiler.edit.capacity"] = capacity:gsub("WORKERS: i64 = 4", "WORKERS: i64 = 3")
-    build("constant", 1)
-    build("unchanged", 0)
+    build("constant", 1, "compiler.edit.capacity")
+    build("unchanged", 0, "compiler.edit.capacity")
     files["compiler.edit.capacity"] = capacity
-    build("undo", 0)
+    build("undo", 0, "compiler.edit.capacity")
     files["bench.owned"] = owned:gsub("numbers%[1%] %- numbers%[0%]", "numbers[1] + numbers[0]")
     local saved = assert(previous)
-    local cancelled = workspace.refresh(editor, files, function(): boolean
-        return true
+    local polls: integer = 0
+    local cancelled = workspace.edit(editor, "bench.owned", assert(files["bench.owned"]), function(): boolean
+        polls += 1
+        return polls == 5
     end)
-    assert(cancelled == nil)
+    assert(cancelled == nil and editor.current == saved.revision)
     link.verify(saved)
-    build("body", 1)
+    build("body", 1, "bench.owned")
     files["bench.owned"] = owned
-    build("undo", 0)
+    build("undo", 0, "bench.owned")
     files["bench.owned"] = owned:gsub("value: T", "value: T\n    extra: T")
         :gsub("Cell%(value = pair.left%)", "Cell(value = pair.left, extra = y)")
-    build("layout", 1)
+    build("layout", 1, "bench.owned")
     files["bench.owned"] = owned
-    build("restore-layout", 0)
+    build("restore-layout", 0, "bench.owned")
     files["bench.owned"] = owned:gsub("coroutine.yield%(%)", "")
-    build("synchronous", 3)
+    build("synchronous", 3, "bench.owned")
     files["bench.owned"] = owned:gsub("return numbers%[1%] %- numbers%[0%]", "return x + numbers[0]")
-    build("live", 1)
+    build("live", 1, "bench.owned")
     files["bench.owned"] = owned
-    build("restore", 0)
+    build("restore", 0, "bench.owned")
     link.publish(path .. ".cache", store.snapshot(cache))
 end
 

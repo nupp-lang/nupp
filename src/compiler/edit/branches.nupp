@@ -1,0 +1,62 @@
+import compiler.edit.branchabi
+
+-- Pack an instruction in the low bytes of an integer. Distance is
+-- measured from the instruction's first byte on both architectures.
+export function armTransfer(distance: integer, link: integer): integer
+    local low = distance & 3
+    assert(low == 0)
+    assert(distance >= -134217728)
+    assert(distance < 134217728)
+    local words = distance >> 2
+    local displacement = words & branchabi.IMM26
+    local flag = link << 31
+    local op = branchabi.B | flag
+
+    return op | displacement
+end
+
+export function armConditional(distance: integer, condition: integer): integer
+    local low = distance & 3
+    assert(low == 0)
+    assert(distance >= -1048576)
+    assert(distance < 1048576)
+    local words = distance >> 2
+    local displacement = words & branchabi.IMM19
+    local field = displacement << 5
+    local op = branchabi.B_COND | condition
+
+    return op | field
+end
+
+export function x64Transfer(distance: integer, link: integer): integer
+    local displacement = distance - 5
+    assert(displacement >= -2147483648)
+    assert(displacement < 2147483648)
+    local bits = displacement & branchabi.REL32
+    local field = bits << 8
+    local op = branchabi.JMP - link
+
+    return op | field
+end
+
+export function x64Conditional(distance: integer, condition: integer): integer
+    local displacement = distance - 6
+    assert(displacement >= -2147483648)
+    assert(displacement < 2147483648)
+    local bits = displacement & branchabi.REL32
+    local field = bits << 16
+    local cc = condition << 8
+    local op = branchabi.JCC | cc
+
+    return op | field
+end
+
+export function x64Short(distance: integer, opcode: integer): integer
+    local displacement = distance - 2
+    assert(displacement >= -128)
+    assert(displacement < 128)
+    local bits = displacement & 255
+    local field = bits << 8
+
+    return opcode | field
+end

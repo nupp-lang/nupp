@@ -11,7 +11,15 @@ export const CANCELLED = 4
 export const BOUNDS = 5
 export const ASSERTION = 6
 export const ALLOCATION = 7
+-- A weak handle contains only an identity token and a frame-local ID.
+-- It cannot keep the task, the frame or its fields alive.
+local type Identity = {closed: boolean}
+export type Weak = {
+    owner: Identity,
+    id: integer
+}
 export type Task = {
+    lifetime: Identity,
     body: rows.Body,
     status: integer,
     site: integer,
@@ -26,6 +34,7 @@ export type Task = {
 export function start(b: rows.Body, x: integer, y: integer): Task
     flow.verify(b)
     return {
+        lifetime = {closed = false},
         body = b,
         status = INITIAL,
         site = 0,
@@ -36,6 +45,22 @@ export function start(b: rows.Body, x: integer, y: integer): Task
         values = {x, y},
         objects = {}
     }
+end
+
+-- The verifier gives every allocation a unique result ID. An ID is
+-- never recycled in this straight-line frame, even after a release.
+export function observe(t: Task, id: integer): Weak
+    assert(not t.lifetime.closed and t.objects[id], "expected a live task object")
+    return {owner = t.lifetime, id = id}
+end
+
+export function readWeak(t: Task, ref: Weak, field: integer): integer?
+    if ref.owner ~= t.lifetime or ref.owner.closed then
+        return nil
+    end
+    local fields = t.objects[ref.id]
+
+    return fields and fields[field + 1] or nil
 end
 
 local function drop(t: Task, id: integer): nil
@@ -128,4 +153,20 @@ export function step(t: Task, cancel: boolean): nil
             assert(k == flow.SEAL)
         end
     end
+end
+
+-- Dropping a suspended task runs the same cleanup as cancellation.
+-- Closing a completed or previously destroyed frame is idempotent.
+export function destroy(t: Task): nil
+    if t.lifetime.closed then
+        return
+    end
+    if t.status == WAITING then
+        step(t, true)
+    elseif t.status == INITIAL then
+        t.status = CANCELLED
+    end
+    assert(next(t.objects) == nil)
+    t.lifetime.closed = true
+    t.values = {}
 end

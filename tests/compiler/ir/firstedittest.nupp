@@ -381,6 +381,35 @@ function M.promotionKeepsPreviousLoadsAndExplicitEnds(): nil
     assert(frame.selectFrame("arm64", tiny, true).code == frame.promoted("arm64", tiny, false, false).code)
 end
 
+function M.weakFrameObjects(): nil
+    local body = assert(checked(link.read("bench/first-edit/owned.nupp")).sum)
+    local first, second = task.start(body, 11, 3), task.start(body, 11, 3)
+    task.step(first, false)
+    task.step(second, false)
+    local id = assert(next(first.objects))
+    local weak = task.observe(first, id)
+    assert(task.readWeak(first, weak, 0) == assert(first.objects[id])[1])
+    assert(task.readWeak(second, weak, 0) == nil)
+    task.destroy(first)
+    task.destroy(first)
+    assert(first.status == task.CANCELLED and first.drops == 2 and task.readWeak(first, weak, 0) == nil)
+    local other = task.observe(second, id)
+    task.step(second, false)
+    assert(task.readWeak(second, other, 0) == nil)
+    task.destroy(second)
+    assert(second.drops == 2 and second.status == task.DONE)
+    local unopened = task.start(body, 11, 3)
+    task.destroy(unopened)
+    assert(unopened.drops == 0 and not pcall(task.step, unopened, false))
+end
+
+function M.digestMatchesPortable(): nil
+    for _, length in ipairs({0, 1, 55, 56, 64, 4096, 16384}) do
+        local data = string.rep("a\0c", length // 3) .. string.rep("x", length % 3)
+        assert(binary.digest(data) == bytes.digest("sha256"):compute(data))
+    end
+end
+
 function M.ownedValuesEndOnEveryExit(): nil
     local text = link.read("bench/first-edit/owned.nupp")
     local b = assert(checked(text).sum)
@@ -1031,6 +1060,7 @@ M.sourceLoopReuse = sourceloops.reuse
 M.boundedIdentities = moduleedits.boundedIdentities
 M.moduleReuse = moduleedits.reuseAndEviction
 M.transactionalRebinding = moduleedits.transactionalRebinding
+M.editEquivalence = localedits.editEquivalence
 M.selectionBatches = localedits.selectionBatches
 M.singleBuffer = localedits.singleBuffer
 M.proofSnapshot = localedits.proofSnapshot

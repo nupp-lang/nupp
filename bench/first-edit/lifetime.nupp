@@ -1,0 +1,110 @@
+-- Observe the bootstrap guest heap separately from the replacement's
+-- explicit owner drops. Managed aliases observe a snapshot lease only.
+import compiler.edit.ir
+import compiler.edit.link
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.task
+import compiler.edit.workspace
+
+local owned = link.read("bench/first-edit/owned.nupp")
+local created: integer, released: integer = 0, 0
+
+local record Snapshot
+    revision: session.Revision
+end
+
+local function release(takes snapshot: Snapshot): nil
+    assert(#snapshot.revision.entries > 0)
+    released += 1
+end
+
+local function acquire(r: session.Revision): affine(Snapshot, release)
+    created += 1
+    return Snapshot(revision = r)
+end
+
+local function size(borrows snapshot: Snapshot): integer
+    return #snapshot.revision.entries[1].code
+end
+
+local function expired(view: alias(affine(Snapshot, release))): nil
+    local result, problem = view:with(size)
+    assert(result == nil and problem and problem.code == "NUPP2614")
+end
+
+local function track(r: session.Revision): nil
+    local owner = own.manage(acquire(r))
+    local view = owner:alias()
+    assert(view:with(size) == #r.entries[1].code)
+    owner:close()
+    expired(view)
+end
+
+local function heap(): number
+    collectgarbage("collect")
+    collectgarbage("collect")
+
+    return collectgarbage("count") * 1024
+end
+
+local function suspend(cancel: boolean): nil
+    local body = ir.check(owned, source.parse(owned)[1], {})
+    local frame = task.start(body, 11, 3)
+    task.step(frame, false)
+    assert(frame.status == task.WAITING and frame.drops == 0)
+    heap()
+    assert(next(frame.objects) ~= nil)
+    task.step(frame, cancel)
+    assert(frame.status == (cancel and task.CANCELLED or task.DONE))
+    assert(frame.drops == 2 and next(frame.objects) == nil)
+    assert(not pcall(task.step, frame, false) and frame.drops == 2)
+end
+
+local function exercise(w: workspace.Workspace, edits: integer): integer
+    local owner = own.manage(acquire(assert(workspace.refresh(w, {owned = owned}))))
+    local pinned = owner:alias()
+    local bytes = assert(pinned:with(size))
+    for i = 1, edits do
+        local text = owned:gsub("alias.value = copied.left", "alias.value = copied.left + " .. tostring(i))
+        if i % 10 == 0 then
+            local previous = w.current
+            local checks: integer = 0
+            local cancelled = workspace.edit(w, "owned", text, function(): boolean
+                checks += 1
+                return checks == 2
+            end)
+            assert(not cancelled and w.current == previous and w.files.owned == owned)
+        end
+        local change = assert(workspace.edit(w, "owned", text))
+        track(change)
+        local undo = assert(workspace.edit(w, "owned", owned))
+        track(undo)
+        assert(#change.changed == 1 and #undo.selected == 0)
+        assert(#undo.entries[1].code == bytes)
+    end
+    local cacheBytes = w.cache.size
+    workspace.close(w)
+    assert(not w.current and w.cache.size == 0 and next(w.units) == nil)
+    heap()
+    assert(pinned:with(size) == bytes and bytes > 0)
+    owner:close()
+    expired(pinned)
+
+    return cacheBytes
+end
+
+local function cycle(w: workspace.Workspace, edits: integer): nil
+    local before = heap()
+    local size = exercise(w, edits)
+    suspend(false)
+    suspend(true)
+    local after = heap()
+    assert(released == created, "snapshot release count mismatch")
+    print("lifetime", edits, size, created, released, before, after, after - before)
+end
+
+local editor = workspace.open("owned", "arm64", 1)
+cycle(editor, 10)
+cycle(editor, 300)
+cycle(editor, 300)

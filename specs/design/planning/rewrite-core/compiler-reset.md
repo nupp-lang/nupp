@@ -105,8 +105,8 @@ the IR interpreter and both native encoders.
 | --- | --- | --- |
 | Numbers and values | Checked signed 64-bit arithmetic, bitwise operations with constant shifts, named struct copies and record aliases | All widths, conversions, mixed-width diagnostics and copies across calls |
 | Collections | Local and borrowed arrays, growth, bounds proofs, a generic span length helper and cleanup across calls | Element access through spans, more element types, array results, maps and sets |
-| Incremental compilation | Migrated compiler modules and their imports, unchanged binding reuse, layout and suspension changes, mapped reopen | Skip unchanged declarations during dependency traversal and relinking |
-| Execution | Native ARM64 and x64 fragments, one yield, cancellation and partial construction | Ownership across calls, managed fields, portable suspension, FFI and cross-target replay |
+| Incremental compilation | Migrated compiler modules and their imports, unchanged binding reuse, layout and suspension changes, mapped reopen | Invalidate only dependent callers when public contracts change |
+| Execution | Native ARM64 and x64 fragments, one yield, cancellation and partial construction | General managed fields, portable suspension, user FFI and durable replay |
 | Bootstrap | The pinned host builds and tests the experimental modules | The replacement compiles itself and reproduces its own output |
 
 Score progress by supported language rules and whole modules written for
@@ -573,11 +573,38 @@ verifying the result.
 measures the edit through first launch. It also batches native selection
 and avoids background tasks for simple returns and tail transfers.
 
-Next, isolate the cost of first launch on a newly signed executable.
-Measure slot reference copies, old image checks, page writes and signing
-separately. Retain rejection of a stale or modified base
-and verify the complete result against clean builds. A faster path
-must preserve snapshots held by earlier editor requests.
+[Milestones 13 through 16](unified-backend.md#milestone-13-signed-page-updates)
+cover signed page updates, clean edit comparisons, editor lifetimes,
+patched replay and native branch encoding. The editor verifies the old
+image once and reuses the signed pages outside the edit. First launch
+still dominates the measured edit to a runnable program.
+
+### Independent bootstrap and removal gates
+
+Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
+as a prerequisite to milestone 17. The editor and linker together
+reach 45 modules. The replacement currently accepts nine as roots
+after the limited annotation migration. Neither top-level root compiles.
+The [new branch encoders](../../../../src/compiler/edit/branches.nupp)
+execute natively, but the seed still runs parsing, selection and linking.
+
+- [ ] **16. Migrate the complete compiler.** Convert the remaining
+  exported constants to explicit types. Resolve typed imported bindings,
+  including callable constants. Implement the adopted type declarations,
+  optionals, strings, bytes, maps and call signatures needed by the
+  parser and checker. Move remaining one-based storage and pattern uses
+  to the adopted collection and text APIs. Make the file, hash and
+  signing boundaries available through the replacement runtime.
+- [ ] **17. Prove independence before changing defaults.** Build the
+  compiler driver, editor and linker from the intended sources. Use the
+  pinned release only for the first build. Compare the next two native
+  generations on each target and reproduce a clean build from a verified
+  published seed. Exercise compiler clients with the candidate, including
+  the public compiler library and editor.
+- [ ] **18. Remove the old path with its last users.** Move remaining
+  consumers and verify conformance, projects, plugins, FFI, release
+  artifacts and snapshot commitments. Confirm no live import into the
+  retired implementation and retain the last working release for rollback.
 
 Switch the default compiler after step 6 proves an independent bootstrap.
 Delete the old path at step 7 once its remaining consumers have moved.
