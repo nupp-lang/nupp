@@ -74,7 +74,7 @@ export function bootstrap(effects: {[string]: any}?, watch: boolean?, installing
         out[#out + 1] = FIELDCODEC
     end
     if effects["stdlib.typewitness"] or effects["stdlib.reflection"] then
-        out[#out + 1] = "require(\"nupp.compiler.runtime.typewitness\").install(__nupp);"
+        out[#out + 1] = "require(\"nupp.compiler.runtime.reflect\").witnesses(__nupp);"
     end
     if effects["stdlib.reflection"] then
         out[#out + 1] = REFLECTION
