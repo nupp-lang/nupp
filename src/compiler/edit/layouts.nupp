@@ -1,7 +1,7 @@
 -- Resolve nominal field types after imports are bound. Offsets count
 -- logical words from zero. A record's words describe its payload.
 import compiler.edit.binary
-import compiler.edit.source
+import compiler.edit.typesyntax
 import compiler.edit.tokens
 
 -- Compound aliases carry nominal dependencies across the import
@@ -33,7 +33,7 @@ local type Field = {
     words: integer
 }
 local type Definition = {
-    raw: source.Layout,
+    raw: typesyntax.Layout,
     layout: Layout,
     members: {Field},
     signature: string
@@ -121,10 +121,10 @@ end
 -- Resolve aliases before binding nominal fields. Only another alias
 -- delays expansion. A nominal name ends the chain, even on a cycle
 -- through a record reference or a collection.
-local function expand(text: string, names: Scope, aliases: {source.Layout}): {Layout}
-    local users: {[string]: {source.Layout}} = {}
+local function expand(text: string, names: Scope, aliases: {typesyntax.Layout}): {Layout}
+    local users: {[string]: {typesyntax.Layout}} = {}
     local waiting: {[string]: integer} = {}
-    local ready: {source.Layout} = {}
+    local ready: {typesyntax.Layout} = {}
     local compounds: {Layout} = {}
     for _, raw in ipairs(aliases) do
         users[raw.name.text] = {}
@@ -184,7 +184,7 @@ local function expand(text: string, names: Scope, aliases: {source.Layout}): {La
     return compounds
 end
 
-local function bind(text: string, names: Scope, definitions: Definitions, declarations: {source.Layout}): nil
+local function bind(text: string, names: Scope, definitions: Definitions, declarations: {typesyntax.Layout}): nil
     local shared: {[string]: Field} = {}
     for _, raw in ipairs(declarations) do
         local layout = assert(names[raw.name.text])
@@ -268,12 +268,12 @@ local function identity(root: Layout, definitions: Definitions): string
     return binary.digest(table.concat(parts, ";"))
 end
 
-export function resolve(path: string, text: string, declarations: {source.Layout}, names: Scope, public: Scope): nil
+export function resolve(path: string, text: string, declarations: {typesyntax.Layout}, names: Scope, public: Scope): nil
     if #declarations == 0 then
         return
     end
     local definitions: Definitions = {}
-    local aliases: {source.Layout}, nominal: {source.Layout} = {}, {}
+    local aliases: {typesyntax.Layout}, nominal: {typesyntax.Layout} = {}, {}
     for _, raw in ipairs(declarations) do
         if raw.alias then
             aliases[#aliases + 1] = raw

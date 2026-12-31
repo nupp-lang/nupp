@@ -5,7 +5,7 @@ import compiler.edit.binary
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.session
-import compiler.edit.textliteral
+import compiler.edit.utf8scan
 
 cdef function clonefile(source: string, target: string, flags: uint32): int32
 
@@ -156,6 +156,27 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
     local arity, bools = entry.arity or 2, entry.boolMask or 0
     local z, w = p.z, p.w
     local text = p.text
+    local span = p.byteSpan
+    if entry.byteSpan then
+        assert(span ~= nil, "expected byte span argument for " .. p.name)
+        assert(
+            arity == 1
+            and bools == 0
+            and p.x == 0
+            and p.y == 0
+            and z == nil
+            and w == nil
+            and text == nil
+            and p.mode == "finish"
+            and not p.transfer
+            and not p.xs
+            and not p.ys
+            and not p.alias,
+            "wrong byte span arguments for " .. p.name
+        )
+        return "byte span" .. binary.word(#span) .. span
+    end
+    assert(span == nil, "unexpected byte span argument for " .. p.name)
     if entry.textInput then
         assert(text ~= nil, "expected text argument for " .. p.name)
         assert(
@@ -172,7 +193,7 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             and not p.alias,
             "wrong text arguments for " .. p.name
         )
-        assert(textliteral.valid(text), "invalid UTF-8 argument for " .. p.name)
+        assert(utf8scan.invalidOffset(text) == #text, "invalid UTF-8 argument for " .. p.name)
         return "text" .. binary.word(#text) .. text
     end
     assert(text == nil, "unexpected text argument for " .. p.name)
@@ -202,7 +223,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
     local extended = false
     for i, p in ipairs(probes) do
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
-        local mask = (p.xs and 1 or 0) | ((p.ys or p.alias) and 2 or 0)
+        local mask = ((p.xs or p.byteSpan) and 1 or 0) | ((p.ys or p.alias) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
         assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
         assert(entry.name == p.name and mask == (entry.arrayMask or 0), "wrong array arguments for " .. p.name)
@@ -215,12 +236,15 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             assert(p.mode ~= "finish" or flags & session.SUSPENDS == 0, "expected a synchronous call")
         end
         local extra = scalarKey(p, entry)
+        assert(extra == "" or ((mask == 0 or entry.byteSpan) and not p.transfer), "invalid extra arguments")
         if p.optionalResult then
-            assert(mask == 0 and not p.mode and not p.transfer, "optional results require a pure decision entry")
+            assert(
+                not p.transfer and (not p.mode or p.mode == "finish"),
+                "optional result requires synchronous completion"
+            )
             extra = "optional" .. extra
         end
         if extra ~= "" then
-            assert(mask == 0 and not p.transfer, "extra arguments require a scalar leaf")
             extended = true
         end
         parts[

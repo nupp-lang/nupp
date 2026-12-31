@@ -91,6 +91,18 @@ export function clear(target: native.Target, slot: integer, borrowed: boolean): 
     return pointer .. byte(0x48, 0xc7, 0x01) .. word(0)
 end
 
+-- The slot holds the borrowed data pointer directly. Use an unscaled
+-- byte index and zero-extend the result to a full integer.
+export function loadByte(arm: boolean, slot: integer, index: integer, dst: integer): string
+    local temp = scratch(arm)
+    local pointer = stack(arm, slot, temp, true)
+    if arm then
+        return pointer .. word(0x38606800 | (temp << 5) | armfields.indexed(index, dst))
+    end
+
+    return pointer .. byte(x64fields.indexedRex(dst, index), 0x0f, 0xb6, modrm(dst, 4), modrm(index, temp))
+end
+
 export function cell(
     arm: boolean,
     slot: integer,

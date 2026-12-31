@@ -150,9 +150,25 @@ over a long literal. A separate leaf returns an absent integer, zero,
 the signed minimum or another input. Each optional result writes its
 payload followed by the presence flag. See the [calling convention](../../specs/design/planning/rewrite-core/unified-backend.md#borrowed-string-input).
 
+The [loop driver](sourceloops.nupp) checks the production integer literal
+parser, the UTF-8 scanner, multiplication overflow and read-only byte
+spans. Use a small
+run on the MacBook Pro to include timing of the decimal limits group.
+
+```sh
+PILOT=1 LITERAL_TIMINGS=1 ./bin/nupp run bench/first-edit/sourceloops.nupp
+```
+
+`literal-compile` times one fresh workspace refresh after capture.
+`literal-size` gives bytes before padding. In group 2, `literal-launch`
+reports the median of three warm launches with 25,000 calls on each of
+four inputs. The total includes launching the program, resetting the
+task frame and writing the final results. Other groups run once.
+
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The
-`annotations` label includes declaration migration. The `frontier` rows
+`annotations` label includes declaration migration and conversion of
+asserted one-based byte reads to zero-based span accesses. The `frontier` rows
 give each blocked module's first parse error, even when its importer
 fails earlier. The summary separates roots with no emitted functions
 and counts a shared function variant only once. A successful encoder

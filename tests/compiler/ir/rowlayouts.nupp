@@ -5,8 +5,9 @@ import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.store
 import compiler.edit.task
+import compiler.edit.typesyntax
 
-local function checkLayout(layout: source.Layout, name: string, fields: string, types: string): nil
+local function checkLayout(layout: typesyntax.Layout, name: string, fields: string, types: string): nil
     assert(layout.name.text == name and layout.kind == "record" and layout.public, name)
     assert(table.concat(layout.fields, " ") == fields, name)
     assert(table.concat(layout.types, " ") == types, name)

@@ -3,11 +3,11 @@
 import compiler.edit.ir
 import compiler.edit.machine
 
--- 0..32 are private words including the parallel-copy scratch. Four
+-- 0..62 are private words including the parallel-copy scratch. Four
 -- volatile colors and four preserved colors exclude A, B and ABI state.
-export const FIRST: integer = 33
-export const PRESERVED: integer = 37
-export const LIMIT: integer = 41
+export const FIRST: integer = 63
+export const PRESERVED: integer = 67
+export const LIMIT: integer = 71
 export type Homes = {[integer]: integer}
 
 export function assign(f: machine.Function, available: integer): (Homes, integer)

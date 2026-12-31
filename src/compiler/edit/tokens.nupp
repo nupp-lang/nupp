@@ -14,6 +14,7 @@ export type Index = {
     operatorAt: integer?
 }
 export type Token = {
+    widenByte: boolean?,
     literal: string?,
     text: string,
     at: integer,
@@ -30,6 +31,7 @@ export type Statement = {
     arguments: {Token}
 }
 export type Cursor = {
+    byteSpan: string?,
     source: string,
     next: integer,
     token: Token
@@ -159,8 +161,7 @@ local function indexOperand(c: Cursor): IndexOperand
     return {text = index.text, at = index.at}
 end
 
-export function operand(c: Cursor): Token
-    local first = scalarOperand(c)
+local function access(c: Cursor, first: Token): Token
     if not first.text:match("^[%a_]") then
         return first
     end
@@ -184,4 +185,27 @@ export function operand(c: Cursor): Token
     end
 
     return first
+end
+
+export function operand(c: Cursor): Token
+    local first = scalarOperand(c)
+    if first.text ~= "i64" or not take(c, "(") then
+        return access(c, first)
+    end
+    local span = c.byteSpan
+    if span == nil then
+        reject(c.source, first.at, "byte conversion requires a Span<u8> parameter")
+    end
+    local root = name(c)
+    if root.text ~= span then
+        reject(c.source, root.at, "expected an indexed access to " .. span)
+    end
+    local item = access(c, root)
+    if not item.index then
+        reject(c.source, root.at, "expected an indexed byte")
+    end
+    expect(c, ")")
+    item.widenByte = true
+
+    return item
 end

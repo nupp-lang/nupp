@@ -1,4 +1,5 @@
 -- Decode the adopted double-quoted literal and validate the resulting bytes.
+import compiler.edit.utf8scan
 
 const SIMPLE: {
     [string]: string
@@ -21,41 +22,6 @@ local function encode(code: integer): string
     end
 
     return string.char(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), middle, last)
-end
-
--- The decoded byte where the first ill-formed scalar starts, or one past the end.
-local function invalidByte(text: string): integer
-    local at: integer = 1
-    while at <= #text do
-        local lead = assert(text:byte(at))
-        if lead < 0x80 then
-            at += 1
-            continue
-        end
-        if lead < 0xc2 or lead > 0xf4 then
-            return at
-        end
-        local low = lead == 0xe0 and 0xa0 or (lead == 0xf0 and 0x90 or 0x80)
-        local high = lead == 0xed and 0x9f or (lead == 0xf4 and 0x8f or 0xbf)
-        local second = text:byte(at + 1)
-        if second == nil or second < low or second > high then
-            return at
-        end
-        local width = lead < 0xe0 and 2 or (lead < 0xf0 and 3 or 4)
-        for offset = 2, width - 1 do
-            local part = text:byte(at + offset)
-            if part == nil or part < 0x80 or part > 0xbf then
-                return at
-            end
-        end
-        at += width
-    end
-
-    return at
-end
-
-export function valid(text: string): boolean
-    return invalidByte(text) == #text + 1
 end
 
 local function unicode(source: string, at: integer): (string?, integer)
@@ -150,7 +116,7 @@ export function scan(source: string, at: integer): (string?, integer)
         end
     end
     local decoded = table.concat(chunks)
-    local offset: integer = invalidByte(decoded) - 1
+    local offset: integer = utf8scan.invalidOffset(decoded)
     if offset < #decoded then
         for i, chunk in ipairs(chunks) do
             if offset < #chunk then

@@ -8,7 +8,7 @@ import compiler.edit.binary
 import compiler.edit.native
 import compiler.edit.frame
 import compiler.edit.recovery
-import compiler.edit.textliteral
+import compiler.edit.utf8scan
 
 const words = binary.words
 const word = binary.word
@@ -22,6 +22,7 @@ export type Probe = {
     z: integer?,
     w: integer?,
     text: string?,
+    byteSpan: string?,
     optionalResult: boolean?,
     xs: {integer}?,
     ys: {integer}?,
@@ -101,12 +102,13 @@ local function argument(target: native.Target, items: {integer}, slot: integer, 
 end
 
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
-    local strings: {string} = {}
+    local buffers: {string} = {}
     for _, probe in ipairs(probes) do
-        if probe.optionalResult then
+        if probe.optionalResult and probe.mode then
+            assert(probe.mode == "finish" and not probe.transfer, "optional frame requires synchronous completion")
+        elseif probe.optionalResult then
             assert(
-                not probe.mode
-                and not probe.transfer
+                not probe.transfer
                 and not probe.xs
                 and not probe.ys
                 and not probe.alias
@@ -115,12 +117,19 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
                 "optional results require a pure decision entry"
             )
         end
-        local text = probe.text
-        if text ~= nil then
+        local payload = probe.text or probe.byteSpan
+        if payload ~= nil then
             assert(probe.x == 0 and probe.y == 0 and probe.z == nil and probe.w == nil)
-            assert(not probe.xs and not probe.ys and not probe.mode and not probe.alias and not probe.transfer)
-            assert(not probe.report and not probe.countFrees and textliteral.valid(text), "invalid text probe")
-            strings[#strings + 1] = text
+            assert(not probe.xs and not probe.ys and not probe.alias and not probe.transfer and not probe.countFrees)
+            if probe.byteSpan ~= nil then
+                assert(probe.text == nil and probe.mode == "finish", "invalid byte span probe")
+            else
+                assert(
+                    not probe.mode and not probe.report and utf8scan.invalidOffset(payload) == #payload,
+                    "invalid text probe"
+                )
+            end
+            buffers[#buffers + 1] = payload
         end
         assert(probe.w == nil or probe.z ~= nil, "the fourth argument requires a third")
         assert(
@@ -131,10 +140,10 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
     end
     -- The borrowed bytes live at the back of the entry slot. The addresses
     -- are relative to the current instruction and survive Mach-O placement.
-    local data = table.concat(strings)
+    local data = table.concat(buffers)
     local dataAt: integer = SLOT - #data
-    assert(dataAt >= 0, "text arguments exceed the development entry slot")
-    local nextText: integer = dataAt
+    assert(dataAt >= 0, "borrowed bytes exceed the development entry slot")
+    local nextBuffer: integer = dataAt
     if probes[1] and probes[1].transfer then
         assert(#probes == 1)
         return checkpoint(target, assert(slots[probes[1].name]), probes[1])
@@ -151,7 +160,10 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             repeated = true
         end
         storage = math.max(storage, space(probe.xs) + space(probe.ys))
-        size += probe.optionalResult and 16 or (probe.report and 40 or (probe.mode and 32 or 8))
+        size += probe.report and 40 or (probe.mode and 32 or 8)
+        if probe.optionalResult then
+            size += 8
+        end
     end
     local scratch = ((size + 15) // 16) * 16
     local counter = scratch + (framed and frame.BYTES or 0)
@@ -212,16 +224,16 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         local xs, ys = probe.xs, probe.ys
         local second = first + space(xs)
         local a, b = native.parameterRegister(target, 1), native.parameterRegister(target, 2)
-        local text = probe.text
-        if text ~= nil then
-            local displacement = nextText - #code
+        local payload = probe.text or probe.byteSpan
+        if payload ~= nil then
+            local displacement = nextBuffer - #code
             if arm then
                 code ..= word(0x10000000 | ((displacement & 3) << 29) | (((displacement >> 2) & 0x7ffff) << 5))
             else
                 code ..= byte(0x48, 0x8d, 0x3d) .. word(displacement - 7)
             end
-            code ..= native.load(target, b, #text)
-            nextText += #text
+            code ..= native.load(target, b, #payload)
+            nextBuffer += #payload
         else
             code ..= xs and argument(target, xs, first, a) or native.load(target, a, probe.x)
             if probe.alias then
@@ -245,7 +257,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             resume(dest, probe.mode == "cancel")
         end
         save()
-        if probe.optionalResult then
+        if probe.optionalResult and not probe.mode then
             save(arm and 1 or 2)
         elseif probe.mode then
             for i = 0, 2 do
@@ -254,6 +266,10 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             end
             if probe.report then
                 code ..= arm and word(0xf9401040) or byte(0x48, 0x8b, 0x42, 32)
+                save()
+            end
+            if probe.optionalResult then
+                code ..= arm and word(0xf9400040 | (frame.PRESENCE << 10)) or byte(0x48, 0x8b, 0x42, frame.PRESENCE * 8)
                 save()
             end
             if probe.mode == "pause" then

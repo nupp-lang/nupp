@@ -18,6 +18,7 @@ compiler.edit.ir evaluate
 compiler.edit.layouts equal
 compiler.edit.limits budget
 compiler.edit.limits workers
+compiler.edit.literals integer
 compiler.edit.live position
 compiler.edit.machine clobbers
 compiler.edit.modules equal
@@ -26,7 +27,8 @@ compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.task compute
 compiler.edit.task readWeak
-compiler.edit.textliteral valid
+compiler.edit.typesyntax builtin
+compiler.edit.utf8scan invalidOffset
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm
 compiler.edit.x64fields rex

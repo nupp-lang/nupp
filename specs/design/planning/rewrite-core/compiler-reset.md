@@ -582,22 +582,26 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 55
-modules. Fifteen compile as roots after the measurement harness migrates
-supported declarations. Seven emit no functions. Neither top-level root
+as a prerequisite to milestone 17. The editor and linker reach 57
+modules. Seventeen compile as roots after the measurement harness migrates
+supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
 The [arithmetic classifier](unified-backend.md#borrowed-string-input)
 also runs natively with a borrowed UTF-8 string and an
 [optional integer result](unified-backend.md#optional-integer-results).
-The seed still runs parsing, selection and linking.
+The [integer literal parser](unified-backend.md#integer-literal-parser) and
+[UTF-8 scanner](unified-backend.md#utf-8-scanner) run on both targets. The seed still drives compilation and linking.
 
 - [ ] **16. Migrate the complete compiler.** The resolver now handles
   imported layouts and aliases, callback fields, flat integer struct
   arguments on leaf functions, exact integer expressions, UTF-8 string
   constants and [constant map lookups](unified-backend.md#constant-map-lookups)
-  in the bitwise classifier. Implement general argument
-  and result types, record parameters, calls with struct values, function
+  in the bitwise classifier. The integer parser exercises early returns,
+  borrowed byte spans and checked multiplication. Next, compile the
+  string literal decoder, the hash-consing index and the binary writer.
+  Implement general argument and result types, record parameters,
+  calls with struct values, function
   values, optional narrowing and operations on strings, bytes and maps. Extend
   exact constants to the remaining numeric operators and types.
   Move one-based storage and pattern uses to the adopted collection
