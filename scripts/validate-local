@@ -414,14 +414,6 @@ worker() {
     [[ $(git rev-parse HEAD) == "$candidate" && $(sh scripts/stage0-runtime --host) == "$target" ]] || exit 2
     git merge-base --is-ancestor "$base" "$candidate" || exit 2
     git diff --exit-code HEAD
-    # A fixed checkout can use the selected LuaRocks for all CLI calls.
-    if [[ "$target" == *-pc-windows-* ]]; then
-        prefix=$(scripts/toolchain --prefix)
-        if [[ -f "$prefix/luarocks/.complete" && -s "$prefix/luarocks/.executable" ]]; then
-            NUPP_LUAROCKS=$(cat "$prefix/luarocks/.executable")
-            export NUPP_LUAROCKS
-        fi
-    fi
     # Match the merge group for the candidate and the test-strength base.
     # Fixpoint rebuilds the compiler separately. Windows runs its tests
     # with the compiler lowered a second time.

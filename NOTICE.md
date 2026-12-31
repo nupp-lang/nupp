@@ -21,7 +21,6 @@ a README.
 | [zlib](https://zlib.net/) | `1.4` | zlib | Compression, native HTTP | [notices/zlib-LICENSE.txt](notices/zlib-LICENSE.txt) |
 | [cmark-gfm](https://github.com/github/cmark-gfm) | `27d942c8b0a62d192f616e5bf3578f4b6a89e180` | BSD-2-Clause and others | Native Markdown | [notices/cmark-gfm-LICENSE.txt](notices/cmark-gfm-LICENSE.txt) |
 | [wgpu-native](https://github.com/gfx-rs/wgpu-native) | `v29.0.1.1` | MIT or Apache-2.0, plus dependency licenses | GPU provider | [MIT](notices/wgpu-native-LICENSE.MIT.txt), [Apache-2.0](notices/wgpu-native-LICENSE.APACHE.txt), [dependencies](notices/wgpu-native-Rust-dependencies.html) |
-| [LuaJIT](https://luajit.org/) | `1edc3e52b67eaf6ce5f809be8e17d6862594b8bc` | MIT | Toolchain only | [notices/LuaJIT-COPYRIGHT.txt](notices/LuaJIT-COPYRIGHT.txt) |
 
 A binary carries only the facilities it links. The notices stay together here
 because each binary's facilities are decided independently, so one set is
@@ -38,13 +37,8 @@ alongside this one.
 headers. Its independently pinned notice files travel with each cached copy.
 The library contains Rust code, which its own dependency notice covers.
 
-LuaJIT is not part of a Nupp binary. `scripts/toolchain` builds the pinned
-LuaJIT only as the interpreter LuaRocks runs on when a project installs a rock
-dependency. Its notice also carries the public-domain statement for dlmalloc,
-which LuaJIT includes.
-
 A copy here that no longer matches the source it came from is worse than none,
-because it is a claim about what was distributed. The C library and LuaJIT
+because it is a claim about what was distributed. The C library
 notices are compared byte for byte against the source just verified by digest,
 and the wgpu-native notices are pinned by digest. Bumping a pin without updating the notice beside it
 therefore stops the build rather than shipping the wrong text.

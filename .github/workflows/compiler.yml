@@ -100,29 +100,25 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Restore the classifier interpreter
-        id: classifier-interpreter
-        uses: actions/cache/restore@v4
+      # The classifier and the coverage checks are Nupp that the pinned seed
+      # runs (scripts/seed-run), which fetches the seed where no run has kept it.
+      - name: Restore the pinned seed
+        uses: actions/cache@v4
         with:
-          path: .nupp-cache/classifier-toolchain
+          path: .nupp-cache/toolchain/core-seed
           key: >-
-            nupp-classifier-luajit-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins', 'scripts/toolchain', 'scripts/patches/luajit.patch') }}
+            nupp-core-seed-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('scripts/toolchain.pins') }}
 
-      - name: Provide a Lua interpreter
-        env:
-          NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/classifier-toolchain
+      # The pinned seed was linked with this ICU. A seed built from these
+      # sources carries its own, so this goes once the pin moves to one.
+      - name: Install the ICU the pinned seed runs on
         run: |
-          interpreter=$(./scripts/toolchain luajit)
-          echo "$interpreter/bin" >> "$GITHUB_PATH"
-
-      - name: Save the classifier interpreter
-        if: steps.classifier-interpreter.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: .nupp-cache/classifier-toolchain
-          key: ${{ steps.classifier-interpreter.outputs.cache-primary-key }}
+          if ! pkg-config --exists icu-uc; then
+            sudo apt-get update
+            sudo apt-get install -y libicu-dev pkg-config
+          fi
+          pkg-config --print-errors --exists icu-uc
 
       - name: Look for a nightly run that finished on this commit
         id: last
@@ -1047,7 +1043,7 @@ jobs:
           command -v gdb >/dev/null 2>&1 \
             || sudo apt-get install -y -q gdb >/dev/null 2>&1 || true
           for pid in $(coredumpctl list --no-pager --no-legend 2>/dev/null \
-              | awk '$NF ~ /present/ || $0 ~ /luajit|nupp/ {print $5}' | tail -3); do
+              | awk '$NF ~ /present/ || $0 ~ /nupp/ {print $5}' | tail -3); do
             echo "=== core for pid $pid ==="
             coredumpctl info "$pid" --no-pager 2>&1 | head -30
             coredumpctl debug "$pid" --debugger=gdb \

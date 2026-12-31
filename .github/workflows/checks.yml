@@ -35,22 +35,6 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Restore the Lua interpreter
-        id: interpreter
-        uses: actions/cache/restore@v4
-        with:
-          path: .nupp-cache/classifier-toolchain
-          key: >-
-            nupp-classifier-luajit-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins', 'scripts/toolchain', 'scripts/patches/luajit.patch') }}
-
-      - name: Provide a Lua interpreter
-        env:
-          NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/classifier-toolchain
-        run: |
-          interpreter=$(./scripts/toolchain luajit)
-          echo "$interpreter/bin" >> "$GITHUB_PATH"
-
       # The author checks are Nupp that the pinned seed runs
       # (scripts/seed-run), which fetches the seed where no run has kept it.
       - name: Restore the pinned seed
