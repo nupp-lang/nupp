@@ -5,7 +5,8 @@ literal name reaches. It is for a build step that needs a source's dependencies
 without checking it, or before anything can.
 ]]
 
---- The modules `text` names, each once, in no order to rely on.
+--- The modules `text` names, each once, in no order to rely on. A path that may only
+--- name a member of one is among them, so a caller keeps those it finds.
 export function inText(text: string): {string}
     local names: {string} = {}
     local seen: {[string]: boolean} = {}
@@ -20,7 +21,23 @@ export function inText(text: string): {string}
     local lines = "\n" .. text
     for path in lines:gmatch("\nimport%s+([%w_%.]+)") do
         -- `import a.b.{T}` leaves the dot before its braces.
-        add((path:gsub("%.$", "")))
+        local module, braces = path:gsub("%.$", "")
+        add(module)
+        -- `import a.b` may bind what holds a module, which `b.c.T` or `= b.c` then names.
+        -- What is no module does a reader no harm: it finds no file.
+        local holder = braces == 0 and module:match("[^.]+$") or nil
+        if holder ~= nil then
+            for rest in text:gmatch("[^%w_.:]" .. holder .. "%.([%a_][%w_.]*)") do
+                local reached = module
+                for part in rest:gmatch("([%w_]+)%.") do
+                    reached = reached .. "." .. part
+                    add(reached)
+                end
+            end
+            for rest in text:gmatch("= " .. holder .. "%.([%w_.]*[%w_])") do
+                add(module .. "." .. rest)
+            end
+        end
     end
     for path in lines:gmatch("\nexport%s+([%w_%.]+)%.{") do
         add(path)
