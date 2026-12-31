@@ -101,10 +101,14 @@ export function selectGraph(job: GraphJob): Timings
     local mapped = os.monotonic()
     local allocateMs, checkMs, encodeMs = 0.0, 0.0, 0.0
 
-    local function emit(registers: integer?): native.Fragment
+    local function emit(registers: integer?, smaller: native.Fragment?): native.Fragment
         local begin = os.monotonic()
         local plan = allocation.allocate(f, registers)
         plan.layout = layout
+        if smaller and encoding.minimum(f, plan) > #smaller.code then
+            allocateMs += os.monotonic() - begin
+            return smaller
+        end
         local allocated = os.monotonic()
         locationcheck.check(f, plan)
         local checked = os.monotonic()
@@ -117,11 +121,12 @@ export function selectGraph(job: GraphJob): Timings
     end
 
     assert(not job.blockOnly or job.registers == nil)
-    local fragment = emit(job.registers)
-    if not job.blockOnly and job.registers == nil and #f.blocks > 1 then
-        local candidate = emit(4)
-        if #candidate.code < #fragment.code then
-            fragment = candidate
+    local compare = not job.blockOnly and job.registers == nil and #f.blocks > 1
+    local fragment = emit(compare and 4 or job.registers, nil)
+    if compare then
+        local reference = emit(nil, fragment)
+        if #reference.code <= #fragment.code then
+            fragment = reference
         end
     end
     assert(#fragment.code <= 1024, "machine fragment outgrew its development slot")

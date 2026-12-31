@@ -4,6 +4,7 @@ import compiler.edit.allocation
 import compiler.edit.binary
 import compiler.edit.coloring
 import compiler.edit.capacity
+import compiler.edit.control
 import compiler.edit.cons
 import compiler.edit.flow
 import compiler.edit.ir
@@ -111,6 +112,53 @@ local function edgeKey(index: cons.Index, list: {allocation.Move}, dest: integer
     end
 
     return id
+end
+
+-- A lower bound for the reference plan only. Count mandatory transfers
+-- and shortest instruction forms. Ignore the prologue, shared edge stubs,
+-- long jumps and most exit work. A tie still needs the reference bytes.
+local function transferFloor(list: {allocation.Move}, arm: boolean): integer
+    local size: integer = 0
+    for _, m in ipairs(list) do
+        if m.src ~= m.dst then
+            if m.src >= 0 or m.src < machine.B then
+                size += arm and 4 or 5
+            elseif m.dst < 0 then
+                size += arm and 4 or 3
+            end
+            if m.dst >= 0 then
+                size += arm and 4 or 5
+            end
+        end
+    end
+
+    return size
+end
+
+export function minimum(f: machine.Function, p: allocation.Plan): integer
+    assert(not p.homes)
+    local arm = f.target == "arm64"
+    -- Result and status stores followed by a return.
+    local size: integer = arm and 12 or 8
+    for i, block in ipairs(f.blocks) do
+        for j, ins in ipairs(block) do
+            size += transferFloor(p.blocks[i][j].moves, arm)
+            if ins.kind == control.JUMP then
+                size += transferFloor(p.edges[ins.edge], arm)
+            elseif ins.kind == flow.ADD then
+                -- Arithmetic, overflow branch and a distinct cold site.
+                size += arm and 12 or 10
+            elseif ins.kind == ir.CALL then
+                size += arm and 8 or 10
+            elseif ins.kind == ir.RETURN then
+                size += arm and 8 or 7
+            else
+                size += arm and 8 or 5
+            end
+        end
+    end
+
+    return size
 end
 
 export function encode(f: machine.Function, p: allocation.Plan, base: integer, slots: native.Slots): native.Fragment

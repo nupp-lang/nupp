@@ -326,7 +326,12 @@ local function run(target: native.Target): nil
     end
     for round = 0, rounds do
         for j = 1, #cases do
+            -- Rotate each pair of mirrored rounds, so a periodic pause
+            -- during compilation cannot consistently hit one variant.
             local i = round % 2 == 0 and j or #cases + 1 - j
+            if compare then
+                i = (i - 1 + (round + 1) // 2) % #cases + 1
+            end
             compileBatch(cases[i], target, round)
             local elapsed = launch(runs[i])
             if round > 0 then

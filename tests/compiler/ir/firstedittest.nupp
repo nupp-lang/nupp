@@ -10,6 +10,7 @@ import compiler.edit.recovery
 import compiler.edit.binary
 import compiler.edit.cleanup
 import compiler.edit.decisions
+import compiler.edit.encoding
 import compiler.edit.egraph
 import compiler.edit.expressions
 import compiler.edit.flow
@@ -980,6 +981,7 @@ local function checkColors(target: native.Target): nil
         local baseline = selection.selectGraph(job).fragment.code
         assert(chosen == (#candidate < #baseline and candidate or baseline))
         local fun = machine.select(graph, target, control.verify(graph, {weight = 1}))
+        assert(encoding.minimum(fun, allocation.allocate(fun)) <= #baseline)
         for n = 0, 4 do
             locationcheck.check(fun, allocation.allocate(fun, n))
         end
