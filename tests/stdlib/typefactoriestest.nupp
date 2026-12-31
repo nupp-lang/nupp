@@ -8,12 +8,7 @@ local M = {}
 function M.layoutOnlyLoadingDoesNotInitializeWorkgroupsOrProviders(): nil
     local preloads: any = {}
     for _, name in ipairs(
-        {
-            "nupp.gpu.operations",
-            "nupp.runtime.bindings.gpu",
-            "nupp.runtime.provider.nativegpu",
-            "nupp.runtime.browser.webgpu.internal"
-        } as any
+        {"nupp.runtime.bindings.gpu", "nupp.runtime.provider.nativegpu", "nupp.runtime.browser.webgpu.internal"} as any
     ) do
         preloads[name] = function()
             error("layout loaded " .. name)

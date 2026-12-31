@@ -88,6 +88,7 @@ export const implementations: {
     ["nupp.io.uri.whatwg"] = "/nupp/io/uri/whatwg.nupp",
     ["nupp.io.uri.provider"] = "/nupp/io/uri/provider.nupp",
     ["io.gpu"] = "/io/gpu/init.nupp",
+    ["io.gpu.device"] = "/io/gpu/device.nupp",
     ["nupp.io.net.internal"] = "/nupp/io/net/internal.nupp",
     ["nupp.io.net.restored"] = "/nupp/io/net/restored.nupp",
     ["nupp.io.net.types"] = "/nupp/io/net/types.nupp",

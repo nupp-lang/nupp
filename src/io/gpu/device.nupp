@@ -1,0 +1,33 @@
+--[[
+`io.gpu.device` opens a compute device through the selected GPU provider.
+
+```nupp:fragment
+import io.gpu.device
+
+if device.available() then
+    local context = device.open()
+    context:synchronize()
+end
+```
+
+The context it returns is described in [](io.gpu). A program that only describes
+layouts or runs workgroups on the CPU imports `io.gpu` alone and loads no
+provider.
+]]
+import nupp.gpu.api
+import nupp.gpu.contracts.{Provider}
+
+local provider: Provider = require("nupp.runtime.bindings.gpu")
+
+--- Reports whether the selected provider can open a compute device now.
+---
+--- `open` raises when none can, so ask this first where a program has another
+--- way to run. Checking availability opens and closes a device.
+export function available(): boolean
+    return provider.available()
+end
+
+--- Opens a compute device through the selected provider.
+export function open(): api.Context
+    return provider.open()
+end

@@ -436,7 +436,7 @@ export const element = ffi.typeof<boolean>()
 end
 
 export function publicContext(open: any, check: any): nil
-    local gpu: any = loader("io.gpu")
+    local gpu: any = loader("io.gpu.device")
     local spec = publicSpec("uint32", ", delta: uint32", "input[index] + delta", {{kind = "uint32", word = 1}})
     -- Reuse the suite's adapter-availability policy before opening the public context.
     check(device.close(open()))
