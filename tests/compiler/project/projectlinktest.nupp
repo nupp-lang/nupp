@@ -376,15 +376,15 @@ function M.refusesAModuleUsedWithoutRequiringIt(): nil
         function(dir)
             local diags = checkFile(projectEnv(dir), dir .. "/src/use.nupp")
             testAssert.eq(#diags, 1, "reported once, not per use")
-            testAssert.eq(diags[1].code, "NUPP2120", "a missing require is reported")
+            testAssert.eq(diags[1].code, "NUPP2120", "a missing import is reported")
             testAssert.eq(
                 diags[1].severity,
                 "error",
                 "a build refuses it rather than deferring the failure to run time"
             )
             assert(
-                diags[1].message:find("require(\"lib.mathutil\")", 1, true),
-                "the message names the require to write: " .. diags[1].message
+                diags[1].message:find("import lib.mathutil", 1, true),
+                "the message names the import to write: " .. diags[1].message
             )
         end
     )
