@@ -2,16 +2,15 @@
 -- `WADD`, `WSUB` and `WMUL` forms wrap and the `SADD` form saturates
 -- instead. A handler raises where it fails, as nupp.runtime.core.gueststep does: a
 -- helper would be a leaf, which may not reach the frame.
-
-const declare = require("nupp.runtime.typed.declare")
-const native = require("nupp.runtime.vm.intrinsics")
-const slots = require("nupp.runtime.vm.slots")
-const ops = require("nupp.runtime.core.guestops")
-const context = require("nupp.runtime.core.context")
-const guesterrors = require("nupp.runtime.core.guesterrors")
-const guestscope = require("nupp.runtime.core.guestscope")
-const values = require("nupp.runtime.vm.values")
-local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+import nupp.runtime.typed.declare
+import nupp.runtime.vm.slots
+import nupp.runtime.core.context
+import nupp.runtime.core.guesterrors
+import nupp.runtime.core.guestscope
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestops
+import nupp.runtime.typed.handlers.fields
 
 --- `a = b op c`, by the operands' type: an integer form traps on overflow.
 export const ADD = declare.family({
@@ -131,19 +130,19 @@ export function addI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
-    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    local left = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fields.fieldC(pc))
     local sum = left + right
     -- Signed overflow: both operands' signs differ from the sum's.
     if ((left ~ sum) & (right ~ sum)) >> 63ULL ~= 0ULL then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), sum)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function waddI64(
@@ -154,10 +153,14 @@ export function waddI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local sum = slots.readIntegerBits(frame, ints, fieldB(pc)) + slots.readIntegerBits(frame, ints, fieldC(pc))
-    slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
+    local sum = slots.readIntegerBits(
+        frame,
+        ints,
+        fields.fieldB(pc)
+    ) + slots.readIntegerBits(frame, ints, fields.fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), sum)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function wsubI64(
@@ -168,10 +171,14 @@ export function wsubI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local difference = slots.readIntegerBits(frame, ints, fieldB(pc)) - slots.readIntegerBits(frame, ints, fieldC(pc))
-    slots.writeIntegerBits(frame, ints, fieldA(pc), difference)
+    local difference = slots.readIntegerBits(
+        frame,
+        ints,
+        fields.fieldB(pc)
+    ) - slots.readIntegerBits(frame, ints, fields.fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), difference)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function wmulI64(
@@ -182,10 +189,14 @@ export function wmulI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local product = slots.readIntegerBits(frame, ints, fieldB(pc)) * slots.readIntegerBits(frame, ints, fieldC(pc))
-    slots.writeIntegerBits(frame, ints, fieldA(pc), product)
+    local product = slots.readIntegerBits(
+        frame,
+        ints,
+        fields.fieldB(pc)
+    ) * slots.readIntegerBits(frame, ints, fields.fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), product)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function saddI64(
@@ -196,17 +207,17 @@ export function saddI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
-    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    local left = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fields.fieldC(pc))
     local sum = left + right
     -- An overflowed sum has both operands' sign, which picks the bound: the
     -- largest integer, and one past it, the least, when they are negative.
     if ((left ~ sum) & (right ~ sum)) >> 63ULL ~= 0ULL then
         sum = 0x7fffffffffffffffULL + (left >> 63ULL)
     end
-    slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), sum)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function subI64(
@@ -217,19 +228,19 @@ export function subI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
-    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    local left = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fields.fieldC(pc))
     local difference = left - right
     -- Signed overflow: the operands' signs differ and the result's is the right's.
     if ((left ~ right) & (left ~ difference)) >> 63ULL ~= 0ULL then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeIntegerBits(frame, ints, fieldA(pc), difference)
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), difference)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function mulI64(
@@ -240,29 +251,29 @@ export function mulI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readInteger(frame, ints, fieldB(pc))
-    local right = slots.readInteger(frame, ints, fieldC(pc))
-    local low = native.word(left) * native.word(right)
+    local left = slots.readInteger(frame, ints, fields.fieldB(pc))
+    local right = slots.readInteger(frame, ints, fields.fieldC(pc))
+    local low = intrinsics.word(left) * intrinsics.word(right)
     -- The wrapped product divides back to the right operand only when it fit;
     -- -1 times the least integer is the one case the division cannot test.
     if left == -1 then
-        if native.word(right) == 0x8000000000000000ULL then
+        if intrinsics.word(right) == 0x8000000000000000ULL then
             guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-            return native.fail()
+            return intrinsics.fail()
         end
     elseif left ~= 0 then
-        if native.index(low) // left ~= right then
+        if intrinsics.index(low) // left ~= right then
             guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-            return native.fail()
+            return intrinsics.fail()
         end
     end
-    slots.writeIntegerBits(frame, ints, fieldA(pc), low)
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), low)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function addF64(
@@ -276,11 +287,11 @@ export function addF64(
     slots.writeFloat(
         frame,
         floats,
-        fieldA(pc),
-        slots.readFloat(frame, floats, fieldB(pc)) + slots.readFloat(frame, floats, fieldC(pc))
+        fields.fieldA(pc),
+        slots.readFloat(frame, floats, fields.fieldB(pc)) + slots.readFloat(frame, floats, fields.fieldC(pc))
     )
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function subF64(
@@ -294,11 +305,11 @@ export function subF64(
     slots.writeFloat(
         frame,
         floats,
-        fieldA(pc),
-        slots.readFloat(frame, floats, fieldB(pc)) - slots.readFloat(frame, floats, fieldC(pc))
+        fields.fieldA(pc),
+        slots.readFloat(frame, floats, fields.fieldB(pc)) - slots.readFloat(frame, floats, fields.fieldC(pc))
     )
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function mulF64(
@@ -312,11 +323,11 @@ export function mulF64(
     slots.writeFloat(
         frame,
         floats,
-        fieldA(pc),
-        slots.readFloat(frame, floats, fieldB(pc)) * slots.readFloat(frame, floats, fieldC(pc))
+        fields.fieldA(pc),
+        slots.readFloat(frame, floats, fields.fieldB(pc)) * slots.readFloat(frame, floats, fields.fieldC(pc))
     )
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function divF64(
@@ -330,11 +341,11 @@ export function divF64(
     slots.writeFloat(
         frame,
         floats,
-        fieldA(pc),
-        slots.readFloat(frame, floats, fieldB(pc)) / slots.readFloat(frame, floats, fieldC(pc))
+        fields.fieldA(pc),
+        slots.readFloat(frame, floats, fields.fieldB(pc)) / slots.readFloat(frame, floats, fields.fieldC(pc))
     )
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function modI64(
@@ -345,22 +356,22 @@ export function modI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readInteger(frame, ints, fieldB(pc))
-    local right = slots.readInteger(frame, ints, fieldC(pc))
+    local left = slots.readInteger(frame, ints, fields.fieldB(pc))
+    local right = slots.readInteger(frame, ints, fields.fieldC(pc))
     if right == 0 then
         guesterrors.fault(ctx, guestscope.FAULT_MODZERO, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
     -- The smallest integer by -1 overflows the machine's remainder; it is 0.
     local remainder: int64 = 0
     if right ~= -1 then
         remainder = left % right
     end
-    slots.writeInteger(frame, ints, fieldA(pc), remainder)
+    slots.writeInteger(frame, ints, fields.fieldA(pc), remainder)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function idivI64(
@@ -371,28 +382,28 @@ export function idivI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local left = slots.readInteger(frame, ints, fieldB(pc))
-    local right = slots.readInteger(frame, ints, fieldC(pc))
+    local left = slots.readInteger(frame, ints, fields.fieldB(pc))
+    local right = slots.readInteger(frame, ints, fields.fieldC(pc))
     if right == 0 then
         guesterrors.fault(ctx, guestscope.FAULT_IDIVZERO, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
     if right == -1 then
-        if native.word(left) == 0x8000000000000000ULL then
+        if intrinsics.word(left) == 0x8000000000000000ULL then
             guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-            return native.fail()
+            return intrinsics.fail()
         end
-        slots.writeInteger(frame, ints, fieldA(pc), -left)
+        slots.writeInteger(frame, ints, fields.fieldA(pc), -left)
 
-        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+        return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
     end
-    slots.writeInteger(frame, ints, fieldA(pc), left // right)
+    slots.writeInteger(frame, ints, fields.fieldA(pc), left // right)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function negI64(
@@ -403,16 +414,16 @@ export function negI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local operand = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local operand = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
     if operand == 0x8000000000000000ULL then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+        return intrinsics.fail()
     end
-    slots.writeIntegerBits(frame, ints, fieldA(pc), 0ULL - operand)
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), 0ULL - operand)
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function negF64(
@@ -423,9 +434,9 @@ export function negF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    slots.writeFloat(frame, floats, fieldA(pc), -slots.readFloat(frame, floats, fieldB(pc)))
+    slots.writeFloat(frame, floats, fields.fieldA(pc), -slots.readFloat(frame, floats, fields.fieldB(pc)))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 -- The set bits of a word, counted by adding neighbouring fields in place,
@@ -448,10 +459,10 @@ export function popcntI32(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local operand = slots.readIntegerBits(frame, ints, fieldB(pc)) & 0xffffffffULL
-    slots.writeIntegerBits(frame, ints, fieldA(pc), bitCount(operand))
+    local operand = slots.readIntegerBits(frame, ints, fields.fieldB(pc)) & 0xffffffffULL
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), bitCount(operand))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function popcntI64(
@@ -462,8 +473,8 @@ export function popcntI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local operand = slots.readIntegerBits(frame, ints, fieldB(pc))
-    slots.writeIntegerBits(frame, ints, fieldA(pc), bitCount(operand))
+    local operand = slots.readIntegerBits(frame, ints, fields.fieldB(pc))
+    slots.writeIntegerBits(frame, ints, fields.fieldA(pc), bitCount(operand))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

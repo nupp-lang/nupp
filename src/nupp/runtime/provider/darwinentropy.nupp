@@ -1,7 +1,6 @@
 @!internal
 --[[macOS secure random bytes: `getentropy`, which fills at most 256 bytes a call.]]
-
-const entropybytes = require("nupp.runtime.provider.entropybytes")
+import nupp.runtime.provider.entropybytes
 
 cdef function getentropy(borrows buffer: uint8* countedBy(size), size: uint64): int32
 

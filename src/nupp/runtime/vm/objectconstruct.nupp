@@ -1,28 +1,28 @@
 -- These leaves initialize already allocated, exclusively borrowed objects.
 -- They neither allocate nor collect; the caller publishes roots before allocation
 -- and scans new reference-bearing objects when the marking phase requires it.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
 
 -- MAX refuses an unsupported kind or an extent the header cannot represent.
 export function constructorPayload(kind: uint64, count: uint64): uint64
-    local maximum: uint64 = values.LOW_WORD - native.sizeOf<heap.Header>()
+    local maximum: uint64 = values.LOW_WORD - intrinsics.sizeOf<heap.Header>()
     if kind == heap.KIND_STR then
-        local prefix = native.sizeOf<heap.StringBody>() + 1ULL
+        local prefix = intrinsics.sizeOf<heap.StringBody>() + 1ULL
         if count > maximum - prefix then
             return 0xffffffffffffffffULL
         end
         return prefix + count
     elseif kind == heap.KIND_CLOSURE then
-        local word = native.sizeOf<heap.CellBody>()
+        local word = intrinsics.sizeOf<heap.CellBody>()
         if count > maximum // word then
             return 0xffffffffffffffffULL
         end
         return count * word
     elseif kind == heap.KIND_RECORD then
-        local word = native.sizeOf<heap.CellBody>()
-        local tail = native.sizeOf<heap.RecordTail>()
+        local word = intrinsics.sizeOf<heap.CellBody>()
+        local tail = intrinsics.sizeOf<heap.RecordTail>()
         if count > (maximum - tail) // word then
             return 0xffffffffffffffffULL
         end
@@ -30,13 +30,13 @@ export function constructorPayload(kind: uint64, count: uint64): uint64
     elseif kind == heap.KIND_INTEGER then
         return 0ULL
     elseif kind == heap.KIND_STORAGE then
-        return native.sizeOf<heap.ValueArray>()
+        return intrinsics.sizeOf<heap.ValueArray>()
     elseif kind == heap.KIND_ITER then
-        return native.sizeOf<heap.IteratorBody>()
+        return intrinsics.sizeOf<heap.IteratorBody>()
     elseif kind == heap.KIND_CELL then
-        return native.sizeOf<heap.CellBody>()
+        return intrinsics.sizeOf<heap.CellBody>()
     elseif kind == heap.KIND_SLICE then
-        return native.sizeOf<heap.SliceBody>()
+        return intrinsics.sizeOf<heap.SliceBody>()
     end
 
     return 0xffffffffffffffffULL
@@ -47,36 +47,36 @@ export function stringInitialize(header: voidptr, count: uint64): uint64
     if payload == 0xffffffffffffffffULL then
         return 1ULL
     end
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_STR then
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_STR then
         return 1ULL
     end
-    if native.word(native.load32(header, native.fieldOffset<heap.Header>("size")))
-        & values.LOW_WORD ~= native.sizeOf<heap.Header>() + payload
+    if intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("size")))
+        & values.LOW_WORD ~= intrinsics.sizeOf<heap.Header>() + payload
     then
         return 1ULL
     end
-    local body = native.offset(header, native.index(native.sizeOf<heap.Header>()))
-    local bytes = native.offset(body, native.index(native.sizeOf<heap.StringBody>()))
-    native.store64(body, native.fieldOffset<heap.StringBody>("hash"), 0ULL)
-    native.store8(bytes, native.index(count), 0ULL)
-    native.storePointer(header, native.fieldOffset<heap.Header>("auxPtr"), bytes)
-    native.store64(header, native.fieldOffset<heap.Header>("auxLen"), count)
+    local body = intrinsics.offset(header, intrinsics.index(intrinsics.sizeOf<heap.Header>()))
+    local bytes = intrinsics.offset(body, intrinsics.index(intrinsics.sizeOf<heap.StringBody>()))
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.StringBody>("hash"), 0ULL)
+    intrinsics.store8(bytes, intrinsics.index(count), 0ULL)
+    intrinsics.storePointer(header, intrinsics.fieldOffset<heap.Header>("auxPtr"), bytes)
+    intrinsics.store64(header, intrinsics.fieldOffset<heap.Header>("auxLen"), count)
 
     return 0ULL
 end
 
 export function cellInitialize(header: voidptr, value: uint64): uint64
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CELL then
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CELL then
         return 1ULL
     end
-    if native.word(native.load32(header, native.fieldOffset<heap.Header>("size")))
-        & values.LOW_WORD ~= native.sizeOf<heap.Header>() + native.sizeOf<heap.CellBody>()
+    if intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("size")))
+        & values.LOW_WORD ~= intrinsics.sizeOf<heap.Header>() + intrinsics.sizeOf<heap.CellBody>()
     then
         return 1ULL
     end
-    local body = native.offset(header, native.index(native.sizeOf<heap.Header>()))
-    native.store64(body, native.fieldOffset<heap.CellBody>("value"), value)
-    native.store64(header, native.fieldOffset<heap.Header>("auxLen"), 1ULL)
+    local body = intrinsics.offset(header, intrinsics.index(intrinsics.sizeOf<heap.Header>()))
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.CellBody>("value"), value)
+    intrinsics.store64(header, intrinsics.fieldOffset<heap.Header>("auxLen"), 1ULL)
 
     return 0ULL
 end
@@ -89,23 +89,23 @@ export function closureInitialize(header: voidptr, functionId: uint64, captures:
     if functionId > values.LOW_WORD then
         return 1ULL
     end
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE then
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE then
         return 1ULL
     end
-    if native.word(native.load32(header, native.fieldOffset<heap.Header>("size")))
-        & values.LOW_WORD ~= native.sizeOf<heap.Header>() + payload
+    if intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("size")))
+        & values.LOW_WORD ~= intrinsics.sizeOf<heap.Header>() + payload
     then
         return 1ULL
     end
-    local body = native.offset(header, native.index(native.sizeOf<heap.Header>()))
+    local body = intrinsics.offset(header, intrinsics.index(intrinsics.sizeOf<heap.Header>()))
     local index: uint64 = 0ULL
     while index < count do
-        local offset = native.index(index * native.sizeOf<heap.CellBody>())
-        native.store64(body, offset, native.load64(captures, offset))
+        local offset = intrinsics.index(index * intrinsics.sizeOf<heap.CellBody>())
+        intrinsics.store64(body, offset, intrinsics.load64(captures, offset))
         index = index + 1ULL
     end
-    native.store32(header, native.fieldOffset<heap.Header>("aux"), native.index(functionId))
-    native.store64(header, native.fieldOffset<heap.Header>("auxLen"), count)
+    intrinsics.store32(header, intrinsics.fieldOffset<heap.Header>("aux"), intrinsics.index(functionId))
+    intrinsics.store64(header, intrinsics.fieldOffset<heap.Header>("auxLen"), count)
 
     return 0ULL
 end
@@ -123,8 +123,8 @@ export function sliceInitialize(header: voidptr, source: uint64, offset: uint64,
     if offset > values.LOW_WORD then
         return 1ULL
     end
-    local sourceHeader = native.pointer(source & values.PAYLOAD)
-    local sourceLength = native.load64(sourceHeader, native.fieldOffset<heap.Header>("auxLen"))
+    local sourceHeader = intrinsics.pointer(source & values.PAYLOAD)
+    local sourceLength = intrinsics.load64(sourceHeader, intrinsics.fieldOffset<heap.Header>("auxLen"))
     if offset > sourceLength then
         return 1ULL
     end
@@ -133,36 +133,39 @@ export function sliceInitialize(header: voidptr, source: uint64, offset: uint64,
     end
     local base: uint64 = source
     local totalOffset: uint64 = offset
-    if native.word(native.load8(sourceHeader, native.fieldOffset<heap.Header>("kind"))) == heap.KIND_SLICE then
-        local sourceBody = native.offset(sourceHeader, native.index(native.sizeOf<heap.Header>()))
-        base = native.load64(sourceBody, native.fieldOffset<heap.SliceBody>("source"))
+    if intrinsics.word(
+        intrinsics.load8(sourceHeader, intrinsics.fieldOffset<heap.Header>("kind"))
+    ) == heap.KIND_SLICE then
+        local sourceBody = intrinsics.offset(sourceHeader, intrinsics.index(intrinsics.sizeOf<heap.Header>()))
+        base = intrinsics.load64(sourceBody, intrinsics.fieldOffset<heap.SliceBody>("source"))
         totalOffset = totalOffset + (
-            native.word(native.load32(sourceBody, native.fieldOffset<heap.SliceBody>("offset"))) & values.LOW_WORD
+            intrinsics.word(intrinsics.load32(sourceBody, intrinsics.fieldOffset<heap.SliceBody>("offset")))
+            & values.LOW_WORD
         )
         if totalOffset > values.LOW_WORD then
             return 1ULL
         end
     end
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_SLICE then
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_SLICE then
         return 1ULL
     end
-    if native.word(native.load32(header, native.fieldOffset<heap.Header>("size")))
-        & values.LOW_WORD ~= native.sizeOf<heap.Header>() + native.sizeOf<heap.SliceBody>()
+    if intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("size")))
+        & values.LOW_WORD ~= intrinsics.sizeOf<heap.Header>() + intrinsics.sizeOf<heap.SliceBody>()
     then
         return 1ULL
     end
-    local body = native.offset(header, native.index(native.sizeOf<heap.Header>()))
-    native.store64(body, native.fieldOffset<heap.SliceBody>("source"), base)
-    native.store32(body, native.fieldOffset<heap.SliceBody>("offset"), native.index(totalOffset))
-    native.store32(body, native.fieldOffset<heap.SliceBody>("length"), native.index(count))
-    local baseHeader = native.pointer(base & values.PAYLOAD)
-    local bytes = native.loadPointer(baseHeader, native.fieldOffset<heap.Header>("auxPtr"))
-    native.storePointer(
+    local body = intrinsics.offset(header, intrinsics.index(intrinsics.sizeOf<heap.Header>()))
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.SliceBody>("source"), base)
+    intrinsics.store32(body, intrinsics.fieldOffset<heap.SliceBody>("offset"), intrinsics.index(totalOffset))
+    intrinsics.store32(body, intrinsics.fieldOffset<heap.SliceBody>("length"), intrinsics.index(count))
+    local baseHeader = intrinsics.pointer(base & values.PAYLOAD)
+    local bytes = intrinsics.loadPointer(baseHeader, intrinsics.fieldOffset<heap.Header>("auxPtr"))
+    intrinsics.storePointer(
         header,
-        native.fieldOffset<heap.Header>("auxPtr"),
-        native.offset(bytes, native.index(totalOffset))
+        intrinsics.fieldOffset<heap.Header>("auxPtr"),
+        intrinsics.offset(bytes, intrinsics.index(totalOffset))
     )
-    native.store64(header, native.fieldOffset<heap.Header>("auxLen"), count)
+    intrinsics.store64(header, intrinsics.fieldOffset<heap.Header>("auxLen"), count)
 
     return 0ULL
 end
@@ -179,44 +182,44 @@ export function recordInitialize(header: voidptr, owner: uint64, shape: uint64, 
     if shape > values.LOW_WORD then
         return 1ULL
     end
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_RECORD then
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_RECORD then
         return 1ULL
     end
-    if native.word(native.load32(header, native.fieldOffset<heap.Header>("size")))
-        & values.LOW_WORD ~= native.sizeOf<heap.Header>() + payload
+    if intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("size")))
+        & values.LOW_WORD ~= intrinsics.sizeOf<heap.Header>() + payload
     then
         return 1ULL
     end
-    local body = native.offset(header, native.index(native.sizeOf<heap.Header>()))
+    local body = intrinsics.offset(header, intrinsics.index(intrinsics.sizeOf<heap.Header>()))
     local i: uint64 = 0ULL
     while i < count do
-        native.store64(body, native.index(i * native.sizeOf<heap.CellBody>()), values.NIL)
+        intrinsics.store64(body, intrinsics.index(i * intrinsics.sizeOf<heap.CellBody>()), values.NIL)
         i = i + 1ULL
     end
-    local tail = native.offset(body, native.index(count * native.sizeOf<heap.CellBody>()))
-    native.store64(tail, native.fieldOffset<heap.RecordTail>("arrayOwner"), owner)
-    native.store64(tail, native.fieldOffset<heap.RecordTail>("arrayPtr"), 0ULL)
-    native.store64(tail, native.fieldOffset<heap.RecordTail>("arrayLen"), 0ULL)
-    native.store64(tail, native.fieldOffset<heap.RecordTail>("arrayCap"), 0ULL)
-    native.store64(tail, native.fieldOffset<heap.RecordTail>("extra"), 0ULL)
-    native.store32(header, native.fieldOffset<heap.Header>("aux"), native.index(shape))
-    native.store64(header, native.fieldOffset<heap.Header>("auxLen"), count)
+    local tail = intrinsics.offset(body, intrinsics.index(count * intrinsics.sizeOf<heap.CellBody>()))
+    intrinsics.store64(tail, intrinsics.fieldOffset<heap.RecordTail>("arrayOwner"), owner)
+    intrinsics.store64(tail, intrinsics.fieldOffset<heap.RecordTail>("arrayPtr"), 0ULL)
+    intrinsics.store64(tail, intrinsics.fieldOffset<heap.RecordTail>("arrayLen"), 0ULL)
+    intrinsics.store64(tail, intrinsics.fieldOffset<heap.RecordTail>("arrayCap"), 0ULL)
+    intrinsics.store64(tail, intrinsics.fieldOffset<heap.RecordTail>("extra"), 0ULL)
+    intrinsics.store32(header, intrinsics.fieldOffset<heap.Header>("aux"), intrinsics.index(shape))
+    intrinsics.store64(header, intrinsics.fieldOffset<heap.Header>("auxLen"), count)
 
     return 0ULL
 end
 
 -- Every word is a valid signed integer payload; no floating conversion occurs.
 export function integerInitialize(header: voidptr, bits: uint64): uint64
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_INTEGER then
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_INTEGER then
         return 1ULL
     end
-    if native.word(native.load32(header, native.fieldOffset<heap.Header>("size")))
-        & values.LOW_WORD ~= native.sizeOf<heap.Header>()
+    if intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("size")))
+        & values.LOW_WORD ~= intrinsics.sizeOf<heap.Header>()
     then
         return 1ULL
     end
-    native.store32(header, native.fieldOffset<heap.Header>("aux"), 0)
-    native.store64(header, native.fieldOffset<heap.Header>("auxLen"), bits)
+    intrinsics.store32(header, intrinsics.fieldOffset<heap.Header>("aux"), 0)
+    intrinsics.store64(header, intrinsics.fieldOffset<heap.Header>("auxLen"), bits)
 
     return 0ULL
 end
@@ -234,18 +237,18 @@ export function iteratorInitialize(
     if kind > 0xffULL then
         return 1ULL
     end
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_ITER then
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_ITER then
         return 1ULL
     end
-    if native.word(native.load32(header, native.fieldOffset<heap.Header>("size")))
-        & values.LOW_WORD ~= native.sizeOf<heap.Header>() + native.sizeOf<heap.IteratorBody>()
+    if intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("size")))
+        & values.LOW_WORD ~= intrinsics.sizeOf<heap.Header>() + intrinsics.sizeOf<heap.IteratorBody>()
     then
         return 1ULL
     end
-    local owner = native.load64(keys, native.fieldOffset<heap.ValueArray>("owner"))
-    local base = native.load64(keys, native.fieldOffset<heap.ValueArray>("base"))
-    local length = native.load64(keys, native.fieldOffset<heap.ValueArray>("length"))
-    local capacity = native.load64(keys, native.fieldOffset<heap.ValueArray>("capacity"))
+    local owner = intrinsics.load64(keys, intrinsics.fieldOffset<heap.ValueArray>("owner"))
+    local base = intrinsics.load64(keys, intrinsics.fieldOffset<heap.ValueArray>("base"))
+    local length = intrinsics.load64(keys, intrinsics.fieldOffset<heap.ValueArray>("length"))
+    local capacity = intrinsics.load64(keys, intrinsics.fieldOffset<heap.ValueArray>("capacity"))
     if owner == 0ULL then
         return 1ULL
     end
@@ -257,43 +260,43 @@ export function iteratorInitialize(
             return 1ULL
         end
     end
-    local body = native.offset(header, native.index(native.sizeOf<heap.Header>()))
-    native.store64(body, native.fieldOffset<heap.IteratorBody>("object"), object)
-    native.store64(body, native.fieldOffset<heap.IteratorBody>("pattern"), pattern)
-    native.store64(body, native.fieldOffset<heap.IteratorBody>("position"), 0ULL)
-    native.store64(body, native.fieldOffset<heap.IteratorBody>("keysOwner"), owner)
-    native.store64(body, native.fieldOffset<heap.IteratorBody>("keysPtr"), base)
-    native.store64(body, native.fieldOffset<heap.IteratorBody>("keysLen"), length)
-    native.store64(body, native.fieldOffset<heap.IteratorBody>("keysCap"), capacity)
-    native.store32(header, native.fieldOffset<heap.Header>("aux"), native.index(kind))
-    native.store64(header, native.fieldOffset<heap.Header>("auxPtr"), base)
-    native.store64(header, native.fieldOffset<heap.Header>("auxLen"), length)
-    native.store64(keys, native.fieldOffset<heap.ValueArray>("base"), 0ULL)
-    native.store64(keys, native.fieldOffset<heap.ValueArray>("length"), 0ULL)
-    native.store64(keys, native.fieldOffset<heap.ValueArray>("capacity"), 0ULL)
+    local body = intrinsics.offset(header, intrinsics.index(intrinsics.sizeOf<heap.Header>()))
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.IteratorBody>("object"), object)
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.IteratorBody>("pattern"), pattern)
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.IteratorBody>("position"), 0ULL)
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.IteratorBody>("keysOwner"), owner)
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.IteratorBody>("keysPtr"), base)
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.IteratorBody>("keysLen"), length)
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.IteratorBody>("keysCap"), capacity)
+    intrinsics.store32(header, intrinsics.fieldOffset<heap.Header>("aux"), intrinsics.index(kind))
+    intrinsics.store64(header, intrinsics.fieldOffset<heap.Header>("auxPtr"), base)
+    intrinsics.store64(header, intrinsics.fieldOffset<heap.Header>("auxLen"), length)
+    intrinsics.store64(keys, intrinsics.fieldOffset<heap.ValueArray>("base"), 0ULL)
+    intrinsics.store64(keys, intrinsics.fieldOffset<heap.ValueArray>("length"), 0ULL)
+    intrinsics.store64(keys, intrinsics.fieldOffset<heap.ValueArray>("capacity"), 0ULL)
 
     return 0ULL
 end
 
 export function iteratorRefresh(header: voidptr): uint64
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_ITER then
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_ITER then
         return 1ULL
     end
-    if native.word(native.load32(header, native.fieldOffset<heap.Header>("size")))
-        & values.LOW_WORD ~= native.sizeOf<heap.Header>() + native.sizeOf<heap.IteratorBody>()
+    if intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("size")))
+        & values.LOW_WORD ~= intrinsics.sizeOf<heap.Header>() + intrinsics.sizeOf<heap.IteratorBody>()
     then
         return 1ULL
     end
-    local body = native.offset(header, native.index(native.sizeOf<heap.Header>()))
-    native.store64(
+    local body = intrinsics.offset(header, intrinsics.index(intrinsics.sizeOf<heap.Header>()))
+    intrinsics.store64(
         header,
-        native.fieldOffset<heap.Header>("auxPtr"),
-        native.load64(body, native.fieldOffset<heap.IteratorBody>("keysPtr"))
+        intrinsics.fieldOffset<heap.Header>("auxPtr"),
+        intrinsics.load64(body, intrinsics.fieldOffset<heap.IteratorBody>("keysPtr"))
     )
-    native.store64(
+    intrinsics.store64(
         header,
-        native.fieldOffset<heap.Header>("auxLen"),
-        native.load64(body, native.fieldOffset<heap.IteratorBody>("keysLen"))
+        intrinsics.fieldOffset<heap.Header>("auxLen"),
+        intrinsics.load64(body, intrinsics.fieldOffset<heap.IteratorBody>("keysLen"))
     )
 
     return 0ULL
@@ -303,18 +306,18 @@ end
 -- arrays, but these words are never managed children, regardless of their bits.
 -- The caller prepares its zeroed words before publishing a managed header.
 export function storageInitialize(header: voidptr, words: voidptr): uint64
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_STORAGE then
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_STORAGE then
         return 1ULL
     end
-    if native.word(native.load32(header, native.fieldOffset<heap.Header>("size")))
-        & values.LOW_WORD ~= native.sizeOf<heap.Header>() + native.sizeOf<heap.ValueArray>()
+    if intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("size")))
+        & values.LOW_WORD ~= intrinsics.sizeOf<heap.Header>() + intrinsics.sizeOf<heap.ValueArray>()
     then
         return 1ULL
     end
-    local owner = native.load64(words, native.fieldOffset<heap.ValueArray>("owner"))
-    local base = native.load64(words, native.fieldOffset<heap.ValueArray>("base"))
-    local length = native.load64(words, native.fieldOffset<heap.ValueArray>("length"))
-    local capacity = native.load64(words, native.fieldOffset<heap.ValueArray>("capacity"))
+    local owner = intrinsics.load64(words, intrinsics.fieldOffset<heap.ValueArray>("owner"))
+    local base = intrinsics.load64(words, intrinsics.fieldOffset<heap.ValueArray>("base"))
+    local length = intrinsics.load64(words, intrinsics.fieldOffset<heap.ValueArray>("length"))
+    local capacity = intrinsics.load64(words, intrinsics.fieldOffset<heap.ValueArray>("capacity"))
     if owner == 0ULL then
         return 1ULL
     end
@@ -326,39 +329,39 @@ export function storageInitialize(header: voidptr, words: voidptr): uint64
             return 1ULL
         end
     end
-    local body = native.offset(header, native.index(native.sizeOf<heap.Header>()))
-    native.store64(body, native.fieldOffset<heap.ValueArray>("owner"), owner)
-    native.store64(body, native.fieldOffset<heap.ValueArray>("base"), base)
-    native.store64(body, native.fieldOffset<heap.ValueArray>("length"), length)
-    native.store64(body, native.fieldOffset<heap.ValueArray>("capacity"), capacity)
-    native.store64(header, native.fieldOffset<heap.Header>("auxPtr"), base)
-    native.store64(header, native.fieldOffset<heap.Header>("auxLen"), length)
-    native.store64(words, native.fieldOffset<heap.ValueArray>("base"), 0ULL)
-    native.store64(words, native.fieldOffset<heap.ValueArray>("length"), 0ULL)
-    native.store64(words, native.fieldOffset<heap.ValueArray>("capacity"), 0ULL)
+    local body = intrinsics.offset(header, intrinsics.index(intrinsics.sizeOf<heap.Header>()))
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.ValueArray>("owner"), owner)
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.ValueArray>("base"), base)
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.ValueArray>("length"), length)
+    intrinsics.store64(body, intrinsics.fieldOffset<heap.ValueArray>("capacity"), capacity)
+    intrinsics.store64(header, intrinsics.fieldOffset<heap.Header>("auxPtr"), base)
+    intrinsics.store64(header, intrinsics.fieldOffset<heap.Header>("auxLen"), length)
+    intrinsics.store64(words, intrinsics.fieldOffset<heap.ValueArray>("base"), 0ULL)
+    intrinsics.store64(words, intrinsics.fieldOffset<heap.ValueArray>("length"), 0ULL)
+    intrinsics.store64(words, intrinsics.fieldOffset<heap.ValueArray>("capacity"), 0ULL)
 
     return 0ULL
 end
 
 export function storageRefresh(header: voidptr): uint64
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_STORAGE then
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_STORAGE then
         return 1ULL
     end
-    if native.word(native.load32(header, native.fieldOffset<heap.Header>("size")))
-        & values.LOW_WORD ~= native.sizeOf<heap.Header>() + native.sizeOf<heap.ValueArray>()
+    if intrinsics.word(intrinsics.load32(header, intrinsics.fieldOffset<heap.Header>("size")))
+        & values.LOW_WORD ~= intrinsics.sizeOf<heap.Header>() + intrinsics.sizeOf<heap.ValueArray>()
     then
         return 1ULL
     end
-    local body = native.offset(header, native.index(native.sizeOf<heap.Header>()))
-    native.store64(
+    local body = intrinsics.offset(header, intrinsics.index(intrinsics.sizeOf<heap.Header>()))
+    intrinsics.store64(
         header,
-        native.fieldOffset<heap.Header>("auxPtr"),
-        native.load64(body, native.fieldOffset<heap.ValueArray>("base"))
+        intrinsics.fieldOffset<heap.Header>("auxPtr"),
+        intrinsics.load64(body, intrinsics.fieldOffset<heap.ValueArray>("base"))
     )
-    native.store64(
+    intrinsics.store64(
         header,
-        native.fieldOffset<heap.Header>("auxLen"),
-        native.load64(body, native.fieldOffset<heap.ValueArray>("length"))
+        intrinsics.fieldOffset<heap.Header>("auxLen"),
+        intrinsics.load64(body, intrinsics.fieldOffset<heap.ValueArray>("length"))
     )
 
     return 0ULL

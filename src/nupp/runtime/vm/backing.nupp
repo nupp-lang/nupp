@@ -2,14 +2,14 @@
 -- arena outlive every allocation. Growth never collects or calls guest code. An
 -- owner may be a table on a data stack, whose backing is there with it
 -- (nupp.runtime.core.framedbacking).
-const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const os = require("nupp.runtime.vm.os")
-const framedbacking = require("nupp.runtime.core.framedbacking")
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.os
+import nupp.runtime.core.framedbacking
+import nupp.runtime.vm.intrinsics
 
 export function wordBackingPrefix(): uint64
-    return native.sizeOf<arena.WordBacking>()
+    return intrinsics.sizeOf<arena.WordBacking>()
 end
 
 export function wordBackingMaximum(): uint64
@@ -28,8 +28,8 @@ export function wordBackingTake(owner: heap.Heap*, capacity: uint64): uint64
     if capacity > wordBackingMaximum() then
         return 0ULL
     end
-    if framedbacking.framed(native.address(owner as voidptr)) then
-        return framedbacking.take(native.address(owner as voidptr), capacity)
+    if framedbacking.framed(intrinsics.address(owner as voidptr)) then
+        return framedbacking.take(intrinsics.address(owner as voidptr), capacity)
     end
     @unsafe do
         local bytes = capacity * 8ULL + wordBackingPrefix()
@@ -46,16 +46,16 @@ export function wordBackingTake(owner: heap.Heap*, capacity: uint64): uint64
                 end
                 class = class + 1ULL
             end
-            local at = native.index(class * native.sizeOf<heap.ArrayPoolSlot>())
-            local poolAddress = native.load64(native.pointer(owner.arrayPools), at)
+            local at = intrinsics.index(class * intrinsics.sizeOf<heap.ArrayPoolSlot>())
+            local poolAddress = intrinsics.load64(intrinsics.pointer(owner.arrayPools), at)
             if poolAddress == 0ULL then
                 poolAddress = arena.wordPool(owner.grayPool.arena, room * 8ULL + wordBackingPrefix())
                 if poolAddress == 0ULL then
                     return 0ULL
                 end
-                native.store64(native.pointer(owner.arrayPools), at, poolAddress)
+                intrinsics.store64(intrinsics.pointer(owner.arrayPools), at, poolAddress)
             end
-            return arena.takeWordBacking(native.pointer(poolAddress) as arena.WordPool*)
+            return arena.takeWordBacking(intrinsics.pointer(poolAddress) as arena.WordPool*)
         end
         local page = os.pageSize()
         local mapped = (bytes + page - 1ULL) & ~(page - 1ULL)
@@ -66,6 +66,6 @@ export function wordBackingTake(owner: heap.Heap*, capacity: uint64): uint64
         local prefix = raw as arena.WordBacking*
         prefix.pool = 0ULL
         prefix.mapped = mapped
-        return native.address(raw as voidptr) + wordBackingPrefix()
+        return intrinsics.address(raw as voidptr) + wordBackingPrefix()
     end
 end

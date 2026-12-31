@@ -1,8 +1,7 @@
 @!internal
+import nupp.runtime.provider.coremarkdown
 
-const provider = require("nupp.runtime.provider.coremarkdown")
-
-export const open = provider.open
-export const available = provider.available
-export const render = provider.render
-export const unavailable = provider.unavailable
+export const open = coremarkdown.open
+export const available = coremarkdown.available
+export const render = coremarkdown.render
+export const unavailable = coremarkdown.unavailable

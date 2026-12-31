@@ -18,14 +18,13 @@ The browser host must install its effect transport before consumers load
 [](coroutine). Handler, source, and waiting state stays local to each Lua
 state, and scheduling operations never resolve the service again.
 ]]
+import nupp.runtime.browser.effects
+import nupp.suspension.internal.coroutines
+import nupp.internal.metatable
+import assert
+import nupp.suspension.contracts
 
-const assert2 = require("assert")
-
-local effects = require("nupp.runtime.browser.effects")
-local contract = require("nupp.suspension.contracts")
 -- Plain threads: the VM's owned coroutines cannot be kept in `_installed`.
-local coroutines = require("nupp.suspension.internal.coroutines")
-local metatable = require("nupp.internal.metatable")
 local suspension = {}
 local running = coroutine.running
 local sources: {any} = {}
@@ -46,12 +45,12 @@ local turnRemaining: integer = ACTIVATIONS_PER_TURN
 local turnHost: any = nil
 local turnGeneration: integer = -1
 
-type suspension.Source = contract.Source
-suspension.Source = contract.Source
+type suspension.Source = contracts.Source
+suspension.Source = contracts.Source
 
 -- The registration's own state lives on the table rather than on the record, which
 -- declares only what a holder may read. Nothing outside this file reads these.
-local sourcerelease: @nosuspend function(contract.Source): nil = function(self: contract.Source): nil
+local sourcerelease: @nosuspend function(contracts.Source): nil = function(self: contracts.Source): nil
     const registration = self as any
     if registration._released then
         return
@@ -66,11 +65,11 @@ local sourcerelease: @nosuspend function(contract.Source): nil = function(self: 
     end
 end
 
-type suspension.Context = contract.Context
-suspension.Context = contract.Context
+type suspension.Context = contracts.Context
+suspension.Context = contracts.Context
 
 local function contextsource(
-    self: contract.Context,
+    self: contracts.Context,
     name: string,
     order: integer,
     poller: function(): integer,
@@ -78,7 +77,7 @@ local function contextsource(
     active: (function(suspension.Source): boolean)?
 ): suspension.Source
     local source = suspension.source(name, order, poller, waiter, active)
-    local associated = assert2((self as any)._associated)
+    local associated = assert((self as any)._associated)
     associated[#associated + 1] = source
     local owned = ownedSources[self]
     if owned == nil then
@@ -90,15 +89,15 @@ local function contextsource(
     return source
 end
 
-local function contextuses(self: contract.Context, source: suspension.Source): nil
+local function contextuses(self: contracts.Context, source: suspension.Source): nil
     if source == nil or (source as any)._released then
         error("nupp: cannot use a released readiness source", 2)
     end
-    local associated = assert2((self as any)._associated)
+    local associated = assert((self as any)._associated)
     associated[#associated + 1] = source
 end
 
-local function releaseOwned(context: contract.Context): nil
+local function releaseOwned(context: contracts.Context): nil
     local owned = ownedSources[context]
     if owned == nil then
         return
@@ -111,7 +110,7 @@ end
 
 -- Not a context member: whether a park is permitted belongs to the handler in force,
 -- which `cansuspend` answers.
-local function contextcanPark(self: contract.Context): boolean
+local function contextcanPark(self: contracts.Context): boolean
     const handler = (self as any)._handler
     if handler == nil then
         return effects.canPark()
@@ -120,14 +119,14 @@ local function contextcanPark(self: contract.Context): boolean
     return handler.canpark == nil or handler:canpark() ~= false
 end
 
-type suspension.Waiting = contract.Waiting
-suspension.Waiting = contract.Waiting
+type suspension.Waiting = contracts.Waiting
+suspension.Waiting = contracts.Waiting
 
-local function waitingready(self: contract.Waiting): boolean
+local function waitingready(self: contracts.Waiting): boolean
     return (self as any)._state.ready
 end
 
-local function waitingonResume(self: contract.Waiting, wake: function(): nil): nil
+local function waitingonResume(self: contracts.Waiting, wake: function(): nil): nil
     -- Settle-safe, as the native provider is: a wait that has already settled wakes
     -- its scheduler now rather than storing a waker nothing will fire, so a handler
     -- may arm once and then yield until ready.
@@ -140,11 +139,11 @@ local function waitingonResume(self: contract.Waiting, wake: function(): nil): n
     state.wake = wake
 end
 
-type suspension.Handler = contract.Handler
-suspension.Handler = contract.Handler
+type suspension.Handler = contracts.Handler
+suspension.Handler = contracts.Handler
 
-type suspension.Installed = contract.Installed
-suspension.Installed = contract.Installed
+type suspension.Installed = contracts.Installed
+suspension.Installed = contracts.Installed
 
 local function attempted(firstError: any, callback: any, argument: any): any
     local ok, problem = pcall(callback, argument)
@@ -401,7 +400,7 @@ function suspension.source(
     active: (function(suspension.Source): boolean)?
 ): suspension.Source
     sourceSequence = sourceSequence + 1
-    local source = contract.Source(release = sourcerelease, name = name, order = order, wait = waiter, active = active)
+    local source = contracts.Source(release = sourcerelease, name = name, order = order, wait = waiter, active = active)
     const registration = source as any
     registration._sequence = sourceSequence
     registration._poller = poller
@@ -504,11 +503,11 @@ function suspension.derive(
     ready: function(): boolean,
     arm: function(function(): nil): nil
 ): suspension.Waiting
-    local derived = contract.Waiting(
-        ready = function(_: contract.Waiting): boolean
+    local derived = contracts.Waiting(
+        ready = function(_: contracts.Waiting): boolean
             return base:ready() or ready()
         end,
-        onresume = function(_: contract.Waiting, wake: function(): nil): nil
+        onresume = function(_: contracts.Waiting, wake: function(): nil): nil
             -- Once per registration: both halves can settle in the same turn, and a
             -- scheduler queued twice for one park would run the second activation
             -- against a wait that is already over.
@@ -561,7 +560,7 @@ function suspension.suspend<T>(
         end
     end
 
-    local context = contract.Context(source = contextsource, uses = contextuses)
+    local context = contracts.Context(source = contextsource, uses = contextuses)
     const scoped = context as any
     scoped._handler = current
     scoped._associated = {}
@@ -616,7 +615,7 @@ function suspension.suspend<T>(
 
         extent._parks[ticket] = true
     end
-    local waiting = contract.Waiting(ready = waitingready, onresume = waitingonResume, operation = operation)
+    local waiting = contracts.Waiting(ready = waitingready, onresume = waitingonResume, operation = operation)
     const settlement = waiting as any
     settlement._state = state
     local parked: boolean, problem: any
@@ -654,12 +653,12 @@ end
 -- What `install` and `installdriver` share. A driver differs only in not bounding a
 -- host turn, which is one flag in the extent's own state rather than a parameter
 -- either entry point asks its caller about.
-local function installHandler(value: suspension.Handler, transparent: boolean): affine(contract.Installed)
+local function installHandler(value: suspension.Handler, transparent: boolean): affine(contracts.Installed)
     local coroutine = running()
     local previous = coroutine == nil and suspension._main or suspension._installed[coroutine]
     -- The close runs the handler's shutdown and the pumps, which the checker cannot
     -- prove non-suspending; the contract promises it, as it does for any provider.
-    local owned = contract.Installed(close = closeInstallation as any, handler = value)
+    local owned = contracts.Installed(close = closeInstallation as any, handler = value)
     -- The coroutine's slot keeps the record as well as the caller, who holds the one
     -- obligation to close it. The extent's own state is written here rather than
     -- declared on the record, because nothing outside this file reads it.
@@ -676,16 +675,16 @@ local function installHandler(value: suspension.Handler, transparent: boolean): 
         suspension._installed[coroutine] = installed
     end
 
-    return installed as contract.Installed
+    return installed as contracts.Installed
 end
 
 --- Installs `value` for suspensions performed on this coroutine.
-function suspension.install(value: suspension.Handler): affine(contract.Installed)
+function suspension.install(value: suspension.Handler): affine(contracts.Installed)
     return installHandler(value, false)
 end
 
 --- Installs a driver's handler, which stands in front of a host rather than being one.
-function suspension.installdriver(value: suspension.Handler): affine(contract.Installed)
+function suspension.installdriver(value: suspension.Handler): affine(contracts.Installed)
     return installHandler(value, true)
 end
 
@@ -699,5 +698,5 @@ function suspension.create<A..., R...>(body: function(A...): R...): thread
     return co
 end
 
-local _checked: contract.Provider = suspension
+local _checked: contracts.Provider = suspension
 return suspension as {[string]: any}

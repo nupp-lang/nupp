@@ -15,12 +15,11 @@ exit yet, so bytes held past a call would be lost by a program that ends
 without closing its file, where Lua's state closing (or C's `exit`) writes
 them. `setvbuf("no")` writes each value as it comes.
 ]]
-
-const files = require("nupp.runtime.files")
-const luaargs = require("nupp.runtime.luaargs")
-const hostcalls = require("nupp.runtime.hostcalls")
-const transfers = require("nupp.runtime.filetransfers")
-local metatable = require("nupp.internal.metatable")
+import nupp.runtime.files
+import nupp.runtime.luaargs
+import nupp.runtime.hostcalls
+import nupp.internal.metatable
+import nupp.runtime.filetransfers
 
 -- The bytes a read asks the file for at a time, as stdio's buffer holds.
 const BUFFER = 4096
@@ -164,7 +163,7 @@ end
 
 export function openFile(path: string, mode: string, access: integer): (integer?, integer?, boolean)
     if checkpointFiles then
-        local handle, why = transfers.openStream(path, mode, access)
+        local handle, why = filetransfers.openStream(path, mode, access)
         return handle, why, true
     end
     local opened = files.open(path, access)
@@ -174,7 +173,7 @@ end
 
 local function descriptorOf(stream: Stream, take: boolean?): integer
     if stream.checkpointed then
-        return transfers.streamDescriptor(stream.descriptor, take)
+        return filetransfers.streamDescriptor(stream.descriptor, take)
     end
 
     return stream.descriptor
@@ -216,7 +215,7 @@ export function restoreStream(saved: any): any
         "snapshot: invalid Lua stream descriptor"
     )
     if not saved.closed then
-        local _ = transfers.streamDescriptor(saved.handle)
+        local _ = filetransfers.streamDescriptor(saved.handle)
     end
     local s = Stream(
         descriptor = saved.handle,

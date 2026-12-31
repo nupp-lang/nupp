@@ -18,21 +18,21 @@
 -- answers, as Lua's runs them (guestfinalizers), its answer kept meanwhile.
 -- Inside a finalizer every option answers nil, and "param" -1, as Lua's
 -- lua_gc refuses while it runs one.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const collector = require("nupp.runtime.vm.collector")
-const gcfinal = require("nupp.runtime.vm.gcfinal")
-const strings = require("nupp.runtime.core.corestrings")
-const ints = require("nupp.runtime.core.coreintegers")
-const tables = require("nupp.runtime.core.coretables")
-const guestscope = require("nupp.runtime.core.guestscope")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const texts = require("nupp.runtime.core.guesttexts")
-const librarytexts = require("nupp.runtime.core.librarytexts")
-const finalizers = require("nupp.runtime.core.guestfinalizers")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const librarylayouts = require("nupp.runtime.core.librarylayouts")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.gcfinal
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.librarytexts
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.librarylayouts
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.coretables
+import nupp.runtime.core.guesttexts
+import nupp.runtime.core.guestfinalizers
 
 -- What `collect` answers when finalizers run before the call answers: an
 -- object value (values.TAG_OBJ) with no object, which no answer is.
@@ -136,7 +136,7 @@ end
 
 -- The parameters' bytes, the defaults until one is set.
 local function params(ctx: voidptr): uint64
-    local word = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("gcparams"))
+    local word = intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("gcparams"))
     if word & PARAMS_SET ~= 0ULL then
         return word
     end
@@ -159,12 +159,12 @@ end
 -- An option argument at `position` as a string's header: a number is its
 -- text, as Lua's luaL_checkoption reads one; anything else raises.
 local function option(ctx: voidptr, value: uint64, position: uint64): uint64
-    local s = strings.header(value)
-    if s == 0ULL and (ints.isInteger(value) or guestvalues.isfloat(value)) then
-        s = strings.header(guestvalues.tostring(ctx, value))
+    local s = corestrings.header(value)
+    if s == 0ULL and (coreintegers.isInteger(value) or guestvalues.isfloat(value)) then
+        s = corestrings.header(guestvalues.tostring(ctx, value))
     end
     if s == 0ULL then
-        texts.argumentError(ctx, position, librarytexts.TEXT_STRING, 0ULL, value)
+        guesttexts.argumentError(ctx, position, librarytexts.TEXT_STRING, 0ULL, value)
     end
 
     return s
@@ -186,7 +186,7 @@ local function parameter(ctx: voidptr, value: uint64, position: uint64): uint64
     elseif named(s, librarytexts.TEXT_STEPSIZE) then
         return STEPSIZE
     end
-    texts.optionError(ctx, position, values.TAG_OBJ | s)
+    guesttexts.optionError(ctx, position, values.TAG_OBJ | s)
 
     return PARAMETERS
 end
@@ -195,19 +195,19 @@ end
 -- when `value` is not negative, read as a C int as Lua reads it.
 local function param(ctx: voidptr, name: uint64, value: uint64): uint64
     local index = parameter(ctx, name, 2ULL)
-    local given = native.word(guestvalues.intarg(ctx, value, -1, 3ULL)) & INT_BITS
-    if finalizers.running(ctx) then
-        return ints.make(heapof(ctx), native.word(-1))
+    local given = intrinsics.word(guestvalues.intarg(ctx, value, -1, 3ULL)) & INT_BITS
+    if guestfinalizers.running(ctx) then
+        return coreintegers.make(heapof(ctx), intrinsics.word(-1))
     end
     local word = params(ctx)
     local shift = index * BYTE_BITS
     local before = applyparam((word >> shift) & BYTE_MASK)
     if given & INT_SIGN == 0ULL then
         word = (word & ~(BYTE_MASK << shift)) | (codeparam(given) << shift)
-        native.store64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("gcparams"), word)
+        intrinsics.store64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("gcparams"), word)
     end
 
-    return ints.make(heapof(ctx), before)
+    return coreintegers.make(heapof(ctx), before)
 end
 
 -- collectgarbage("step", n): in generational mode a minor collection, or a
@@ -217,41 +217,41 @@ end
 local function step(ctx: voidptr, h: heap.Heap*, n: int64): uint64
     @unsafe do
         local services = guestscope.scopeof(ctx)
-        local cycleOffset = native.fieldOffset<guestscope.Services>("gcstepCycle")
+        local cycleOffset = intrinsics.fieldOffset<guestscope.Services>("gcstepCycle")
         local budget = STEP_LEAST
-        if n > 0 and native.word(n) // STEP_BYTES > budget then
-            budget = native.word(n) // STEP_BYTES
+        if n > 0 and intrinsics.word(n) // STEP_BYTES > budget then
+            budget = intrinsics.word(n) // STEP_BYTES
         end
         if minors(h) then
-            native.store64(services, cycleOffset, 0ULL)
+            intrinsics.store64(services, cycleOffset, 0ULL)
             if h.phase == heap.PHASE_IDLE then
                 collector.minorcycle(h)
             else
                 collector.step(h, budget)
             end
-            tables.drain(h)
+            coretables.drain(h)
             return values.FALSE
         end
-        local previous = native.load64(services, cycleOffset)
+        local previous = intrinsics.load64(services, cycleOffset)
         if previous ~= 0ULL
             and (h.stats.cycles > previous or (h.stats.cycles == previous and h.phase == heap.PHASE_IDLE))
         then
             -- A safepoint finished the cycle the previous call joined.
             -- Report it once instead of silently starting another cycle.
-            native.store64(services, cycleOffset, 0ULL)
-            tables.drain(h)
+            intrinsics.store64(services, cycleOffset, 0ULL)
+            coretables.drain(h)
             return values.TRUE
         end
         if h.phase == heap.PHASE_IDLE then
             collector.startCycle(h)
         end
         collector.step(h, budget)
-        tables.drain(h)
+        coretables.drain(h)
         if h.phase == heap.PHASE_IDLE then
-            native.store64(services, cycleOffset, 0ULL)
+            intrinsics.store64(services, cycleOffset, 0ULL)
             return values.TRUE
         end
-        native.store64(services, cycleOffset, h.stats.cycles)
+        intrinsics.store64(services, cycleOffset, h.stats.cycles)
         return values.FALSE
     end
 end
@@ -266,8 +266,8 @@ local function mode(ctx: voidptr, incremental: uint64): uint64
             before = librarytexts.TEXT_INCREMENTAL
         end
         h.incremental = incremental
-        native.store64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("gcstepCycle"), 0ULL)
-        return texts.textvalue(ctx, before)
+        intrinsics.store64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("gcstepCycle"), 0ULL)
+        return guesttexts.textvalue(ctx, before)
     end
 end
 
@@ -275,13 +275,13 @@ end
 export function collectgarbage(ctx: voidptr, opt: uint64, a: uint64, b: uint64): uint64
     guestscope.nameLibrary(ctx, librarytexts.NAME_COLLECTGARBAGE)
     if opt == values.NIL then
-        opt = texts.textvalue(ctx, librarytexts.TEXT_COLLECT)
+        opt = guesttexts.textvalue(ctx, librarytexts.TEXT_COLLECT)
     end
     local s = option(ctx, opt, 1ULL)
     if named(s, librarytexts.TEXT_PARAM) then
         return param(ctx, a, b)
     end
-    local inside = finalizers.running(ctx)
+    local inside = guestfinalizers.running(ctx)
     @unsafe do
         local h = heapof(ctx)
         if named(s, librarytexts.TEXT_COLLECT) then
@@ -289,15 +289,21 @@ export function collectgarbage(ctx: voidptr, opt: uint64, a: uint64, b: uint64):
                 return values.NIL
             end
             collector.fullCycle(h)
-            native.store64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("gcstepCycle"), 0ULL)
-            tables.drain(h)
+            intrinsics.store64(
+                guestscope.scopeof(ctx),
+                intrinsics.fieldOffset<guestscope.Services>("gcstepCycle"),
+                0ULL
+            )
+            coretables.drain(h)
             return values.TAG_INTEGER
         elseif named(s, librarytexts.TEXT_COUNT) then
             if inside then
                 return values.NIL
             end
-            local bytes = native.fromBits(ints.toFloatBits(h.liveBytes))
-            return guestvalues.floatvalue(native.bits(bytes / native.fromBits(ints.toFloatBits(KILOBYTE))))
+            local bytes = intrinsics.fromBits(coreintegers.toFloatBits(h.liveBytes))
+            return guestvalues.floatvalue(
+                intrinsics.bits(bytes / intrinsics.fromBits(coreintegers.toFloatBits(KILOBYTE)))
+            )
         elseif named(s, librarytexts.TEXT_STEP) then
             local n = guestvalues.intarg(ctx, a, 0, 2ULL)
             if inside then
@@ -335,7 +341,7 @@ export function collectgarbage(ctx: voidptr, opt: uint64, a: uint64, b: uint64):
             return mode(ctx, 0ULL)
         end
     end
-    texts.optionError(ctx, 1ULL, values.TAG_OBJ | s)
+    guesttexts.optionError(ctx, 1ULL, values.TAG_OBJ | s)
 
     return values.NIL
 end
@@ -344,14 +350,14 @@ end
 -- finalizers are to run first (guestfinalizers.step), the answer kept for
 -- `kept`. Run again as each finalizer returns, it collects no more.
 export function call(ctx: voidptr, frame: voidptr, pc: voidptr, opt: uint64, a: uint64, b: uint64): uint64
-    if finalizers.returned(ctx, frame, pc) then
+    if guestfinalizers.returned(ctx, frame, pc) then
         return PENDING
     end
     local answer = collectgarbage(ctx, opt, a, b)
-    if finalizers.running(ctx) or gcfinal.count(heapof(ctx)) == 0ULL then
+    if guestfinalizers.running(ctx) or gcfinal.count(heapof(ctx)) == 0ULL then
         return answer
     end
-    native.store64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("gcanswer"), answer)
+    intrinsics.store64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("gcanswer"), answer)
 
     return PENDING
 end
@@ -361,24 +367,24 @@ end
 -- table's metatable, read past __metatable as Lua's GCTM reads it.
 export function calls(ctx: voidptr, operation: uint64, a: uint64): uint64
     if operation == librarylayouts.GC_INSTALL then
-        native.store64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("finalcall"), a)
+        intrinsics.store64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("finalcall"), a)
         return values.NIL
     end
     if guestvalues.objkind(a) ~= heap.KIND_TABLE then
         return values.NIL
     end
-    local mt = tables.meta(a & values.PAYLOAD)
+    local mt = coretables.meta(a & values.PAYLOAD)
     if guestvalues.objkind(mt) ~= heap.KIND_TABLE then
         return values.NIL
     end
 
-    return tables.get(mt & values.PAYLOAD, guestmeta.metaKey(ctx, guestmeta.META_GC))
+    return coretables.get(mt & values.PAYLOAD, guestmeta.metaKey(ctx, guestmeta.META_GC))
 end
 
 -- The answer `call` kept, let go of.
 export function kept(ctx: voidptr): uint64
-    local answer = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("gcanswer"))
-    native.store64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("gcanswer"), 0ULL)
+    local answer = intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("gcanswer"))
+    intrinsics.store64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("gcanswer"), 0ULL)
 
     return answer
 end

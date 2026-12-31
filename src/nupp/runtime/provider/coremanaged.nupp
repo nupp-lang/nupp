@@ -5,8 +5,7 @@
 -- protected, raising the first failure (with a count of the rest) once every
 -- cleanup has run. The core makes the same cell through this factory, given
 -- the cleanups as the checker described them and the value's policy.
-
-const managed = require("nupp.runtime.managed")
+import nupp.runtime.managed
 
 -- The ownership runtime main installs on its `nupp` table, installed on a
 -- table of this module's own so no global is needed.

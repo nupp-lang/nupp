@@ -1,19 +1,19 @@
 -- Runtime errors on the core: the faults an operation reports, phrased as
 -- Lua 5.5 phrases them, with the position of the line that raised them.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const context = require("nupp.runtime.core.context")
-const values = require("nupp.runtime.vm.values")
-const tables = require("nupp.runtime.core.coretables")
-const strings = require("nupp.runtime.core.corestrings")
-const ints = require("nupp.runtime.core.coreintegers")
-const catalog = require("nupp.runtime.core.guestcatalog")
-const frames = require("nupp.runtime.core.frames")
-const guestscope = require("nupp.runtime.core.guestscope")
+import nupp.runtime.vm.heap
+import nupp.runtime.core.context
+import nupp.runtime.vm.values
+import nupp.runtime.core.frames
+import nupp.runtime.core.guestscope
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coretables
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.guestcatalog
 
 -- The frame running now: level 1 of a walk out through its callers.
 export function activeframe(ctx: voidptr): uint64
-    return native.load64(native.loadPointer(ctx, context.STATE), native.fieldOffset<frames.State>("active"))
+    return intrinsics.load64(intrinsics.loadPointer(ctx, context.STATE), intrinsics.fieldOffset<frames.State>("active"))
 end
 
 -- Physical frames for the argument-forwarding contract. A protected target
@@ -25,10 +25,10 @@ export function physicalframeat(ctx: voidptr, level: uint64): uint64
         return 0ULL
     end
     while k < level do
-        if frame == 0ULL or frames.isprotected(native.pointer(frame)) then
+        if frame == 0ULL or frames.isprotected(intrinsics.pointer(frame)) then
             return 0ULL
         end
-        frame = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
+        frame = intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("previous"))
         k = k + 1ULL
     end
 
@@ -37,40 +37,47 @@ end
 
 -- The catalog record of function `owner`, or 0 when the catalog has none.
 export function record(c: voidptr, owner: uint64): uint64
-    if owner >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+    if owner >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
         return 0ULL
     end
 
-    return native.load64(c, native.fieldOffset<catalog.Catalog>("records")) + owner * native.sizeOf<catalog.Function>()
+    return intrinsics.load64(
+        c,
+        intrinsics.fieldOffset<guestcatalog.Catalog>("records")
+    ) + owner * intrinsics.sizeOf<guestcatalog.Function>()
 end
 
 -- Whether the frame runs a function of the core's C library, written in
 -- Nupp for Lua's C functions: the compiler gives those no line table.
 export function clibrary(ctx: voidptr, frame: uint64): boolean
     local fn = record(
-        native.loadPointer(ctx, context.CATALOG),
-        native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("functionId"))
+        intrinsics.loadPointer(ctx, context.CATALOG),
+        intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("functionId"))
     )
 
-    return fn ~= 0ULL and native.load64(native.pointer(fn), native.fieldOffset<catalog.Function>("lines")) == 0ULL
+    return fn ~= 0ULL
+        and intrinsics.load64(intrinsics.pointer(fn), intrinsics.fieldOffset<guestcatalog.Function>("lines")) == 0ULL
 end
 
 -- The diagnostic row of the call `frame` waits on, at its resume pc less
 -- one, or 0: no diagnostics, no catalog function or no call there.
 export function waitingrow(c: voidptr, frame: uint64): uint64
-    local rows = catalog.diagnostics(c)
-    local resume = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("resumePC"))
-    local fn = record(c, native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("functionId")))
+    local rows = guestcatalog.diagnostics(c)
+    local resume = intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("resumePC"))
+    local fn = record(
+        c,
+        intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("functionId"))
+    )
     if rows == 0ULL or fn == 0ULL or resume == 0ULL then
         return 0ULL
     end
-    local site = catalog.callsite(c, native.pointer(fn), resume - 1ULL)
+    local site = guestcatalog.callsite(c, intrinsics.pointer(fn), resume - 1ULL)
     local row: uint64 = 0ULL
     if site ~= 0ULL then
-        row = rows + native.load64(
-            native.pointer(site),
-            native.fieldOffset<catalog.Callsite>("id")
-        ) * native.sizeOf<catalog.CallDiagnostic>()
+        row = rows + intrinsics.load64(
+            intrinsics.pointer(site),
+            intrinsics.fieldOffset<guestcatalog.Callsite>("id")
+        ) * intrinsics.sizeOf<guestcatalog.CallDiagnostic>()
     end
 
     return row
@@ -79,11 +86,11 @@ end
 -- Whether `frame` waits on a call it made as a tail call, whose error passes it
 -- by: it holds nothing, and has no check after the call.
 export function tailcaller(ctx: voidptr, frame: uint64): boolean
-    local row = waitingrow(native.loadPointer(ctx, context.CATALOG), frame)
+    local row = waitingrow(intrinsics.loadPointer(ctx, context.CATALOG), frame)
 
     return row ~= 0ULL
-        and native.load64(native.pointer(row), native.fieldOffset<catalog.CallDiagnostic>("method"))
-        & catalog.CALL_TAIL ~= 0ULL
+        and intrinsics.load64(intrinsics.pointer(row), intrinsics.fieldOffset<guestcatalog.CallDiagnostic>("method"))
+        & guestcatalog.CALL_TAIL ~= 0ULL
 end
 
 -- Tail-returned guest calls hide their caller without changing physical roots
@@ -95,17 +102,17 @@ export function frameat(ctx: voidptr, level: uint64): uint64
         return 0ULL
     end
     while k < level do
-        if frame == 0ULL or frames.isprotected(native.pointer(frame)) then
+        if frame == 0ULL or frames.isprotected(intrinsics.pointer(frame)) then
             return 0ULL
         end
         -- Lua never tail calls a C function, so one leaves its caller in place.
         local kept = clibrary(ctx, frame)
-        frame = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
+        frame = intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("previous"))
         while frame ~= 0ULL and not kept and tailcaller(ctx, frame) do
-            if frames.isprotected(native.pointer(frame)) then
+            if frames.isprotected(intrinsics.pointer(frame)) then
                 return 0ULL
             end
-            frame = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
+            frame = intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("previous"))
         end
         k = k + 1ULL
     end
@@ -119,9 +126,9 @@ end
 -- no known line, answers the message as it is. pcall has no line, so a
 -- level past a protected call's own frame names nothing.
 export function positioned(ctx: voidptr, message: uint64, level: uint64, failedOwner: uint64, failedPc: uint64): uint64
-    local state0 = strings.Builder(0ULL, 0ULL)
+    local state0 = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
-        local s = strings.header(message)
+        local s = corestrings.header(message)
         if s == 0ULL or level == 0ULL then
             return message
         end
@@ -134,58 +141,64 @@ export function positioned(ctx: voidptr, message: uint64, level: uint64, failedO
         -- A C library function has no line: what it raises names the line
         -- that called it, as Lua's C functions' errors do.
         while frame ~= 0ULL and clibrary(ctx, frame) do
-            if frames.isprotected(native.pointer(frame)) then
+            if frames.isprotected(intrinsics.pointer(frame)) then
                 return message
             end
-            frame = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
+            frame = intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("previous"))
             if frame == 0ULL then
                 return message
             end
             called = true
         end
         if called then
-            owner = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("functionId"))
-            local resume = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("resumePC"))
+            owner = intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<frames.Frame>("functionId"))
+            local resume = intrinsics.load64(
+                intrinsics.pointer(frame),
+                intrinsics.fieldOffset<frames.Frame>("resumePC")
+            )
             if resume == 0ULL then
                 return message
             end
             pc = resume - 1ULL
         end
-        local c = native.loadPointer(ctx, context.CATALOG)
-        if owner >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+        local c = intrinsics.loadPointer(ctx, context.CATALOG)
+        if owner >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
             return message
         end
-        local data = native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
-        local fn = native.pointer(
-            native.load64(c, native.fieldOffset<catalog.Catalog>("records")) + owner * native.sizeOf<catalog.Function>()
+        local data = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+        local fn = intrinsics.pointer(
+            intrinsics.load64(
+                c,
+                intrinsics.fieldOffset<guestcatalog.Catalog>("records")
+            ) + owner * intrinsics.sizeOf<guestcatalog.Function>()
         )
-        local lines = native.load64(fn, native.fieldOffset<catalog.Function>("lines"))
-        local chunk = native.load64(fn, native.fieldOffset<catalog.Function>("chunk"))
+        local lines = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("lines"))
+        local chunk = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("chunk"))
         if lines == 0ULL
             or chunk == 0ULL
-            or pc >= native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount"))
+            or pc >= intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("instructionCount"))
         then
             return message
         end
-        local line = native.load64(native.pointer(data + lines + pc * 8ULL), 0)
+        local line = intrinsics.load64(intrinsics.pointer(data + lines + pc * 8ULL), 0)
         if line == 0ULL then
             return message
         end
-        local at = catalog.base(c, owner) + (chunk & values.PAYLOAD)
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local builderLifetime = strings.open(h, state0 as strings.Builder*)
-        local builder = state0 as strings.Builder*
-        if strings.append(h, builder, at + 8ULL, native.load64(native.pointer(at), 0)) ~= 0ULL
-            or strings.appendWord(h, builder, 58ULL, 1ULL) ~= 0ULL
-            or strings.appendInteger(h, builder, native.index(line)) ~= 0ULL
-            or strings.appendWord(h, builder, 0x203aULL, 2ULL) ~= 0ULL
-            or strings.appendString(h, builder, s) ~= 0ULL
+        local at = guestcatalog.base(c, owner) + (chunk & values.PAYLOAD)
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local builderLifetime = corestrings.open(h, state0 as corestrings.Builder*)
+        local builder = state0 as corestrings.Builder*
+        if corestrings.append(h, builder, at + 8ULL, intrinsics.load64(intrinsics.pointer(at), 0)) ~= 0ULL
+            or corestrings.appendWord(h, builder, 58ULL, 1ULL) ~= 0ULL
+            or corestrings.appendInteger(h, builder, intrinsics.index(line)) ~= 0ULL
+            or corestrings.appendWord(h, builder, 0x203aULL, 2ULL) ~= 0ULL
+            or corestrings.appendString(h, builder, s) ~= 0ULL
         then
-            strings.release(builder)
+            corestrings.release(builder)
             return message
         end
-        local result = strings.finish(h, builder)
-        tables.drain(h)
+        local result = corestrings.finish(h, builder)
+        coretables.drain(h)
         return values.TAG_OBJ | result
     end
 end
@@ -194,10 +207,10 @@ end
 -- the message Lua words (`runtimeError`), and the operands it names.
 export function fault(ctx: voidptr, kind: uint64, culprit: uint64, other: uint64): nil
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        native.store64(services, native.fieldOffset<guestscope.Services>("fault"), kind)
-        native.store64(services, native.fieldOffset<guestscope.Services>("culprit"), culprit)
-        native.store64(services, native.fieldOffset<guestscope.Services>("other"), other)
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("fault"), kind)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("culprit"), culprit)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("other"), other)
     end
 end
 
@@ -208,28 +221,31 @@ end
 -- method's from the one after self. Called by a protected call, which has no
 -- position, it has none and counts them all.
 export function callerSite(ctx: voidptr, frame: voidptr): nil
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local count = native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local count = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count"))
     -- No owner the catalog has: positioned() leaves the message as it is.
     local owner = count
     local pc: uint64 = 0ULL
     local method: uint64 = 0ULL
-    local parent = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
+    local parent = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("previous"))
     local row: uint64 = 0ULL
     if not frames.isprotected(frame) and parent ~= 0ULL then
         row = waitingrow(c, parent)
     end
     if row ~= 0ULL then
-        owner = native.load64(native.pointer(parent), native.fieldOffset<frames.Frame>("functionId"))
-        pc = native.load64(native.pointer(parent), native.fieldOffset<frames.Frame>("resumePC")) - 1ULL
-        method = native.load64(native.pointer(row), native.fieldOffset<catalog.CallDiagnostic>("method"))
-            & catalog.CALL_METHOD
+        owner = intrinsics.load64(intrinsics.pointer(parent), intrinsics.fieldOffset<frames.Frame>("functionId"))
+        pc = intrinsics.load64(intrinsics.pointer(parent), intrinsics.fieldOffset<frames.Frame>("resumePC")) - 1ULL
+        method = intrinsics.load64(
+            intrinsics.pointer(row),
+            intrinsics.fieldOffset<guestcatalog.CallDiagnostic>("method")
+        )
+            & guestcatalog.CALL_METHOD
     end
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        native.store64(services, native.fieldOffset<guestscope.Services>("libraryOwner"), owner)
-        native.store64(services, native.fieldOffset<guestscope.Services>("libraryPc"), pc)
-        native.store64(services, native.fieldOffset<guestscope.Services>("libraryMethod"), method)
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryOwner"), owner)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryPc"), pc)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("libraryMethod"), method)
     end
 end
 
@@ -264,119 +280,119 @@ const PHRASE_BOUNDS: uint64 = 27ULL
 const PHRASE_STORAGE: uint64 = 28ULL
 
 -- Appends phrase `id`; answers 1 when backing is refused.
-local function appendPhrase(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64
+local function appendPhrase(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint64): uint64
     if id == PHRASE_ARITH then
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6874697261206d72ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e6f20636974656dULL, 8ULL)
-            | strings.appendWord(h, b, 0x206120ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6874697261206d72ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e6f20636974656dULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206120ULL, 3ULL)
     elseif id == PHRASE_MODZERO then
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2730256e27206d72ULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2730256e27206d72ULL, 8ULL)
     elseif id == PHRASE_COMPARETWO then
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x61706d6f63206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206f7774206572ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x61706d6f63206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206f7774206572ULL, 7ULL)
     elseif id == PHRASE_VALUES then
-        return strings.appendWord(h, b, 0x7365756c617620ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x7365756c617620ULL, 7ULL)
     elseif id == PHRASE_COMPARE then
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x61706d6f63206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206572ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x61706d6f63206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206572ULL, 3ULL)
     elseif id == PHRASE_WITH then
-        return strings.appendWord(h, b, 0x206874697720ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x206874697720ULL, 6ULL)
     elseif id == PHRASE_LENGTH then
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6c20746567206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x666f206874676e65ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206120ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c20746567206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x666f206874676e65ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206120ULL, 3ULL)
     elseif id == PHRASE_INDEX then
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x7865646e69206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206120ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7865646e69206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206120ULL, 3ULL)
     elseif id == PHRASE_CALL then
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206c6c6163206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2061ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206c6c6163206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2061ULL, 2ULL)
     elseif id == PHRASE_VALUE then
-        return strings.appendWord(h, b, 0x65756c617620ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x65756c617620ULL, 6ULL)
     elseif id == PHRASE_NIL then
-        return strings.appendWord(h, b, 0x6c696eULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x6c696eULL, 3ULL)
     elseif id == PHRASE_BOOLEAN then
-        return strings.appendWord(h, b, 0x6e61656c6f6f62ULL, 7ULL)
+        return corestrings.appendWord(h, b, 0x6e61656c6f6f62ULL, 7ULL)
     elseif id == PHRASE_NUMBER then
-        return strings.appendWord(h, b, 0x7265626d756eULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x7265626d756eULL, 6ULL)
     elseif id == PHRASE_STRING then
-        return strings.appendWord(h, b, 0x676e69727473ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x676e69727473ULL, 6ULL)
     elseif id == PHRASE_TABLE then
-        return strings.appendWord(h, b, 0x656c626174ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x656c626174ULL, 5ULL)
     elseif id == PHRASE_FUNCTION then
-        return strings.appendWord(h, b, 0x6e6f6974636e7566ULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x6e6f6974636e7566ULL, 8ULL)
     elseif id == PHRASE_USERDATA then
-        return strings.appendWord(h, b, 0x6174616472657375ULL, 8ULL)
+        return corestrings.appendWord(h, b, 0x6174616472657375ULL, 8ULL)
     elseif id == PHRASE_BITWISE then
         -- "attempt to perform bitwise operation on a "
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6977746962206d72ULL, 8ULL)
-            | strings.appendWord(h, b, 0x617265706f206573ULL, 8ULL)
-            | strings.appendWord(h, b, 0x206e6f206e6f6974ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2061ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6977746962206d72ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x617265706f206573ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x206e6f206e6f6974ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2061ULL, 2ULL)
     elseif id == PHRASE_IDIVZERO then
         -- "attempt to perform 'n//0'"
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x302f2f6e27206d72ULL, 8ULL)
-            | strings.appendWord(h, b, 0x27ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x302f2f6e27206d72ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x27ULL, 1ULL)
     elseif id == PHRASE_NARROW then
         -- "attempt to narrow a "
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6f7272616e206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x20612077ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6f7272616e206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x20612077ULL, 4ULL)
     elseif id == PHRASE_BOUNDS then
         -- "index out of bounds"
-        return strings.appendWord(h, b, 0x756f207865646e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x756f6220666f2074ULL, 8ULL)
-            | strings.appendWord(h, b, 0x73646eULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x756f207865646e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x756f6220666f2074ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x73646eULL, 3ULL)
     elseif id == PHRASE_STORAGE then
         -- "not enough memory"
-        return strings.appendWord(h, b, 0x756f6e6520746f6eULL, 8ULL)
-            | strings.appendWord(h, b, 0x726f6d656d206867ULL, 8ULL)
-            | strings.appendWord(h, b, 0x79ULL, 1ULL)
+        return corestrings.appendWord(h, b, 0x756f6e6520746f6eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x726f6d656d206867ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x79ULL, 1ULL)
     elseif id == PHRASE_OVERFLOW then
         -- "integer overflow (uint64 arithmetic wraps)"
-        return strings.appendWord(h, b, 0x2072656765746e69ULL, 8ULL)
-            | strings.appendWord(h, b, 0x776f6c667265766fULL, 8ULL)
-            | strings.appendWord(h, b, 0x3436746e69752820ULL, 8ULL)
-            | strings.appendWord(h, b, 0x656d687469726120ULL, 8ULL)
-            | strings.appendWord(h, b, 0x7061727720636974ULL, 8ULL)
-            | strings.appendWord(h, b, 0x2973ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x2072656765746e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x776f6c667265766fULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x3436746e69752820ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656d687469726120ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x7061727720636974ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2973ULL, 2ULL)
     elseif id == PHRASE_NOINT then
         -- "number has no integer representation"
-        return strings.appendWord(h, b, 0x68207265626d756eULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e69206f6e207361ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6572207265676574ULL, 8ULL)
-            | strings.appendWord(h, b, 0x61746e6573657270ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e6f6974ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x68207265626d756eULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e69206f6e207361ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6572207265676574ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x61746e6573657270ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e6f6974ULL, 4ULL)
     elseif id == PHRASE_READONLY then
         -- "attempt to modify a readonly table"
-        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6669646f6d206f74ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6461657220612079ULL, 8ULL)
-            | strings.appendWord(h, b, 0x62617420796c6e6fULL, 8ULL)
-            | strings.appendWord(h, b, 0x656cULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6669646f6d206f74ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6461657220612079ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x62617420796c6e6fULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656cULL, 2ULL)
     elseif id == PHRASE_THREAD then
-        return strings.appendWord(h, b, 0x646165726874ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x646165726874ULL, 6ULL)
     elseif id == PHRASE_KEYNIL then
-        return strings.appendWord(h, b, 0x6e6920656c626174ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6e20736920786564ULL, 8ULL)
-            | strings.appendWord(h, b, 0x6c69ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x6e6920656c626174ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6e20736920786564ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c69ULL, 2ULL)
     elseif id == PHRASE_KEYNAN then
-        return strings.appendWord(h, b, 0x6e6920656c626174ULL, 8ULL)
-            | strings.appendWord(h, b, 0x4e20736920786564ULL, 8ULL)
-            | strings.appendWord(h, b, 0x4e61ULL, 2ULL)
+        return corestrings.appendWord(h, b, 0x6e6920656c626174ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x4e20736920786564ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x4e61ULL, 2ULL)
     end
 
     return 0ULL
@@ -388,14 +404,14 @@ local function typePhrase(value: uint64): uint64
         return PHRASE_NIL
     elseif value == values.TRUE or value == values.FALSE then
         return PHRASE_BOOLEAN
-    elseif ints.isInteger(value) or value & values.QNAN ~= values.QNAN or value == values.QNAN then
+    elseif coreintegers.isInteger(value) or value & values.QNAN ~= values.QNAN or value == values.QNAN then
         return PHRASE_NUMBER
-    elseif strings.header(value) ~= 0ULL then
+    elseif corestrings.header(value) ~= 0ULL then
         return PHRASE_STRING
     end
     @unsafe do
-        local kind = native.word(
-            native.load8(native.pointer(value & values.PAYLOAD), native.fieldOffset<heap.Header>("kind"))
+        local kind = intrinsics.word(
+            intrinsics.load8(intrinsics.pointer(value & values.PAYLOAD), intrinsics.fieldOffset<heap.Header>("kind"))
         )
         if kind == heap.KIND_TABLE then
             return PHRASE_TABLE
@@ -406,12 +422,12 @@ local function typePhrase(value: uint64): uint64
         elseif kind == heap.KIND_CORE_STORAGE or kind == heap.KIND_CORE_VIEW or kind == heap.KIND_USERDATA then
             return PHRASE_USERDATA
         elseif kind == heap.KIND_NATIVE then
-            local mark = native.load64(
-                native.pointer(value & values.PAYLOAD),
-                native.fieldOffset<heap.Header>("auxLen")
+            local mark = intrinsics.load64(
+                intrinsics.pointer(value & values.PAYLOAD),
+                intrinsics.fieldOffset<heap.Header>("auxLen")
             )
 
-            return native.chooseWord(mark == heap.FUNCTION_MARK, PHRASE_FUNCTION, PHRASE_TABLE)
+            return intrinsics.chooseWord(mark == heap.FUNCTION_MARK, PHRASE_FUNCTION, PHRASE_TABLE)
         end
     end
 
@@ -424,17 +440,17 @@ end
 
 -- type(v): the name of a value's type, as an interned string.
 export function typeName(ctx: voidptr, value: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         if appendPhrase(h, builder, typePhrase(value)) ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        local s = strings.finish(h, builder)
-        tables.drain(h)
+        local s = corestrings.finish(h, builder)
+        coretables.drain(h)
         return values.TAG_OBJ | s
     end
 end
@@ -449,9 +465,9 @@ end
 
 -- Appends Lua's tostring of an `identified` value with no __tostring: its
 -- type and address in hexadecimal, "table: 0x6000012345a0".
-export function appendIdentity(h: heap.Heap*, borrows b: strings.Builder*, value: uint64): uint64
+export function appendIdentity(h: heap.Heap*, borrows b: corestrings.Builder*, value: uint64): uint64
     -- ": 0x" as a little-endian byte word.
-    local refused = appendPhrase(h, b, typePhrase(value)) | strings.appendWord(h, b, 0x7830203aULL, 4ULL)
+    local refused = appendPhrase(h, b, typePhrase(value)) | corestrings.appendWord(h, b, 0x7830203aULL, 4ULL)
     local address = value & values.PAYLOAD
     local shift: uint64 = 60ULL
     local started = false
@@ -463,7 +479,7 @@ export function appendIdentity(h: heap.Heap*, borrows b: strings.Builder*, value
             if digit >= 10ULL then
                 c = digit + 87ULL
             end
-            refused = refused | strings.appendWord(h, b, c, 1ULL)
+            refused = refused | corestrings.appendWord(h, b, c, 1ULL)
         end
         if shift == 0ULL then
             break
@@ -477,15 +493,15 @@ end
 -- The message a handler's guest error carries, as Lua words it (without the
 -- variable Lua names after it), or "runtime error" when no fault was noted.
 export function runtimeError(ctx: voidptr): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local kind = native.load64(services, native.fieldOffset<guestscope.Services>("fault"))
-        local culprit = native.load64(services, native.fieldOffset<guestscope.Services>("culprit"))
-        local other = native.load64(services, native.fieldOffset<guestscope.Services>("other"))
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local kind = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("fault"))
+        local culprit = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("culprit"))
+        local other = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("other"))
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused: uint64 = 0ULL
         if kind == guestscope.FAULT_ARITH then
             local wrong = culprit
@@ -549,15 +565,15 @@ export function runtimeError(ctx: voidptr): uint64
                 refused = appendPhrase(h, builder, PHRASE_KEYNAN)
             end
         else
-            refused = strings.appendWord(h, builder, 0x20656d69746e7572ULL, 8ULL)
-                | strings.appendWord(h, builder, 0x726f727265ULL, 5ULL)
+            refused = corestrings.appendWord(h, builder, 0x20656d69746e7572ULL, 8ULL)
+                | corestrings.appendWord(h, builder, 0x726f727265ULL, 5ULL)
         end
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             return values.NIL
         end
-        local s = strings.finish(h, builder)
-        tables.drain(h)
+        local s = corestrings.finish(h, builder)
+        coretables.drain(h)
         return values.TAG_OBJ | s
     end
 end
@@ -566,12 +582,12 @@ end
 -- message names), raised as a library error.
 export function raiseFault(ctx: voidptr, kind: uint64, culprit: uint64, other: uint64): nil
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        native.store64(services, native.fieldOffset<guestscope.Services>("fault"), kind)
-        native.store64(services, native.fieldOffset<guestscope.Services>("culprit"), culprit)
-        native.store64(services, native.fieldOffset<guestscope.Services>("other"), other)
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("fault"), kind)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("culprit"), culprit)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("other"), other)
         local message = runtimeError(ctx)
-        native.store64(services, native.fieldOffset<guestscope.Services>("fault"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<guestscope.Services>("fault"), 0ULL)
         guestscope.raiseLibrary(ctx, message)
     end
 end

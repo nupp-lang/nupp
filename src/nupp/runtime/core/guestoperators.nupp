@@ -6,29 +6,28 @@ storage, Sets and whatever a metatable decides.
 Each answers as `nupp.runtime.core.guestindex` does: the value to write, or `FAILED`
 or `CALLED` in its place.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const values = require("nupp.runtime.vm.values")
-const context = require("nupp.runtime.core.context")
-const corestorage = require("nupp.runtime.core.corestorage")
-const gueststorage = require("nupp.runtime.core.gueststorage")
-const strings = require("nupp.runtime.core.corestrings")
-const wide = require("nupp.runtime.core.coreintegers")
-const tables = require("nupp.runtime.core.coretables")
-const framedtext = require("nupp.runtime.core.framedtext")
-const guestscope = require("nupp.runtime.core.guestscope")
-const guestarith = require("nupp.runtime.core.guestarith")
-const guesterrors = require("nupp.runtime.core.guesterrors")
-const guestindex = require("nupp.runtime.core.guestindex")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const guestsetops = require("nupp.runtime.core.guestsetops")
-const setoperations = require("nupp.runtime.setoperations")
-const ops = require("nupp.runtime.core.guestops")
+import nupp.runtime.vm.values
+import nupp.runtime.core.context
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.gueststorage
+import nupp.runtime.core.framedtext
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestarith
+import nupp.runtime.core.guesterrors
+import nupp.runtime.core.guestindex
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.guestsetops
+import nupp.runtime.setoperations
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.coretables
+import nupp.runtime.core.guestops
 
 -- Records that `pc` raised `fault` over its operands and answers `FAILED`.
 local function faulted(ctx: voidptr, frame: voidptr, pc: voidptr, fault: uint64, left: uint64, right: uint64): uint64
     guesterrors.fault(ctx, fault, left, right)
-    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+    guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
     return guestindex.FAILED
 end
@@ -50,7 +49,7 @@ export function arithmetic(
         result = guestarith.wideresult(ctx, operation, left, right)
     end
     if result == values.NIL then
-        ops.fail(ctx, frame, pc, ops.RESOURCE)
+        guestops.fail(ctx, frame, pc, guestops.RESOURCE)
 
         return guestindex.FAILED
     elseif result == values.FALSE then
@@ -62,7 +61,7 @@ export function arithmetic(
         -- Storage plus a count of elements is a view from there on.
         local view = gueststorage.storageoffset(ctx, left, right)
         if view == values.TRUE then
-            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
             return guestindex.FAILED
         end
@@ -109,7 +108,7 @@ export function order(
         result = guestarith.strorder(orEqual, left, right)
     end
     if result <= 1ULL then
-        return native.chooseWord(result == 1ULL, values.TRUE, values.FALSE)
+        return intrinsics.chooseWord(result == 1ULL, values.TRUE, values.FALSE)
     end
     -- A metatable's function may keep both operands.
     left = framedtext.independent(ctx, left)
@@ -141,37 +140,37 @@ end
 export function length(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64, into: uint64): uint64
     local header = guestmeta.tableof(value)
     if header ~= 0ULL then
-        if not tables.isSet(header) then
+        if not coretables.isSet(header) then
             local callee = guestmeta.binaryMeta(ctx, guestmeta.META_LEN, value, values.NIL)
             if callee ~= 0ULL then
                 return guestindex.called(ctx, frame, pc, callee, value, value, into)
             end
         end
 
-        return values.TAG_INTEGER | tables.length(header)
+        return values.TAG_INTEGER | coretables.length(header)
     end
-    local text = strings.header(value)
+    local text = corestrings.header(value)
     if text == 0ULL then
         return faulted(ctx, frame, pc, guestscope.FAULT_LENGTH, value, values.NIL)
     end
 
-    return values.TAG_INTEGER | strings.length(text)
+    return values.TAG_INTEGER | corestrings.length(text)
 end
 
 --- `math.floor` of `value`: an integer when the floor is one an integer word holds (as
 --- Lua answers an integer when it fits), else the float; `guestindex.FAILED`, with
 --- nothing recorded, for what is no number.
 export function floor(value: uint64): uint64
-    if value & 0xffff000000000000ULL == values.TAG_INTEGER or wide.boxed(value) then
+    if value & 0xffff000000000000ULL == values.TAG_INTEGER or coreintegers.boxed(value) then
         return value
     elseif value & values.QNAN == values.QNAN and value ~= values.QNAN then
         return guestindex.FAILED
     end
-    local floored = native.floor(native.fromBits(value))
-    local limit = native.fromBits(0x42e0000000000000ULL)
+    local floored = intrinsics.floor(intrinsics.fromBits(value))
+    local limit = intrinsics.fromBits(0x42e0000000000000ULL)
     if floored >= -limit and floored < limit then
-        return values.TAG_INTEGER | (native.word(native.toInt(floored)) & values.PAYLOAD)
+        return values.TAG_INTEGER | (intrinsics.word(intrinsics.toInt(floored)) & values.PAYLOAD)
     end
 
-    return native.chooseWord(floored ~= floored, values.QNAN, native.bits(floored))
+    return intrinsics.chooseWord(floored ~= floored, values.QNAN, intrinsics.bits(floored))
 end

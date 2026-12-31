@@ -11,25 +11,23 @@ The handles of `io.open` are affine (Decision 12): one that leaves its
 owner's scope unclosed is closed by the prelude's `__nuppCloseFile`, which
 this module sets.
 ]]
-
-const libraryvalues = require("nupp.runtime.libraryvalues")
-
-const files = require("nupp.runtime.files")
-const hostcalls = require("nupp.runtime.hostcalls")
-const luaargs = require("nupp.runtime.luaargs")
-const streams = require("nupp.runtime.luastreams")
-const luaprocess = require("nupp.runtime.luaprocess")
+import nupp.runtime.libraryvalues
+import nupp.runtime.files
+import nupp.runtime.hostcalls
+import nupp.runtime.luaargs
+import nupp.runtime.luaprocess
+import nupp.runtime.luastreams
 
 local stringarg = luaargs.stringarg
 local argerror = luaargs.argerror
-local newhandle = streams.newhandle
-local failure = streams.failure
-local openstream = streams.openstream
-local closestream = streams.closestream
-local readformats = streams.readformats
-local writevalues = streams.writevalues
-local lineiterator = streams.lineiterator
-local lineformats = streams.lineformats
+local newhandle = luastreams.newhandle
+local failure = luastreams.failure
+local openstream = luastreams.openstream
+local closestream = luastreams.closestream
+local readformats = luastreams.readformats
+local writevalues = luastreams.writevalues
+local lineiterator = luastreams.lineiterator
+local lineformats = luastreams.lineformats
 
 local stdin = newhandle(files.STDIN, true, "full")
 local stdout = newhandle(files.STDOUT, true, "full")
@@ -55,7 +53,7 @@ local ACCESS: {
 -- Opens `filename` in Lua `mode`: the handle, or Lua's failure results.
 local function openfile(filename: string, mode: string): (any, string?, integer?)
     local normalized = (string.gsub(mode, "b", ""))
-    local descriptor, code, checkpointed = streams.openFile(filename, normalized, ACCESS[normalized] as integer)
+    local descriptor, code, checkpointed = luastreams.openFile(filename, normalized, ACCESS[normalized] as integer)
     if descriptor == nil then
         return failure(assert(code), filename)
     end
@@ -99,7 +97,7 @@ local function close(...: any): (boolean?, string?, integer?)
 end
 
 local function read(...: any): ...any
-    local s = streams.state(input).stream
+    local s = luastreams.state(input).stream
     if s.closed then
         error("default input file is closed", 2)
     end
@@ -108,7 +106,7 @@ local function read(...: any): ...any
 end
 
 local function write(...: any): ...any
-    local s = streams.writer(output)
+    local s = luastreams.writer(output)
     if s.closed then
         error("default output file is closed", 2)
     end
@@ -117,7 +115,7 @@ local function write(...: any): ...any
 end
 
 local function flush(): (boolean?, string?, integer?)
-    if streams.writer(output).closed then
+    if luastreams.writer(output).closed then
         error("default output file is closed", 2)
     end
 
@@ -134,7 +132,7 @@ local function lines(filename: any, ...: any): ...any
     local handle = opencheck(name, "r", 2)
     local formats, count = lineformats(2, "io.lines", 2, ...)
 
-    return lineiterator(streams.state(handle).stream, true, formats, count), nil, nil, handle
+    return lineiterator(luastreams.state(handle).stream, true, formats, count), nil, nil, handle
 end
 
 -- Sets or answers a default file, as Lua's g_iofile: a name is opened in
@@ -169,10 +167,10 @@ local function filetype(...: any): string?
         argerror(1, "io.type", "value expected", 2)
     end
     local value: any = select(1, ...)
-    if not streams.isfile(value) then
+    if not luastreams.isfile(value) then
         return nil
     end
-    if streams.state(value).stream.closed then
+    if luastreams.state(value).stream.closed then
         return "closed file"
     end
 
@@ -220,14 +218,14 @@ local library: {
 local function closefile(handle: any): nil
     -- What a replaced `io.open` answered in a file's place is closed as the
     -- prelude closes it, through its own `close`.
-    if not streams.isfile(handle) then
+    if not luastreams.isfile(handle) then
         local closed, problem = handle:close()
         if not closed then
             error(problem or "the file could not be closed", 0)
         end
         return
     end
-    local s = streams.state(handle).stream
+    local s = luastreams.state(handle).stream
     if s.closed then
         return
     end

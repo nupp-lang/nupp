@@ -1,7 +1,10 @@
 @!internal
-
-local metatable = require("nupp.internal.metatable")
-const storage = require("nupp.runtime.storagecalls")
+import nupp.internal.metatable
+import nupp.runtime.storagecalls
+import nupp.compiler.project.plaincodec
+import nupp.runtime.provider.corenamespace
+import nupp.compiler.runtime.typewitness
+import nupp.compiler.runtime
 
 -- Reflection on a declaration the core builds a table for, a record's
 -- (corerecord) or a struct's (corestructs), from what its factory spec
@@ -29,7 +32,7 @@ export function namespace(): any
         return _G.require("_G")
     end)
     if not found or type(globals) ~= "table" then
-        return require("nupp.runtime.provider.corenamespace").get()
+        return corenamespace.get()
     end
 
     return globalNamespace(globals)
@@ -261,7 +264,7 @@ export function declareLayout(key: string, layout: any): nil
             error("nupp: field " .. tostring(name) .. " of a C struct is read only through its type", 2)
         end
     }
-    storage.declare(key, instances)
+    storagecalls.declare(key, instances)
     declareStruct(class, key, instances)
 end
 
@@ -296,8 +299,7 @@ end
 export function attach(owner: any, spec: any, space: function(): any): nil
     local blueprint = spec.blueprint
     if spec.blueprintChunks ~= nil then
-        local codec = require("nupp.compiler.project.plaincodec")
-        blueprint = codec.decode(table.concat(spec.blueprintChunks))
+        blueprint = plaincodec.decode(table.concat(spec.blueprintChunks))
     end
     if blueprint ~= nil then
         owner["\0nupp:reflection"] = {blueprint = blueprint, references = spec.references}
@@ -306,9 +308,9 @@ export function attach(owner: any, spec: any, space: function(): any): nil
             local declared = metatable.reference(owner)
             rawset(owner, "reflect", function(): any
                 local found = space()
-                require("nupp.compiler.runtime.typewitness").install(found)
+                typewitness.install(found)
                 if found.__reflect.get == nil then
-                    require("nupp.compiler.runtime.reflect").install(found)
+                    runtime.reflect.install(found)
                 end
 
                 return found.__reflect.get(declared[1])
@@ -317,7 +319,7 @@ export function attach(owner: any, spec: any, space: function(): any): nil
     end
     if spec.declarationKey ~= nil then
         local found = space()
-        require("nupp.compiler.runtime.typewitness").install(found)
+        typewitness.install(found)
         local reflect: any = found.__reflect
         local children: {any} = {}
         for _, target in ipairs(spec.targets or {}) do

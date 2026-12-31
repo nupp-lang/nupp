@@ -22,16 +22,15 @@ returns, whatever it calls, and nothing it leaves behind stays.
 Objects that claim each other in a ring are never freed here. The lowering has to
 keep such a ring inside one owner, or mark one direction weak.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const childwalk = require("nupp.runtime.vm.childwalk")
-const weak = require("nupp.runtime.vm.gcweak")
-const weakindex = require("nupp.runtime.vm.weakindex")
-const weaklinks = require("nupp.runtime.vm.weaklinks")
-const nativeobjects = require("nupp.runtime.vm.nativeobjects")
-const ownerorder = require("nupp.runtime.vm.ownerorder")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.childwalk
+import nupp.runtime.vm.weakindex
+import nupp.runtime.vm.weaklinks
+import nupp.runtime.vm.nativeobjects
+import nupp.runtime.vm.ownerorder
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.gcweak
 
 --- What `release` and `drain` keep between calls. Zeroed storage is a fresh one.
 export struct Queue
@@ -80,7 +79,7 @@ end
 
 --- The links a weak table's stores keep up to date.
 export function linksOf(q: Queue*): weaklinks.Links*
-    return @unsafe native.offset(q as voidptr, native.fieldOffset<Queue>("links")) as weaklinks.Links*
+    return @unsafe intrinsics.offset(q as voidptr, intrinsics.fieldOffset<Queue>("links")) as weaklinks.Links*
 end
 
 --- How many claims an object has.
@@ -148,7 +147,7 @@ export function filled(h: heap.Heap*, o: heap.Header*): nil
         local cursor = walking as childwalk.Cursor*
         -- What a thread holds ends by unwinding, and isn't counted.
         while o.kind as uint64 ~= heap.KIND_THREAD and childwalk.childNext(o, cursor) ~= 0ULL do
-            adopt(native.pointer(h.claims) as Queue*, cursor.value)
+            adopt(intrinsics.pointer(h.claims) as Queue*, cursor.value)
         end
     end
 end
@@ -182,7 +181,7 @@ export function release(h: heap.Heap*, q: Queue*, value: uint64): nil
         end
         if claims == 1ULL and h.calls ~= 0ULL then
             -- The library call that runs takes it over.
-            heap.wordsPush(h.lent, native.address(o as voidptr))
+            heap.wordsPush(h.lent, intrinsics.address(o as voidptr))
             return
         end
         o.epoch = claims - 1ULL
@@ -191,7 +190,7 @@ export function release(h: heap.Heap*, q: Queue*, value: uint64): nil
             weakindex.weakErase(h, o)
             weaklinks.clear(h, linksOf(q), o)
             if q.order ~= 0ULL then
-                ownerorder.forget(native.pointer(q.order) as ownerorder.Order*, native.address(o as voidptr))
+                ownerorder.forget(intrinsics.pointer(q.order) as ownerorder.Order*, intrinsics.address(o as voidptr))
             end
             heap.grayPush(h, o)
             q.waiting = q.waiting + 1ULL
@@ -221,7 +220,7 @@ export function close(h: heap.Heap*, q: Queue*): uint64
         local ended = h.lent.count
         local address = heap.wordsPop(h.lent)
         while address ~= 0ULL do
-            release(h, q, heap.objectValue(native.pointer(address) as heap.Header*))
+            release(h, q, heap.objectValue(intrinsics.pointer(address) as heap.Header*))
             address = heap.wordsPop(h.lent)
         end
 
@@ -233,8 +232,8 @@ end
 --- slot held. The new value is in place first, so storing what is already there, or
 --- something only the old value keeps alive, is safe.
 export function replace(h: heap.Heap*, q: Queue*, slot: uint64, value: uint64): nil
-    local old = native.load64(native.pointer(slot), 0)
-    native.store64(native.pointer(slot), 0, value)
+    local old = intrinsics.load64(intrinsics.pointer(slot), 0)
+    intrinsics.store64(intrinsics.pointer(slot), 0, value)
     release(h, q, old)
 end
 
@@ -246,7 +245,7 @@ end
 --- Reads a `weak` field with a claim on what it names, which the caller holds. Nil once
 --- the object's last claim is gone, as `release` empties the field.
 export function readWeak(q: Queue*, slot: uint64): uint64
-    local value = native.load64(native.pointer(slot), 0)
+    local value = intrinsics.load64(intrinsics.pointer(slot), 0)
     retain(q, value)
 
     return value
@@ -255,21 +254,21 @@ end
 --- Takes another claim on the object at a bare address, or nothing for 0.
 export function retainAddress(q: Queue*, address: uint64): nil
     if address ~= 0ULL then
-        @unsafe retain(q, heap.objectValue(native.pointer(address) as heap.Header*))
+        @unsafe retain(q, heap.objectValue(intrinsics.pointer(address) as heap.Header*))
     end
 end
 
 --- Drops one claim on the object at a bare address, or nothing for 0.
 export function releaseAddress(h: heap.Heap*, q: Queue*, address: uint64): nil
     if address ~= 0ULL then
-        @unsafe release(h, q, heap.objectValue(native.pointer(address) as heap.Header*))
+        @unsafe release(h, q, heap.objectValue(intrinsics.pointer(address) as heap.Header*))
     end
 end
 
 --- `replace` for a field that holds a bare address.
 export function replaceAddress(h: heap.Heap*, q: Queue*, slot: uint64, address: uint64): nil
-    local old = native.load64(native.pointer(slot), 0)
-    native.store64(native.pointer(slot), 0, address)
+    local old = intrinsics.load64(intrinsics.pointer(slot), 0)
+    intrinsics.store64(intrinsics.pointer(slot), 0, address)
     releaseAddress(h, q, old)
 end
 
@@ -285,15 +284,15 @@ export function together(holder: uint64, value: uint64): boolean
         return heap.isObject(value)
             and nativeobjects.counted(
                 heap.objectHeader(value)
-            ) == nativeobjects.counted(native.pointer(holder) as heap.Header*)
+            ) == nativeobjects.counted(intrinsics.pointer(holder) as heap.Header*)
     end
 end
 
 --- `replace` for a field of the object at `holder`, where only the running program can
 --- tell whether that has one owner with what is stored or with what was there.
 export function replaceWithin(h: heap.Heap*, q: Queue*, holder: uint64, slot: uint64, value: uint64): nil
-    local old = native.load64(native.pointer(slot), 0)
-    native.store64(native.pointer(slot), 0, value)
+    local old = intrinsics.load64(intrinsics.pointer(slot), 0)
+    intrinsics.store64(intrinsics.pointer(slot), 0, value)
     if together(holder, value) then
         release(h, q, value)
     end
@@ -305,17 +304,17 @@ end
 --- `replaceWithin` for a field that holds a bare address, where `value` is an object or
 --- nil.
 export function replaceReferenceWithin(h: heap.Heap*, q: Queue*, holder: uint64, slot: uint64, value: uint64): nil
-    local old = native.load64(native.pointer(slot), 0)
+    local old = intrinsics.load64(intrinsics.pointer(slot), 0)
     local address: uint64 = 0ULL
     if heap.isObject(value) then
         address = value & values.PAYLOAD
     end
-    native.store64(native.pointer(slot), 0, address)
+    intrinsics.store64(intrinsics.pointer(slot), 0, address)
     if together(holder, value) then
         release(h, q, value)
     end
     if old ~= 0ULL then
-        local before = @unsafe heap.objectValue(native.pointer(old) as heap.Header*)
+        local before = @unsafe heap.objectValue(intrinsics.pointer(old) as heap.Header*)
         if not together(holder, before) then
             release(h, q, before)
         end
@@ -383,13 +382,13 @@ local function nextWaiting(h: heap.Heap*, q: Queue*, cursor: childwalk.Cursor*):
         end
         -- A thread's frames end by unwinding, which runs the program's cleanups. It
         -- gets a claim for that, and is freed once it has none again.
-        local o = native.pointer(q.current) as heap.Header*
-        local body = native.pointer(q.current + heap.HEADER_BYTES)
+        local o = intrinsics.pointer(q.current) as heap.Header*
+        local body = intrinsics.pointer(q.current + heap.HEADER_BYTES)
         if o.kind as uint64 == heap.KIND_THREAD
-            and native.load64(body, native.fieldOffset<heap.ThreadBody>("segment")) ~= 0ULL
+            and intrinsics.load64(body, intrinsics.fieldOffset<heap.ThreadBody>("segment")) ~= 0ULL
         then
             o.epoch = 1ULL
-            native.store64(body, native.fieldOffset<heap.ThreadBody>("resumer"), q.unwinding)
+            intrinsics.store64(body, intrinsics.fieldOffset<heap.ThreadBody>("resumer"), q.unwinding)
             q.unwinding = q.current
             q.current = 0ULL
             q.waiting = q.waiting - 1ULL
@@ -425,13 +424,13 @@ local function forgetField(
             weaklinks.leaveAddress(linksOf(q), slot)
             return true
         end
-        local held = native.load64(native.pointer(slot), 0)
+        local held = intrinsics.load64(intrinsics.pointer(slot), 0)
         if form == nativeobjects.REFERENCE and held ~= 0ULL then
-            held = heap.objectValue(native.pointer(held) as heap.Header*)
+            held = heap.objectValue(intrinsics.pointer(held) as heap.Header*)
         elseif form == nativeobjects.REFERENCE or not heap.isObject(held) then
             return true
         end
-        if native.address(nativeobjects.counted(heap.objectHeader(held)) as voidptr) ~= region then
+        if intrinsics.address(nativeobjects.counted(heap.objectHeader(held)) as voidptr) ~= region then
             release(h, q, held)
         end
 
@@ -447,7 +446,7 @@ local function forgetMember(h: heap.Heap*, q: Queue*, region: uint64, cursor: ch
         if member == 0ULL then
             return nativeobjects.giveBackChunk(h, region)
         end
-        if not forgetField(h, q, native.pointer(member) as heap.Header*, region, cursor) then
+        if not forgetField(h, q, intrinsics.pointer(member) as heap.Header*, region, cursor) then
             nativeobjects.leave(region)
             cursor.phase = 0ULL
             cursor.index = 0ULL
@@ -461,13 +460,13 @@ end
 local function forgetNative(h: heap.Heap*, q: Queue*, o: heap.Header*, cursor: childwalk.Cursor*): boolean
     @unsafe do
         if o.aux as uint64 == nativeobjects.REGION then
-            return forgetMember(h, q, native.address(o as voidptr), cursor)
+            return forgetMember(h, q, intrinsics.address(o as voidptr), cursor)
         end
     end
 
     -- An object has no claim on itself.
 
-    return @unsafe forgetField(h, q, o, native.address(o as voidptr), cursor)
+    return @unsafe forgetField(h, q, o, intrinsics.address(o as voidptr), cursor)
 end
 
 --- Gives back the storage of the object `drain` has at hand, whose fields are done.
@@ -480,7 +479,7 @@ local function finish(h: heap.Heap*, q: Queue*, o: heap.Header*): nil
             -- A list's elements. Nothing else has any.
             nativeobjects.giveBack(h, o, o.auxPtr)
         end
-        weak.release(h, o)
+        gcweak.release(h, o)
     end
 end
 
@@ -488,14 +487,14 @@ end
 --- one object, and answers whether any are left. No program code runs.
 export function drain(h: heap.Heap*, q: Queue*, steps: uint64): boolean
     @unsafe do
-        local cursor = native.offset(q as voidptr, native.fieldOffset<Queue>("cursor")) as childwalk.Cursor*
+        local cursor = intrinsics.offset(q as voidptr, intrinsics.fieldOffset<Queue>("cursor")) as childwalk.Cursor*
         while steps > 0ULL do
             steps = steps - 1ULL
             if q.current == 0ULL and not nextWaiting(h, q, cursor) then
                 return false
             end
             if q.current ~= 0ULL then
-                local o = native.pointer(q.current) as heap.Header*
+                local o = intrinsics.pointer(q.current) as heap.Header*
                 if o.kind as uint64 == heap.KIND_NATIVE then
                     if not forgetNative(h, q, o, cursor) then
                         finish(h, q, o)

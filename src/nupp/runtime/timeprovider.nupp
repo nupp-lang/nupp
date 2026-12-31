@@ -1,6 +1,5 @@
 @!internal
+import nupp.runtime.contracts
+import nupp.runtime.bindings.clock
 
-local contracts = require("nupp.runtime.contracts")
-local implementation = require("nupp.runtime.bindings.clock")
-
-export const provider: contracts.ClockProvider? = implementation.provider
+export const provider: contracts.ClockProvider? = clock.provider

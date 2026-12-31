@@ -19,11 +19,10 @@ each in a fixed number of steps:
 
 The numbers follow from the program's own steps alone, never from an address or a clock.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const backing = require("nupp.runtime.vm.backing")
-const objecthash = require("nupp.runtime.vm.objecthash")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.backing
+import nupp.runtime.vm.objecthash
+import nupp.runtime.vm.intrinsics
 
 --- The low end of an owner that holds nothing, and the high end of one that nothing
 --- holds.
@@ -93,7 +92,7 @@ local function rowOf(order: Order*, owner: uint64): uint64
         local bucket = objecthash.slotHash(owner) & order.mask
         while true do
             local row = order.base + bucket * ROW_BYTES
-            local found = native.load64(native.pointer(row), 0)
+            local found = intrinsics.load64(intrinsics.pointer(row), 0)
             if found == owner then
                 return row
             elseif found == 0ULL then
@@ -107,29 +106,29 @@ local function rowOf(order: Order*, owner: uint64): uint64
 end
 
 local function put(row: uint64, owner: uint64, low: uint64, high: uint64, holder: uint64, serials: uint64): nil
-    local at = native.pointer(row)
-    native.store64(at, 0, owner)
-    native.store64(at, LOW_AT, low)
-    native.store64(at, HIGH_AT, high)
-    native.store64(at, HOLDER_AT, holder)
-    native.store64(at, SERIALS_AT, serials)
+    local at = intrinsics.pointer(row)
+    intrinsics.store64(at, 0, owner)
+    intrinsics.store64(at, LOW_AT, low)
+    intrinsics.store64(at, HIGH_AT, high)
+    intrinsics.store64(at, HOLDER_AT, holder)
+    intrinsics.store64(at, SERIALS_AT, serials)
 end
 
 local function copy(row: uint64, from: uint64): nil
-    local at = native.pointer(from)
+    local at = intrinsics.pointer(from)
     put(
         row,
-        native.load64(at, 0),
-        native.load64(at, LOW_AT),
-        native.load64(at, HIGH_AT),
-        native.load64(at, HOLDER_AT),
-        native.load64(at, SERIALS_AT)
+        intrinsics.load64(at, 0),
+        intrinsics.load64(at, LOW_AT),
+        intrinsics.load64(at, HIGH_AT),
+        intrinsics.load64(at, HOLDER_AT),
+        intrinsics.load64(at, SERIALS_AT)
     )
 end
 
 local function firstEmpty(base: uint64, mask: uint64, owner: uint64): uint64
     local bucket = objecthash.slotHash(owner) & mask
-    while native.load64(native.pointer(base + bucket * ROW_BYTES), 0) ~= 0ULL do
+    while intrinsics.load64(intrinsics.pointer(base + bucket * ROW_BYTES), 0) ~= 0ULL do
         bucket = (bucket + 1ULL) & mask
     end
 
@@ -148,13 +147,13 @@ local function grow(h: heap.Heap*, order: Order*): nil
         end
         local i: uint64 = 0ULL
         while i < capacity do
-            native.store64(native.pointer(fresh + i * ROW_BYTES), 0, 0ULL)
+            intrinsics.store64(intrinsics.pointer(fresh + i * ROW_BYTES), 0, 0ULL)
             i = i + 1ULL
         end
         i = 0ULL
         while order.base ~= 0ULL and i <= order.mask do
             local row = order.base + i * ROW_BYTES
-            local owner = native.load64(native.pointer(row), 0)
+            local owner = intrinsics.load64(intrinsics.pointer(row), 0)
             if owner ~= 0ULL then
                 copy(firstEmpty(fresh, capacity - 1ULL, owner), row)
             end
@@ -169,7 +168,7 @@ end
 
 -- The serial of the row at `row`.
 local function serialOf(row: uint64): uint64
-    return native.load64(native.pointer(row), SERIALS_AT) & SERIAL
+    return intrinsics.load64(intrinsics.pointer(row), SERIALS_AT) & SERIAL
 end
 
 -- Gives `owner`, which has no row, one with the range from `low` to `high`.
@@ -181,7 +180,7 @@ local function add(h: heap.Heap*, order: Order*, owner: uint64, low: uint64, hig
         order.newest = order.newest + 1ULL & SERIAL
         put(firstEmpty(order.base, order.mask, owner), owner, low, high, NONE, order.newest)
         order.count = order.count + 1ULL
-        local o = native.pointer(owner) as heap.Header*
+        local o = intrinsics.pointer(owner) as heap.Header*
         o.flags = (o.flags as uint64) | ORDERED
     end
 end
@@ -189,7 +188,7 @@ end
 --- Whether `owner` has a row. One without has neither held nor been held by anything
 --- that a cycle could go through.
 export function known(owner: uint64): boolean
-    return @unsafe((native.pointer(owner) as heap.Header*).flags as uint64) & ORDERED ~= 0ULL
+    return @unsafe((intrinsics.pointer(owner) as heap.Header*).flags as uint64) & ORDERED ~= 0ULL
 end
 
 --- Gives `owner` a row, unless it has one.
@@ -207,12 +206,12 @@ export function forget(order: Order*, owner: uint64): nil
         if row == 0ULL then
             return
         end
-        local o = native.pointer(owner) as heap.Header*
+        local o = intrinsics.pointer(owner) as heap.Header*
         o.flags = (o.flags as uint64) & ~ORDERED
         local mask = order.mask
         local hole = (row - order.base) // ROW_BYTES
         local from = (hole + 1ULL) & mask
-        local other = native.load64(native.pointer(order.base + from * ROW_BYTES), 0)
+        local other = intrinsics.load64(intrinsics.pointer(order.base + from * ROW_BYTES), 0)
         while other ~= 0ULL do
             local home = objecthash.slotHash(other) & mask
             if (from - home) & mask >= (from - hole) & mask then
@@ -220,9 +219,9 @@ export function forget(order: Order*, owner: uint64): nil
                 hole = from
             end
             from = (from + 1ULL) & mask
-            other = native.load64(native.pointer(order.base + from * ROW_BYTES), 0)
+            other = intrinsics.load64(intrinsics.pointer(order.base + from * ROW_BYTES), 0)
         end
-        native.store64(native.pointer(order.base + hole * ROW_BYTES), 0, 0ULL)
+        intrinsics.store64(intrinsics.pointer(order.base + hole * ROW_BYTES), 0, 0ULL)
         order.count = order.count - 1ULL
     end
 end
@@ -243,11 +242,11 @@ local function field(order: Order*, owner: uint64, at: int64, otherwise: uint64)
         return otherwise
     end
 
-    return native.load64(native.pointer(row), at)
+    return intrinsics.load64(intrinsics.pointer(row), at)
 end
 
 local function setField(order: Order*, owner: uint64, at: int64, word: uint64): nil
-    native.store64(native.pointer(rowOf(order, owner)), at, word)
+    intrinsics.store64(intrinsics.pointer(rowOf(order, owner)), at, word)
 end
 
 --- The low end of the range of `owner`: all it holds is below.
@@ -282,8 +281,8 @@ local function setHolder(order: Order*, owner: uint64, holder: uint64): nil
     if holder > GONE then
         serial = serial | serialOf(rowOf(order, holder)) << HOLDER_SERIAL
     end
-    native.store64(native.pointer(row), HOLDER_AT, holder)
-    native.store64(native.pointer(row), SERIALS_AT, serial)
+    intrinsics.store64(intrinsics.pointer(row), HOLDER_AT, holder)
+    intrinsics.store64(intrinsics.pointer(row), SERIALS_AT, serial)
 end
 
 --- Gives `owner`, which has no row, the range that a snapshot has of it.

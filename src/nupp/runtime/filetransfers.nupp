@@ -1,11 +1,11 @@
 @!internal
+import nupp.runtime.files
+import nupp.runtime.filesystem
+import nupp.runtime.filecalls
+import nupp.runtime.filesystemfd
+import nupp.runtime.filesystemerror
+import nupp.runtime.provider.coretemporary
 
-const files = require("nupp.runtime.files")
-const calls = require("nupp.runtime.filecalls")
-const descriptors = require("nupp.runtime.filesystemfd")
-const filesystem = require("nupp.runtime.filesystem")
-const errors = require("nupp.runtime.filesystemerror")
-const temporary = require("nupp.runtime.provider.coretemporary")
 const digests = require("nupp.digest.digest")
 
 const READ_BYTES = 65536
@@ -57,12 +57,12 @@ local writable: Strategy?
 const MODES: {
     [string]: integer
 } = {
-    r = descriptors.READING,
-    w = descriptors.WRITING + descriptors.CREATING + descriptors.TRUNCATING,
-    a = descriptors.WRITING + descriptors.CREATING + descriptors.APPENDING,
-    ["r+"] = descriptors.READING + descriptors.WRITING,
-    ["w+"] = descriptors.READING + descriptors.WRITING + descriptors.CREATING + descriptors.TRUNCATING,
-    ["a+"] = descriptors.READING + descriptors.WRITING + descriptors.CREATING + descriptors.APPENDING
+    r = filesystemfd.READING,
+    w = filesystemfd.WRITING + filesystemfd.CREATING + filesystemfd.TRUNCATING,
+    a = filesystemfd.WRITING + filesystemfd.CREATING + filesystemfd.APPENDING,
+    ["r+"] = filesystemfd.READING + filesystemfd.WRITING,
+    ["w+"] = filesystemfd.READING + filesystemfd.WRITING + filesystemfd.CREATING + filesystemfd.TRUNCATING,
+    ["a+"] = filesystemfd.READING + filesystemfd.WRITING + filesystemfd.CREATING + filesystemfd.APPENDING
 }
 
 -- A future file may not resolve yet. Resolve its directory with the same
@@ -92,7 +92,7 @@ local function track(descriptor: integer, path: string, mode: string, flags: int
         systemPath = systemPath(path),
         mode = mode,
         position = 0,
-        appending = flags & descriptors.APPENDING ~= 0,
+        appending = flags & filesystemfd.APPENDING ~= 0,
         needsSeek = false,
         direct = direct
     )
@@ -108,12 +108,12 @@ export function open(path: string, mode: string): (integer?, string?)
     if nextHandle >= MAX_EXACT_INTEGER then
         return nil, "the file handle range is exhausted"
     end
-    local owner, why = descriptors.open(path, flags)
+    local owner, why = filesystemfd.open(path, flags)
     if owner == nil then
         return nil, why
     end
-    local handle = track(descriptors.value(owner), path, mode, flags, false)
-    local _ = descriptors.take(owner)
+    local handle = track(filesystemfd.value(owner), path, mode, flags, false)
+    local _ = filesystemfd.take(owner)
 
     return handle, nil
 end
@@ -144,7 +144,7 @@ end
 local function readChunk(descriptor: integer, count: integer): (string?, string?)
     local completion = files.read(descriptor, count)
     if completion.code ~= 0 then
-        return nil, errors.reason(-completion.code)
+        return nil, filesystemerror.reason(-completion.code)
     end
 
     return completion.text, nil
@@ -153,7 +153,7 @@ end
 export function filesize(handle: integer): (integer?, string?)
     local cursor = cursors[handle]
     if cursor == nil then
-        return nil, errors.reason(INVALID)
+        return nil, filesystemerror.reason(INVALID)
     end
     local found, why = filesystem.status(cursor.descriptor)
 
@@ -164,7 +164,7 @@ local function alignCursor(cursor: FileCursor): string?
     if cursor.needsSeek then
         local completion = files.seek(cursor.descriptor, cursor.position, files.FROMSTART)
         if completion.code ~= 0 then
-            return errors.reason(-completion.code)
+            return filesystemerror.reason(-completion.code)
         end
     end
 
@@ -174,7 +174,7 @@ end
 export function fileread(handle: integer, count: integer): (string?, string?)
     local cursor = cursors[handle]
     if cursor == nil then
-        return nil, errors.reason(INVALID)
+        return nil, filesystemerror.reason(INVALID)
     end
     local available = MAX_EXACT_INTEGER - cursor.position
     if available == 0 then
@@ -206,7 +206,7 @@ end
 export function filewrite(handle: integer, bytes: string): (integer?, string?)
     local cursor = cursors[handle]
     if cursor == nil then
-        return nil, errors.reason(INVALID)
+        return nil, filesystemerror.reason(INVALID)
     end
     local from = cursor.position
     if cursor.appending then
@@ -228,12 +228,12 @@ export function filewrite(handle: integer, bytes: string): (integer?, string?)
     cursor.needsSeek = true
     local completion = files.write(cursor.descriptor, bytes, 1)
     if completion.code ~= 0 then
-        return nil, errors.reason(-completion.code)
+        return nil, filesystemerror.reason(-completion.code)
     end
     if cursor.appending then
         local position = files.seek(cursor.descriptor, 0, files.FROMHERE)
         if position.code ~= 0 then
-            return nil, errors.reason(-position.code)
+            return nil, filesystemerror.reason(-position.code)
         end
         if position.value > MAX_EXACT_INTEGER then
             return nil, CURSOR_RANGE
@@ -250,7 +250,7 @@ end
 export function fileposition(handle: integer): (integer?, string?)
     local cursor = cursors[handle]
     if cursor == nil then
-        return nil, errors.reason(INVALID)
+        return nil, filesystemerror.reason(INVALID)
     end
 
     return cursor.position, nil
@@ -259,7 +259,7 @@ end
 export function fileseek(handle: integer, offset: integer, origin: string): (integer?, string?)
     local cursor = cursors[handle]
     if cursor == nil then
-        return nil, errors.reason(INVALID)
+        return nil, filesystemerror.reason(INVALID)
     end
     local base: integer? = 0
     local why: string?
@@ -268,7 +268,7 @@ export function fileseek(handle: integer, offset: integer, origin: string): (int
     elseif origin == END then
         base, why = filesize(handle)
     elseif origin ~= START then
-        return nil, errors.reason(INVALID)
+        return nil, filesystemerror.reason(INVALID)
     end
     if base == nil then
         return nil, why
@@ -294,7 +294,7 @@ export function fileclose(handle: integer): nil
     local cursor = cursors[handle]
     if cursor ~= nil then
         cursors[handle] = nil
-        calls.close(cursor.descriptor)
+        filecalls.close(cursor.descriptor)
     end
 end
 
@@ -356,12 +356,12 @@ local function fingerprintPath(path: string): (integer, string)
     if info == nil or info.kind ~= "file" then
         error("snapshot: verifying " .. path .. ": expected a regular file")
     end
-    local owner, why = descriptors.open(path, descriptors.READING)
+    local owner, why = filesystemfd.open(path, filesystemfd.READING)
     if owner == nil then
         error("snapshot: verifying " .. path .. ": " .. tostring(why))
     end
 
-    return fingerprint(descriptors.value(owner), path)
+    return fingerprint(filesystemfd.value(owner), path)
 end
 
 local function streamPosition(cursor: FileCursor): integer
@@ -411,7 +411,7 @@ local function describe(handle: integer, cursor: FileCursor): SavedFile
     local size: integer?
     local digest: string?
     if strategy == "verify" then
-        if assert(MODES[cursor.mode]) & descriptors.READING == 0 then
+        if assert(MODES[cursor.mode]) & filesystemfd.READING == 0 then
             size, digest = fingerprintPath(path)
         else
             size, digest = fingerprintCursor(cursor, position)
@@ -475,16 +475,16 @@ local function checkFile(file: any, limit: integer): nil
 end
 
 local function openCheckpoint(file: SavedFile, merged: {[integer]: FileCursor}, pending: {[integer]: FileCursor}): nil
-    local flags = assert(MODES[file.mode]) & ~(descriptors.CREATING | descriptors.TRUNCATING)
+    local flags = assert(MODES[file.mode]) & ~(filesystemfd.CREATING | filesystemfd.TRUNCATING)
     local named = filesystem.info(file.path, true)
     if named == nil or named.kind ~= "file" then
         error("snapshot: restoring " .. file.path .. ": expected a regular file")
     end
-    local owner, why = descriptors.open(file.path, flags)
+    local owner, why = filesystemfd.open(file.path, flags)
     if owner == nil then
         error("snapshot: restoring " .. file.path .. ": " .. tostring(why))
     end
-    local fd = descriptors.value(owner)
+    local fd = filesystemfd.value(owner)
     local info = filesystem.status(fd)
     if info == nil or info.kind ~= "file" then
         error("snapshot: restoring " .. file.path .. ": expected a regular file")
@@ -492,7 +492,7 @@ local function openCheckpoint(file: SavedFile, merged: {[integer]: FileCursor}, 
     if file.strategy == "verify" then
         local size: integer
         local digest: string
-        if flags & descriptors.READING ~= 0 then
+        if flags & filesystemfd.READING ~= 0 then
             size, digest = fingerprint(fd, file.path)
         else
             size, digest = fingerprintPath(file.path)
@@ -510,13 +510,13 @@ local function openCheckpoint(file: SavedFile, merged: {[integer]: FileCursor}, 
         systemPath = file.path,
         mode = file.mode,
         position = file.position,
-        appending = flags & descriptors.APPENDING ~= 0,
+        appending = flags & filesystemfd.APPENDING ~= 0,
         needsSeek = false,
         direct = file.direct == true
     )
     pending[file.handle] = restored
     merged[file.handle] = restored
-    restored.descriptor = descriptors.take(owner)
+    restored.descriptor = filesystemfd.take(owner)
 end
 
 -- The candidate acquires every descriptor before the live handle table is
@@ -553,7 +553,7 @@ export function restoreFiles(saved: FileCheckpoint): nil
     if not ok then
         for _, cursor in pairs(pending) do
             if cursor.descriptor >= 0 then
-                calls.close(cursor.descriptor)
+                filecalls.close(cursor.descriptor)
             end
         end
         error(failure, 0)
@@ -607,12 +607,12 @@ export function reopenFile(saved: any): integer
     return handle
 end
 
-local function writeall(borrows owner: descriptors.Descriptor, bytes: string): (boolean, string?)
+local function writeall(borrows owner: filesystemfd.Descriptor, bytes: string): (boolean, string?)
     local first: integer = 1
     while first <= #bytes do
-        local completion = files.write(descriptors.value(owner), bytes, first)
+        local completion = files.write(filesystemfd.value(owner), bytes, first)
         if completion.code ~= 0 then
-            return false, errors.reason(-completion.code)
+            return false, filesystemerror.reason(-completion.code)
         end
         if completion.value <= 0 or completion.value > #bytes - first + 1 then
             return false, "the file write made invalid progress"
@@ -624,13 +624,13 @@ local function writeall(borrows owner: descriptors.Descriptor, bytes: string): (
 end
 
 export function read(path: string): (string?, string?)
-    local owner, why = descriptors.open(path, descriptors.READING)
+    local owner, why = filesystemfd.open(path, filesystemfd.READING)
     if owner == nil then
         return nil, why
     end
     local pieces: {string} = {}
     while true do
-        local bytes, failure = readChunk(descriptors.value(owner), READ_BYTES)
+        local bytes, failure = readChunk(filesystemfd.value(owner), READ_BYTES)
         if bytes == nil then
             return nil, failure
         end
@@ -642,10 +642,10 @@ export function read(path: string): (string?, string?)
 end
 
 local function store(path: string, bytes: string, append: boolean): (boolean, string?)
-    local flags = descriptors.WRITING + descriptors.CREATING + (
-        append and descriptors.APPENDING or descriptors.TRUNCATING
+    local flags = filesystemfd.WRITING + filesystemfd.CREATING + (
+        append and filesystemfd.APPENDING or filesystemfd.TRUNCATING
     )
-    local owner, why = descriptors.open(path, flags)
+    local owner, why = filesystemfd.open(path, flags)
     if owner == nil then
         return false, why
     end
@@ -662,26 +662,26 @@ export function append(path: string, bytes: string): (boolean, string?)
 end
 
 export function copy(from: string, to: string): (boolean, string?)
-    local source, why = descriptors.open(from, descriptors.READING)
+    local source, why = filesystemfd.open(from, filesystemfd.READING)
     if source == nil then
         return false, why
     end
-    local info, failure = filesystem.status(descriptors.value(source))
+    local info, failure = filesystem.status(filesystemfd.value(source))
     if info == nil then
         return false, failure
     end
     if info.kind ~= "file" then
-        return false, errors.reason(INVALID)
+        return false, filesystemerror.reason(INVALID)
     end
-    local destination, problem = descriptors.open(
+    local destination, problem = filesystemfd.open(
         to,
-        descriptors.WRITING + descriptors.CREATING + descriptors.TRUNCATING
+        filesystemfd.WRITING + filesystemfd.CREATING + filesystemfd.TRUNCATING
     )
     if destination == nil then
         return false, problem
     end
     while true do
-        local bytes, readfailure = readChunk(descriptors.value(source), READ_BYTES)
+        local bytes, readfailure = readChunk(filesystemfd.value(source), READ_BYTES)
         if bytes == nil then
             return false, readfailure
         end
@@ -707,12 +707,12 @@ function Temporary.close(takes self: Temporary): nil
     local state = @unsafe own.release(self)
     if state._active then
         state._active = false
-        calls.remove(state._path)
+        filecalls.remove(state._path)
     end
 end
 
 local function prepare(parent: string, restricted: boolean): (affine(Temporary?), string?)
-    local hook = assert(temporary.hooks())
+    local hook = assert(coretemporary.hooks())
     local last: string? = nil
     for _ = 1, TEMPORARY_ATTEMPTS do
         local candidate, why = hook.candidate(false, ".nupp-write-", "", parent)
@@ -720,12 +720,12 @@ local function prepare(parent: string, restricted: boolean): (affine(Temporary?)
             return nil, why
         end
         local owner: affine(Temporary) = Temporary(_path = candidate, _active = false)
-        local status = temporary.admitfile(candidate, restricted)
+        local status = coretemporary.admitfile(candidate, restricted)
         if status == 0 then
             owner._active = true
             return owner, nil
         end
-        local failure = errors.reason(status)
+        local failure = filesystemerror.reason(status)
         if status ~= ALREADY_EXISTS then
             return nil, failure
         end
@@ -737,7 +737,7 @@ end
 
 export function writeatomic(path: string, bytes: string): (boolean, string?)
     if path:find("\0", 1, true) then
-        return false, errors.reason(INVALID)
+        return false, filesystemerror.reason(INVALID)
     end
     local parent = path:match("^(.*)/[^/]*$")
     if parent == nil or parent == "" then
@@ -750,7 +750,7 @@ export function writeatomic(path: string, bytes: string): (boolean, string?)
     if prepared == nil then
         return false, why
     end
-    local destination, failure = descriptors.open(prepared._path, descriptors.WRITING + descriptors.TRUNCATING)
+    local destination, failure = filesystemfd.open(prepared._path, filesystemfd.WRITING + filesystemfd.TRUNCATING)
     if destination == nil then
         return false, failure
     end
@@ -764,22 +764,22 @@ export function writeatomic(path: string, bytes: string): (boolean, string?)
     if not written then
         return false, problem
     end
-    local synced, syncfailure = filesystem.sync(descriptors.value(destination))
+    local synced, syncfailure = filesystem.sync(filesystemfd.value(destination))
     if not synced then
         return false, syncfailure
     end
-    descriptors.Descriptor.close(destination)
-    local renamed = calls.rename(prepared._path, path)
+    filesystemfd.Descriptor.close(destination)
+    local renamed = filecalls.rename(prepared._path, path)
     if renamed < 0 then
-        return false, errors.reason(renamed)
+        return false, filesystemerror.reason(renamed)
     end
     prepared._active = false
     -- A parent-sync failure reports failure after replacement, as main does.
     -- The temporary has already been consumed and must not be removed again.
-    local directory, directoryfailure = descriptors.open(parent, descriptors.READING + descriptors.DIRECTORY)
+    local directory, directoryfailure = filesystemfd.open(parent, filesystemfd.READING + filesystemfd.DIRECTORY)
     if directory == nil then
         return false, directoryfailure
     end
 
-    return filesystem.sync(descriptors.value(directory))
+    return filesystem.sync(filesystemfd.value(directory))
 end

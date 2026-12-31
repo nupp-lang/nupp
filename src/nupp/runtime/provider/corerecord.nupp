@@ -1,4 +1,8 @@
 @!internal
+import nupp.runtime.provider.corereflection
+import nupp.runtime.provider.corenamespace
+import nupp.runtime.setoperators
+import nupp.runtime.protocol
 
 local function copy(value: any): any
     if type(value) ~= "table" then
@@ -47,9 +51,7 @@ local function admits(owner: any, spec: any, domains: any, value: any): boolean
             local mt: any = type(value) == "table" and getmetatable(value)
             if type(value) == "table" and type(mt) == "table" then
                 local class = nominal(owner, spec, domain)
-                if type(class) == "table"
-                    and (mt == class or require("nupp.runtime.provider.corereflection").sameDeclaration(mt, class))
-                then
+                if type(class) == "table" and (mt == class or corereflection.sameDeclaration(mt, class)) then
                     return true
                 end
             end
@@ -66,9 +68,7 @@ local function publish(owner: any, spec: any): nil
     if spec.workerModule == nil then
         return
     end
-    require(
-        "nupp.runtime.provider.corenamespace"
-    ).publishWorkerRecord(owner, (spec.workerModule as string) .. "\0" .. (spec.workerPath as string))
+    corenamespace.publishWorkerRecord(owner, (spec.workerModule as string) .. "\0" .. (spec.workerPath as string))
 end
 
 -- Gives `owner` the kinds of its typed fields, which the core's table store
@@ -94,32 +94,28 @@ end
 export function create(owner: any, spec: any): any
     if spec.setProtocol ~= nil then
         -- Closed graphs without Set records need no Set operator module.
-        require("nupp.runtime.setoperators").install(owner, spec.setProtocol)
+        setoperators.install(owner, spec.setProtocol)
     end
     local receiving: any = nil
     if spec.outsideMethods ~= nil then
-        receiving = require(
-            "nupp.runtime.protocol"
-        ).receiving(spec.outsideMethods, spec.protocolFields or {}, spec.mixedOperators)
+        receiving = protocol.receiving(spec.outsideMethods, spec.protocolFields or {}, spec.mixedOperators)
     elseif spec.protocolFields ~= nil then
         -- Only a record whose methods the protocol derives from needs it.
-        require("nupp.runtime.protocol").install(owner, spec.protocolFields)
+        protocol.install(owner, spec.protocolFields)
     end
     if spec.mixedOperators ~= nil and spec.outsideMethods == nil then
-        require("nupp.runtime.protocol").installMixed(owner, spec.mixedOperators)
+        protocol.installMixed(owner, spec.mixedOperators)
     end
     if spec.shownName ~= nil then
-        require("nupp.runtime.protocol").describe(owner, spec.shownName, spec.fields)
+        protocol.describe(owner, spec.shownName, spec.fields)
     end
     if spec.valueFields ~= nil then
-        require("nupp.runtime.protocol").compareFields(owner, spec.valueFields)
+        protocol.compareFields(owner, spec.valueFields)
     end
     if spec.snapshotName ~= nil then
         -- Not a local of the module, which would make every graph with a record carry
         -- it.
-        require(
-            "nupp.runtime.provider.corereflection"
-        ).declareShape(
+        corereflection.declareShape(
             owner,
             {name = spec.snapshotName, slots = spec.snapshotSlots, key = spec.snapshotKey},
             spec.loader ~= nil
@@ -129,13 +125,13 @@ export function create(owner: any, spec: any): any
 
     local function namespace(): any
         if loader ~= nil then
-            return require("nupp.runtime.provider.corereflection").namespaceThrough(loader)
+            return corereflection.namespaceThrough(loader)
         end
 
-        return require("nupp.runtime.provider.corereflection").namespace()
+        return corereflection.namespace()
     end
 
-    require("nupp.runtime.provider.corereflection").attach(owner, spec, namespace)
+    corereflection.attach(owner, spec, namespace)
     publish(owner, spec)
     typeFields(owner, spec)
 

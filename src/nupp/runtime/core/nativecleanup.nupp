@@ -3,14 +3,13 @@ Ends the claims that native code leaves a function with, on its ways out but the
 (nupp.core.lowering.own.typed.objects). There are many of those and they run seldom, so
 one call ends several.
 ]]
-
-const values = require("nupp.runtime.vm.values")
-const nativeclaims = require("nupp.runtime.core.claims")
+import nupp.runtime.vm.values
+import nupp.runtime.core.claims
 
 -- An optional reference that is nil is an object at address 0 here.
 local function one(ctx: voidptr, value: uint64): nil
     if value ~= values.TAG_OBJ then
-        nativeclaims.releaseAny(ctx, value)
+        claims.releaseAny(ctx, value)
     end
 end
 

@@ -1,6 +1,6 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const chunkmap = require("nupp.runtime.vm.chunkmap")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.chunkmap
+import nupp.runtime.vm.intrinsics
 
 -- Enumeration borrows the heap. Allocation and release may happen between calls;
 -- compacting or destroying the heap invalidates an active cursor.
@@ -25,7 +25,7 @@ local function occupied(h: heap.Heap*, word: uint64, address: uint64): boolean
             metrics.headerVisits = metrics.headerVisits + 1ULL
         end
 
-        return (native.pointer(address) as heap.Header*).kind as uint64 ~= heap.KIND_FREED
+        return (intrinsics.pointer(address) as heap.Header*).kind as uint64 ~= heap.KIND_FREED
     end
 end
 
@@ -35,7 +35,7 @@ export function objectNext(h: heap.Heap*, cursor: Cursor*): uint64
         cursor.header = 0ULL
         while cursor.chunk < h.chunks.count do
             local base = heap.wordAt(h.chunks, cursor.chunk)
-            local chunk = native.pointer(base) as heap.ChunkHeader*
+            local chunk = intrinsics.pointer(base) as heap.ChunkHeader*
             local used = heap.chunkUsed(h, base)
             local word = chunkmap.chunkWord(h.chunkMap, base)
             while cursor.slot < used do
@@ -102,7 +102,7 @@ export function sweepNext(h: heap.Heap*, result: Cursor*): uint64
 
             return 2ULL
         end
-        local o = native.pointer(result.header) as heap.Header*
+        local o = intrinsics.pointer(result.header) as heap.Header*
         if o.color as uint64 == heap.COLOR_WHITE then
             return 1ULL
         end
@@ -114,5 +114,5 @@ end
 
 -- Does not scan holes after the work budget is exhausted.
 export function sweepFinished(h: heap.Heap*): uint64
-    return @unsafe native.asWord(h.sweepChunk >= h.chunks.count and h.sweepLarge >= h.large.count)
+    return @unsafe intrinsics.asWord(h.sweepChunk >= h.chunks.count and h.sweepLarge >= h.large.count)
 end

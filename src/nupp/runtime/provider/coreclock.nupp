@@ -1,16 +1,15 @@
 @!internal
-
-local tasks = require("nupp.runtime.taskcalls")
-local clock = require("nupp.runtime.clockcalls")
+import nupp.runtime.taskcalls
+import nupp.runtime.clockcalls
 
 export function now(): number
-    return tasks.now() as number
+    return taskcalls.now() as number
 end
 
 export function wallTime(): number
-    return clock.walltime()
+    return clockcalls.walltime()
 end
 
 export function sleep(milliseconds: number): nil
-    tasks.sleep(milliseconds)
+    taskcalls.sleep(milliseconds)
 end

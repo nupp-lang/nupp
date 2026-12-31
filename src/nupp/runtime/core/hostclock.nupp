@@ -6,8 +6,8 @@
 -- minutes, hours, day of the month, month from 0, years since 1900, day of the week
 -- from 0 (Sunday), day of the year from 0, and the daylight-saving flag (negative when
 -- unknown).
-const c = require("nupp.runtime.core.hostc")
-const native = require("nupp.runtime.vm.intrinsics")
+import nupp.runtime.core.hostc
+import nupp.runtime.vm.intrinsics
 
 -- C's `struct tm`, laid out alike on macOS and glibc.
 cdef struct Tm
@@ -88,10 +88,14 @@ export function wallMillis(): uint64
     @unsafe do
         local base = calloc(1ULL, SCRATCH)
         local millis: uint64 = 0ULL
-        if native.address(base) ~= 0ULL and c.widened(clock_gettime(CLOCK_REALTIME, base)) == 0 then
-            local seconds = native.toFloat(native.index(native.load64(base, native.fieldOffset<TimeSpec>("seconds"))))
-            local nanos = native.toFloat(native.index(native.load64(base, native.fieldOffset<TimeSpec>("nanos"))))
-            millis = native.bits((seconds + nanos / native.fromBits(BILLION)) * native.fromBits(THOUSAND))
+        if intrinsics.address(base) ~= 0ULL and hostc.widened(clock_gettime(CLOCK_REALTIME, base)) == 0 then
+            local seconds = intrinsics.toFloat(
+                intrinsics.index(intrinsics.load64(base, intrinsics.fieldOffset<TimeSpec>("seconds")))
+            )
+            local nanos = intrinsics.toFloat(
+                intrinsics.index(intrinsics.load64(base, intrinsics.fieldOffset<TimeSpec>("nanos")))
+            )
+            millis = intrinsics.bits((seconds + nanos / intrinsics.fromBits(BILLION)) * intrinsics.fromBits(THOUSAND))
         end
         free(base)
 
@@ -102,14 +106,14 @@ end
 -- The wall clock in whole seconds since the epoch, C's time(NULL).
 export function wallClock(): int64
     @unsafe do
-        return time(native.pointer(0ULL))
+        return time(intrinsics.pointer(0ULL))
     end
 end
 
 -- The processor time this process has used, in seconds, as Lua's os.clock
 -- computes it from C's clock: binary64 bits.
 export function cpuClock(): uint64
-    return native.bits(native.unsignedFloat(clock()) / native.fromBits(MILLION))
+    return intrinsics.bits(intrinsics.unsignedFloat(clock()) / intrinsics.fromBits(MILLION))
 end
 
 -- A monotonic clock in nanoseconds, from an unspecified origin: the
@@ -122,13 +126,13 @@ end
 -- scheduler's wait while only its timers can wake it. Answers 0.
 export function sleepNanos(nanos: uint64): uint64
     @unsafe do
-        local wanted = calloc(2ULL, native.sizeOf<TimeSpec>())
-        if native.address(wanted) ~= 0ULL then
-            local left = native.offset(wanted, native.index(native.sizeOf<TimeSpec>()))
-            native.store64(wanted, native.fieldOffset<TimeSpec>("seconds"), nanos // NANOS)
-            native.store64(wanted, native.fieldOffset<TimeSpec>("nanos"), nanos % NANOS)
-            while c.widened(nanosleep(wanted, left)) ~= 0 and c.interrupted() do
-                local _ = memcpy(wanted, left, native.sizeOf<TimeSpec>())
+        local wanted = calloc(2ULL, intrinsics.sizeOf<TimeSpec>())
+        if intrinsics.address(wanted) ~= 0ULL then
+            local left = intrinsics.offset(wanted, intrinsics.index(intrinsics.sizeOf<TimeSpec>()))
+            intrinsics.store64(wanted, intrinsics.fieldOffset<TimeSpec>("seconds"), nanos // NANOS)
+            intrinsics.store64(wanted, intrinsics.fieldOffset<TimeSpec>("nanos"), nanos % NANOS)
+            while hostc.widened(nanosleep(wanted, left)) ~= 0 and hostc.interrupted() do
+                local _ = memcpy(wanted, left, intrinsics.sizeOf<TimeSpec>())
             end
             free(wanted)
         end
@@ -142,19 +146,19 @@ end
 -- them.
 export function randomSeed(): uint64
     @unsafe do
-        local block = calloc(1ULL, native.sizeOf<TimeSpec>())
-        local address = native.address(block)
+        local block = calloc(1ULL, intrinsics.sizeOf<TimeSpec>())
+        local address = intrinsics.address(block)
         local now: uint64 = 0ULL
-        if address ~= 0ULL and c.widened(clock_gettime(CLOCK_REALTIME, block)) == 0 then
-            now = native.load64(
+        if address ~= 0ULL and hostc.widened(clock_gettime(CLOCK_REALTIME, block)) == 0 then
+            now = intrinsics.load64(
                 block,
-                native.fieldOffset<TimeSpec>("seconds")
-            ) * NANOS + native.load64(block, native.fieldOffset<TimeSpec>("nanos"))
+                intrinsics.fieldOffset<TimeSpec>("seconds")
+            ) * NANOS + intrinsics.load64(block, intrinsics.fieldOffset<TimeSpec>("nanos"))
         end
         free(block)
         local mixed = (address << ROTATION) | (address >> (WORD_BITS - ROTATION))
 
-        return now ~ mixed ~ native.word(c.widened(getpid()))
+        return now ~ mixed ~ intrinsics.word(hostc.widened(getpid()))
     end
 end
 
@@ -164,24 +168,24 @@ end
 local function broken(t: uint64, flags: uint64): uint64
     @unsafe do
         local base = calloc(1ULL, SCRATCH)
-        if native.address(base) == 0ULL then
+        if intrinsics.address(base) == 0ULL then
             return 0ULL
         end
-        local tm = native.offset(base, TM_AT)
-        local seconds = native.offset(base, TIME_AT)
-        native.store64(seconds, 0, t)
+        local tm = intrinsics.offset(base, TM_AT)
+        local seconds = intrinsics.offset(base, TIME_AT)
+        intrinsics.store64(seconds, 0, t)
         local done: uint64 = 0ULL
         if flags & UTC ~= 0ULL then
-            done = native.address(gmtime_r(seconds, tm))
+            done = intrinsics.address(gmtime_r(seconds, tm))
         else
-            done = native.address(localtime_r(seconds, tm))
+            done = intrinsics.address(localtime_r(seconds, tm))
         end
         if done == 0ULL then
             free(base)
             return 0ULL
         end
 
-        return native.address(base)
+        return intrinsics.address(base)
     end
 end
 
@@ -189,7 +193,7 @@ end
 local function fieldsOut(tm: voidptr, out: voidptr): nil
     local index: int64 = 0
     while index < FIELDS do
-        native.store64(out, index * WORD, native.word(native.load32(tm, index * FIELD)))
+        intrinsics.store64(out, index * WORD, intrinsics.word(intrinsics.load32(tm, index * FIELD)))
         index = index + 1
     end
 end
@@ -202,8 +206,8 @@ export function timeParts(t: uint64, flags: uint64, out: voidptr): int64
         if address == 0ULL then
             return -1
         end
-        local base = native.pointer(address)
-        fieldsOut(native.offset(base, TM_AT), out)
+        local base = intrinsics.pointer(address)
+        fieldsOut(intrinsics.offset(base, TM_AT), out)
         free(base)
 
         return 0
@@ -218,15 +222,15 @@ export function timeMake(fields: voidptr): int64
         local tm = calloc(1ULL, SCRATCH)
         local made: int64 = -1
         local index: int64 = 0
-        if native.address(tm) == 0ULL then
+        if intrinsics.address(tm) == 0ULL then
             return made
         end
         while index < FIELDS do
             -- The weekday and the day of the year are mktime's to set.
-            if index ~= native.fieldOffset<Tm>("wday") // FIELD
-                and index ~= native.fieldOffset<Tm>("yday") // FIELD
+            if index ~= intrinsics.fieldOffset<Tm>("wday") // FIELD
+                and index ~= intrinsics.fieldOffset<Tm>("yday") // FIELD
             then
-                native.store32(tm, index * FIELD, native.index(native.load64(fields, index * WORD)))
+                intrinsics.store32(tm, index * FIELD, intrinsics.index(intrinsics.load64(fields, index * WORD)))
             end
             index = index + 1
         end
@@ -242,20 +246,20 @@ end
 local function among(option: int64, letters: uint64): boolean
     return option >= LETTERS
         and option < LETTERS + LETTER_COUNT
-        and (letters >> native.word(option - LETTERS)) & 1ULL ~= 0ULL
+        and (letters >> intrinsics.word(option - LETTERS)) & 1ULL ~= 0ULL
 end
 
 -- Whether the `bytes` bytes at `spec` are one conversion strftime is given:
 -- `%` and an option LUA_STRFTIMEOPTIONS lists.
 local function conversion(spec: voidptr, bytes: uint64): boolean
-    if bytes < 2ULL or bytes > 3ULL or native.load8(spec, 0) ~= PERCENT then
+    if bytes < 2ULL or bytes > 3ULL or intrinsics.load8(spec, 0) ~= PERCENT then
         return false
     end
-    local option = native.load8(spec, native.index(bytes) - 1)
+    local option = intrinsics.load8(spec, intrinsics.index(bytes) - 1)
     if bytes == 2ULL then
         return option == PERCENT or among(option, SINGLE)
     end
-    local modifier = native.load8(spec, 1)
+    local modifier = intrinsics.load8(spec, 1)
 
     return modifier == AFTER_E_MARK and among(option, AFTER_E) or modifier == AFTER_O_MARK and among(option, AFTER_O)
 end
@@ -277,18 +281,18 @@ export function timeFormat(
         if address == 0ULL then
             return -1
         elseif not conversion(spec, bytes) then
-            free(native.pointer(address))
+            free(intrinsics.pointer(address))
             return 0
         end
-        local base = native.pointer(address)
+        local base = intrinsics.pointer(address)
         -- The format NUL-ended, its text, and as much of that as `out` holds.
-        local format = native.offset(base, FORMAT_AT)
+        local format = intrinsics.offset(base, FORMAT_AT)
         local _ = memcpy(format, spec, bytes)
-        local text = native.offset(base, TEXT_AT)
-        local length = strftime(text, ITEM, format, native.offset(base, TM_AT))
-        local _ = memcpy(out, text, c.fitted(length, capacity))
+        local text = intrinsics.offset(base, TEXT_AT)
+        local length = strftime(text, ITEM, format, intrinsics.offset(base, TM_AT))
+        local _ = memcpy(out, text, hostc.fitted(length, capacity))
         free(base)
 
-        return native.index(length)
+        return intrinsics.index(length)
     end
 end

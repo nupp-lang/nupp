@@ -9,9 +9,9 @@
 -- would hand the batch to ordinary Lua and strand every request in it. The guest
 -- bridge records the root on `__nuppBrowser.root`; where it has, only the root and
 -- the coroutines relaying to it may park.
+import nupp.internal.metatable
+import nupp.runtime.provider.portablejson
 
-local json = require("nupp.runtime.provider.portablejson")
-local metatable = require("nupp.internal.metatable")
 local nextId: integer = 1
 local queued: {any} = {}
 local waiting: {[integer]: any} = {}
@@ -41,11 +41,11 @@ local function decodedResponse(text: any): (any, {any})
     if type(text) ~= "string" then
         invalidResponse("expected JSON text")
     end
-    local decoded, response = pcall(json.decode, text)
+    local decoded, response = pcall(portablejson.decode, text)
     if not decoded then
         invalidResponse("invalid JSON")
     end
-    if type(response) ~= "table" or json.isarray(response) then
+    if type(response) ~= "table" or portablejson.isarray(response) then
         invalidResponse("expected an object")
     end
     if response.cancelled ~= nil and type(response.cancelled) ~= "boolean" then
@@ -54,7 +54,7 @@ local function decodedResponse(text: any): (any, {any})
     local responses = response.responses
     if responses == nil then
         responses = {}
-    elseif type(responses) ~= "table" or not json.isarray(responses) then
+    elseif type(responses) ~= "table" or not portablejson.isarray(responses) then
         invalidResponse("responses must be an array")
     end
     local count: integer = 0
@@ -92,7 +92,7 @@ local function requestEffect(
     -- Refuse an unencodable payload here, where the offender is known. Failing at
     -- park time would raise in whichever coroutine happened to carry the batch and
     -- strand every other queued request's waiter.
-    local encodable, encoded = pcall(json.encode, payload)
+    local encodable, encoded = pcall(portablejson.encode, payload)
     if not encodable then
         error("nupp: browser effect " .. kind .. " has no JSON form: " .. tostring(encoded), 0)
     end
@@ -179,7 +179,7 @@ local function takeFrame(): ({string}, boolean, {any})
     while index <= count and #taken < FRAME_REQUESTS do
         local request = queued[index]
         -- A request its provider may still add to is measured as it ships.
-        local encoded: string = frozenText[request] or json.encode(request)
+        local encoded: string = frozenText[request] or portablejson.encode(request)
         local requestText: integer = #encoded
         local requestLent: integer = 0
         local leases = leaseIdentifiers(request)
@@ -290,7 +290,7 @@ export function park(operation: string, turn: boolean?) yields(string) resumes(a
     local encoded: string
     local wake = (turn == true or runnable) and "turn" or "any"
     if #queued == 0 then
-        encoded = json.encode({kind = "poll", operation = operation, wake = wake,})
+        encoded = portablejson.encode({kind = "poll", operation = operation, wake = wake,})
     else
         local taken, more, rest = takeFrame()
         -- What stays queued ships next frame, so this one must not wait for

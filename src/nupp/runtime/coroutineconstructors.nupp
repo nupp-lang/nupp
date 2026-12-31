@@ -1,7 +1,6 @@
 @!internal
-
-local suspension = require("nupp.suspension")
-local calls = require("nupp.runtime.taskcalls")
+import nupp.suspension
+import nupp.runtime.taskcalls
 
 export const create = suspension.create
 
@@ -22,7 +21,7 @@ end
 
 -- A call that gives a wrapped coroutine an owner asks the core whether it can
 -- run, and the core knows the function by its code.
-calls.setdata(resuming(nil), nil)
+taskcalls.setdata(resuming(nil), nil)
 
 export function wrap<A..., R...>(body: function(A...): R...): function(A...): R...
     return resuming(create(body)) as function(A...): R...

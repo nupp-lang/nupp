@@ -1,7 +1,6 @@
 @!internal
-
-local contracts = require("nupp.gamepad.contracts")
-local sdlgamepad = require("nupp.runtime.provider.sdlgamepad")
+import nupp.gamepad.contracts
+import nupp.runtime.provider.sdlgamepad
 
 --- The native gamepad provider the build binds: SDL3, whose library is opened
 --- the first time a program opens the gamepad subsystem.

@@ -9,15 +9,14 @@ own.
 A key is Lua's: a float that is whole is the integer it equals, and so is an integer of
 fewer bits. So a table gives such a key back as an integer of 64 bits.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const claims = require("nupp.runtime.vm.claims")
-const corestorage = require("nupp.runtime.core.corestorage")
-const ints = require("nupp.runtime.core.coreintegers")
-const tables = require("nupp.runtime.core.coretables")
-const tableclaims = require("nupp.runtime.core.tableclaims")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.claims
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.tableclaims
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.coretables
 
 --- What `store` answers: that it did, or why the table can't take the entry. Then
 --- nothing changed.
@@ -67,8 +66,8 @@ export function plain(key: uint64): uint64
     if settling & values.TAG_MASK == TAG_SMALL then
         settling = widened(settling)
     end
-    if settling & values.QNAN ~= values.QNAN and ints.integralFloat(settling) then
-        local bits = ints.floatToBits(settling)
+    if settling & values.QNAN ~= values.QNAN and coreintegers.integralFloat(settling) then
+        local bits = coreintegers.floatToBits(settling)
         if bits + 0x0000800000000000ULL < 0x0001000000000000ULL then
             return values.TAG_INTEGER | (bits & values.PAYLOAD)
         end
@@ -81,8 +80,8 @@ end
 -- isn't there.
 local function settled(h: heap.Heap*, key: uint64): uint64
     local settling = plain(key)
-    if settling & values.QNAN ~= values.QNAN and ints.integralFloat(settling) then
-        return ints.find(h, ints.floatToBits(settling))
+    if settling & values.QNAN ~= values.QNAN and coreintegers.integralFloat(settling) then
+        return coreintegers.find(h, coreintegers.floatToBits(settling))
     end
 
     return settling
@@ -91,8 +90,8 @@ end
 --- Makes an empty table with room for `sequence` elements and `entries` others, and
 --- gives its address, with one claim that is the caller's.
 export function make(h: heap.Heap*, q: claims.Queue*, sequence: uint64, entries: uint64): uint64
-    local made = tables.createSized(h, sequence, entries)
-    @unsafe claims.adopt(q, heap.objectValue(native.pointer(made) as heap.Header*))
+    local made = coretables.createSized(h, sequence, entries)
+    @unsafe claims.adopt(q, heap.objectValue(intrinsics.pointer(made) as heap.Header*))
 
     return made
 end
@@ -106,7 +105,7 @@ export function peek(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64
         return values.NIL
     end
 
-    return tables.get(table, held)
+    return coretables.get(table, held)
 end
 
 --- What `table` has under `key`, or nil, with a claim that is the caller's.
@@ -134,7 +133,7 @@ end
 --- why it can't. The table takes over the claims on both then, and else they stay the
 --- caller's.
 export function store(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, value: uint64): uint64
-    if tables.frozen(table) then
+    if coretables.frozen(table) then
         return READONLY
     end
     local held = plain(key)
@@ -143,10 +142,10 @@ export function store(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint6
     elseif held == values.QNAN then
         return NAN_KEY
     end
-    local status = tables.take(h, table, held, value)
-    if status == tables.OWNER_CYCLE then
+    local status = coretables.take(h, table, held, value)
+    if status == coretables.OWNER_CYCLE then
         return OWNER_CYCLE
-    elseif status ~= tables.OK then
+    elseif status ~= coretables.OK then
         return NO_MEMORY
     end
     claims.release(h, q, key)
@@ -161,7 +160,7 @@ export function following(h: heap.Heap*, q: claims.Queue*, table: uint64, key: u
     if held == 0ULL then
         return ABSENT
     end
-    local next = tables.nextKey(table, held)
+    local next = coretables.nextKey(table, held)
     if next ~= ABSENT then
         claims.retain(q, next)
     end
@@ -173,13 +172,13 @@ end
 --- what that says of the table's entries: `weaklinks.WEAK_KEYS`, `WEAK_VALUES`, both or
 --- 0. Answers whether it did. Where it can't, the claim stays the caller's.
 export function setMeta(h: heap.Heap*, q: claims.Queue*, table: uint64, meta: uint64, mode: uint64): boolean
-    local before = tables.meta(table)
+    local before = coretables.meta(table)
     claims.retain(q, before)
-    local done = tables.setMeta(h, table, meta)
-    if done and not tables.setMode(h, table, mode) then
+    local done = coretables.setMeta(h, table, meta)
+    if done and not coretables.setMode(h, table, mode) then
         -- The table had this one, so it may again.
         done = false
-        local _ = tables.setMeta(h, table, before)
+        local _ = coretables.setMeta(h, table, before)
     end
     claims.release(h, q, before)
     if not done then

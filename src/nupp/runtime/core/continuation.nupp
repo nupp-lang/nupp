@@ -8,11 +8,10 @@ one chain then, which `take` hands to whoever runs the task.
 The runtime leaves a frame of its own where it has something to do with what a call gives
 (`saveOwn`). nupp.runtime.core.nativetasks goes on with a chain.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const nativeclaims = require("nupp.runtime.core.claims")
-const nativestate = require("nupp.runtime.core.nativestate")
+import nupp.runtime.vm.heap
+import nupp.runtime.core.nativestate
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.claims
 
 -- A frame after its header: the next one, the function's number, the point's, and how
 -- many words follow.
@@ -29,17 +28,17 @@ const WORD: uint64 = 8ULL
 export function save(ctx: voidptr, id: uint64, point: uint64, count: uint64): uint64
     @unsafe do
         local s = nativestate.of(ctx)
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local frame = native.address(heap.allocRaw(h, heap.KIND_NATIVE, FIXED + count * WORD) as voidptr)
-        local at = native.pointer(frame)
-        native.store64(at, NEXT, 0ULL)
-        native.store64(at, FUNCTION, id)
-        native.store64(at, POINT, point)
-        native.store64(at, COUNT, count)
+        local h = intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*
+        local frame = intrinsics.address(heap.allocRaw(h, heap.KIND_NATIVE, FIXED + count * WORD) as voidptr)
+        local at = intrinsics.pointer(frame)
+        intrinsics.store64(at, NEXT, 0ULL)
+        intrinsics.store64(at, FUNCTION, id)
+        intrinsics.store64(at, POINT, point)
+        intrinsics.store64(at, COUNT, count)
         if s.first == 0ULL then
             s.first = frame
         else
-            native.store64(native.pointer(s.last), NEXT, frame)
+            intrinsics.store64(intrinsics.pointer(s.last), NEXT, frame)
         end
         s.last = frame
 
@@ -71,7 +70,7 @@ export const OWN: uint64 = 0xffffffffffffffffULL
 
 --- Makes a frame of the runtime's own for `use`, with a claim on the value `held`.
 export function saveOwn(ctx: voidptr, use: uint64, held: uint64): nil
-    native.store64(native.pointer(save(ctx, OWN, use, 1ULL)), 0, held)
+    intrinsics.store64(intrinsics.pointer(save(ctx, OWN, use, 1ULL)), 0, held)
 end
 
 --- The frames of the call that just suspended, which are the caller's to go on with.

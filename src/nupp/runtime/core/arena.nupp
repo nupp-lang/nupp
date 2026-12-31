@@ -1,4 +1,4 @@
-const native = require("nupp.runtime.vm.intrinsics")
+import nupp.runtime.vm.intrinsics
 
 -- The caller lends mapped, writable descriptor and mark storage and a stable
 -- mapped payload range. Integer bounds checks do not prove mapping ownership.
@@ -29,8 +29,8 @@ export const LAST_SERIAL: uint64 = 0xffffffffffffffffULL
 -- Initialization requires a fresh zeroed descriptor for this mapping lifetime.
 -- Successful operations return one; refusal returns zero without any write.
 export function initialize(segment: voidptr, base: uint64, bytes: uint64): uint64
-    local owner = native.address(segment)
-    local descriptorBytes = native.sizeOf<Segment>()
+    local owner = intrinsics.address(segment)
+    local descriptorBytes = intrinsics.sizeOf<Segment>()
     if owner == 0ULL or (owner & 7ULL) ~= 0ULL or owner > 0xffffffffffffffffULL - descriptorBytes then
         return 0ULL
     end
@@ -42,24 +42,24 @@ export function initialize(segment: voidptr, base: uint64, bytes: uint64): uint6
     if owner < limit and base < descriptorEnd then
         return 0ULL
     end
-    if native.load64(segment, native.fieldOffset<Segment>("base")) ~= 0ULL then
+    if intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("base")) ~= 0ULL then
         return 0ULL
     end
-    if native.load64(segment, native.fieldOffset<Segment>("limit")) ~= 0ULL then
+    if intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("limit")) ~= 0ULL then
         return 0ULL
     end
-    if native.load64(segment, native.fieldOffset<Segment>("cursor")) ~= 0ULL then
+    if intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("cursor")) ~= 0ULL then
         return 0ULL
     end
-    if native.load64(segment, native.fieldOffset<Segment>("issued")) ~= 0ULL then
+    if intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("issued")) ~= 0ULL then
         return 0ULL
     end
-    if native.load64(segment, native.fieldOffset<Segment>("top")) ~= 0ULL then
+    if intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("top")) ~= 0ULL then
         return 0ULL
     end
-    native.store64(segment, native.fieldOffset<Segment>("base"), base)
-    native.store64(segment, native.fieldOffset<Segment>("limit"), limit)
-    native.store64(segment, native.fieldOffset<Segment>("cursor"), base)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("base"), base)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("limit"), limit)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("cursor"), base)
 
     return 1ULL
 end
@@ -69,17 +69,17 @@ end
 -- Active-mark reuse violates this precondition; it is not detected here.
 -- Payload bytes remain uninitialized.
 export function reserve(segment: voidptr, bytes: uint64, alignment: uint64, mark: voidptr): uint64
-    local owner = native.address(segment)
-    local descriptorBytes = native.sizeOf<Segment>()
+    local owner = intrinsics.address(segment)
+    local descriptorBytes = intrinsics.sizeOf<Segment>()
     if owner == 0ULL or (owner & 7ULL) ~= 0ULL or owner > 0xffffffffffffffffULL - descriptorBytes then
         return 0ULL
     end
     local descriptorEnd = owner + descriptorBytes
-    local base = native.load64(segment, native.fieldOffset<Segment>("base"))
-    local limit = native.load64(segment, native.fieldOffset<Segment>("limit"))
-    local cursor = native.load64(segment, native.fieldOffset<Segment>("cursor"))
-    local issued = native.load64(segment, native.fieldOffset<Segment>("issued"))
-    local top = native.load64(segment, native.fieldOffset<Segment>("top"))
+    local base = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("base"))
+    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("limit"))
+    local cursor = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("cursor"))
+    local issued = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("issued"))
+    local top = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("top"))
     if base == 0ULL or limit <= base or cursor < base or cursor > limit or top > issued then
         return 0ULL
     end
@@ -89,8 +89,8 @@ export function reserve(segment: voidptr, bytes: uint64, alignment: uint64, mark
     if (top == 0ULL and cursor ~= base) or (top ~= 0ULL and cursor == base) then
         return 0ULL
     end
-    local markAddress = native.address(mark)
-    local markBytes = native.sizeOf<Mark>()
+    local markAddress = intrinsics.address(mark)
+    local markBytes = intrinsics.sizeOf<Mark>()
     if markAddress == 0ULL or (markAddress & 7ULL) ~= 0ULL or markAddress > 0xffffffffffffffffULL - markBytes then
         return 0ULL
     end
@@ -120,16 +120,16 @@ export function reserve(segment: voidptr, bytes: uint64, alignment: uint64, mark
     local payload = cursor + padding
     local finish = payload + bytes
     local serial = issued + 1ULL
-    native.store64(mark, native.fieldOffset<Mark>("owner"), owner)
-    native.store64(mark, native.fieldOffset<Mark>("serial"), serial)
-    native.store64(mark, native.fieldOffset<Mark>("previous"), top)
-    native.store64(mark, native.fieldOffset<Mark>("before"), cursor)
-    native.store64(mark, native.fieldOffset<Mark>("finish"), finish)
-    native.store64(mark, native.fieldOffset<Mark>("payload"), payload)
-    native.store64(mark, native.fieldOffset<Mark>("bytes"), bytes)
-    native.store64(segment, native.fieldOffset<Segment>("cursor"), finish)
-    native.store64(segment, native.fieldOffset<Segment>("issued"), serial)
-    native.store64(segment, native.fieldOffset<Segment>("top"), serial)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("owner"), owner)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("serial"), serial)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("previous"), top)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("before"), cursor)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("finish"), finish)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("payload"), payload)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("bytes"), bytes)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("cursor"), finish)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("issued"), serial)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("top"), serial)
 
     return 1ULL
 end
@@ -137,17 +137,17 @@ end
 -- Marks are trusted runtime metadata, not capabilities for untrusted bytes.
 -- Read-only validation does not establish lifetime safety or reserve a release.
 export function canRelease(segment: voidptr, mark: voidptr): uint64
-    local owner = native.address(segment)
-    local descriptorBytes = native.sizeOf<Segment>()
+    local owner = intrinsics.address(segment)
+    local descriptorBytes = intrinsics.sizeOf<Segment>()
     if owner == 0ULL or (owner & 7ULL) ~= 0ULL or owner > 0xffffffffffffffffULL - descriptorBytes then
         return 0ULL
     end
     local descriptorEnd = owner + descriptorBytes
-    local base = native.load64(segment, native.fieldOffset<Segment>("base"))
-    local limit = native.load64(segment, native.fieldOffset<Segment>("limit"))
-    local cursor = native.load64(segment, native.fieldOffset<Segment>("cursor"))
-    local issued = native.load64(segment, native.fieldOffset<Segment>("issued"))
-    local top = native.load64(segment, native.fieldOffset<Segment>("top"))
+    local base = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("base"))
+    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("limit"))
+    local cursor = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("cursor"))
+    local issued = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("issued"))
+    local top = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("top"))
     if base == 0ULL or limit <= base or cursor < base or cursor > limit or top > issued then
         return 0ULL
     end
@@ -157,8 +157,8 @@ export function canRelease(segment: voidptr, mark: voidptr): uint64
     if (top == 0ULL and cursor ~= base) or (top ~= 0ULL and cursor == base) then
         return 0ULL
     end
-    local markAddress = native.address(mark)
-    local markBytes = native.sizeOf<Mark>()
+    local markAddress = intrinsics.address(mark)
+    local markBytes = intrinsics.sizeOf<Mark>()
     if markAddress == 0ULL or (markAddress & 7ULL) ~= 0ULL or markAddress > 0xffffffffffffffffULL - markBytes then
         return 0ULL
     end
@@ -170,13 +170,13 @@ export function canRelease(segment: voidptr, mark: voidptr): uint64
     if residentMark and (markAddress < base or markEnd > cursor) then
         return 0ULL
     end
-    local serial = native.load64(mark, native.fieldOffset<Mark>("serial"))
-    local previous = native.load64(mark, native.fieldOffset<Mark>("previous"))
-    local before = native.load64(mark, native.fieldOffset<Mark>("before"))
-    local finish = native.load64(mark, native.fieldOffset<Mark>("finish"))
-    local payload = native.load64(mark, native.fieldOffset<Mark>("payload"))
-    local bytes = native.load64(mark, native.fieldOffset<Mark>("bytes"))
-    if native.load64(mark, native.fieldOffset<Mark>("owner")) ~= owner or serial == 0ULL or serial ~= top then
+    local serial = intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("serial"))
+    local previous = intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("previous"))
+    local before = intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("before"))
+    local finish = intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("finish"))
+    local payload = intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("payload"))
+    local bytes = intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("bytes"))
+    if intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("owner")) ~= owner or serial == 0ULL or serial ~= top then
         return 0ULL
     end
     if previous >= serial or finish ~= cursor or before < base or before > payload or payload >= finish then
@@ -199,10 +199,10 @@ export function release(segment: voidptr, mark: voidptr): uint64
     if canRelease(segment, mark) ~= 1ULL then
         return 0ULL
     end
-    local before = native.load64(mark, native.fieldOffset<Mark>("before"))
-    local previous = native.load64(mark, native.fieldOffset<Mark>("previous"))
-    native.store64(segment, native.fieldOffset<Segment>("cursor"), before)
-    native.store64(segment, native.fieldOffset<Segment>("top"), previous)
+    local before = intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("before"))
+    local previous = intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("previous"))
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("cursor"), before)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("top"), previous)
 
     return 1ULL
 end
@@ -212,37 +212,37 @@ end
 -- (FRAME_ALIGNMENT). It writes the same mark `reserve` writes; only room
 -- and serial exhaustion refuse, with nothing written.
 export function push(segment: voidptr, bytes: uint64, mark: voidptr): uint64
-    local limit = native.load64(segment, native.fieldOffset<Segment>("limit"))
-    local cursor = native.load64(segment, native.fieldOffset<Segment>("cursor"))
-    local issued = native.load64(segment, native.fieldOffset<Segment>("issued"))
+    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("limit"))
+    local cursor = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("cursor"))
+    local issued = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("issued"))
     local payload = (cursor + FRAME_ALIGNMENT - 1ULL) & (0ULL - FRAME_ALIGNMENT)
     if payload > limit or bytes > limit - payload or issued == LAST_SERIAL then
         return 0ULL
     end
     local finish = payload + bytes
     local serial = issued + 1ULL
-    native.store64(mark, native.fieldOffset<Mark>("owner"), native.address(segment))
-    native.store64(mark, native.fieldOffset<Mark>("serial"), serial)
-    native.store64(
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("owner"), intrinsics.address(segment))
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("serial"), serial)
+    intrinsics.store64(
         mark,
-        native.fieldOffset<Mark>("previous"),
-        native.load64(segment, native.fieldOffset<Segment>("top"))
+        intrinsics.fieldOffset<Mark>("previous"),
+        intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("top"))
     )
-    native.store64(mark, native.fieldOffset<Mark>("before"), cursor)
-    native.store64(mark, native.fieldOffset<Mark>("finish"), finish)
-    native.store64(mark, native.fieldOffset<Mark>("payload"), payload)
-    native.store64(mark, native.fieldOffset<Mark>("bytes"), bytes)
-    native.store64(segment, native.fieldOffset<Segment>("cursor"), finish)
-    native.store64(segment, native.fieldOffset<Segment>("issued"), serial)
-    native.store64(segment, native.fieldOffset<Segment>("top"), serial)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("before"), cursor)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("finish"), finish)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("payload"), payload)
+    intrinsics.store64(mark, intrinsics.fieldOffset<Mark>("bytes"), bytes)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("cursor"), finish)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("issued"), serial)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("top"), serial)
 
     return 1ULL
 end
 
 --- Whether `push` has room now for `count` reservations of `bytes` in all.
 export function fits(segment: voidptr, count: uint64, bytes: uint64): boolean
-    local limit = native.load64(segment, native.fieldOffset<Segment>("limit"))
-    local cursor = native.load64(segment, native.fieldOffset<Segment>("cursor"))
+    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("limit"))
+    local cursor = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("cursor"))
     local needed = bytes + count * FRAME_ALIGNMENT
 
     return cursor <= limit and needed <= limit - cursor
@@ -251,27 +251,27 @@ end
 -- The frame stack's release of its top reservation: refused, with nothing
 -- written, unless `mark` is the segment's top and ends at its cursor.
 export function pop(segment: voidptr, mark: voidptr): uint64
-    if native.load64(
+    if intrinsics.load64(
         mark,
-        native.fieldOffset<Mark>("serial")
-    ) ~= native.load64(segment, native.fieldOffset<Segment>("top"))
-        or native.load64(
+        intrinsics.fieldOffset<Mark>("serial")
+    ) ~= intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("top"))
+        or intrinsics.load64(
             mark,
-            native.fieldOffset<Mark>("finish")
-        ) ~= native.load64(segment, native.fieldOffset<Segment>("cursor"))
-        or native.load64(mark, native.fieldOffset<Mark>("owner")) ~= native.address(segment)
+            intrinsics.fieldOffset<Mark>("finish")
+        ) ~= intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("cursor"))
+        or intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("owner")) ~= intrinsics.address(segment)
     then
         return 0ULL
     end
-    native.store64(
+    intrinsics.store64(
         segment,
-        native.fieldOffset<Segment>("cursor"),
-        native.load64(mark, native.fieldOffset<Mark>("before"))
+        intrinsics.fieldOffset<Segment>("cursor"),
+        intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("before"))
     )
-    native.store64(
+    intrinsics.store64(
         segment,
-        native.fieldOffset<Segment>("top"),
-        native.load64(mark, native.fieldOffset<Mark>("previous"))
+        intrinsics.fieldOffset<Segment>("top"),
+        intrinsics.load64(mark, intrinsics.fieldOffset<Mark>("previous"))
     )
 
     return 1ULL
@@ -279,17 +279,17 @@ end
 
 -- Reset cannot discard live reservations or rewind the serial counter.
 export function reset(segment: voidptr): uint64
-    local owner = native.address(segment)
-    local descriptorBytes = native.sizeOf<Segment>()
+    local owner = intrinsics.address(segment)
+    local descriptorBytes = intrinsics.sizeOf<Segment>()
     if owner == 0ULL or (owner & 7ULL) ~= 0ULL or owner > 0xffffffffffffffffULL - descriptorBytes then
         return 0ULL
     end
     local descriptorEnd = owner + descriptorBytes
-    local base = native.load64(segment, native.fieldOffset<Segment>("base"))
-    local limit = native.load64(segment, native.fieldOffset<Segment>("limit"))
-    local cursor = native.load64(segment, native.fieldOffset<Segment>("cursor"))
-    local issued = native.load64(segment, native.fieldOffset<Segment>("issued"))
-    local top = native.load64(segment, native.fieldOffset<Segment>("top"))
+    local base = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("base"))
+    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("limit"))
+    local cursor = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("cursor"))
+    local issued = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("issued"))
+    local top = intrinsics.load64(segment, intrinsics.fieldOffset<Segment>("top"))
     if base == 0ULL or limit <= base or cursor < base or cursor > limit or top > issued then
         return 0ULL
     end
@@ -302,7 +302,7 @@ export function reset(segment: voidptr): uint64
     if top ~= 0ULL then
         return 0ULL
     end
-    native.store64(segment, native.fieldOffset<Segment>("cursor"), base)
+    intrinsics.store64(segment, intrinsics.fieldOffset<Segment>("cursor"), base)
 
     return 1ULL
 end

@@ -1,7 +1,7 @@
 @!internal
+import nupp.runtime.filecalls
+import nupp.runtime.filesystemerror
 
-const calls = require("nupp.runtime.filecalls")
-const errors = require("nupp.runtime.filesystemerror")
 const INVALID = -22
 export const READING = 1
 export const WRITING = 2
@@ -22,18 +22,18 @@ function Descriptor.close(takes self: Descriptor): nil
     local state = @unsafe own.release(self)
     if not state._closed then
         state._closed = true
-        calls.close(state._value)
+        filecalls.close(state._value)
     end
 end
 
 export function open(path: string, flags: integer): (affine(Descriptor?), string?)
     local owner: affine(Descriptor) = Descriptor(_value = -1, _closed = true)
     if path:find("\0", 1, true) then
-        return nil, errors.reason(INVALID)
+        return nil, filesystemerror.reason(INVALID)
     end
-    local result = calls.open(path, flags)
+    local result = filecalls.open(path, flags)
     if result < 0 then
-        return nil, errors.reason(result)
+        return nil, filesystemerror.reason(result)
     end
     -- The already-present fields hold only immediate descriptor/bool values.
     -- Their stores require neither allocation nor an object write barrier.
