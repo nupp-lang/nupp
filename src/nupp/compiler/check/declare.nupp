@@ -1516,7 +1516,9 @@ export function install(
                 local entry = nextNode
                 for _, target in ipairs(F.AssignStmt.targets(view, stat) or {}) do
                     local token = F.NameExpr.is(view, target) and F.NameExpr.token(view, target) or nil
-                    if token and receiver and token.definition == receiver.definition then
+                    -- A constructor outside its block is read before its names are bound, so
+                    -- neither may have a definition yet; the name tells them apart.
+                    if token and receiver and token.text == "self" and token.definition == receiver.definition then
                         local reassignment = point({entry}, nil)
                         reassignment.rebindsReceiver = true
                         entry = reassignment
