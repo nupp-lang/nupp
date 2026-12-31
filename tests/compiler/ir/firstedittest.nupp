@@ -5,6 +5,7 @@ import compiler.edit.control
 import compiler.edit.loopexamples
 import compiler.edit.locationcheck
 import compiler.edit.machine
+import compiler.edit.recovery
 import compiler.edit.binary
 import compiler.edit.cleanup
 import compiler.edit.decisions
@@ -892,6 +893,48 @@ end
 function M.checkMachineLocationsAndEdges(): nil
     checkMachine("arm64")
     checkMachine("x86_64")
+end
+
+function M.suspendedLocationsAndSchema(): nil
+    local g = loopexamples.suspended()
+    local child = loopexamples.step()
+    local inner = recovery.build(child, control.verify(child, {}), false, nil)
+    local f = machine.select(g, "arm64", control.verify(g, {}))
+    local plan = allocation.allocate(f)
+    plan.layout = recovery.build(g, f.facts, false, {step = inner})
+    locationcheck.check(f, plan)
+    local layout = assert(plan.layout)
+    local other = recovery.build(g, f.facts, true, {step = inner})
+    assert(layout.revision == other.revision and layout.points[1].slots[1] ~= other.points[1].slots[1])
+    local words: {string} = {}
+    for i = 1, 2 * recovery.WORDS do
+        words[i] = binary.wide(0)
+    end
+    words[1] = binary.wide(task.WAITING)
+    words[recovery.POINT + 1] = binary.wide(11)
+    words[recovery.COMMITS + 1] = binary.wide(1)
+    words[recovery.FIRST + 1] = binary.wide(math.mininteger)
+    assert(not pcall(recovery.save, layout, inner, table.concat(words)))
+    words[recovery.MASK + 1] = binary.wide(1)
+    local data = recovery.save(layout, inner, table.concat(words))
+    local ticket: recovery.Ticket = {bytes = data:sub(1, -2), consumed = false}
+    assert(not pcall(recovery.restore, other, inner, ticket) and not ticket.consumed)
+    ticket.bytes = data
+    assert(not pcall(recovery.restore, inner, nil, ticket) and not ticket.consumed)
+    local restored = recovery.restore(other, inner, ticket)
+    assert(recovery.read(restored, recovery.WORDS - 1) == math.mininteger)
+    assert(recovery.save(other, inner, restored) == data)
+    assert(not pcall(recovery.restore, other, inner, ticket))
+    local point = layout.points[1]
+    point.slots[2] = point.slots[1]
+    assert(not pcall(locationcheck.check, f, plan))
+    plan.layout = other
+    table.remove(other.points[1].slots)
+    table.remove(other.points[1].values)
+    assert(not pcall(locationcheck.check, f, plan))
+    local waits = assert(g.waits)
+    assert(waits[3]).owner = 8
+    assert(not pcall(control.verify, g, {}))
 end
 
 return M

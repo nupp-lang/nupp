@@ -146,3 +146,48 @@ export function swap(): control.Graph
 
     return g
 end
+
+-- Each trip can stop twice. v7 is a rollback token read only for
+-- cleanup. v8 is the result destination of the suspended call.
+export function suspended(): control.Graph
+    local g = graph()
+    block(g, {0, 1})
+    emit(g, ir.CONSTANT, 2, 0, 0, "", 0)
+    jump(g, 1, {1, 2})
+    block(g, {3, 4})
+    test(g, 5, 4, 0, "lt", 2, 5, {})
+    block(g, {})
+    emit(g, ir.CONSTANT, 6, 0, 0, "", 42)
+    emit(g, flow.ADD, 7, 4, 6, "+", 1)
+    jump(g, 3, {})
+    block(g, {})
+    jump(g, 4, {3})
+    block(g, {8})
+    emit(g, flow.ADD, 9, 8, 4, "+", 2)
+    emit(g, ir.CONSTANT, 10, 0, 0, "", 1)
+    emit(g, flow.ADD, 11, 4, 10, "+", 3)
+    jump(g, 1, {9, 11})
+    block(g, {})
+    emit(g, ir.RETURN, 0, 3, 0, "", 0)
+    g.waits = {
+        [3] = {point = 11, callee = "", pending = -1, owner = 7, field = 4},
+        [4] = {point = 12, callee = "step", pending = 8, owner = 7, field = 4}
+    }
+
+    return g
+end
+
+export function step(): control.Graph
+    local g = graph()
+    g.body.arity = 1
+    g.body.types = {0}
+    block(g, {0})
+    jump(g, 1, {})
+    block(g, {})
+    emit(g, ir.CONSTANT, 1, 0, 0, "", 1)
+    emit(g, flow.ADD, 2, 0, 1, "+", 41)
+    emit(g, ir.RETURN, 0, 2, 0, "", 0)
+    g.waits = {[1] = {point = 21, callee = "", pending = -1, owner = -1, field = -1}}
+
+    return g
+end

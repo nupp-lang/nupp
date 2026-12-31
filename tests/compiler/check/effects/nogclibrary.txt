@@ -4,6 +4,7 @@ compiler.edit.flow arithmetic
 compiler.edit.ir evaluate
 compiler.edit.limits budget
 compiler.edit.limits workers
+compiler.edit.recovery read
 compiler.edit.task compute
 debug.log callback
 debug.log level

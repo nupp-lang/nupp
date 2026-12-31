@@ -112,7 +112,9 @@ export function listing(f: Function): string
             elseif ins.kind == ir.RETURN then
                 s = "return " .. x
             else
-                s = "jump"
+                local waits = f.graph.waits
+                local w = waits and waits[i]
+                s = w and (w.callee == "" and "yield" or "await " .. w.callee) .. "@" .. tostring(w.point) or "jump"
             end
             if ins.edge > 0 then
                 for e = ins.edge, ins.edge + (ins.kind == ir.BRANCH and 1 or 0) do
