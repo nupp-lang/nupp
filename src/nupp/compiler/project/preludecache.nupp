@@ -97,11 +97,10 @@ An arena is a source string and a run of five-integer records, so it is written
 out as exactly that and built again by replaying the records into a new one. Two
 of them cover the whole prelude.
 ]]
-
-local hash = require("nupp.compiler.hash")
-local triviaarena = require("nupp.compiler.syntax.triviaarena")
-local types = require("nupp.compiler.types")
-local metatables = require("nupp.internal.metatable")
+import nupp.compiler.hash
+import nupp.compiler.syntax.triviaarena
+import nupp.compiler.types
+import nupp.internal
 
 --- The roots `nupp.compiler.project.env` restores, in the order they are written.
 local ROOT_NAMES = {
@@ -483,7 +482,7 @@ export function encode(roots: any, origin: Origin?): any?
                 identify(value)
             end
         end
-        local meta = metatables.get(owner)
+        local meta = internal.metatable.get(owner)
         if meta ~= nil then
             if type(meta) ~= "table" then
                 return nil
@@ -819,7 +818,7 @@ export function decode(image: any, origin: Origin?): any?
             return nil
         end
         if owner ~= nil then
-            metatables.set(owner, metatable)
+            internal.metatable.set(owner, metatable)
         end
     end
     for id, extern in pairs(image.metaExterns) do
@@ -829,7 +828,7 @@ export function decode(image: any, origin: Origin?): any?
             return nil
         end
         if owner ~= nil then
-            metatables.set(owner, metatable)
+            internal.metatable.set(owner, metatable)
         end
     end
 

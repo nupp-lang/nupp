@@ -14,10 +14,9 @@ Tables retain their fields and sharing, with behavior omitted as in the VM's
 plain codec. Structural records decode as tables with the same fields.
 Functions, resources, and encoded behavior are refused.
 ]]
-
-local imagebytes = require("nupp.compiler.vm.imagebytes")
-local metatableaccess = require("nupp.internal.metatable")
-local coveredgraph = require("nupp.compiler.project.coveredgraph")
+import nupp.compiler.vm.imagebytes
+import nupp.compiler.project.coveredgraph
+import nupp.internal
 
 -- The frame: magic, kind, payload length, payload checksum, payload.
 const MAGIC = "NUPPSAV1"
@@ -549,7 +548,7 @@ export function classifier(value: any, options: Options?): Classifier
             if tableMetatable ~= nil then
                 metatable = tableMetatable(item)
             else
-                metatable = metatableaccess.get(item)
+                metatable = internal.metatable.get(item)
             end
             local schema = metatable ~= nil and recordSchema ~= nil and recordSchema(item) or nil
             if schema ~= nil then
@@ -1430,7 +1429,7 @@ export function decode(bytes: string, options: Options?): any
                         values[i] = nil
                         covered[#covered + 1] = i
                     else
-                        metatableaccess.set(values[i], assert(binding.owner))
+                        internal.metatable.set(values[i], assert(binding.owner))
                         local record: BoundRecord = {value = values[i], binding = binding}
                         records[#records + 1] = record
                         if i - 1 == rootObject then
@@ -1443,7 +1442,10 @@ export function decode(bytes: string, options: Options?): any
     end
     if replacement ~= nil then
         assert(rootRecord ~= nil, "snapshot: in-place root is not a record")
-        assert(rootRecord.binding.owner == metatableaccess.get(replacement.target), "snapshot: in-place shape mismatch")
+        assert(
+            rootRecord.binding.owner == internal.metatable.get(replacement.target),
+            "snapshot: in-place shape mismatch"
+        )
     end
     for i, node in ipairs(nodes) do
         if node.kind == KIND_SLICE then
@@ -1601,7 +1603,7 @@ export function decode(bytes: string, options: Options?): any
             for index = #path, 1, -1 do
                 local tableIndex = path[index]
                 local owner = assert(metatables[tableIndex])
-                metatableaccess.set(values[tableIndex], values[owner])
+                internal.metatable.set(values[tableIndex], values[owner])
                 metatables[tableIndex] = nil
             end
         end

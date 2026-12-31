@@ -1,8 +1,8 @@
-local bytecode = require("nupp.compiler.vm.corebytecode")
-local typedtable = require("nupp.core.bytecode.opcodes")
-local typedpool = require("nupp.core.bytecode.pool")
-local objectrules = require("nupp.core.bytecode.objectrules")
-local corelibrary = require("nupp.compiler.vm.corelibrary")
+import nupp.core.bytecode.objectrules
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.vm.corebytecode
+import nupp.core.bytecode.opcodes
+import nupp.core.bytecode
 
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
@@ -39,7 +39,7 @@ end
 
 -- Each typed opcode's pool entry kind, by the opcode's name.
 const POOLS: {[string]: string} = {}
-for _, typed in ipairs(typedtable.LIST) do
+for _, typed in ipairs(opcodes.LIST) do
     if typed.pool ~= "" then
         POOLS[typed.name] = typed.pool
     end
@@ -47,7 +47,7 @@ end
 
 -- The code of pool entry kind `kind`.
 local function poolCode(kind: string): integer
-    for code, name in ipairs(typedpool.KINDS) do
+    for code, name in ipairs(bytecode.pool.KINDS) do
         if name == kind then
             assert(code <= POOL_MASK, "pool entry kinds outgrow their bits")
 
@@ -192,14 +192,14 @@ end
 -- Every opcode the core's handlers run, with its recipe, by id.
 local function described(): {any}
     local rows: {any} = {}
-    for name in pairs(bytecode.opcodeIds()) do
-        local description = bytecode.describe(name)
+    for name in pairs(corebytecode.opcodeIds()) do
+        local description = corebytecode.describe(name)
         rows[
             #rows + 1
         ] = {description = description, bits = shape(description), constant = constantName(name), named = true}
     end
-    for name in pairs(bytecode.typedIds()) do
-        local description = bytecode.describe(name)
+    for name in pairs(corebytecode.typedIds()) do
+        local description = corebytecode.describe(name)
         -- A typed opcode is named by a constant only where the runtime reads
         -- one; the rest are matched by id, since a module's top level holds
         -- at most 200 locals.
@@ -253,7 +253,7 @@ local function rawStores(): {string}
         "export function storesRaw(op: uint64): boolean"
     }
     local tests: {string} = {}
-    for _, opcode in ipairs(typedtable.LIST) do
+    for _, opcode in ipairs(opcodes.LIST) do
         if not opcode.extended and storesRaw(opcode) then
             tests[#tests + 1] = "op == " .. opcode.number .. "ULL"
         end
@@ -301,8 +301,8 @@ export function source(): string
         "-- register, then what its wider operands are, whether execution may",
         "-- continue at the next instruction, and that the core runs it at all.",
         "export const REGISTERS: uint64 = 255ULL",
-        "export const FRAME_ARRAY_LIMIT: uint64 = " .. bytecode.FRAME_ARRAY_LIMIT .. "ULL",
-        "export const DATA_ARRAY_LIMIT: uint64 = " .. bytecode.DATA_ARRAY_LIMIT .. "ULL",
+        "export const FRAME_ARRAY_LIMIT: uint64 = " .. corebytecode.FRAME_ARRAY_LIMIT .. "ULL",
+        "export const DATA_ARRAY_LIMIT: uint64 = " .. corebytecode.DATA_ARRAY_LIMIT .. "ULL",
         "export const FUNCTION_OPERAND: uint64 = " .. FUNCTION_OPERAND .. "ULL",
         "export const CONSTANT_OPERAND: uint64 = " .. CONSTANT_OPERAND .. "ULL",
         "export const MODULE_OPERAND: uint64 = " .. MODULE_OPERAND .. "ULL",
@@ -325,13 +325,13 @@ export function source(): string
         "-- register operand may name, the arguments a call stages after its",
         "-- callee, the slots a spread call's pack takes from its base, and the",
         "-- results a call or return moves.",
-        "export const REGISTER_CAPACITY: uint64 = " .. bytecode.REGISTER_CAPACITY .. "ULL",
-        "export const CALL_ARGUMENTS: uint64 = " .. bytecode.CALL_ARGUMENTS .. "ULL",
-        "export const CALL_WINDOW: uint64 = " .. bytecode.CALL_WINDOW .. "ULL",
-        "export const CALL_RESULTS: uint64 = " .. bytecode.CALL_RESULTS .. "ULL",
-        "export const CLOSURE_CAPTURES: uint64 = " .. bytecode.CLOSURE_CAPTURES .. "ULL",
+        "export const REGISTER_CAPACITY: uint64 = " .. corebytecode.REGISTER_CAPACITY .. "ULL",
+        "export const CALL_ARGUMENTS: uint64 = " .. corebytecode.CALL_ARGUMENTS .. "ULL",
+        "export const CALL_WINDOW: uint64 = " .. corebytecode.CALL_WINDOW .. "ULL",
+        "export const CALL_RESULTS: uint64 = " .. corebytecode.CALL_RESULTS .. "ULL",
+        "export const CLOSURE_CAPTURES: uint64 = " .. corebytecode.CLOSURE_CAPTURES .. "ULL",
         "-- The capture that names the closure its frame runs.",
-        "export const OWN_CLOSURE: uint64 = " .. bytecode.OWN_CLOSURE .. "ULL",
+        "export const OWN_CLOSURE: uint64 = " .. corebytecode.OWN_CLOSURE .. "ULL",
         "",
         "-- What an object rule's word holds (`objects`).",
         "export const RULE_MASK: uint64 = 255ULL",

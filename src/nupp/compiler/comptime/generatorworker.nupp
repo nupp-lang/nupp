@@ -2,9 +2,8 @@
 -- discovery, inputs, caching, and publication. This child gives the provider a
 -- request API that restricts declared reads and stages supported writes. Process
 -- isolation bounds time and memory; it is not an operating-system sandbox.
-
-local fs = require("nupp.compiler.fs")
-local json = require("nupp.serde.internal.json.values")
+import nupp.compiler.fs
+import nupp.serde.internal.json
 
 local function contained(root, path)
     root = fs.absolute(root)
@@ -33,7 +32,7 @@ export function main(argv: {string}): integer
     local text = requestPath and fs.readFile(requestPath)
     local wire: any = nil
     if text then
-        wire = json.decodevalue(text, json.NULL)
+        wire = json.values.decodevalue(text, json.values.NULL)
     end
     if type(wire) ~= "table" or not resultPath then
         return 2
@@ -95,7 +94,14 @@ export function main(argv: {string}): integer
             return debug.traceback(tostring(problem))
         end
     )
-    fs.writeFile(resultPath, json.encodevalue({ok = succeeded, error = failure, diagnostics = diagnostics}) .. "\n")
+    fs.writeFile(
+        resultPath,
+        json.values.encodevalue({
+            ok = succeeded,
+            error = failure,
+            diagnostics = diagnostics
+        }) .. "\n"
+    )
 
     return succeeded and 0 or 1
 end

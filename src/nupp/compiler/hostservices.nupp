@@ -1,4 +1,8 @@
 -- The VM evaluates compile-time code in its compiler and owns filesystem I/O.
-export const cheader = require("nupp.compiler.cinterop.cheader")
-export const fs = require("nupp.compiler.fs")
-export const hash = require("nupp.compiler.nativehash")
+import nupp.compiler.cinterop
+import nupp.compiler
+import nupp.compiler.nativehash
+
+export const cheader = cinterop.cheader
+export const fs = compiler.fs
+export const hash = nativehash
