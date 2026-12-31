@@ -83,136 +83,135 @@ local function payload(borrows value: string | span.Span<uint8>): string
 end
 
 export record File is io.Reader, io.Writer
-    --- Takes this file and adds scalar reads and writes at its shared cursor.
-    --- @param self the file to take
-    --- @return the scalar stream, owned by the caller
-    function scalar(takes self): affine(io.ScalarStream)
-        return scalars.duplex(self)
-    end
 
     @private _handle: integer
     @private _closed: boolean
+end
 
-    --- Reads up to `count` bytes at the cursor; an empty answer is the end.
-    --- @raises string when count is not a positive integer
-    function read(exclusive self, count: integer): (string?, string?)
-        if self._closed then
-            return nil, "the file is closed"
-        end
+--- Takes this file and adds scalar reads and writes at its shared cursor.
+--- @param self the file to take
+--- @return the scalar stream, owned by the caller
+function File.scalar(takes self): affine(io.ScalarStream)
+    return scalars.duplex(self)
+end
 
-        return files.fileRead(self._handle, positive(count, "File:read count", 2))
+--- Reads up to `count` bytes at the cursor; an empty answer is the end.
+--- @raises string when count is not a positive integer
+function File.read(exclusive self, count: integer): (string?, string?)
+    if self._closed then
+        return nil, "the file is closed"
     end
 
-    --- Reads into a writable byte span, answering how many bytes landed.
-    --- @raises string when the destination is empty
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        if self._closed then
-            return nil, "the file is closed"
-        end
-        local wanted = positive(#destination, "File:readspan destination length", 2)
-        local chunk, failure = files.fileRead(self._handle, wanted)
-        if chunk == nil then
-            return nil, failure
-        end
-        byteio.copyStringToSpan(destination, chunk as string)
+    return files.fileRead(self._handle, positive(count, "File:read count", 2))
+end
 
-        return #(chunk as string), nil
+--- Reads into a writable byte span, answering how many bytes landed.
+--- @raises string when the destination is empty
+function File.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    if self._closed then
+        return nil, "the file is closed"
+    end
+    local wanted = positive(#destination, "File:readspan destination length", 2)
+    local chunk, failure = files.fileRead(self._handle, wanted)
+    if chunk == nil then
+        return nil, failure
+    end
+    byteio.copyStringToSpan(destination, chunk as string)
+
+    return #(chunk as string), nil
+end
+
+--- Writes bytes at the cursor.
+--- @param self this file
+--- @param bytes the bytes to write
+--- @return whether they were written
+--- @return why they were not, when unsuccessful
+--- @raises string when bytes is not a string
+function File.write(exclusive self, bytes: string): (boolean, string?)
+    if self._closed then
+        return false, "the file is closed"
+    end
+    if type(bytes) ~= "string" then
+        error("nupp: io File:write needs a string", 2)
+    end
+    local wrote, failure = files.fileWrite(self._handle, bytes)
+    if wrote == nil then
+        return false, failure
+    end
+    if wrote ~= #bytes then
+        return false, "the native files provider performed a short write"
     end
 
-    --- Writes bytes at the cursor.
-    --- @param self this file
-    --- @param bytes the bytes to write
-    --- @return whether they were written
-    --- @return why they were not, when unsuccessful
-    --- @raises string when bytes is not a string
-    function write(exclusive self, bytes: string): (boolean, string?)
-        if self._closed then
-            return false, "the file is closed"
-        end
-        if type(bytes) ~= "string" then
-            error("nupp: io File:write needs a string", 2)
-        end
-        local wrote, failure = files.fileWrite(self._handle, bytes)
-        if wrote == nil then
-            return false, failure
-        end
-        if wrote ~= #bytes then
-            return false, "the native files provider performed a short write"
-        end
+    return true, nil
+end
 
-        return true, nil
+--- Writes a byte span at the cursor, answering how many bytes landed.
+function File.writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
+    if self._closed then
+        return nil, "the file is closed"
+    end
+    local count = #source
+    if count == 0 then
+        return 0, nil
     end
 
-    --- Writes a byte span at the cursor, answering how many bytes landed.
-    function writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
-        if self._closed then
-            return nil, "the file is closed"
-        end
-        local count = #source
-        if count == 0 then
-            return 0, nil
-        end
+    return files.fileWrite(self._handle, payload(source))
+end
 
-        return files.fileWrite(self._handle, payload(source))
+--- Returns the file's byte length without moving its cursor.
+--- @raises string when the file is closed
+function File.size(borrows self): (integer?, io.Error?)
+    if self._closed then
+        error("nupp: io File is closed", 2)
+    end
+    local bytes, failure = files.fileSize(self._handle)
+    if bytes == nil then
+        return nil, nupp.io.toError(failure)
     end
 
-    --- Returns the file's byte length without moving its cursor.
-    --- @raises string when the file is closed
-    function size(borrows self): (integer?, io.Error?)
-        if self._closed then
-            error("nupp: io File is closed", 2)
-        end
-        local bytes, failure = files.fileSize(self._handle)
-        if bytes == nil then
-            return nil, nupp.io.toError(failure)
-        end
+    return bytes, nil
+end
 
-        return bytes, nil
+--- Moves the cursor relative to an origin and returns its new position.
+--- @raises string when the file is closed or the origin is unknown
+function File.seek(exclusive self, offset: integer?, origin: Origin?): (integer?, io.Error?)
+    if self._closed then
+        error("nupp: io File is closed", 2)
+    end
+    local whence = ORIGINS[origin or "set"]
+    if whence == nil then
+        error("nupp: io has no seek origin named " .. tostring(origin), 2)
+    end
+    local at, failure = files.fileSeek(self._handle, whole(offset or 0, "seek offset", 2), whence)
+    if at == nil then
+        return nil, nupp.io.toError(failure)
     end
 
-    --- Moves the cursor relative to an origin and returns its new position.
-    --- @raises string when the file is closed or the origin is unknown
-    function seek(exclusive self, offset: integer?, origin: Origin?): (integer?, io.Error?)
-        if self._closed then
-            error("nupp: io File is closed", 2)
-        end
-        local whence = ORIGINS[origin or "set"]
-        if whence == nil then
-            error("nupp: io has no seek origin named " .. tostring(origin), 2)
-        end
-        local at, failure = files.fileSeek(self._handle, whole(offset or 0, "seek offset", 2), whence)
-        if at == nil then
-            return nil, nupp.io.toError(failure)
-        end
+    return at, nil
+end
 
-        return at, nil
+--- Returns the shared cursor position.
+function File.position(exclusive self): (integer?, io.Error?)
+    return self:seek(0, "current")
+end
+
+--- Publishes buffered writes, and reports a write that failed to land.
+function File.flush(borrows self): (boolean, string?)
+    if self._closed then
+        return false, "the file is closed"
     end
 
-    --- Returns the shared cursor position.
-    function position(exclusive self): (integer?, io.Error?)
-        return self:seek(0, "current")
-    end
+    return files.fileFlush(self._handle)
+end
 
-    --- Publishes buffered writes, and reports a write that failed to land.
-    function flush(borrows self): (boolean, string?)
-        if self._closed then
-            return false, "the file is closed"
-        end
-
-        return files.fileFlush(self._handle)
-    end
-
-    --- Reports whether the file has already been closed.
-    function isreleased(borrows self): boolean
-        return self._closed
-    end
-
-    close: @nosuspend function(takes self: File): nil
+--- Reports whether the file has already been closed.
+function File.isreleased(borrows self): boolean
+    return self._closed
 end
 
 byteio.readercompat(File as table)
 
-function File.close(takes self: File): nil
+function File.close(takes self): nil
     local state = @unsafe own.release(self)
     if state._closed then
         return
@@ -248,41 +247,39 @@ export record TemporaryPath is own.Closeable
     @private _directory: boolean
     @private _closed: boolean
 
-    --- Returns the native path text.
-    function tostring(self): string
-        return self._text
-    end
-
-    --- Returns the created path as a path value.
-    function path(self): internal.path.Path
-        return internal.path.newpath(self._text)
-    end
-
-    --- Moves the temporary path to a durable destination.
-    function persist(self, destination: string | internal.path.Path): (boolean, io.Error?)
-        if self._closed then
-            return false, nupp.io.toError("the temporary path is released", "closed")
-        end
-        local moved, reason = files.rename(self._text, named(destination, "destination path", 2))
-        if not moved then
-            return false, nupp.io.toError(reason)
-        end
-        self._closed = true
-
-        return true, nil
-    end
-
-    --- Reports whether the temporary owner has been closed or persisted.
-    function isreleased(self): boolean
-        return self._closed
-    end
-
-    close: @nosuspend function(takes self: TemporaryPath): nil
-
     metamethod __tostring: function(borrows self: TemporaryPath): string
 end
 
-function TemporaryPath.close(takes self: TemporaryPath): nil
+--- Returns the native path text.
+function TemporaryPath.tostring(self): string
+    return self._text
+end
+
+--- Returns the created path as a path value.
+function TemporaryPath.path(self): internal.path.Path
+    return internal.path.newpath(self._text)
+end
+
+--- Moves the temporary path to a durable destination.
+function TemporaryPath.persist(self, destination: string | internal.path.Path): (boolean, io.Error?)
+    if self._closed then
+        return false, nupp.io.toError("the temporary path is released", "closed")
+    end
+    local moved, reason = files.rename(self._text, named(destination, "destination path", 2))
+    if not moved then
+        return false, nupp.io.toError(reason)
+    end
+    self._closed = true
+
+    return true, nil
+end
+
+--- Reports whether the temporary owner has been closed or persisted.
+function TemporaryPath.isreleased(self): boolean
+    return self._closed
+end
+
+function TemporaryPath.close(takes self): nil
     local state = @unsafe own.release(self)
     if state._closed then
         return

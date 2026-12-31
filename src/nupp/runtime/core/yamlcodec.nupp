@@ -335,19 +335,19 @@ local record ParserMemory is own.Closeable
     @private parser: voidptr? = nil
     @private initialized: boolean = false
     @private input: voidptr? = nil
+end
 
-    function close(takes self): nil
-        if self.parser ~= nil then
-            if self.initialized then
-                yaml_parser_delete(self.parser)
-            end
-            free(self.parser)
-            self.parser = nil
+function ParserMemory.close(takes self): nil
+    if self.parser ~= nil then
+        if self.initialized then
+            yaml_parser_delete(self.parser)
         end
-        if self.input ~= nil then
-            free(self.input)
-            self.input = nil
-        end
+        free(self.parser)
+        self.parser = nil
+    end
+    if self.input ~= nil then
+        free(self.input)
+        self.input = nil
     end
 end
 
@@ -417,20 +417,20 @@ local record EmitterMemory is own.Closeable
     @private emitter: voidptr? = nil
     @private initialized: boolean = false
     @private sink: voidptr? = nil
+end
 
-    function close(takes self): nil
-        if self.emitter ~= nil then
-            if self.initialized then
-                yaml_emitter_delete(self.emitter)
-            end
-            free(self.emitter)
-            self.emitter = nil
+function EmitterMemory.close(takes self): nil
+    if self.emitter ~= nil then
+        if self.initialized then
+            yaml_emitter_delete(self.emitter)
         end
-        if self.sink ~= nil then
-            nuppreleasebytes(self.sink)
-            free(self.sink)
-            self.sink = nil
-        end
+        free(self.emitter)
+        self.emitter = nil
+    end
+    if self.sink ~= nil then
+        nuppreleasebytes(self.sink)
+        free(self.sink)
+        self.sink = nil
     end
 end
 
@@ -438,78 +438,78 @@ end
 --- made it runs.
 export record Emitter
     @private handle: voidptr? = nil
+end
 
-    function send(self, event: Event): nil
-        if self.handle == nil then
-            error("the YAML emitter is finished", 2)
-        end
-        if yaml_emitter_emit(self.handle, event) == 0 then
-            local errors = EmitterErrors()
-            local target: any = errors
-            local _ = memcpy(target, self.handle, EMITTER_ERRORS_BYTES)
-            error("the YAML emitter failed: " .. (copied(errors.problem, nil) or "out of memory"), 0)
-        end
+function Emitter.send(self, event: Event): nil
+    if self.handle == nil then
+        error("the YAML emitter is finished", 2)
     end
+    if yaml_emitter_emit(self.handle, event) == 0 then
+        local errors = EmitterErrors()
+        local target: any = errors
+        local _ = memcpy(target, self.handle, EMITTER_ERRORS_BYTES)
+        error("the YAML emitter failed: " .. (copied(errors.problem, nil) or "out of memory"), 0)
+    end
+end
 
-    function documentstart(self, implicit: boolean): nil
-        local event = Event()
-        assert(yaml_document_start_event_initialize(event, nil, nil, nil, implicit and 1 or 0) == 1)
-        self:send(event)
-    end
+function Emitter.documentstart(self, implicit: boolean): nil
+    local event = Event()
+    assert(yaml_document_start_event_initialize(event, nil, nil, nil, implicit and 1 or 0) == 1)
+    self:send(event)
+end
 
-    function documentend(self, implicit: boolean): nil
-        local event = Event()
-        assert(yaml_document_end_event_initialize(event, implicit and 1 or 0) == 1)
-        self:send(event)
-    end
+function Emitter.documentend(self, implicit: boolean): nil
+    local event = Event()
+    assert(yaml_document_end_event_initialize(event, implicit and 1 or 0) == 1)
+    self:send(event)
+end
 
-    --- A scalar: whether its tag may be left out when it is written plain
-    --- and when it is quoted, and the style to write it in.
-    --- @raises string when the scalar is too long for libyaml or the emitter fails
-    function scalar(self, value: string, plain: boolean, quoted: boolean, style: integer): nil
-        if #value > MAX_SCALAR_BYTES then
-            error("a scalar of " .. tostring(#value) .. " bytes is longer than libyaml can write", 0)
-        end
-        local event = Event()
-        local initialized = yaml_scalar_event_initialize(
-            event,
-            nil,
-            nil,
-            value,
-            #value as int32,
-            plain and 1 or 0,
-            quoted and 1 or 0,
-            style as int32
-        )
-        if initialized == 0 then
-            error("libyaml refused a scalar", 0)
-        end
-        self:send(event)
+--- A scalar: whether its tag may be left out when it is written plain
+--- and when it is quoted, and the style to write it in.
+--- @raises string when the scalar is too long for libyaml or the emitter fails
+function Emitter.scalar(self, value: string, plain: boolean, quoted: boolean, style: integer): nil
+    if #value > MAX_SCALAR_BYTES then
+        error("a scalar of " .. tostring(#value) .. " bytes is longer than libyaml can write", 0)
     end
+    local event = Event()
+    local initialized = yaml_scalar_event_initialize(
+        event,
+        nil,
+        nil,
+        value,
+        #value as int32,
+        plain and 1 or 0,
+        quoted and 1 or 0,
+        style as int32
+    )
+    if initialized == 0 then
+        error("libyaml refused a scalar", 0)
+    end
+    self:send(event)
+end
 
-    function sequencestart(self, style: integer): nil
-        local event = Event()
-        assert(yaml_sequence_start_event_initialize(event, nil, nil, 1, style as int32) == 1)
-        self:send(event)
-    end
+function Emitter.sequencestart(self, style: integer): nil
+    local event = Event()
+    assert(yaml_sequence_start_event_initialize(event, nil, nil, 1, style as int32) == 1)
+    self:send(event)
+end
 
-    function sequenceend(self): nil
-        local event = Event()
-        assert(yaml_sequence_end_event_initialize(event) == 1)
-        self:send(event)
-    end
+function Emitter.sequenceend(self): nil
+    local event = Event()
+    assert(yaml_sequence_end_event_initialize(event) == 1)
+    self:send(event)
+end
 
-    function mappingstart(self, style: integer): nil
-        local event = Event()
-        assert(yaml_mapping_start_event_initialize(event, nil, nil, 1, style as int32) == 1)
-        self:send(event)
-    end
+function Emitter.mappingstart(self, style: integer): nil
+    local event = Event()
+    assert(yaml_mapping_start_event_initialize(event, nil, nil, 1, style as int32) == 1)
+    self:send(event)
+end
 
-    function mappingend(self): nil
-        local event = Event()
-        assert(yaml_mapping_end_event_initialize(event) == 1)
-        self:send(event)
-    end
+function Emitter.mappingend(self): nil
+    local event = Event()
+    assert(yaml_mapping_end_event_initialize(event) == 1)
+    self:send(event)
 end
 
 --- Emits one stream: its start, what `build` writes through the emitter,

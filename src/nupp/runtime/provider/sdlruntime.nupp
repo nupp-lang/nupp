@@ -320,27 +320,27 @@ end
 --- handle's internal task scope.
 export record Attachment
     id: integer
+end
 
-    --- Removes the handle and closes its scope. When the handle runs the pump
-    --- child, the child is cancelled and the next oldest handle starts a new
-    --- one in the same turn.
-    function detach(self): nil
-        local scope: any = nil
-        for index, handle in ipairs(handles) do
-            if handle.id == self.id then
-                scope = handle.scope
-                table.remove(handles, index)
-                break
-            end
+--- Removes the handle and closes its scope. When the handle runs the pump
+--- child, the child is cancelled and the next oldest handle starts a new
+--- one in the same turn.
+function Attachment.detach(self): nil
+    local scope: any = nil
+    for index, handle in ipairs(handles) do
+        if handle.id == self.id then
+            scope = handle.scope
+            table.remove(handles, index)
+            break
         end
-        if childowner == self.id then
-            stoppump()
-            startpump()
-        end
-        if scope ~= nil then
-            local owned = @unsafe own.adopt<coroutine.Scope>(scope)
-            owned:close()
-        end
+    end
+    if childowner == self.id then
+        stoppump()
+        startpump()
+    end
+    if scope ~= nil then
+        local owned = @unsafe own.adopt<coroutine.Scope>(scope)
+        owned:close()
     end
 end
 

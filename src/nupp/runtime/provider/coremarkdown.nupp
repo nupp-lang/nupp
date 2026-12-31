@@ -20,11 +20,12 @@ cdef function nuppmarkdownfree(takes document: voidptr) from"nuppmarkdown"
 
 local record Document is own.Closeable
     @private handle: voidptr?
-    function close(takes self): nil
-        if self.handle ~= nil then
-            nuppmarkdownfree(self.handle)
-            self.handle = nil
-        end
+end
+
+function Document.close(takes self): nil
+    if self.handle ~= nil then
+        nuppmarkdownfree(self.handle)
+        self.handle = nil
     end
 end
 

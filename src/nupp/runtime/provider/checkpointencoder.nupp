@@ -222,94 +222,100 @@ export record Recording
     @private _classifier: plaincodec.Classifier
     @private _learned: Learned
     @private _schemas: {string}
+end
 
-    --- A recording of the graph under `value`.
-    function of(value: any, options: plaincodec.Options): Recording
-        assert(options.copyTableField == nil and options.strict, "snapshot: the native walk writes strict graphs")
+--- A recording of the graph under `value`.
+function Recording.of(value: any, options: plaincodec.Options): Recording
+    assert(options.copyTableField == nil and options.strict, "snapshot: the native walk writes strict graphs")
 
-        return Recording(
-            _options = options,
-            _classifier = plaincodec.classifier(value, options),
-            _learned = nothingLearned(),
-            _schemas = {}
-        )
+    return Recording(
+        _options = options,
+        _classifier = plaincodec.classifier(value, options),
+        _learned = nothingLearned(),
+        _schemas = {}
+    )
+end
+
+--- Whether `object` was made, written or, as a coroutine, run since the last
+--- capture. For a hook of the capture that is running.
+function Recording.changed(object: any): boolean
+    return hostcalls.snapshotencode(CHANGED, object, nil, nil) == true
+end
+
+--- Has the running capture write `object`, which a hook changed.
+function Recording.touch(object: any): nil
+    hostcalls.snapshotencode(TOUCH, object, nil, nil)
+end
+
+--- The next capture of the graph under `value`: what changed, and `touched`, or
+--- every object with `full`. Nil when the graph holds what the walk cannot write;
+--- the one after that is a full one.
+--- @raises string when a hook refuses an object. Unless every object was to be
+--- written, it may be one nothing reaches any more, and the next capture is full.
+function Recording.capture(
+    self,
+    value: any,
+    accelerator: Accelerator,
+    touched: {any},
+    full: boolean
+): snapshotchain.Capture?
+    if encoding then
+        return nil
+    end
+    local options = self._options
+    local config = configuration(options, accelerator, self._learned)
+    config[CONFIG_FULL] = full
+    encoding = true
+    local walked, result = pcall(function(): string?
+        return self:_walk(value, config, accelerator, touched)
+    end)
+    hostcalls.snapshotencode(END, nil, nil, nil)
+    encoding = false
+    if not walked then
+        error(result, 0)
+    elseif result == nil then
+        return nil
+    end
+    local schemas = self._classifier.schemas
+    for index = #self._schemas + 1, #schemas do
+        -- A section of one schema is its count and then the schema.
+        self._schemas[index] = plaincodec.schemaSection({schemas[index]}):sub(5)
     end
 
-    --- Whether `object` was made, written or, as a coroutine, run since the last
-    --- capture. For a hook of the capture that is running.
-    function changed(object: any): boolean
-        return hostcalls.snapshotencode(CHANGED, object, nil, nil) == true
-    end
+    return {
+        digest = assert(options.callables).codeIdentity(),
+        schemas = {table.unpack(self._schemas)},
+        written = result as string
+    }
+end
 
-    --- Has the running capture write `object`, which a hook changed.
-    function touch(object: any): nil
-        hostcalls.snapshotencode(TOUCH, object, nil, nil)
+function Recording._walk(self, value: any, config: {any}, accelerator: Accelerator, touched: {any}): string?
+    local options, classifier = self._options, self._classifier
+    local trailer = options.trailer
+    if trailer ~= nil then
+        trailer.begin()
     end
-
-    --- The next capture of the graph under `value`: what changed, and `touched`, or
-    --- every object with `full`. Nil when the graph holds what the walk cannot write;
-    --- the one after that is a full one.
-    --- @raises string when a hook refuses an object. Unless every object was to be
-    --- written, it may be one nothing reaches any more, and the next capture is full.
-    function capture(self, value: any, accelerator: Accelerator, touched: {any}, full: boolean): snapshotchain.Capture?
-        if encoding then
+    hostcalls.snapshotencode(RECORD, value, config, nil)
+    for _, object in ipairs(touched) do
+        Recording.touch(object)
+    end
+    -- What the hooks made for the walk, which nothing else holds while it runs.
+    local held: {any} = {}
+    local status = hostcalls.snapshotencode(WALK, nil, nil, nil)
+    while status ~= true do
+        if status == false then
             return nil
         end
-        local options = self._options
-        local config = configuration(options, accelerator, self._learned)
-        config[CONFIG_FULL] = full
-        encoding = true
-        local walked, result = pcall(function(): string?
-            return self:_walk(value, config, accelerator, touched)
-        end)
-        hostcalls.snapshotencode(END, nil, nil, nil)
-        encoding = false
-        if not walked then
-            error(result, 0)
-        elseif result == nil then
-            return nil
-        end
-        local schemas = self._classifier.schemas
-        for index = #self._schemas + 1, #schemas do
-            -- A section of one schema is its count and then the schema.
-            self._schemas[index] = plaincodec.schemaSection({schemas[index]}):sub(5)
-        end
-
-        return {
-            digest = assert(options.callables).codeIdentity(),
-            schemas = {table.unpack(self._schemas)},
-            written = result as string
-        }
+        local pending = classifier.classify(status, 0)
+        local reply = answer(pending, options, classifier.schemas)
+        held[#held + 1] = reply
+        reply[ANSWER_SETTLED] = learn(status, pending, options, accelerator, self._learned)
+        status = hostcalls.snapshotencode(WALK, reply, nil, nil)
     end
-
-    function _walk(self, value: any, config: {any}, accelerator: Accelerator, touched: {any}): string?
-        local options, classifier = self._options, self._classifier
-        local trailer = options.trailer
-        if trailer ~= nil then
-            trailer.begin()
-        end
-        hostcalls.snapshotencode(RECORD, value, config, nil)
-        for _, object in ipairs(touched) do
-            Recording.touch(object)
-        end
-        -- What the hooks made for the walk, which nothing else holds while it runs.
-        local held: {any} = {}
-        local status = hostcalls.snapshotencode(WALK, nil, nil, nil)
-        while status ~= true do
-            if status == false then
-                return nil
-            end
-            local pending = classifier.classify(status, 0)
-            local reply = answer(pending, options, classifier.schemas)
-            held[#held + 1] = reply
-            reply[ANSWER_SETTLED] = learn(status, pending, options, accelerator, self._learned)
-            status = hostcalls.snapshotencode(WALK, reply, nil, nil)
-        end
-        if trailer ~= nil and trailer.needed() then
-            return nil
-        end
-        local written = hostcalls.snapshotencode(RECORDED, nil, nil, nil)
-
-        return written ~= false and written as string or nil
+    if trailer ~= nil and trailer.needed() then
+        return nil
     end
+    local written = hostcalls.snapshotencode(RECORDED, nil, nil, nil)
+
+    return written ~= false and written as string or nil
 end

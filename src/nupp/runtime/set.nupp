@@ -83,135 +83,135 @@ export record Elements<T> is Steps<T>
     @private slots: Slots
     @private at: integer
     @private used: integer
+end
 
-    function __next(self): T?
-        local at = hashentries.following(self.slots, self.at, self.used)
-        if at == nil then
-            return nil
-        end
-        self.at = at
-
-        return self.slots.keys[at] as T
+function Elements.__next(self): T?
+    local at = hashentries.following(self.slots, self.at, self.used)
+    if at == nil then
+        return nil
     end
+    self.at = at
+
+    return self.slots.keys[at] as T
 end
 
 --- A set that keeps its elements in the order they were first added.
 export record HashSet<T> is Set<T>, Ordered
     @private slots: Slots
+end
 
-    --- An empty set.
-    function __literal(count: integer): HashSet<T>
-        return HashSet<T>(slots = hashentries.empty())
-    end
+--- An empty set.
+function HashSet.__literal(count: integer): HashSet<T>
+    return HashSet<T>(slots = hashentries.empty())
+end
 
-    function __push(self, element: T): nil
-        self:add(element)
-    end
+function HashSet.__push(self, element: T): nil
+    self:add(element)
+end
 
-    function __contains(self, element: T): boolean
-        return hashentries.place(self.slots, element) ~= nil
-    end
+function HashSet.__contains(self, element: T): boolean
+    return hashentries.place(self.slots, element) ~= nil
+end
 
-    function __len(self): integer
-        return self.slots.count
-    end
+function HashSet.__len(self): integer
+    return self.slots.count
+end
 
-    function __iter(self): Steps<T>
-        return Elements<T>(slots = self.slots, at = 0, used = self.slots.used)
-    end
+function HashSet.__iter(self): Steps<T>
+    return Elements<T>(slots = self.slots, at = 0, used = self.slots.used)
+end
 
-    -- How the operators and an edition 1 loop walk a set.
-    function __pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
-        local slots = self.slots
-        local used = slots.used
-        local at: integer? = 0
+-- How the operators and an edition 1 loop walk a set.
+function HashSet.__pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
+    local slots = self.slots
+    local used = slots.used
+    local at: integer? = 0
 
-        local function step(_: any, _previous: any): ((T, true) | (nil))
-            at = hashentries.following(slots, at or used, used)
-            if at == nil then
-                return nil
-            end
-
-            return slots.keys[at] as T, true
+    local function step(_: any, _previous: any): ((T, true) | (nil))
+        at = hashentries.following(slots, at or used, used)
+        if at == nil then
+            return nil
         end
 
-        return step, nil, nil
+        return slots.keys[at] as T, true
     end
 
-    function contains(self, element: T): boolean
-        return hashentries.place(self.slots, element) ~= nil
-    end
+    return step, nil, nil
+end
 
-    function add(self, element: T): boolean
-        local slots = self.slots
-        local before = slots.count
-        hashentries.put(slots, element, true, "a set element")
+function HashSet.contains(self, element: T): boolean
+    return hashentries.place(self.slots, element) ~= nil
+end
 
-        return slots.count > before
-    end
+function HashSet.add(self, element: T): boolean
+    local slots = self.slots
+    local before = slots.count
+    hashentries.put(slots, element, true, "a set element")
 
-    function remove(self, element: T): boolean
-        return hashentries.take(self.slots, element) ~= nil
-    end
+    return slots.count > before
+end
 
-    function clear(self): nil
-        hashentries.clear(self.slots)
-    end
+function HashSet.remove(self, element: T): boolean
+    return hashentries.take(self.slots, element) ~= nil
+end
 
-    --- Always `"insertion"`.
-    function order(self): Order
-        return "insertion"
-    end
+function HashSet.clear(self): nil
+    hashentries.clear(self.slots)
+end
 
-    --- The elements of either set, this one's first.
-    function __bor(self, other: HashSet<T>): HashSet<T>
-        local result = HashSet<T>(slots = hashentries.empty())
-        copyInto(result, self)
-        copyInto(result, other)
+--- Always `"insertion"`.
+function HashSet.order(self): Order
+    return "insertion"
+end
 
-        return result
-    end
+--- The elements of either set, this one's first.
+function HashSet.__bor(self, other: HashSet<T>): HashSet<T>
+    local result = HashSet<T>(slots = hashentries.empty())
+    copyInto(result, self)
+    copyInto(result, other)
 
-    --- The elements both sets hold.
-    function __band(self, other: HashSet<T>): HashSet<T>
-        local result = HashSet<T>(slots = hashentries.empty())
-        copyWhere(result, self, other, true)
+    return result
+end
 
-        return result
-    end
+--- The elements both sets hold.
+function HashSet.__band(self, other: HashSet<T>): HashSet<T>
+    local result = HashSet<T>(slots = hashentries.empty())
+    copyWhere(result, self, other, true)
 
-    --- The elements `other` doesn't hold.
-    function __sub(self, other: HashSet<T>): HashSet<T>
-        local result = HashSet<T>(slots = hashentries.empty())
-        copyWhere(result, self, other, false)
+    return result
+end
 
-        return result
-    end
+--- The elements `other` doesn't hold.
+function HashSet.__sub(self, other: HashSet<T>): HashSet<T>
+    local result = HashSet<T>(slots = hashentries.empty())
+    copyWhere(result, self, other, false)
 
-    --- The elements only one of the sets holds.
-    function __bxor(self, other: HashSet<T>): HashSet<T>
-        local result = HashSet<T>(slots = hashentries.empty())
-        copyWhere(result, self, other, false)
-        copyWhere(result, other, self, false)
+    return result
+end
 
-        return result
-    end
+--- The elements only one of the sets holds.
+function HashSet.__bxor(self, other: HashSet<T>): HashSet<T>
+    local result = HashSet<T>(slots = hashentries.empty())
+    copyWhere(result, self, other, false)
+    copyWhere(result, other, self, false)
 
-    function __eq(self, other: HashSet<T>): boolean
-        return #self == #other and isWithin(self, other)
-    end
+    return result
+end
 
-    function __le(self, other: HashSet<T>): boolean
-        return isWithin(self, other)
-    end
+function HashSet.__eq(self, other: HashSet<T>): boolean
+    return #self == #other and isWithin(self, other)
+end
 
-    function __lt(self, other: HashSet<T>): boolean
-        return #self < #other and isWithin(self, other)
-    end
+function HashSet.__le(self, other: HashSet<T>): boolean
+    return isWithin(self, other)
+end
 
-    function __hash(self): uint64
-        return hashOf(self)
-    end
+function HashSet.__lt(self, other: HashSet<T>): boolean
+    return #self < #other and isWithin(self, other)
+end
+
+function HashSet.__hash(self): uint64
+    return hashOf(self)
 end
 
 setoperators.install(HashSet as any, "nupp.runtime.set.HashSet")

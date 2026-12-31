@@ -308,160 +308,160 @@ end
 export record PreparedVm is own.Closeable
     @private _state: State
     @private _candidate: Lane?
+end
 
-    function close(takes self): nil
-        local released = @unsafe own.release(self)
-        local lane = released._candidate
-        if lane ~= nil then
-            released._state.preparing = false
-            released._candidate = nil
-            local _ = retire(lane)
-        end
+function PreparedVm.close(takes self): nil
+    local released = @unsafe own.release(self)
+    local lane = released._candidate
+    if lane ~= nil then
+        released._state.preparing = false
+        released._candidate = nil
+        local _ = retire(lane)
     end
+end
 
-    --- What the restore found different from the capture.
-    function report(borrows self): RestoreReport?
-        local lane = self._candidate
+--- What the restore found different from the capture.
+function PreparedVm.report(borrows self): RestoreReport?
+    local lane = self._candidate
 
-        return lane ~= nil and lane.report or nil
-    end
+    return lane ~= nil and lane.report or nil
 end
 
 export record Game is own.Closeable, restorepolicies.Capturable
     @private _state: State
+end
 
-    function start(checkpoint: string, mode: restorepolicies.Mode, again: (function({string}): string)?): affine(Game)
-        local state = State(id = nextGame, epoch = 1, preparing = false, exchanging = false)
-        nextGame = nextGame + 1
-        local game: affine(Game) = Game(_state = state)
-        state.lane = candidate(checkpoint, mode, again)
+function Game.start(checkpoint: string, mode: restorepolicies.Mode, again: (function({string}): string)?): affine(Game)
+    local state = State(id = nextGame, epoch = 1, preparing = false, exchanging = false)
+    nextGame = nextGame + 1
+    local game: affine(Game) = Game(_state = state)
+    state.lane = candidate(checkpoint, mode, again)
 
-        return game
+    return game
+end
+
+function Game.generation(borrows self): string
+    return token(self._state)
+end
+
+function Game.step(borrows self, generation: string, now: number): nil
+    local state = self._state
+    assert(generation == token(state), "retired VM routing generation")
+    checkClock(now)
+    local lane = active(state)
+    assert(now >= lane.now, "scheduler clock cannot move backward")
+    if lane.pending or state.event ~= nil then
+        return
     end
-
-    function generation(borrows self): string
-        return token(self._state)
+    local status = lane.sender:trysend({kind = "step", now = now})
+    if status == "closed" then
+        error(endedWith(conclude(lane)), 0)
     end
+    assert(status == "sent", "supervised core instance could not start a step")
+    lane.now = now
+    lane.pending = true
+end
 
-    function step(borrows self, generation: string, now: number): nil
-        local state = self._state
-        assert(generation == token(state), "retired VM routing generation")
-        checkClock(now)
-        local lane = active(state)
-        assert(now >= lane.now, "scheduler clock cannot move backward")
-        if lane.pending or state.event ~= nil then
-            return
-        end
-        local status = lane.sender:trysend({kind = "step", now = now})
-        if status == "closed" then
-            error(endedWith(conclude(lane)), 0)
-        end
-        assert(status == "sent", "supervised core instance could not start a step")
-        lane.now = now
-        lane.pending = true
-    end
-
-    function poll(borrows self, generation: string): (string?, string?)
-        local state = self._state
-        assert(generation == token(state), "retired VM routing generation")
-        local lane = active(state)
-        local event = state.event
-        if event ~= nil then
-            state.event = nil
-        elseif lane.pending then
-            local status, message = lane.receiver:tryreceive()
-            if status ~= "empty" then
-                lane.pending = false
-                if status ~= "value" then
-                    error(endedWith(conclude(lane)), 0)
-                end
-                event = answer(message) as Event
-            end
-        end
-        if event == nil then
-            return nil, nil
-        end
-
-        return event.status, event.payload
-    end
-
-    function capture(borrows self): string
-        return exchange(self._state, {kind = "capture"}) as string
-    end
-
-    --- What changed since the last recorded capture, for a `Recording`. The first,
-    --- and one asked for with `full`, holds everything.
-    --- @raises string when this runtime has no stores that mark what they change
-    function record(borrows self, full: boolean?): string
-        return exchange(self._state, {kind = "record", full = full == true}) as string
-    end
-
-    function drain(borrows self, milliseconds: number, interrupt: boolean): (string?, operations.Drained)
-        local reply = exchange(self._state, {kind = "capture", drain = milliseconds, interrupt = interrupt})
-
-        return reply.image as string?, reply.drained as operations.Drained
-    end
-
-    --- Another game from a capture of this one. It draws identities and
-    --- secrets of its own: every restore policy is told `"fork"`, and one whose
-    --- type cannot be made anew refuses.
-    function fork(borrows self, checkpoint: string): affine(Game)
-        assert(self._state.lane ~= nil, "game is closed")
-
-        return Game.start(checkpoint, "fork")
-    end
-
-    --- What the restore that made this game found different from the capture,
-    --- or nil for a game no capture made.
-    function report(borrows self): RestoreReport?
-        local lane = self._state.lane
-
-        return lane ~= nil and lane.report or nil
-    end
-
-    function prepareRestore(borrows self, checkpoint: string): affine(PreparedVm)
-        local state = self._state
-        local lane = active(state)
-        local prepared: affine(PreparedVm) = PreparedVm(_state = state)
-        state.exchanging = true
-        local ok, staged = pcall(function(): Lane
-            settle(state, lane)
-
-            return candidate(checkpoint, "resume")
-        end)
-        state.exchanging = false
-        if not ok then
-            error(staged, 0)
-        end
-        prepared._candidate = staged as Lane
-        state.preparing = true
-
-        return prepared
-    end
-
-    function replace(borrows self, takes prepared: PreparedVm): (string, string?)
-        local state = self._state
-        assert(prepared._state == state, "preparation belongs to another game")
-        local previous = assert(state.lane, "game is closed")
-        local replacement = assert(prepared._candidate, "preparation is closed")
-        local consumed = @unsafe own.release(prepared)
-        consumed._candidate = nil
-        state.lane = replacement
-        state.epoch = state.epoch + 1
+function Game.poll(borrows self, generation: string): (string?, string?)
+    local state = self._state
+    assert(generation == token(state), "retired VM routing generation")
+    local lane = active(state)
+    local event = state.event
+    if event ~= nil then
         state.event = nil
-        state.preparing = false
-
-        return token(state), retire(previous)
+    elseif lane.pending then
+        local status, message = lane.receiver:tryreceive()
+        if status ~= "empty" then
+            lane.pending = false
+            if status ~= "value" then
+                error(endedWith(conclude(lane)), 0)
+            end
+            event = answer(message) as Event
+        end
+    end
+    if event == nil then
+        return nil, nil
     end
 
-    function close(takes self): nil
-        local released = @unsafe own.release(self)
-        local state = released._state
-        local lane = state.lane
-        state.lane = nil
-        if lane ~= nil then
-            local _ = retire(lane)
-        end
+    return event.status, event.payload
+end
+
+function Game.capture(borrows self): string
+    return exchange(self._state, {kind = "capture"}) as string
+end
+
+--- What changed since the last recorded capture, for a `Recording`. The first,
+--- and one asked for with `full`, holds everything.
+--- @raises string when this runtime has no stores that mark what they change
+function Game.record(borrows self, full: boolean?): string
+    return exchange(self._state, {kind = "record", full = full == true}) as string
+end
+
+function Game.drain(borrows self, milliseconds: number, interrupt: boolean): (string?, operations.Drained)
+    local reply = exchange(self._state, {kind = "capture", drain = milliseconds, interrupt = interrupt})
+
+    return reply.image as string?, reply.drained as operations.Drained
+end
+
+--- Another game from a capture of this one. It draws identities and
+--- secrets of its own: every restore policy is told `"fork"`, and one whose
+--- type cannot be made anew refuses.
+function Game.fork(borrows self, checkpoint: string): affine(Game)
+    assert(self._state.lane ~= nil, "game is closed")
+
+    return Game.start(checkpoint, "fork")
+end
+
+--- What the restore that made this game found different from the capture,
+--- or nil for a game no capture made.
+function Game.report(borrows self): RestoreReport?
+    local lane = self._state.lane
+
+    return lane ~= nil and lane.report or nil
+end
+
+function Game.prepareRestore(borrows self, checkpoint: string): affine(PreparedVm)
+    local state = self._state
+    local lane = active(state)
+    local prepared: affine(PreparedVm) = PreparedVm(_state = state)
+    state.exchanging = true
+    local ok, staged = pcall(function(): Lane
+        settle(state, lane)
+
+        return candidate(checkpoint, "resume")
+    end)
+    state.exchanging = false
+    if not ok then
+        error(staged, 0)
+    end
+    prepared._candidate = staged as Lane
+    state.preparing = true
+
+    return prepared
+end
+
+function Game.replace(borrows self, takes prepared: PreparedVm): (string, string?)
+    local state = self._state
+    assert(prepared._state == state, "preparation belongs to another game")
+    local previous = assert(state.lane, "game is closed")
+    local replacement = assert(prepared._candidate, "preparation is closed")
+    local consumed = @unsafe own.release(prepared)
+    consumed._candidate = nil
+    state.lane = replacement
+    state.epoch = state.epoch + 1
+    state.event = nil
+    state.preparing = false
+
+    return token(state), retire(previous)
+end
+
+function Game.close(takes self): nil
+    local released = @unsafe own.release(self)
+    local state = released._state
+    local lane = state.lane
+    state.lane = nil
+    if lane ~= nil then
+        local _ = retire(lane)
     end
 end
 
@@ -470,32 +470,32 @@ end
 export record Recording
     @private _chain: snapshotchain.Chain
     @private _saved: {[string]: any}?
+end
 
-    --- One that has no capture yet.
-    function empty(): Recording
-        return Recording(_chain = snapshotchain.Chain.empty())
-    end
+--- One that has no capture yet.
+function Recording.empty(): Recording
+    return Recording(_chain = snapshotchain.Chain.empty())
+end
 
-    --- Takes in the game's next recorded capture, the first of which holds everything.
-    --- @raises string when it goes on from a capture this recording lacks
-    function add(self, capture: string): nil
-        local saved = nupp.snapshot.loadData(capture)
-        assert(type(saved) == "table" and type(saved.recorded) == "string", "invalid recorded capture")
-        self._chain:add(snapshotchain.unpack(saved.recorded as string))
-        saved.recorded = nil
-        self._saved = saved as {[string]: any}
-    end
+--- Takes in the game's next recorded capture, the first of which holds everything.
+--- @raises string when it goes on from a capture this recording lacks
+function Recording.add(self, capture: string): nil
+    local saved = nupp.snapshot.loadData(capture)
+    assert(type(saved) == "table" and type(saved.recorded) == "string", "invalid recorded capture")
+    self._chain:add(snapshotchain.unpack(saved.recorded as string))
+    saved.recorded = nil
+    self._saved = saved as {[string]: any}
+end
 
-    --- The checkpoint `Game.capture` would have answered in place of the last capture.
-    --- It also carries the identities the game's objects had, which
-    --- `nupp.vm.snapshot`'s `recordedIdentity` answers in the restored game.
-    function checkpoint(self): string
-        local saved = assert(self._saved, "a recording needs a capture")
-        local continuation, identities = self._chain:checkpoint(snapshot.checksum, snapshot.joinTask)
-        saved.continuation, saved.identities = continuation, identities
+--- The checkpoint `Game.capture` would have answered in place of the last capture.
+--- It also carries the identities the game's objects had, which
+--- `nupp.vm.snapshot`'s `recordedIdentity` answers in the restored game.
+function Recording.checkpoint(self): string
+    local saved = assert(self._saved, "a recording needs a capture")
+    local continuation, identities = self._chain:checkpoint(snapshot.checksum, snapshot.joinTask)
+    saved.continuation, saved.identities = continuation, identities
 
-        return nupp.snapshot.saveData(saved)
-    end
+    return nupp.snapshot.saveData(saved)
 end
 
 export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine(Game)

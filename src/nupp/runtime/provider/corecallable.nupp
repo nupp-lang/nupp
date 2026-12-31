@@ -21,15 +21,15 @@ end
 local record Failure
     primary: any
     suppressed: {any}
+end
 
-    function __tostring(self): string
-        local text = tostring(self.primary)
-        for _, reason in ipairs(self.suppressed) do
-            text = text .. "\ncleanup: " .. tostring(reason)
-        end
-
-        return text
+function Failure.__tostring(self): string
+    local text = tostring(self.primary)
+    for _, reason in ipairs(self.suppressed) do
+        text = text .. "\ncleanup: " .. tostring(reason)
     end
+
+    return text
 end
 
 local function failure(errors: {any}, count: integer): any

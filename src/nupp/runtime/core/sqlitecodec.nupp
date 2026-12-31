@@ -258,270 +258,270 @@ end
 --- A prepared statement, finalized when it is closed or dropped.
 export record Statement is own.Closeable
     @private handle: voidptr?
+end
 
-    function close(takes self): nil
-        local handle = self.handle
-        if handle ~= nil then
-            self.handle = nil
-            live = live - 1
-            local _ = sqlite3_finalize(handle)
-        end
+function Statement.close(takes self): nil
+    local handle = self.handle
+    if handle ~= nil then
+        self.handle = nil
+        live = live - 1
+        local _ = sqlite3_finalize(handle)
     end
+end
 
-    --- Whether it is still prepared.
-    function prepared(self): boolean
-        return self.handle ~= nil
-    end
+--- Whether it is still prepared.
+function Statement.prepared(self): boolean
+    return self.handle ~= nil
+end
 
-    --- Whether it has been stepped and has neither finished nor been reset.
-    function busy(self): boolean
-        return sqlite3_stmt_busy((assert(self.handle, "statement is finalized"))) ~= 0
-    end
+--- Whether it has been stepped and has neither finished nor been reset.
+function Statement.busy(self): boolean
+    return sqlite3_stmt_busy((assert(self.handle, "statement is finalized"))) ~= 0
+end
 
-    function step(self): int32
-        return sqlite3_step((assert(self.handle, "statement is finalized")))
-    end
+function Statement.step(self): int32
+    return sqlite3_step((assert(self.handle, "statement is finalized")))
+end
 
-    --- The extended code of its connection's last failure.
-    function errcode(self): integer
-        return sqlite3_extended_errcode(sqlite3_db_handle((assert(self.handle, "statement is finalized"))))
-    end
+--- The extended code of its connection's last failure.
+function Statement.errcode(self): integer
+    return sqlite3_extended_errcode(sqlite3_db_handle((assert(self.handle, "statement is finalized"))))
+end
 
-    --- Its connection's message for the last failure.
-    function errmsg(self): string
-        return tostring(sqlite3_errmsg(sqlite3_db_handle((assert(self.handle, "statement is finalized")))))
-    end
+--- Its connection's message for the last failure.
+function Statement.errmsg(self): string
+    return tostring(sqlite3_errmsg(sqlite3_db_handle((assert(self.handle, "statement is finalized")))))
+end
 
-    function reset(self): int32
-        return sqlite3_reset((assert(self.handle, "statement is finalized")))
-    end
+function Statement.reset(self): int32
+    return sqlite3_reset((assert(self.handle, "statement is finalized")))
+end
 
-    function clearbindings(self): int32
-        return sqlite3_clear_bindings((assert(self.handle, "statement is finalized")))
-    end
+function Statement.clearbindings(self): int32
+    return sqlite3_clear_bindings((assert(self.handle, "statement is finalized")))
+end
 
-    function parametercount(self): integer
-        return sqlite3_bind_parameter_count((assert(self.handle, "statement is finalized")))
-    end
+function Statement.parametercount(self): integer
+    return sqlite3_bind_parameter_count((assert(self.handle, "statement is finalized")))
+end
 
-    function parameterindex(self, name: string): integer
-        return sqlite3_bind_parameter_index((assert(self.handle, "statement is finalized")), name)
-    end
+function Statement.parameterindex(self, name: string): integer
+    return sqlite3_bind_parameter_index((assert(self.handle, "statement is finalized")), name)
+end
 
-    function parametername(self, index: integer): string?
-        local name = sqlite3_bind_parameter_name((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
-        return name ~= nil and tostring(name) or nil
-    end
+function Statement.parametername(self, index: integer): string?
+    local name = sqlite3_bind_parameter_name((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+    return name ~= nil and tostring(name) or nil
+end
 
-    function bindnull(self, index: integer): int32
-        return sqlite3_bind_null((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
-    end
+function Statement.bindnull(self, index: integer): int32
+    return sqlite3_bind_null((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+end
 
-    function bindinteger(self, index: integer, value: integer): int32
-        return sqlite3_bind_int64((assert(self.handle, "statement is finalized")), math.i32.wrap(index), value)
-    end
+function Statement.bindinteger(self, index: integer, value: integer): int32
+    return sqlite3_bind_int64((assert(self.handle, "statement is finalized")), math.i32.wrap(index), value)
+end
 
-    function bindfloat(self, index: integer, value: number): int32
-        return sqlite3_bind_double((assert(self.handle, "statement is finalized")), math.i32.wrap(index), value)
-    end
+function Statement.bindfloat(self, index: integer, value: number): int32
+    return sqlite3_bind_double((assert(self.handle, "statement is finalized")), math.i32.wrap(index), value)
+end
 
-    function bindtext(self, index: integer, value: string): int32
-        return sqlite3_bind_text64(
-            assert(self.handle, "statement is finalized"),
-            math.i32.wrap(index),
-            value,
-            #value as uint64,
-            TRANSIENT,
-            UTF8
-        )
-    end
+function Statement.bindtext(self, index: integer, value: string): int32
+    return sqlite3_bind_text64(
+        assert(self.handle, "statement is finalized"),
+        math.i32.wrap(index),
+        value,
+        #value as uint64,
+        TRANSIENT,
+        UTF8
+    )
+end
 
-    function bindblob(self, index: integer, value: string): int32
-        return sqlite3_bind_blob64(
-            assert(self.handle, "statement is finalized"),
-            math.i32.wrap(index),
-            value,
-            #value as uint64,
-            TRANSIENT
-        )
-    end
+function Statement.bindblob(self, index: integer, value: string): int32
+    return sqlite3_bind_blob64(
+        assert(self.handle, "statement is finalized"),
+        math.i32.wrap(index),
+        value,
+        #value as uint64,
+        TRANSIENT
+    )
+end
 
-    function columncount(self): integer
-        return sqlite3_column_count((assert(self.handle, "statement is finalized")))
-    end
+function Statement.columncount(self): integer
+    return sqlite3_column_count((assert(self.handle, "statement is finalized")))
+end
 
-    function columnname(self, index: integer): string
-        local name = sqlite3_column_name((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
-        return name ~= nil and tostring(name) or ""
-    end
+function Statement.columnname(self, index: integer): string
+    local name = sqlite3_column_name((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+    return name ~= nil and tostring(name) or ""
+end
 
-    function columntype(self, index: integer): int32
-        return sqlite3_column_type((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
-    end
+function Statement.columntype(self, index: integer): int32
+    return sqlite3_column_type((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+end
 
-    function columninteger(self, index: integer): integer
-        return sqlite3_column_int64((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
-    end
+function Statement.columninteger(self, index: integer): integer
+    return sqlite3_column_int64((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+end
 
-    function columnfloat(self, index: integer): number
-        return sqlite3_column_double((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
-    end
+function Statement.columnfloat(self, index: integer): number
+    return sqlite3_column_double((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+end
 
-    -- Text and blobs are read before their length, as SQLite asks: reading
-    -- may convert the value, and the length is of what it became.
-    function columntext(self, index: integer): string
-        local handle = assert(self.handle, "statement is finalized")
-        local at = math.i32.wrap(index)
-        local text = sqlite3_column_text(handle, at)
-        return copied(text, sqlite3_column_bytes(handle, at))
-    end
+-- Text and blobs are read before their length, as SQLite asks: reading
+-- may convert the value, and the length is of what it became.
+function Statement.columntext(self, index: integer): string
+    local handle = assert(self.handle, "statement is finalized")
+    local at = math.i32.wrap(index)
+    local text = sqlite3_column_text(handle, at)
+    return copied(text, sqlite3_column_bytes(handle, at))
+end
 
-    function columnblob(self, index: integer): string
-        local handle = assert(self.handle, "statement is finalized")
-        local at = math.i32.wrap(index)
-        local blob = sqlite3_column_blob(handle, at)
-        return copied(blob, sqlite3_column_bytes(handle, at))
-    end
+function Statement.columnblob(self, index: integer): string
+    local handle = assert(self.handle, "statement is finalized")
+    local at = math.i32.wrap(index)
+    local blob = sqlite3_column_blob(handle, at)
+    return copied(blob, sqlite3_column_bytes(handle, at))
 end
 
 --- An open connection, closed when it is closed or dropped. A statement still
 --- prepared on it keeps SQLite's connection until the statement is finalized.
 export record Database is own.Closeable
     @private handle: voidptr?
+end
 
-    function close(takes self): nil
-        local handle = self.handle
-        if handle ~= nil then
-            self.handle = nil
-            live = live - 1
-            local _ = sqlite3_close_v2(handle)
-        end
+function Database.close(takes self): nil
+    local handle = self.handle
+    if handle ~= nil then
+        self.handle = nil
+        live = live - 1
+        local _ = sqlite3_close_v2(handle)
     end
+end
 
-    --- Whether it is still open.
-    function opened(self): boolean
-        return self.handle ~= nil
+--- Whether it is still open.
+function Database.opened(self): boolean
+    return self.handle ~= nil
+end
+
+function Database.errcode(self): integer
+    return sqlite3_extended_errcode((assert(self.handle, "connection is closed")))
+end
+
+function Database.errmsg(self): string
+    return tostring(sqlite3_errmsg((assert(self.handle, "connection is closed"))))
+end
+
+--- The byte offset of the token the last error was found at, from the
+--- start of the text last prepared, or -1.
+function Database.erroroffset(self): integer
+    return sqlite3_error_offset((assert(self.handle, "connection is closed")))
+end
+
+function Database.busytimeout(self, milliseconds: integer): int32
+    return sqlite3_busy_timeout((assert(self.handle, "connection is closed")), math.i32.wrap(milliseconds))
+end
+
+function Database.changes(self): integer
+    return sqlite3_changes64((assert(self.handle, "connection is closed")))
+end
+
+function Database.totalchanges(self): integer
+    return sqlite3_total_changes64((assert(self.handle, "connection is closed")))
+end
+
+function Database.lastrowid(self): integer
+    return sqlite3_last_insert_rowid((assert(self.handle, "connection is closed")))
+end
+
+function Database.autocommit(self): boolean
+    return sqlite3_get_autocommit((assert(self.handle, "connection is closed"))) ~= 0
+end
+
+function Database.setlastrowid(self, rowid: integer): nil
+    sqlite3_set_last_insert_rowid((assert(self.handle, "connection is closed")), rowid)
+end
+
+--- The main database's bytes, as its file holds them once everything is
+--- written; nil when SQLite has no memory for them.
+function Database.serialize(self): string?
+    local handle = assert(self.handle, "connection is closed")
+    local length = Length()
+    length.value = 0
+    local made = sqlite3_serialize(handle, MAIN, length, 0)
+    if made == nil then
+        -- A database nothing was written to has no bytes.
+        return length.value <= 0 and "" or nil
     end
+    local bytes = copied(made, length.value)
+    sqlite3_free(made)
 
-    function errcode(self): integer
-        return sqlite3_extended_errcode((assert(self.handle, "connection is closed")))
+    return bytes
+end
+
+--- Replaces the main database, in memory, with the one `bytes` holds.
+function Database.deserialize(self, bytes: string): int32
+    local handle = assert(self.handle, "connection is closed")
+    local data = sqlite3_malloc64(#bytes as uint64)
+    if data == nil then
+        return NOMEM
     end
-
-    function errmsg(self): string
-        return tostring(sqlite3_errmsg((assert(self.handle, "connection is closed"))))
-    end
-
-    --- The byte offset of the token the last error was found at, from the
-    --- start of the text last prepared, or -1.
-    function erroroffset(self): integer
-        return sqlite3_error_offset((assert(self.handle, "connection is closed")))
-    end
-
-    function busytimeout(self, milliseconds: integer): int32
-        return sqlite3_busy_timeout((assert(self.handle, "connection is closed")), math.i32.wrap(milliseconds))
-    end
-
-    function changes(self): integer
-        return sqlite3_changes64((assert(self.handle, "connection is closed")))
-    end
-
-    function totalchanges(self): integer
-        return sqlite3_total_changes64((assert(self.handle, "connection is closed")))
-    end
-
-    function lastrowid(self): integer
-        return sqlite3_last_insert_rowid((assert(self.handle, "connection is closed")))
-    end
-
-    function autocommit(self): boolean
-        return sqlite3_get_autocommit((assert(self.handle, "connection is closed"))) ~= 0
-    end
-
-    function setlastrowid(self, rowid: integer): nil
-        sqlite3_set_last_insert_rowid((assert(self.handle, "connection is closed")), rowid)
-    end
-
-    --- The main database's bytes, as its file holds them once everything is
-    --- written; nil when SQLite has no memory for them.
-    function serialize(self): string?
-        local handle = assert(self.handle, "connection is closed")
-        local length = Length()
-        length.value = 0
-        local made = sqlite3_serialize(handle, MAIN, length, 0)
-        if made == nil then
-            -- A database nothing was written to has no bytes.
-            return length.value <= 0 and "" or nil
-        end
-        local bytes = copied(made, length.value)
-        sqlite3_free(made)
-
-        return bytes
-    end
-
-    --- Replaces the main database, in memory, with the one `bytes` holds.
-    function deserialize(self, bytes: string): int32
-        local handle = assert(self.handle, "connection is closed")
-        local data = sqlite3_malloc64(#bytes as uint64)
-        if data == nil then
-            return NOMEM
-        end
-        do
-            local text = span.fromstring(bytes)
-            local base, count = text:ref()
-            @unsafe do
-                local _ = memmove(data, base as voidptr, count as uint64)
-            end
-        end
-
-        return sqlite3_deserialize(handle, MAIN, data, #bytes, #bytes, math.u32.wrap(FREEONCLOSE | RESIZEABLE))
-    end
-
-    --- Prepares the first statement of `sql` from byte `offset` (zero-based):
-    --- SQLite's status, the statement, nil when the rest holds only
-    --- whitespace and comments or on failure, and how many bytes from
-    --- `offset` it consumed.
-    function prepare(self, sql: string, offset: integer): (int32, Statement?, integer)
-        local handle = assert(self.handle, "connection is closed")
-        assert(offset >= 0 and offset <= #sql, "prepare offset is outside the text")
-        local made = Slot()
-        local start = TextSlot()
-        local tail = TextSlot()
-        local from = Address()
-        local to = Address()
-        local status: int32 = 0
-        do
-            local text = span.fromstring(sql)
-            local base, count = text:ref()
-            @unsafe do
-                start.value = (base as const uint8*) + offset
-            end
-            status = sqlite3_prepare_v3(handle, assert(start.value), math.i32.wrap(count - offset), 0, made, tail)
-            local _ = memcpy(from, start, 8ULL)
-            local _ = memcpy(to, tail, 8ULL)
-            @unsafe do
-                start.value = nil
-                tail.value = nil
-            end
-        end
-        local consumed: integer = 0
-        if to.value ~= 0ULL then
-            consumed = (to.value - from.value) as integer
-        end
-        local value = made.value
-        if value == nil then
-            return status, nil, consumed
-        end
+    do
+        local text = span.fromstring(bytes)
+        local base, count = text:ref()
         @unsafe do
-            made.value = nil
+            local _ = memmove(data, base as voidptr, count as uint64)
         end
-        live = live + 1
-        local statement = Statement(handle = nil)
-        @unsafe do
-            statement.handle = value
-        end
-
-        return status, statement, consumed
     end
+
+    return sqlite3_deserialize(handle, MAIN, data, #bytes, #bytes, math.u32.wrap(FREEONCLOSE | RESIZEABLE))
+end
+
+--- Prepares the first statement of `sql` from byte `offset` (zero-based):
+--- SQLite's status, the statement, nil when the rest holds only
+--- whitespace and comments or on failure, and how many bytes from
+--- `offset` it consumed.
+function Database.prepare(self, sql: string, offset: integer): (int32, Statement?, integer)
+    local handle = assert(self.handle, "connection is closed")
+    assert(offset >= 0 and offset <= #sql, "prepare offset is outside the text")
+    local made = Slot()
+    local start = TextSlot()
+    local tail = TextSlot()
+    local from = Address()
+    local to = Address()
+    local status: int32 = 0
+    do
+        local text = span.fromstring(sql)
+        local base, count = text:ref()
+        @unsafe do
+            start.value = (base as const uint8*) + offset
+        end
+        status = sqlite3_prepare_v3(handle, assert(start.value), math.i32.wrap(count - offset), 0, made, tail)
+        local _ = memcpy(from, start, 8ULL)
+        local _ = memcpy(to, tail, 8ULL)
+        @unsafe do
+            start.value = nil
+            tail.value = nil
+        end
+    end
+    local consumed: integer = 0
+    if to.value ~= 0ULL then
+        consumed = (to.value - from.value) as integer
+    end
+    local value = made.value
+    if value == nil then
+        return status, nil, consumed
+    end
+    @unsafe do
+        made.value = nil
+    end
+    live = live + 1
+    local statement = Statement(handle = nil)
+    @unsafe do
+        statement.handle = value
+    end
+
+    return status, statement, consumed
 end
 
 --- Opens a connection with `flags`: SQLite's status and the connection. One

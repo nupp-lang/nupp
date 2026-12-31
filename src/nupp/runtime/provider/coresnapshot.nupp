@@ -1500,88 +1500,88 @@ export record Recorder
 
     -- Whether the next capture has to stand alone.
     @private _alone: boolean
+end
 
-    --- Starts recording the stopped `value`, until `stop`.
-    --- @raises string when this runtime has no stores that mark, or a recording runs
-    function start(value: thread): Recorder
-        assert(retracked == nil, "snapshot: this program is recorded already")
-        snapshotwrites.mark(true)
-        retracked = {}
-        local options, record = savingOptions(nil, nil, true, nil, nil, true)
+--- Starts recording the stopped `value`, until `stop`.
+--- @raises string when this runtime has no stores that mark, or a recording runs
+function Recorder.start(value: thread): Recorder
+    assert(retracked == nil, "snapshot: this program is recorded already")
+    snapshotwrites.mark(true)
+    retracked = {}
+    local options, record = savingOptions(nil, nil, true, nil, nil, true)
 
-        return Recorder(
-            _thread = value,
-            _recording = checkpointencoder.Recording.of(value, options),
-            _record = record,
-            _bindings = {},
-            _described = metatable.weak("k") as {[thread]: any},
-            _alone = true
-        )
+    return Recorder(
+        _thread = value,
+        _recording = checkpointencoder.Recording.of(value, options),
+        _record = record,
+        _bindings = {},
+        _described = metatable.weak("k") as {[thread]: any},
+        _alone = true
+    )
+end
+
+--- Stops this instance's marking. A dedicated worker that recorded goes on marking
+--- until it ends.
+function Recorder.stop(self): nil
+    retracked = nil
+    snapshotwrites.mark(false)
+end
+
+--- Has the next capture stand alone, for a caller that lost the last one.
+function Recorder.restart(self): nil
+    self._alone = true
+end
+
+--- The next capture. The first, one after a capture that could not be recorded
+--- and one after `restart` need none before them.
+function Recorder.capture(self): snapshotchain.Capture
+    local thread, recording, record = self._thread, self._recording, self._record
+    local active = startCheckpoint(thread, {})
+    active.described = self._described
+    local touched = rebound(self._bindings, active.bindings)
+    for _, object in ipairs(assert(retracked)) do
+        touched[#touched + 1] = object
     end
 
-    --- Stops this instance's marking. A dedicated worker that recorded goes on marking
-    --- until it ends.
-    function stop(self): nil
-        retracked = nil
-        snapshotwrites.mark(false)
+    local function attempt(alone: boolean): snapshotchain.Capture?
+        local accelerator = checkpointAccelerator(active, record)
+
+        return recording:capture(thread, accelerator, touched, alone)
     end
 
-    --- Has the next capture stand alone, for a caller that lost the last one.
-    function restart(self): nil
-        self._alone = true
-    end
-
-    --- The next capture. The first, one after a capture that could not be recorded
-    --- and one after `restart` need none before them.
-    function capture(self): snapshotchain.Capture
-        local thread, recording, record = self._thread, self._recording, self._record
-        local active = startCheckpoint(thread, {})
-        active.described = self._described
-        local touched = rebound(self._bindings, active.bindings)
-        for _, object in ipairs(assert(retracked)) do
-            touched[#touched + 1] = object
+    local alone = self._alone
+    self._alone = true
+    local written = capturing(thread, active, alone and "full" or "changes", function(): snapshotchain.Capture?
+        local ok, answer = pcall(attempt, alone)
+        if not ok and not alone then
+            -- What a hook refused may be something nothing reaches any more.
+            active.checked, active.timers = false, nil
+            ok, answer = pcall(attempt, true)
+        end
+        if not ok then
+            error(answer, 0)
+        end
+        local result = answer as snapshotchain.Capture?
+        if result ~= nil then
+            result.workers = coreworkers.recordedCaptures()
         end
 
-        local function attempt(alone: boolean): snapshotchain.Capture?
-            local accelerator = checkpointAccelerator(active, record)
-
-            return recording:capture(thread, accelerator, touched, alone)
-        end
-
-        local alone = self._alone
-        self._alone = true
-        local written = capturing(thread, active, alone and "full" or "changes", function(): snapshotchain.Capture?
-            local ok, answer = pcall(attempt, alone)
-            if not ok and not alone then
-                -- What a hook refused may be something nothing reaches any more.
-                active.checked, active.timers = false, nil
-                ok, answer = pcall(attempt, true)
-            end
-            if not ok then
-                error(answer, 0)
-            end
-            local result = answer as snapshotchain.Capture?
-            if result ~= nil then
-                result.workers = coreworkers.recordedCaptures()
-            end
-
-            return result
-        end)
-        self._bindings = active.bindings
-        retracked = {}
-        if written == nil then
-            -- The workers recorded what the next capture has to have them say again.
-            return {graph = saveThread(thread)}
-        end
-        self._alone = false
-
-        return written as snapshotchain.Capture
+        return result
+    end)
+    self._bindings = active.bindings
+    retracked = {}
+    if written == nil then
+        -- The workers recorded what the next capture has to have them say again.
+        return {graph = saveThread(thread)}
     end
+    self._alone = false
 
-    --- The next capture as the one text it is kept or sent as.
-    function packed(self): string
-        return snapshotchain.pack(self:capture())
-    end
+    return written as snapshotchain.Capture
+end
+
+--- The next capture as the one text it is kept or sent as.
+function Recorder.packed(self): string
+    return snapshotchain.pack(self:capture())
 end
 
 --- The state of `math.random`'s sequence, or with one, continues it from there.

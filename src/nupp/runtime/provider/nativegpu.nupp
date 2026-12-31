@@ -40,14 +40,14 @@ export record Context is api.KernelContext
     _handle: any
     _releaseBuffer: @nosuspend function(any, any): nil
     _releaseKernel: @nosuspend function(any, any): nil
+end
 
-    function close(takes self): nil
-        local context = @unsafe own.release(self)
-        local handle = context._handle
-        context._handle = nil
-        if handle ~= nil then
-            releaseContext(handle)
-        end
+function Context.close(takes self): nil
+    local context = @unsafe own.release(self)
+    local handle = context._handle
+    context._handle = nil
+    if handle ~= nil then
+        releaseContext(handle)
     end
 end
 
@@ -67,13 +67,13 @@ export record Binding is api.Binding
     _handle: any
     _slots: {[integer]: Attachment}
     @readonly count: integer
+end
 
-    function close(borrows self): nil
-        local handle = self._handle
-        self._handle = nil
-        if handle ~= nil and self._context._handle ~= nil then
-            releaseBindings(self._context._handle, handle)
-        end
+function Binding.close(borrows self): nil
+    local handle = self._handle
+    self._handle = nil
+    if handle ~= nil and self._context._handle ~= nil then
+        releaseBindings(self._context._handle, handle)
     end
 end
 
@@ -119,12 +119,12 @@ local function allocate<T>(
     )
 end
 
-function Context.driver(borrows self: Context): string
+function Context.driver(borrows self): string
     return gpudevice.description(live(self))
 end
 
 function Context.buffer<T>(
-    borrows self: Context,
+    borrows self,
     element: Scalar<T> | Type<T>,
     count: integer
 ): affine(api.Buffer<T>) borrows (self)
@@ -132,7 +132,7 @@ function Context.buffer<T>(
 end
 
 function Context.tensor<T>(
-    borrows self: Context,
+    borrows self,
     element: Scalar<T> | Type<T>,
     shape: {integer}
 ): affine(api.Buffer<T>) borrows (self)
@@ -147,7 +147,7 @@ local function denseRange<T>(borrows context: ContextState, borrows buffer: type
     return buffer._offset * buffer._width, buffer.count * buffer._width
 end
 
-function Context.upload<T>(borrows self: Context, borrows bufferValue: api.Buffer<T>, borrows source: Span<T>): nil
+function Context.upload<T>(borrows self, borrows bufferValue: api.Buffer<T>, borrows source: Span<T>): nil
     local buffer = own.borrow(bufferValue as types.Buffer<T>)
     local offset, bytes = denseRange(self, buffer)
     local data, count = source:ref()
@@ -157,18 +157,18 @@ function Context.upload<T>(borrows self: Context, borrows bufferValue: api.Buffe
     check(gpudevice.upload(live(self), buffer._state.handle, offset, data, bytes))
 end
 
-function Context.enqueuedownload<T>(borrows self: Context, borrows value: api.Buffer<T>): nil
+function Context.enqueuedownload<T>(borrows self, borrows value: api.Buffer<T>): nil
     local buffer = own.borrow(value as types.Buffer<T>)
     local offset, bytes = denseRange(self, buffer)
     check(gpudevice.queuedownload(live(self), buffer._state.handle, offset, bytes))
 end
 
-function Context.synchronize(borrows self: Context): nil
+function Context.synchronize(borrows self): nil
     check(gpudevice.synchronize(live(self)))
 end
 
 function Context.readdownloaded<T>(
-    borrows self: Context,
+    borrows self,
     borrows bufferValue: api.Buffer<T>,
     exclusive destination: WriteSpan<T>
 ): nil
@@ -181,11 +181,7 @@ function Context.readdownloaded<T>(
     check(gpudevice.readdownload(live(self), buffer._state.handle, offset, bytes, data))
 end
 
-function Context.download<T>(
-    borrows self: Context,
-    borrows buffer: api.Buffer<T>,
-    exclusive destination: WriteSpan<T>
-): nil
+function Context.download<T>(borrows self, borrows buffer: api.Buffer<T>, exclusive destination: WriteSpan<T>): nil
     self:enqueuedownload(buffer)
     self:synchronize()
     self:readdownloaded(buffer, destination)
@@ -229,7 +225,7 @@ local function compile(
 end
 
 function Context.compilegenerated(
-    borrows self: Context,
+    borrows self,
     artifacts: api.ArtifactSet,
     readonly: integer,
     writable: integer,
@@ -251,11 +247,7 @@ function Context.compilegenerated(
     )
 end
 
-function Context.bindkernel(
-    borrows self: Context,
-    borrows value: api.Kernel,
-    count: integer
-): api.Binding borrows (self)
+function Context.bindkernel(borrows self, borrows value: api.Kernel, count: integer): api.Binding borrows (self)
     local kernel = value as types.Kernel
     if kernel._anchor ~= self or kernel._released or count < 1 or count > 4294967295 then
         error("nupp: invalid GPU kernel or dispatch count", 2)
@@ -325,21 +317,11 @@ local function attach<T>(
     }
 end
 
-function Binding.setread<T>(
-    borrows self: Binding,
-    slot: integer,
-    borrows value: api.Buffer<T>,
-    matchcount: boolean
-): nil
+function Binding.setread<T>(borrows self, slot: integer, borrows value: api.Buffer<T>, matchcount: boolean): nil
     attach(self, slot, own.borrow(value as types.Buffer<T>), false, matchcount)
 end
 
-function Binding.setwrite<T>(
-    borrows self: Binding,
-    slot: integer,
-    borrows value: api.Buffer<T>,
-    matchcount: boolean
-): nil
+function Binding.setwrite<T>(borrows self, slot: integer, borrows value: api.Buffer<T>, matchcount: boolean): nil
     attach(self, slot, own.borrow(value as types.Buffer<T>), true, matchcount)
 end
 
@@ -360,7 +342,7 @@ local function workItems(borrows self: Binding): (any, {integer})
     return context, {row, (self.count + row - 1) // row, 1}
 end
 
-function Binding.dispatchpacked(borrows self: Binding, uniforms: any, uniformBytes: integer): nil
+function Binding.dispatchpacked(borrows self, uniforms: any, uniformBytes: integer): nil
     local context, work = workItems(self)
     check(gpudevice.dispatch(context, self._handle, work, uniforms, uniformBytes))
 end
@@ -373,7 +355,7 @@ local dispatchWords = gpudevice.dispatch as function(
     bytes: integer
 ): (any, string?)
 
-function Binding.dispatchwords(borrows self: Binding, scalars: {uint32}): nil
+function Binding.dispatchwords(borrows self, scalars: {uint32}): nil
     local slots = self._kernel._readonlyBuffers + self._kernel._writableBuffers
     local count = 1 + 2 * slots + #scalars
     local uniforms = array.scalar(array.uint32, count)
