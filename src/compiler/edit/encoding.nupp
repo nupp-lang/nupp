@@ -8,12 +8,14 @@ import compiler.edit.coloring
 import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.cons
+import compiler.edit.bitwise
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.native
 import compiler.edit.task
 import compiler.edit.resumecode
+import compiler.edit.x64fields
 
 const word = binary.word
 const byte = string.char
@@ -44,16 +46,15 @@ local function register(arm: boolean, location: integer): integer
     return 8 + location - coloring.FIRST
 end
 
-local function rex(src: integer, dst: integer): integer
-    return 0x48 | ((src >> 3) << 2) | (dst >> 3)
-end
+const rex = x64fields.rex
+const modrm = x64fields.modrm
 
 local function moveRegister(arm: boolean, src: integer, dst: integer): string
     if src == dst then
         return ""
     end
 
-    return arm and word(0xaa0003e0 | (src << 16) | dst) or byte(rex(src, dst), 0x89, 0xc0 + (src & 7) * 8 + (dst & 7))
+    return arm and word(0xaa0003e0 | (src << 16) | dst) or byte(rex(src, dst), 0x89, 0xc0 | modrm(src, dst))
 end
 
 local function moves(f: machine.Function, list: {allocation.Move}): string
@@ -114,14 +115,35 @@ local function arithmetic(arm: boolean, ins: machine.Instruction, step: allocati
         return word((add and 0x8b000000 or 0xcb000000) | (right << 16) | fields)
     end
     if n ~= nil then
-        return byte(rex(0, left), 0x83, (add and 0xc0 or ins.kind == flow.SUB and 0xe8 or 0xf8) + (left & 7), n & 255)
+        local extension = add and 0 or ins.kind == flow.SUB and 5 or 7
+        return byte(rex(0, left), 0x83, 0xc0 | modrm(extension, left), n & 255)
     end
 
-    return byte(
-        rex(right, left),
-        add and 0x01 or ins.kind == flow.SUB and 0x29 or 0x39,
-        0xc0 + (right & 7) * 8 + (left & 7)
-    )
+    return byte(rex(right, left), add and 0x01 or ins.kind == flow.SUB and 0x29 or 0x39, 0xc0 | modrm(right, left))
+end
+
+local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
+    local left = register(arm, step.left)
+    local dst = register(arm, step.dst)
+    local k = ins.kind
+    if k == bitwise.SHL or k == bitwise.SHR then
+        local n = assert(ins.immediate)
+        if arm then
+            -- LSL and LSR are aliases of UBFM with different source bit ranges.
+            local rotate = k == bitwise.SHL and ((64 - n) & 63) or n
+            local last = k == bitwise.SHL and 63 - n or 63
+            return word(0xd3400000 | (rotate << 16) | (last << 10) | (left << 5) | dst)
+        end
+        return byte(rex(0, dst), 0xc1, 0xc0 | modrm(k == bitwise.SHL and 4 or 5, dst), n)
+    end
+    local right = register(arm, step.right)
+    if arm then
+        local op = k == bitwise.BAND and 0x8a000000 or k == bitwise.BOR and 0xaa000000 or 0xca000000
+        return word(op | (right << 16) | (left << 5) | dst)
+    end
+    local op = k == bitwise.BAND and 0x21 or k == bitwise.BOR and 0x09 or 0x31
+
+    return byte(rex(right, dst), op, 0xc0 | modrm(right, dst))
 end
 
 local function borrowed(f: machine.Function, owner: integer): boolean
@@ -195,6 +217,11 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
             size += transferFloor(p.blocks[i][j].moves, arm)
             if ins.kind == control.JUMP then
                 size += transferFloor(p.edges[ins.edge], arm)
+            elseif ins.kind == bitwise.SHL or ins.kind == bitwise.SHR then
+                -- x64 includes an immediate byte even for a zero shift.
+                size += 4
+            elseif ins.kind >= bitwise.BAND and ins.kind <= bitwise.BXOR then
+                size += arm and 4 or 3
             elseif ins.kind == flow.ADD or ins.kind == flow.SUB then
                 -- Arithmetic, overflow branch and a distinct cold site.
                 size += ins.site > 0 and (arm and 12 or 10) or (arm and 4 or 3)
@@ -205,7 +232,8 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
             elseif ins.kind == ir.CALL then
                 size += arm and 8 or 10
             elseif ins.kind == ir.RETURN then
-                size += arm and 8 or 7
+                -- Loading DONE is mandatory. The jump can fall through.
+                size += arm and 4 or 5
             else
                 size += arm and 8 or 5
             end
@@ -301,7 +329,9 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
         for j, ins in ipairs(block) do
             local step = p.blocks[id][j]
             put(moves(f, step.moves))
-            if ins.kind == flow.ADD or ins.kind == flow.SUB then
+            if bitwise.contains(ins.kind) then
+                put(encodeBits(arm, ins, step))
+            elseif ins.kind == flow.ADD or ins.kind == flow.SUB then
                 put(arithmetic(arm, ins, step))
                 if ins.site > 0 then
                     guard(ins, task.OVERFLOW, "overflow", false)
@@ -329,7 +359,9 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
                 put(stack(arm, p.words, 2, true))
             elseif ins.kind == ir.RETURN then
                 put(native.load(f.target, arm and 1 or 6, task.DONE))
-                patch(FINISH, "", false, "")
+                if id < #f.blocks or #split > 0 or writer or #failures > 0 then
+                    patch(FINISH, "", false, "")
+                end
             elseif ins.kind == ir.BRANCH then
                 tests += 1
                 local yes, no = target(ins.edge), target(ins.edge + 1)

@@ -2,6 +2,7 @@
 -- checked add or subtract reads A and B (or an immediate), defines A and may exit.
 -- x64 ties the first input to the result. Calls and push clobber both registers.
 import compiler.edit.control
+import compiler.edit.bitwise
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.native
@@ -29,6 +30,11 @@ export type Function = {
 
 export function clobbers(kind: integer): boolean
     return kind == ir.CALL or kind == flow.PUSH
+end
+
+-- x64 overwrites the left operand of these operations.
+export function twoAddress(kind: integer): boolean
+    return kind == flow.ADD or kind == flow.SUB or bitwise.contains(kind)
 end
 
 -- The comparison's only user is the adjacent terminator. Select them
@@ -59,6 +65,13 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     local test = b.operations[i - 1]
                     ins.name, ins.x, ins.y = b.names[i - 1], test.x, test.y
                     ins.edge = op.y + 1
+                elseif bitwise.contains(k) then
+                    ins.x, ins.y, ins.result = op.x, op.y, op.result
+                    if k == bitwise.SHL or k == bitwise.SHR then
+                        local count = assert(facts.literals[op.y])
+                        assert(count >= 0 and count < 64)
+                        ins.immediate = count
+                    end
                 elseif k == flow.ADD or k == flow.SUB then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     local safe = g.safe
@@ -89,6 +102,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                 end
                 local n = facts.literals[ins.y]
                 if ins.owner == 0
+                    and not bitwise.contains(k)
                     and n ~= nil
                     and ((target == "arm64" and n >= 0 and n < 4096) or (target == "x86_64" and n >= -128 and n <= 127))
                 then
@@ -136,6 +150,13 @@ export function listing(f: Function): string
                 if ins.site > 0 then
                     s ..= " overflow@" .. tostring(ins.site)
                 end
+            elseif bitwise.contains(ins.kind) then
+                local operation = ins.kind == bitwise.BAND and "and"
+                    or ins.kind == bitwise.BOR and "or"
+                    or ins.kind == bitwise.BXOR and "xor"
+                    or ins.kind == bitwise.SHL and "shl"
+                    or "shr"
+                s ..= operation .. " " .. x .. ", " .. y
             elseif ins.kind == flow.BOUNDS then
                 s = "bounds " .. x .. ", " .. y .. " @" .. tostring(ins.site)
             elseif ins.kind == flow.ASSERT then

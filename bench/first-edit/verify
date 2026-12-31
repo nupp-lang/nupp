@@ -8,5 +8,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/sourceloops.nupp tests/compiler/ir/boundscheck.nupp \
     tests/compiler/ir/growthcases.nupp tests/compiler/ir/growthproofs.nupp \
     tests/compiler/ir/boundstestcases.nupp tests/compiler/ir/literalbounds.nupp \
+    tests/compiler/ir/bitops.nupp tests/compiler/ir/fieldcases.nupp tests/compiler/ir/moduleedits.nupp \
+    bench/realmodules.nupp bench/first-edit/realmodule.nupp bench/first-edit/closure.nupp \
     bench/arrayprobes.nupp bench/first-edit/sourceloops.nupp bench/first-edit/indexing.nupp bench/first-edit/growth.nupp
 ./bin/nupp test --fresh firstedittest

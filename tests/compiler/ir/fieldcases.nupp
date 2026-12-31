@@ -1,0 +1,69 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.source
+import compiler.edit.selection
+import compiler.edit.native
+import compiler.edit.sourcegraph
+import compiler.edit.x64fields
+
+local M = {}
+
+local function noCall(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function comparePlans(g: control.Graph, target: native.Target): nil
+    local job: selection.GraphJob = {graph = g, target = target, leaves = {}, base = 0, slots = {}}
+    local chosen = selection.selectGraph(job).fragment
+    job.blockOnly = true
+    local block = selection.selectGraph(job).fragment
+    job.blockOnly, job.registers = false, 4
+    local whole = selection.selectGraph(job).fragment
+    assert(chosen.code == (#block.code <= #whole.code and block.code or whole.code))
+    assert(chosen.branches == 0)
+end
+
+function M.registerPairs(): nil
+    local root = "compiler.edit.x64fields"
+    local files = realmodules.capture(root)
+    for _, path in ipairs({"compiler.edit.limits", root}) do
+        for name, text in pairs(realmodules.capture(path)) do
+            local stem = name:gsub("%.", "/")
+            assert(text:gsub(": i64", ": integer") == link.read("src/" .. stem .. ".nupp"))
+        end
+    end
+    local decls = modules.resolve(root, files)
+    assert(#decls == 3)
+    for _, d in ipairs(decls) do
+        local g = sourcegraph.lower(d)
+        control.verify(g, {})
+        comparePlans(g, "arm64")
+        comparePlans(g, "x86_64")
+        for reg = 0, 15 do
+            for base = 0, 15 do
+                local expected: integer
+                local host: integer
+                if d.name == root .. ".modrm" then
+                    expected = reg % 8 * 8 + base % 8
+                    host = x64fields.modrm(reg, base)
+                elseif d.name == root .. ".rex" then
+                    expected = 72 + (reg >= 8 and 4 or 0) + (base >= 8 and 1 or 0)
+                    host = x64fields.rex(reg, base)
+                else
+                    assert(d.name == root .. ".indexedRex")
+                    expected = 72 + (reg >= 8 and 4 or 0) + (base >= 8 and 2 or 0)
+                    host = x64fields.indexedRex(reg, base)
+                end
+                local value, site = control.evaluate(g, reg, base, noCall)
+                assert(site == 0 and value == expected and host == expected, d.name)
+            end
+        end
+    end
+    assert(not pcall(source.parseModule, "export const LIMIT = 4"))
+    assert(#source.parseModule("const LIMIT = 4").constants == 1)
+    assert(not pcall(source.parseModule, "export function old(x: integer): integer return x end"))
+end
+
+return M

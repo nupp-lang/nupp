@@ -1,0 +1,30 @@
+import compiler.edit.x64abi
+
+-- REX.R extends the reg field and REX.B extends r/m or the base.
+export function rex(reg: integer, base: integer): integer
+    local high = reg >> 3
+    local r = high << 2
+    local b = base >> 3
+    local prefix = x64abi.REX_W | r
+
+    return prefix | b
+end
+
+-- Array addresses use rsp or rcx as base, so only R and X can vary.
+export function indexedRex(reg: integer, index: integer): integer
+    local high = reg >> 3
+    local r = high << 2
+    local upper = index >> 3
+    local x = upper << 1
+    local prefix = x64abi.REX_W | r
+
+    return prefix | x
+end
+
+-- ModR/M and SIB share the low six bits. The caller adds mode or scale.
+export function modrm(reg: integer, rm: integer): integer
+    local low = reg & x64abi.REG_MASK
+    local field = low << 3
+    local base = rm & x64abi.REG_MASK
+    return field | base
+end

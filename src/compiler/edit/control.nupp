@@ -1,6 +1,7 @@
 -- Side columns for typed joins. The first block defines the ABI arguments.
 -- Suspendable transfers are explicit on a jump. A child takes a single
 -- bound argument and replaces that parameter with its result on success.
+import compiler.edit.bitwise
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
@@ -200,6 +201,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == ir.CONSTANT then
                 assert(math.type(b.numbers[cursor]) == "integer")
                 literals[v] = b.numbers[cursor]
+            elseif bitwise.contains(k) then
+                use(op.x)
+                use(op.y)
+                assert(bitwise.operators[b.names[cursor]] == k)
+                if k == bitwise.SHL or k == bitwise.SHR then
+                    local amount = assert(literals[op.y])
+                    assert(amount >= 0 and amount < 64)
+                end
             elseif k == flow.ADD or k == flow.SUB then
                 use(op.x)
                 use(op.y)
@@ -359,6 +368,16 @@ export function evaluate(
                 end
             elseif k == ir.CONSTANT then
                 values[v] = b.numbers[i]
+            elseif bitwise.contains(k) then
+                local a, c = values[op.x + 1], values[op.y + 1]
+                values[v] = switch b.names[i] do
+                    case "&" -> a & c
+                    case "|" -> a | c
+                    case "~" -> a ~ c
+                    case "<<" -> a << c
+                    case ">>" -> a >> c
+                    else -> error("invalid bit operation")
+                end
             elseif k == flow.ADD or k == flow.SUB then
                 local a, c = values[op.x + 1], values[op.y + 1]
                 local sum = safe[i] and (k == flow.ADD and a + c or a - c) or task.compute(k, a, c)

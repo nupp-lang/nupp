@@ -2,7 +2,6 @@
 -- two allocatable registers. Smaller negative numbers name rematerializations.
 import compiler.edit.arrayabi
 import compiler.edit.coloring
-import compiler.edit.flow
 import compiler.edit.recovery
 import compiler.edit.ir
 import compiler.edit.machine
@@ -162,7 +161,7 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
         if ins.result >= 0 then
             local result = home(p, ins.result)
             dst = (ins.kind == ir.CALL or result < coloring.FIRST) and A or result
-            if f.target == "x86_64" and (ins.kind == flow.ADD or ins.kind == flow.SUB) and left ~= dst then
+            if f.target == "x86_64" and machine.twoAddress(ins.kind) and left ~= dst then
                 -- Preserve the second input before establishing the tie.
                 if right == dst then
                     move(p, moves, right, B)

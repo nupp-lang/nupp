@@ -3,10 +3,12 @@ import compiler.edit.arrayabi
 import compiler.edit.binary
 import compiler.edit.native
 import compiler.edit.resumecode
+import compiler.edit.x64fields
 
 const word = binary.word
 const byte = string.char
 const stack = resumecode.stack
+const modrm = x64fields.modrm
 
 local function scratch(arm: boolean): integer
     return arm and 9 or 1
@@ -18,10 +20,10 @@ local function address(arm: boolean, slot: integer, reg: integer): string
         return word(0x910003e0 | (offset << 10) | reg)
     end
     if offset < 128 then
-        return byte(0x48, 0x8d, 0x44 + reg * 8, 0x24, offset)
+        return byte(0x48, 0x8d, 0x40 | modrm(reg, 4), 0x24, offset)
     end
 
-    return byte(0x48, 0x8d, 0x84 + reg * 8, 0x24) .. word(offset)
+    return byte(0x48, 0x8d, 0x80 | modrm(reg, 4), 0x24) .. word(offset)
 end
 
 -- Borrowed storage has a descriptor pointer in its frame slot. An
@@ -66,7 +68,7 @@ export function length(arm: boolean, slot: integer, borrowed: boolean, reg: inte
         return stack(arm, slot + arrayabi.LENGTH, reg, true)
     end
     local temp = scratch(arm)
-    local load = arm and word(0xf9400120 | reg) or byte(0x48 | ((reg >> 3) << 2), 0x8b, (reg & 7) * 8 + 1)
+    local load = arm and word(0xf9400120 | reg) or byte(x64fields.rex(reg, temp), 0x8b, modrm(reg, temp))
 
     return descriptor(arm, slot, true, temp) .. load
 end
@@ -115,15 +117,15 @@ export function cell(
         end
         return code .. word((load and 0xf8607800 or 0xf8207800) | (index << 16) | (temp << 5) | value)
     end
-    local prefix = 0x48 | ((value >> 3) << 2) | ((index >> 3) << 1)
-    local sib = 0xc0 + (index & 7) * 8 + base
-    local field = (value & 7) * 8
+    local prefix = x64fields.indexedRex(value, index)
+    local sib = 0xc0 | modrm(index, base)
+    local field = modrm(value, 4)
     local op = load and 0x8b or 0x89
     if offset == 0 then
-        return code .. byte(prefix, op, 0x04 + field, sib)
+        return code .. byte(prefix, op, field, sib)
     elseif offset < 128 then
-        return code .. byte(prefix, op, 0x44 + field, sib, offset)
+        return code .. byte(prefix, op, 0x40 | field, sib, offset)
     end
 
-    return code .. byte(prefix, op, 0x84 + field, sib) .. word(offset)
+    return code .. byte(prefix, op, 0x80 | field, sib) .. word(offset)
 end

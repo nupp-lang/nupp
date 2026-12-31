@@ -1,0 +1,4 @@
+-- A 64-bit operand selects REX.W. Each register contributes three low
+-- bits to ModR/M or SIB and one extension bit to the prefix.
+export const REX_W: integer = 72
+export const REG_MASK: integer = 7

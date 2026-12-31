@@ -13,6 +13,9 @@ export type Checked = {
     fails: boolean
 }
 export type Cache = {
+    identities: {[string]: string},
+    inputs: {string},
+    priorIdentities: {[string]: string}?,
     entries: {[string]: string},
     proofs: {[string]: Checked},
     proofOrder: {string},
@@ -42,6 +45,8 @@ const LIMIT = 4194304
 export function new(): Cache
     return {
         entries = {},
+        identities = {},
+        inputs = {},
         proofs = {},
         proofOrder = {},
         order = {},
@@ -50,6 +55,32 @@ export function new(): Cache
             return nil
         end
     }
+end
+
+-- Intern complete key inputs, never a prefix or just a module name.
+-- Keep at most 512 KiB of input per editor. Oversized keys still use
+-- the same persistent digest. Only fragments enter the mapped snapshot.
+export function rememberIdentity(c: Cache, input: string, key: string): nil
+    if #input > 4096 or c.identities[input] then
+        return
+    end
+    if #c.inputs == 128 then
+        c.identities[table.remove(c.inputs, 1) as string] = nil
+    end
+    c.inputs[#c.inputs + 1] = input
+    c.identities[input] = key
+end
+
+export function identity(c: Cache, input: string): string
+    local prior = c.priorIdentities
+    local saved = c.identities[input] or (prior and prior[input])
+    if saved then
+        return saved
+    end
+    local key = binary.digest(input)
+    rememberIdentity(c, input, key)
+
+    return key
 end
 
 -- Certificates live only in the editor. A mapped fragment is never
