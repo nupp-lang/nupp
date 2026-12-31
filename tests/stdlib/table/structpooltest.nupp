@@ -1,5 +1,4 @@
 -- table.Pool: zero-filled struct rows leased from pages that never move.
-import table
 import tests.helpers.allocation
 
 local test = require("assert")

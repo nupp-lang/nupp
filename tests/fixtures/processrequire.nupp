@@ -1,7 +1,6 @@
 -- ER-011: a program that uses io.popen, run by `nupp run` from the
 -- repository root, where the runner compiles the repository's own copy of the
 -- module on demand.
-import io
 
 assert(type(io.popen) == "function")
 print("process module loaded")

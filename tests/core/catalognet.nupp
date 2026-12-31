@@ -1,6 +1,5 @@
 import nupp.vm.net
 import bytes
-import io
 import nupp.runtime.provider.coresystem
 
 local function exchange(listener: integer, request: integer): nil

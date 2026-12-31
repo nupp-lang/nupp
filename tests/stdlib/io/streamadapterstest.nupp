@@ -1,8 +1,9 @@
 import bytes.span
 import assert
-import io
-import io.{Reader, Writer}
 import bytes.{Buffer}
+
+local type Reader = io.Reader
+local type Writer = io.Writer
 
 local text = require("bytes")
 

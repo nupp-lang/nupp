@@ -9,7 +9,6 @@ what each column means.
 
     nupp run bench/compression/throughput.nupp [FORMAT] [TRIALS]
 ]]
-import io
 import bytes
 import bytes.{CompressionWriterOptions}
 

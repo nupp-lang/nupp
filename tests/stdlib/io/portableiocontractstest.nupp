@@ -1,6 +1,5 @@
 import io.http
 import bytes.span
-import io
 
 local byteapi = require("bytes")
 
