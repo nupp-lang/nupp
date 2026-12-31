@@ -220,28 +220,7 @@ const RESOURCES = {
         source = "src/nupp/serde/internal/json/values.nupp",
         output = "nupp/compiler/nupp/serde/internal/json/values.nupp"
     },
-    {
-        source = "src/nupp/codec/json/internal/decode.nupp",
-        output = "nupp/compiler/nupp/codec/json/internal/decode.nupp",
-    },
-    {
-        source = "src/nupp/codec/json/internal/decoder/fused.nupp",
-        output = "nupp/compiler/nupp/codec/json/internal/decoder/fused.nupp",
-    },
-    {
-        source = "src/nupp/codec/json/internal/builder.nupp",
-        output = "nupp/compiler/nupp/codec/json/internal/builder.nupp",
-    },
-    {
-        source = "src/nupp/codec/json/internal/decoder/eager.nupp",
-        output = "nupp/compiler/nupp/codec/json/internal/decoder/eager.nupp",
-    },
-    {
-        source = "src/nupp/codec/json/internal/decoder/serde.nupp",
-        output = "nupp/compiler/nupp/codec/json/internal/decoder/serde.nupp",
-    },
     {source = "src/nupp/codec/json/provider.nupp", output = "nupp/compiler/nupp/codec/json/provider.nupp",},
-    {source = "src/nupp/codec/json/aot.nupp", output = "nupp/compiler/nupp/codec/json/aot.nupp",},
     {source = "src/serde/init.nupp", output = "nupp/compiler/serde/init.nupp"},
     {source = "src/nupp/serde/internal/accessors.nupp", output = "nupp/compiler/nupp/serde/internal/accessors.nupp"},
     {source = "src/nupp/serde/internal/carrier.nupp", output = "nupp/compiler/nupp/serde/internal/carrier.nupp"},

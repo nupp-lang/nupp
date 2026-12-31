@@ -588,7 +588,7 @@ local UTF8_SHAPES: any = {
 }
 
 function M.jsonEncodingRefusesEveryMalformedUtf8Shape(): nil
-    local json = loader("nupp.codec.json.aot")
+    local json = loader("nupp.runtime.provider.portablejson")
     for _, case in ipairs(UTF8_SHAPES) do
         local value, valid = case[1], case[2]
         local what = case[3] or ("%q"):format(value)

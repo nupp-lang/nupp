@@ -284,9 +284,8 @@ interfaceimagetest            | keep        | -                     | the projec
 interntest                    | keep        | -                     | the compiler: sharded intern pools across worker lanes; no interned ID reaches a cache or an image
 intersectiontest              | keep        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
 iofilepositionstest           | keep        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
-jsonfacadedefaulttest         | keep        | -                     | the standard library: Using JSON must not depend on AOT
+jsonfacadedefaulttest         | keep        | -                     | the standard library: Using JSON must not depend on a native codec
 jsonfastpathtest              | keep        | -                     | the standard library: the typed JSON one-pass encoder and schema decoder answer as the checked writer and reader do
-jsonfuseddifferentialtest     | keep        | -                     | the standard library: The AOT fused JSON decoder and the Lunajson provider are two independent readings of the same grammar: one scans with vectors and walks a structural tape, the other is a third-party byte-at-a-time parser Nupp did not write
 jsonpolicytest                | keep        | -                     | the standard library: The public JSON policy is fixed by Nupp rather than inherited from a provider's build options
 jsonschematest                | keep        | -                     | the standard library: What `--schema` promises against what `--json` actually writes; keeps the process starts that test stdout and stderr
 kernelidentitytest            | keep        | -                     | the compiler: checked inputs ignore unread bodies and track semantic reads; member reads observe only their modules declarations

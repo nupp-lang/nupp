@@ -1,5 +1,5 @@
--- Using JSON must not depend on AOT. `serde.json` resolves its provider during module
--- initialization, with the portable Nupp provider as the explicit fallback.
+-- Using JSON must not depend on a native codec. `serde.json` resolves its
+-- provider during module initialization, and that provider is the portable one.
 --
 -- What that claims is about a process that has done nothing else, so it is
 -- asked of one: a spawned interpreter requires the facade, uses it, and prints
@@ -40,7 +40,7 @@ function M.valueBuildingWithoutByteViewsDoesNotLoadStorage(): nil
     test.contains(output, "done")
 end
 
-function M.scalarFusedDecodingAndSpeciesWitnessesDoNotLoadStorage(): nil
+function M.scalarSpeciesWitnessesDoNotLoadStorage(): nil
     local output = runScript(
         [[
         package.preload["nupp.mem.span"] = function() error("unexpected span import") end
@@ -49,9 +49,6 @@ function M.scalarFusedDecodingAndSpeciesWitnessesDoNotLoadStorage(): nil
         for _, name in ipairs({"uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "int64", "float", "number"}) do
             assert(simd.vectors(array[name]) == nil)
         end
-        local fused = require("nupp.codec.json.internal.decoder.fused")
-        local value, status = fused.decodeEager("[1,\"hello\",true]", nil, {}, {})
-        assert(status == 0 and value[1] == 1 and value[2] == "hello" and value[3] == true)
         print("done")
     ]]
     )
@@ -65,24 +62,6 @@ function M.theJsonProviderModuleIsThePortableProvider(): nil
     local portable: any = loader("nupp.runtime.provider.portablejson")
     test.truthy(provider.decode == portable.decode, "the assembled JSON provider is not the portable one")
     test.truthy(provider.encode == portable.encode, "the assembled JSON provider is not the portable one")
-end
-
-function M.fusedEntryModulesRetainTheirBuilderAndStatusIdentity(): nil
-    local fused: any = loader("nupp.codec.json.internal.decoder.fused")
-    local pull: any = loader("nupp.codec.json.internal.decode")
-    local eager: any = loader("nupp.codec.json.internal.decoder.eager")
-    local serde: any = loader("nupp.codec.json.internal.decoder.serde")
-    test.truthy(pull.decode == fused.decodePull)
-    test.truthy(eager.decode == fused.decodeEager)
-    test.truthy(serde.decode == fused.decodeSerde)
-    for _, entry in ipairs({pull, eager, serde}) do
-        test.eq(entry.OK, 0)
-        test.eq(entry.SYNTAX, 1)
-        test.eq(entry.INVALID_UTF8, 2)
-        test.eq(entry.INVALID_CONTROL, 3)
-        test.eq(entry.INVALID_BACKSLASH, 4)
-        test.eq(entry.TAPE, 5)
-    end
 end
 
 -- The decoder beneath the provider, which reads the text itself.

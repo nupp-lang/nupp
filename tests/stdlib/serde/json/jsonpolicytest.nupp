@@ -63,7 +63,7 @@ local function textOf(output: any)
 end
 
 function M.abortingWritersDiscardsOnlyUnpublishedBytes(): nil
-    for _, provider in ipairs({json, loader("nupp.runtime.provider.portablejson"), (loader("nupp.codec.json.aot"))}) do
+    for _, provider in ipairs({json, (loader("nupp.runtime.provider.portablejson"))}) do
         local output = outputFor(provider, "prefix")
         local writer = writerFor(provider)(output)
         writer:startarray():write(1)
@@ -111,7 +111,7 @@ function M.invalidNumbersAreAlwaysRejected(): nil
 end
 
 function M.exactNumberFragmentsPreserveTokensAcrossProviders(): nil
-    for _, provider in ipairs({json, loader("nupp.runtime.provider.portablejson"), (loader("nupp.codec.json.aot"))}) do
+    for _, provider in ipairs({json, (loader("nupp.runtime.provider.portablejson"))}) do
         for _, token in ipairs({"0", "-0", "1.00", "123456789012345678901234567890", "1e4000", "-2.1E-9000"}) do
             local fragment = (provider == json and provider.numbertoken or provider.numbertoken)(token)
             local encode = provider == json and provider.encodevalue or provider.encode
@@ -135,7 +135,7 @@ end
 
 function M.providersRoundTripExactSignedIntegers(): nil
     local portable = loader("nupp.runtime.provider.portablejson")
-    for _, provider in ipairs({portable, (loader("nupp.codec.json.aot"))}) do
+    for _, provider in ipairs({portable}) do
         for _, token in ipairs(
             {
                 "9007199254740993",
@@ -173,7 +173,7 @@ function M.providersRoundTripExactSignedIntegers(): nil
 end
 
 function M.providersPreserveNegativeZero(): nil
-    for _, provider in ipairs({loader("nupp.runtime.provider.portablejson"), loader("nupp.codec.json.aot"),}) do
+    for _, provider in ipairs({(loader("nupp.runtime.provider.portablejson"))}) do
         local encoded = provider.encode(-0.0)
         assert(encoded == "-0", "negative zero lost its sign: " .. encoded)
         assert(1 / provider.decode(encoded) == -math.huge, "negative zero did not round-trip")
@@ -186,7 +186,7 @@ function M.providersPreserveNegativeZero(): nil
 end
 
 function M.failedWritesLeaveTheWriterAtItsPriorPosition(): nil
-    for _, provider in ipairs({loader("nupp.runtime.provider.portablejson"), loader("nupp.codec.json.aot"),}) do
+    for _, provider in ipairs({(loader("nupp.runtime.provider.portablejson"))}) do
         local output = loader("bytes").Buffer.create()
         local writer = provider.newwriter(output)
         writer:startarray():write(1)
@@ -221,16 +221,16 @@ function M.arrayMarkersRequireEveryConsecutiveIndex(): nil
     sparse[2] = "second"
     assert(not pcall(json.asarray, sparse), "asarray accepted an array starting at index two")
 
-    local aotSparse: any = {}
-    aotSparse[2] = "second"
+    local portableSparse: any = {}
+    portableSparse[2] = "second"
     assert(
-        not pcall(loader("nupp.codec.json.aot").asarray, aotSparse),
-        "the AOT provider accepted an array starting at index two"
+        not pcall(loader("nupp.runtime.provider.portablejson").asarray, portableSparse),
+        "the portable provider accepted an array starting at index two"
     )
 end
 
 function M.providersPreserveWriterTransitionsAndArrayIdentity(): nil
-    for _, provider in ipairs({loader("nupp.runtime.provider.portablejson"), (loader("nupp.codec.json.aot"))}) do
+    for _, provider in ipairs({(loader("nupp.runtime.provider.portablejson"))}) do
         local function rejected(action: any, expected: any)
             local ok, problem = pcall(action)
             assert(not ok and tostring(problem):find(expected, 1, true), tostring(problem))
@@ -312,7 +312,7 @@ function M.portableEncodingBoundsNesting(): nil
 end
 
 function M.providersShareTheDecodeNestingBoundary(): nil
-    local providers: any = {loader("nupp.runtime.provider.portablejson"), loader("nupp.codec.json.aot"),}
+    local providers: any = {(loader("nupp.runtime.provider.portablejson"))}
     local deepest = string.rep("[", 1024) .. "1" .. string.rep("]", 1024)
     local tooDeep = "[" .. deepest .. "]"
     for _, provider in ipairs(providers) do
@@ -324,10 +324,9 @@ function M.providersShareTheDecodeNestingBoundary(): nil
 end
 
 -- A decode failure describes the caller's text, not where in a decoder it was
--- noticed: no chunk-and-line prefix from the vendored parser, and one message
--- form on both providers.
+-- noticed: no chunk-and-line prefix, and one message form.
 function M.decodeProblemsNameTheTextNotTheDecoder(): nil
-    local providers: any = {loader("nupp.runtime.provider.portablejson"), loader("nupp.codec.json.aot"),}
+    local providers: any = {(loader("nupp.runtime.provider.portablejson"))}
     local malformed: any = {"1.", "[1,]", "{\"a\" 1}", "[] []", "tru", string.rep("[", 1025) .. string.rep("]", 1025)}
     for _, provider in ipairs(providers) do
         for _, text in ipairs(malformed) do
@@ -357,10 +356,7 @@ local NON_FINITE: any = {
 }
 
 function M.nonFiniteNumbersAreRefusedByEveryProvider(): nil
-    local providers: any = {
-        portable = loader("nupp.runtime.provider.portablejson"),
-        aot = loader("nupp.codec.json.aot"),
-    }
+    local providers: any = {portable = loader("nupp.runtime.provider.portablejson")}
     for name, provider in pairs(providers) do
         for _, row in ipairs(NON_FINITE) do
             local decoders: any = {
@@ -373,14 +369,10 @@ function M.nonFiniteNumbersAreRefusedByEveryProvider(): nil
                 function(text: any)
                     return provider.verified(text)
                 end,
-            }
-            -- The AOT pull builder exists only in the compiled artifact, which
-            -- the fused-json native differential runs; this oracle cannot.
-            if name == "portable" then
-                decoders[#decoders + 1] = function(text: any)
+                function(text: any)
                     return provider.pull(text, true)
-                end
-            end
+                end,
+            }
             for _, decode in ipairs(decoders) do
                 local ok, problem = pcall(decode, row[1])
                 assert(not ok, ("%s accepted %q"):format(name, row[1]))
@@ -415,10 +407,7 @@ local DUPLICATES: any = {
 }
 
 function M.duplicateMemberNamesAreRefusedByEveryProvider(): nil
-    local providers: any = {
-        portable = loader("nupp.runtime.provider.portablejson"),
-        aot = loader("nupp.codec.json.aot"),
-    }
+    local providers: any = {portable = loader("nupp.runtime.provider.portablejson")}
     for name, provider in pairs(providers) do
         for _, row in ipairs(DUPLICATES) do
             local decoders: any = {
@@ -431,12 +420,10 @@ function M.duplicateMemberNamesAreRefusedByEveryProvider(): nil
                 function(text: any)
                     return provider.verified(text)
                 end,
-            }
-            if name == "portable" then
-                decoders[#decoders + 1] = function(text: any)
+                function(text: any)
                     return provider.pull(text, {a = true})
-                end
-            end
+                end,
+            }
             for _, decode in ipairs(decoders) do
                 local ok, problem = pcall(decode, row[1])
                 assert(not ok, ("%s accepted %q"):format(name, row[1]))

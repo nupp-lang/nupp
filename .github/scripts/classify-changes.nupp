@@ -452,7 +452,6 @@ const RULES: {Rule} = {
     }),
     rule("^tests/helpers/benchprocess%.nupp$", {"tests", "measurement"}),
     rule("^tests/fixtures/bench_", {"tests", "measurement"}),
-    rule("^tests/stdlib/serde/json/jsonfuseddifferentialtest%.nupp$", {"tests", "aot"}),
     rule("^tests/integration/simd/", {"tests", "aot"}),
     rule("^tests/integration/acceptance/", {"tests"}),
     rule("^tests/tools/packaging/pages%-current%.test%.mjs$", {"docs"}),
