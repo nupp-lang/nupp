@@ -6,9 +6,10 @@ local record Property is dispatch.Member
 end
 
 local record TextAdapter is dispatch.Adapter<string, Property>
-    function write(self, borrows value: string, writer: dispatch.Writer<Property>): nil
-        writer:string(Property(name = "other", readOnly = true), value)
-    end
+end
+
+function TextAdapter.write(self, borrows value: string, writer: dispatch.Writer<Property>): nil
+    writer:string(Property(name = "other", readOnly = true), value)
 end
 
 export function binding(): dispatch.Binding<string>

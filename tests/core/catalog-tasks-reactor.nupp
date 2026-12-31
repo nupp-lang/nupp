@@ -11,10 +11,10 @@ const race: function(takes bodies: {function(): any}): (any, integer?) = tasks.r
 
 local record RaceCapture is own.Closeable
     cleaned: {boolean}
+end
 
-    function close(takes self): nil
-        self.cleaned[1] = true
-    end
+function RaceCapture.close(takes self): nil
+    self.cleaned[1] = true
 end
 
 local function checkRace(): nil

@@ -104,10 +104,10 @@ export record ReaderBody is own.Closeable
 
     --- The `content-type` to send, unless the request names one itself.
     contenttype: string?
+end
 
-    function close(takes self): nil
-        self.reader:close()
-    end
+function ReaderBody.close(takes self): nil
+    self.reader:close()
 end
 
 --- A request body read from a file as it is sent.
@@ -167,12 +167,12 @@ export record Request is own.Closeable
 
     --- How many response bytes this request may take, or the client's limit.
     maxbytes: integer?
+end
 
-    --- Closes the request and any streaming reader it owns.
-    --- @param self this request, spent by the call
-    function close(takes self): nil
-        if self.body is ReaderBody then
-            self.body:close()
-        end
+--- Closes the request and any streaming reader it owns.
+--- @param self this request, spent by the call
+function Request.close(takes self): nil
+    if self.body is ReaderBody then
+        self.body:close()
     end
 end

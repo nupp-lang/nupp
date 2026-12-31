@@ -25,33 +25,33 @@ export record Session
     store: runs.Store?
 
     run: runs.Run?
+end
 
-    --- What tells a process this command starts to report here.
-    function environment(self): {[string]: string}
-        return {[reporting.RUN_VARIABLE] = self.folder}
-    end
+--- What tells a process this command starts to report here.
+function Session.environment(self): {[string]: string}
+    return {[reporting.RUN_VARIABLE] = self.folder}
+end
 
-    --- Saves that the command ended with status `code`, says how to look at what it
-    --- saved, and answers `code`.
-    function finish(self, code: integer): integer
-        if self.run == nil then
-            return code
-        end
-        local run, store = self.run as runs.Run, self.store as runs.Store
-        run.exitCode = code
-        run.endedAt = store.now()
-        launch.conclude(store, run)
-        local count = #store:reports(run.name)
-        if count > 0 then
-            io.stderr:write(
-                (
-                    "nupp: saved %d failure%s as %s. See the first with: nupp debug state %s@1 --disclose=values\n"
-                ):format(count, count == 1 and "" or "s", run.name, run.name)
-            )
-        end
-
+--- Saves that the command ended with status `code`, says how to look at what it
+--- saved, and answers `code`.
+function Session.finish(self, code: integer): integer
+    if self.run == nil then
         return code
     end
+    local run, store = self.run as runs.Run, self.store as runs.Store
+    run.exitCode = code
+    run.endedAt = store.now()
+    launch.conclude(store, run)
+    local count = #store:reports(run.name)
+    if count > 0 then
+        io.stderr:write(
+            (
+                "nupp: saved %d failure%s as %s. See the first with: nupp debug state %s@1 --disclose=values\n"
+            ):format(count, count == 1 and "" or "s", run.name, run.name)
+        )
+    end
+
+    return code
 end
 
 --- Starts reporting what this command runs, or only makes the run when `elsewhere` says

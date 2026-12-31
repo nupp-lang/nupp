@@ -38,80 +38,80 @@ export record Pump
 
     --- The window events that came since the last frame, in order.
     events: {function(): nil} = {}
+end
 
-    --- Holds a window event until the next frame applies it.
-    function post(self, apply: function(): nil): nil
-        self.events[#self.events + 1] = apply
+--- Holds a window event until the next frame applies it.
+function Pump.post(self, apply: function(): nil): nil
+    self.events[#self.events + 1] = apply
+end
+
+--- One driver pass: the display is due another frame after `deltaSeconds`.
+function Pump.pass(self, deltaSeconds: number): nil
+    if self.inFrame then
+        self.skipped = self.skipped + 1
+
+        return
     end
+    self.ready = true
+    self.delta = self.delta + deltaSeconds
+    local waker = self.waker
+    if waker ~= nil then
+        self.waker = nil
+        waker(true)
+    end
+end
 
-    --- One driver pass: the display is due another frame after `deltaSeconds`.
-    function pass(self, deltaSeconds: number): nil
-        if self.inFrame then
-            self.skipped = self.skipped + 1
+--- Applies the held events, oldest first.
+function Pump.settle(self): nil
+    local held = self.events
+    self.events = {}
+    for _, apply in ipairs(held) do
+        apply()
+    end
+end
 
-            return
-        end
-        self.ready = true
-        self.delta = self.delta + deltaSeconds
-        local waker = self.waker
-        if waker ~= nil then
+--- Parks until a pass has come, unless one already has.
+---
+--- `driver`, when given, runs once before the park: it is how a provider
+--- with no task of its own supplies the passes it owes, and it calls
+--- [](Pump.pass) as it does.
+function Pump.wait(self, borrows driver: (function(): nil)?): nil
+    if not self.ready and driver ~= nil then
+        driver()
+    end
+    if self.ready then
+        return
+    end
+    coroutine.suspend("window", |resume: function(boolean), _: coroutine.Context| -> do
+        self.waker = resume
+
+        return || -> do
             self.waker = nil
-            waker(true)
         end
+    end)
+end
+
+--- The next frame's delta, or nil once `window` has closed. Called by
+--- `Window:nextFrame`, whose caller finished the previous frame.
+function Pump.next(self, borrows window: {closed: boolean}, borrows driver: (function(): nil)?): number?
+    self.inFrame = false
+    if window.closed then
+        return nil
     end
-
-    --- Applies the held events, oldest first.
-    function settle(self): nil
-        local held = self.events
-        self.events = {}
-        for _, apply in ipairs(held) do
-            apply()
-        end
+    self:wait(driver)
+    self:settle()
+    self.ready = false
+    local delta = self.delta
+    self.delta = 0
+    if window.closed then
+        return nil
     end
-
-    --- Parks until a pass has come, unless one already has.
-    ---
-    --- `driver`, when given, runs once before the park: it is how a provider
-    --- with no task of its own supplies the passes it owes, and it calls
-    --- [](Pump.pass) as it does.
-    function wait(self, borrows driver: (function(): nil)?): nil
-        if not self.ready and driver ~= nil then
-            driver()
-        end
-        if self.ready then
-            return
-        end
-        coroutine.suspend("window", |resume: function(boolean), _: coroutine.Context| -> do
-            self.waker = resume
-
-            return || -> do
-                self.waker = nil
-            end
-        end)
+    if not self.started or self.skipped > 0 then
+        delta = 0
     end
+    self.started = true
+    self.skipped = 0
+    self.inFrame = true
 
-    --- The next frame's delta, or nil once `window` has closed. Called by
-    --- `Window:nextFrame`, whose caller finished the previous frame.
-    function next(self, borrows window: {closed: boolean}, borrows driver: (function(): nil)?): number?
-        self.inFrame = false
-        if window.closed then
-            return nil
-        end
-        self:wait(driver)
-        self:settle()
-        self.ready = false
-        local delta = self.delta
-        self.delta = 0
-        if window.closed then
-            return nil
-        end
-        if not self.started or self.skipped > 0 then
-            delta = 0
-        end
-        self.started = true
-        self.skipped = 0
-        self.inFrame = true
-
-        return delta
-    end
+    return delta
 end

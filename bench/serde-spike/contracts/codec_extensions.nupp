@@ -12,34 +12,36 @@ end
 local record Counted<T, M is serde.Member> is serde.Adapter<T, M>
     @readonly adapter: serde.Adapter<T, M>
     @readonly counts: Counts
-    function describe(self, direction: serde.Direction): serde.Description<M>
-        if direction == "write" then
-            self.counts.writes += 1
-        else
-            self.counts.reads += 1
-        end
-        if self.counts.failure ~= nil then
-            error(self.counts.failure, 0)
-        end
+end
 
-        return self.adapter:describe(direction)
+function Counted.describe(self, direction: serde.Direction): serde.Description<M>
+    if direction == "write" then
+        self.counts.writes += 1
+    else
+        self.counts.reads += 1
+    end
+    if self.counts.failure ~= nil then
+        error(self.counts.failure, 0)
     end
 
-    function write(self, borrows value: T, exclusive writer: serde.Writer<M>): nil
-        self.adapter:write(value, writer)
-    end
+    return self.adapter:describe(direction)
+end
 
-    function read(self, exclusive reader: serde.Reader<M>): T
-        return self.adapter:read(reader)
-    end
+function Counted.write(self, borrows value: T, exclusive writer: serde.Writer<M>): nil
+    self.adapter:write(value, writer)
+end
+
+function Counted.read(self, exclusive reader: serde.Reader<M>): T
+    return self.adapter:read(reader)
 end
 
 local record Wrap<T is own.Copyable> is serde.Consumer<T, nil, nil>
     @readonly counts: Counts
     result: serde.Binding<T>?
-    function apply<M is serde.Member>(self, adapter: serde.Adapter<T, M>, borrows state: nil): nil
-        self.result = serde.Bound<T, M>(adapter = Counted<T, M>(adapter = adapter, counts = self.counts))
-    end
+end
+
+function Wrap.apply<M is serde.Member>(self, adapter: serde.Adapter<T, M>, borrows state: nil): nil
+    self.result = serde.Bound<T, M>(adapter = Counted<T, M>(adapter = adapter, counts = self.counts))
 end
 
 local function counted<T is own.Copyable>(binding: serde.Binding<T>, counts: Counts): serde.Binding<T>

@@ -4,7 +4,8 @@ local record State
     retained: serde.DocumentReader?
 end
 local record Consumer is serde.DocumentElement<State>
-    function apply(self, exclusive state: State, index: integer, exclusive value: serde.DocumentReader): nil
-        state.retained = value
-    end
+end
+
+function Consumer.apply(self, exclusive state: State, index: integer, exclusive value: serde.DocumentReader): nil
+    state.retained = value
 end

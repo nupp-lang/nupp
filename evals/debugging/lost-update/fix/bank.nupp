@@ -3,46 +3,46 @@
 export record Bank
     balances: {[string]: integer}
     log: {string}
+end
 
-    --- Writes `line` to the log, which takes the time a disk would.
-    function note(self, line: string): nil
-        coroutine.sleep(1)
-        self.log[#self.log + 1] = line
+--- Writes `line` to the log, which takes the time a disk would.
+function Bank.note(self, line: string): nil
+    coroutine.sleep(1)
+    self.log[#self.log + 1] = line
+end
+
+function Bank.withdraw(self, name: string, amount: integer): boolean
+    local balance = self.balances[name] or 0
+    if balance < amount then
+        return false
+    end
+    self.balances[name] = balance - amount
+    self:note(name .. " -" .. tostring(amount))
+
+    return true
+end
+
+function Bank.deposit(self, name: string, amount: integer): nil
+    self.balances[name] = (self.balances[name] or 0) + amount
+    self:note(name .. " +" .. tostring(amount))
+end
+
+function Bank.transfer(self, from: string, to: string, amount: integer): boolean
+    if not self:withdraw(from, amount) then
+        return false
+    end
+    self:deposit(to, amount)
+
+    return true
+end
+
+function Bank.total(self): integer
+    local sum: integer = 0
+    for _, balance in pairs(self.balances) do
+        sum = sum + balance
     end
 
-    function withdraw(self, name: string, amount: integer): boolean
-        local balance = self.balances[name] or 0
-        if balance < amount then
-            return false
-        end
-        self.balances[name] = balance - amount
-        self:note(name .. " -" .. tostring(amount))
-
-        return true
-    end
-
-    function deposit(self, name: string, amount: integer): nil
-        self.balances[name] = (self.balances[name] or 0) + amount
-        self:note(name .. " +" .. tostring(amount))
-    end
-
-    function transfer(self, from: string, to: string, amount: integer): boolean
-        if not self:withdraw(from, amount) then
-            return false
-        end
-        self:deposit(to, amount)
-
-        return true
-    end
-
-    function total(self): integer
-        local sum: integer = 0
-        for _, balance in pairs(self.balances) do
-            sum = sum + balance
-        end
-
-        return sum
-    end
+    return sum
 end
 
 export function open(balances: {[string]: integer}): Bank

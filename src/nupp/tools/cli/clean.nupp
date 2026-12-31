@@ -97,10 +97,10 @@ local record Clean
 
     --- Print the JSON Schema of JSON output and exit.
     schema: boolean = false
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Clean.run(self): integer
+    return run(self)
 end
 
 function Clean.reportSchema(): any

@@ -382,10 +382,10 @@ local record Check
     --- Source files to check.
     @cli(positional = "FILE")
     files: {string} = {}
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Check.run(self): integer
+    return run(self)
 end
 
 function Check.reportSchema(): any

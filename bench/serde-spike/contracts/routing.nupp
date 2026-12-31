@@ -7,73 +7,80 @@ import serde.document
 local record Policy<M is serde.Member> is routing.Policy<M>
     @readonly model: openapi.Model
     @readonly collision: boolean
-    function route(self, member: M): routing.Route
-        assert(
-            member == self.model.root
-            or member == self.model.name
-            or member == self.model.secret
-            or member == self.model.identifier
-            or member == self.model.payload,
-            "foreign OpenAPI property"
+end
+
+function Policy.route(self, member: M): routing.Route
+    assert(
+        member == self.model.root
+        or member == self.model.name
+        or member == self.model.secret
+        or member == self.model.identifier
+        or member == self.model.payload,
+        "foreign OpenAPI property"
+    )
+    if member == self.model.name then
+        return routing.Route(
+            location = self.collision and "header" or "query",
+            name = self.collision and "x-token" or "display name"
         )
-        if member == self.model.name then
-            return routing.Route(
-                location = self.collision and "header" or "query",
-                name = self.collision and "x-token" or "display name"
-            )
-        elseif member == self.model.secret then
-            return routing.Route(location = "header", name = "X-Token")
-        else
-            return routing.Route(location = "body", name = member.name)
-        end
+    elseif member == self.model.secret then
+        return routing.Route(location = "header", name = "X-Token")
+    else
+        return routing.Route(location = "body", name = member.name)
     end
 end
+
 local record Factory is routing.Factory
     @readonly model: openapi.Model
     @readonly collision: boolean = false
     calls: integer = 0
-    function policy<M is serde.Member>(self, member: M): routing.Policy<M>
-        assert(member == self.model.root, "routing requires this model")
-        self.calls += 1
-        return Policy<M>(model = self.model, collision = self.collision)
-    end
 end
+
+function Factory.policy<M is serde.Member>(self, member: M): routing.Policy<M>
+    assert(member == self.model.root, "routing requires this model")
+    self.calls += 1
+    return Policy<M>(model = self.model, collision = self.collision)
+end
+
 local record BodyPolicy<M is serde.Member> is json.Policy<M>
     @readonly base: json.Policy<M>
     @readonly routing: routing.Policy<M>
-    function name(self, member: M): string
-        return self.base:name(member)
-    end
-
-    function select(self, member: M, direction: serde.Direction): json.Selection
-        if self.routing:route(member).location ~= "body" then
-            return "omit"
-        end
-        return self.base:select(member, direction)
-    end
-
-    function timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
-        return self.base:timestamp(member, value)
-    end
-
-    function parsetimestamp(self, member: M, value: string, kind: "string" | "number"): serde.Timestamp
-        return self.base:parsetimestamp(member, value, kind)
-    end
 end
+
+function BodyPolicy.name(self, member: M): string
+    return self.base:name(member)
+end
+
+function BodyPolicy.select(self, member: M, direction: serde.Direction): json.Selection
+    if self.routing:route(member).location ~= "body" then
+        return "omit"
+    end
+    return self.base:select(member, direction)
+end
+
+function BodyPolicy.timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
+    return self.base:timestamp(member, value)
+end
+
+function BodyPolicy.parsetimestamp(self, member: M, value: string, kind: "string" | "number"): serde.Timestamp
+    return self.base:parsetimestamp(member, value, kind)
+end
+
 local record BodyFactory is json.PolicyFactory
     @readonly base: json.PolicyFactory
     @readonly routing: routing.Factory
-    function policy<M is serde.Member>(self, member: M): json.Policy<M>
-        local base = self.base:policy(member)
-        -- Asked apart from the branch, so `member` keeps the type `M` that the
-        -- routing policy is made for.
-        local routed = member is openapi.Property
-        if not routed then
-            return base
-        end
+end
 
-        return BodyPolicy<M>(base = base, routing = self.routing:policy(member))
+function BodyFactory.policy<M is serde.Member>(self, member: M): json.Policy<M>
+    local base = self.base:policy(member)
+    -- Asked apart from the branch, so `member` keeps the type `M` that the
+    -- routing policy is made for.
+    local routed = member is openapi.Property
+    if not routed then
+        return base
     end
+
+    return BodyPolicy<M>(base = base, routing = self.routing:policy(member))
 end
 
 local model = openapi.model()

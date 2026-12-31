@@ -36,12 +36,12 @@ local HOMO_SAPIENS = Alphabet(
 --- The generator's state, carried from one sequence to the next.
 local record Random
     last: integer = 42
+end
 
-    function next(self, max: number): number
-        self.last = (self.last * IA + IC) % IM
+function Random.next(self, max: number): number
+    self.last = (self.last * IA + IC) % IM
 
-        return max * self.last / IM
-    end
+    return max * self.last / IM
 end
 
 local function repeated(out: {string}, header: string, source: string, n: integer): nil

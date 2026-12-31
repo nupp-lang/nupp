@@ -73,11 +73,7 @@ export interface ScalarReader is own.Closeable
     --- @param count how many to discard
     --- @return this reader
     --- @raises string when there are not that many
-    function skip(borrows self, count: integer): ScalarReader borrows (self)
-        self:readbytes(count)
-
-        return self
-    end
+    skip: function(borrows self, count: integer): ScalarReader borrows (self)
 
     --- Reads bytes as they are.
     --- @param self this reader
@@ -90,117 +86,154 @@ export interface ScalarReader is own.Closeable
     --- @param self this reader
     --- @return the value, 0 through 255
     --- @raises string when the source has no bytes left
-    function readuint8(self): uint32
-        local raw = self:readbytes(1)
-        local value = storage.decodeUint8(raw)
-
-        return math.u32.wrap(value as integer)
-    end
+    readuint8: function(self): uint32
 
     --- Reads a signed 8-bit integer.
     --- @param self this reader
     --- @return the value, -128 through 127
     --- @raises string when the source has no bytes left
-    function readint8(self): int32
-        local raw = self:readbytes(1)
-        local value = storage.decodeInt8(raw)
-
-        return math.i32.wrap(value as integer)
-    end
+    readint8: function(self): int32
 
     --- Reads an unsigned 16-bit integer in the machine's byte order.
     --- @param self this reader
     --- @return the value, 0 through 65535
     --- @raises string when fewer than 2 bytes are left
-    function readuint16(self): uint32
-        local raw = self:readbytes(2)
-        local value = storage.decodeUint16(raw)
-
-        return math.u32.wrap(value as integer)
-    end
+    readuint16: function(self): uint32
 
     --- Reads a signed 16-bit integer in the machine's byte order.
     --- @param self this reader
     --- @return the value, -32768 through 32767
     --- @raises string when fewer than 2 bytes are left
-    function readint16(self): int32
-        local raw = self:readbytes(2)
-        local value = storage.decodeInt16(raw)
-
-        return math.i32.wrap(value as integer)
-    end
+    readint16: function(self): int32
 
     --- Reads an unsigned 32-bit integer in the machine's byte order.
     --- @param self this reader
     --- @return the value, 0 through 4294967295
     --- @raises string when fewer than 4 bytes are left
-    function readuint32(self): uint32
-        local raw = self:readbytes(4)
-        local value = storage.decodeUint32(raw)
-
-        return math.u32.wrap(value as integer)
-    end
+    readuint32: function(self): uint32
 
     --- Reads a signed 32-bit integer in the machine's byte order.
     --- @param self this reader
     --- @return the value
     --- @raises string when fewer than 4 bytes are left
-    function readint32(self): int32
-        local raw = self:readbytes(4)
-        local value = storage.decodeInt32(raw)
-
-        return math.i32.wrap(value as integer)
-    end
+    readint32: function(self): int32
 
     --- Reads an unsigned 64-bit integer in the machine's byte order.
     --- @param self this reader
     --- @return the value, as `uint64` cdata
     --- @raises string when fewer than 8 bytes are left
-    function readuint64(self): uint64
-        local raw = self:readbytes(8)
-        local value = storage.decodeUint64(raw)
-
-        return value as uint64
-    end
+    readuint64: function(self): uint64
 
     --- Reads a signed 64-bit integer in the machine's byte order.
     --- @param self this reader
     --- @return the value, as `int64` cdata
     --- @raises string when fewer than 8 bytes are left
-    function readint64(self): int64
-        local raw = self:readbytes(8)
-        local value = storage.decodeInt64(raw)
-
-        return value as int64
-    end
+    readint64: function(self): int64
 
     --- Reads a 32-bit float in the machine's byte order.
     --- @param self this reader
     --- @return the value, widened to a number
     --- @raises string when fewer than 4 bytes are left
-    function readfloat32(self): float
-        local raw = self:readbytes(4)
-        local value = storage.decodeFloat32(raw)
-
-        return math.f32.narrow(value as number)
-    end
+    readfloat32: function(self): float
 
     --- Reads a 64-bit float in the machine's byte order.
     --- @param self this reader
     --- @return the value
     --- @raises string when fewer than 8 bytes are left
-    function readfloat64(self): number
-        local raw = self:readbytes(8)
-        local value = storage.decodeFloat64(raw)
-
-        return value as number
-    end
+    readfloat64: function(self): number
 
     --- Closes the reader, and the reader it was built over when there was one.
     ---
     --- Repeated calls are safe.
     --- @param self this reader, spent by the call
     close: @nosuspend function(takes self: ScalarReader): nil
+end
+
+@default
+function ScalarReader.skip(borrows self, count: integer): ScalarReader borrows (self)
+    self:readbytes(count)
+
+    return self
+end
+
+@default
+function ScalarReader.readuint8(self): uint32
+    local raw = self:readbytes(1)
+    local value = storage.decodeUint8(raw)
+
+    return math.u32.wrap(value as integer)
+end
+
+@default
+function ScalarReader.readint8(self): int32
+    local raw = self:readbytes(1)
+    local value = storage.decodeInt8(raw)
+
+    return math.i32.wrap(value as integer)
+end
+
+@default
+function ScalarReader.readuint16(self): uint32
+    local raw = self:readbytes(2)
+    local value = storage.decodeUint16(raw)
+
+    return math.u32.wrap(value as integer)
+end
+
+@default
+function ScalarReader.readint16(self): int32
+    local raw = self:readbytes(2)
+    local value = storage.decodeInt16(raw)
+
+    return math.i32.wrap(value as integer)
+end
+
+@default
+function ScalarReader.readuint32(self): uint32
+    local raw = self:readbytes(4)
+    local value = storage.decodeUint32(raw)
+
+    return math.u32.wrap(value as integer)
+end
+
+@default
+function ScalarReader.readint32(self): int32
+    local raw = self:readbytes(4)
+    local value = storage.decodeInt32(raw)
+
+    return math.i32.wrap(value as integer)
+end
+
+@default
+function ScalarReader.readuint64(self): uint64
+    local raw = self:readbytes(8)
+    local value = storage.decodeUint64(raw)
+
+    return value as uint64
+end
+
+@default
+function ScalarReader.readint64(self): int64
+    local raw = self:readbytes(8)
+    local value = storage.decodeInt64(raw)
+
+    return value as int64
+end
+
+@default
+function ScalarReader.readfloat32(self): float
+    local raw = self:readbytes(4)
+    local value = storage.decodeFloat32(raw)
+
+    return math.f32.narrow(value as number)
+end
+
+@default
+function ScalarReader.readfloat64(self): number
+    local raw = self:readbytes(8)
+    local value = storage.decodeFloat64(raw)
+
+    return value as number
 end
 
 --- Writes fixed-width numbers into a destination.
@@ -218,101 +251,61 @@ export interface ScalarWriter is own.Closeable
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    function writeuint8(borrows self, value: uint32): ScalarWriter borrows (self)
-        self:writebytes(storage.encodeUint8(math.u32.wrap(value)))
-
-        return self
-    end
+    writeuint8: function(borrows self, value: uint32): ScalarWriter borrows (self)
 
     --- Writes a signed 8-bit integer.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    function writeint8(borrows self, value: int32): ScalarWriter borrows (self)
-        self:writebytes(storage.encodeInt8(math.i32.wrap(value)))
-
-        return self
-    end
+    writeint8: function(borrows self, value: int32): ScalarWriter borrows (self)
 
     --- Writes an unsigned 16-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    function writeuint16(borrows self, value: uint32): ScalarWriter borrows (self)
-        self:writebytes(storage.encodeUint16(math.u32.wrap(value)))
-
-        return self
-    end
+    writeuint16: function(borrows self, value: uint32): ScalarWriter borrows (self)
 
     --- Writes a signed 16-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    function writeint16(borrows self, value: int32): ScalarWriter borrows (self)
-        self:writebytes(storage.encodeInt16(math.i32.wrap(value)))
-
-        return self
-    end
+    writeint16: function(borrows self, value: int32): ScalarWriter borrows (self)
 
     --- Writes an unsigned 32-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    function writeuint32(borrows self, value: uint32): ScalarWriter borrows (self)
-        self:writebytes(storage.encodeUint32(value))
-
-        return self
-    end
+    writeuint32: function(borrows self, value: uint32): ScalarWriter borrows (self)
 
     --- Writes a signed 32-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    function writeint32(borrows self, value: int32): ScalarWriter borrows (self)
-        self:writebytes(storage.encodeInt32(value))
-
-        return self
-    end
+    writeint32: function(borrows self, value: int32): ScalarWriter borrows (self)
 
     --- Writes an unsigned 64-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    function writeuint64(borrows self, value: uint64): ScalarWriter borrows (self)
-        self:writebytes(storage.encodeUint64(value))
-
-        return self
-    end
+    writeuint64: function(borrows self, value: uint64): ScalarWriter borrows (self)
 
     --- Writes a signed 64-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    function writeint64(borrows self, value: int64): ScalarWriter borrows (self)
-        self:writebytes(storage.encodeInt64(value))
-
-        return self
-    end
+    writeint64: function(borrows self, value: int64): ScalarWriter borrows (self)
 
     --- Writes a 32-bit float in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    function writefloat32(borrows self, value: float): ScalarWriter borrows (self)
-        self:writebytes(storage.encodeFloat32(value))
-
-        return self
-    end
+    writefloat32: function(borrows self, value: float): ScalarWriter borrows (self)
 
     --- Writes a 64-bit float in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    function writefloat64(borrows self, value: number): ScalarWriter borrows (self)
-        self:writebytes(storage.encodeFloat64(value))
-
-        return self
-    end
+    writefloat64: function(borrows self, value: number): ScalarWriter borrows (self)
 
     --- Flushes the destination, when there is one to flush.
     ---
@@ -328,6 +321,76 @@ export interface ScalarWriter is own.Closeable
     --- Repeated calls are safe.
     --- @param self this writer, spent by the call
     close: @nosuspend function(takes self: ScalarWriter): nil
+end
+
+@default
+function ScalarWriter.writeuint8(borrows self, value: uint32): ScalarWriter borrows (self)
+    self:writebytes(storage.encodeUint8(math.u32.wrap(value)))
+
+    return self
+end
+
+@default
+function ScalarWriter.writeint8(borrows self, value: int32): ScalarWriter borrows (self)
+    self:writebytes(storage.encodeInt8(math.i32.wrap(value)))
+
+    return self
+end
+
+@default
+function ScalarWriter.writeuint16(borrows self, value: uint32): ScalarWriter borrows (self)
+    self:writebytes(storage.encodeUint16(math.u32.wrap(value)))
+
+    return self
+end
+
+@default
+function ScalarWriter.writeint16(borrows self, value: int32): ScalarWriter borrows (self)
+    self:writebytes(storage.encodeInt16(math.i32.wrap(value)))
+
+    return self
+end
+
+@default
+function ScalarWriter.writeuint32(borrows self, value: uint32): ScalarWriter borrows (self)
+    self:writebytes(storage.encodeUint32(value))
+
+    return self
+end
+
+@default
+function ScalarWriter.writeint32(borrows self, value: int32): ScalarWriter borrows (self)
+    self:writebytes(storage.encodeInt32(value))
+
+    return self
+end
+
+@default
+function ScalarWriter.writeuint64(borrows self, value: uint64): ScalarWriter borrows (self)
+    self:writebytes(storage.encodeUint64(value))
+
+    return self
+end
+
+@default
+function ScalarWriter.writeint64(borrows self, value: int64): ScalarWriter borrows (self)
+    self:writebytes(storage.encodeInt64(value))
+
+    return self
+end
+
+@default
+function ScalarWriter.writefloat32(borrows self, value: float): ScalarWriter borrows (self)
+    self:writebytes(storage.encodeFloat32(value))
+
+    return self
+end
+
+@default
+function ScalarWriter.writefloat64(borrows self, value: number): ScalarWriter borrows (self)
+    self:writebytes(storage.encodeFloat64(value))
+
+    return self
 end
 
 --- Scalar reads and writes over one byte handle.
@@ -356,17 +419,10 @@ local createBuffer: function(initial: integer | string?, allocator: allocatorcon
 --- @export
 export interface Writer is own.Closeable
     --- Exclusively borrows a buffer as an appending byte sink.
-    function of(exclusive destination: Buffer): affine(Writer) borrows (destination)
-        return writeBuffer(destination)
-    end
+    of: function(exclusive destination: Buffer): affine(Writer) borrows (destination)
 
     --- Takes an open file as a byte sink. Closing the writer closes the file.
-    function of(takes file: io.File): affine(Writer)
-        local create: function(
-            takes file: io.File
-        ): affine(Writer) = fileImplementation("io.internal.fileviews").ownedwriter
-        return create(file)
-    end
+    of: function(takes file: io.File): affine(Writer)
 
     --- Appends bytes.
     --- @param self this writer
@@ -395,13 +451,29 @@ export interface Writer is own.Closeable
     --- their caller and must outlive the adapter.
     --- @param self the writer to take
     --- @return the scalar writer, owned by the caller
-    function scalar(takes self): affine(ScalarWriter)
-        local create: function(
-            takes source: Writer
-        ): affine(ScalarWriter) = scalarImplementation("nupp.io.internal.scalars").writer
-        return create(self)
-    end
+    scalar: function(takes self): affine(ScalarWriter)
 
+end
+
+@default
+function Writer.of(exclusive destination: Buffer): affine(Writer) borrows (destination)
+    return writeBuffer(destination)
+end
+
+@default
+function Writer.of(takes file: io.File): affine(Writer)
+    local create: function(
+        takes file: io.File
+    ): affine(Writer) = fileImplementation("io.internal.fileviews").ownedwriter
+    return create(file)
+end
+
+@default
+function Writer.scalar(takes self): affine(ScalarWriter)
+    local create: function(
+        takes source: Writer
+    ): affine(ScalarWriter) = scalarImplementation("nupp.io.internal.scalars").writer
+    return create(self)
 end
 
 --- A reader taken apart into lines.
@@ -470,24 +542,16 @@ local readAll: function(takes source: Reader, maxbytes: integer?): (string?, str
 --- @export
 export interface Reader is own.Closeable
     --- Reads a string snapshot.
-    function of(source: string): Reader
-        return readSource(source)
-    end
+    of: function(source: string): Reader
 
     --- Exclusively borrows a buffer and consumes its unread bytes.
-    function of(exclusive source: Buffer): affine(Reader) borrows (source)
-        return readBuffer(source)
-    end
+    of: function(exclusive source: Buffer): affine(Reader) borrows (source)
 
     --- Borrows a span without copying its bytes.
-    function of(borrows source: span.Span<uint8>): affine(Reader) borrows (source)
-        return readSpan(source)
-    end
+    of: function(borrows source: span.Span<uint8>): affine(Reader) borrows (source)
 
     --- Retains immutable engine bytes without making a string snapshot.
-    function of(source: bytestypes.SharedBytes): Reader
-        return readSharedBytes(source)
-    end
+    of: function(source: bytestypes.SharedBytes): Reader
 
     --- Reads up to `count` bytes.
     ---
@@ -518,14 +582,12 @@ export interface Reader is own.Closeable
     --- @return how many bytes were read, or nil when the reader is closed
     --- @return why it could not read, when unsuccessful
     --- @raises string when offset is negative or count is not a positive integer
-    function readinto(
+    readinto: function(
         exclusive self,
         exclusive destination: Buffer,
         offset: integer?,
         count: integer?
     ): (integer?, string?)
-        return readThrough(self, destination, offset, count)
-    end
 
     --- Reads into a reservation and commits the number of bytes received.
     ---
@@ -537,29 +599,7 @@ export interface Reader is own.Closeable
     ---     count
     --- @return how many bytes were read, or nil on failure
     --- @return why the read failed, when unsuccessful
-    function readinto(exclusive self, takes destination: affine(BufferWriteLease, destroyLease)): (integer?, string?)
-        local lease = destination
-        local landed: integer?
-        local reason: string?
-        local available: integer
-        do
-            local output = lease:span()
-            available = bounds.positive(#output, "Reader:readinto reservation length", 2)
-            landed, reason = self:readspan(output)
-            own.drop(output)
-        end
-        if landed == nil then
-            own.drop(lease)
-            return nil, reason
-        end
-        local written = bounds.count(landed, "Reader:readinto byte count", 2)
-        if written > available then
-            error("nupp: io.Reader returned more bytes than its reservation", 2)
-        end
-        lease:commit(written)
-
-        return landed, reason
-    end
+    readinto: function(exclusive self, takes destination: affine(BufferWriteLease, destroyLease)): (integer?, string?)
 
     --- Writes everything left to a writer.
     ---
@@ -569,9 +609,7 @@ export interface Reader is own.Closeable
     --- @param destination the writer to fill
     --- @return how many bytes moved, or nil on failure
     --- @return why it could not, when unsuccessful
-    function transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
-        return transferThrough(self, destination)
-    end
+    transferto: function(exclusive self, exclusive destination: Writer): (integer?, string?)
 
     --- Takes this reader and returns its remaining bytes as a string.
     ---
@@ -581,9 +619,7 @@ export interface Reader is own.Closeable
     --- @return the bytes, or nil when the reader failed or exceeded the limit
     --- @return why it could not read, when unsuccessful
     --- @raises string when maxbytes is not a positive integer
-    function readall(takes self, maxbytes: integer?): (string?, string?)
-        return readAll(self, maxbytes)
-    end
+    readall: function(takes self, maxbytes: integer?): (string?, string?)
 
     --- Takes this reader and separates its bytes into lines.
     ---
@@ -593,22 +629,93 @@ export interface Reader is own.Closeable
     --- @param limit the most bytes one line may hold, or 65536
     --- @return the line reader, owned by the caller
     --- @raises string when limit is not a positive integer
-    function lines(takes self, limit: integer?): affine(Lines)
-        return makeLines(self, limit)
-    end
+    lines: function(takes self, limit: integer?): affine(Lines)
 
     --- Takes this reader and adds fixed-width numeric reads in native byte order.
     ---
     --- Closing the scalar reader closes this reader. Short reads raise.
     --- @param self the reader to take
     --- @return the scalar reader, owned by the caller
-    function scalar(takes self): affine(ScalarReader)
-        local create: function(
-            takes source: Reader
-        ): affine(ScalarReader) = scalarImplementation("nupp.io.internal.scalars").reader
-        return create(self)
-    end
+    scalar: function(takes self): affine(ScalarReader)
 
+end
+
+@default
+function Reader.of(source: string): Reader
+    return readSource(source)
+end
+
+@default
+function Reader.of(exclusive source: Buffer): affine(Reader) borrows (source)
+    return readBuffer(source)
+end
+
+@default
+function Reader.of(borrows source: span.Span<uint8>): affine(Reader) borrows (source)
+    return readSpan(source)
+end
+
+@default
+function Reader.of(source: bytestypes.SharedBytes): Reader
+    return readSharedBytes(source)
+end
+
+@default
+function Reader.readinto(
+    exclusive self,
+    exclusive destination: Buffer,
+    offset: integer?,
+    count: integer?
+): (integer?, string?)
+    return readThrough(self, destination, offset, count)
+end
+
+@default
+function Reader.readinto(exclusive self, takes destination: affine(BufferWriteLease, destroyLease)): (integer?, string?)
+    local lease = destination
+    local landed: integer?
+    local reason: string?
+    local available: integer
+    do
+        local output = lease:span()
+        available = bounds.positive(#output, "Reader:readinto reservation length", 2)
+        landed, reason = self:readspan(output)
+        own.drop(output)
+    end
+    if landed == nil then
+        own.drop(lease)
+        return nil, reason
+    end
+    local written = bounds.count(landed, "Reader:readinto byte count", 2)
+    if written > available then
+        error("nupp: io.Reader returned more bytes than its reservation", 2)
+    end
+    lease:commit(written)
+
+    return landed, reason
+end
+
+@default
+function Reader.transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
+    return transferThrough(self, destination)
+end
+
+@default
+function Reader.readall(takes self, maxbytes: integer?): (string?, string?)
+    return readAll(self, maxbytes)
+end
+
+@default
+function Reader.lines(takes self, limit: integer?): affine(Lines)
+    return makeLines(self, limit)
+end
+
+@default
+function Reader.scalar(takes self): affine(ScalarReader)
+    local create: function(
+        takes source: Reader
+    ): affine(ScalarReader) = scalarImplementation("nupp.io.internal.scalars").reader
+    return create(self)
 end
 
 --- Carries the default method table through compilers that erase interface exports.
@@ -692,9 +799,7 @@ local writeAt: function(exclusive self: Buffer, bytes: string, offset: integer?)
 --- @export
 export sealed interface Buffer is own.Closeable
     --- Creates growable byte storage from bytes or a starting capacity.
-    function create(initial: integer | string?, allocator: allocatorcontract.Allocator?): affine(Buffer)
-        return createBuffer(initial, allocator)
-    end
+    create: function(initial: integer | string?, allocator: allocatorcontract.Allocator?): affine(Buffer)
 
     metamethod __len: function(borrows self: Buffer): integer
     metamethod __tostring: function(borrows self: Buffer): string
@@ -709,13 +814,7 @@ export sealed interface Buffer is own.Closeable
     --- Consumes this buffer and returns its unread bytes as an immutable region.
     ---
     --- Freezing copies the unread bytes through a string into shared storage.
-    function freeze(takes self: Buffer): bytestypes.SharedBytes
-        -- The public freeze call selects the engine; loading Buffer stays portable.
-        local copy: function(string): bytestypes.SharedBytes = rawget(bytestypes.SharedBytes as table, "copy") as any
-        local result = copy(self:tostring())
-        self:close()
-        return result
-    end
+    freeze: function(takes self): bytestypes.SharedBytes
 
     span: function(borrows self: Buffer, first: integer?, last: integer?): span.Span<uint8> borrows (self)
     reserve: function(exclusive self: Buffer, count: integer): affine(BufferWriteLease, destroyLease) borrows (self)
@@ -724,273 +823,410 @@ export sealed interface Buffer is own.Closeable
     resize: function(exclusive self: Buffer, len: integer): nil
 
     --- Reads a i8 value at a zero-based byte offset.
-    function readi8(borrows self, offset: integer): integer
-        return storage.decodeInt8(self:readstring(offset, 1)) as integer
-    end
+    readi8: function(borrows self, offset: integer): integer
 
     --- Writes a i8 value within the existing byte extent.
-    function writei8(exclusive self, offset: integer, value: integer): nil
-        self:readstring(offset, 1)
-        writeAt(self, storage.encodeInt8(math.i32.wrap(value)), offset)
-    end
+    writei8: function(exclusive self, offset: integer, value: integer): nil
 
     --- Reads a u8 value at a zero-based byte offset.
-    function readu8(borrows self, offset: integer): integer
-        return storage.decodeUint8(self:readstring(offset, 1)) as integer
-    end
+    readu8: function(borrows self, offset: integer): integer
 
     --- Writes a u8 value within the existing byte extent.
-    function writeu8(exclusive self, offset: integer, value: integer): nil
-        self:readstring(offset, 1)
-        writeAt(self, storage.encodeUint8(math.u32.wrap(value)), offset)
-    end
+    writeu8: function(exclusive self, offset: integer, value: integer): nil
 
     --- Reads a i16 value at a zero-based byte offset.
-    function readi16(borrows self, offset: integer): integer
-        return storage.decodeInt16(littleEndian(self:readstring(offset, 2))) as integer
-    end
+    readi16: function(borrows self, offset: integer): integer
 
     --- Writes a i16 value within the existing byte extent.
-    function writei16(exclusive self, offset: integer, value: integer): nil
-        self:readstring(offset, 2)
-        writeAt(self, littleEndian(storage.encodeInt16(math.i32.wrap(value))), offset)
-    end
+    writei16: function(exclusive self, offset: integer, value: integer): nil
 
     --- Reads a i16 value at a zero-based byte offset.
-    function readi16be(borrows self, offset: integer): integer
-        return storage.decodeInt16(bigEndian(self:readstring(offset, 2))) as integer
-    end
+    readi16be: function(borrows self, offset: integer): integer
 
     --- Writes a i16 value within the existing byte extent.
-    function writei16be(exclusive self, offset: integer, value: integer): nil
-        self:readstring(offset, 2)
-        writeAt(self, bigEndian(storage.encodeInt16(math.i32.wrap(value))), offset)
-    end
+    writei16be: function(exclusive self, offset: integer, value: integer): nil
 
     --- Reads a u16 value at a zero-based byte offset.
-    function readu16(borrows self, offset: integer): integer
-        return storage.decodeUint16(littleEndian(self:readstring(offset, 2))) as integer
-    end
+    readu16: function(borrows self, offset: integer): integer
 
     --- Writes a u16 value within the existing byte extent.
-    function writeu16(exclusive self, offset: integer, value: integer): nil
-        self:readstring(offset, 2)
-        writeAt(self, littleEndian(storage.encodeUint16(math.u32.wrap(value))), offset)
-    end
+    writeu16: function(exclusive self, offset: integer, value: integer): nil
 
     --- Reads a u16 value at a zero-based byte offset.
-    function readu16be(borrows self, offset: integer): integer
-        return storage.decodeUint16(bigEndian(self:readstring(offset, 2))) as integer
-    end
+    readu16be: function(borrows self, offset: integer): integer
 
     --- Writes a u16 value within the existing byte extent.
-    function writeu16be(exclusive self, offset: integer, value: integer): nil
-        self:readstring(offset, 2)
-        writeAt(self, bigEndian(storage.encodeUint16(math.u32.wrap(value))), offset)
-    end
+    writeu16be: function(exclusive self, offset: integer, value: integer): nil
 
     --- Reads a i32 value at a zero-based byte offset.
-    function readi32(borrows self, offset: integer): int32
-        return math.i32.wrap(storage.decodeInt32(littleEndian(self:readstring(offset, 4))) as integer)
-    end
+    readi32: function(borrows self, offset: integer): int32
 
     --- Writes a i32 value within the existing byte extent.
-    function writei32(exclusive self, offset: integer, value: int32): nil
-        self:readstring(offset, 4)
-        writeAt(self, littleEndian(storage.encodeInt32(value)), offset)
-    end
+    writei32: function(exclusive self, offset: integer, value: int32): nil
 
     --- Reads a i32 value at a zero-based byte offset.
-    function readi32be(borrows self, offset: integer): int32
-        return math.i32.wrap(storage.decodeInt32(bigEndian(self:readstring(offset, 4))) as integer)
-    end
+    readi32be: function(borrows self, offset: integer): int32
 
     --- Writes a i32 value within the existing byte extent.
-    function writei32be(exclusive self, offset: integer, value: int32): nil
-        self:readstring(offset, 4)
-        writeAt(self, bigEndian(storage.encodeInt32(value)), offset)
-    end
+    writei32be: function(exclusive self, offset: integer, value: int32): nil
 
     --- Reads a u32 value at a zero-based byte offset.
-    function readu32(borrows self, offset: integer): uint32
-        return math.u32.wrap(storage.decodeUint32(littleEndian(self:readstring(offset, 4))) as integer)
-    end
+    readu32: function(borrows self, offset: integer): uint32
 
     --- Writes a u32 value within the existing byte extent.
-    function writeu32(exclusive self, offset: integer, value: uint32): nil
-        self:readstring(offset, 4)
-        writeAt(self, littleEndian(storage.encodeUint32(value)), offset)
-    end
+    writeu32: function(exclusive self, offset: integer, value: uint32): nil
 
     --- Reads a u32 value at a zero-based byte offset.
-    function readu32be(borrows self, offset: integer): uint32
-        return math.u32.wrap(storage.decodeUint32(bigEndian(self:readstring(offset, 4))) as integer)
-    end
+    readu32be: function(borrows self, offset: integer): uint32
 
     --- Writes a u32 value within the existing byte extent.
-    function writeu32be(exclusive self, offset: integer, value: uint32): nil
-        self:readstring(offset, 4)
-        writeAt(self, bigEndian(storage.encodeUint32(value)), offset)
-    end
+    writeu32be: function(exclusive self, offset: integer, value: uint32): nil
 
     --- Reads a i64 value at a zero-based byte offset.
-    function readi64(borrows self, offset: integer): int64
-        return storage.decodeInt64(littleEndian(self:readstring(offset, 8))) as int64
-    end
+    readi64: function(borrows self, offset: integer): int64
 
     --- Writes a i64 value within the existing byte extent.
-    function writei64(exclusive self, offset: integer, value: int64): nil
-        self:readstring(offset, 8)
-        writeAt(self, littleEndian(storage.encodeInt64(value)), offset)
-    end
+    writei64: function(exclusive self, offset: integer, value: int64): nil
 
     --- Reads a i64 value at a zero-based byte offset.
-    function readi64be(borrows self, offset: integer): int64
-        return storage.decodeInt64(bigEndian(self:readstring(offset, 8))) as int64
-    end
+    readi64be: function(borrows self, offset: integer): int64
 
     --- Writes a i64 value within the existing byte extent.
-    function writei64be(exclusive self, offset: integer, value: int64): nil
-        self:readstring(offset, 8)
-        writeAt(self, bigEndian(storage.encodeInt64(value)), offset)
-    end
+    writei64be: function(exclusive self, offset: integer, value: int64): nil
 
     --- Reads a u64 value at a zero-based byte offset.
-    function readu64(borrows self, offset: integer): uint64
-        return storage.decodeUint64(littleEndian(self:readstring(offset, 8))) as uint64
-    end
+    readu64: function(borrows self, offset: integer): uint64
 
     --- Writes a u64 value within the existing byte extent.
-    function writeu64(exclusive self, offset: integer, value: uint64): nil
-        self:readstring(offset, 8)
-        writeAt(self, littleEndian(storage.encodeUint64(value)), offset)
-    end
+    writeu64: function(exclusive self, offset: integer, value: uint64): nil
 
     --- Reads a u64 value at a zero-based byte offset.
-    function readu64be(borrows self, offset: integer): uint64
-        return storage.decodeUint64(bigEndian(self:readstring(offset, 8))) as uint64
-    end
+    readu64be: function(borrows self, offset: integer): uint64
 
     --- Writes a u64 value within the existing byte extent.
-    function writeu64be(exclusive self, offset: integer, value: uint64): nil
-        self:readstring(offset, 8)
-        writeAt(self, bigEndian(storage.encodeUint64(value)), offset)
-    end
+    writeu64be: function(exclusive self, offset: integer, value: uint64): nil
 
     --- Reads a f32 value at a zero-based byte offset.
-    function readf32(borrows self, offset: integer): number
-        return storage.decodeFloat32(littleEndian(self:readstring(offset, 4))) as number
-    end
+    readf32: function(borrows self, offset: integer): number
 
     --- Writes a f32 value within the existing byte extent.
-    function writef32(exclusive self, offset: integer, value: number): nil
-        self:readstring(offset, 4)
-        writeAt(self, littleEndian(storage.encodeFloat32(value)), offset)
-    end
+    writef32: function(exclusive self, offset: integer, value: number): nil
 
     --- Reads a f32 value at a zero-based byte offset.
-    function readf32be(borrows self, offset: integer): number
-        return storage.decodeFloat32(bigEndian(self:readstring(offset, 4))) as number
-    end
+    readf32be: function(borrows self, offset: integer): number
 
     --- Writes a f32 value within the existing byte extent.
-    function writef32be(exclusive self, offset: integer, value: number): nil
-        self:readstring(offset, 4)
-        writeAt(self, bigEndian(storage.encodeFloat32(value)), offset)
-    end
+    writef32be: function(exclusive self, offset: integer, value: number): nil
 
     --- Reads a f64 value at a zero-based byte offset.
-    function readf64(borrows self, offset: integer): number
-        return storage.decodeFloat64(littleEndian(self:readstring(offset, 8))) as number
-    end
+    readf64: function(borrows self, offset: integer): number
 
     --- Writes a f64 value within the existing byte extent.
-    function writef64(exclusive self, offset: integer, value: number): nil
-        self:readstring(offset, 8)
-        writeAt(self, littleEndian(storage.encodeFloat64(value)), offset)
-    end
+    writef64: function(exclusive self, offset: integer, value: number): nil
 
     --- Reads a f64 value at a zero-based byte offset.
-    function readf64be(borrows self, offset: integer): number
-        return storage.decodeFloat64(bigEndian(self:readstring(offset, 8))) as number
-    end
+    readf64be: function(borrows self, offset: integer): number
 
     --- Writes a f64 value within the existing byte extent.
-    function writef64be(exclusive self, offset: integer, value: number): nil
-        self:readstring(offset, 8)
-        writeAt(self, bigEndian(storage.encodeFloat64(value)), offset)
-    end
+    writef64be: function(exclusive self, offset: integer, value: number): nil
 
     --- Copies a checked byte range, including overlapping ranges.
-    function copy(exclusive self, offset: integer, borrows source: Buffer, first: integer?, count: integer?): nil
-        local bytes = source:readstring(first or 0, count)
-        self:readstring(offset, #bytes)
-        writeAt(self, bytes, offset)
-    end
+    copy: function(exclusive self, offset: integer, borrows source: Buffer, first: integer?, count: integer?): nil
 
     --- Fills a checked byte range with a byte value.
     --- @raises string when the value is not a byte or the range is invalid
-    function fill(exclusive self, offset: integer, value: integer, count: integer?): nil
-        if value % 1 ~= 0 or value < 0 or value > 255 then
-            error("nupp: buffer fill value must be a byte", 2)
-        end
-        local bytes = self:readstring(offset, count)
-        writeAt(self, string.rep(string.char(value), #bytes), offset)
-    end
+    fill: function(exclusive self, offset: integer, value: integer, count: integer?): nil
 
     --- Reads bytes at a zero-based storage offset.
     readstring: function(borrows self: Buffer, offset: integer, count: integer?): string
 
     --- Writes bytes within the existing storage extent.
-    function writestring(exclusive self, offset: integer, bytes: string): nil
-        self:readstring(offset, #bytes)
-        writeAt(self, bytes, offset)
-    end
+    writestring: function(exclusive self, offset: integer, bytes: string): nil
 
     --- Reads up to 32 bits, with the low bit at the lowest bit offset.
     --- @raises string when the bit range is invalid
-    function readbits(borrows self, offset: integer, count: integer): integer
-        local first = bounds.count(offset, "bytes.Buffer bit offset", 2)
-        local width = bounds.count(count, "bytes.Buffer bit count", 2)
-        if width > 32 then
-            error("nupp: buffer bit count exceeds 32", 2)
-        end
-        local extent = self:len() * 8
-        bounds.range(extent, first, width, "bytes.Buffer bit range", 2)
-        local result: integer = 0
-        for index = 0, width - 1 do
-            local position = bounds.sum(first, index, "bytes.Buffer bit range", 2)
-            local byte = self:readu8(position // 8)
-            result = (result + ((byte // (2 ^ (position % 8))) % 2) * (2 ^ index)) as integer
-        end
-
-        return result
-    end
+    readbits: function(borrows self, offset: integer, count: integer): integer
 
     --- Writes up to 32 bits without changing adjacent bits.
     --- @raises string when the bit range or value is invalid
-    function writebits(exclusive self, offset: integer, count: integer, value: integer): nil
-        local first = bounds.count(offset, "bytes.Buffer bit offset", 2)
-        local width = bounds.count(count, "bytes.Buffer bit count", 2)
-        if width > 32 or value < 0 or value % 1 ~= 0 or value >= 2 ^ width then
-            error("nupp: buffer bit value is out of bounds", 2)
-        end
-        self:readbits(first, width)
-        for index = 0, width - 1 do
-            local position = first + index
-            local at = position // 8
-            local mask = 2 ^ (position % 8)
-            local byte = self:readu8(at)
-            local old = (byte // mask) % 2
-            local bitValue = (value // (2 ^ index)) % 2
-            self:writeu8(at, (byte + (bitValue - old) * mask) as integer)
-        end
-    end
+    writebits: function(exclusive self, offset: integer, count: integer, value: integer): nil
 
     reader: function(exclusive self: Buffer): affine(Reader) borrows (self)
     writer: function(exclusive self: Buffer): affine(Writer) borrows (self)
     isreleased: function(borrows self: Buffer): boolean
     close: @nosuspend function(takes self: Buffer): nil
+end
+
+@default
+function Buffer.create(initial: integer | string?, allocator: allocatorcontract.Allocator?): affine(Buffer)
+    return createBuffer(initial, allocator)
+end
+
+@default
+function Buffer.freeze(takes self): bytestypes.SharedBytes
+    -- The public freeze call selects the engine; loading Buffer stays portable.
+    local copy: function(string): bytestypes.SharedBytes = rawget(bytestypes.SharedBytes as table, "copy") as any
+    local result = copy(self:tostring())
+    self:close()
+    return result
+end
+
+@default
+function Buffer.readi8(borrows self, offset: integer): integer
+    return storage.decodeInt8(self:readstring(offset, 1)) as integer
+end
+
+@default
+function Buffer.writei8(exclusive self, offset: integer, value: integer): nil
+    self:readstring(offset, 1)
+    writeAt(self, storage.encodeInt8(math.i32.wrap(value)), offset)
+end
+
+@default
+function Buffer.readu8(borrows self, offset: integer): integer
+    return storage.decodeUint8(self:readstring(offset, 1)) as integer
+end
+
+@default
+function Buffer.writeu8(exclusive self, offset: integer, value: integer): nil
+    self:readstring(offset, 1)
+    writeAt(self, storage.encodeUint8(math.u32.wrap(value)), offset)
+end
+
+@default
+function Buffer.readi16(borrows self, offset: integer): integer
+    return storage.decodeInt16(littleEndian(self:readstring(offset, 2))) as integer
+end
+
+@default
+function Buffer.writei16(exclusive self, offset: integer, value: integer): nil
+    self:readstring(offset, 2)
+    writeAt(self, littleEndian(storage.encodeInt16(math.i32.wrap(value))), offset)
+end
+
+@default
+function Buffer.readi16be(borrows self, offset: integer): integer
+    return storage.decodeInt16(bigEndian(self:readstring(offset, 2))) as integer
+end
+
+@default
+function Buffer.writei16be(exclusive self, offset: integer, value: integer): nil
+    self:readstring(offset, 2)
+    writeAt(self, bigEndian(storage.encodeInt16(math.i32.wrap(value))), offset)
+end
+
+@default
+function Buffer.readu16(borrows self, offset: integer): integer
+    return storage.decodeUint16(littleEndian(self:readstring(offset, 2))) as integer
+end
+
+@default
+function Buffer.writeu16(exclusive self, offset: integer, value: integer): nil
+    self:readstring(offset, 2)
+    writeAt(self, littleEndian(storage.encodeUint16(math.u32.wrap(value))), offset)
+end
+
+@default
+function Buffer.readu16be(borrows self, offset: integer): integer
+    return storage.decodeUint16(bigEndian(self:readstring(offset, 2))) as integer
+end
+
+@default
+function Buffer.writeu16be(exclusive self, offset: integer, value: integer): nil
+    self:readstring(offset, 2)
+    writeAt(self, bigEndian(storage.encodeUint16(math.u32.wrap(value))), offset)
+end
+
+@default
+function Buffer.readi32(borrows self, offset: integer): int32
+    return math.i32.wrap(storage.decodeInt32(littleEndian(self:readstring(offset, 4))) as integer)
+end
+
+@default
+function Buffer.writei32(exclusive self, offset: integer, value: int32): nil
+    self:readstring(offset, 4)
+    writeAt(self, littleEndian(storage.encodeInt32(value)), offset)
+end
+
+@default
+function Buffer.readi32be(borrows self, offset: integer): int32
+    return math.i32.wrap(storage.decodeInt32(bigEndian(self:readstring(offset, 4))) as integer)
+end
+
+@default
+function Buffer.writei32be(exclusive self, offset: integer, value: int32): nil
+    self:readstring(offset, 4)
+    writeAt(self, bigEndian(storage.encodeInt32(value)), offset)
+end
+
+@default
+function Buffer.readu32(borrows self, offset: integer): uint32
+    return math.u32.wrap(storage.decodeUint32(littleEndian(self:readstring(offset, 4))) as integer)
+end
+
+@default
+function Buffer.writeu32(exclusive self, offset: integer, value: uint32): nil
+    self:readstring(offset, 4)
+    writeAt(self, littleEndian(storage.encodeUint32(value)), offset)
+end
+
+@default
+function Buffer.readu32be(borrows self, offset: integer): uint32
+    return math.u32.wrap(storage.decodeUint32(bigEndian(self:readstring(offset, 4))) as integer)
+end
+
+@default
+function Buffer.writeu32be(exclusive self, offset: integer, value: uint32): nil
+    self:readstring(offset, 4)
+    writeAt(self, bigEndian(storage.encodeUint32(value)), offset)
+end
+
+@default
+function Buffer.readi64(borrows self, offset: integer): int64
+    return storage.decodeInt64(littleEndian(self:readstring(offset, 8))) as int64
+end
+
+@default
+function Buffer.writei64(exclusive self, offset: integer, value: int64): nil
+    self:readstring(offset, 8)
+    writeAt(self, littleEndian(storage.encodeInt64(value)), offset)
+end
+
+@default
+function Buffer.readi64be(borrows self, offset: integer): int64
+    return storage.decodeInt64(bigEndian(self:readstring(offset, 8))) as int64
+end
+
+@default
+function Buffer.writei64be(exclusive self, offset: integer, value: int64): nil
+    self:readstring(offset, 8)
+    writeAt(self, bigEndian(storage.encodeInt64(value)), offset)
+end
+
+@default
+function Buffer.readu64(borrows self, offset: integer): uint64
+    return storage.decodeUint64(littleEndian(self:readstring(offset, 8))) as uint64
+end
+
+@default
+function Buffer.writeu64(exclusive self, offset: integer, value: uint64): nil
+    self:readstring(offset, 8)
+    writeAt(self, littleEndian(storage.encodeUint64(value)), offset)
+end
+
+@default
+function Buffer.readu64be(borrows self, offset: integer): uint64
+    return storage.decodeUint64(bigEndian(self:readstring(offset, 8))) as uint64
+end
+
+@default
+function Buffer.writeu64be(exclusive self, offset: integer, value: uint64): nil
+    self:readstring(offset, 8)
+    writeAt(self, bigEndian(storage.encodeUint64(value)), offset)
+end
+
+@default
+function Buffer.readf32(borrows self, offset: integer): number
+    return storage.decodeFloat32(littleEndian(self:readstring(offset, 4))) as number
+end
+
+@default
+function Buffer.writef32(exclusive self, offset: integer, value: number): nil
+    self:readstring(offset, 4)
+    writeAt(self, littleEndian(storage.encodeFloat32(value)), offset)
+end
+
+@default
+function Buffer.readf32be(borrows self, offset: integer): number
+    return storage.decodeFloat32(bigEndian(self:readstring(offset, 4))) as number
+end
+
+@default
+function Buffer.writef32be(exclusive self, offset: integer, value: number): nil
+    self:readstring(offset, 4)
+    writeAt(self, bigEndian(storage.encodeFloat32(value)), offset)
+end
+
+@default
+function Buffer.readf64(borrows self, offset: integer): number
+    return storage.decodeFloat64(littleEndian(self:readstring(offset, 8))) as number
+end
+
+@default
+function Buffer.writef64(exclusive self, offset: integer, value: number): nil
+    self:readstring(offset, 8)
+    writeAt(self, littleEndian(storage.encodeFloat64(value)), offset)
+end
+
+@default
+function Buffer.readf64be(borrows self, offset: integer): number
+    return storage.decodeFloat64(bigEndian(self:readstring(offset, 8))) as number
+end
+
+@default
+function Buffer.writef64be(exclusive self, offset: integer, value: number): nil
+    self:readstring(offset, 8)
+    writeAt(self, bigEndian(storage.encodeFloat64(value)), offset)
+end
+
+@default
+function Buffer.copy(exclusive self, offset: integer, borrows source: Buffer, first: integer?, count: integer?): nil
+    local bytes = source:readstring(first or 0, count)
+    self:readstring(offset, #bytes)
+    writeAt(self, bytes, offset)
+end
+
+@default
+function Buffer.fill(exclusive self, offset: integer, value: integer, count: integer?): nil
+    if value % 1 ~= 0 or value < 0 or value > 255 then
+        error("nupp: buffer fill value must be a byte", 2)
+    end
+    local bytes = self:readstring(offset, count)
+    writeAt(self, string.rep(string.char(value), #bytes), offset)
+end
+
+@default
+function Buffer.writestring(exclusive self, offset: integer, bytes: string): nil
+    self:readstring(offset, #bytes)
+    writeAt(self, bytes, offset)
+end
+
+@default
+function Buffer.readbits(borrows self, offset: integer, count: integer): integer
+    local first = bounds.count(offset, "bytes.Buffer bit offset", 2)
+    local width = bounds.count(count, "bytes.Buffer bit count", 2)
+    if width > 32 then
+        error("nupp: buffer bit count exceeds 32", 2)
+    end
+    local extent = self:len() * 8
+    bounds.range(extent, first, width, "bytes.Buffer bit range", 2)
+    local result: integer = 0
+    for index = 0, width - 1 do
+        local position = bounds.sum(first, index, "bytes.Buffer bit range", 2)
+        local byte = self:readu8(position // 8)
+        result = (result + ((byte // (2 ^ (position % 8))) % 2) * (2 ^ index)) as integer
+    end
+
+    return result
+end
+
+@default
+function Buffer.writebits(exclusive self, offset: integer, count: integer, value: integer): nil
+    local first = bounds.count(offset, "bytes.Buffer bit offset", 2)
+    local width = bounds.count(count, "bytes.Buffer bit count", 2)
+    if width > 32 or value < 0 or value % 1 ~= 0 or value >= 2 ^ width then
+        error("nupp: buffer bit value is out of bounds", 2)
+    end
+    self:readbits(first, width)
+    for index = 0, width - 1 do
+        local position = first + index
+        local at = position // 8
+        local mask = 2 ^ (position % 8)
+        local byte = self:readu8(at)
+        local old = (byte // mask) % 2
+        local bitValue = (value // (2 ^ index)) % 2
+        self:writeu8(at, (byte + (bitValue - old) * mask) as integer)
+    end
 end
 
 local reserveAt_: function(
@@ -1007,150 +1243,148 @@ local newWriteLease: function(
 
 local record HeapBuffer is Buffer
     @private _state: any
-
-    close: @nosuspend function(takes self: HeapBuffer): nil
     metamethod __len: function(borrows self: HeapBuffer): integer
     metamethod __tostring: function(borrows self: HeapBuffer): string
-
-    function len(borrows self): integer
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        return bufferstate.length(self._state) - bufferstate.read(self._state)
-    end
-
-    function reset(exclusive self): Buffer borrows (self)
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        bufferstate.reset(self._state)
-        return self
-    end
-
-    function tostring(borrows self): string
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        local first = bufferstate.read(self._state)
-        return bytesAt(self, first, bufferstate.length(self._state) - first)
-    end
-
-    function get(exclusive self, count: integer?): string
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        local first = bufferstate.read(self._state)
-        local available = bufferstate.length(self._state) - first
-        local taking = count == nil and available
-            or math.min(bounds.count(count, "bytes.Buffer get count", 2), available)
-        local result = bytesAt(self, first, taking)
-        bufferstate.setread(self._state, first + taking)
-
-        return result
-    end
-
-    function skip(exclusive self, count: integer): Buffer borrows (self)
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        local first = bufferstate.read(self._state)
-        bufferstate.setread(
-            self._state,
-            first + math.min(bounds.count(count, "bytes.Buffer skip count", 2), bufferstate.length(self._state) - first)
-        )
-
-        return self
-    end
-
-    function put(exclusive self, borrows ...: any): Buffer borrows (self)
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        for index = 1, select("#", ...) do
-            local value = select(index, ...)
-            if type(value) == "string" or type(value) == "number" then
-                writeAt(self, tostring(value), bufferstate.length(self._state))
-            elseif (value as any).tostring ~= nil then
-                writeAt(self, (value as Buffer):tostring(), bufferstate.length(self._state))
-            else
-                local source = value as span.Span<uint8>
-                local count = #source
-                local at = bufferstate.length(self._state)
-                local _ending = bounds.sum(at, count, "bytes.Buffer append", 2)
-                local lease = newWriteLease(self, at, count)
-                do
-                    local output = lease:span()
-                    storage.copy(output:ref(), source:ref(), count)
-                    own.drop(output)
-                end
-                lease:commit(count)
-            end
-        end
-
-        return self
-    end
-
-    function putf(exclusive self, format: string, ...: any): Buffer borrows (self)
-        self:put(string.format(format, ...))
-        return self
-    end
-
-    -- Trusted compiler entry: refresh a native pointer before virtualizing a span.
-    function _spanroot(borrows self): Buffer borrows (self)
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        local _base = bufferstate.data(self._state)
-        return self
-    end
-
-    function span(borrows self, first: integer?, last: integer?): span.Span<uint8> borrows (self)
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        local read = bufferstate.read(self._state)
-        local start = first or 1
-        local finish = last or (bufferstate.length(self._state) - read)
-        if start % 1 ~= 0
-            or finish % 1 ~= 0
-            or start < 1
-            or finish < start - 1
-            or finish > bufferstate.length(self._state) - read
-        then
-            error("nupp: buffer span out of bounds", 2)
-        end
-
-        return foreignRead(self, bufferstate.data(self._state), read + start - 1, finish - start + 1)
-    end
-
-    function reserve(exclusive self, count: integer): affine(BufferWriteLease, destroyLease) borrows (self)
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        local available = bounds.count(count, "bytes.Buffer reserve count", 2)
-        local at = bufferstate.length(self._state)
-        local _ending = bounds.sum(at, available, "bytes.Buffer reservation", 2)
-
-        return newWriteLease(self, at, available)
-    end
-
-    function capacity(borrows self): integer
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        return bufferstate.capacity(self._state)
-    end
-
-    function ensure(exclusive self, minimum: integer): nil
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        reserve(self, bounds.count(minimum, "bytes.Buffer capacity", 2))
-    end
-
-    function resize(exclusive self, len: integer): nil
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        bufferstate.resize(self._state, bounds.count(len, "bytes.Buffer length", 2))
-    end
-
-    function readstring(borrows self, offset: integer, count: integer?): string
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        local from, taking = bounds.range(bufferstate.length(self._state), offset, count, "bytes.Buffer", 2)
-        return bytesAt(self, from, taking)
-    end
-
-    function reader(exclusive self): affine(Reader) borrows (self)
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        return newBufferReader(self)
-    end
-
-    function writer(exclusive self): affine(Writer) borrows (self)
-        bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
-        return newWriterOver(self)
-    end
-
-    function isreleased(borrows self): boolean
-        return bufferstate.closed(self._state)
-    end
 end
+
+function HeapBuffer.len(borrows self): integer
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    return bufferstate.length(self._state) - bufferstate.read(self._state)
+end
+
+function HeapBuffer.reset(exclusive self): Buffer borrows (self)
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    bufferstate.reset(self._state)
+    return self
+end
+
+function HeapBuffer.tostring(borrows self): string
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    local first = bufferstate.read(self._state)
+    return bytesAt(self, first, bufferstate.length(self._state) - first)
+end
+
+function HeapBuffer.get(exclusive self, count: integer?): string
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    local first = bufferstate.read(self._state)
+    local available = bufferstate.length(self._state) - first
+    local taking = count == nil and available or math.min(bounds.count(count, "bytes.Buffer get count", 2), available)
+    local result = bytesAt(self, first, taking)
+    bufferstate.setread(self._state, first + taking)
+
+    return result
+end
+
+function HeapBuffer.skip(exclusive self, count: integer): Buffer borrows (self)
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    local first = bufferstate.read(self._state)
+    bufferstate.setread(
+        self._state,
+        first + math.min(bounds.count(count, "bytes.Buffer skip count", 2), bufferstate.length(self._state) - first)
+    )
+
+    return self
+end
+
+function HeapBuffer.put(exclusive self, borrows ...: any): Buffer borrows (self)
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    for index = 1, select("#", ...) do
+        local value = select(index, ...)
+        if type(value) == "string" or type(value) == "number" then
+            writeAt(self, tostring(value), bufferstate.length(self._state))
+        elseif (value as any).tostring ~= nil then
+            writeAt(self, (value as Buffer):tostring(), bufferstate.length(self._state))
+        else
+            local source = value as span.Span<uint8>
+            local count = #source
+            local at = bufferstate.length(self._state)
+            local _ending = bounds.sum(at, count, "bytes.Buffer append", 2)
+            local lease = newWriteLease(self, at, count)
+            do
+                local output = lease:span()
+                storage.copy(output:ref(), source:ref(), count)
+                own.drop(output)
+            end
+            lease:commit(count)
+        end
+    end
+
+    return self
+end
+
+function HeapBuffer.putf(exclusive self, format: string, ...: any): Buffer borrows (self)
+    self:put(string.format(format, ...))
+    return self
+end
+
+-- Trusted compiler entry: refresh a native pointer before virtualizing a span.
+function HeapBuffer._spanroot(borrows self): Buffer borrows (self)
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    local _base = bufferstate.data(self._state)
+    return self
+end
+
+function HeapBuffer.span(borrows self, first: integer?, last: integer?): span.Span<uint8> borrows (self)
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    local read = bufferstate.read(self._state)
+    local start = first or 1
+    local finish = last or (bufferstate.length(self._state) - read)
+    if start % 1 ~= 0
+        or finish % 1 ~= 0
+        or start < 1
+        or finish < start - 1
+        or finish > bufferstate.length(self._state) - read
+    then
+        error("nupp: buffer span out of bounds", 2)
+    end
+
+    return foreignRead(self, bufferstate.data(self._state), read + start - 1, finish - start + 1)
+end
+
+function HeapBuffer.reserve(exclusive self, count: integer): affine(BufferWriteLease, destroyLease) borrows (self)
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    local available = bounds.count(count, "bytes.Buffer reserve count", 2)
+    local at = bufferstate.length(self._state)
+    local _ending = bounds.sum(at, available, "bytes.Buffer reservation", 2)
+
+    return newWriteLease(self, at, available)
+end
+
+function HeapBuffer.capacity(borrows self): integer
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    return bufferstate.capacity(self._state)
+end
+
+function HeapBuffer.ensure(exclusive self, minimum: integer): nil
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    reserve(self, bounds.count(minimum, "bytes.Buffer capacity", 2))
+end
+
+function HeapBuffer.resize(exclusive self, len: integer): nil
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    bufferstate.resize(self._state, bounds.count(len, "bytes.Buffer length", 2))
+end
+
+function HeapBuffer.readstring(borrows self, offset: integer, count: integer?): string
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    local from, taking = bounds.range(bufferstate.length(self._state), offset, count, "bytes.Buffer", 2)
+    return bytesAt(self, from, taking)
+end
+
+function HeapBuffer.reader(exclusive self): affine(Reader) borrows (self)
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    return newBufferReader(self)
+end
+
+function HeapBuffer.writer(exclusive self): affine(Writer) borrows (self)
+    bounds.opened(bufferstate.closed(self._state), "bytes.Buffer", 2)
+    return newWriterOver(self)
+end
+
+function HeapBuffer.isreleased(borrows self): boolean
+    return bufferstate.closed(self._state)
+end
+
 writeAt = function(exclusive buffer: Buffer, bytes: string, offset: integer?): nil
     local state = (buffer as any)._state
     bounds.opened(bufferstate.closed(state), "bytes.Buffer", 2)
@@ -1181,25 +1415,23 @@ local record WriteLease is BufferWriteLease
     @private token: integer
     @private @readonly offset: integer
     @private @readonly count: integer
+end
 
-    drop: @nosuspend function(takes self: WriteLease): nil
+function WriteLease.span(exclusive self): span.Writable<uint8> borrows (self)
+    return foreignWrite(self, self.pointer, self.count)
+end
 
-    function span(exclusive self): span.Writable<uint8> borrows (self)
-        return foreignWrite(self, self.pointer, self.count)
+function WriteLease.commit(takes self, written: integer): nil
+    local used = bounds.count(written, "bytes.Buffer committed byte count", 2)
+    if used > self.count then
+        error("nupp: bytes.Buffer committed byte count exceeds its lease", 2)
     end
-
-    function commit(takes self, written: integer): nil
-        local used = bounds.count(written, "bytes.Buffer committed byte count", 2)
-        if used > self.count then
-            error("nupp: bytes.Buffer committed byte count exceeds its lease", 2)
-        end
-        local ok, why = pcall(bufferstate.commitwrite, self.state, self.token, self.pointer, self.offset, used)
-        if not ok then
-            bufferstate.dropwrite(self.state, self.token)
-            error(why, 0)
-        end
-        local _raw = @unsafe own.release(self)
+    local ok, why = pcall(bufferstate.commitwrite, self.state, self.token, self.pointer, self.offset, used)
+    if not ok then
+        bufferstate.dropwrite(self.state, self.token)
+        error(why, 0)
     end
+    local _raw = @unsafe own.release(self)
 end
 
 local function allocateWriteLease(
@@ -1249,80 +1481,76 @@ local record BufferWriter is Writer
     @private @readonly _buffer: any
     @private _at: integer
     @private _closed: boolean
+end
 
-    --- Appends bytes.
-    --- @param self this writer
-    --- @param bytes the bytes to append
-    --- @return whether they were written
-    --- @return why they were not, when unsuccessful
-    --- @raises string when bytes is not a string
-    function write(exclusive self, bytes: string): (boolean, string?)
-        if self._closed then
-            return false, "the writer is closed"
-        end
-        if type(bytes) ~= "string" then
-            error("nupp: Writer:write bytes must be a string", 2)
-        end
-        local state = self._buffer
-        if bufferstate.closed(state._state) then
-            return false, "the destination buffer is closed"
-        end
-        -- The writer already owns the exclusive buffer borrow. A string can use
-        -- its admitted write path with the same cleanup as a reserved span.
-        writeAt(state as Buffer, bytes, self._at)
-        self._at = bounds.sum(self._at, #bytes, "Writer position", 2)
+--- Appends bytes.
+--- @param self this writer
+--- @param bytes the bytes to append
+--- @return whether they were written
+--- @return why they were not, when unsuccessful
+--- @raises string when bytes is not a string
+function BufferWriter.write(exclusive self, bytes: string): (boolean, string?)
+    if self._closed then
+        return false, "the writer is closed"
+    end
+    if type(bytes) ~= "string" then
+        error("nupp: Writer:write bytes must be a string", 2)
+    end
+    local state = self._buffer
+    if bufferstate.closed(state._state) then
+        return false, "the destination buffer is closed"
+    end
+    -- The writer already owns the exclusive buffer borrow. A string can use
+    -- its admitted write path with the same cleanup as a reserved span.
+    writeAt(state as Buffer, bytes, self._at)
+    self._at = bounds.sum(self._at, #bytes, "Writer position", 2)
 
-        return true, nil
+    return true, nil
+end
+
+function BufferWriter.writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
+    if self._closed then
+        return nil, "the writer is closed"
+    end
+    local state = self._buffer
+    if bufferstate.closed(state._state) then
+        return nil, "the destination buffer is closed"
+    end
+    local count = #source
+    if count == 0 then
+        return 0, nil
+    end
+    local at = self._at
+    local lease = newWriteLease(state as Buffer, at, count)
+    do
+        local output = lease:span()
+        if count == 1 then
+            output[1] = source[1]
+        else
+            local destinationPointer = output:ref()
+            local sourcePointer = source:ref()
+            -- A cached module lookup avoids adding a provider upvalue to
+            -- every protected cleanup closure on the native interpreter.
+            storage.copy(destinationPointer, sourcePointer, count)
+        end
+        own.drop(output)
+    end
+    lease:commit(count)
+    self._at = bounds.sum(at, count, "Writer position", 2)
+
+    return count, nil
+end
+
+--- Nothing is buffered behind this writer, so this only reports whether it is open.
+--- @param self this writer
+--- @return whether the writer is open
+--- @return why it is not, when it is not
+function BufferWriter.flush(self): (boolean, string?)
+    if self._closed then
+        return false, "the writer is closed"
     end
 
-    function writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
-        if self._closed then
-            return nil, "the writer is closed"
-        end
-        local state = self._buffer
-        if bufferstate.closed(state._state) then
-            return nil, "the destination buffer is closed"
-        end
-        local count = #source
-        if count == 0 then
-            return 0, nil
-        end
-        local at = self._at
-        local lease = newWriteLease(state as Buffer, at, count)
-        do
-            local output = lease:span()
-            if count == 1 then
-                output[1] = source[1]
-            else
-                local destinationPointer = output:ref()
-                local sourcePointer = source:ref()
-                -- A cached module lookup avoids adding a provider upvalue to
-                -- every protected cleanup closure on the native interpreter.
-                storage.copy(destinationPointer, sourcePointer, count)
-            end
-            own.drop(output)
-        end
-        lease:commit(count)
-        self._at = bounds.sum(at, count, "Writer position", 2)
-
-        return count, nil
-    end
-
-    --- Nothing is buffered behind this writer, so this only reports whether it is open.
-    --- @param self this writer
-    --- @return whether the writer is open
-    --- @return why it is not, when it is not
-    function flush(self): (boolean, string?)
-        if self._closed then
-            return false, "the writer is closed"
-        end
-
-        return true, nil
-    end
-
-    --- Closes the writer.
-    --- @param self this writer, spent by the call
-    close: @nosuspend function(takes self: BufferWriter): nil
+    return true, nil
 end
 
 ----------------------------------------------------------------------------
@@ -1359,46 +1587,44 @@ local record SpanReader is Reader
     @private _source: any
     @private _at: integer
     @private _closed: boolean
-
-    function read(exclusive self, count: integer): (string?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local wanted = bounds.positive(count, "Reader:read count", 2)
-        local source = heldSpan(self._source)
-        local taking = math.min(wanted, #source - self._at) as integer
-        if taking == 0 then
-            return ""
-        end
-        local window = source:slice(self._at + 1, self._at + taking)
-        local bytes = spanText(window:ref(), #window)
-        self._at = self._at + taking
-
-        return bytes
-    end
-
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local wanted = bounds.positive(#destination, "Reader:readspan destination length", 2)
-        local source = heldSpan(self._source)
-        local taking = math.min(wanted, #source - self._at) as integer
-        if taking > 0 then
-            @unsafe do
-                local pointer = source:ref()
-                storage.copy(destination:ref(), (pointer as const uint8*) + self._at, taking)
-            end
-            self._at = self._at + taking
-        end
-
-        return taking
-    end
-
-    close: @nosuspend function(takes self: SpanReader): nil
 end
 
-function SpanReader.close(takes self: SpanReader): nil
+function SpanReader.read(exclusive self, count: integer): (string?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local wanted = bounds.positive(count, "Reader:read count", 2)
+    local source = heldSpan(self._source)
+    local taking = math.min(wanted, #source - self._at) as integer
+    if taking == 0 then
+        return ""
+    end
+    local window = source:slice(self._at + 1, self._at + taking)
+    local bytes = spanText(window:ref(), #window)
+    self._at = self._at + taking
+
+    return bytes
+end
+
+function SpanReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local wanted = bounds.positive(#destination, "Reader:readspan destination length", 2)
+    local source = heldSpan(self._source)
+    local taking = math.min(wanted, #source - self._at) as integer
+    if taking > 0 then
+        @unsafe do
+            local pointer = source:ref()
+            storage.copy(destination:ref(), (pointer as const uint8*) + self._at, taking)
+        end
+        self._at = self._at + taking
+    end
+
+    return taking
+end
+
+function SpanReader.close(takes self): nil
     local state = @unsafe own.release(self)
     state._closed = true
     state._source = nil
@@ -1411,106 +1637,100 @@ local record StringReader is Reader
     _bytes: string
     _at: integer
     _closed: boolean
+end
 
-    --- Reads up to `count` bytes.
-    ---
-    --- An empty answer is the end.
-    --- @param self this reader
-    --- @param count the most bytes to read
-    --- @return the bytes, or nil when the reader is closed
-    --- @return why it could not read, when unsuccessful
-    --- @raises string when count is not a positive integer
-    function read(exclusive self, count: integer): (string?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local wanted = bounds.positive(count, "Reader:read count", 2)
-        local bytes = self._bytes
-        local at = self._at
-        if at > #bytes then
-            return "", nil
-        end
-        local taking = math.min(wanted, #bytes - at + 1)
-        local out = bytes:sub(at, at + (taking as integer) - 1)
-        self._at = at + (taking as integer)
-
-        return out, nil
+--- Reads up to `count` bytes.
+---
+--- An empty answer is the end.
+--- @param self this reader
+--- @param count the most bytes to read
+--- @return the bytes, or nil when the reader is closed
+--- @return why it could not read, when unsuccessful
+--- @raises string when count is not a positive integer
+function StringReader.read(exclusive self, count: integer): (string?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
     end
-
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local wanted: integer
-        do
-            local output = destination as span.WriteSpan<uint8>
-            wanted = bounds.positive(#output, "Reader:readspan destination length", 2)
-        end
-        local bytes = self._bytes
-        local at = self._at
-        if at > #bytes then
-            return 0, nil
-        end
-        local taking = math.min(wanted, #bytes - at + 1) as integer
-        copyString(destination, bytes, at - 1, taking)
-        self._at = at + taking
-
-        return taking, nil
+    local wanted = bounds.positive(count, "Reader:read count", 2)
+    local bytes = self._bytes
+    local at = self._at
+    if at > #bytes then
+        return "", nil
     end
+    local taking = math.min(wanted, #bytes - at + 1)
+    local out = bytes:sub(at, at + (taking as integer) - 1)
+    self._at = at + (taking as integer)
 
-    function readinto(
-        exclusive self,
-        exclusive destination: Buffer,
-        offset: integer?,
-        count: integer?
-    ): (integer?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local from = bounds.count(offset == nil and 0 or offset, "Reader:readinto offset", 2)
-        local wanted = bounds.positive(count == nil and DEFAULT_READ or count, "Reader:readinto count", 2)
-        local bytes = self._bytes
-        local at = self._at
-        if at > #bytes then
-            return 0, nil
-        end
-        local taking = math.min(wanted, #bytes - at + 1) as integer
-        local lease = reserveAt_(destination, from, wanted)
-        do
-            local output = lease:span()
-            copyString(output, bytes, at - 1, taking)
-            own.drop(output)
-        end
-        lease:commit(taking)
-        self._at = at + taking
+    return out, nil
+end
 
-        return taking, nil
+function StringReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
     end
-
-    --- Writes everything left to a writer.
-    --- @param self this reader
-    --- @param destination the writer to fill
-    --- @return how many bytes moved, or nil on failure
-    --- @return why it could not, when unsuccessful
-    function transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local remaining = self._bytes:sub(self._at)
-        local ok, reason = destination:write(remaining)
-        if not ok then
-            return nil, reason
-        end
-        self._at = #self._bytes + 1
-
-        return #remaining, nil
+    local wanted: integer
+    do
+        local output = destination as span.WriteSpan<uint8>
+        wanted = bounds.positive(#output, "Reader:readspan destination length", 2)
     end
+    local bytes = self._bytes
+    local at = self._at
+    if at > #bytes then
+        return 0, nil
+    end
+    local taking = math.min(wanted, #bytes - at + 1) as integer
+    copyString(destination, bytes, at - 1, taking)
+    self._at = at + taking
 
-    --- Closes the reader.
-    ---
-    --- Repeated calls are safe.
-    --- @param self this reader, spent by the call
-    close: @nosuspend function(takes self: StringReader): nil
+    return taking, nil
+end
+
+function StringReader.readinto(
+    exclusive self,
+    exclusive destination: Buffer,
+    offset: integer?,
+    count: integer?
+): (integer?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local from = bounds.count(offset == nil and 0 or offset, "Reader:readinto offset", 2)
+    local wanted = bounds.positive(count == nil and DEFAULT_READ or count, "Reader:readinto count", 2)
+    local bytes = self._bytes
+    local at = self._at
+    if at > #bytes then
+        return 0, nil
+    end
+    local taking = math.min(wanted, #bytes - at + 1) as integer
+    local lease = reserveAt_(destination, from, wanted)
+    do
+        local output = lease:span()
+        copyString(output, bytes, at - 1, taking)
+        own.drop(output)
+    end
+    lease:commit(taking)
+    self._at = at + taking
+
+    return taking, nil
+end
+
+--- Writes everything left to a writer.
+--- @param self this reader
+--- @param destination the writer to fill
+--- @return how many bytes moved, or nil on failure
+--- @return why it could not, when unsuccessful
+function StringReader.transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local remaining = self._bytes:sub(self._at)
+    local ok, reason = destination:write(remaining)
+    if not ok then
+        return nil, reason
+    end
+    self._at = #self._bytes + 1
+
+    return #remaining, nil
 end
 
 local function copyBufferSpan(exclusive buffer: Buffer, exclusive destination: span.ByteWriteSpan, count: integer): nil
@@ -1525,119 +1745,112 @@ end
 local record BufferReader is Reader
     _source: any
     _closed: boolean
+end
 
-    --- Reads up to `count` bytes from the buffer.
-    --- @param self this reader
-    --- @param count the most bytes to read
-    --- @return the bytes, or nil when the reader is closed
-    --- @return why it could not read, when unsuccessful
-    --- @raises string when count is not a positive integer
-    function read(exclusive self, count: integer): (string?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local wanted = bounds.positive(count, "Reader:read count", 2)
-        local source = self._source
-        local have = (source as Buffer):len()
-        if have == 0 then
-            return "", nil
-        end
-
-        return (source as Buffer):get(math.min(wanted, have) as integer), nil
+--- Reads up to `count` bytes from the buffer.
+--- @param self this reader
+--- @param count the most bytes to read
+--- @return the bytes, or nil when the reader is closed
+--- @return why it could not read, when unsuccessful
+--- @raises string when count is not a positive integer
+function BufferReader.read(exclusive self, count: integer): (string?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local wanted = bounds.positive(count, "Reader:read count", 2)
+    local source = self._source
+    local have = (source as Buffer):len()
+    if have == 0 then
+        return "", nil
     end
 
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local wanted: integer
-        do
-            local output = destination as span.WriteSpan<uint8>
-            wanted = bounds.positive(#output, "Reader:readspan destination length", 2)
-        end
-        local source = self._source
-        local have = (source as Buffer):len()
-        if have == 0 then
-            return 0, nil
-        end
-        local taking = math.min(wanted, have) as integer
-        copyBufferSpan(source as Buffer, destination, taking)
+    return (source as Buffer):get(math.min(wanted, have) as integer), nil
+end
 
-        return taking, nil
+function BufferReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local wanted: integer
+    do
+        local output = destination as span.WriteSpan<uint8>
+        wanted = bounds.positive(#output, "Reader:readspan destination length", 2)
+    end
+    local source = self._source
+    local have = (source as Buffer):len()
+    if have == 0 then
+        return 0, nil
+    end
+    local taking = math.min(wanted, have) as integer
+    copyBufferSpan(source as Buffer, destination, taking)
+
+    return taking, nil
+end
+
+function BufferReader.readinto(
+    exclusive self,
+    exclusive destination: Buffer,
+    offset: integer?,
+    count: integer?
+): (integer?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local from = bounds.count(offset == nil and 0 or offset, "Reader:readinto offset", 2)
+    local wanted = bounds.positive(count == nil and DEFAULT_READ or count, "Reader:readinto count", 2)
+    local source = self._source
+    local have = (source as Buffer):len()
+    if have == 0 then
+        return 0, nil
+    end
+    local taking = math.min(wanted, have) as integer
+    local lease = reserveAt_(destination, from, wanted)
+    do
+        local output = lease:span()
+        self:readspan(output)
+        own.drop(output)
+    end
+    lease:commit(taking)
+
+    return taking, nil
+end
+
+--- Writes everything the buffer has to a writer.
+--- @param self this reader
+--- @param destination the writer to fill
+--- @return how many bytes moved, or nil on failure
+--- @return why it could not, when unsuccessful
+function BufferReader.transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local rest = (self._source as Buffer):get()
+    local ok, reason = destination:write(rest)
+    if not ok then
+        return nil, reason
     end
 
-    function readinto(
-        exclusive self,
-        exclusive destination: Buffer,
-        offset: integer?,
-        count: integer?
-    ): (integer?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local from = bounds.count(offset == nil and 0 or offset, "Reader:readinto offset", 2)
-        local wanted = bounds.positive(count == nil and DEFAULT_READ or count, "Reader:readinto count", 2)
-        local source = self._source
-        local have = (source as Buffer):len()
-        if have == 0 then
-            return 0, nil
-        end
-        local taking = math.min(wanted, have) as integer
-        local lease = reserveAt_(destination, from, wanted)
-        do
-            local output = lease:span()
-            self:readspan(output)
-            own.drop(output)
-        end
-        lease:commit(taking)
-
-        return taking, nil
-    end
-
-    --- Writes everything the buffer has to a writer.
-    --- @param self this reader
-    --- @param destination the writer to fill
-    --- @return how many bytes moved, or nil on failure
-    --- @return why it could not, when unsuccessful
-    function transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local rest = (self._source as Buffer):get()
-        local ok, reason = destination:write(rest)
-        if not ok then
-            return nil, reason
-        end
-
-        return #rest, nil
-    end
-
-    --- Closes the reader without closing the buffer behind it.
-    ---
-    --- Repeated calls are safe. Declared rather than written inline: a cleanup
-    --- contract is `@nosuspend`, and an inline method cannot carry one.
-    --- @param self this reader, spent by the call
-    close: @nosuspend function(takes self: BufferReader): nil
+    return #rest, nil
 end
 
 ----------------------------------------------------------------------------
 -- Closing
 ----------------------------------------------------------------------------
 
-function HeapBuffer.__len(borrows self: HeapBuffer): integer
+function HeapBuffer.__len(borrows self): integer
     return self:len()
 end
 
-function HeapBuffer.__tostring(borrows self: HeapBuffer): string
+function HeapBuffer.__tostring(borrows self): string
     return self:tostring()
 end
 
-function HeapBuffer.close(takes self: HeapBuffer): nil
+function HeapBuffer.close(takes self): nil
     local state = @unsafe own.release(self)
     bufferstate.close(state._state)
 end
 
-function WriteLease.drop(takes self: WriteLease): nil
+function WriteLease.drop(takes self): nil
     @nosuspend do
         local raw = @unsafe own.release(self)
         bufferstate.dropwrite(raw.state, raw.token)
@@ -1649,18 +1862,18 @@ readercompat(SpanReader as table)
 readercompat(StringReader as table)
 readercompat(BufferReader as table)
 
-function BufferWriter.close(takes self: BufferWriter): nil
+function BufferWriter.close(takes self): nil
     local state = @unsafe own.release(self)
     state._closed = true
 end
 
-function StringReader.close(takes self: StringReader): nil
+function StringReader.close(takes self): nil
     local state = @unsafe own.release(self)
     state._closed = true
     state._bytes = ""
 end
 
-function BufferReader.close(takes self: BufferReader): nil
+function BufferReader.close(takes self): nil
     local state = @unsafe own.release(self)
     state._closed = true
     state._source = nil
@@ -1929,93 +2142,93 @@ local record LineReader is Lines
     @private _limit: integer
     @private _closed: boolean
     @private _ended: boolean
+end
 
-    function isreleased(self): boolean
-        return self._closed
+function LineReader.isreleased(self): boolean
+    return self._closed
+end
+
+function LineReader.read(self): (string?, string?)
+    if self._closed then
+        return nil, "the line reader is closed"
     end
-
-    function read(self): (string?, string?)
-        if self._closed then
-            return nil, "the line reader is closed"
-        end
-        while true do
-            const found = self._held:find("\n", self._at + 1, true)
-            if found ~= nil then
-                local line = self._held:sub(self._at + 1, found - 1)
-                if line:sub(-1) == "\r" then
-                    line = line:sub(1, -2)
-                end
-                -- Measured against the line, not against the bytes it arrived
-                -- in. Checked here rather than only before asking for more,
-                -- because a terminator in the same chunk as an overlong line
-                -- would otherwise walk past the bound; and after the carriage
-                -- return has gone, because neither terminator byte belongs to
-                -- the line and counting one against the limit would refuse a
-                -- line of exactly the length that was allowed.
-                if #line > self._limit then
-                    return nil, "a line was longer than the limit"
-                end
-                self._at = found
-                if self._at >= #self._held then
-                    self._held = ""
-                    self._at = 0
-                end
-
-                return line
+    while true do
+        const found = self._held:find("\n", self._at + 1, true)
+        if found ~= nil then
+            local line = self._held:sub(self._at + 1, found - 1)
+            if line:sub(-1) == "\r" then
+                line = line:sub(1, -2)
             end
-            -- No terminator yet. A line that never ends is not a line, and
-            -- growing until it does is how a peer takes the process down, so
-            -- the bound is checked before asking for more rather than after.
-            -- A trailing carriage return gets one byte of grace, because it
-            -- may be half of a terminator split across chunks: without it a
-            -- line of exactly the allowed length would be refused or kept
-            -- depending on where the chunks happened to fall.
-            local grace = self._held:sub(-1) == "\r" and 1 or 0
-            if #self._held - self._at > self._limit + grace then
+            -- Measured against the line, not against the bytes it arrived
+            -- in. Checked here rather than only before asking for more,
+            -- because a terminator in the same chunk as an overlong line
+            -- would otherwise walk past the bound; and after the carriage
+            -- return has gone, because neither terminator byte belongs to
+            -- the line and counting one against the limit would refuse a
+            -- line of exactly the length that was allowed.
+            if #line > self._limit then
                 return nil, "a line was longer than the limit"
             end
-            if self._ended then
-                if self._at >= #self._held then
-                    return nil
-                end
-                const rest = self._held:sub(self._at + 1)
-                -- At the end a trailing carriage return is line content, not
-                -- half a terminator, so the grace granted while more could
-                -- still arrive is taken back here.
-                if #rest > self._limit then
-                    return nil, "a line was longer than the limit"
-                end
+            self._at = found
+            if self._at >= #self._held then
                 self._held = ""
                 self._at = 0
+            end
 
-                return rest
+            return line
+        end
+        -- No terminator yet. A line that never ends is not a line, and
+        -- growing until it does is how a peer takes the process down, so
+        -- the bound is checked before asking for more rather than after.
+        -- A trailing carriage return gets one byte of grace, because it
+        -- may be half of a terminator split across chunks: without it a
+        -- line of exactly the allowed length would be refused or kept
+        -- depending on where the chunks happened to fall.
+        local grace = self._held:sub(-1) == "\r" and 1 or 0
+        if #self._held - self._at > self._limit + grace then
+            return nil, "a line was longer than the limit"
+        end
+        if self._ended then
+            if self._at >= #self._held then
+                return nil
             end
-            local held = #self._held - self._at
-            local room = self._limit - held
-            local wanted = (room < DEFAULT_READ - 2 and room + 2 or DEFAULT_READ) as integer
-            const chunk, why = self._source:read(wanted)
-            if chunk == nil then
-                return nil, why
+            const rest = self._held:sub(self._at + 1)
+            -- At the end a trailing carriage return is line content, not
+            -- half a terminator, so the grace granted while more could
+            -- still arrive is taken back here.
+            if #rest > self._limit then
+                return nil, "a line was longer than the limit"
             end
-            if #chunk > wanted then
-                error("nupp: io.Reader returned more bytes than requested", 2)
+            self._held = ""
+            self._at = 0
+
+            return rest
+        end
+        local held = #self._held - self._at
+        local room = self._limit - held
+        local wanted = (room < DEFAULT_READ - 2 and room + 2 or DEFAULT_READ) as integer
+        const chunk, why = self._source:read(wanted)
+        if chunk == nil then
+            return nil, why
+        end
+        if #chunk > wanted then
+            error("nupp: io.Reader returned more bytes than requested", 2)
+        end
+        if #chunk == 0 then
+            self._ended = true
+        else
+            if self._at > 0 then
+                self._held = self._held:sub(self._at + 1)
+                self._at = 0
             end
-            if #chunk == 0 then
-                self._ended = true
-            else
-                if self._at > 0 then
-                    self._held = self._held:sub(self._at + 1)
-                    self._at = 0
-                end
-                self._held = self._held .. chunk
-            end
+            self._held = self._held .. chunk
         end
     end
+end
 
-    function close(takes self): nil
-        self._closed = true
-        self._source:close()
-    end
+function LineReader.close(takes self): nil
+    self._closed = true
+    self._source:close()
 end
 
 makeLines = function(takes source: Reader, limit: integer?): affine(Lines)
@@ -2079,10 +2292,9 @@ export const reserveAt = reserveAt_
 -- keeps the complete closure alive across that registration, including its roots.
 export record WaitCallback is own.Closeable
     @readonly callback: function(): boolean
-    close: @nosuspend function(takes self: WaitCallback): nil
 end
 
-function WaitCallback.close(takes self: WaitCallback): nil
+function WaitCallback.close(takes self): nil
     local _raw = @unsafe own.release(self)
 end
 

@@ -8,33 +8,36 @@ local interface Benchmark
 
     verifyResult: function(self, result: self.Result): boolean
 
-    function inner(self): boolean
-        return self:verifyResult(self:benchmark())
-    end
+    inner: function(self): boolean
+end
+
+@default
+function Benchmark.inner(self): boolean
+    return self:verifyResult(self:benchmark())
 end
 
 local record Sieve is Benchmark
     associated type Result = integer
+end
 
-    function benchmark(self): integer
-        return 669
-    end
+function Sieve.benchmark(self): integer
+    return 669
+end
 
-    function verifyResult(self, result: integer): boolean
-        return result == 669
-    end
+function Sieve.verifyResult(self, result: integer): boolean
+    return result == 669
 end
 
 local record Words is Benchmark
     associated type Result = string
+end
 
-    function benchmark(self): string
-        return "awfy"
-    end
+function Words.benchmark(self): string
+    return "awfy"
+end
 
-    function verifyResult(self, result: string): boolean
-        return result == "awfy"
-    end
+function Words.verifyResult(self, result: string): boolean
+    return result == "awfy"
 end
 
 local score = 0

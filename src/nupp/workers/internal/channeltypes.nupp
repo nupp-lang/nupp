@@ -33,11 +33,11 @@ export record Sender<T> is own.Closeable
         borrows self: Sender<T>,
         ...: unpackof contracts.MessageArguments(T)
     ): (("sent", nil) | ("full" | "closed", T))
+end
 
-    function close(takes self): nil
-        @nosuspend do
-            self._close(self._state)
-        end
+function Sender.close(takes self): nil
+    @nosuspend do
+        self._close(self._state)
     end
 end
 
@@ -66,10 +66,10 @@ export record Receiver<T> is own.Closeable
     --- end
     --- ```
     tryreceive: @nosuspend function(borrows self: Receiver<T>): (("value", T) | ("empty" | "closed", nil))
+end
 
-    function close(takes self): nil
-        @nosuspend do
-            self._close(self._state)
-        end
+function Receiver.close(takes self): nil
+    @nosuspend do
+        self._close(self._state)
     end
 end

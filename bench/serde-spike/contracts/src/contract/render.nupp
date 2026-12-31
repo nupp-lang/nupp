@@ -2,19 +2,19 @@ import contract.dispatch
 
 local record Output<M is dispatch.Member> is dispatch.Writer<M>
     parts: {string}
+end
 
-    function string(self, member: M, borrows value: string): nil
-        self.parts[#self.parts + 1] = member.name .. "=" .. value
-    end
+function Output.string(self, member: M, borrows value: string): nil
+    self.parts[#self.parts + 1] = member.name .. "=" .. value
 end
 
 local record Render<T> is dispatch.Consumer<T, T, string>
+end
 
-    function apply<M is dispatch.Member>(self, adapter: dispatch.Adapter<T, M>, borrows value: T): string
-        local out = Output<M>(parts = {})
-        adapter:write(value, out)
-        return table.concat(out.parts)
-    end
+function Render.apply<M is dispatch.Member>(self, adapter: dispatch.Adapter<T, M>, borrows value: T): string
+    local out = Output<M>(parts = {})
+    adapter:write(value, out)
+    return table.concat(out.parts)
 end
 
 export function render<T>(binding: dispatch.Binding<T>, borrows value: T): string

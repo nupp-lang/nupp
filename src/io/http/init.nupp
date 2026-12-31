@@ -102,7 +102,10 @@ export nupp.io.http.{
 
 export interface Client is http.Client
     --- Opens an owned client using the selected HTTP provider.
-    function create(options: http.Options?): Client
-        return http.newClient(options)
-    end
+    create: function(options: http.Options?): Client
+end
+
+@default
+function Client.create(options: http.Options?): Client
+    return http.newClient(options)
 end

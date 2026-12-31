@@ -25,11 +25,11 @@ end
 export record CompileError
     --- Every error, warning and note.
     diagnostics: Diagnostics
+end
 
-    --- The text report.
-    function __tostring(self): string
-        return tostring(self.diagnostics)
-    end
+--- The text report.
+function CompileError.__tostring(self): string
+    return tostring(self.diagnostics)
 end
 
 -- A unit's code in this program: what starts an instance of it, and what is wrong
@@ -67,20 +67,20 @@ export record Unit<T, I>
     diagnostics: Diagnostics
 
     @private key: string
+end
 
-    --- Runs the source in a fresh instance and returns its value: an expression's or
-    --- a `return`'s, or a module's exports.
-    ---
-    --- What the source raises, this raises.
-    ---
-    --- @param imports a value for each import the interfaces declare
-    --- @raises string when an import is missing or has another type, or when this unit
-    ---     came from a save and the program has not compiled its source
-    function run(self, imports: I): T
-        local start = starter(self.key, imports)
+--- Runs the source in a fresh instance and returns its value: an expression's or
+--- a `return`'s, or a module's exports.
+---
+--- What the source raises, this raises.
+---
+--- @param imports a value for each import the interfaces declare
+--- @raises string when an import is missing or has another type, or when this unit
+---     came from a save and the program has not compiled its source
+function Unit.run(self, imports: I): T
+    local start = starter(self.key, imports)
 
-        return start(imports) as T
-    end
+    return start(imports) as T
 end
 
 -- The compiler. A program that calls these is packaged with it where it can be.

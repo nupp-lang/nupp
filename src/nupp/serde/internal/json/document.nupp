@@ -7,13 +7,13 @@ import nupp.serde.internal.value
 export record FieldName is value.WireField
     --- The member name from the JSON object, with its escapes decoded.
     @readonly name: string
+end
 
-    --- Returns the name, for messages such as an unknown member's.
-    ---
-    --- @return the member name
-    function diagnosticlabel(self): string
-        return self.name
-    end
+--- Returns the name, for messages such as an unknown member's.
+---
+--- @return the member name
+function FieldName.diagnosticlabel(self): string
+    return self.name
 end
 
 --- Returns the JSON member name of a wire field.
@@ -31,137 +31,137 @@ export record Contents is value.DocumentReader
     @private @readonly cursor: syntax.Cursor
     @private @readonly sourceContext: value.Context?
     @private expired: boolean
+end
 
-    function live(self): nil
-        if self.expired then
-            error("document reader scope has expired", 2)
+function Contents.live(self): nil
+    if self.expired then
+        error("document reader scope has expired", 2)
+    end
+end
+
+function Contents.context(self): value.Context?
+    self:live()
+    return self.sourceContext
+end
+
+function Contents.kind(self): value.Kind
+    self:live()
+    local token = self.cursor:peek()
+    if token == "object" then
+        return "structure"
+    elseif token == "array" then
+        return "list"
+    elseif token == "number" then
+        return "numbertoken"
+    elseif token == "boolean" then
+        return "bool"
+    else
+        return token
+    end
+end
+
+function Contents.readnull(exclusive self): nil
+    self:live()
+    self.cursor:readNull()
+end
+
+function Contents.readbool(exclusive self): boolean
+    self:live()
+    return self.cursor:readBoolean()
+end
+
+function Contents.readnumbertoken(exclusive self): string
+    self:live()
+    return self.cursor:readNumber()
+end
+
+function Contents.readstring(exclusive self): string
+    self:live()
+    return self.cursor:readString()
+end
+
+function Contents.readbytes(exclusive self): string
+    error("JSON bytes require model context", 2)
+end
+
+function Contents.readtimestamp(exclusive self): value.Timestamp
+    error("JSON timestamps require model context", 2)
+end
+
+function Contents.readinteger(exclusive self): value.Integer
+    error("JSON integer width requires model context", 2)
+end
+
+function Contents.readdecimal(exclusive self): value.Decimal
+    error("JSON decimal interpretation requires model context", 2)
+end
+
+function Contents.readfloat(exclusive self): value.Float
+    error("JSON float width requires model context", 2)
+end
+
+function Contents.readbiginteger(exclusive self): string
+    error("JSON big integer interpretation requires model context", 2)
+end
+
+function Contents.readatom(exclusive self): value.Atom
+    error("JSON atoms require model context", 2)
+end
+
+function Contents.readdocument<D>(exclusive self, adapter: value.DocumentAdapter<D>): D
+    error("JSON document boundaries require model context", 2)
+end
+
+function Contents.readtuple<S>(exclusive self, exclusive state: S, consume: value.DocumentElement<S>): nil
+    error("JSON tuples require model context", 2)
+end
+
+function Contents.readunion<S>(exclusive self, exclusive state: S, consume: value.DocumentMember<S>): nil
+    error("JSON unions require model context", 2)
+end
+
+function Contents.readmap<S>(exclusive self, exclusive state: S, consume: value.DocumentEntry<S>): nil
+    error("JSON typed maps require model context", 2)
+end
+
+function Contents.readlist<S>(exclusive self, exclusive state: S, consume: value.DocumentElement<S>): nil
+    self:live()
+    self.cursor:start("array")
+    local index: integer = 0
+    while self.cursor:nextElement() do
+        index += 1
+        local mark = self.cursor:mark()
+        local child = Contents(cursor = self.cursor, sourceContext = self.sourceContext, expired = false)
+        local ok, problem = pcall(consume.apply, consume, state, index, child)
+        child.expired = true
+        if not ok then
+            error(problem, 0)
         end
+        self.cursor:consumed(mark)
     end
+end
 
-    function context(self): value.Context?
-        self:live()
-        return self.sourceContext
-    end
-
-    function kind(self): value.Kind
-        self:live()
-        local token = self.cursor:peek()
-        if token == "object" then
-            return "structure"
-        elseif token == "array" then
-            return "list"
-        elseif token == "number" then
-            return "numbertoken"
-        elseif token == "boolean" then
-            return "bool"
-        else
-            return token
+function Contents.readstruct<S>(exclusive self, exclusive state: S, consume: value.DocumentMember<S>): nil
+    self:live()
+    self.cursor:start("object")
+    while true do
+        local key = self.cursor:nextKey()
+        if key == nil then
+            break
         end
-    end
-
-    function readnull(exclusive self): nil
-        self:live()
-        self.cursor:readNull()
-    end
-
-    function readbool(exclusive self): boolean
-        self:live()
-        return self.cursor:readBoolean()
-    end
-
-    function readnumbertoken(exclusive self): string
-        self:live()
-        return self.cursor:readNumber()
-    end
-
-    function readstring(exclusive self): string
-        self:live()
-        return self.cursor:readString()
-    end
-
-    function readbytes(exclusive self): string
-        error("JSON bytes require model context", 2)
-    end
-
-    function readtimestamp(exclusive self): value.Timestamp
-        error("JSON timestamps require model context", 2)
-    end
-
-    function readinteger(exclusive self): value.Integer
-        error("JSON integer width requires model context", 2)
-    end
-
-    function readdecimal(exclusive self): value.Decimal
-        error("JSON decimal interpretation requires model context", 2)
-    end
-
-    function readfloat(exclusive self): value.Float
-        error("JSON float width requires model context", 2)
-    end
-
-    function readbiginteger(exclusive self): string
-        error("JSON big integer interpretation requires model context", 2)
-    end
-
-    function readatom(exclusive self): value.Atom
-        error("JSON atoms require model context", 2)
-    end
-
-    function readdocument<D>(exclusive self, adapter: value.DocumentAdapter<D>): D
-        error("JSON document boundaries require model context", 2)
-    end
-
-    function readtuple<S>(exclusive self, exclusive state: S, consume: value.DocumentElement<S>): nil
-        error("JSON tuples require model context", 2)
-    end
-
-    function readunion<S>(exclusive self, exclusive state: S, consume: value.DocumentMember<S>): nil
-        error("JSON unions require model context", 2)
-    end
-
-    function readmap<S>(exclusive self, exclusive state: S, consume: value.DocumentEntry<S>): nil
-        error("JSON typed maps require model context", 2)
-    end
-
-    function readlist<S>(exclusive self, exclusive state: S, consume: value.DocumentElement<S>): nil
-        self:live()
-        self.cursor:start("array")
-        local index: integer = 0
-        while self.cursor:nextElement() do
-            index += 1
-            local mark = self.cursor:mark()
-            local child = Contents(cursor = self.cursor, sourceContext = self.sourceContext, expired = false)
-            local ok, problem = pcall(consume.apply, consume, state, index, child)
-            child.expired = true
-            if not ok then
-                error(problem, 0)
-            end
-            self.cursor:consumed(mark)
+        local mark = self.cursor:mark()
+        local child = Contents(cursor = self.cursor, sourceContext = self.sourceContext, expired = false)
+        local ok, problem = pcall(consume.apply, consume, state, key, child)
+        child.expired = true
+        if not ok then
+            error(problem, 0)
         end
+        self.cursor:consumed(mark)
     end
+end
 
-    function readstruct<S>(exclusive self, exclusive state: S, consume: value.DocumentMember<S>): nil
-        self:live()
-        self.cursor:start("object")
-        while true do
-            local key = self.cursor:nextKey()
-            if key == nil then
-                break
-            end
-            local mark = self.cursor:mark()
-            local child = Contents(cursor = self.cursor, sourceContext = self.sourceContext, expired = false)
-            local ok, problem = pcall(consume.apply, consume, state, key, child)
-            child.expired = true
-            if not ok then
-                error(problem, 0)
-            end
-            self.cursor:consumed(mark)
-        end
-    end
-
-    function expire(self): nil
-        self.expired = true
-    end
+function Contents.expire(self): nil
+    self.expired = true
 end
 
 export record Unknown is value.UnknownReader
@@ -169,42 +169,42 @@ export record Unknown is value.UnknownReader
     @private @readonly sourceContext: value.Context?
     @private expired: boolean
     @private used: boolean
+end
 
-    function live(self): nil
-        if self.expired then
-            error("unknown reader scope has expired", 2)
-        end
-        if self.used then
-            error("unknown value has already been consumed", 2)
-        end
-        self.used = true
+function Unknown.live(self): nil
+    if self.expired then
+        error("unknown reader scope has expired", 2)
+    end
+    if self.used then
+        error("unknown value has already been consumed", 2)
+    end
+    self.used = true
+end
+
+function Unknown.skipvalue(exclusive self): nil
+    self:live()
+    self.cursor:skipValue()
+end
+
+function Unknown.capturevalue<D>(exclusive self, adapter: value.DocumentAdapter<D>): D
+    self:live()
+    local mark = self.cursor:mark()
+    local child = Contents(cursor = self.cursor, sourceContext = self.sourceContext, expired = false)
+    local ok, result = pcall(adapter.readcontents, adapter, child)
+    child:expire()
+    if not ok then
+        error(result, 0)
+    end
+    local complete, problem = pcall(self.cursor.consumed, self.cursor, mark)
+    if not complete then
+        error(publication.discardfailed(adapter, result as D, problem), 0)
     end
 
-    function skipvalue(exclusive self): nil
-        self:live()
-        self.cursor:skipValue()
-    end
+    return result as D
+end
 
-    function capturevalue<D>(exclusive self, adapter: value.DocumentAdapter<D>): D
-        self:live()
-        local mark = self.cursor:mark()
-        local child = Contents(cursor = self.cursor, sourceContext = self.sourceContext, expired = false)
-        local ok, result = pcall(adapter.readcontents, adapter, child)
-        child:expire()
-        if not ok then
-            error(result, 0)
-        end
-        local complete, problem = pcall(self.cursor.consumed, self.cursor, mark)
-        if not complete then
-            error(publication.discardfailed(adapter, result as D, problem), 0)
-        end
-
-        return result as D
-    end
-
-    function expire(self): nil
-        self.expired = true
-    end
+function Unknown.expire(self): nil
+    self.expired = true
 end
 
 export function contents(cursor: syntax.Cursor, context: value.Context?): Contents

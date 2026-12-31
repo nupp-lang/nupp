@@ -20,44 +20,44 @@ export record MacFormat
     @readonly digestsize: integer
 
     @private implementation: macprovider.Algorithm
+end
 
-    --- Creates independent owned state for this algorithm.
-    --- @param key raw authentication key bytes
-    --- @return the unfinished incremental context
-    function create(self, key: string): Mac
-        local state = self.implementation:create(key)
-        return context.wrap(state, self.name, self.digestsize)
+--- Creates independent owned state for this algorithm.
+--- @param key raw authentication key bytes
+--- @return the unfinished incremental context
+function MacFormat.create(self, key: string): Mac
+    local state = self.implementation:create(key)
+    return context.wrap(state, self.name, self.digestsize)
+end
+
+--- Computes a complete value and closes its context.
+--- @param key raw authentication key bytes
+--- @param bytes raw message bytes
+--- @return raw authentication tag bytes
+function MacFormat.compute(self, key: string, borrows bytes: string | Span<uint8>): string
+    local value: Mac = self:create(key)
+    if type(bytes) == "string" then
+        value:write(tostring(bytes))
+    else
+        value:writespan(bytes as Span<uint8>)
     end
 
-    --- Computes a complete value and closes its context.
-    --- @param key raw authentication key bytes
-    --- @param bytes raw message bytes
-    --- @return raw authentication tag bytes
-    function compute(self, key: string, borrows bytes: string | Span<uint8>): string
-        local value: Mac = self:create(key)
-        if type(bytes) == "string" then
-            value:write(tostring(bytes))
-        else
-            value:writespan(bytes as Span<uint8>)
-        end
+    return value:digest()
+end
 
-        return value:digest()
+--- Computes lowercase hexadecimal and closes its context.
+--- @param key raw authentication key bytes
+--- @param bytes raw message bytes
+--- @return lowercase hexadecimal authentication tag text
+function MacFormat.computehex(self, key: string, borrows bytes: string | Span<uint8>): string
+    local value: Mac = self:create(key)
+    if type(bytes) == "string" then
+        value:write(tostring(bytes))
+    else
+        value:writespan(bytes as Span<uint8>)
     end
 
-    --- Computes lowercase hexadecimal and closes its context.
-    --- @param key raw authentication key bytes
-    --- @param bytes raw message bytes
-    --- @return lowercase hexadecimal authentication tag text
-    function computehex(self, key: string, borrows bytes: string | Span<uint8>): string
-        local value: Mac = self:create(key)
-        if type(bytes) == "string" then
-            value:write(tostring(bytes))
-        else
-            value:writespan(bytes as Span<uint8>)
-        end
-
-        return value:hexdigest()
-    end
+    return value:hexdigest()
 end
 
 local EXPECTED: {[string]: integer} = {["hmac-sha256"] = 32}

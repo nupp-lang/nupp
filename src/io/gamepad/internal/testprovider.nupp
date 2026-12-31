@@ -24,60 +24,60 @@ export record Controller
     slotTable: table.Slots?
 
     levels: {[integer]: Levels}
+end
 
-    --- The slots the latest `open` made.
-    --- @raises string before any `open` has run
-    function opened(self): table.Slots
-        local held = self.slotTable
-        if held == nil then
-            error("io.gamepad.internal.testprovider: no io.gamepad.open has run", 3)
-        end
-
-        return held
+--- The slots the latest `open` made.
+--- @raises string before any `open` has run
+function Controller.opened(self): table.Slots
+    local held = self.slotTable
+    if held == nil then
+        error("io.gamepad.internal.testprovider: no io.gamepad.open has run", 3)
     end
 
-    --- Adds a pad and answers the slot it took.
-    function add(self, name: string): integer
-        local held = self:opened()
-        local levels = Levels(axes = {}, buttons = {})
-        local entry = held:add(name, |which| -> levels.axes[which] ?? 0.0, |which| -> levels.buttons[which] ?? false)
-        self.levels[entry.slot] = levels
+    return held
+end
 
-        return entry.slot
-    end
+--- Adds a pad and answers the slot it took.
+function Controller.add(self, name: string): integer
+    local held = self:opened()
+    local levels = Levels(axes = {}, buttons = {})
+    local entry = held:add(name, |which| -> levels.axes[which] ?? 0.0, |which| -> levels.buttons[which] ?? false)
+    self.levels[entry.slot] = levels
 
-    --- Removes the pad in `slot`.
-    function remove(self, slot: integer): nil
-        self.levels[slot] = nil
-        self:opened():remove(slot)
-    end
+    return entry.slot
+end
 
-    --- Holds `button` down on the pad in `slot`.
-    function press(self, slot: integer, button: types.Button): nil
-        local levels = self.levels[slot]
-        if levels ~= nil then
-            levels.buttons[button] = true
-        end
-        self:opened():press(slot, button, true)
-    end
+--- Removes the pad in `slot`.
+function Controller.remove(self, slot: integer): nil
+    self.levels[slot] = nil
+    self:opened():remove(slot)
+end
 
-    --- Lets `button` up on the pad in `slot`.
-    function release(self, slot: integer, button: types.Button): nil
-        local levels = self.levels[slot]
-        if levels ~= nil then
-            levels.buttons[button] = false
-        end
-        self:opened():press(slot, button, false)
+--- Holds `button` down on the pad in `slot`.
+function Controller.press(self, slot: integer, button: types.Button): nil
+    local levels = self.levels[slot]
+    if levels ~= nil then
+        levels.buttons[button] = true
     end
+    self:opened():press(slot, button, true)
+end
 
-    --- Moves `axis` of the pad in `slot` to `value`.
-    function move(self, slot: integer, axis: types.Axis, value: number): nil
-        local levels = self.levels[slot]
-        if levels ~= nil then
-            levels.axes[axis] = value
-        end
-        self:opened():move(slot, axis, value)
+--- Lets `button` up on the pad in `slot`.
+function Controller.release(self, slot: integer, button: types.Button): nil
+    local levels = self.levels[slot]
+    if levels ~= nil then
+        levels.buttons[button] = false
     end
+    self:opened():press(slot, button, false)
+end
+
+--- Moves `axis` of the pad in `slot` to `value`.
+function Controller.move(self, slot: integer, axis: types.Axis, value: number): nil
+    local levels = self.levels[slot]
+    if levels ~= nil then
+        levels.axes[axis] = value
+    end
+    self:opened():move(slot, axis, value)
 end
 
 --- Makes `io.gamepad.open` use the deterministic provider for the rest of the

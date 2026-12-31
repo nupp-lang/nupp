@@ -79,41 +79,42 @@ export record Plan<M is value.Member>
     @private @readonly omittedNames: {[string]: boolean}
     @private @readonly actions: {[M]: Selection}
     @private @readonly children: {[M]: Plan<M>}
-    function member(self, name: string): M?
-        return self.names[name]
-    end
+end
 
-    function key(self, member: M): values.EncodedString?
-        return self.keys[member]
-    end
+function Plan.member(self, name: string): M?
+    return self.names[name]
+end
 
-    function wireName(self, member: M): string?
-        return self.wireNames[member]
-    end
+function Plan.key(self, member: M): values.EncodedString?
+    return self.keys[member]
+end
 
-    function omitsName(self, name: string): boolean
-        return self.omittedNames[name] == true
-    end
+function Plan.wireName(self, member: M): string?
+    return self.wireNames[member]
+end
 
-    function action(self, member: M): Selection?
-        return self.actions[member]
-    end
+function Plan.omitsName(self, name: string): boolean
+    return self.omittedNames[name] == true
+end
 
-    function child(self, member: M): Plan<M>?
-        return self.children[member]
-    end
+function Plan.action(self, member: M): Selection?
+    return self.actions[member]
+end
 
-    function slot(self, index: integer): Plan<M>?
-        local child = self.description.children[index]
-        local plan = child ~= nil and self.children[child.member] or nil
-        if plan ~= nil then
-            return plan
-        end
-        if self.description.kind == "dynamic" then
-            return nil
-        else
-            error("missing container slot " .. tostring(index), 2)
-        end
+function Plan.child(self, member: M): Plan<M>?
+    return self.children[member]
+end
+
+function Plan.slot(self, index: integer): Plan<M>?
+    local child = self.description.children[index]
+    local plan = child ~= nil and self.children[child.member] or nil
+    if plan ~= nil then
+        return plan
+    end
+    if self.description.kind == "dynamic" then
+        return nil
+    else
+        error("missing container slot " .. tostring(index), 2)
     end
 end
 

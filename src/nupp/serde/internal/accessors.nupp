@@ -273,36 +273,36 @@ export record Builder<T is own.Copyable> is own.Closeable
     @private present: {[integer]: boolean}
     @private closed: boolean = false
     @private @readonly _type: (function(value: T): T)?
+end
 
-    --- Sets one constructor argument.
-    ---
-    --- The value is checked against the parameter's declared type here, so a
-    --- mismatch is reported at the parameter rather than at construction.
-    ---
-    --- @param parameter the parameter to set
-    --- @param value the argument
-    --- @raises string when the builder is closed, the parameter belongs to
-    ---     another access or is already set, or the value does not fit the
-    ---     parameter's type
-    function set(exclusive self, parameter: const Parameter, value: unknown): nil
-        assert(not self.closed, "construction is closed")
-        assert(parameter.owner == self.owner, "foreign construction parameter")
-        assert(not self.present[parameter.index], "duplicate construction parameter")
-        if not checkValue(self.info, parameter.typeindex, value, parameter.name, {}) then
-            fail(parameter.name, self.info.types[parameter.typeindex].kind)
-        end
-        self.values[parameter.index] = value
-        self.present[parameter.index] = true
+--- Sets one constructor argument.
+---
+--- The value is checked against the parameter's declared type here, so a
+--- mismatch is reported at the parameter rather than at construction.
+---
+--- @param parameter the parameter to set
+--- @param value the argument
+--- @raises string when the builder is closed, the parameter belongs to
+---     another access or is already set, or the value does not fit the
+---     parameter's type
+function Builder.set(exclusive self, parameter: const Parameter, value: unknown): nil
+    assert(not self.closed, "construction is closed")
+    assert(parameter.owner == self.owner, "foreign construction parameter")
+    assert(not self.present[parameter.index], "duplicate construction parameter")
+    if not checkValue(self.info, parameter.typeindex, value, parameter.name, {}) then
+        fail(parameter.name, self.info.types[parameter.typeindex].kind)
     end
+    self.values[parameter.index] = value
+    self.present[parameter.index] = true
+end
 
-    --- Drops the arguments collected so far.
-    ---
-    --- A closed builder can neither be set nor finished.
-    function close(takes self): nil
-        self.closed = true
-        self.values = {}
-        self.present = {}
-    end
+--- Drops the arguments collected so far.
+---
+--- A closed builder can neither be set nor finished.
+function Builder.close(takes self): nil
+    self.closed = true
+    self.values = {}
+    self.present = {}
 end
 
 --- A declaration's fields and constructor, as an external model sees them.
@@ -334,116 +334,116 @@ export record Access<T is own.Copyable>
     @private @readonly accessible: {[integer]: boolean}
     @private @readonly nestedCache: {[integer]: Access<unknown>}
     @private @readonly _type: (function(value: T): T)?
+end
 
-    --- Reads a field of a value, borrowed from it.
-    ---
-    --- @param value the value to read
-    --- @param field one of this access's fields
-    --- @return the field's value
-    --- @raises string when the field belongs to another access
-    function get(self, borrows value: T, field: const Field): unknown borrows (value)
-        assert(field.owner == self.owner, "foreign access field")
-        return (value as {[string]: unknown})[field.name]
+--- Reads a field of a value, borrowed from it.
+---
+--- @param value the value to read
+--- @param field one of this access's fields
+--- @return the field's value
+--- @raises string when the field belongs to another access
+function Access.get(self, borrows value: T, field: const Field): unknown borrows (value)
+    assert(field.owner == self.owner, "foreign access field")
+    return (value as {[string]: unknown})[field.name]
+end
+
+--- Starts constructing a value.
+---
+--- The builder is an owner: pass it to `finish`, or drop it to discard
+--- the arguments.
+---
+--- @return the builder
+--- @raises string when the declaration cannot be constructed; the message
+---     is the one `constructionerror` returns
+function Access.begin(self): Builder<T>
+    assert(self.constructionProblem == nil, self.constructionProblem)
+    return Builder<T>(owner = self.owner, info = self.info, values = {}, present = {})
+end
+
+--- Returns why the declaration cannot be constructed through this access.
+---
+--- The reported problems are an owning or generic declaration, a
+--- constructor that needs a factory, a parameter that is not plain or
+--- whose type cannot be checked at runtime, and metadata built by a
+--- compiler that predates ownership attestation. Each needs a
+--- construction adapter of its own, except the last, which needs a
+--- rebuild.
+---
+--- @return the problem, or nil when `begin` succeeds
+function Access.constructionerror(self): string?
+    return self.constructionProblem
+end
+
+--- Returns the access for a record or struct the declaration's storage
+--- reaches.
+---
+--- The access is cached, so asking twice for an index returns the same one.
+---
+--- @param index the nested declaration's position in `info.types`
+--- @return the nested declaration's access
+--- @raises string when the type is not reachable through readable storage,
+---     is not a record or struct, or has no runtime declaration
+function Access.nested(self, index: integer): Access<unknown>
+    assert(self.accessible[index], "type is not reachable through readable storage")
+    local cached = self.nestedCache[index]
+    if cached ~= nil then
+        return cached
     end
+    local target = assert(reflect.runtimetype(self.info, index), "nested declaration is not available")
+    local result = create<unknown>(target, self.info, index)
+    self.nestedCache[index] = result
 
-    --- Starts constructing a value.
-    ---
-    --- The builder is an owner: pass it to `finish`, or drop it to discard
-    --- the arguments.
-    ---
-    --- @return the builder
-    --- @raises string when the declaration cannot be constructed; the message
-    ---     is the one `constructionerror` returns
-    function begin(self): Builder<T>
-        assert(self.constructionProblem == nil, self.constructionProblem)
-        return Builder<T>(owner = self.owner, info = self.info, values = {}, present = {})
-    end
+    return result
+end
 
-    --- Returns why the declaration cannot be constructed through this access.
-    ---
-    --- The reported problems are an owning or generic declaration, a
-    --- constructor that needs a factory, a parameter that is not plain or
-    --- whose type cannot be checked at runtime, and metadata built by a
-    --- compiler that predates ownership attestation. Each needs a
-    --- construction adapter of its own, except the last, which needs a
-    --- rebuild.
-    ---
-    --- @return the problem, or nil when `begin` succeeds
-    function constructionerror(self): string?
-        return self.constructionProblem
-    end
-
-    --- Returns the access for a record or struct the declaration's storage
-    --- reaches.
-    ---
-    --- The access is cached, so asking twice for an index returns the same one.
-    ---
-    --- @param index the nested declaration's position in `info.types`
-    --- @return the nested declaration's access
-    --- @raises string when the type is not reachable through readable storage,
-    ---     is not a record or struct, or has no runtime declaration
-    function nested(self, index: integer): Access<unknown>
-        assert(self.accessible[index], "type is not reachable through readable storage")
-        local cached = self.nestedCache[index]
-        if cached ~= nil then
-            return cached
+--- Constructs the value from a builder and drops the builder.
+---
+--- An unset optional parameter takes a copy of the field's default, if
+--- any, when the declaration has no constructor of its own, and nil when
+--- it does.
+--- The constructed value is checked against the declaration before it is
+--- returned.
+---
+--- @param builder the builder from `begin`, transferred
+--- @return the value
+--- @raises string when the builder is closed or belongs to another access,
+---     a required parameter is unset, or an argument or the result does
+---     not fit its declared type
+function Access.finish(self, takes builder: Builder<T>): T
+    local state: Builder<T> = builder
+    assert(state.owner == self.owner, "foreign construction state")
+    assert(not state.closed, "construction is closed")
+    local arguments: any = {}
+    for _, parameter in ipairs(self.parameters) do
+        if not state.present[parameter.index] and not parameter.optional then
+            error("missing construction parameter: " .. parameter.name, 2)
         end
-        local target = assert(reflect.runtimetype(self.info, index), "nested declaration is not available")
-        local result = create<unknown>(target, self.info, index)
-        self.nestedCache[index] = result
-
-        return result
+        local value: any = state.values[parameter.index]
+        if not state.present[parameter.index] and self.constructorIndex == nil then
+            value = copyDefault(self.defaults[parameter.name])
+        end
+        if not checkValue(self.info, parameter.typeindex, value, parameter.name, {}) then
+            fail(parameter.name, self.info.types[parameter.typeindex].kind)
+        end
+        arguments[parameter.index] = value
     end
-
-    --- Constructs the value from a builder and drops the builder.
-    ---
-    --- An unset optional parameter takes a copy of the field's default, if
-    --- any, when the declaration has no constructor of its own, and nil when
-    --- it does.
-    --- The constructed value is checked against the declaration before it is
-    --- returned.
-    ---
-    --- @param builder the builder from `begin`, transferred
-    --- @return the value
-    --- @raises string when the builder is closed or belongs to another access,
-    ---     a required parameter is unset, or an argument or the result does
-    ---     not fit its declared type
-    function finish(self, takes builder: Builder<T>): T
-        local state: Builder<T> = builder
-        assert(state.owner == self.owner, "foreign construction state")
-        assert(not state.closed, "construction is closed")
-        local arguments: any = {}
+    local target: any = self.target
+    local value: any
+    if self.constructorIndex ~= nil then
+        local construct = target["__nuppCtor" .. tostring(self.constructorIndex)]
+        value = construct(table.unpack(arguments, 1, #self.parameters))
+    else
+        value = self.info.types[self.typeindex].kind == "struct" and target() or metatable.set({}, target)
         for _, parameter in ipairs(self.parameters) do
-            if not state.present[parameter.index] and not parameter.optional then
-                error("missing construction parameter: " .. parameter.name, 2)
-            end
-            local value: any = state.values[parameter.index]
-            if not state.present[parameter.index] and self.constructorIndex == nil then
-                value = copyDefault(self.defaults[parameter.name])
-            end
-            if not checkValue(self.info, parameter.typeindex, value, parameter.name, {}) then
-                fail(parameter.name, self.info.types[parameter.typeindex].kind)
-            end
-            arguments[parameter.index] = value
+            value[parameter.name] = arguments[parameter.index]
         end
-        local target: any = self.target
-        local value: any
-        if self.constructorIndex ~= nil then
-            local construct = target["__nuppCtor" .. tostring(self.constructorIndex)]
-            value = construct(table.unpack(arguments, 1, #self.parameters))
-        else
-            value = self.info.types[self.typeindex].kind == "struct" and target() or metatable.set({}, target)
-            for _, parameter in ipairs(self.parameters) do
-                value[parameter.name] = arguments[parameter.index]
-            end
-        end
-        if not checkValue(self.info, self.typeindex, value, self.info.name, {}) then
-            fail(self.info.name, "a constructed " .. self.info.types[self.typeindex].kind)
-        end
-        state:close()
-
-        return value as T
     end
+    if not checkValue(self.info, self.typeindex, value, self.info.name, {}) then
+        fail(self.info.name, "a constructed " .. self.info.types[self.typeindex].kind)
+    end
+    state:close()
+
+    return value as T
 end
 
 create = function<T is own.Copyable>(target: Type<T>, info: types.reflect.Info, index: integer): Access<T>

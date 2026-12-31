@@ -10,24 +10,25 @@ local events: {string} = {}
 
 local record Owned
     name: string
+end
 
-    constructor(self, name: string): affine(Owned, Owned.destroy)
-        self.name = name
-    end
+function Owned.constructor(self, name: string): affine(Owned, Owned.destroy)
+    self.name = name
+end
 
-    function destroy(takes self): nil
-        events[#events + 1] = "destroy " .. self.name
-    end
+function Owned.destroy(takes self): nil
+    events[#events + 1] = "destroy " .. self.name
 end
 
 local record Breaking
-    constructor(self): affine(Breaking, Breaking.destroy)
-    end
+end
 
-    function destroy(takes self): nil
-        events[#events + 1] = "destroy breaking"
-        error("cleanup failed", 0)
-    end
+function Breaking.constructor(self): affine(Breaking, Breaking.destroy)
+end
+
+function Breaking.destroy(takes self): nil
+    events[#events + 1] = "destroy breaking"
+    error("cleanup failed", 0)
 end
 
 local function fails(): nil

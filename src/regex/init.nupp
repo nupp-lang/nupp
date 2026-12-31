@@ -140,38 +140,38 @@ export record Match
     @private _regex: Regex
     @private _subject: string
     @private _slots: {integer}?
+end
 
-    --- The text a group matched, by number or name, or nil when the group
-    --- did not take part in the match. Group 0 is the whole match.
-    ---
-    --- @raises string when the group does not exist
-    function get(self, group: integer | string): string?
-        local first, last = self:span(group)
-        if first == nil or last == nil then
-            return nil
-        end
-
-        return string.sub(self._subject, first, last)
+--- The text a group matched, by number or name, or nil when the group
+--- did not take part in the match. Group 0 is the whole match.
+---
+--- @raises string when the group does not exist
+function Match.get(self, group: integer | string): string?
+    local first, last = self:span(group)
+    if first == nil or last == nil then
+        return nil
     end
 
-    --- The inclusive span of a group, or nil and nil when it did not take
-    --- part in the match.
-    ---
-    --- @raises string when the group does not exist
-    function span(self, group: integer | string): (integer?, integer?)
-        local index = groupindex(self._regex, group)
-        if index == 0 then
-            return self.start, self.stop
-        end
-        local slots = self._slots as {integer}
-        local first: integer = slots[2 * index + 1]
-        local last: integer = slots[2 * index + 2]
-        if first < 0 or last < 0 then
-            return nil, nil
-        end
+    return string.sub(self._subject, first, last)
+end
 
-        return first, last - 1
+--- The inclusive span of a group, or nil and nil when it did not take
+--- part in the match.
+---
+--- @raises string when the group does not exist
+function Match.span(self, group: integer | string): (integer?, integer?)
+    local index = groupindex(self._regex, group)
+    if index == 0 then
+        return self.start, self.stop
     end
+    local slots = self._slots as {integer}
+    local first: integer = slots[2 * index + 1]
+    local last: integer = slots[2 * index + 2]
+    if first < 0 or last < 0 then
+        return nil, nil
+    end
+
+    return first, last - 1
 end
 
 -- One piece of a replacement template: a literal, or a group by number or
@@ -326,273 +326,278 @@ export record Regex
 
     @private _worklimit: integer?
     @private _cancelled: (function(): boolean)?
+end
 
-    function _account(self): work.Account?
-        local limit = self._worklimit
-        if limit == nil and self._cancelled == nil then
-            return nil
-        end
-
-        return work.new(limit ?? math.maxinteger, self._cancelled)
+function Regex._account(self): work.Account?
+    local limit = self._worklimit
+    if limit == nil and self._cancelled == nil then
+        return nil
     end
 
-    -- The program, lowered on the first search with what lets a search skip
-    -- to where a match could start.
-    function _lowered(self): Program
-        local ast = self._ast
-        if ast ~= nil then
-            local program = compiler.lower(ast)
-            local strings = self.groups == 0 and literals.exact(program, prefilter.MAXFEW) or nil
-            if strings ~= nil then
-                self._exact = prefilter.strings(strings)
-            end
-            self._prefilter = prefilter.build(program)
-            self._program = program
-            self._ast = nil
-        end
+    return work.new(limit ?? math.maxinteger, self._cancelled)
+end
 
-        return self._program as Program
+-- The program, lowered on the first search with what lets a search skip
+-- to where a match could start.
+function Regex._lowered(self): Program
+    local ast = self._ast
+    if ast ~= nil then
+        local program = compiler.lower(ast)
+        local strings = self.groups == 0 and literals.exact(program, prefilter.MAXFEW) or nil
+        if strings ~= nil then
+            self._exact = prefilter.strings(strings)
+        end
+        self._prefilter = prefilter.build(program)
+        self._program = program
+        self._ast = nil
     end
 
-    -- A cursor for one pass of searches over a subject, or nil when the
-    -- pattern has nothing for one to remember.
-    function _cursor(self): Cursor?
-        self:_lowered()
-        local filter = self._exact ?? self._prefilter
-        if filter == nil then
-            return nil
-        end
+    return self._program as Program
+end
 
-        return prefilter.cursor(filter)
+-- A cursor for one pass of searches over a subject, or nil when the
+-- pattern has nothing for one to remember.
+function Regex._cursor(self): Cursor?
+    self:_lowered()
+    local filter = self._exact ?? self._prefilter
+    if filter == nil then
+        return nil
     end
 
-    -- The slots of the first match at or after `at`, every group's when
-    -- the pattern has groups, so a match never searches again. `cursor`
-    -- carries what earlier searches of `s` learned.
-    function _locate(self, s: string, at: integer, cursor: Cursor?): {integer}?
-        local program = self:_lowered()
-        local exact = self._exact
-        if exact ~= nil then
-            local position: integer = at
-            local remembered = cursor ?? prefilter.cursor(exact)
-            while true do
-                local found, which = prefilter.first(exact, remembered, s, position)
-                if found == 0 then
-                    return nil
-                end
-                if text.boundary(s, found) then
-                    return {found, found + #exact.needles[which]}
-                end
-                position = found + 1
-            end
-        end
-        local out: {integer} = {}
-        local slots = self.groups > 0 and program.slots or 2
-        local account = self:_account()
-        local forward = self:_dfas()
-        if forward ~= nil then
-            local stop = dfa.forward(forward, s, at, false, self._prefilter, cursor, account)
-            if stop == dfa.NOMATCH then
+    return prefilter.cursor(filter)
+end
+
+-- The slots of the first match at or after `at`, every group's when
+-- the pattern has groups, so a match never searches again. `cursor`
+-- carries what earlier searches of `s` learned.
+function Regex._locate(self, s: string, at: integer, cursor: Cursor?): {integer}?
+    local program = self:_lowered()
+    local exact = self._exact
+    if exact ~= nil then
+        local position: integer = at
+        local remembered = cursor ?? prefilter.cursor(exact)
+        while true do
+            local found, which = prefilter.first(exact, remembered, s, position)
+            if found == 0 then
                 return nil
             end
-            local first = stop >= 0 and dfa.backward(self._backward as Dfa, s, stop, at, account) or dfa.GAVEUP
-            if first >= 0 and (first < stop or text.boundary(s, first)) then
-                if self.groups == 0 then
-                    return {first, stop}
+            if text.boundary(s, found) then
+                return {found, found + #exact.needles[which]}
+            end
+            position = found + 1
+        end
+    end
+    local out: {integer} = {}
+    local slots = self.groups > 0 and program.slots or 2
+    local account = self:_account()
+    local forward = self:_dfas()
+    if forward ~= nil then
+        local stop = dfa.forward(forward, s, at, false, self._prefilter, cursor, account)
+        if stop == dfa.NOMATCH then
+            return nil
+        end
+        local first = stop >= 0 and dfa.backward(self._backward as Dfa, s, stop, at, account) or dfa.GAVEUP
+        if first >= 0 and (first < stop or text.boundary(s, first)) then
+            if self.groups == 0 then
+                return {first, stop}
+            end
+            if backtrack.fits(program, first, stop) then
+                local tracker = self._backtracker
+                if tracker == nil then
+                    tracker = backtrack.new()
+                    self._backtracker = tracker
                 end
-                if backtrack.fits(program, first, stop) then
-                    local tracker = self._backtracker
-                    if tracker == nil then
-                        tracker = backtrack.new()
-                        self._backtracker = tracker
-                    end
-                    if backtrack.search(program, tracker, s, first, stop, slots, out) then
-                        return out
-                    end
-                elseif pikevm.search(program, self._scratch, s, first, true, slots, out, account, nil, nil) then
+                if backtrack.search(program, tracker, s, first, stop, slots, out) then
                     return out
                 end
+            elseif pikevm.search(program, self._scratch, s, first, true, slots, out, account, nil, nil) then
+                return out
             end
-            self._gaveup += 1
         end
-        if pikevm.search(program, self._scratch, s, at, false, slots, out, account, self._prefilter, cursor) then
-            return out
+        self._gaveup += 1
+    end
+    if pikevm.search(program, self._scratch, s, at, false, slots, out, account, self._prefilter, cursor) then
+        return out
+    end
+
+    return nil
+end
+
+-- The forward DFA, building both on first use, or nil once they have
+-- given up too often.
+function Regex._dfas(self): Dfa?
+    if self._gaveup > 4 then
+        return nil
+    end
+    local forward = self._forward
+    if forward == nil then
+        forward = dfa.new(self:_lowered(), false)
+        self._forward = forward
+        self._backward = dfa.new(self:_lowered(), true)
+    end
+
+    return forward
+end
+
+function Regex._match(self, s: string, out: {integer}): Match
+    local first = out[1]
+    local after = out[2]
+    return Match(
+        start = first,
+        stop = after - 1,
+        text = string.sub(s, first, after - 1),
+        _regex = self,
+        _subject = s,
+        _slots = self.groups > 0 and out or nil
+    )
+end
+
+--- Whether the pattern matches anywhere in `s` at or after `init`.
+---
+--- @raises string when `init` is not an integer, or the search exceeds its work
+---     limit
+function Regex.test(self, s: string, init: integer?): boolean
+    local at = position(s, init)
+    local cursor = self:_cursor()
+    if self._exact ~= nil then
+        return self:_locate(s, at, cursor) ~= nil
+    end
+    local account = self:_account()
+    local forward = self:_dfas()
+    if forward ~= nil then
+        local stop = dfa.forward(forward, s, at, true, self._prefilter, cursor, account)
+        if stop == dfa.NOMATCH then
+            return false
+        elseif stop >= 0 and text.boundary(s, stop) then
+            return true
+        end
+        self._gaveup += 1
+    end
+
+    return pikevm.search(self:_lowered(), self._scratch, s, at, false, 0, {}, account, self._prefilter, cursor)
+end
+
+--- The first match in `s` at or after `init`, or nil.
+---
+--- @raises string when `init` is not an integer, or the search exceeds its work
+---     limit
+function Regex.find(self, s: string, init: integer?): Match?
+    local out = self:_locate(s, position(s, init), self:_cursor())
+    if out == nil then
+        return nil
+    end
+
+    return self:_match(s, out)
+end
+
+--- Every non-overlapping match in `s` at or after `init`, in order.
+---
+--- @raises string when `init` is not an integer, or a search exceeds its work limit
+function Regex.each(self, s: string, init: integer?): function(): Match?
+    local at = position(s, init)
+    local lastend: integer = -1
+    local finished = false
+    local cursor = self:_cursor()
+
+    return function(): Match?
+        while not finished do
+            if at > #s + 1 then
+                finished = true
+                break
+            end
+            local out = self:_locate(s, at, cursor)
+            if out == nil then
+                finished = true
+                break
+            end
+            local after = out[2]
+            if out[1] == after and after == lastend then
+                at = text.advance(s, at)
+            else
+                at = after
+                lastend = after
+                return self:_match(s, out)
+            end
         end
 
         return nil
     end
+end
 
-    -- The forward DFA, building both on first use, or nil once they have
-    -- given up too often.
-    function _dfas(self): Dfa?
-        if self._gaveup > 4 then
-            return nil
-        end
-        local forward = self._forward
-        if forward == nil then
-            forward = dfa.new(self:_lowered(), false)
-            self._forward = forward
-            self._backward = dfa.new(self:_lowered(), true)
-        end
-
-        return forward
+--- Replaces matches in `s`, at most `n` of them when given, and answers
+--- the result and how many were replaced. `replacement` is a template,
+--- where `$1` or `${1}` is a group by number, `$name` or `${name}` one by
+--- name and `$$` a dollar sign, or a function from the match to its
+--- replacement. A group that did not take part is replaced by nothing.
+---
+--- @raises string when the replacement is neither a string nor a function, or a
+---     search exceeds its work limit
+function Regex.replace(
+    self,
+    s: string,
+    replacement: string | function(m: Match): string,
+    n: integer?
+): (string, integer)
+    local pieces: {Piece}? = nil
+    local callback: (function(m: Match): string)? = nil
+    if replacement is string then
+        pieces = template(replacement)
+    elseif type(replacement) == "function" then
+        callback = replacement as function(m: Match): string
+    else
+        error("regex: replacement must be a string or a function", 2)
     end
-
-    function _match(self, s: string, out: {integer}): Match
-        local first = out[1]
-        local after = out[2]
-        return Match(
-            start = first,
-            stop = after - 1,
-            text = string.sub(s, first, after - 1),
-            _regex = self,
-            _subject = s,
-            _slots = self.groups > 0 and out or nil
-        )
+    local out: {string} = {}
+    local last = 1
+    local count: integer = 0
+    if n ~= nil and n <= 0 then
+        return s, 0
     end
-
-    --- Whether the pattern matches anywhere in `s` at or after `init`.
-    ---
-    --- @raises string when `init` is not an integer, or the search exceeds its work
-    ---     limit
-    function test(self, s: string, init: integer?): boolean
-        local at = position(s, init)
-        local cursor = self:_cursor()
-        if self._exact ~= nil then
-            return self:_locate(s, at, cursor) ~= nil
-        end
-        local account = self:_account()
-        local forward = self:_dfas()
-        if forward ~= nil then
-            local stop = dfa.forward(forward, s, at, true, self._prefilter, cursor, account)
-            if stop == dfa.NOMATCH then
-                return false
-            elseif stop >= 0 and text.boundary(s, stop) then
-                return true
+    for m in self:each(s) do
+        out[#out + 1] = string.sub(s, last, m.start - 1)
+        if callback ~= nil then
+            local value = callback(m)
+            if type(value) ~= "string" then
+                error("regex: a replacement function must return a string", 2)
             end
-            self._gaveup += 1
-        end
-
-        return pikevm.search(self:_lowered(), self._scratch, s, at, false, 0, {}, account, self._prefilter, cursor)
-    end
-
-    --- The first match in `s` at or after `init`, or nil.
-    ---
-    --- @raises string when `init` is not an integer, or the search exceeds its work
-    ---     limit
-    function find(self, s: string, init: integer?): Match?
-        local out = self:_locate(s, position(s, init), self:_cursor())
-        if out == nil then
-            return nil
-        end
-
-        return self:_match(s, out)
-    end
-
-    --- Every non-overlapping match in `s` at or after `init`, in order.
-    ---
-    --- @raises string when `init` is not an integer, or a search exceeds its work limit
-    function each(self, s: string, init: integer?): function(): Match?
-        local at = position(s, init)
-        local lastend: integer = -1
-        local finished = false
-        local cursor = self:_cursor()
-
-        return function(): Match?
-            while not finished do
-                if at > #s + 1 then
-                    finished = true
-                    break
-                end
-                local out = self:_locate(s, at, cursor)
-                if out == nil then
-                    finished = true
-                    break
-                end
-                local after = out[2]
-                if out[1] == after and after == lastend then
-                    at = text.advance(s, at)
-                else
-                    at = after
-                    lastend = after
-                    return self:_match(s, out)
-                end
-            end
-
-            return nil
-        end
-    end
-
-    --- Replaces matches in `s`, at most `n` of them when given, and answers
-    --- the result and how many were replaced. `replacement` is a template,
-    --- where `$1` or `${1}` is a group by number, `$name` or `${name}` one by
-    --- name and `$$` a dollar sign, or a function from the match to its
-    --- replacement. A group that did not take part is replaced by nothing.
-    ---
-    --- @raises string when the replacement is neither a string nor a function, or a
-    ---     search exceeds its work limit
-    function replace(self, s: string, replacement: string | function(m: Match): string, n: integer?): (string, integer)
-        local pieces: {Piece}? = nil
-        local callback: (function(m: Match): string)? = nil
-        if replacement is string then
-            pieces = template(replacement)
-        elseif type(replacement) == "function" then
-            callback = replacement as function(m: Match): string
+            out[#out + 1] = value
         else
-            error("regex: replacement must be a string or a function", 2)
+            out[#out + 1] = expand(m, pieces as {Piece})
         end
-        local out: {string} = {}
-        local last = 1
-        local count: integer = 0
-        if n ~= nil and n <= 0 then
-            return s, 0
+        last = m.stop + 1
+        count += 1
+        if n ~= nil and count >= n then
+            break
         end
-        for m in self:each(s) do
-            out[#out + 1] = string.sub(s, last, m.start - 1)
-            if callback ~= nil then
-                local value = callback(m)
-                if type(value) ~= "string" then
-                    error("regex: a replacement function must return a string", 2)
-                end
-                out[#out + 1] = value
-            else
-                out[#out + 1] = expand(m, pieces as {Piece})
-            end
-            last = m.stop + 1
-            count += 1
-            if n ~= nil and count >= n then
-                break
-            end
-        end
-        if count == 0 then
-            return s, 0
-        end
-        out[#out + 1] = string.sub(s, last)
-
-        return table.concat(out), count
     end
+    if count == 0 then
+        return s, 0
+    end
+    out[#out + 1] = string.sub(s, last)
 
-    --- The pieces of `s` between matches, at most `n` of them when given, the
-    --- last holding the rest of `s`.
-    ---
-    --- @raises string when a search exceeds its work limit
-    function split(self, s: string, n: integer?): {string}
-        local out: {string} = {}
-        if n ~= nil and n <= 0 then
-            return out
-        end
-        local last = 1
-        for m in self:each(s) do
-            if n ~= nil and #out >= n - 1 then
-                break
-            end
-            out[#out + 1] = string.sub(s, last, m.start - 1)
-            last = m.stop + 1
-        end
-        out[#out + 1] = string.sub(s, last)
+    return table.concat(out), count
+end
 
+--- The pieces of `s` between matches, at most `n` of them when given, the
+--- last holding the rest of `s`.
+---
+--- @raises string when a search exceeds its work limit
+function Regex.split(self, s: string, n: integer?): {string}
+    local out: {string} = {}
+    if n ~= nil and n <= 0 then
         return out
     end
+    local last = 1
+    for m in self:each(s) do
+        if n ~= nil and #out >= n - 1 then
+            break
+        end
+        out[#out + 1] = string.sub(s, last, m.start - 1)
+        last = m.stop + 1
+    end
+    out[#out + 1] = string.sub(s, last)
+
+    return out
 end
 
 groupindex = function(self: Regex, group: integer | string): integer

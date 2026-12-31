@@ -62,10 +62,6 @@ local record Engine is streaming.Hasher
     @private tail: string
     @private low: integer
     @private high: integer
-    update: function(self: Engine, bytes: string): streaming.Hasher
-    digest: function(self: Engine): string
-    hex: function(self: Engine): string
-    writeDigest: function(self: Engine, exclusive destination: span.ByteWriteSpan): nil
 end
 
 local function readWord(bytes: string, at: integer, little: boolean): integer
@@ -185,7 +181,7 @@ local function compress(self: Engine, bytes: string, offset: integer): nil
     end
 end
 
-function Engine.update(self: Engine, bytes: string): streaming.Hasher
+function Engine.update(self, bytes: string): streaming.Hasher
     local block = self.name == "sha512" and 128 or 64
     local length = self.low + #bytes
     self.low = length % 4294967296
@@ -242,7 +238,7 @@ local function finish(self: Engine): nil
     self.tail = ""
 end
 
-function Engine.writeDigest(self: Engine, exclusive destination: span.ByteWriteSpan): nil
+function Engine.writeDigest(self, exclusive destination: span.ByteWriteSpan): nil
     finish(self)
     local little = self.name == "md5"
     for word = 1, #self.state do
@@ -254,7 +250,7 @@ function Engine.writeDigest(self: Engine, exclusive destination: span.ByteWriteS
     end
 end
 
-function Engine.digest(self: Engine): string
+function Engine.digest(self): string
     finish(self)
     local bytes: {string} = {}
     for _, word in ipairs(self.state) do
@@ -264,7 +260,7 @@ function Engine.digest(self: Engine): string
     return table.concat(bytes)
 end
 
-function Engine.hex(self: Engine): string
+function Engine.hex(self): string
     return encoding.hexencode(self:digest())
 end
 

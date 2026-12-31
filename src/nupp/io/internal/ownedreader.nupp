@@ -23,100 +23,100 @@ local record MemoryReader is Reader
     @private _length: integer
     @private _at: integer
     @private _closed: boolean
+end
 
-    function read(exclusive self, count: integer): (string?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local wanted = positive(count, "Reader:read count", 2)
-        local taking = math.min(wanted, self._length - self._at) as integer
-        local bytes: string
-        @unsafe do
-            local root = borrowFrom(self._data as voidptr, self)
-            bytes = storage.string((root as uint8*) + self._at, taking)
-        end
-        self._at = self._at + taking
+function MemoryReader.read(exclusive self, count: integer): (string?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local wanted = positive(count, "Reader:read count", 2)
+    local taking = math.min(wanted, self._length - self._at) as integer
+    local bytes: string
+    @unsafe do
+        local root = borrowFrom(self._data as voidptr, self)
+        bytes = storage.string((root as uint8*) + self._at, taking)
+    end
+    self._at = self._at + taking
 
-        return bytes, nil
+    return bytes, nil
+end
+
+function MemoryReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local wanted: integer
+    do
+        local output = destination as span.WriteSpan<uint8>
+        wanted = positive(#output, "Reader:readspan destination length", 2)
+    end
+    local taking = math.min(wanted, self._length - self._at) as integer
+    local pointer = destination:ref()
+    @unsafe do
+        local root = borrowFrom(self._data as voidptr, self)
+        storage.copy(pointer, (root as uint8*) + self._at, taking)
+    end
+    self._at = self._at + taking
+
+    return taking, nil
+end
+
+function MemoryReader.readinto(
+    exclusive self,
+    exclusive destination: Buffer,
+    offset: integer?,
+    count: integer?
+): (integer?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local from = integer_(offset or 0, "Reader:readinto offset", 2)
+    local wanted = positive(count or DEFAULT_READ, "Reader:readinto count", 2)
+    local taking = math.min(wanted, self._length - self._at) as integer
+    if taking == 0 then
+        return 0, nil
+    end
+    local lease = internal.bytes.reserveAt(destination, from, wanted)
+    do
+        local output = lease:span()
+        local _read, _reason = self:readspan(output)
+        own.drop(output)
+    end
+    lease:commit(taking)
+
+    return taking, nil
+end
+
+function MemoryReader.transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
+    if self._closed then
+        return nil, "the reader is closed"
+    end
+    local source = span.fromcarray(self._data, self._length)
+    local total: integer = 0
+    while self._at < self._length do
+        local rest = source:slice(self._at + 1, self._length)
+        local written, reason = destination:writespan(rest)
+        if written == nil then
+            return nil, reason
+        end
+        if written % 1 ~= 0 or written < 1 or written > #rest then
+            return nil, "writer made invalid transfer progress"
+        end
+        self._at = self._at + written
+        total = total + written
     end
 
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local wanted: integer
-        do
-            local output = destination as span.WriteSpan<uint8>
-            wanted = positive(#output, "Reader:readspan destination length", 2)
-        end
-        local taking = math.min(wanted, self._length - self._at) as integer
-        local pointer = destination:ref()
-        @unsafe do
-            local root = borrowFrom(self._data as voidptr, self)
-            storage.copy(pointer, (root as uint8*) + self._at, taking)
-        end
-        self._at = self._at + taking
+    return total, nil
+end
 
-        return taking, nil
-    end
-
-    function readinto(
-        exclusive self,
-        exclusive destination: Buffer,
-        offset: integer?,
-        count: integer?
-    ): (integer?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local from = integer_(offset or 0, "Reader:readinto offset", 2)
-        local wanted = positive(count or DEFAULT_READ, "Reader:readinto count", 2)
-        local taking = math.min(wanted, self._length - self._at) as integer
-        if taking == 0 then
-            return 0, nil
-        end
-        local lease = internal.bytes.reserveAt(destination, from, wanted)
-        do
-            local output = lease:span()
-            local _read, _reason = self:readspan(output)
-            own.drop(output)
-        end
-        lease:commit(taking)
-
-        return taking, nil
-    end
-
-    function transferto(exclusive self, exclusive destination: Writer): (integer?, string?)
-        if self._closed then
-            return nil, "the reader is closed"
-        end
-        local source = span.fromcarray(self._data, self._length)
-        local total: integer = 0
-        while self._at < self._length do
-            local rest = source:slice(self._at + 1, self._length)
-            local written, reason = destination:writespan(rest)
-            if written == nil then
-                return nil, reason
-            end
-            if written % 1 ~= 0 or written < 1 or written > #rest then
-                return nil, "writer made invalid transfer progress"
-            end
-            self._at = self._at + written
-            total = total + written
-        end
-
-        return total, nil
-    end
-
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        state._closed = true
-        state._length = 0
-        (state as any)._data = nil
-        if state._owner ~= nil then
-            bufferstate.close(state._owner)
-            state._owner = nil
-        end
+function MemoryReader.close(takes self): nil
+    local state = @unsafe own.release(self)
+    state._closed = true
+    state._length = 0
+    (state as any)._data = nil
+    if state._owner ~= nil then
+        bufferstate.close(state._owner)
+        state._owner = nil
     end
 end
 

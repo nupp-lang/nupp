@@ -256,10 +256,10 @@ end
 function M.recordsWithConstructorsBuildThroughThem(): nil
     local record Clamped
         value: integer
+    end
 
-        constructor(self, value: integer)
-            self.value = math.min(value, 10)
-        end
+    function Clamped.constructor(self, value: integer)
+        self.value = math.min(value, 10)
     end
     local codec = xml.codec(Clamped)
     assert(codec:decode("<Clamped><value>99</value></Clamped>").value == 10)

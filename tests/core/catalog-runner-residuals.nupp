@@ -28,9 +28,10 @@ end
 local closed = 0
 
 local record Token is own.Closeable
-    function close(takes self): nil
-        closed = closed + 1
-    end
+end
+
+function Token.close(takes self): nil
+    closed = closed + 1
 end
 
 -- A switch whose arms are do bodies with locals and branches before the yield.

@@ -378,40 +378,41 @@ end
 -- Builds plain values; `null` is what a null decodes to, and nil drops it.
 local record ValueBuilder is Builder
     null: any
-    function scalar(self, kind: resolve.Kind, value: any): any
-        if kind == "null" then
-            return self.null
-        else
-            return value
+end
+
+function ValueBuilder.scalar(self, kind: resolve.Kind, value: any): any
+    if kind == "null" then
+        return self.null
+    else
+        return value
+    end
+end
+
+function ValueBuilder.sequence(self, elements: {any}, count: integer): any
+    local result: {any} = {}
+    for index = 1, count do
+        local element = elements[index]
+        if element ~= nil then
+            result[#result + 1] = element
         end
     end
 
-    function sequence(self, elements: {any}, count: integer): any
-        local result: {any} = {}
-        for index = 1, count do
-            local element = elements[index]
-            if element ~= nil then
-                result[#result + 1] = element
-            end
+    return json.values.asarray(result)
+end
+
+function ValueBuilder.mapping(self, keys: {any}, values: {any}, count: integer): any
+    local result: {[any]: any} = {}
+    for index = 1, count do
+        local value = values[index]
+        if value ~= nil then
+            result[keys[index]] = value
         end
-
-        return json.values.asarray(result)
     end
 
-    function mapping(self, keys: {any}, values: {any}, count: integer): any
-        local result: {[any]: any} = {}
-        for index = 1, count do
-            local value = values[index]
-            if value ~= nil then
-                result[keys[index]] = value
-            end
-        end
+    return json.values.asobject(result)
+end
 
-        return json.values.asobject(result)
-    end
-
-    function locate(self, value: any, at: Location): nil
-    end
+function ValueBuilder.locate(self, value: any, at: Location): nil
 end
 
 --- Builds plain Lua values: tables marked as sequences and mappings, nil or
@@ -423,67 +424,66 @@ end
 -- Builds documents, and remembers where each collection's started.
 local record DocumentBuilder is Builder
     locations: {[any]: Location}
-    function scalar(self, kind: resolve.Kind, value: any): any
-        if kind == "null" then
-            return document.null()
-        elseif kind == "boolean" then
-            return document.bool(value as boolean)
-        elseif kind == "integer" then
-            return document.integer(internal.value.Integer(decimal = tostring(value), width = 64, signed = true))
-        elseif kind == "float" then
-            return document.float(internal.value.Float(value = value as number, width = 64))
-        else
-            return document.string(value as string)
-        end
+end
+
+function DocumentBuilder.scalar(self, kind: resolve.Kind, value: any): any
+    if kind == "null" then
+        return document.null()
+    elseif kind == "boolean" then
+        return document.bool(value as boolean)
+    elseif kind == "integer" then
+        return document.integer(internal.value.Integer(decimal = tostring(value), width = 64, signed = true))
+    elseif kind == "float" then
+        return document.float(internal.value.Float(value = value as number, width = 64))
+    else
+        return document.string(value as string)
+    end
+end
+
+function DocumentBuilder.sequence(self, elements: {any}, count: integer): any
+    local list: {document.Document} = {}
+    for index = 1, count do
+        list[index] = elements[index] as document.Document
     end
 
-    function sequence(self, elements: {any}, count: integer): any
-        local list: {document.Document} = {}
-        for index = 1, count do
-            list[index] = elements[index] as document.Document
-        end
+    return document.list(list)
+end
 
-        return document.list(list)
+function DocumentBuilder.mapping(self, keys: {any}, values: {any}, count: integer): any
+    local named = true
+    for index = 1, count do
+        if type(keys[index]) ~= "string" then
+            named = false
+            break
+        end
+    end
+    if named then
+        local entries: {document.Entry} = {}
+        for index = 1, count do
+            entries[index] = document.Entry(name = keys[index] as string, value = values[index] as document.Document)
+        end
+        return document.object(entries)
+    end
+    local entries: {document.MapEntry} = {}
+    for index = 1, count do
+        local name = keys[index]
+        local kind: resolve.Kind = math.type(name) == "integer" and "integer"
+            or type(name) == "boolean" and "boolean"
+            or "string"
+        entries[
+            index
+        ] = document.MapEntry(
+            key = self:scalar(kind, name) as document.Document,
+            value = values[index] as document.Document
+        )
     end
 
-    function mapping(self, keys: {any}, values: {any}, count: integer): any
-        local named = true
-        for index = 1, count do
-            if type(keys[index]) ~= "string" then
-                named = false
-                break
-            end
-        end
-        if named then
-            local entries: {document.Entry} = {}
-            for index = 1, count do
-                entries[
-                    index
-                ] = document.Entry(name = keys[index] as string, value = values[index] as document.Document)
-            end
-            return document.object(entries)
-        end
-        local entries: {document.MapEntry} = {}
-        for index = 1, count do
-            local name = keys[index]
-            local kind: resolve.Kind = math.type(name) == "integer" and "integer"
-                or type(name) == "boolean" and "boolean"
-                or "string"
-            entries[
-                index
-            ] = document.MapEntry(
-                key = self:scalar(kind, name) as document.Document,
-                value = values[index] as document.Document
-            )
-        end
+    return document.map(entries)
+end
 
-        return document.map(entries)
-    end
-
-    function locate(self, value: any, at: Location): nil
-        if self.locations[value] == nil then
-            self.locations[value] = at
-        end
+function DocumentBuilder.locate(self, value: any, at: Location): nil
+    if self.locations[value] == nil then
+        self.locations[value] = at
     end
 end
 

@@ -71,14 +71,15 @@ local record Checked
     name: string
     @private secret: string
     callback: function(): string
-    constructor(self, input: string)
-        assert(input ~= "bad", "constructor rejected input")
-        calls += 1
-        self.name = input
-        self.secret = "secret"
-        self.callback = function(): string
-            return "default"
-        end
+end
+
+function Checked.constructor(self, input: string)
+    assert(input ~= "bad", "constructor rejected input")
+    calls += 1
+    self.name = input
+    self.secret = "secret"
+    self.callback = function(): string
+        return "default"
     end
 end
 local custom = serde.access(Checked)
@@ -98,9 +99,10 @@ assert(calls == 1)
 
 local record OptionalInput
     value: string = "field default"
-    constructor(self, value: string?)
-        self.value = value or "fallback"
-    end
+end
+
+function OptionalInput.constructor(self, value: string?)
+    self.value = value or "fallback"
 end
 local optional = serde.access(OptionalInput)
 assert(optional:finish(optional:begin()).value == "fallback")

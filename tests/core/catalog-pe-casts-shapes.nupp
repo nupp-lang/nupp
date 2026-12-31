@@ -4,18 +4,18 @@ export record Point
     x: integer
     y: integer = 7
     tags: {string} = {}
+end
 
-    function sum(self): integer
-        return self.x + self.y + #self.tags
-    end
+function Point.sum(self): integer
+    return self.x + self.y + #self.tags
 end
 
 -- An affine record, which closing releases.
 export record Handle is own.Closeable
     n: integer
+end
 
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        state.n = 0
-    end
+function Handle.close(takes self): nil
+    local state = @unsafe own.release(self)
+    state.n = 0
 end

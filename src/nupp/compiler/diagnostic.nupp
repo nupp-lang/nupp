@@ -59,11 +59,11 @@ export record Diagnostic
 
     --- The lint's name, when a lint said it.
     lint: string?
+end
 
-    --- What the text report prints for it, without color.
-    function __tostring(self): string
-        return diagnosticreport.text({self})
-    end
+--- What the text report prints for it, without color.
+function Diagnostic.__tostring(self): string
+    return diagnosticreport.text({self})
 end
 
 --- What a diagnostic can carry beside its message. A place in `related` or `fixes`

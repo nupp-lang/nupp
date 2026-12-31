@@ -33,28 +33,32 @@ local record Builder is own.Closeable
     token: string?
     created: serde.Timestamp?
     payload: serde.document.Document?
-    function close(takes self): nil
-        self.name, self.token, self.created, self.payload = nil, nil, nil, nil
-    end
 end
+
+function Builder.close(takes self): nil
+    self.name, self.token, self.created, self.payload = nil, nil, nil, nil
+end
+
 local record Construction is adapters.Construction<Request, Builder>
-    function begin(self): Builder
-        return Builder()
-    end
-
-    function finish(self, takes state: Builder): Request
-        local owned: Builder = state
-        local value = Request(
-            name = assert(owned.name),
-            token = assert(owned.token),
-            created = assert(owned.created),
-            payload = assert(owned.payload)
-        )
-        owned:close()
-
-        return value
-    end
 end
+
+function Construction.begin(self): Builder
+    return Builder()
+end
+
+function Construction.finish(self, takes state: Builder): Request
+    local owned: Builder = state
+    local value = Request(
+        name = assert(owned.name),
+        token = assert(owned.token),
+        created = assert(owned.created),
+        payload = assert(owned.payload)
+    )
+    owned:close()
+
+    return value
+end
+
 local textName, textToken = adapters.text(name), adapters.text(token)
 local time, document = adapters.timestamp(created), smithy.memberAdapter(payload)
 local fields: {adapters.Field<Request, Builder, smithy.Member>} = {

@@ -302,7 +302,7 @@ export function listing(c: state.Checker, declaration: any): Listing
 end
 
 --- Whether the field `entry` lists a method's signature this settles.
-function Listing:lists(entry: any): boolean
+function Listing.lists(self, entry: any): boolean
     local name = entry.name and entry.name.text
     if name == nil or entry.type == nil or entry.type.kind ~= "tfunc" then
         return false
@@ -312,7 +312,7 @@ function Listing:lists(entry: any): boolean
 end
 
 --- Reads the signature the field `entry` lists.
-function Listing:add(entry: any): nil
+function Listing.add(self, entry: any): nil
     local c = self.checker
     local name = entry.name.text
     c.raises.checkParams(entry, entry.type.params or {})
@@ -433,7 +433,7 @@ end
 
 --- Matches each default with the signature that lists it, and publishes the names the
 --- block lists more than once as overloads of `owner`.
-function Listing:publish(owner: any, overloaded: {[string]: boolean}, dispatch: {[string]: {any}}): nil
+function Listing.publish(self, owner: any, overloaded: {[string]: boolean}, dispatch: {[string]: {any}}): nil
     local view = self.checker.view
     for _, name in ipairs(self.order) do
         local methods: {Listed} = {}
@@ -486,7 +486,7 @@ end
 
 --- Holds the function `method`, whose signature is `supplied`, to where its
 --- annotations say it belongs, and answers the listed signature it is the default of.
-function Listing:supply(method: any, supplied: types.Func, receiver: boolean): Listed?
+function Listing.supply(self, method: any, supplied: types.Func, receiver: boolean): Listed?
     local c = self.checker
     local token = method.name
     local name, owner = token.text, self.declaration.name.text

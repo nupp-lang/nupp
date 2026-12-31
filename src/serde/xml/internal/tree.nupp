@@ -48,136 +48,136 @@ export record Element
     @readonly nodes: {Element | string}
 
     @private @readonly resolved: boolean
+end
 
-    function check(self, space: string?): nil
-        if space ~= nil and not self.resolved then
-            error(NAMESPACES_OFF, 3)
+function Element.check(self, space: string?): nil
+    if space ~= nil and not self.resolved then
+        error(NAMESPACES_OFF, 3)
+    end
+end
+
+--- The value of an attribute, or nil.
+---
+--- @param name the qualified name, or the local name when `space` is given
+--- @param space the namespace URI
+--- @raises string when `space` is given and the tree was parsed without
+---     namespaces
+function Element.attr(self, name: string, space: string?): string?
+    self:check(space)
+    for _, attribute in ipairs(self.attributes) do
+        if named(attribute.name, attribute.localname, attribute.space, name, space) then
+            return attribute.value
         end
     end
 
-    --- The value of an attribute, or nil.
-    ---
-    --- @param name the qualified name, or the local name when `space` is given
-    --- @param space the namespace URI
-    --- @raises string when `space` is given and the tree was parsed without
-    ---     namespaces
-    function attr(self, name: string, space: string?): string?
-        self:check(space)
-        for _, attribute in ipairs(self.attributes) do
-            if named(attribute.name, attribute.localname, attribute.space, name, space) then
-                return attribute.value
+    return nil
+end
+
+--- The first child element with a name, or nil.
+---
+--- @param name the qualified name, or the local name when `space` is given
+--- @param space the namespace URI
+--- @raises string when `space` is given and the tree was parsed without
+---     namespaces
+function Element.child(self, name: string, space: string?): Element?
+    self:check(space)
+    for _, node in ipairs(self.nodes) do
+        if type(node) ~= "string" then
+            local element = node as Element
+            if named(element.name, element.localname, element.space, name, space) then
+                return element
             end
         end
-
-        return nil
     end
 
-    --- The first child element with a name, or nil.
-    ---
-    --- @param name the qualified name, or the local name when `space` is given
-    --- @param space the namespace URI
-    --- @raises string when `space` is given and the tree was parsed without
-    ---     namespaces
-    function child(self, name: string, space: string?): Element?
-        self:check(space)
-        for _, node in ipairs(self.nodes) do
+    return nil
+end
+
+--- Iterates the child elements, or those with a name.
+---
+--- @param name the qualified name, the local name when `space` is given,
+---     or nil for every child element
+--- @param space the namespace URI
+--- @raises string when `space` is given and the tree was parsed without
+---     namespaces
+function Element.children(self, name: string?, space: string?): function(): Element?
+    self:check(space)
+    local nodes = self.nodes
+    local index: integer = 0
+
+    return function(): Element?
+        while true do
+            index = index + 1
+            local node = nodes[index]
+            if node == nil then
+                return nil
+            end
             if type(node) ~= "string" then
                 local element = node as Element
-                if named(element.name, element.localname, element.space, name, space) then
+                if name == nil or named(element.name, element.localname, element.space, name as string, space) then
                     return element
                 end
             end
         end
-
-        return nil
     end
+end
 
-    --- Iterates the child elements, or those with a name.
-    ---
-    --- @param name the qualified name, the local name when `space` is given,
-    ---     or nil for every child element
-    --- @param space the namespace URI
-    --- @raises string when `space` is given and the tree was parsed without
-    ---     namespaces
-    function children(self, name: string?, space: string?): function(): Element?
-        self:check(space)
-        local nodes = self.nodes
-        local index: integer = 0
-
-        return function(): Element?
-            while true do
-                index = index + 1
-                local node = nodes[index]
-                if node == nil then
-                    return nil
-                end
-                if type(node) ~= "string" then
-                    local element = node as Element
-                    if name == nil or named(element.name, element.localname, element.space, name as string, space) then
-                        return element
+--- The first descendant element with a name and, when given, attribute
+--- values, searched depth first in document order; or nil.
+---
+--- ```nupp:fragment
+--- local seeders = item:find("attr", TORZNAB, {name = "seeders"})
+--- ```
+---
+--- @param name the qualified name, or the local name when `space` is given
+--- @param space the namespace URI, or nil
+--- @param attributes attribute values the element must have, by name
+--- @raises string when `space` is given and the tree was parsed without
+---     namespaces
+function Element.find(self, name: string, space: string?, attributes: {[string]: string}?): Element?
+    self:check(space)
+    for _, node in ipairs(self.nodes) do
+        if type(node) ~= "string" then
+            local element = node as Element
+            if named(element.name, element.localname, element.space, name, space) then
+                local matches = true
+                for key, value in pairs(attributes or {}) do
+                    if element:attr(key) ~= value then
+                        matches = false
+                        break
                     end
                 end
+                if matches then
+                    return element
+                end
+            end
+            local found = element:find(name, space, attributes)
+            if found ~= nil then
+                return found
             end
         end
     end
 
-    --- The first descendant element with a name and, when given, attribute
-    --- values, searched depth first in document order; or nil.
-    ---
-    --- ```nupp:fragment
-    --- local seeders = item:find("attr", TORZNAB, {name = "seeders"})
-    --- ```
-    ---
-    --- @param name the qualified name, or the local name when `space` is given
-    --- @param space the namespace URI, or nil
-    --- @param attributes attribute values the element must have, by name
-    --- @raises string when `space` is given and the tree was parsed without
-    ---     namespaces
-    function find(self, name: string, space: string?, attributes: {[string]: string}?): Element?
-        self:check(space)
-        for _, node in ipairs(self.nodes) do
-            if type(node) ~= "string" then
-                local element = node as Element
-                if named(element.name, element.localname, element.space, name, space) then
-                    local matches = true
-                    for key, value in pairs(attributes or {}) do
-                        if element:attr(key) ~= value then
-                            matches = false
-                            break
-                        end
-                    end
-                    if matches then
-                        return element
-                    end
-                end
-                local found = element:find(name, space, attributes)
-                if found ~= nil then
-                    return found
-                end
+    return nil
+end
+
+--- The element's text: its own and every descendant's, in order.
+function Element.text(self): string
+    local parts: {string} = {}
+
+    local function collect(element: Element): nil
+        for _, node in ipairs(element.nodes) do
+            if type(node) == "string" then
+                parts[#parts + 1] = node as string
+            else
+                collect(node as Element)
             end
         end
-
-        return nil
     end
 
-    --- The element's text: its own and every descendant's, in order.
-    function text(self): string
-        local parts: {string} = {}
+    collect(self)
 
-        local function collect(element: Element): nil
-            for _, node in ipairs(element.nodes) do
-                if type(node) == "string" then
-                    parts[#parts + 1] = node as string
-                else
-                    collect(node as Element)
-                end
-            end
-        end
-
-        collect(self)
-
-        return table.concat(parts)
-    end
+    return table.concat(parts)
 end
 
 --- Builds the tree from a cursor before its first token.

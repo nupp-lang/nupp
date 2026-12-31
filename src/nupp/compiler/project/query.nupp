@@ -207,7 +207,12 @@ end
 --- @param name what to call it
 --- @param fn computes the value for a key
 --- @param eq decides "did the value really change", for the early cutoff
-function Q:define(name: string, fn: function(q: any, key: any): any, eq: (function(a: any, b: any): boolean)?): nil
+function Q.define(
+    self,
+    name: string,
+    fn: function(q: any, key: any): any,
+    eq: (function(a: any, b: any): boolean)?
+): nil
     self.defs[name] = Def(fn = fn, eq = eq)
 end
 
@@ -217,12 +222,12 @@ end
 ---
 --- @param name what to call it
 --- @param fn computes the value for a key
-function Q:defineKept(name: string, fn: function(q: any, key: any): any): nil
+function Q.defineKept(self, name: string, fn: function(q: any, key: any): any): nil
     self.defs[name] = Def(fn = fn, keepsOpen = true)
 end
 
 --- Sets an input, which bumps the revision and so invalidates whatever depended on it.
-function Q:setInput(name: string, key: any, value: any): nil
+function Q.setInput(self, name: string, key: any, value: any): nil
     self.revision = self.revision + 1
     local byName = self.inputs[name] or {}
     self.inputs[name] = byName
@@ -238,7 +243,7 @@ end
 --- changed no answer, so the revision stays where it is and every answer verified at
 --- it stays verified. An answer worked out inside an import cycle holds lookups that
 --- would come out differently now, and a new revision would throw it away for them.
-function Q:supplyInput(name: string, key: any, value: any): nil
+function Q.supplyInput(self, name: string, key: any, value: any): nil
     local byInput, byMemo = self.inputs[name], self.memo[name]
     if (byInput and byInput[key] or byMemo and byMemo[key]) ~= nil then
         self:setInput(name, key, value)
@@ -291,7 +296,7 @@ local function retire(self: Q, entry: Memo?, made: Memo?): nil
 end
 
 --- Removes an overlay, so a derived definition (a disk read, say) takes over again.
-function Q:clearInput(name: string, key: any): nil
+function Q.clearInput(self, name: string, key: any): nil
     self.revision = self.revision + 1
     self.edited = true
     self.editedAt = self.revision
@@ -409,7 +414,7 @@ end
 
 --- Says that the running computation takes types out of the unfinished one of a kept
 --- answer for `key`, from somewhere other than this engine.
-function Q:shares(key: any): nil
+function Q.shares(self, key: any): nil
     for at = 1, #self.stack do
         local frame = self.stack[at]
         local def = frame.claim ~= nil and frame.name and self.defs[frame.name as string] or nil
@@ -512,7 +517,7 @@ local fetch: function(self: Q, name: string, key: any, wanted: boolean): any
 ---
 --- @param name which query
 --- @param key what it was computed for
-function Q:release(name: string, key: any): nil
+function Q.release(self, name: string, key: any): nil
     local m = self.memo[name]
     local entry = m and m[key]
     local active = self.active[name]
@@ -534,7 +539,7 @@ end
 --- @param key what to compute it for
 --- @raises any whatever the definition raised, rethrown with its own message, since a
 ---     query that could not be computed has no value to hand back
-function Q:get(name: string, key: any): any
+function Q.get(self, name: string, key: any): any
     if #self.stack == 0 then
         self.request += 1
     end
@@ -726,7 +731,7 @@ end
 ---
 --- @return whether any was computed again
 --- @raises any whatever a definition raised
-function Q:proveOpen(): boolean
+function Q.proveOpen(self): boolean
     assert(#self.stack == 0, "answers are proven outside any computation")
     local pending = self.unproven
     if #pending == 0 then
@@ -778,7 +783,7 @@ end
 --- again, and then this one is, if that moved what it read. Each pass carries a change
 --- one reader further round the cycle, and a written signature that did not change
 --- stops it.
-function Q:settleOpen(name: string, key: any, value: any): any
+function Q.settleOpen(self, name: string, key: any, value: any): any
     for _ = 1, 8 do
         if not self:proveOpen() then
             break
@@ -796,7 +801,7 @@ end
 --- answer waiting to happen.
 ---
 --- @raises any whatever the definition raised
-function Q:unrecorded(name: string, key: any): any
+function Q.unrecorded(self, name: string, key: any): any
     self.stack[#self.stack + 1] = Frame(deps = nil)
     local ok, value = pcall(self.get, self, name, key)
     self.stack[#self.stack] = nil
@@ -812,7 +817,7 @@ end
 --- worked out somewhere else and needs to know what it depended on.
 ---
 --- @raises any whatever `fn` raised
-function Q:observe(fn: function(): any): ({Dep}, any)
+function Q.observe(self, fn: function(): any): ({Dep}, any)
     if #self.stack == 0 then
         self.request += 1
     end
@@ -855,7 +860,7 @@ end
 --- @param name which query
 --- @param key what to compute it for
 --- @raises any whatever the definition raised
-function Q:recompute(name: string, key: any): any
+function Q.recompute(self, name: string, key: any): any
     assert(#self.stack == 0, "recompute runs outside any computation")
     self.revision = self.revision + 1
     local m = self.memo[name]
@@ -881,7 +886,7 @@ end
 --- anything is asked. A host that does this ends each request with `Q:finish`.
 ---
 --- @param keeper the side that keeps the types
-function Q:letGo(keeper: claims.Keeper): nil
+function Q.letGo(self, keeper: claims.Keeper): nil
     self.claims = claims.book(keeper)
 end
 
@@ -889,7 +894,7 @@ end
 --- answer past its request, until `Q:unhold`.
 ---
 --- @return nil when there is no answer, or it needs nothing kept
-function Q:hold(name: string, key: any): claims.Claim?
+function Q.hold(self, name: string, key: any): claims.Claim?
     local m = self.memo[name]
     local entry = m and m[key]
     local claim = entry and entry.claim
@@ -901,14 +906,14 @@ function Q:hold(name: string, key: any): claims.Claim?
 end
 
 --- Gives back what `Q:hold` answered.
-function Q:unhold(claim: claims.Claim?): nil
+function Q.unhold(self, claim: claims.Claim?): nil
     if self.claims and claim then
         claims.drop(self.claims as claims.Book, claim)
     end
 end
 
 --- Drops an answer. The next read works it out again.
-function Q:evict(name: string, key: any): nil
+function Q.evict(self, name: string, key: any): nil
     local m = self.memo[name]
     local entry = m and m[key]
     if m and entry then
@@ -948,7 +953,7 @@ end
 
 --- Ends a request: old entries are dropped, and what no answer and no reader needs any
 --- more is released.
-function Q:finish(): nil
+function Q.finish(self): nil
     assert(#self.stack == 0, "a request ends outside any computation")
     if self.claims then
         evictUnread(self)
@@ -958,7 +963,7 @@ end
 
 --- Drops every answer, for a session that is not asked again. What a reader still
 --- holds stays until it gives it back and the session ends one more request.
-function Q:close(): nil
+function Q.close(self): nil
     assert(#self.stack == 0, "a session closes outside any computation")
     for _, byKey in pairs(self.memo) do
         for _, entry in pairs(byKey) do

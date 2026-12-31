@@ -9,10 +9,12 @@ local richJson = json.codec(richmodel.policy(true))
 local record Custom is serde.Atom
     @readonly family: table
     @readonly payload: string
-    function snapshot(borrows self): serde.Atom
-        return Custom(family = self.family, payload = self.payload)
-    end
 end
+
+function Custom.snapshot(borrows self): serde.Atom
+    return Custom(family = self.family, payload = self.payload)
+end
+
 local family: table = {}
 local atom = Custom(family = family, payload = "custom")
 local codec, profile = {}, {}
@@ -74,10 +76,12 @@ assert(richJson:encode(document.adapter():contents(), copied) == "\"nested\"")
 local record Mutable is serde.Atom
     @readonly family: table
     payload: string
-    function snapshot(borrows self): serde.Atom
-        return Mutable(family = self.family, payload = self.payload)
-    end
 end
+
+function Mutable.snapshot(borrows self): serde.Atom
+    return Mutable(family = self.family, payload = self.payload)
+end
+
 local mutable = Mutable(family = family, payload = "original")
 local retained = document.atom(mutable)
 mutable.payload = "changed"

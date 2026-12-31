@@ -55,11 +55,6 @@ end
 --- moves a reference, never the bytes; reading happens in place through a
 --- borrowed byte view, and `tostring` is the one explicit copy into a Lua state.
 export record SharedBytes
-    --- Copies text into immutable engine-owned bytes.
-    copy: function(text: string): SharedBytes
-
-    --- Reads a whole file directly into immutable engine-owned bytes.
-    readfile: function(path: string): (SharedBytes?, string?)
 
     @private _handle: any
     @private _first: integer

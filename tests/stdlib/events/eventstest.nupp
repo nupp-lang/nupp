@@ -29,11 +29,11 @@ local healConstructions = 0
 @event(name = "combat.Heal")
 local record Heal
     amount: number
+end
 
-    constructor(self, amount: number)
-        healConstructions = healConstructions + 1
-        self.amount = amount * 2
-    end
+function Heal.constructor(self, amount: number)
+    healConstructions = healConstructions + 1
+    self.amount = amount * 2
 end
 
 -- A constructor that leaves `tag` alone when it is not given, so a field a
@@ -42,12 +42,12 @@ end
 local record Sparse
     count: integer
     tag: string?
+end
 
-    constructor(self, count: integer, tag: string?)
-        self.count = count
-        if tag ~= nil then
-            self.tag = tag
-        end
+function Sparse.constructor(self, count: integer, tag: string?)
+    self.count = count
+    if tag ~= nil then
+        self.tag = tag
     end
 end
 
@@ -74,18 +74,18 @@ local record Counting is events.Allocator<Damage>
     acquires: integer
     releases: integer
     live: integer
+end
 
-    function acquire(exclusive self): Damage
-        self.acquires = self.acquires + 1
-        self.live = self.live + 1
-        return self.inner:acquire()
-    end
+function Counting.acquire(exclusive self): Damage
+    self.acquires = self.acquires + 1
+    self.live = self.live + 1
+    return self.inner:acquire()
+end
 
-    function release(exclusive self, value: Damage): nil
-        self.releases = self.releases + 1
-        self.live = self.live - 1
-        self.inner:release(value)
-    end
+function Counting.release(exclusive self, value: Damage): nil
+    self.releases = self.releases + 1
+    self.live = self.live - 1
+    self.inner:release(value)
 end
 
 local function newCounting(): Counting
@@ -99,20 +99,20 @@ local record Rows is events.Allocator<Contact>
     seenA: {number}
     seenB: {number}
     seenImpulse: {number}
+end
 
-    function acquire(exclusive self): Contact
-        local row = self.inner:acquire()
-        self.acquires = self.acquires + 1
-        self.seenA[self.acquires] = row.a
-        self.seenB[self.acquires] = row.b
-        self.seenImpulse[self.acquires] = row.impulse
+function Rows.acquire(exclusive self): Contact
+    local row = self.inner:acquire()
+    self.acquires = self.acquires + 1
+    self.seenA[self.acquires] = row.a
+    self.seenB[self.acquires] = row.b
+    self.seenImpulse[self.acquires] = row.impulse
 
-        return row
-    end
+    return row
+end
 
-    function release(exclusive self, value: Contact): nil
-        self.inner:release(value)
-    end
+function Rows.release(exclusive self, value: Contact): nil
+    self.inner:release(value)
 end
 
 local function newBus(): Bus
@@ -795,13 +795,14 @@ end
 
 -- Storage the event's initializer cannot write to.
 local record FrozenStorage
-    function __index(self, key: string): any
-        return nil
-    end
+end
 
-    function __newindex(self, key: string, value: any): nil
-        error("frozen storage")
-    end
+function FrozenStorage.__index(self, key: string): any
+    return nil
+end
+
+function FrozenStorage.__newindex(self, key: string, value: any): nil
+    error("frozen storage")
 end
 
 function M.aFailingInitializerReleasesTheLeaseBeforeRaising(): nil

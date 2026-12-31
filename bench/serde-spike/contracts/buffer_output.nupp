@@ -13,10 +13,12 @@ profileJson:encodeinto(binding, document.string("ok"), buffer)
 assert(buffer:tostring() == "prefix:\"ok\"")
 local record Unsupported is serde.Atom
     @readonly family: table
-    function snapshot(borrows self): serde.Atom
-        return Unsupported(family = self.family)
-    end
 end
+
+function Unsupported.snapshot(borrows self): serde.Atom
+    return Unsupported(family = self.family)
+end
+
 local value = document.list({document.string("already written"), document.atom(Unsupported(family = {}))})
 
 assert(not pcall(profileJson.encodeinto, profileJson, binding, value, buffer))

@@ -34,9 +34,11 @@ assert(not pcall(codec.decode, codec, wide, "invalid input"))
 
 local record Owned is own.Closeable
     value: string
-    function close(takes self): nil
-    end
 end
+
+function Owned.close(takes self): nil
+end
+
 -- An explicit witness cast must not turn an owning construction into an
 -- ordinary copyable result. The descriptor retains the semantic capability.
 local erased = Owned as Type<unknown>

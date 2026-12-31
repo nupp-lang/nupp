@@ -1847,7 +1847,7 @@ end
 
 --- Formats a file. Returns the source unchanged, with what stopped it, when the file
 --- does not parse or the result would not be the same program.
-function Formatter:format(source: string, filename: string?): string, {any}
+function Formatter.format(self, source: string, filename: string?): string, {any}
     local result = parser.parse(source, filename)
     if #result.errors > 0 then
         return source, result.errors

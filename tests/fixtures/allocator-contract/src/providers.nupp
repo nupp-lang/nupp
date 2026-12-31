@@ -60,38 +60,38 @@ local record CountedBlock is allocator.Block
     @readonly alignment: integer
     @private data: table.Array<uint8>
     @private counters: Counters
+end
 
-    function read(borrows self): span.Span<uint8> borrows (self)
-        return self.data:read()
-    end
+function CountedBlock.read(borrows self): span.Span<uint8> borrows (self)
+    return self.data:read()
+end
 
-    function write(exclusive self): span.Writable<uint8> borrows (self)
-        return self.data:write()
-    end
+function CountedBlock.write(exclusive self): span.Writable<uint8> borrows (self)
+    return self.data:write()
+end
 
-    function close(takes self): nil
-        self.counters.closed = self.counters.closed + 1
-        destroyStorage(self.data)
-    end
+function CountedBlock.close(takes self): nil
+    self.counters.closed = self.counters.closed + 1
+    destroyStorage(self.data)
 end
 
 local record CountingAllocator is allocator.Allocator
     @private counters: Counters
+end
 
-    function allocate(self, count: integer, alignment: integer): allocator.Block
-        @nosuspend do
-            if self.counters.fail then
-                error("test backing exhausted")
-            end
-            if alignment ~= 1 then
-                error("the test backing provides byte alignment")
-            end
-            local data = allocateStorage(count)
-            self.counters.allocated = self.counters.allocated + 1
-            local size = self.counters.short and (count - 1) as integer or count
-
-            return CountedBlock(size = size, alignment = alignment, data = data, counters = self.counters)
+function CountingAllocator.allocate(self, count: integer, alignment: integer): allocator.Block
+    @nosuspend do
+        if self.counters.fail then
+            error("test backing exhausted")
         end
+        if alignment ~= 1 then
+            error("the test backing provides byte alignment")
+        end
+        local data = allocateStorage(count)
+        self.counters.allocated = self.counters.allocated + 1
+        local size = self.counters.short and (count - 1) as integer or count
+
+        return CountedBlock(size = size, alignment = alignment, data = data, counters = self.counters)
     end
 end
 

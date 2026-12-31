@@ -13,60 +13,60 @@ export record Cache<T is own.Copyable>
     @private size: integer
     @private newest: Entry<T>?
     @private oldest: Entry<T>?
+end
 
-    function get(exclusive self, key: string): T?
-        local found = self.entries[key]
-        if found == nil then
-            return nil
+function Cache.get(exclusive self, key: string): T?
+    local found = self.entries[key]
+    if found == nil then
+        return nil
+    end
+    if found ~= self.newest then
+        local older, newer = found.older, found.newer
+        if older ~= nil then
+            older.newer = newer
+        else
+            self.oldest = newer
         end
-        if found ~= self.newest then
-            local older, newer = found.older, found.newer
-            if older ~= nil then
-                older.newer = newer
-            else
-                self.oldest = newer
-            end
-            if newer ~= nil then
-                newer.older = older
-            end
-            found.older = self.newest
-            found.newer = nil
-            if newest = self.newest then
-                newest.newer = found
-            end
-            self.newest = found
+        if newer ~= nil then
+            newer.older = older
         end
-
-        return found.value
+        found.older = self.newest
+        found.newer = nil
+        if newest = self.newest then
+            newest.newer = found
+        end
+        self.newest = found
     end
 
-    function put(exclusive self, key: string, value: T): nil
-        local found = self.entries[key]
-        if found ~= nil then
-            found.value = value
-            self:get(key)
-            return
-        end
-        local entry = Entry(key = key, value = value, older = self.newest, newer = nil)
-        if newest = self.newest then
-            newest.newer = entry
+    return found.value
+end
+
+function Cache.put(exclusive self, key: string, value: T): nil
+    local found = self.entries[key]
+    if found ~= nil then
+        found.value = value
+        self:get(key)
+        return
+    end
+    local entry = Entry(key = key, value = value, older = self.newest, newer = nil)
+    if newest = self.newest then
+        newest.newer = entry
+    else
+        self.oldest = entry
+    end
+    self.newest = entry
+    self.entries[key] = entry
+    self.size = self.size + 1
+    if self.size > self.capacity then
+        local evicted = self.oldest as Entry<T>
+        self.oldest = evicted.newer
+        if oldest = self.oldest then
+            oldest.older = nil
         else
-            self.oldest = entry
+            self.newest = nil
         end
-        self.newest = entry
-        self.entries[key] = entry
-        self.size = self.size + 1
-        if self.size > self.capacity then
-            local evicted = self.oldest as Entry<T>
-            self.oldest = evicted.newer
-            if oldest = self.oldest then
-                oldest.older = nil
-            else
-                self.newest = nil
-            end
-            self.entries[evicted.key] = nil
-            self.size = self.size - 1
-        end
+        self.entries[evicted.key] = nil
+        self.size = self.size - 1
     end
 end
 

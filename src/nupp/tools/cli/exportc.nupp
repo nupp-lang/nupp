@@ -329,10 +329,10 @@ local record ExportC
     --- Source files and declarations to export.
     @cli(positional = "INPUT")
     inputs: {string}
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function ExportC.run(self): integer
+    return run(self)
 end
 
 function ExportC.reportSchema(): any

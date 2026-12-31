@@ -64,205 +64,205 @@ export record OptParser
     @private currentIndex: integer
     @private currentAttached: boolean
     @private currentPattern: boolean
+end
 
-    --- Advances to the next token and returns its kind, or a syntax error.
-    ---
-    --- Token data remains on this parser until the next call to `next`.
-    function next(self): TokenKind?, SyntaxError?
-        self.currentKind = nil
-        self.currentKey = nil
-        self.currentValue = nil
-        self.currentRaw = nil
-        self.currentIndex = 0
-        self.currentAttached = false
-        self.currentPattern = false
+--- Advances to the next token and returns its kind, or a syntax error.
+---
+--- Token data remains on this parser until the next call to `next`.
+function OptParser.next(self): TokenKind?, SyntaxError?
+    self.currentKind = nil
+    self.currentKey = nil
+    self.currentValue = nil
+    self.currentRaw = nil
+    self.currentIndex = 0
+    self.currentAttached = false
+    self.currentPattern = false
 
-        if self.nextIndex > #self.argv then
-            return nil, nil
-        end
+    if self.nextIndex > #self.argv then
+        return nil, nil
+    end
 
-        local index = self.nextIndex
-        local raw = self.argv[index]
-        self.nextIndex = index + 1
+    local index = self.nextIndex
+    local raw = self.argv[index]
+    self.nextIndex = index + 1
 
-        if self.literal then
-            self.currentKind = argument
-            self.currentRaw = raw
-            self.currentIndex = index
-            return argument, nil
-        end
-
-        if raw == "--" then
-            self.literal = true
-            if self.config.exposeterminator == false then
-                return self:next()
-            end
-            self.currentKind = terminator
-            self.currentRaw = raw
-            self.currentIndex = index
-            return terminator, nil
-        end
-
-        if raw ~= "-" and raw:sub(1, 1) == "-" then
-            local patterns = self.config.patterns or {}
-            for _, form in ipairs(patterns) do
-                local captured = raw:match(form.pattern)
-                if captured ~= nil then
-                    local kind = raw:sub(1, 2) == "--" and longOption or shortOption
-                    self.currentKind = kind
-                    self.currentKey = form.key
-                    self.currentValue = captured
-                    self.currentRaw = raw
-                    self.currentIndex = index
-                    self.currentAttached = true
-                    self.currentPattern = true
-                    return kind, nil
-                end
-            end
-
-            local long = raw:sub(1, 2) == "--"
-            local prefix = long and 3 or 2
-            local body = raw:sub(prefix)
-            local equals = body:find("=", 1, true)
-            local key = equals and body:sub(1, equals - 1) or body
-            local value = equals and body:sub(equals + 1) or nil
-            local attached = equals ~= nil
-            local arity = self.config.arity and self.config.arity[key] or "none"
-
-            if not attached and arity == "required" then
-                local following = self.argv[self.nextIndex]
-                if following == nil then
-                    return nil, SyntaxError(
-                        kind = "missingvalue",
-                        index = index,
-                        raw = raw,
-                        key = key,
-                        message = "option " .. raw .. " requires a value"
-                    )
-                end
-                self.nextIndex = self.nextIndex + 1
-                value = following
-            elseif not attached and arity == "attachedonly" then
-                return nil, SyntaxError(
-                    kind = "needsattachedvalue",
-                    index = index,
-                    raw = raw,
-                    key = key,
-                    message = "option " .. raw .. " requires an attached value"
-                )
-            end
-
-            local kind = long and longOption or shortOption
-            self.currentKind = kind
-            self.currentKey = key
-            self.currentValue = value
-            self.currentRaw = raw
-            self.currentIndex = index
-            self.currentAttached = attached
-            return kind, nil
-        end
-
-        if self.config.stopatfirstargument then
-            self.literal = true
-        end
-
+    if self.literal then
         self.currentKind = argument
         self.currentRaw = raw
         self.currentIndex = index
-
         return argument, nil
     end
 
-    --- Returns the current token kind.
-    ---
-    --- @raises string when the parser has no current token
-    function kind(self): TokenKind
-        local kind = self.currentKind
-        if kind == nil then
-            error("OptParser has no current token", 2)
+    if raw == "--" then
+        self.literal = true
+        if self.config.exposeterminator == false then
+            return self:next()
+        end
+        self.currentKind = terminator
+        self.currentRaw = raw
+        self.currentIndex = index
+        return terminator, nil
+    end
+
+    if raw ~= "-" and raw:sub(1, 1) == "-" then
+        local patterns = self.config.patterns or {}
+        for _, form in ipairs(patterns) do
+            local captured = raw:match(form.pattern)
+            if captured ~= nil then
+                local kind = raw:sub(1, 2) == "--" and longOption or shortOption
+                self.currentKind = kind
+                self.currentKey = form.key
+                self.currentValue = captured
+                self.currentRaw = raw
+                self.currentIndex = index
+                self.currentAttached = true
+                self.currentPattern = true
+                return kind, nil
+            end
         end
 
-        return kind
-    end
+        local long = raw:sub(1, 2) == "--"
+        local prefix = long and 3 or 2
+        local body = raw:sub(prefix)
+        local equals = body:find("=", 1, true)
+        local key = equals and body:sub(1, equals - 1) or body
+        local value = equals and body:sub(equals + 1) or nil
+        local attached = equals ~= nil
+        local arity = self.config.arity and self.config.arity[key] or "none"
 
-    --- Returns the current option's normalized key.
-    ---
-    --- @raises string when the parser has no current token or it is not an option
-    function key(self): string
-        local kind = self:kind()
-        if kind ~= shortOption and kind ~= longOption then
-            error("OptParser key is only available for an option token", 2)
+        if not attached and arity == "required" then
+            local following = self.argv[self.nextIndex]
+            if following == nil then
+                return nil, SyntaxError(
+                    kind = "missingvalue",
+                    index = index,
+                    raw = raw,
+                    key = key,
+                    message = "option " .. raw .. " requires a value"
+                )
+            end
+            self.nextIndex = self.nextIndex + 1
+            value = following
+        elseif not attached and arity == "attachedonly" then
+            return nil, SyntaxError(
+                kind = "needsattachedvalue",
+                index = index,
+                raw = raw,
+                key = key,
+                message = "option " .. raw .. " requires an attached value"
+            )
         end
 
-        return assert(self.currentKey)
+        local kind = long and longOption or shortOption
+        self.currentKind = kind
+        self.currentKey = key
+        self.currentValue = value
+        self.currentRaw = raw
+        self.currentIndex = index
+        self.currentAttached = attached
+        return kind, nil
     end
 
-    --- Returns the current option's value, when it has one.
-    ---
-    --- @raises string when the parser has no current token or it is not an option
-    function value(self): string?
-        local kind = self:kind()
-        if kind ~= shortOption and kind ~= longOption then
-            error("OptParser value is only available for an option token", 2)
-        end
-
-        return self.currentValue
+    if self.config.stopatfirstargument then
+        self.literal = true
     end
 
-    --- Returns the original argv word for the current token.
-    ---
-    --- @raises string when the parser has no current token
-    function raw(self): string
-        self:kind()
-        return assert(self.currentRaw)
+    self.currentKind = argument
+    self.currentRaw = raw
+    self.currentIndex = index
+
+    return argument, nil
+end
+
+--- Returns the current token kind.
+---
+--- @raises string when the parser has no current token
+function OptParser.kind(self): TokenKind
+    local kind = self.currentKind
+    if kind == nil then
+        error("OptParser has no current token", 2)
     end
 
-    --- Returns the one-based argv index of the current token.
-    ---
-    --- @raises string when the parser has no current token
-    function index(self): integer
-        self:kind()
-        return self.currentIndex
+    return kind
+end
+
+--- Returns the current option's normalized key.
+---
+--- @raises string when the parser has no current token or it is not an option
+function OptParser.key(self): string
+    local kind = self:kind()
+    if kind ~= shortOption and kind ~= longOption then
+        error("OptParser key is only available for an option token", 2)
     end
 
-    --- Reports whether the current option carried an attached value.
-    ---
-    --- @raises string when the parser has no current token or it is not an option
-    function attached(self): boolean
-        local kind = self:kind()
-        if kind ~= shortOption and kind ~= longOption then
-            error("OptParser attached is only available for an option token", 2)
-        end
+    return assert(self.currentKey)
+end
 
-        return self.currentAttached
+--- Returns the current option's value, when it has one.
+---
+--- @raises string when the parser has no current token or it is not an option
+function OptParser.value(self): string?
+    local kind = self:kind()
+    if kind ~= shortOption and kind ~= longOption then
+        error("OptParser value is only available for an option token", 2)
     end
 
-    --- Reports whether the current option matched a configured whole-word form.
-    ---
-    --- @raises string when the parser has no current token or it is not an option
-    function pattern(self): boolean
-        local kind = self:kind()
-        if kind ~= shortOption and kind ~= longOption then
-            error("OptParser pattern is only available for an option token", 2)
-        end
+    return self.currentValue
+end
 
-        return self.currentPattern
+--- Returns the original argv word for the current token.
+---
+--- @raises string when the parser has no current token
+function OptParser.raw(self): string
+    self:kind()
+    return assert(self.currentRaw)
+end
+
+--- Returns the one-based argv index of the current token.
+---
+--- @raises string when the parser has no current token
+function OptParser.index(self): integer
+    self:kind()
+    return self.currentIndex
+end
+
+--- Reports whether the current option carried an attached value.
+---
+--- @raises string when the parser has no current token or it is not an option
+function OptParser.attached(self): boolean
+    local kind = self:kind()
+    if kind ~= shortOption and kind ~= longOption then
+        error("OptParser attached is only available for an option token", 2)
     end
 
-    --- Returns the unclassified suffix in its original order.
-    function remaining(self): {string}
-        local out: {string} = {}
-        for index = self.nextIndex, #self.argv do
-            out[#out + 1] = self.argv[index]
-        end
+    return self.currentAttached
+end
 
-        return out
+--- Reports whether the current option matched a configured whole-word form.
+---
+--- @raises string when the parser has no current token or it is not an option
+function OptParser.pattern(self): boolean
+    local kind = self:kind()
+    if kind ~= shortOption and kind ~= longOption then
+        error("OptParser pattern is only available for an option token", 2)
     end
 
-    --- Returns the original argv table.
-    function original(self): {string}
-        return self.argv
+    return self.currentPattern
+end
+
+--- Returns the unclassified suffix in its original order.
+function OptParser.remaining(self): {string}
+    local out: {string} = {}
+    for index = self.nextIndex, #self.argv do
+        out[#out + 1] = self.argv[index]
     end
+
+    return out
+end
+
+--- Returns the original argv table.
+function OptParser.original(self): {string}
+    return self.argv
 end
 
 --- Creates an incremental option parser.

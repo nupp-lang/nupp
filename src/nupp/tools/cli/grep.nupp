@@ -131,10 +131,10 @@ local record Grep
     --- The name to find.
     @cli(positional = "NAME")
     name: string
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Grep.run(self): integer
+    return run(self)
 end
 
 function Grep.reportSchema(): any

@@ -16,10 +16,10 @@ local closed = 0
 
 local record Cursor is own.Closeable
     left: integer
+end
 
-    function close(takes self): nil
-        closed = closed + 1
-    end
+function Cursor.close(takes self): nil
+    closed = closed + 1
 end
 
 local function step(exclusive cursor: Cursor, _previous: integer?): integer?

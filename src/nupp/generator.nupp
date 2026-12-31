@@ -1,26 +1,26 @@
 export record Generator<T> is own.Closeable
     thread: thread
+end
 
-    function next(borrows self): (T?, boolean)
-        if coroutine.status(self.thread) == "dead" then
-            return nil, false
-        end
-        local ok, value = coroutine.resume(self.thread)
-        if not ok then
-            error(value)
-        end
-        if coroutine.status(self.thread) == "dead" then
-            return nil, false
-        end
-
-        return value as T, true
+function Generator.next(borrows self): (T?, boolean)
+    if coroutine.status(self.thread) == "dead" then
+        return nil, false
+    end
+    local ok, value = coroutine.resume(self.thread)
+    if not ok then
+        error(value)
+    end
+    if coroutine.status(self.thread) == "dead" then
+        return nil, false
     end
 
-    function close(takes self): nil
-        local ok, reason = coroutine.close(self.thread)
-        if not ok then
-            error(reason)
-        end
+    return value as T, true
+end
+
+function Generator.close(takes self): nil
+    local ok, reason = coroutine.close(self.thread)
+    if not ok then
+        error(reason)
     end
 end
 

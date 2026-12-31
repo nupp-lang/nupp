@@ -22,53 +22,59 @@ end
 
 local record Parameters<M is serde.Member> is routing.Policy<M>
     @readonly shape: smithy.Shape
-    function route(self, member: M): routing.Route
-        assert(member is smithy.Member, "expected Smithy member")
-        local selected = member as smithy.Member
-        assert(selected.container == self.shape, "foreign Smithy member")
-        return route(selected)
-    end
 end
+
+function Parameters.route(self, member: M): routing.Route
+    assert(member is smithy.Member, "expected Smithy member")
+    local selected = member as smithy.Member
+    assert(selected.container == self.shape, "foreign Smithy member")
+    return route(selected)
+end
+
 local record ParameterFactory is routing.Factory
     @readonly shape: smithy.Shape
-    function policy<M is serde.Member>(self, member: M): routing.Policy<M>
-        assert(member is smithy.Member and (member as smithy.Member).target == self.shape, "foreign Smithy request")
+end
 
-        return Parameters<M>(shape = self.shape)
-    end
+function ParameterFactory.policy<M is serde.Member>(self, member: M): routing.Policy<M>
+    assert(member is smithy.Member and (member as smithy.Member).target == self.shape, "foreign Smithy request")
+
+    return Parameters<M>(shape = self.shape)
 end
 
 local record Body<M is serde.Member> is json.Policy<M>
     @readonly base: json.Policy<M>
-    function name(self, member: M): string
-        return self.base:name(member)
-    end
-
-    function select(self, member: M, direction: serde.Direction): json.Selection
-        if route(member as smithy.Member).location ~= "body" then
-            return "omit"
-        end
-        return self.base:select(member, direction)
-    end
-
-    function timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
-        return self.base:timestamp(member, value)
-    end
-
-    function parsetimestamp(self, member: M, value: string, kind: "string" | "number"): serde.Timestamp
-        return self.base:parsetimestamp(member, value, kind)
-    end
 end
+
+function Body.name(self, member: M): string
+    return self.base:name(member)
+end
+
+function Body.select(self, member: M, direction: serde.Direction): json.Selection
+    if route(member as smithy.Member).location ~= "body" then
+        return "omit"
+    end
+    return self.base:select(member, direction)
+end
+
+function Body.timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
+    return self.base:timestamp(member, value)
+end
+
+function Body.parsetimestamp(self, member: M, value: string, kind: "string" | "number"): serde.Timestamp
+    return self.base:parsetimestamp(member, value, kind)
+end
+
 local record BodyFactory is json.PolicyFactory
     @readonly base: json.PolicyFactory
-    function policy<M is serde.Member>(self, member: M): json.Policy<M>
-        local selected = self.base:policy(member)
-        if not (member is smithy.Member) then
-            return selected
-        end
+end
 
-        return Body<M>(base = selected)
+function BodyFactory.policy<M is serde.Member>(self, member: M): json.Policy<M>
+    local selected = self.base:policy(member)
+    if not (member is smithy.Member) then
+        return selected
     end
+
+    return Body<M>(base = selected)
 end
 
 export function parameters(shape: smithy.Shape): routing.Factory

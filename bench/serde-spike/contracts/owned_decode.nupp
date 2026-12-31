@@ -9,10 +9,12 @@ end
 local record Resource is own.Closeable
     @readonly counts: Counts
     text: string
-    function close(takes self): nil
-        self.counts.closed += 1
-    end
 end
+
+function Resource.close(takes self): nil
+    self.counts.closed += 1
+end
+
 local record Member is serde.Member
     @readonly name: string
     @readonly index: integer?
@@ -31,46 +33,51 @@ local record Adapter is serde.Adapter<Resource, Member>
     @readonly description: Description
     @readonly fail: boolean
     @readonly consume: boolean = true
-    function describe(self, direction: serde.Direction): serde.Description<Member>
-        return self.description
-    end
-
-    function write(self, borrows value: Resource, exclusive writer: serde.Writer<Member>): nil
-        writer:writestring(self.description.member, value.text)
-    end
-
-    function read(self, exclusive reader: serde.Reader<Member>): Resource
-        self.counts.created += 1
-        local result = Resource(counts = self.counts, text = "")
-        if self.consume then
-            result.text = reader:readstring(self.description.member)
-        end
-        assert(not self.fail, "model rejected the value")
-
-        return result
-    end
 end
+
+function Adapter.describe(self, direction: serde.Direction): serde.Description<Member>
+    return self.description
+end
+
+function Adapter.write(self, borrows value: Resource, exclusive writer: serde.Writer<Member>): nil
+    writer:writestring(self.description.member, value.text)
+end
+
+function Adapter.read(self, exclusive reader: serde.Reader<Member>): Resource
+    self.counts.created += 1
+    local result = Resource(counts = self.counts, text = "")
+    if self.consume then
+        result.text = reader:readstring(self.description.member)
+    end
+    assert(not self.fail, "model rejected the value")
+
+    return result
+end
+
 local record Policy<M is serde.Member> is json.Policy<M>
-    function name(self, member: M): string
-        return member.name
-    end
-
-    function select(self, member: M, direction: serde.Direction): json.Selection
-        return "traverse"
-    end
-
-    function timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
-        error("no timestamp mapping", 2)
-    end
-
-    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): serde.Timestamp
-        error("no timestamp mapping", 2)
-    end
 end
+
+function Policy.name(self, member: M): string
+    return member.name
+end
+
+function Policy.select(self, member: M, direction: serde.Direction): json.Selection
+    return "traverse"
+end
+
+function Policy.timestamp(self, member: M, borrows value: serde.Timestamp): json.EncodedValue
+    error("no timestamp mapping", 2)
+end
+
+function Policy.parsetimestamp(self, member: M, text: string, kind: "string" | "number"): serde.Timestamp
+    error("no timestamp mapping", 2)
+end
+
 local record Factory is json.PolicyFactory
-    function policy<M is serde.Member>(self, member: M): json.Policy<M>
-        return Policy<M>()
-    end
+end
+
+function Factory.policy<M is serde.Member>(self, member: M): json.Policy<M>
+    return Policy<M>()
 end
 
 local counts = Counts()
@@ -110,46 +117,54 @@ local record Field is serde.Child<Member>
     @readonly target: serde.Description<Member>
     @readonly required: boolean = true
     @readonly hasdefault: boolean = false
-    function describe(self, direction: serde.Direction): serde.Description<Member>
-        return self.target
-    end
 end
+
+function Field.describe(self, direction: serde.Direction): serde.Description<Member>
+    return self.target
+end
+
 local record ReadField is serde.MemberConsumer<Member, Resource>
-    function apply(self, exclusive state: Resource, field: Member, exclusive reader: serde.Reader<Member>): nil
-        state.text = reader:readstring(field)
-    end
 end
+
+function ReadField.apply(self, exclusive state: Resource, field: Member, exclusive reader: serde.Reader<Member>): nil
+    state.text = reader:readstring(field)
+end
+
 local record SkipField is serde.UnknownConsumer<Resource>
-    function apply<F is serde.WireField>(
-        self,
-        exclusive state: Resource,
-        field: F,
-        exclusive reader: serde.UnknownReader
-    ): nil
-        reader:skipvalue()
-    end
 end
+
+function SkipField.apply<F is serde.WireField>(
+    self,
+    exclusive state: Resource,
+    field: F,
+    exclusive reader: serde.UnknownReader
+): nil
+    reader:skipvalue()
+end
+
 local readField, skipField = ReadField(), SkipField()
 local record Aggregate is serde.Adapter<Resource, Member>
     @readonly counts: Counts
     @readonly description: Description
-    function describe(self, direction: serde.Direction): serde.Description<Member>
-        return self.description
-    end
-
-    function write(self, borrows value: Resource, exclusive writer: serde.Writer<Member>): nil
-        error("encode not used by this construction fixture")
-    end
-
-    function read(self, exclusive reader: serde.Reader<Member>): Resource
-        self.counts.created += 1
-        local result = Resource(counts = self.counts, text = "")
-        reader:readstruct(self.description.member, result, readField, skipField)
-        assert(result.text ~= "", "required text")
-
-        return result
-    end
 end
+
+function Aggregate.describe(self, direction: serde.Direction): serde.Description<Member>
+    return self.description
+end
+
+function Aggregate.write(self, borrows value: Resource, exclusive writer: serde.Writer<Member>): nil
+    error("encode not used by this construction fixture")
+end
+
+function Aggregate.read(self, exclusive reader: serde.Reader<Member>): Resource
+    self.counts.created += 1
+    local result = Resource(counts = self.counts, text = "")
+    reader:readstruct(self.description.member, result, readField, skipField)
+    assert(result.text ~= "", "required text")
+
+    return result
+end
+
 local textMember = Member(name = "text", index = 1)
 local aggregate: serde.Binding<Resource> = serde.OwnedBound<Resource, Member>(
     drop = function(takes value: Resource): nil
