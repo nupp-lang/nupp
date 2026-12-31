@@ -188,6 +188,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 if ins.kind == flow.SCAN then
                     assert(g.byteSpan and not g.waits and ins.owner == 1 and params[1] == 1)
                     assert(ins.y == 1 and ins.immediate == nil and g.body.types[2] == ir.I64)
+                    assert(j < #block and ins.scanOptional == (block[j + 1].kind == flow.PRESENCE))
                 else
                     assert(ins.y == -1 and s.right == 0)
                 end

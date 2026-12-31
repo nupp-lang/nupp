@@ -316,10 +316,16 @@ local function callArguments(c: Cursor, action: Action): nil
     expect(c, ")")
     if action.scan then
         local key = action.key
+        local at = tokens.scanGuard(c, key.text)
+        if not at then
+            if action.unpack then
+                reject(c.source, key.at, "expected an immediate nil guard on the first result")
+            end
+            return
+        end
         if action.scalar then
             reject(c.source, key.at, "cannot assign an optional result to i64")
         end
-        local at = tokens.scanGuard(c, key.text)
         local first, second = returnValues(c)
         if tokens.references(first.left, key.text)
             or tokens.references(first.right, key.text)
@@ -796,8 +802,9 @@ export function parseModule(text: string): Module
         end
         local optionalResult = optionalPair or not pairResult and not booleanResult and take(c, "?")
         if byteSpan then
+            local destination = #params == 2 and arrayMask == 2 and byteMask == 2
             if #params > 3
-                or arrayMask ~= 0
+                or arrayMask ~= 0 and not destination
                 or boolMask ~= 0
                 or textInput
                 or parameterTypes
@@ -809,10 +816,10 @@ export function parseModule(text: string): Module
                 reject(
                     text,
                     fn.at,
-                    "expected Span<u8> followed by up to two i64 parameters and synchronous integer results"
+                    "expected a synchronous byte span reader with scalar arguments or one Array<u8> destination"
                 )
             end
-            arrayMask = 1
+            arrayMask = arrayMask | 1
         end
         if textInput and (#params ~= 1 or booleanResult) or textResult and not textInput then
             reject(text, fn.at, "expected a single string parameter and an i64 or string result")

@@ -122,7 +122,7 @@ local function mutate(g: control.Graph, s: State, owner: integer, push: boolean)
         push
     )
     local params = g.arrayParams
-    if params and params[owner] then
+    if params and params[owner] and not g.byteSpan then
         for alias in pairs(params) do
             if alias ~= owner then
                 lo = push and math.min(flow.MAX_LENGTH, math.max(0, s.lo[-alias] or MIN)) or 0
@@ -199,7 +199,9 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         -- BORROW, VIEW and SCAN preserve length. Ordinary calls may resize an alias.
     elseif k == ir.CALL or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
         for id in ipairs(g.arrays or {}) do
-            resize(s, id, 0, maxLength(g, id))
+            if not g.byteSpan or id ~= 1 then
+                resize(s, id, 0, maxLength(g, id))
+            end
         end
     elseif k == flow.LENGTH then
         s.lo[v] = math.max(0, s.lo[-owner] or MIN)

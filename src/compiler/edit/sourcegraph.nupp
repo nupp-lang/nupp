@@ -500,7 +500,7 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function scan(s: Scope, a: source.Action): nil
-        local miss = assert(a.scanMiss)
+        local miss = a.scanMiss
         local callee = assert(a.callee)
         local key = a.key.text
         if s.values[key] ~= nil or s.arrays[key] ~= nil then
@@ -511,6 +511,12 @@ export function lower(d: source.Declaration): control.Graph
         end
         assert(d.byteSpan and a.args[1].left.text == d.parameters[1])
         local offset = evaluate(s, a.args[2])
+        if not miss then
+            local value = emit(flow.SCAN, offset, 0, callee.text, callee.at, ir.I64)
+            b.numbers[#b.operations] = 1
+            s.order[#s.order + 1], s.values[key] = key, value
+            return
+        end
         local zero = readScalar(s, {text = "0", at = miss.at})
         local payload = emit(flow.SCAN, offset, 1, callee.text, callee.at, ir.I64)
         b.numbers[#b.operations] = 1
@@ -631,11 +637,14 @@ export function lower(d: source.Declaration): control.Graph
         local bit = 1 << (i - 1)
         if mask & bit ~= 0 then
             local owner = #arrays + 1
-            arrays[owner], scope.arrays[key], borrowed[owner] = 0, owner, i
+            -- A leading span consumes a second word for its length.
+            -- Keep element widths keyed by source parameter throughout.
+            local word = i == 1 and i or i + lengthWord
+            arrays[owner], scope.arrays[key], borrowed[owner] = 0, owner, word
             if byteMask & bit ~= 0 then
                 byteArrays[owner] = true
             end
-            arrayOp(flow.ARGARRAY, owner, args[i], -1, d.first)
+            arrayOp(flow.ARGARRAY, owner, args[word], -1, d.first)
         elseif not recordWidths or not recordWidths[i] then
             scope.order[#scope.order + 1], scope.values[key] = key, args[i + lengthWord]
         end

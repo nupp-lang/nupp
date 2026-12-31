@@ -93,7 +93,7 @@ local function checkMutation(g: control.Graph, s: State, target: integer, push: 
     local params = g.arrayParams or {}
     for owner in ipairs(g.arrays or {}) do
         local knownTarget = owner == target
-        if knownTarget or (params[target] and params[owner]) then
+        if knownTarget or (not g.byteSpan and params[target] and params[owner]) then
             local lo, hi = range(s, -owner)
             lo = math.max(0, lo)
             hi = math.min(maxLength(g, owner), hi)
@@ -251,8 +251,10 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
         s.length[v] = owner
     elseif k == ir.CALL or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
         for owner in ipairs(g.arrays or {}) do
-            invalidate(s, owner, false, false)
-            setRange(s, -owner, 0, maxLength(g, owner))
+            if not g.byteSpan or owner ~= 1 then
+                invalidate(s, owner, false, false)
+                setRange(s, -owner, 0, maxLength(g, owner))
+            end
         end
     elseif k == flow.BOUNDS then
         local owner = b.numbers[at]
@@ -308,7 +310,8 @@ export function check(g: control.Graph, facts: bounds.Facts): nil
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
         elseif op.kind == flow.SCAN then
-            leaves[b.names[at]] = b.operations[at + 2].kind == flow.UNPACK and control.SCAN_PAIR or control.SCAN
+            leaves[b.names[at]] = op.y == 0 and control.OFFSET
+                or (b.operations[at + 2].kind == flow.UNPACK and control.SCAN_PAIR or control.SCAN)
         elseif op.kind == flow.BYTE_CALL then
             leaves[b.names[at]] = control.BYTE_CALL
         elseif op.kind == flow.PAIR_CALL then
