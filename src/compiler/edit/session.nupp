@@ -11,9 +11,12 @@ import compiler.edit.limits
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.source
+import compiler.edit.tokens
 import compiler.edit.store
 
 export type Entry = {
+    arity: integer?,
+    boolMask: integer?,
     arrayMask: integer?,
     growth: boolean?,
     key: string,
@@ -33,6 +36,8 @@ local type Index = {
     known: ir.Signatures,
     slots: native.Slots,
     masks: {[string]: integer},
+    predicates: {[string]: boolean},
+    aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
     growthCount: integer
 }
@@ -74,17 +79,17 @@ export function failure(r: Revision, entry: string, site: integer): string
     local at = d.first + site - 1
     local op = d.source:sub(at, at)
     if site > 0 and op == "[" then
-        return source.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
+        return tokens.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
     end
     if site > 0 and d.source:sub(at, at + 5) == "assert" then
-        return source.diagnostic(d.source, at, "assertion failed in " .. d.name)
+        return tokens.diagnostic(d.source, at, "assertion failed in " .. d.name)
     end
     if site > 0 and d.source:sub(at, at + 3) == "push" then
-        return source.diagnostic(d.source, at, "array growth failed in " .. d.name)
+        return tokens.diagnostic(d.source, at, "array growth failed in " .. d.name)
     end
     assert(site > 0 and flow.arithmetic(op) ~= 0)
 
-    return source.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
+    return tokens.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
 end
 
 local function summary(
@@ -94,7 +99,7 @@ local function summary(
     masks: {[string]: integer}
 ): (integer, boolean, string?)
     if d.generic then
-        source.reject(d.source, d.first, "expected a concrete specialization")
+        tokens.reject(d.source, d.first, "expected a concrete specialization")
     end
     local borrowed: string? = nil
     local growth = false
@@ -105,17 +110,17 @@ local function summary(
             local name = callee.text
             local called = effects[name] or 0
             if known[name] ~= control.SPAN or masks[name] ~= 1 or called & (FRAMED | SUSPENDS) ~= FRAMED then
-                source.reject(d.source, callee.at, "expected a synchronous span helper " .. name)
+                tokens.reject(d.source, callee.at, "expected a synchronous span helper " .. name)
             end
             if called & FAILS ~= 0 then
                 if borrowed and borrowed ~= name then
-                    source.reject(d.source, callee.at, "only one failing span helper per caller is supported")
+                    tokens.reject(d.source, callee.at, "only one failing span helper per caller is supported")
                 end
                 borrowed = name
                 flags = flags | FAILS
             end
         elseif callee and (known[callee.text] ~= 1 or effects[callee.text] ~= 0) then
-            source.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
+            tokens.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
         end
         if a.kind == "push" then
             growth = true
@@ -141,11 +146,11 @@ local function summary(
             -- Tail transfers forward the leading ABI arguments unchanged.
             local prefix = (1 << #s.arguments) - 1
             if (d.arrayMask or 0) & prefix ~= (masks[s.left.text] or 0) then
-                source.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
+                tokens.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
             end
             local called = effects[s.left.text] or 0
             if called ~= 0 and #d.body ~= 1 then
-                source.reject(d.source, s.left.at, "a framed call requires an unconditional tail transfer")
+                tokens.reject(d.source, s.left.at, "a framed call requires an unconditional tail transfer")
             end
             flags = flags | called
         end
@@ -337,7 +342,7 @@ local function prepare(
     local facts = bounds.analyze(g, capacity.WORK)
     local failedAt = bounds.failure(g, facts, safeCalls)
     if failedAt and d.noraise then
-        source.reject(d.source, g.body.positions[failedAt], "possible failure in @noraise function " .. d.name)
+        tokens.reject(d.source, g.body.positions[failedAt], "possible failure in @noraise function " .. d.name)
     end
     local checked: store.Checked = {facts = facts, fails = failedAt ~= nil}
     store.rememberProof(cache, key, checked)
@@ -385,7 +390,27 @@ local function selectionJob(
 end
 
 local function newIndex(): Index
-    return {byName = {}, known = {}, slots = {}, masks = {}, safeCalls = {}, growthCount = 0}
+    return {
+        byName = {},
+        known = {},
+        slots = {},
+        masks = {},
+        predicates = {},
+        aggregates = {},
+        safeCalls = {},
+        growthCount = 0
+    }
+end
+
+-- Scalar forwarding has no nominal argument information. Even a
+-- single-field struct cannot accept a caller passing a bare integer.
+local function scalarCall(index: Index, text: string, target: tokens.Token): nil
+    if index.aggregates[target.text] then
+        tokens.reject(text, target.at, "cannot pass scalar arguments to " .. target.text)
+    end
+    if index.predicates[target.text] then
+        tokens.reject(text, target.at, "expected an integer result")
+    end
 end
 
 local function compileBodies(
@@ -447,9 +472,35 @@ local function compileBodies(
             i = slot
         end
         local base = i * macho.SLOT
+        if reuse
+            and (
+                index.predicates[d.name] ~= d.boolResult
+                or index.aggregates[d.name] ~= d.structInputs
+                or revision.entries[i].boolMask ~= d.boolMask
+            )
+        then
+            return nil
+        end
+        for _, statement in ipairs(d.body) do
+            if statement.op == "call" then
+                scalarCall(index, d.source, statement.left)
+            end
+        end
+        for _, action in ipairs(d.actions) do
+            local called = action.callee
+            if called then
+                scalarCall(index, d.source, called)
+            end
+        end
         local flags, growth, borrowed = summary(d, effects, known, masks)
         if not reuse then
             masks[d.name] = d.arrayMask or 0
+            if d.structInputs then
+                index.aggregates[d.name] = true
+            end
+            if d.boolResult then
+                index.predicates[d.name] = true
+            end
         end
         local key = identity(cache, d, known, slots, base, target, share, flags, effects, masks)
         local code = cache.entries[key] or cache.lookup(key)
@@ -514,7 +565,17 @@ local function compileBodies(
         if not reuse then
             known[d.name], slots[d.name] = signature, base
         end
-        revision.entries[i] = {name = d.name, key = key, code = code or "", arrayMask = d.arrayMask, growth = growth}
+        revision.entries[
+            i
+        ] = {
+            name = d.name,
+            key = key,
+            code = code or "",
+            arrayMask = d.arrayMask,
+            growth = growth,
+            arity = #d.parameters,
+            boolMask = d.boolMask
+        }
     end
     selectAll(revision, cache, work, limit, checkpoint)
     if previous ~= nil and not revision.layoutChanged then

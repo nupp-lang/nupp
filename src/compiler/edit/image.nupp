@@ -129,7 +129,14 @@ export function write(program: {[string]: rows.Body}): string
         local used: {[string]: boolean} = {}
         assert(not b.framed, "effectful body requires frame metadata")
         ir.verify(b, signatures)
+        assert(b.arity <= 2, "wire signatures support at most two parameters")
+        for i = 1, b.arity do
+            assert(b.types[i] == ir.I64, "wire signatures require i64 parameters")
+        end
         for at, op in ipairs(b.operations) do
+            if op.kind == ir.RETURN then
+                assert(b.types[op.x + 1] == ir.I64, "wire signatures require i64 results")
+            end
             local callee = b.names[at]
             if op.kind == ir.CALL and not used[callee] then
                 needs[#needs + 1] = words({0, assert(ids[callee])})

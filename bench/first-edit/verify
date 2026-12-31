@@ -10,8 +10,9 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/boundstestcases.nupp tests/compiler/ir/literalbounds.nupp \
     tests/compiler/ir/bitops.nupp tests/compiler/ir/fieldcases.nupp tests/compiler/ir/moduleedits.nupp \
     tests/compiler/ir/borrowcases.nupp tests/compiler/ir/spanbinding.nupp bench/first-edit/borrow.nupp \
+    tests/compiler/ir/layoutcases.nupp tests/compiler/ir/literalcases.nupp tests/compiler/ir/textcases.nupp tests/compiler/ir/rowlayouts.nupp tests/compiler/ir/predicatecases.nupp \
     tests/compiler/ir/localedits.nupp bench/first-edit/scaling.nupp \
-    bench/first-edit/lifetime.nupp bench/first-edit/resume.nupp bench/first-edit/selfhost.nupp bench/first-edit/bootstrap.nupp \
+    bench/first-edit/lifetime.nupp bench/first-edit/resume.nupp bench/first-edit/rowcode.nupp bench/first-edit/predicates.nupp bench/first-edit/selfhost.nupp bench/first-edit/bootstrap.nupp \
     bench/realmodules.nupp bench/first-edit/realmodule.nupp bench/first-edit/closure.nupp \
     bench/arrayprobes.nupp bench/first-edit/sourceloops.nupp bench/first-edit/indexing.nupp bench/first-edit/growth.nupp
 ./bin/nupp test --fresh firstedittest

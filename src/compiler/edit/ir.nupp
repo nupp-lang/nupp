@@ -2,6 +2,7 @@
 -- The wire subset uses parameters and local definitions. The join and
 -- back-edge verifier in control checks uses of dominating definitions.
 import compiler.edit.source
+import compiler.edit.tokens
 import compiler.edit.rows
 import compiler.edit.flow
 
@@ -17,7 +18,7 @@ local type Operation = rows.Operation
 local type Body = rows.Body
 export type Signatures = {[string]: integer}
 
-local function emit(b: Body, kind: integer, x: integer, y: integer, token: source.Token): integer
+local function emit(b: Body, kind: integer, x: integer, y: integer, token: tokens.Token): integer
     local index = #b.operations + 1
     local result: integer = 0
     if kind ~= RETURN and kind ~= BRANCH then
@@ -30,36 +31,59 @@ local function emit(b: Body, kind: integer, x: integer, y: integer, token: sourc
     return result
 end
 
-local function value(text: string, d: source.Declaration, b: Body, t: source.Token): integer
+local function parameterType(d: source.Declaration, i: integer): integer
+    return (d.boolMask or 0) & (1 << (i - 1)) ~= 0 and BOOL or I64
+end
+
+local function comparisonType(d: source.Declaration, s: tokens.Statement): integer
+    for i, name in ipairs(d.parameters) do
+        if name == s.left.text or name == s.right.text then
+            return parameterType(d, i)
+        end
+    end
+
+    return I64
+end
+
+local function value(text: string, d: source.Declaration, b: Body, t: tokens.Token, expected: integer): integer
     for i, param in ipairs(d.parameters) do
         if t.text == param then
+            if b.types[i] ~= expected then
+                tokens.reject(text, t.at, "cannot mix boolean and i64")
+            end
             return i - 1
         end
     end
     if not t.text:match("^%-?%d+$") then
-        source.reject(text, t.at, "unknown integer " .. t.text)
+        tokens.reject(text, t.at, "unknown integer " .. t.text)
     end
-    b.numbers[#b.operations + 1] = source.integerValue(text, t)
+    local n = source.integerValue(text, t)
+    if expected == BOOL and n ~= 0 and n ~= 1 then
+        tokens.reject(text, t.at, "expected a boolean")
+    end
+    b.numbers[#b.operations + 1] = n
+    local id = emit(b, CONSTANT, 0, 0, t)
+    b.types[id + 1] = expected
 
-    return emit(b, CONSTANT, 0, 0, t)
+    return id
 end
 
-local function tail(text: string, d: source.Declaration, b: Body, s: source.Statement, known: Signatures): nil
+local function tail(text: string, d: source.Declaration, b: Body, s: tokens.Statement, known: Signatures): nil
     local name = s.left.text
     for _, parameter in ipairs(d.parameters) do
         if name == parameter then
-            source.reject(text, s.left.at, "cannot call an integer parameter")
+            tokens.reject(text, s.left.at, "cannot call an integer parameter")
         end
     end
     if known[name] == nil then
-        source.reject(text, s.left.at, "unknown function " .. name)
+        tokens.reject(text, s.left.at, "unknown function " .. name)
     end
     if known[name] ~= #s.arguments or #s.arguments > b.arity then
-        source.reject(text, s.left.at, "wrong arity for " .. name)
+        tokens.reject(text, s.left.at, "wrong arity for " .. name)
     end
     for i, t in ipairs(s.arguments) do
         if t.text ~= d.parameters[i] then
-            source.reject(text, t.at, "only forwarding parameters in order is supported")
+            tokens.reject(text, t.at, "only forwarding parameters in order is supported")
         end
     end
     b.names[#b.operations + 1] = name
@@ -78,7 +102,16 @@ end
 
 export function check(text: string, d: source.Declaration, known: Signatures): Body
     assert(not d.structured, "structured declarations require graph lowering")
+    local arity = #d.parameters
+    local mask = d.boolMask or 0
+    if arity < 1 or arity > 4 or mask >> arity ~= 0 or (mask ~= 0 and not d.boolResult) then
+        tokens.reject(text, d.first, "unsupported decision signature")
+    end
+    local leaf = arity > 2 or d.boolResult
     if #d.actions > 0 or flow.arithmetic(d.body[1].op) ~= 0 then
+        if leaf then
+            tokens.reject(text, d.first, "expected a pure decision")
+        end
         return flow.refine(flow.lower(d))
     end
     local b: Body = {
@@ -92,17 +125,24 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
         edges = {}
     }
     for i = 1, b.arity do
-        b.types[i] = I64
+        b.types[i] = parameterType(d, i)
     end
     for index, s in ipairs(d.body) do
         local first = #b.operations
         if s.op == "call" then
+            if leaf then
+                tokens.reject(text, s.left.at, "expected a decision leaf without calls")
+            end
             tail(text, d, b, s, known)
         elseif s.op == "return" then
-            emit(b, RETURN, value(text, d, b, s.left), 0, s.left)
+            emit(b, RETURN, value(text, d, b, s.left, d.boolResult and BOOL or I64), 0, s.left)
         else
-            local x = value(text, d, b, s.left)
-            local y = value(text, d, b, s.right)
+            local operand = comparisonType(d, s)
+            if operand == BOOL and s.op ~= "==" and s.op ~= "~=" then
+                tokens.reject(text, s.left.at, "booleans have no ordering")
+            end
+            local x = value(text, d, b, s.left, operand)
+            local y = value(text, d, b, s.right, operand)
             local name, left, right, flip = comparison(s.op, x, y)
             b.names[#b.operations + 1] = name
             local condition = emit(b, COMPARE, left, right, s.left)
@@ -122,9 +162,12 @@ export function verify(b: Body, known: Signatures): nil
         flow.verify(b)
         return
     end
-    assert(b.arity == 1 or b.arity == 2)
+    assert(b.arity >= 1 and b.arity <= 4)
+    local predicate = false
+    local result: integer? = nil
     for i = 1, b.arity do
-        assert(b.types[i] == I64)
+        assert(b.types[i] == I64 or b.types[i] == BOOL)
+        predicate = predicate or b.types[i] == BOOL
     end
     local seen: {[integer]: boolean} = {[0] = true}
     local nextOp: integer, nextValue: integer, edge: integer = 0, b.arity, 0
@@ -134,7 +177,7 @@ export function verify(b: Body, known: Signatures): nil
         assert(block.count <= 4)
 
         local function valid(v: integer): boolean
-            return v >= 0 and (v < b.arity or v >= base and v < nextValue) and b.types[v + 1] == I64
+            return v >= 0 and (v < b.arity or v >= base and v < nextValue)
         end
 
         for j = 1, block.count do
@@ -144,15 +187,15 @@ export function verify(b: Body, known: Signatures): nil
             local kind = op.kind
             assert(last == (kind == RETURN or kind == BRANCH))
             assert(op.result == (last and 0 or nextValue))
-            if not last then
-                assert(b.types[nextValue + 1] == (kind == COMPARE and BOOL or I64))
-                nextValue += 1
-            end
+            local kindOfResult = b.types[op.result + 1]
             if kind == CONSTANT then
-                assert(op.x == 0 and op.y == 0 and math.type(b.numbers[nextOp]) == "integer")
+                local n = b.numbers[nextOp]
+                assert(op.x == 0 and op.y == 0 and math.type(n) == "integer")
+                assert(kindOfResult == I64 or kindOfResult == BOOL and (n == 0 or n == 1))
             elseif kind == COMPARE then
-                assert(valid(op.x) and valid(op.y) and j + 1 == block.count)
-                assert(b.names[nextOp] == "lt" or b.names[nextOp] == "eq")
+                assert(valid(op.x) and valid(op.y) and j + 1 == block.count and kindOfResult == BOOL)
+                assert(b.types[op.x + 1] == b.types[op.y + 1])
+                assert(b.names[nextOp] == "lt" and b.types[op.x + 1] == I64 or b.names[nextOp] == "eq")
                 assert(b.operations[nextOp + 1].kind == BRANCH)
             elseif kind == BRANCH then
                 assert(j > 1 and b.operations[nextOp - 1].kind == COMPARE and op.x == nextValue - 1 and op.y == edge)
@@ -163,6 +206,7 @@ export function verify(b: Body, known: Signatures): nil
                 end
                 edge += 2
             elseif kind == CALL then
+                assert(b.arity <= 2 and kindOfResult == I64 and not predicate)
                 assert(j == 1 and block.count == 2 and op.x == 0 and op.y >= 1 and op.y <= b.arity)
                 assert(
                     known[b.names[nextOp]] == op.y
@@ -171,15 +215,41 @@ export function verify(b: Body, known: Signatures): nil
                 )
             else
                 assert(kind == RETURN and valid(op.x) and op.y == 0)
+                local returned = b.types[op.x + 1]
+                assert(result == nil or result == returned)
+                result = returned
+            end
+            if not last then
+                nextValue += 1
             end
         end
     end
+    assert(not predicate or result == BOOL)
     assert(#b.blocks > 0 and nextOp == #b.operations and nextValue == #b.types and edge == #b.edges)
 end
 
-export function evaluate(program: {[string]: Body}, entry: string, x: integer, y: integer): integer
+-- The native ABI passes a boolean as one canonical word. Check even
+-- arguments skipped by short-circuiting before entering the first block.
+export function evaluate(
+    program: {[string]: Body},
+    entry: string,
+    x: integer,
+    y: integer,
+    z: integer?,
+    w: integer?
+): integer
     local b: Body = assert(program[entry])
     local values: {integer} = {x, y}
+    assert((z ~= nil) == (b.arity >= 3) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
+    if z ~= nil then
+        values[3] = z
+    end
+    if w ~= nil then
+        values[4] = w
+    end
+    for i = 1, b.arity do
+        assert(b.types[i] ~= BOOL or values[i] == 0 or values[i] == 1, "noncanonical boolean")
+    end
     local block: integer, condition = 1, false
     while true do
         assert(not b.framed, "use a task to evaluate a framed function")
@@ -189,8 +259,8 @@ export function evaluate(program: {[string]: Body}, entry: string, x: integer, y
             if op.kind == CONSTANT then
                 values[op.result + 1] = b.numbers[i]
             elseif op.kind == COMPARE then
-                local a, z = values[op.x + 1], values[op.y + 1]
-                condition = b.names[i] == "lt" and a < z or b.names[i] == "eq" and a == z
+                local a, other = values[op.x + 1], values[op.y + 1]
+                condition = b.names[i] == "lt" and a < other or b.names[i] == "eq" and a == other
             elseif op.kind == CALL then
                 b, block = assert(program[b.names[i]]), 1
                 break

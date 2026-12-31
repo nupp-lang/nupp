@@ -18,6 +18,8 @@ export type Probe = {
     name: string,
     x: integer,
     y: integer,
+    z: integer?,
+    w: integer?,
     xs: {integer}?,
     ys: {integer}?,
     alias: boolean?,
@@ -96,6 +98,14 @@ local function argument(target: native.Target, items: {integer}, slot: integer, 
 end
 
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
+    for _, probe in ipairs(probes) do
+        assert(probe.w == nil or probe.z ~= nil, "the fourth argument requires a third")
+        assert(
+            probe.z == nil
+            or (not probe.mode and not probe.transfer and not probe.xs and not probe.ys and not probe.alias),
+            "extra arguments require a scalar leaf"
+        )
+    end
     if probes[1] and probes[1].transfer then
         assert(#probes == 1)
         return checkpoint(target, assert(slots[probes[1].name]), probes[1])
@@ -170,13 +180,20 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         end
         local xs, ys = probe.xs, probe.ys
         local second = first + space(xs)
-        local a, b = arm and 0 or 7, arm and 1 or 6
+        local a, b = native.parameterRegister(target, 1), native.parameterRegister(target, 2)
         code ..= xs and argument(target, xs, first, a) or native.load(target, a, probe.x)
         if probe.alias then
             assert(xs and not ys)
             code ..= arraycode.descriptor(arm, first, false, b)
         else
             code ..= ys and argument(target, ys, second, b) or native.load(target, b, probe.y)
+        end
+        local z, w = probe.z, probe.w
+        if z ~= nil then
+            code ..= native.load(target, native.parameterRegister(target, 3), z)
+        end
+        if w ~= nil then
+            code ..= native.load(target, native.parameterRegister(target, 4), w)
         end
         local dest = assert(slots[probe.name])
         code ..= native.jump(target, dest - #code, true)

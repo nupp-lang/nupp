@@ -1,4 +1,4 @@
--- Function-local instruction selection graph. Only total i64 comparisons
+-- Function-local instruction selection graph. Only total scalar comparisons
 -- enter the ordered decision diagram. A call is an opaque terminal.
 import compiler.edit.rows
 import compiler.edit.cons
@@ -41,8 +41,9 @@ end
 
 -- Intern each typed test or terminal once. IDs are local to construction.
 -- Variable order depends only on the predicate, never on discovery order.
-local function atom(o: Owner, n: Node): integer
-    local key = "i64/plain:" .. n.order .. ":" .. identity(n.left) .. ":" .. identity(n.right) .. ":" .. n.target
+local function atom(o: Owner, n: Node, operand: integer): integer
+    local kind = operand == ir.BOOL and "boolean:" or "i64:"
+    local key = kind .. n.order .. ":" .. identity(n.left) .. ":" .. identity(n.right) .. ":" .. n.target
     local prior = o.atomIds[key]
     if prior then
         return prior
@@ -50,7 +51,7 @@ local function atom(o: Owner, n: Node): integer
     local id = #o.atoms + 1
     o.atoms[id], o.atomIds[key] = n, id
     o.ranks[id] = (n.order == "call" or n.order == "return") and "~"
-        or (n.order == "lt" and "0" or "1") .. ":" .. identity(n.left) .. ":" .. identity(n.right)
+        or (n.order == "lt" and "0" or "1") .. ":" .. kind .. identity(n.left) .. ":" .. identity(n.right)
 
     return id
 end
@@ -177,20 +178,33 @@ local function build(b: rows.Body, share: boolean, collide: boolean, budget: int
                 end
                 local test: Node = {order = b.names[i], left = x, right = y, target = "", yes = 0, no = 0}
                 local edge = b.operations[i + 1].y
-                roots[id] = selectNode(o, atom(o, test), roots[b.edges[edge + 1] + 1], roots[b.edges[edge + 2] + 1])
+                roots[
+                    id
+                ] = selectNode(
+                    o,
+                    atom(o, test, b.types[op.x + 1]),
+                    roots[b.edges[edge + 1] + 1],
+                    roots[b.edges[edge + 2] + 1]
+                )
                 break
             elseif op.kind == ir.CALL or op.kind == ir.RETURN then
                 local call = op.kind == ir.CALL
-                roots[id] = intern(
+                roots[
+                    id
+                ] = intern(
                     o,
-                    atom(o, {
-                        order = call and "call" or "return",
-                        left = call and zero or values[op.x + 1],
-                        right = zero,
-                        target = call and b.names[i] or "",
-                        yes = 0,
-                        no = 0
-                    }),
+                    atom(
+                        o,
+                        {
+                            order = call and "call" or "return",
+                            left = call and zero or values[op.x + 1],
+                            right = zero,
+                            target = call and b.names[i] or "",
+                            yes = 0,
+                            no = 0
+                        },
+                        call and ir.I64 or b.types[op.x + 1]
+                    ),
                     0,
                     0
                 )

@@ -1,8 +1,9 @@
--- Leaf ABI: x0/x1 -> x0 or rdi/rsi -> rax. Literals use caller-saved
--- x9/x10 or rax/rcx. A direct tail transfer preserves the incoming ABI.
+-- Leaf arguments use x0 through x3 or rdi, rsi, rdx, rcx. Results use
+-- x0 or rax. Literals use x9/x10 or rax/r8 to preserve incoming arguments.
 import compiler.edit.binary
 import compiler.edit.branches
 import compiler.edit.decisions
+import compiler.edit.x64fields
 
 export type Target = "arm64" | "x86_64"
 export type Slots = {[string]: integer}
@@ -16,6 +17,12 @@ export type Fragment = {
 }
 const word = binary.word
 const byte = string.char
+const X64_PARAMETERS: {integer} = {7, 6, 2, 1}
+
+export function parameterRegister(target: Target, position: integer): integer
+    assert(position >= 1 and position <= #X64_PARAMETERS)
+    return target == "arm64" and position - 1 or X64_PARAMETERS[position]
+end
 
 export function load(target: Target, reg: integer, n: integer): string
     if target == "x86_64" then
@@ -48,9 +55,9 @@ end
 
 local function input(target: Target, v: decisions.Input, temp: integer): (string, integer)
     if v.parameter >= 0 then
-        return "", target == "arm64" and v.parameter or 7 - v.parameter
+        return "", parameterRegister(target, v.parameter + 1)
     end
-    local reg = target == "arm64" and 9 + temp or temp
+    local reg = target == "arm64" and 9 + temp or (temp == 0 and 0 or 8)
 
     return load(target, reg, v.literal), reg
 end
@@ -72,7 +79,7 @@ local function compare(target: Target, n: decisions.Node): string
     if target == "arm64" then
         return a .. b .. word(0xeb00001f | (right << 16) | (left << 5))
     else
-        return a .. b .. byte(0x48, 0x39, 0xc0 + right * 8 + left)
+        return a .. b .. byte(x64fields.rex(right, left), 0x39, 0xc0 | x64fields.modrm(right, left))
     end
 end
 
@@ -82,7 +89,7 @@ local function give(target: Target, value: decisions.Input): string
         if value.parameter < 0 then
             code = load(target, 0, value.literal)
         elseif reg ~= 0 then
-            code = word(0xaa0103e0)
+            code = word(0xaa0003e0 | (reg << 16))
         end
         return code .. word(0xd65f03c0)
     else

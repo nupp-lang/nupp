@@ -1,0 +1,44 @@
+export function integer(text: string): integer?
+    local negative = text:sub(1, 1) == "-"
+    local first: integer = negative and 2 or 1
+    local radix: integer = 10
+    local prefix = text:sub(first, first + 1)
+    if prefix == "0x" or prefix == "0X" then
+        radix = 16
+        first += 2
+    end
+    if first > #text then
+        return nil
+    end
+
+    -- Accumulate negatively so the minimum has no unrepresentable intermediate.
+    local minimum = negative and math.mininteger or -math.maxinteger
+    local remainder = minimum % radix
+    local cutoff = minimum // radix
+    local last = 0
+    if remainder ~= 0 then
+        cutoff += 1
+        last = radix - remainder
+    end
+
+    local value: integer = 0
+    for at = first, #text do
+        local byte = text:byte(at)
+        local digit: integer
+        if byte >= 48 and byte <= 57 then
+            digit = byte - 48
+        elseif byte >= 65 and byte <= 70 then
+            digit = byte - 65 + 10
+        elseif byte >= 97 and byte <= 102 then
+            digit = byte - 97 + 10
+        else
+            return nil
+        end
+        if digit >= radix or value < cutoff or value == cutoff and digit > last then
+            return nil
+        end
+        value = (value * radix - digit) as integer
+    end
+
+    return negative and value or -value
+end

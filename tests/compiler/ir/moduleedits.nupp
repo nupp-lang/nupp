@@ -137,7 +137,7 @@ export function run(x: i64): i64 return mid.run(x) end]]
         "const bad = bad",
         "const bad = lib.N[0]",
         "const bad = #limit",
-        "const bad = 9223372036854775808"
+        "const bad: i64 = 9223372036854775808"
     }) do
         local ok, err = pcall(workspace.edit, w, "mid", base .. "\n" .. invalid)
         assert(not ok and tostring(err):match("^7:%d+: "), tostring(err))
