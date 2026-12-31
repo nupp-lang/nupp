@@ -1,9 +1,23 @@
 -- Resolve a closed set of source buffers. Names in IR and native slots
 -- are package qualified. Only referenced constant values enter body keys.
+import compiler.edit.arguments
+import compiler.edit.exact
+import compiler.edit.flow
+import compiler.edit.layouts
+import compiler.edit.literals
 import compiler.edit.source
+import compiler.edit.task
+import compiler.edit.tokens
 
 export type Sources = {[string]: string}
+local type ConstantMap = {
+    keys: {string},
+    values: Sources
+}
 local type Scope = {
+    strings: Sources,
+    types: layouts.Scope,
+    maps: {[string]: ConstantMap},
     constants: {[string]: string},
     functions: {[string]: string},
     generics: {[string]: string}
@@ -41,7 +55,7 @@ export function equal(a: Sources, b: Sources): boolean
 end
 
 local function scope(): Scope
-    return {constants = {}, functions = {}, generics = {}}
+    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, generics = {}}
 end
 
 -- Keep the parser's tokens for later bindings when imported constants change.
@@ -54,6 +68,7 @@ local function bind(
     local d: source.Declaration = table.clone(raw)
     d.name = path .. "." .. raw.name
     d.inputs = table.clone(raw.inputs)
+    local aggregates = arguments.expand(d, names.types)
     d.body, d.actions = {}, {}
     local parameters: {[string]: integer} = {}
     local mask = d.arrayMask or 0
@@ -71,11 +86,18 @@ local function bind(
         return locals[name] == "array" or arrayParameter(name)
     end
 
-    local function resolveScalar(t: source.IndexOperand): string
-        local length = t.text:match("^#([%a_][%w_]*)$")
+    local function resolveScalar(t: tokens.IndexOperand): string
+        local length = t.text:match("^#([%a_][%w_.]*)$")
         if length then
+            local prefix = assert(length:match("^[^.]+"))
+            local literal = names.strings[length]
+            if literal ~= nil and not locals[prefix] and not parameters[prefix] then
+                local size = tostring(#literal)
+                d.inputs[#d.inputs + 1] = t.text .. "=" .. size
+                return size
+            end
             if not locals[length] and not arrayParameter(length) and not (d.generic and length == d.parameters[1]) then
-                source.reject(d.source, t.at, "unknown array " .. length)
+                tokens.reject(d.source, t.at, "unknown array " .. length)
             end
 
             return t.text
@@ -83,24 +105,28 @@ local function bind(
         if locals[t.text:match("^[%a_][%w_]*") or ""] or parameters[t.text] or t.text:match("^%-?%d+$") then
             return t.text
         end
+        if aggregates and aggregates[t.text:match("^[^.]+") or ""] then
+            tokens.reject(d.source, t.at, "expected a declared struct field, got " .. t.text)
+        end
         local value = names.constants[t.text]
         if value == nil or parameters[t.text:match("^([^.]+)") or ""] then
-            source.reject(d.source, t.at, "unknown integer " .. t.text)
+            tokens.reject(d.source, t.at, "unknown integer " .. t.text)
         end
+        source.integerValue(d.source, {text = value, at = t.at})
         d.inputs[#d.inputs + 1] = t.text .. "=" .. value
 
         return value
     end
 
-    local function resolve(t: source.Token): source.Token
+    local function resolve(t: tokens.Token): tokens.Token
         local index = t.index
         if index then
             local root = assert(t.text:match("^([%a_][%w_]*)"))
             if not locals[root] and not arrayParameter(root) then
-                source.reject(d.source, t.at, "unknown array " .. root)
+                tokens.reject(d.source, t.at, "unknown array " .. root)
             end
-            local copy: source.Token = table.clone(t)
-            local subscript: source.Index = table.clone(index)
+            local copy: tokens.Token = table.clone(t)
+            local subscript: tokens.Index = table.clone(index)
             copy.index = subscript
             subscript.left = {text = resolveScalar(index.left), at = index.left.at}
             local right = index.right
@@ -118,16 +144,16 @@ local function bind(
         return {at = t.at, text = value}
     end
 
-    local function call(t: source.Token, action: source.Action?): source.Token
+    local function call(t: tokens.Token, action: source.Action?): tokens.Token
         local root = t.text:match("^([^.]+)") or ""
         local generic = names.generics[t.text]
         if generic and not parameters[root] and not locals[root] then
             if not action or action.kind ~= "bind" then
-                source.reject(d.source, t.at, "expected a borrowed span call in a local binding")
+                tokens.reject(d.source, t.at, "expected a borrowed span call in a local binding")
             end
             local argument = action.args[1].left
             if not array(argument.text) then
-                source.reject(d.source, argument.at, "expected an Array<i64> argument for Span")
+                tokens.reject(d.source, argument.at, "expected an Array<i64> argument for Span")
             end
             action.span = true
             requests[generic] = true
@@ -136,7 +162,7 @@ local function bind(
         end
         local fn = names.functions[t.text]
         if fn == nil or parameters[root] or locals[root] then
-            source.reject(d.source, t.at, "unknown function " .. t.text)
+            tokens.reject(d.source, t.at, "unknown function " .. t.text)
         end
 
         return {text = fn, at = t.at}
@@ -157,6 +183,31 @@ local function bind(
                 bindRange(region.alternate, region.finish)
                 i = region.finish
             else
+                local ctor = action.constructor
+                if ctor then
+                    local ref = names.types[ctor.text]
+                    local prefix = ctor.text:match("^[^.]+") or ""
+                    if not ref
+                        or (ref.kind ~= "record" and ref.kind ~= "struct")
+                        or locals[prefix]
+                        or parameters[prefix]
+                    then
+                        tokens.reject(d.source, ctor.at, "unknown constructor " .. ctor.text)
+                    end
+                    if #ref.fields ~= #action.fields then
+                        tokens.reject(d.source, ctor.at, "wrong field count for " .. ctor.text)
+                    end
+                    for j, field in ipairs(ref.fields) do
+                        if action.fields[j] ~= field then
+                            tokens.reject(d.source, ctor.at, "expected field " .. field .. " in " .. ctor.text)
+                        end
+                        if ref.types[j] ~= "i64" then
+                            tokens.reject(d.source, ctor.at, "only i64 field initializers are supported")
+                        end
+                    end
+                    action.kind = ref.kind
+                    d.inputs[#d.inputs + 1] = ref.key
+                end
                 local callee = action.callee
                 if callee then
                     action.callee = call(callee, action)
@@ -195,7 +246,7 @@ local function bind(
 
     bindRange(1, #raw.actions + 1)
     for i, statement in ipairs(raw.body) do
-        local s: source.Statement = table.clone(statement)
+        local s: tokens.Statement = table.clone(statement)
         d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
@@ -210,15 +261,97 @@ local function bind(
     return d
 end
 
+local function constantValue(text: string, t: tokens.Token, names: Scope): string?
+    if t.text:match("^%-?%d+$") then
+        return exact.decimal(text, t)
+    end
+    return names.constants[t.text]
+end
+
+-- Keep an untyped constant exact through other constant declarations.
+-- Conversion happens when a typed initializer or a function consumes it.
+local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope): string
+    local values: {string} = {}
+    for _, t in ipairs(code) do
+        local kind = flow.arithmetic(t.text)
+        if kind == 0 then
+            local value = constantValue(text, t, names)
+            if not value then
+                tokens.reject(text, t.at, "expected an integer constant, got " .. t.text)
+            end
+            values[#values + 1] = value
+        else
+            local index = #values - 1
+            local x, y = values[index], values[index + 1]
+            local a, b = literals.integer(x), literals.integer(y)
+            local result = a and b and task.compute(kind, a, b)
+            values[index] = result and tostring(result) or exact.compute(text, t, x, y)
+            table.remove(values)
+        end
+    end
+
+    return values[1]
+end
+
+local function sameMaps(a: Scope, b: Scope): boolean
+    for key, data in pairs(a.maps) do
+        local other = b.maps[key]
+        if not other or #data.keys ~= #other.keys then
+            return false
+        end
+        for i, name in ipairs(data.keys) do
+            if name ~= other.keys[i] or data.values[name] ~= other.values[name] then
+                return false
+            end
+        end
+    end
+    for key in pairs(b.maps) do
+        if not a.maps[key] then
+            return false
+        end
+    end
+
+    return true
+end
+
 -- A private name for a known function binds to the original declaration.
 -- Keep that target in the call dependency, without allocating a new slot.
 local function bindConstant(text: string, item: source.Constant, names: Scope, public: Scope): nil
     local t, key = item.value, item.name.text
-    local value = names.constants[t.text]
-    if t.text:match("^%-?%d+$") then
-        value = tostring(source.integerValue(text, t))
+    local literal = t.literal or names.strings[t.text]
+    if item.stringType or not item.typed and not item.expression and literal ~= nil then
+        if literal == nil or t.index then
+            tokens.reject(text, t.at, "expected a string constant")
+        end
+        names.strings[key] = literal
+        if item.public then
+            public.strings[key] = literal
+        end
+        return
     end
+    if item.entries then
+        local values: ConstantMap = {keys = {}, values = {}}
+        for i, pair in ipairs(item.entries) do
+            local number = constantValue(text, pair.value, names)
+            if not number then
+                tokens.reject(text, pair.value.at, "expected an integer constant")
+            end
+            source.integerValue(text, {text = number, at = pair.value.at})
+            local name = assert(pair.key.literal)
+            values.keys[i], values.values[name] = name, number
+        end
+        names.maps[key] = values
+        if item.public then
+            public.maps[key] = values
+        end
+        return
+    end
+    local value = item.expression and evaluateConstant(text, item.expression, names) or constantValue(text, t, names)
     if value then
+        if item.typed then
+            local code = item.expression
+            source.integerValue(text, {text = value, at = code and code[#code].at or t.at})
+        end
         names.constants[key] = value
         if item.public then
             public.constants[key] = value
@@ -235,7 +368,7 @@ local function bindConstant(text: string, item: source.Constant, names: Scope, p
             return
         end
     end
-    source.reject(text, t.at, "expected a constant of the declared type, got " .. t.text)
+    tokens.reject(text, t.at, "expected a constant of the declared type, got " .. t.text)
 end
 
 local function bindModule(path: string, text: string, syntax: source.Module, units: Cache, old: Unit?): Unit
@@ -243,6 +376,15 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
     for _, item in ipairs(syntax.imports) do
         local api = assert(units[item.path]).public
         local prefix = item.alias.text .. "."
+        for name, value in pairs(api.strings) do
+            names.strings[prefix .. name] = value
+        end
+        for name, values in pairs(api.maps) do
+            names.maps[prefix .. name] = values
+        end
+        for name, ref in pairs(api.types) do
+            names.types[prefix .. name] = ref
+        end
         for name, value in pairs(api.constants) do
             names.constants[prefix .. name] = value
         end
@@ -253,6 +395,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
             names.generics[prefix .. name] = fn
         end
     end
+    layouts.resolve(path, text, syntax.layouts, names.types, public.types)
     local declarations: {source.Declaration} = {}
     local requests: {[string]: boolean} = {}
     local nextConstant: integer = 1
@@ -283,6 +426,9 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
     -- Identity represents the exact surface used by binding. The session
     -- checks call signatures and effects against this revision separately.
     if old
+        and layouts.equal(old.public.types, public.types)
+        and equal(old.public.strings, public.strings)
+        and sameMaps(old.public, public)
         and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
         and equal(old.public.generics, public.generics)
@@ -343,6 +489,8 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.generic
             or d.generic
             or before.noraise ~= d.noraise
+            or before.boolMask ~= d.boolMask
+            or before.boolResult ~= d.boolResult
             or before.arrayMask ~= d.arrayMask
             or #before.parameters ~= #d.parameters
         then
@@ -424,7 +572,7 @@ export function stage(
         end
         for _, item in ipairs(syntax.imports) do
             if loading[item.path] or files[item.path] == nil then
-                source.reject(
+                tokens.reject(
                     text,
                     item.alias.at,
                     (loading[item.path] and "cyclic import " or "missing module ") .. item.path

@@ -48,10 +48,12 @@ with the rewrite. Changes outside these paths keep the usual selection.
 
 [The module driver](realmodule.nupp) reads the production worker limits
 and x64 register encoders and follows their imports. The bootstrap host
-still needs `integer`. The [reader](../realmodules.nupp) converts only
-the `integer` annotations on exported functions and constants to `i64`
-before the timer.
-The replacement parser rejects the old annotation.
+still needs `integer`. Before the timer, the [reader](../realmodules.nupp)
+maps supported numeric and collection annotations to `i64`, `Array` and
+`Map`. It turns field tables into nominal records and migrates simple
+aliases and callback signatures. It preserves the source files, function
+bodies, comments and line numbers. The replacement parser rejects the
+retired numeric annotation.
 
 ```sh
 ./bin/nupp run bench/first-edit/realmodule.nupp
@@ -106,6 +108,8 @@ REOPEN=1 ./bin/nupp run bench/first-edit/closure.nupp
 ./bin/nupp run bench/first-edit/lifetime.nupp
 PATCH_ONLY=1 ./bin/nupp run bench/first-edit/resume.nupp
 ./bin/nupp run bench/first-edit/selfhost.nupp
+./bin/nupp run bench/first-edit/rowcode.nupp
+./bin/nupp run bench/first-edit/predicates.nupp
 ./bin/nupp run bench/first-edit/bootstrap.nupp
 ```
 
@@ -127,11 +131,23 @@ and replay from an earlier checkpoint in each direction. It records effects in a
 
 The [encoder driver](selfhost.nupp) runs the production branch and
 ARM64 memory operand encoders and builds a second executable from the
-emitted jump. The [bootstrap census](bootstrap.nupp) then tries every
-replacement module as
-a root, first verbatim and then with the measured annotation migration.
-The census counts type and constant modules separately from roots that
-emit code. A successful encoder run alone cannot establish self-hosting.
+emitted jump. The [row driver](rowcode.nupp) changes the imported
+`Block` declaration, compares the signed patch with a clean build and
+checks both clients again after undo. The [predicate driver](predicates.nupp)
+runs the compiler's own range and bitwise tests on each architecture.
+Set `PREDICATE_TIMINGS=1` to collect five samples after warmup. Each
+`predicate_ms` row reports target, round, native function bytes, fresh
+workspace refresh time and launch through exit for 250,000 calls to
+`inRange`. Both times are in milliseconds. Capture and linking are
+outside the timers.
+
+The [bootstrap census](bootstrap.nupp) tries every replacement module
+as a root, first verbatim and then after capture-time migration. The
+`annotations` label includes declaration migration. The `frontier` rows
+give each blocked module's first parse error, even when its importer
+fails earlier. The summary separates roots with no emitted functions
+and counts a shared function variant only once. A successful encoder
+run alone cannot establish self-hosting.
 
 ## Borrowed calls and resume slots
 

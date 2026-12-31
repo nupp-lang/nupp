@@ -1,0 +1,121 @@
+-- Connect short-circuit edges directly to the next test or a shared
+-- terminal. These expressions contain only total scalar comparisons.
+import compiler.edit.tokens
+
+local type Term = {
+    left: tokens.Token,
+    right: tokens.Token,
+    op: string,
+    yes: integer,
+    no: integer
+}
+local type Tree = {
+    terms: {Term},
+    booleans: {[string]: boolean},
+    cursor: tokens.Cursor
+}
+
+local function scalar(tree: Tree): (tokens.Token, boolean)
+    local c = tree.cursor
+    local t = c.token
+    if t.text == "true" or t.text == "false" then
+        tokens.advance(c)
+        return {text = t.text == "true" and "1" or "0", at = t.at}, true
+    end
+    local value = tokens.operand(c)
+    if value.index or value.text:sub(1, 1) == "#" then
+        tokens.reject(c.source, value.at, "expected a scalar predicate operand")
+    end
+
+    return value, tree.booleans[value.text] == true
+end
+
+local function comparison(tree: Tree): Term
+    local c = tree.cursor
+    local left, booleanLeft = scalar(tree)
+    local op = c.token
+    if op.text == "==" or op.text == "~=" or op.text == "<" or op.text == ">" or op.text == "<=" or op.text == ">=" then
+        tokens.advance(c)
+        local right, booleanRight = scalar(tree)
+        if booleanLeft ~= booleanRight then
+            tokens.reject(c.source, right.at, "cannot mix boolean and i64")
+        end
+        if booleanLeft and op.text ~= "==" and op.text ~= "~=" then
+            tokens.reject(c.source, op.at, "booleans have no ordering")
+        end
+        return {op = op.text, left = left, right = right, yes = 0, no = 0}
+    end
+    if not booleanLeft then
+        tokens.reject(c.source, left.at, "expected a boolean")
+    end
+
+    return {op = "==", left = left, right = {text = "1", at = left.at}, yes = 0, no = 0}
+end
+
+-- Negative edges are temporary terminals. Replace only the short-circuit
+-- continuation of the left operand. Every edge in the result points forward.
+local function expression(tree: Tree, minimum: integer, depth: integer): nil
+    local c = tree.cursor
+    if depth > 32 or #tree.terms >= 128 then
+        tokens.reject(c.source, c.token.at, "predicate expression too large")
+    end
+    local first = #tree.terms + 1
+    if tokens.take(c, "(") then
+        expression(tree, 1, depth + 1)
+        tokens.expect(c, ")")
+    else
+        local term = comparison(tree)
+        term.yes, term.no = -1, -2
+        tree.terms[first] = term
+    end
+    while true do
+        local op = c.token.text
+        local precedence = op == "and" and 2 or op == "or" and 1 or 0
+        if precedence < minimum then
+            return
+        end
+        tokens.advance(c)
+        local nextTest = #tree.terms + 1
+        local edge = op == "and" and -1 or -2
+        for i = first, nextTest - 1 do
+            local term = tree.terms[i]
+            if term.yes == edge then
+                term.yes = nextTest
+            end
+            if term.no == edge then
+                term.no = nextTest
+            end
+        end
+        expression(tree, precedence + 1, depth + 1)
+    end
+end
+
+export function parse(c: tokens.Cursor, parameters: {string}, mask: integer): {tokens.Statement}
+    tokens.expect(c, "return")
+    local at = c.token.at
+    local tree: Tree = {terms = {}, booleans = {}, cursor = c}
+    for i, name in ipairs(parameters) do
+        tree.booleans[name] = mask & (1 << (i - 1)) ~= 0
+    end
+    expression(tree, 1, 0)
+    local result: {tokens.Statement} = {}
+    local last = #tree.terms
+    for i, term in ipairs(tree.terms) do
+        result[
+            i
+        ] = {
+            left = term.left,
+            right = term.right,
+            op = term.op,
+            arguments = {},
+            yes = term.yes > 0 and term.yes or last - term.yes,
+            no = term.no > 0 and term.no or last - term.no
+        }
+    end
+    for _, value in ipairs({"1", "0"}) do
+        local t: tokens.Token = {at = at, text = value}
+        result[#result + 1] = {op = "return", left = t, right = t, yes = 0, no = 0, arguments = {}}
+    end
+
+    return result
+end

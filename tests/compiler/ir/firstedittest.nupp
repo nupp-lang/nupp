@@ -1,5 +1,10 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
+import tests.compiler.ir.predicatecases
+import tests.compiler.ir.layoutcases
+import tests.compiler.ir.literalcases
+import tests.compiler.ir.rowlayouts
+import tests.compiler.ir.textcases
 import tests.compiler.ir.borrowcases
 import tests.compiler.ir.localedits
 import tests.compiler.ir.spanbinding
@@ -1071,6 +1076,22 @@ M.inferredInstances = spanbinding.inferredInstances
 M.resumeSlots = borrowcases.resumeSlots
 M.borrowProofs = borrowcases.borrowProofs
 M.noRaiseBorrow = borrowcases.noRaiseBorrow
+M.operatorMap = predicatecases.operatorMap
+M.compiledPredicates = predicatecases.predicates
+M.sharedPredicates = predicatecases.sharing
+M.predicateRejections = predicatecases.rejections
+M.stringLiterals = textcases.scan
+M.stringConstants = textcases.bindings
+M.constantArithmetic = literalcases.arithmetic
+M.integerLiterals = literalcases.conversion
+M.hexadecimalSource = literalcases.moduleResolution
+M.realRowLayouts = rowlayouts.realRowLayouts
+M.structArguments = layoutcases.structArguments
+M.layoutAliases = layoutcases.aliases
+M.layoutEdits = layoutcases.edits
+M.layoutResolution = layoutcases.resolution
+M.layoutInvalidation = layoutcases.invalidation
+M.layoutDiagnostics = layoutcases.diagnostics
 M.registerPairs = fieldcases.registerPairs
 M.scalarBits = bitops.scalarValues
 M.shiftChecks = bitops.invalidShiftsAndMetadata

@@ -582,21 +582,23 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker together
-reach 46 modules. The replacement currently accepts eleven as roots
-after the limited annotation migration. Neither top-level root compiles.
-The [new branch encoders](../../../../src/compiler/edit/branches.nupp)
-execute natively, but the seed still runs parsing, selection and linking.
+as a prerequisite to milestone 17. The editor and linker reach 54
+modules. Fourteen compile as roots after the measurement harness migrates
+supported declarations. Seven emit no functions. Neither top-level root
+compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
+run two compiler predicates and clients of the compiler's IR rows.
+The seed still runs parsing, selection and linking.
 
-- [ ] **16. Migrate the complete compiler.** Implement the remaining
-  constant expressions, including hexadecimal and arithmetic initializers,
-  and support full function types at module boundaries. The replacement
-  resolves direct [integer and function references](unified-backend.md#compiler-constant-bindings).
-  Implement the adopted type declarations,
-  optionals, strings, bytes, maps and call signatures needed by the
-  parser and checker. Move remaining one-based storage and pattern uses
-  to the adopted collection and text APIs. Make the file, hash and
-  signing boundaries available through the replacement runtime.
+- [ ] **16. Migrate the complete compiler.** The resolver now handles
+  imported layouts and aliases, callback fields, flat integer struct
+  arguments on leaf functions, exact integer expressions, UTF-8 string
+  constants and the bitwise operator map. Implement general argument
+  and result types, record parameters, calls with struct values, function
+  values, optionals and operations on strings, bytes and maps. Extend
+  exact constants to the remaining numeric operators and types.
+  Move one-based storage and pattern uses to the adopted collection
+  and text APIs. Make the file, hash and signing boundaries available
+  through the replacement runtime.
 - [ ] **17. Prove independence before changing defaults.** Build the
   compiler driver, editor and linker from the intended sources. Use the
   pinned release only for the first build. Compare the next two native

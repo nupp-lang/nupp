@@ -1,0 +1,157 @@
+import bench.realmodules
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+import compiler.edit.task
+
+local function checkLayout(layout: source.Layout, name: string, fields: string, types: string): nil
+    assert(layout.name.text == name and layout.kind == "record" and layout.public, name)
+    assert(table.concat(layout.fields, " ") == fields, name)
+    assert(table.concat(layout.types, " ") == types, name)
+end
+
+local function migration(): nil
+    local text = [==[-- export type Comment = {x: integer}
+--[[
+export type LongComment = {x: integer}
+]]
+local type Named = {rank: integer, active: boolean, text: string}
+export type Complex = {
+    values: {[integer]: {support.Named?}}?, -- keep {integer}
+    next: Named?
+}
+]==]
+    local migrated = realmodules.migrate(text)
+    local layouts = source.parseModule(migrated).layouts
+    assert(#layouts == 2 and not layouts[1].public and layouts[2].public, "visibility")
+    assert(table.concat(layouts[1].types, " ") == "i64 boolean string")
+    assert(table.concat(layouts[2].types, " ") == "Map<i64,Array<support.Named?>>? Named?", "nested keys")
+    assert(migrated:find("-- export type Comment = {x: integer}", 1, true))
+    assert(migrated:find("export type LongComment = {x: integer}", 1, true))
+    assert(migrated:find("-- keep {integer}", 1, true))
+    assert(select(2, text:gsub("\n", "")) == select(2, migrated:gsub("\n", "")), "line count")
+
+    local unsupported = [==[local type Alias = Named
+export type Union = {value: integer} | Named
+export type Generic<T> = {value: T}
+export type Callable = {f: function(value: integer): integer}
+export type FunctionAlias = function(value: integer): string
+local type OptionalUnion = integer
+    | string
+local quoted = [=[
+export type Inside = {x: integer}
+]=]
+--[=[
+local type Hidden = {value: integer}
+]=]
+local function body(): nil
+    local type Nested = {x: integer}
+end
+]==]
+    assert(realmodules.migrate(unsupported) == unsupported, "unsupported migration")
+    local aliases = [[local type Values = {[integer]: integer}
+export type Index = {[integer]: string} -- preserve this comment
+local type Names = {Index?}
+local type Count = integer?
+]]
+    assert(
+        realmodules.migrate(
+            aliases
+        ) == [[local type Values = Map<i64, i64>
+export type Index = Map<i64, string> -- preserve this comment
+local type Names = Array<Index?>
+local type Count = i64?
+]],
+        realmodules.migrate(aliases)
+    )
+    local callbacks = [[export type Callbacks = {
+    put: function({{integer}}, -- keep comment
+        function(integer): nil): nil,
+    mark: function(): nil
+}
+export type Callback = function(integer, {integer?}): nil
+]]
+    local migratedCallbacks = realmodules.migrate(callbacks)
+    assert(migratedCallbacks:find("export record Callbacks", 1, true))
+    assert(migratedCallbacks:find("put: function(Array<Array<i64>>, -- keep comment", 1, true))
+    assert(migratedCallbacks:find("function(i64): nil): nil", 1, true))
+    assert(migratedCallbacks:find("mark: function(): nil", 1, true))
+    assert(migratedCallbacks:find("export type Callback = function(i64, Array<i64?>): nil", 1, true))
+    local writer = realmodules.read("compiler.edit.resumecode")
+    assert(writer:find("export record Writer", 1, true))
+    assert(writer:find("patch: function(i64, string, boolean, string): nil", 1, true))
+    local reader = [[local function read(value: integer, marks: {integer}): string -- signature comment
+    return ": {integer} : integer"
+end]]
+    assert(
+        realmodules.migrate(
+            reader
+        ) == [[local function read(value: i64, marks: Array<i64>): string -- signature comment
+    return ": {integer} : integer"
+end]],
+        realmodules.migrate(reader)
+    )
+    assert(
+        realmodules.migrate([[export const TEXT: integer = ": integer"]]) == [[export const TEXT: i64 = ": integer"]],
+        "constant signature"
+    )
+    assert(
+        realmodules.migrate(
+            "export function test(n: integer, strict: boolean): boolean"
+        ) == "export function test(n: i64, strict: boolean): boolean",
+        "predicate signature"
+    )
+    assert(
+        realmodules.migrate(
+            [[export const VALUES: {[string]: integer} = {[": integer"] = 4}]]
+        ) == [[export const VALUES: Map<string, i64> = {[": integer"] = 4}]],
+        "map signature"
+    )
+end
+
+export function realRowLayouts(): nil
+    migration()
+    local rows = "compiler.edit.rows"
+    local files = realmodules.capture(rows)
+    local layouts = source.parseModule(assert(files[rows])).layouts
+    local staged = modules.stage(rows, files, {})
+    local bound = assert(staged.units[rows]).public.types
+    assert(#layouts == 4 and #staged.declarations == 0, "rows declarations")
+    checkLayout(layouts[1], "Operation", "kind result x y", "i64 i64 i64 i64")
+    checkLayout(layouts[2], "Block", "first count", "i64 i64")
+    checkLayout(layouts[3], "LiteralProof", "op owner index minimumLength", "i64 i64 i64 i64")
+    checkLayout(
+        layouts[4],
+        "Body",
+        "arity blocks types operations positions numbers names edges framed first widths cleanup literalProofs",
+        "i64 Array<Block> Array<i64> Array<Operation> Array<i64> Array<i64> Array<string> Array<i64>"
+        .. " boolean? i64? Map<i64,i64>? Map<i64,Array<i64>>? Map<i64,LiteralProof>?"
+    )
+    local operation, block = assert(bound.Operation), assert(bound.Block)
+    local proof, bodyLayout = assert(bound.LiteralProof), assert(bound.Body)
+    assert(operation.words == 4 and table.concat(operation.offsets, ",") == "0,1,2,3")
+    assert(block.words == 2 and table.concat(block.offsets, ",") == "0,1")
+    assert(proof.words == 4 and table.concat(proof.offsets, ",") == "0,1,2,3")
+    assert(
+        bodyLayout.words == 14 and table.concat(bodyLayout.offsets, ",") == "0,1,2,3,4,5,6,7,8,9,11,12,13",
+        table.concat(bodyLayout.offsets, ",")
+    )
+
+    files.app = [[import compiler.edit.rows
+export function head(x: i64): i64
+    local block = rows.Block(first = x, count = 1)
+    return block.first
+end]]
+    local declarations = modules.resolve("app", files)
+    assert(#declarations == 1 and declarations[1].name == "app.head")
+    local d = declarations[1]
+    local body = ir.check(d.source, d, {})
+    local run = task.start(body, 42, 0)
+    task.step(run, false)
+    assert(run.status == task.DONE and run.result == 42)
+    local arm = session.compileDeclarations(declarations, "arm64", store.new(), nil, true, 1)
+    local x64 = session.compileDeclarations(declarations, "x86_64", store.new(), nil, true, 1)
+    assert(#arm.entries[1].code > 0 and #x64.entries[1].code > 0)
+end

@@ -1109,6 +1109,71 @@ the roots compiles verbatim. The next 35 first failures include 24 type
 declarations. Others involve hexadecimal or computed constants, a string
 literal, a map annotation, function signatures and foreign declarations.
 
+### Type declarations and predicate functions
+
+The [resolver](../../../../src/compiler/edit/layouts.nupp) computes word
+offsets for imported and local structs and records. It expands aliases
+before laying out fields. References break a size cycle. An inline cycle
+is an error. A field can describe a callback, collection or optional
+without requiring a native operation on that value yet. Each layout key
+includes reachable nominal declarations in field order, even across
+module boundaries. Expansion stops at 65,536 bytes per field type.
+
+After capture, the compiler's [IR rows](../../../../src/compiler/edit/rows.nupp)
+define four records. Changing `Block` to a struct changes an assignment
+from aliasing the original to copying its fields. The native client
+returns 42, then 37, then 42 after undo. The client of `Operation`
+continues to return 9. Only the first client needs checking. The signed
+patch matches a clean build byte for byte, and undo restores the original
+image without another selection.
+
+Pure leaf functions can take a flat struct of `i64` fields by value.
+The [argument binder](../../../../src/compiler/edit/arguments.nupp)
+uses declaration order and includes the nominal layout in the caller
+interface. A four-word limit covers all inputs together. The row probe
+passes a two-field struct, an integer and a boolean. Changing a callee
+to take even a one-word struct invalidates an existing scalar caller.
+Passing a record still needs an ABI that preserves its identity.
+
+The [predicate parser](../../../../src/compiler/edit/predicates.nupp)
+connects the short-circuit edges of `and` and `or` to shared outcomes.
+Pure decisions accept up to four scalar arguments. Booleans travel as
+zero or one and keep their own IR type. The compiler's `inRange` and
+`bitwise.contains` run through the same decision selector on both
+architectures. Framed calls and the portable image retain their existing
+signature limits.
+
+The compiler can bind hexadecimal literals, arithmetic on named constants
+and the bitwise operator map. Untyped addition, subtraction and
+multiplication keep exact values through 256 decimal digits, with an
+`i64` fit check at use. String constants validate UTF-8 after decoding
+escapes. A caller that only takes a constant's byte length depends on
+the length. Changing its contents to another string of equal length
+can reuse the native code.
+
+The [predicate driver](../../../../bench/first-edit/predicates.nupp)
+measured `inRange` on the MBP. Medians cover five samples after one
+warmup. Compilation runs from a fresh workspace with source in memory.
+Execution includes launch, the caller loop, writing the result and exit.
+The x64 executable runs under Rosetta.
+
+| Target | Function bytes | Compile | Launch through 250,000 calls |
+| --- | ---: | ---: | ---: |
+| ARM64 | 40 | 0.657 ms | 8.18 ms |
+| x64 | 29 | 0.652 ms | 16.25 ms |
+
+These times cover one predicate. The full compiler still needs a
+bootstrap measurement.
+
+The editor and linker reach 54 modules and 382 named definitions.
+Fourteen roots compile after capture-time migration, seven with no
+emitted functions. The 17 distinct function variants total 1,552 ARM64
+bytes and 1,419 x64 bytes. None of the roots compiles verbatim.
+The seed runs the driver. Among the 40 remaining roots, 12 first fail
+on a string parameter or result. Some functions now reach their body
+before the parser rejects them. Seeing an error later in the source
+does not mean that the signature passed binding.
+
 ## Evidence from the loop
 
 ### What the original listings establish
