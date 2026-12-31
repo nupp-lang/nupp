@@ -320,19 +320,21 @@ function M.aMemberSeesTheAnswerWhereverItSits(): nil
     local contract = src("local interface Reader", "   associated type Item", "end")
     local wrongEarly = contract .. src(
         "local record Early is Reader",
-        "   function read(self): self.Item",
-        "      return 42",
-        "   end",
-        "   associated type Item = string",
+        "    associated type Item = string",
+        "end",
+        "",
+        "function Early.read(self): self.Item",
+        "    return 42",
         "end",
         "return Early"
     )
     local wrongLate = contract .. src(
         "local record Late is Reader",
-        "   associated type Item = string",
-        "   function read(self): self.Item",
-        "      return 42",
-        "   end",
+        "    associated type Item = string",
+        "end",
+        "",
+        "function Late.read(self): self.Item",
+        "    return 42",
         "end",
         "return Late"
     )
@@ -341,10 +343,11 @@ function M.aMemberSeesTheAnswerWhereverItSits(): nil
     clean(
         contract .. src(
             "local record Early is Reader",
-            "   function read(self): self.Item",
-            "      return \"x\"",
-            "   end",
-            "   associated type Item = string",
+            "    associated type Item = string",
+            "end",
+            "",
+            "function Early.read(self): self.Item",
+            "    return \"x\"",
             "end",
             "return Early"
         )
@@ -352,10 +355,11 @@ function M.aMemberSeesTheAnswerWhereverItSits(): nil
     clean(
         contract .. src(
             "local record Late is Reader",
-            "   associated type Item = string",
-            "   function read(self): self.Item",
-            "      return \"x\"",
-            "   end",
+            "    associated type Item = string",
+            "end",
+            "",
+            "function Late.read(self): self.Item",
+            "    return \"x\"",
             "end",
             "return Late"
         )

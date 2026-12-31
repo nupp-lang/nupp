@@ -85,9 +85,12 @@ function M.inheritedDefaultsUseTheCatalogsCheckedInterface()
         path = "=pecatalogdefaults.nupp",
         text = [[
 local interface Base
-    function value(self): integer
-        return 42
-    end
+    value: function(self): integer
+end
+
+@default
+function Base.value(self): integer
+    return 42
 end
 
 local interface Derived is Base

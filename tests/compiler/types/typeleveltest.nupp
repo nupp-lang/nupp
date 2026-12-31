@@ -2836,10 +2836,13 @@ function M.aShapeMustCarryAnInterfacesDefaultMember(): nil
     local body = table.concat(
         {
             "local interface Named",
-            "   name: string",
-            "   function greet(self): string",
-            "      return \"hi \" .. self.name",
-            "   end",
+            "    name: string",
+            "    greet: function(self): string",
+            "end",
+            "",
+            "@default",
+            "function Named.greet(self): string",
+            "    return \"hi \" .. self.name",
             "end",
             "local function greet(v: Named): string",
             "   return v:greet()",

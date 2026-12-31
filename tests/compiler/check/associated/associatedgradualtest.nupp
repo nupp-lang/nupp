@@ -168,9 +168,10 @@ function M.aWrongResultCannotPassSilently(): nil
         "   associated type Value = number",
         "end",
         "local record Archetype",
-        "   function get<C is Component>(self, component: C): {C.Value}",
-        "      return nil as any",
-        "   end",
+        "end",
+        "",
+        "function Archetype.get<C is Component>(self, component: C): {C.Value}",
+        "    return nil as any",
         "end",
         "local arch = Archetype()"
     )

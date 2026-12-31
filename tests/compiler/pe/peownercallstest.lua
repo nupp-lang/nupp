@@ -84,14 +84,16 @@ local function run<A..., R...>(scoped f: function(A...): R..., ...: A...): R...
 end
 local record Reader
     n: integer
-    function eat(self, takes h: affine(H, close)): integer
-        return eat(h) + self.n
-    end
-    function early(self, takes h: affine(H, close)): integer
-        local n = fail("method")
-        own.drop(h)
-        return n + self.n
-    end
+end
+
+function Reader.eat(self, takes h: affine(H, close)): integer
+    return eat(h) + self.n
+end
+
+function Reader.early(self, takes h: affine(H, close)): integer
+    local n = fail("method")
+    own.drop(h)
+    return n + self.n
 end
 -- A record that owns through its fields, which its taker closes one by one.
 local record Pair
@@ -112,12 +114,12 @@ end
 -- A record its own cleanup closes, which an optional field leaves.
 local record Case is own.Closeable
     h: affine(H, close)?
+end
 
-    function close(takes self): nil
-        log[#log + 1] = self.h == nil and "empty" or "full"
-        if self.h ~= nil then
-            own.drop(self.h)
-        end
+function Case.close(takes self): nil
+    log[#log + 1] = self.h == nil and "empty" or "full"
+    if self.h ~= nil then
+        own.drop(self.h)
     end
 end
 local function unpacked(takes c: Case): integer
@@ -130,63 +132,75 @@ end
 local record Box
     h: affine(H, close)
     n: integer
-    constructor(self, takes h: affine(H, close), n: integer): affine(Box, Box.fin)
-        self.h = h
-        self.n = n > 0 and n or fail("box")
-    end
-    function fin(takes self): nil
-        log[#log + 1] = "b" .. self.n
-        close(self.h)
-    end
+end
+
+function Box.constructor(self, takes h: affine(H, close), n: integer): affine(Box, Box.fin)
+    self.h = h
+    self.n = n > 0 and n or fail("box")
+end
+
+function Box.fin(takes self): nil
+    log[#log + 1] = "b" .. self.n
+    close(self.h)
 end
 -- Ones whose constructors open theirs.
 local record Opened
     h: affine(H, close)
-    constructor(self): affine(Opened, Opened.fin)
-        self.h = open(1)
-        log[#log + 1] = "built"
-    end
-    function fin(takes self): nil
-        close(self.h)
-    end
+end
+
+function Opened.constructor(self): affine(Opened, Opened.fin)
+    self.h = open(1)
+    log[#log + 1] = "built"
+end
+
+function Opened.fin(takes self): nil
+    close(self.h)
 end
 -- Ones whose constructors raise once they have stored theirs.
 local record StoresFresh
     h: affine(H, close)
-    constructor(self): affine(StoresFresh, StoresFresh.fin)
-        self.h = open(1)
-        fail("stored")
-    end
-    function fin(takes self): nil
-        close(self.h)
-    end
+end
+
+function StoresFresh.constructor(self): affine(StoresFresh, StoresFresh.fin)
+    self.h = open(1)
+    fail("stored")
+end
+
+function StoresFresh.fin(takes self): nil
+    close(self.h)
 end
 local record StoresLocal
     a: affine(H, close)
     b: affine(H, close)
-    constructor(self): affine(StoresLocal, StoresLocal.fin)
-        do
-            local o = open(1)
-            self.a = o
-        end
-        self.b = do yield open(2) end
-        fail("stored")
+end
+
+function StoresLocal.constructor(self): affine(StoresLocal, StoresLocal.fin)
+    do
+        local o = open(1)
+        self.a = o
     end
-    function fin(takes self): nil
-        close(self.a)
-        close(self.b)
+    self.b = do
+        yield open(2)
     end
+    fail("stored")
+end
+
+function StoresLocal.fin(takes self): nil
+    close(self.a)
+    close(self.b)
 end
 local record Moved
     h: affine(H, close)
-    constructor(self): affine(Moved, Moved.fin)
-        local o = open(1)
-        self.h = o
-        log[#log + 1] = "built"
-    end
-    function fin(takes self): nil
-        close(self.h)
-    end
+end
+
+function Moved.constructor(self): affine(Moved, Moved.fin)
+    local o = open(1)
+    self.h = o
+    log[#log + 1] = "built"
+end
+
+function Moved.fin(takes self): nil
+    close(self.h)
 end
 ]]
 

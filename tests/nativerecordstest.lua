@@ -31,10 +31,11 @@ function M.recordSlotsRetainValuesAcrossCollectionAndMethodCalls()
 local record Item
     value: number
     label: string
-    function replace(self, value: number): nil
-        collectgarbage()
-        self.value = value
-    end
+end
+
+function Item.replace(self, value: number): nil
+    collectgarbage()
+    self.value = value
 end
 local record Other value: number end
 local item = Item(value = -0.0, label = "retained")
