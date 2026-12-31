@@ -14,25 +14,24 @@ interface, and then the dependents do recheck.
 Exported nominal declarations use project-index skeletons keyed by their
 declaration site, so a recheck preserves their identity.
 ]]
-
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local fs = require("nupp.compiler.fs")
-local lettinggo = require("nupp.compiler.project.lettinggo")
-local query = require("nupp.compiler.project.query")
-local cutoffs = require("nupp.compiler.project.cutoffs")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
-local check = require("nupp.compiler.check")
-local envMod = require("nupp.compiler.project.env")
-local builtinExtensions = require("nupp.compiler.builtinextensions")
-local storeMod = require("nupp.compiler.project.store")
-local T = require("nupp.compiler.types")
-local bodyrecords = require("nupp.compiler.project.bodyrecords")
-local dependencies = require("nupp.compiler.project.dependencies")
-local session = require("nupp.compiler.project.session")
-local views = require("nupp.compiler.project.views")
-local interfacehash = require("nupp.compiler.project.interfacehash")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.fs
+import nupp.compiler.project.lettinggo
+import nupp.compiler.project
+import nupp.compiler.project.cutoffs
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
+import nupp.compiler.check
+import nupp.compiler.project.bodyrecords
+import nupp.compiler.project.session
+import nupp.compiler.project.views
+import nupp.compiler.project.interfacehash
+import nupp.internal.metatable
+import nupp.compiler.hash
+import nupp.compiler.stable
+import nupp.compiler
+import nupp.compiler.builtinextensions
+import nupp.compiler.project.store
+import nupp.compiler.types
 
 -- A compiler session needs its host services; loading the query graph alone
 -- does not. Keep the native implementation outside an alternate runtime image.
@@ -61,9 +60,9 @@ export function new(rootDir: string, opts: table?): Inc
     opts.compilerServices = opts.compilerServices or hostServices()
     -- Set by a host that lives through many edits and ends each request with `finish`.
     local letsGo = opts.letsGo == true
-    local env = letsGo and lettinggo.environment(|| -> envMod.new(rootDir, opts)) or envMod.new(rootDir, opts)
+    local env = letsGo and lettinggo.environment(|| -> project.env.new(rootDir, opts)) or project.env.new(rootDir, opts)
     local functionInspection = opts.functionInspection == true
-    local q = query.new()
+    local q = project.query.new()
     local letting = letsGo and lettinggo.new(q) or nil
     -- The files whose text comes from an open document.
     local openPaths: {[string]: boolean} = {}
@@ -158,14 +157,14 @@ export function new(rootDir: string, opts: table?): Inc
             return a.name < b.name
         end)
 
-        return T.shape(fields)
+        return types.shape(fields)
     end
 
     -- One store per environment, shared with whatever else reaches the same env: a
     -- check of one named file builds the project index through
     -- `envMod.ensureProjectIndex` rather than through this graph, and both want the
     -- same answers out of the same file.
-    local headerStore = envMod.headerStore(env) or storeMod.open(nil, "")
+    local headerStore = project.env.headerStore(env) or store.open(nil, "")
 
     -- Where a session gets a word in edgewise.
     --
@@ -195,7 +194,7 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     local diskPaths: {[string]: boolean} = {}
-    for _, path in ipairs(envMod.listProjectFiles(env)) do
+    for _, path in ipairs(project.env.listProjectFiles(env)) do
         diskPaths[path] = true
     end
 
@@ -267,7 +266,7 @@ export function new(rootDir: string, opts: table?): Inc
     q:define("headerKey", function(self, path)
         local text = self:get("fileText", path)
 
-        return text and envMod.headerKey(env, path, text) or nil
+        return text and project.env.headerKey(env, path, text) or nil
     end)
     q:define(
         "projectHeader",
@@ -275,7 +274,7 @@ export function new(rootDir: string, opts: table?): Inc
             checkpoint()
             local key = self:get("headerKey", path)
             if key == nil then
-                return envMod.projectHeader(env, path, nil)
+                return project.env.projectHeader(env, path, nil)
             end
             local cached = headerStore.get(key)
             if cached then
@@ -290,7 +289,7 @@ export function new(rootDir: string, opts: table?): Inc
             else
                 parsed = parser.parse(self:get("fileText", path), path)
             end
-            local header = envMod.projectHeader(env, path, parsed)
+            local header = project.env.projectHeader(env, path, parsed)
             -- An open document has a new text for each edit, and the store keeps what
             -- it is given. The file's own is put once the document closes.
             if not (letting and openPaths[path]) then
@@ -313,11 +312,9 @@ export function new(rootDir: string, opts: table?): Inc
             headers[#headers + 1] = header
         end
 
-        return envMod.buildProjectIndex(headers, projectNominals)
+        return project.env.buildProjectIndex(headers, projectNominals)
     end)
 
-    local hash = require("nupp.compiler.hash")
-    local stable = require("nupp.compiler.stable")
     -- Fingerprints are asked for thousands of times a run, once per recorded
     -- dependency of every module considered for reuse. The native digest a host
     -- carries answers identically, so take it where the session has one.
@@ -362,7 +359,8 @@ export function new(rootDir: string, opts: table?): Inc
             function(self, key)
                 local index = self:get("projectIndex", "root")
 
-                return field == "restorePolicies" and envMod.policySitesIn(env, index, key) or (index[field] or {})[key]
+                return field == "restorePolicies" and project.env.policySitesIn(env, index, key)
+                or (index[field] or {})[key]
             end,
             cutoffs.sameStable
         )
@@ -494,18 +492,18 @@ export function new(rootDir: string, opts: table?): Inc
         end
         local imported = self:get("importedModule", name)
 
-        return imported and imported.workspacePath or envMod.findModulePath(env, name)
+        return imported and imported.workspacePath or project.env.findModulePath(env, name)
     end
 
     --- Whether `text` at `path` is a build's staged copy of exactly what `name`
     --- carries: on the staged path, shadowed by nothing, and the same bytes.
     local function stagedCarriedText(name: string, path: string, text: string?): boolean
-        if text == nil or not envMod.isStagedBundledSource(env, name, path) then
+        if text == nil or not project.env.isStagedBundledSource(env, name, path) then
             return false
         end
         local file = env.bundledImplementation and env.bundledImplementation(name) or nil
 
-        return file ~= nil and require("nupp.compiler.bundled").source(file) == text
+        return file ~= nil and compiler.bundled.source(file) == text
     end
 
     --- Where the answer for a required name comes from: the path that holds it,
@@ -567,11 +565,11 @@ export function new(rootDir: string, opts: table?): Inc
                 seeded.types[entry.name] = entry.type
                 seeded.typeDefs[entry.name] = entry.definition
                 if entry.kind == "struct" then
-                    seeded.values[entry.name] = T.typeObject(entry.type)
+                    seeded.values[entry.name] = types.typeObject(entry.type)
                 end
             end
         end
-        local sourceDeclaredModule = cst.declaredModule(result.root, envMod.moduleNameForPath(env, path))
+        local sourceDeclaredModule = cst.declaredModule(result.root, project.env.moduleNameForPath(env, path))
         local frame: any = {
             path = path,
             parent = innermostCheck,
@@ -615,7 +613,7 @@ export function new(rootDir: string, opts: table?): Inc
             end
             -- This module's own records are the ones it is checking.
             local seen: {[string]: boolean} = {}
-            local own = envMod.moduleNameForPath(env, path)
+            local own = project.env.moduleNameForPath(env, path)
             if own then
                 seen[own] = true
             end
@@ -641,7 +639,7 @@ export function new(rootDir: string, opts: table?): Inc
                 -- without checking the declaring source itself.
                 if target ~= nil
                     and ((checks ~= nil and checks[target] ~= nil) or self:get("importedModule", owner) ~= nil)
-                    and envMod.moduleNameForPath(env, target) == owner
+                    and project.env.moduleNameForPath(env, target) == owner
                 then
                     local reached = readModule("moduleInterface", owner, from)
                     for _, further in ipairs(reached and reached.reaches or {}) do
@@ -672,7 +670,7 @@ export function new(rootDir: string, opts: table?): Inc
                     observeModule(target)
                     local active = target and activeModules[target]
                     if not iface and active then
-                        return active.declared and interfaceType(active.exports) or T.any
+                        return active.declared and interfaceType(active.exports) or types.any
                     end
 
                     return iface and iface.type or nil
@@ -739,7 +737,7 @@ export function new(rootDir: string, opts: table?): Inc
                     -- If the lazy store were attached to this short-lived proxy,
                     -- `apiPersist()` would never see or save the results it
                     -- accumulated.
-                    return envMod.typeFunctionStore(env)
+                    return project.env.typeFunctionStore(env)
                 end,
                 internDeriveRecipe = internDeriveRecipe,
             },
@@ -749,14 +747,14 @@ export function new(rootDir: string, opts: table?): Inc
         -- runtime source is the compiler's, not the project's. Neither is re-judged
         -- here; nil leaves every other file to its extension.
         local fileStrict: boolean? = nil
-        if envMod.isDependencyTypePath(env, path) or envMod.isRuntimeSourcePath(env, path) then
+        if project.env.isDependencyTypePath(env, path) or project.env.isRuntimeSourcePath(env, path) then
             fileStrict = false
         end
         if overrides and overrides.strict ~= nil then
             fileStrict = overrides.strict
         end
         local finish: any = nil
-        local moduleName = overrides and overrides.moduleName or envMod.moduleNameForPath(env, path)
+        local moduleName = overrides and overrides.moduleName or project.env.moduleNameForPath(env, path)
         if kept then
             run = kept.open(path, {moduleName, fileStrict, self:get("generatedSource", path)}, forced or {}, readModule)
             readModule = run.read
@@ -828,7 +826,7 @@ export function new(rootDir: string, opts: table?): Inc
                 local token = diagnostic.token or {}
                 diags[
                     #diags + 1
-                ] = diagnosticMod.at(
+                ] = compiler.diagnostic.at(
                     path,
                     token.offset or 0,
                     token.text and #token.text or 0,
@@ -870,7 +868,7 @@ export function new(rootDir: string, opts: table?): Inc
         local checked = self:get("typedModule", path)()
         if letting then
             local entries = self:unrecorded("projectPathEntries", path) or {}
-            letting.checked(path, envMod.moduleNameForPath(env, path), checked, entries)
+            letting.checked(path, project.env.moduleNameForPath(env, path), checked, entries)
         end
         if treeFacts == nil then
             return checked
@@ -972,7 +970,7 @@ export function new(rootDir: string, opts: table?): Inc
     q:define(
         "moduleExports",
         function(self, name)
-            local implementation = builtinExtensions.implementation(env, name)
+            local implementation = builtinextensions.implementation(env, name)
             if implementation and implementation ~= name then
                 local projected = self:get("moduleExports", implementation)
                 if projected then
@@ -1059,7 +1057,7 @@ export function new(rootDir: string, opts: table?): Inc
         end
         local file = env.bundledImplementation and env.bundledImplementation(name) or nil
 
-        return file and require("nupp.compiler.bundled").source(file) or nil
+        return file and compiler.bundled.source(file) or nil
     end
 
     -- Bundled declarations share the query graph with project declarations. Their
@@ -1101,7 +1099,7 @@ export function new(rootDir: string, opts: table?): Inc
         observeModule(path)
         local active = path and activeModules[path]
         if not resolved and active then
-            return active.declared and interfaceType(active.exports) or T.any
+            return active.declared and interfaceType(active.exports) or types.any
         end
 
         return resolved and resolved.type or nil
@@ -1135,7 +1133,7 @@ export function new(rootDir: string, opts: table?): Inc
         end
         q:setInput("generatedSource", path, false)
         local wasOpen = openPaths[path]
-        if envMod.moduleNameForPath(env, path) then
+        if project.env.moduleNameForPath(env, path) then
             openPaths[path] = true
         end
         if not wasOpen and openPaths[path] and not diskPaths[path] then
@@ -1210,7 +1208,7 @@ export function new(rootDir: string, opts: table?): Inc
         local existed = diskPaths[path] and true or false
         if changeType == 3 then
             diskPaths[path] = nil
-        elseif envMod.moduleNameForPath(env, path) then
+        elseif project.env.moduleNameForPath(env, path) then
             diskPaths[path] = true
         end
         if not openPaths[path] then
@@ -1393,7 +1391,7 @@ export function new(rootDir: string, opts: table?): Inc
     -- finds the interface query itself active instead, which memoizes nothing, and
     -- the outer query records the finished answer.
     local function checkEntered(path: string): CheckResult
-        local name = envMod.moduleNameForPath(env, path)
+        local name = project.env.moduleNameForPath(env, path)
         if name ~= nil and modulePath(q, name as string) == path then
             q:get("moduleInterface", name as string)
         end
@@ -1479,7 +1477,7 @@ export function new(rootDir: string, opts: table?): Inc
         local text = apiFileText(path)
         if text == nil
             or contentDigest(text) ~= sourceHash
-            or header.moduleName ~= envMod.moduleNameForPath(env, path)
+            or header.moduleName ~= project.env.moduleNameForPath(env, path)
         then
             return false
         end
@@ -1606,7 +1604,7 @@ export function new(rootDir: string, opts: table?): Inc
             for _, entry in ipairs(value or {}) do
                 if entry.moduleName == nil
                     or entry.path == nil
-                    or not envMod.isStagedBundledSource(env, entry.moduleName, entry.path)
+                    or not project.env.isStagedBundledSource(env, entry.moduleName, entry.path)
                 then
                     kept[#kept + 1] = entry
                 end
@@ -1614,7 +1612,7 @@ export function new(rootDir: string, opts: table?): Inc
             value = cutoffs.entryListSurface(kept, unplaced)
         elseif name == "projectModulePath"
             and type(value) == "string"
-            and envMod.isStagedBundledSource(env, key, value)
+            and project.env.isStagedBundledSource(env, key, value)
         then
             -- Staged or not, the module is the carried source. A build stages as it
             -- goes, so which answer a dependent recorded depends only on how far
@@ -1695,7 +1693,7 @@ export function new(rootDir: string, opts: table?): Inc
         return apiProjectDependencyFingerprint(name, key) == was and was or nil
     end
 
-    local recorded: dependencies.Dependencies
+    local recorded: project.dependencies.Dependencies
 
     local function apiProjectDependencyPaths(name: string, key: string): {string}
         return views.PROJECT_QUERY[name] and recorded.paths(name, key) or {}
@@ -1742,7 +1740,7 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     local function apiPersist()
-        envMod.persist(env)
+        project.env.persist(env)
         if not env.cacheReadOnly then
             headerStore.save()
         end
@@ -1757,7 +1755,7 @@ export function new(rootDir: string, opts: table?): Inc
         }
     end
 
-    recorded = dependencies.new(q, modulePath, apiProjectDependencyFingerprint, externalFingerprint)
+    recorded = project.dependencies.new(q, modulePath, apiProjectDependencyFingerprint, externalFingerprint)
     if opts.bodies == true and not functionInspection then
         -- The file a module name leads to and what this session holds of its check.
         local function checkOf(name: string): (any, any)

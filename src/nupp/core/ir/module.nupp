@@ -9,23 +9,22 @@ is used, and nothing is made room for by a count alone. What is made of the byte
 it is first asked for and kept: a string, a type or a signature, each once, however many
 operations name it.
 ]]
-local constants = require("nupp.core.ir.constant")
-local graphs = require("nupp.core.ir.graph")
-local layout = require("nupp.core.ir.layout")
-local memories = require("nupp.core.ir.memory")
-local metatable = require("nupp.internal.metatable")
-local records = require("nupp.core.ir.records")
-local units = require("nupp.core.ir.unit")
-local wire = require("nupp.core.ir.wire")
+import nupp.core.ir.layout
+import nupp.internal.metatable
+import nupp.core.ir.records
+import nupp.core.ir.wire
+import nupp.core.ir
+import nupp.core.ir.graph
+import nupp.core.ir.unit
 
-const word = memories.word
+const word = ir.memory.word
 
-export type Memory = memories.Memory
+export type Memory = ir.memory.Memory
 
 --- A module's types by ID, as nupp.core.ir.graph has a unit's. A row is made when it is
 --- first read.
 export type Types = {
-    rows: {graphs.Type},
+    rows: {graph.Type},
     known: {[string]: integer},
 
     --- How many there are, and those made as the program runs, which come after them.
@@ -41,7 +40,7 @@ export record Module
 
     counts: {[integer]: integer}
     texts: {[integer]: string}
-    signatures: {[integer]: graphs.Signature}
+    signatures: {[integer]: graph.Signature}
     types: Types
 
     --- The name of the module and its entry, or "".
@@ -89,14 +88,14 @@ export function text(m: Module, id: integer): string
         return known as string
     end
     local start = (m.starts[layout.TEXTS] as integer) * layout.WORD_BYTES + cell(m, layout.STRINGS, id, 0)
-    local value = memories.text(m.memory, start, cell(m, layout.STRINGS, id, 1))
+    local value = ir.memory.text(m.memory, start, cell(m, layout.STRINGS, id, 1))
     m.texts[id] = value
 
     return value
 end
 
-local function typeRow(m: Module, id: integer): graphs.Type
-    local of: {integer}, fields: {graphs.Field} = {}, {}
+local function typeRow(m: Module, id: integer): graph.Type
+    local of: {integer}, fields: {graph.Field} = {}, {}
     local first = cell(m, layout.TYPES, id, 4)
     for index = 0, cell(m, layout.TYPES, id, 5) - 1 do
         of[index + 1] = cell(m, layout.PARTS, first + index, 0)
@@ -109,7 +108,7 @@ local function typeRow(m: Module, id: integer): graphs.Type
             id = cell(m, layout.FIELDS, first + index, 0),
             name = text(m, cell(m, layout.FIELDS, first + index, 1)),
             type = cell(m, layout.FIELDS, first + index, 2),
-            holds = layout.HOLDINGS[cell(m, layout.FIELDS, first + index, 3) + 1] as graphs.Holding
+            holds = layout.HOLDINGS[cell(m, layout.FIELDS, first + index, 3) + 1] as graph.Holding
         }
     end
 
@@ -117,14 +116,14 @@ local function typeRow(m: Module, id: integer): graphs.Type
         kind = layout.KINDS[cell(m, layout.TYPES, id, 0) + 1],
         name = text(m, cell(m, layout.TYPES, id, 1)),
         lanes = cell(m, layout.TYPES, id, 2),
-        holds = layout.HOLDINGS[cell(m, layout.TYPES, id, 3) + 1] as graphs.Holding,
+        holds = layout.HOLDINGS[cell(m, layout.TYPES, id, 3) + 1] as graph.Holding,
         of = of,
         fields = fields
     }
 end
 
 -- The key nupp.core.ir.graph knows a type by.
-local function keyOf(row: graphs.Type): string
+local function keyOf(row: graph.Type): string
     local parts: {string} = {row.kind, row.name, tostring(row.lanes), row.holds}
     for _, each in ipairs(row.of) do
         parts[#parts + 1] = tostring(each)
@@ -133,8 +132,8 @@ local function keyOf(row: graphs.Type): string
     return table.concat(parts, "\0")
 end
 
-local function passed(m: Module, first: integer, total: integer): {graphs.Passed}
-    local out: {graphs.Passed} = {}
+local function passed(m: Module, first: integer, total: integer): {graph.Passed}
+    local out: {graph.Passed} = {}
     for index = 0, total - 1 do
         local flags = cell(m, layout.PASSED, first + index, 1)
         out[
@@ -150,13 +149,13 @@ local function passed(m: Module, first: integer, total: integer): {graphs.Passed
 end
 
 --- The signature with the ID `id`. Two with one ID are the same.
-export function signature(m: Module, id: integer): graphs.Signature
+export function signature(m: Module, id: integer): graph.Signature
     local known = m.signatures[id]
     if known ~= nil then
-        return known as graphs.Signature
+        return known as graph.Signature
     end
     local flags = cell(m, layout.SIGNATURES, id, 0)
-    local made: graphs.Signature = {
+    local made: graph.Signature = {
         parameters = passed(m, cell(m, layout.SIGNATURES, id, 1), cell(m, layout.SIGNATURES, id, 2)),
         results = passed(m, cell(m, layout.SIGNATURES, id, 3), cell(m, layout.SIGNATURES, id, 4)),
         fails = flags & layout.FAILS ~= 0,
@@ -187,7 +186,7 @@ end
 
 --- What tells the revisions of function `id` apart, whatever numbers its module gives.
 export function revision(m: Module, id: integer): string
-    return memories.text(m.memory, digestAt(m, id, layout.FUNCTION_REVISION), DIGEST_BYTES)
+    return ir.memory.text(m.memory, digestAt(m, id, layout.FUNCTION_REVISION), DIGEST_BYTES)
 end
 
 --- The ID of the function called `name`, or nil.
@@ -223,7 +222,7 @@ export function needs(m: Module, id: integer): {integer}
 end
 
 --- The imports, methods, variables and features, as a unit has them.
-export function import(m: Module, id: integer): units.Import
+export function import(m: Module, id: integer): unit.Import
     return {
         name = text(m, cell(m, layout.IMPORTS, id, 0)),
         kind = layout.IMPORT_KINDS[cell(m, layout.IMPORTS, id, 1) + 1],
@@ -231,7 +230,7 @@ export function import(m: Module, id: integer): units.Import
     }
 end
 
-export function method(m: Module, id: integer): units.Method
+export function method(m: Module, id: integer): unit.Method
     return {
         type = cell(m, layout.METHODS, id, 0),
         member = text(m, cell(m, layout.METHODS, id, 1)),
@@ -246,16 +245,16 @@ end
 
 -- Holds section `kind`, of `length` bytes, to the digest in its row at word `row`.
 local function hold(memory: Memory, row: integer, start: integer, length: integer, name: string): nil
-    local digest = memories.text(memory, (row + layout.ROW_DIGEST) * layout.WORD_BYTES, DIGEST_BYTES)
-    if wire.digest(memories.text(memory, start * layout.WORD_BYTES, length)) ~= digest then
+    local digest = ir.memory.text(memory, (row + layout.ROW_DIGEST) * layout.WORD_BYTES, DIGEST_BYTES)
+    if wire.digest(ir.memory.text(memory, start * layout.WORD_BYTES, length)) ~= digest then
         refuse(start, name, "isn't what its digest says")
     end
 end
 
 --- Holds the body of function `id`, from word `start` on, to the digest in its row.
 export function holdBody(m: Module, id: integer, start: integer, length: integer, what: string): nil
-    local digest = memories.text(m.memory, digestAt(m, id, layout.FUNCTION_DIGEST), DIGEST_BYTES)
-    if wire.digest(memories.text(m.memory, start * layout.WORD_BYTES, length)) ~= digest then
+    local digest = ir.memory.text(m.memory, digestAt(m, id, layout.FUNCTION_DIGEST), DIGEST_BYTES)
+    if wire.digest(ir.memory.text(m.memory, start * layout.WORD_BYTES, length)) ~= digest then
         refuse(start, what, "isn't what its digest says")
     end
 end
@@ -321,7 +320,7 @@ end
 
 --- The line of the source that is number `place`, from 1, or nil where the module
 --- doesn't say.
-export function source(m: Module, place: integer): units.Source?
+export function source(m: Module, place: integer): unit.Source?
     if not has(m, layout.SOURCES) or place < 1 or place > count(m, layout.SOURCES) then
         return nil
     end
@@ -333,8 +332,8 @@ end
 --- What the variables of function `id` hold at each of its suspension points, by
 --- operation, all from 0. `value` is -1 for a constant. It has none where the module
 --- doesn't say.
-export function labels(m: Module, id: integer): {[integer]: {graphs.Label}}
-    local out: {[integer]: {graphs.Label}} = {}
+export function labels(m: Module, id: integer): {[integer]: {graph.Label}}
+    local out: {[integer]: {graph.Label}} = {}
     local rows: integer = has(m, layout.LABELS) and count(m, layout.LABELS) or 0
     local low: integer, high: integer = 0, rows
     while low < high do
@@ -353,10 +352,10 @@ export function labels(m: Module, id: integer): {[integer]: {graphs.Label}}
         local name = among(m, layout.LABELS, row, 2, count(m, layout.STRINGS), "string")
         local what = among(m, layout.LABELS, row, 5, layout.LABEL_STRING + 1, "constant")
         local held = cell(m, layout.LABELS, row, 6) | cell(m, layout.LABELS, row, 7) << 32
-        local constant = constants.decode(what, held, function(_: integer): string
+        local constant = ir.constant.decode(what, held, function(_: integer): string
             return text(m, among(m, layout.LABELS, row, 6, count(m, layout.STRINGS), "string"))
         end)
-        local listed: {graphs.Label} = out[at] or {}
+        local listed: {graph.Label} = out[at] or {}
         listed[
             #listed + 1
         ] = {
@@ -404,7 +403,7 @@ local function checkFields(m: Module, row: integer, kind: string): nil
     local seen: {[integer]: boolean} = {}
     for field = first, first + total - 1 do
         local id = cell(m, layout.FIELDS, field, 0)
-        if id == graphs.AT or seen[id] then
+        if id == graph.AT or seen[id] then
             bad(m, layout.FIELDS, field, ("has field ID %d, which it can't"):format(id))
         end
         seen[id] = true
@@ -497,7 +496,7 @@ local function checkSignatures(m: Module): nil
             among(m, layout.PASSED, each, 0, count(m, layout.TYPES), "type")
             local flags = among(m, layout.PASSED, each, 1, layout.BORROWS * 2, "flags")
             local borrows = flags & layout.BORROWS ~= 0
-            if flags & (layout.BORROWS - 1) > graphs.OWN or borrows and each < first + parameters then
+            if flags & (layout.BORROWS - 1) > graph.OWN or borrows and each < first + parameters then
                 bad(m, layout.PASSED, each, ("has the mode %d"):format(flags))
             end
             among(m, layout.PASSED, each, 2, borrows and parameters or 1, "parameter")
@@ -597,7 +596,7 @@ local function directory(m: Module): nil
     local memory = m.memory
     if memory.bytes < layout.HEADER_WORDS * layout.WORD_BYTES then
         refuse(0, "the header", "is cut short")
-    elseif memories.text(memory, 0, #layout.MAGIC) ~= layout.MAGIC then
+    elseif ir.memory.text(memory, 0, #layout.MAGIC) ~= layout.MAGIC then
         refuse(0, "the header", "isn't one")
     elseif word(memory, 2) ~= layout.MAJOR then
         refuse(2, "the header", ("has version %d, and this reads %d"):format(word(memory, 2), layout.MAJOR))
@@ -610,8 +609,8 @@ local function directory(m: Module): nil
     elseif sections > (memory.bytes // layout.WORD_BYTES - first) // layout.ROW_WORDS then
         refuse(4, "the header", "counts more sections than there is room for")
     end
-    local rows = memories.text(memory, first * layout.WORD_BYTES, sections * layout.ROW_WORDS * layout.WORD_BYTES)
-    if wire.digest(rows) ~= memories.text(memory, layout.HEADER_DIGEST * layout.WORD_BYTES, DIGEST_BYTES) then
+    local rows = ir.memory.text(memory, first * layout.WORD_BYTES, sections * layout.ROW_WORDS * layout.WORD_BYTES)
+    if wire.digest(rows) ~= ir.memory.text(memory, layout.HEADER_DIGEST * layout.WORD_BYTES, DIGEST_BYTES) then
         refuse(first, "the directory", "isn't what its digest says")
     end
     local place: integer = (first + sections * layout.ROW_WORDS) * layout.WORD_BYTES
@@ -716,7 +715,7 @@ end
 
 --- The ID of the type `row` among `m`'s, which is given one past them where it is new.
 --- A program makes types as it runs and as it is restored, and they are only its own.
-export function intern(m: Module, row: graphs.Type): integer
+export function intern(m: Module, row: graph.Type): integer
     local all = m.types
     if next(all.known) == nil then
         for id = 0, all.count - 1 do
