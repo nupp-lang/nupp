@@ -85,7 +85,9 @@ local function envOf(dir: string, config: any?): any
 end
 
 local function checked(dir: string, name: string, config: any?): (any, any)
-    local path = dir .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
+    local stem = dir .. "/src/" .. name:gsub("%.", "/")
+    -- A folder's own module is the `init` file inside it.
+    local path = fs.exists(stem .. ".nupp") and stem .. ".nupp" or stem .. "/init.nupp"
     local parsed = parser.parse(readFile(path), path)
     testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local diags, _, exports = check.check(parsed, path, envOf(dir, config))
