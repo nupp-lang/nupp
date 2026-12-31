@@ -1,21 +1,28 @@
 --[[ Finds what a name declares and every use of it. ]]
 
-local cliModule = require("io.cli")
+import io.cli
+
+import nupp.compiler.packagemanifest
+import nupp.tools.search.report
+import nupp.tools.cli.error
+import nupp.tools.cli.projectroot
+import nupp.tools.build.manifest
+import nupp.tools.search.index
+import nupp.tools
+
 local cliReport = require("nupp.tools.cli.report")
-local usageError = require("nupp.tools.cli.error").forCommand("grep")
+local usageError = error.forCommand("grep")
 
 local function run(values: any): integer
     local asJson = values.format == "json" or values.jsonLines
 
     local function fail(code: string, message: string, file: string?): integer
         if asJson then
-            return cliReport.failure(
-                require("nupp.tools.search.report").SCHEMA,
-                {cliReport.runDiagnostic(code, message, nil, file)},
-                {query = values.name}
-            )
+            return cliReport.failure(report.SCHEMA, {cliReport.runDiagnostic(code, message, nil, file)}, {
+                query = values.name
+            })
         end
-        io.stderr:write(require("nupp.tools.cli.error").message(message) .. "\n")
+        io.stderr:write(error.message(message) .. "\n")
 
         return 1
     end
@@ -27,22 +34,20 @@ local function run(values: any): integer
     if listing > 1 then
         return usageError("--show, --outline and --callers cannot be combined")
     end
-    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
+    local directory, rootProblem = projectroot.choose(values.root, asJson)
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
-    local packagemanifest = require("nupp.compiler.packagemanifest")
     local config: any = nil
     if packagemanifest.located(directory) ~= nil then
-        local loaded, problem = require("nupp.tools.build.manifest").load(directory)
+        local loaded, problem = manifest.load(directory)
         if not loaded then
             return fail(cliReport.MANIFEST, tostring(problem), packagemanifest.named(directory))
         end
         config = loaded
     end
-    local inc = require("nupp.tools.search.index").graph(directory, config)
-    local search = require("nupp.tools.search").new(inc)
-    local report = require("nupp.tools.search.report")
+    local inc = index.graph(directory, config)
+    local search = tools.search.new(inc)
 
     local function write(text: string): nil
         io.stdout:write(text)
@@ -94,7 +99,7 @@ end
 ---     nupp grep --show close
 ---     nupp grep '*lower*'
 @cli("grep")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Grep
     --- Prints each whole definition with its doc comment, and no uses.
     show: boolean = false
@@ -135,7 +140,7 @@ function Grep.run(self): integer
 end
 
 function Grep.reportSchema(): any
-    return require("nupp.tools.search.report").SCHEMA
+    return report.SCHEMA
 end
 
 @allow("private-export-type")
