@@ -710,11 +710,36 @@ function M.requiresBecomeImports(): nil
     end
 end
 
+function M.aRequireOfABuiltInLibraryBecomesNoImport(): nil
+    local cases = {
+        {
+            "local os = require(\"os\")\n\nexport function now(): number\n    return os.clock()\nend\n",
+            "export function now(): number\n    return os.clock()\nend\n"
+        },
+        {
+            "local sys = require(\"os\")\n\nexport function now(): number\n    return sys.clock()\nend\n",
+            "export function now(): number\n    return os.clock()\nend\n"
+        },
+        {
+            "export function now(): number\n    return require(\"os\").clock()\nend\n",
+            "export function now(): number\n    return os.clock()\nend\n"
+        },
+    }
+    for _, case in ipairs(cases) do
+        local text, warnings = migrated(case[1])
+        testAssert.eq(text, case[2])
+        testAssert.eq(#warnings, 0, warnings[1] and warnings[1].message)
+    end
+end
+
 function M.aRequireNoImportCanSayIsLeftAndReported(): nil
     local cases = {
         "export function load(name: string): unknown\n    return require(name)\nend\n",
         "local sh = require(\"geom.shapes\")\n\nexport function at(shapes: integer, geom: integer): integer\n    return sh.LIMIT + shapes + geom\nend\n",
         "local shapes: any = require(\"geom.shapes\")\n\nexport function at(): any\n    return shapes.LIMIT\nend\n",
+        -- A guarded call lets the program run without the module, and an import would
+        -- not.
+        "export function at(): boolean\n    local ok = pcall(function(): any\n        return require(\"geom.shapes\")\n    end)\n\n    return ok\nend\n",
     }
     for _, source in ipairs(cases) do
         local text, warnings = migrated(source)
