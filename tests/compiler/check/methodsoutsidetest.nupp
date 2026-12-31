@@ -655,6 +655,19 @@ function M.aTypeTakesFunctionsOnlyWhereItIsDeclared(): nil
     )
 end
 
+-- A signature is published before the block's records have their fields. What
+-- was decided about a record then is not what is decided once it has them.
+function M.aSignatureOutsideNamesARecordUnderAnotherModulesBound(): nil
+    local found = problems(
+        "import tests.helpers.shelved\n\n"
+        .. "local record Book\n    @readonly name: string\nend\n\n"
+        .. "local record Desk\n    n: integer\nend\n\n"
+        .. "function Desk.put(self, rack: shelved.Rack<Book>): integer\n    return self.n\nend\n\n"
+        .. "return Desk\n"
+    )
+    assert.eq(#found, 0, found[1] and found[1].message or "a record with the bound's fields fits it")
+end
+
 -- What another file is checked again for is a signature, wherever it is written.
 function M.aSignatureOutsideIsPartOfItsTypesHeader(): nil
     local function signature(method: string): string

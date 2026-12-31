@@ -3565,6 +3565,11 @@ export function check(
                 earlier[S.field(view, decl, "name").text] = false
             end
         end
+        -- A signature published above was read while the block's types had no
+        -- members yet, so what the relation decided for it, such as a record not
+        -- fitting the bound of a type another module declares, was decided about
+        -- types nobody wrote. The statements below ask again.
+        relations.invalidate()
         c.hoisting = wasHoisting
     end
 
