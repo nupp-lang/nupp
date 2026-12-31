@@ -341,6 +341,20 @@ export function new(rootDir: string, opts: table?): Inc
         return self:get("projectIndex", "root").modules[name]
     end)
 
+    -- Whether the project has a module below the path `prefix`, which is what lets an
+    -- import of a folder bind a name. Asked one path at a time: read off the whole
+    -- index it made the importer depend on every file, and no record could say so.
+    q:define("projectModuleChildren", function(self, prefix)
+        local below = prefix .. "."
+        for name in pairs(self:get("projectIndex", "root").modules) do
+            if name:sub(1, #below) == below then
+                return true
+            end
+        end
+
+        return false
+    end)
+
     q:define(
         "workspaceImport",
         function(self, name)
@@ -480,6 +494,7 @@ export function new(rootDir: string, opts: table?): Inc
     env.projectPathEntries = keyed("projectPathEntries")
     env.projectModulePath = keyed("projectModulePath")
     env.projectModuleBasenames = keyed("projectModuleBasenames")
+    env.projectModuleChildren = keyed("projectModuleChildren")
     env.projectAnnotations = keyed("projectAnnotations")
     env.projectRestorePolicies = keyed("projectRestorePolicies")
     env.projectCycle = keyed("projectCycle")
@@ -713,6 +728,9 @@ export function new(rootDir: string, opts: table?): Inc
                 end,
                 projectModuleBasenames = function(_, short)
                     return ask("projectModuleBasenames", short)
+                end,
+                projectModuleChildren = function(_, prefix)
+                    return ask("projectModuleChildren", prefix)
                 end,
                 projectAnnotations = function(_, name)
                     return ask("projectAnnotations", name)

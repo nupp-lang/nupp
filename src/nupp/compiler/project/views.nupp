@@ -24,6 +24,7 @@ export const PROJECT_QUERY: {
     projectModulePath = true,
     workspaceImport = true,
     projectModuleBasenames = true,
+    projectModuleChildren = true,
     projectAnnotations = true,
     projectRestorePolicies = true,
     projectCycle = true,
