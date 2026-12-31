@@ -16,7 +16,6 @@ import nupp.tools.doc.strings
 import nupp.tools.doc.files
 import nupp.tools.doc.internal
 import nupp.compiler.syntax.lexer
-import nupp.tools.doc
 import nupp.tools.doc.assets
 import nupp.tools.doc.collection
 import nupp.tools.doc.sweep
@@ -31,6 +30,13 @@ import nupp.compiler.syntax.docblock.{Raise}
 import nupp.tools.doc.urls.{Links}
 import nupp.tools.build.manifest.{Target}
 
+-- Its own modules, whose names this file uses for something else.
+local apiModule = require("nupp.tools.doc.api")
+local diagnosticsModule = require("nupp.tools.doc.diagnostics")
+local homeModule = require("nupp.tools.doc.home")
+local htmlModule = require("nupp.tools.doc.html")
+local pageModule = require("nupp.tools.doc.page")
+
 const {type Config as Config2} = require("nupp.tools.build.manifest")
 
 local trim, htmlEscape = strings.trim, strings.htmlEscape
@@ -42,14 +48,14 @@ local copyPublicFiles = files.copyPublicFiles
 local moduleName, childModules = internal.extract.moduleName, internal.extract.children
 local namespaceModules = internal.extract.namespaces
 local internalModuleName = internal.extract.internalModuleName
-local markdownHtml, markdownOutline = doc.html.markdownHtml, doc.html.markdownOutline
+local markdownHtml, markdownOutline = htmlModule.markdownHtml, htmlModule.markdownOutline
 local THEME, SCRIPT = assert(assets.theme()), assets.SCRIPT
 local moduleFile, routeFile = urls.moduleFile, urls.routeFile
 local relativePrefix, cleanRoute = urls.relativePrefix, urls.cleanRoute
 local symbolLinkIndex, symbolLinks = urls.symbolLinkIndex, urls.symbolLinks
 local rewriteConfiguredPageLinks = urls.rewriteConfiguredPageLinks
-local itemGroups = doc.api.itemGroups
-local renderPage, homeHero, homeFeatures = doc.page.render, doc.page.homeHero, doc.page.homeFeatures
+local itemGroups = apiModule.itemGroups
+local renderPage, homeHero, homeFeatures = pageModule.render, pageModule.homeHero, pageModule.homeFeatures
 
 ----------------------------------------------------------------------------
 -- What a site is built from
@@ -125,7 +131,7 @@ local type SearchEntry = {
 export type Settings = {
     customCss: string?,
     description: string?,
-    diagnostics: doc.diagnostics.Settings?,
+    diagnostics: diagnosticsModule.Settings?,
     favicon: string?,
     format: string?,
     github: string?,
@@ -1472,10 +1478,10 @@ end
 -- read back off it here. A page that carries neither region -- which is every page but
 -- the one -- is answered unchanged.
 local function decorate(candidate)
-    if candidate.layout ~= "home" or not doc.home.decorated(candidate.markdown) then
+    if candidate.layout ~= "home" or not homeModule.decorated(candidate.markdown) then
         return candidate
     end
-    local sections = doc.home.parse(candidate.markdown)
+    local sections = homeModule.parse(candidate.markdown)
     candidate.markdown = sections.markdown
     candidate.heroTitle = sections.heroTitle
     candidate.heroText = sections.heroText
@@ -1691,7 +1697,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlib.Pa
         }
         published[diagnosticsSettings.source] = true
     end
-    local added, addErr = addGenerated(doc.diagnostics.page(diagnosticsSettings, published), "diagnostic index")
+    local added, addErr = addGenerated(diagnosticsModule.page(diagnosticsSettings, published), "diagnostic index")
     if not added then
         return nil, addErr
     end
@@ -1811,14 +1817,14 @@ end
 -- for a nested type the members of that in turn. The page already gives each of them a
 -- heading and an anchor, so the outline that omitted them was the one place a record's
 -- methods could not be found without scrolling.
-local memberOutline: function({internal.extract.Member}?): {doc.page.Entry}?
+local memberOutline: function({internal.extract.Member}?): {pageModule.Entry}?
 
-memberOutline = function(members: {internal.extract.Member}?): {doc.page.Entry}?
-    local entries: {doc.page.Entry} = {}
+memberOutline = function(members: {internal.extract.Member}?): {pageModule.Entry}?
+    local entries: {pageModule.Entry} = {}
     for _, member in ipairs(members or {}) do
         entries[
             #entries + 1
-        ] = doc.page.Entry(
+        ] = pageModule.Entry(
             path = member.path,
             name = member.name,
             items = memberOutline(member.members),
@@ -1829,15 +1835,15 @@ memberOutline = function(members: {internal.extract.Member}?): {doc.page.Entry}?
     return #entries > 0 and entries or nil
 end
 
-local function appendOutline(items: {doc.page.Entry}, markdown: string?)
+local function appendOutline(items: {pageModule.Entry}, markdown: string?)
     for _, heading in ipairs(markdownOutline(markdown)) do
         local parent = items[#items]
         if heading.level > 2 and parent then
             local children = parent.items or {}
-            children[#children + 1] = doc.page.Entry(path = heading.path, name = heading.name)
+            children[#children + 1] = pageModule.Entry(path = heading.path, name = heading.name)
             parent.items = children
         else
-            items[#items + 1] = doc.page.Entry(path = heading.path, name = heading.name)
+            items[#items + 1] = pageModule.Entry(path = heading.path, name = heading.name)
         end
     end
 end
@@ -1915,7 +1921,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
     end
     pages = ordered
     local linkPages = pages as {urls.Page}
-    local navPages = pages as {doc.page.Nav}
+    local navPages = pages as {pageModule.Nav}
     for _, candidate in ipairs(pages) do
         if candidate.module then
             rewriteModuleDocLinks(candidate.module, linkPages, routeFile(candidate.path))
@@ -1938,7 +1944,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
         local linkCandidate = candidate as urls.Page
         local file = routeFile(candidate.path)
         local markdown, body, current = candidate.markdown or "", {}, nil
-        local items: {doc.page.Entry} = {}
+        local items: {pageModule.Entry} = {}
         if candidate.module then
             local module = candidate.module
             local children = childModules(modules, module.name)
@@ -1948,16 +1954,16 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
             -- it, so whichever of the two is rendered is the one the outline lists.
             appendOutline(items, overview ~= "" and overview or module.text)
             if #children > 0 or #module.items > 0 then
-                items[#items + 1] = doc.page.Entry(path = "overview", name = "Overview")
+                items[#items + 1] = pageModule.Entry(path = "overview", name = "Overview")
             end
             local groups = itemGroups(module.items)
             for _, group in ipairs(groups) do
                 if #group.items > 0 then
-                    local entries: {doc.page.Entry} = {}
+                    local entries: {pageModule.Entry} = {}
                     for _, item in ipairs(group.items) do
                         entries[
                             #entries + 1
-                        ] = doc.page.Entry(
+                        ] = pageModule.Entry(
                             path = item.path,
                             name = item.name,
                             items = memberOutline(item.members),
@@ -1966,7 +1972,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
                     end
                     items[
                         #items + 1
-                    ] = doc.page.Entry(
+                    ] = pageModule.Entry(
                         path = group.path == module.name and group.path .. "-group" or group.path,
                         name = group.title,
                         items = entries

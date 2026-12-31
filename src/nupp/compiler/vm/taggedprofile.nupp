@@ -33,7 +33,6 @@ import nupp.compiler.coverage
 import nupp.core.bytecode.frozen
 import nupp.compiler.vm.frozenvalues
 import nupp.compiler.vm.corebytecode
-import nupp.compiler.vm.taggedprofile
 
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
@@ -1036,7 +1035,7 @@ end
 export function hooks(keepRecords: boolean?): any
     local profile = {}
     -- Every export of this module is a hook.
-    for name, member in pairs(taggedprofile) do
+    for name, member in pairs(require("nupp.compiler.vm.taggedprofile")) do
         profile[name] = member
     end
     profile.erasedStatement = function(ctx: any, stat: any): nil

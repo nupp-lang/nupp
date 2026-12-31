@@ -8,10 +8,12 @@ import nupp.core.optimize.encoding
 import nupp.core.optimize.entries
 import nupp.core.optimize.publish
 import nupp.runtime.core.context
-import nupp.core.lowering.own
 import nupp.core.transportbundle
 import nupp.core.lowering.{Function, Image, Lowering, Output}
 import nupp.core.lowering.own.piece.{Call, Compiled}
+
+-- Its own modules, whose names this file uses for something else.
+local pieceModule = require("nupp.core.lowering.own.piece")
 
 --- The name of the file a program links.
 export const CODE = "code.s"
@@ -57,13 +59,13 @@ local function lower(fn: Function): Compiled
 end
 
 local function assemble(image: Image): Output
-    local piece = own.piece.assemble(image.target, image.made as {[integer]: Compiled}, image.count)
+    local piece = pieceModule.assemble(image.target, image.made as {[integer]: Compiled}, image.count)
     local files: {[string]: string} = {}
     if image.links then
         files[CODE] = assembly.text(piece, image.platform)
     end
 
-    return {section = own.piece.encode(piece), files = files, bytes = #piece.code}
+    return {section = pieceModule.encode(piece), files = files, bytes = #piece.code}
 end
 
 --- Nupp's own backend as a lowering.

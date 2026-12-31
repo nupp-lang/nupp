@@ -38,10 +38,12 @@ import nupp.io.internal
 import nupp.runtime.storage
 import nupp.io.net.contracts
 import nupp.io.net.types
-import nupp.io.net
 import nupp.io.{Reader, Writer}
 import nupp.io.internal.bytes.{Buffer}
 import io.internal.files.path.{Path}
+
+-- Its own modules, whose names this file uses for something else.
+local internalModule = require("nupp.io.net.internal")
 
 local valueType: function(borrows value: any): string = type as any
 
@@ -1276,7 +1278,7 @@ end
 internal.bytes.readercompat(DirectionView as table)
 internal.bytes.readercompat(Stream as table)
 
-net.internal.takeStreamHandle = takeStreamHandle
+internalModule.takeStreamHandle = takeStreamHandle
 
 ----------------------------------------------------------------------------
 -- Snapshots
