@@ -100,7 +100,7 @@ return api
 ]=]
     )
     assert.matches(result, "export record Point")
-    assert.matches(result, "function Point:twice")
+    assert.matches(result, "function Point%.twice%(self%)")
 end
 
 function M.promotesLocalFunctionsWithoutChangingTheirBindings(): nil

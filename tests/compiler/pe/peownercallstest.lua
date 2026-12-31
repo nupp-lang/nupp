@@ -589,14 +589,14 @@ function M.aFaultDuringAnOperationClosesLiveOwners()
         {"negation", "local t: any = {} local a = open(1) local q = -t.x", "o1 c1 raised"},
         {
             "interpolation",
-            "local record T function __tostring(self): string return fail(\"display\") as any end end local t: any = T() "
+            "local record T end function T.__tostring(self): string return fail(\"display\") as any end local t: any = T() "
             .. "local a = open(1) return `value ${t}`",
             "o1 c1 raised"
         },
         {
             "printArguments",
-            "local record T function __tostring(self): string return fail(\"display\") as any end end local t: any = T() "
-            .. "local record O function __tostring(self): string say(\"later\") return \"text\" end end local other: any = O() "
+            "local record T end function T.__tostring(self): string return fail(\"display\") as any end local t: any = T() "
+            .. "local record O end function O.__tostring(self): string say(\"later\") return \"text\" end local other: any = O() "
             .. "local a = open(1) print(t, other)",
             "o1 c1 raised"
         },
@@ -617,7 +617,7 @@ function M.aFaultDuringAnOperationClosesLiveOwners()
         },
         {
             "indexerRaises",
-            "local record T function __index(self, _key: string): integer return fail(\"index\") end end local t: any = T() "
+            "local record T end function T.__index(self, _key: string): integer return fail(\"index\") end local t: any = T() "
             .. "local function g(): any local a = open(1) return t.x end "
             .. "say(xpcall(g, handler))",
             "o1 h c1 false handled index"
@@ -765,25 +765,25 @@ function M.aConstructorStoresAnOwnerOnce()
     closeOnce({
         {
             "leavesOnceStored",
-            "local record D a: affine(H, close)? constructor(self): affine(D, D.fin)"
+            "local record D a: affine(H, close)? end function D.constructor(self): affine(D, D.fin)"
             .. " for i = 1, 5 do if i == 2 then self.a = open(i) break end end end"
-            .. " function fin(takes self): nil if self.a ~= nil then close(self.a) end end end"
+            .. " function D.fin(takes self): nil if self.a ~= nil then close(self.a) end end"
             .. " local d = D() say(\"after\")",
             "o2 after c2"
         },
         {
             "leavesOnceStoredThenRaises",
-            "local record D a: affine(H, close)? constructor(self): affine(D, D.fin)"
+            "local record D a: affine(H, close)? end function D.constructor(self): affine(D, D.fin)"
             .. " while true do self.a = open(1) break end fail(\"x\") end"
-            .. " function fin(takes self): nil if self.a ~= nil then close(self.a) end end end "
+            .. " function D.fin(takes self): nil if self.a ~= nil then close(self.a) end end "
             .. raising,
             "o1 c1 false x"
         },
         {
             "jumpsPast",
-            "local record D a: affine(H, close) constructor(self): affine(D, D.fin)"
+            "local record D a: affine(H, close) end function D.constructor(self): affine(D, D.fin)"
             .. " local i: integer = 0 ::again:: i += 1 if i < 3 then goto again end self.a = open(i) end"
-            .. " function fin(takes self): nil close(self.a) end end"
+            .. " function D.fin(takes self): nil close(self.a) end"
             .. " local d = D() say(\"after\")",
             "o3 after c3"
         }

@@ -566,9 +566,9 @@ M.STATEMENTS = {
     },
     {
         "method",
-        "local record Q x: integer end function Q:more(n: integer): integer return self.x + n end say(Q(x = 1):more(2))"
+        "local record Q x: integer end function Q.more(self, n: integer): integer return self.x + n end say(Q(x = 1):more(2))"
     },
-    {"record", "local record Q x: integer function up(self): integer return self.x + 1 end end say(Q(x = 1):up())"},
+    {"record", "local record Q x: integer end function Q.up(self): integer return self.x + 1 end say(Q(x = 1):up())"},
     {"struct", "local struct Q x: integer end say(Q(4).x)"},
     {"interface", "local interface Q x: integer end say(1)"},
     {"alias", "local type Q = integer | string local a: Q = one() say(a)"},
@@ -643,10 +643,10 @@ M.STATEMENTS = {
     },
     {"namedVararg", "local function f(...xs: any): any return xs[1] end say(f(4, 5))"},
     {"genericFunction", "local function f<A>(v: A): A return v end say(f(4))"},
-    {"constructor", "local record Q x: integer constructor(self, n: integer) self.x = n end end say(Q(4).x)"},
+    {"constructor", "local record Q x: integer end function Q.constructor(self, n: integer) self.x = n end say(Q(4).x)"},
     {
         "metamethod",
-        "local record Q function __add(self, _other: any): any return 7 end end local q: any = Q() say(q + 1)"
+        "local record Q end function Q.__add(self, _other: any): any return 7 end local q: any = Q() say(q + 1)"
     },
     {
         "coroutine",
@@ -672,7 +672,7 @@ M.BLOCKS = {
     {"nestedFor", "for u = 1, 2 do for w = 1, 2 do $S end end"},
     {"closure", "local g: function(): any = function(): any $S end g()"},
     {"localFunction", "local function g(): any $S end g()"},
-    {"method", "local record G x: integer function go(self): any $S end end G(x = 1):go()"},
+    {"method", "local record G x: integer end function G.go(self): any $S end G(x = 1):go()"},
     {"shortfn", "local g = || -> do $S return 1 end g()"},
     {"doExpression", "say(do $S yield 1 end)"},
     {"switchArm", "say(switch one() do case 1 -> do $S yield 1 end else -> 2 end)"},

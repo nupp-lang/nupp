@@ -263,10 +263,10 @@ end
 
 function M.methodsOfGenericRecordsHaveVersions(): nil
     local code = derived({"boxes", "app"}, {
-        boxes = "export record Sum<T is number>\n    value: T\n"
-        .. "    function add(self, by: T, times: integer): T\n        local held = self.value\n"
-        .. "        for _ = 1, times do\n            held = held + by\n        end\n"
-        .. "        self.value = held\n        return held\n    end\nend\n",
+        boxes = "export record Sum<T is number>\n    value: T\nend\n"
+        .. "function Sum.add(self, by: T, times: integer): T\n    local held = self.value\n"
+        .. "    for _ = 1, times do\n        held = held + by\n    end\n"
+        .. "    self.value = held\n    return held\nend\n",
         app = "const {Sum} = require(\"boxes\")\nlocal sum = Sum(value = 1)\nprint(sum:add(2, 3))\n",
     })
     local found, count = versionsOf(code)

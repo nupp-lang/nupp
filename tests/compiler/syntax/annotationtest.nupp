@@ -992,11 +992,11 @@ function M.aCallAboveAnUnsafeDeclarationNeedsUnsafeToo(): nil
 end
 
 function M.unsafeInlineMethodsNeedUnsafeAtEachCall(): nil
-    local METHOD = "    @unsafe\n    function danger(self): integer return self.x end\n"
-    local CALLER = "    function run(self): integer return %sself:danger() end\n"
+    local METHOD = "@unsafe\nfunction R.danger(self): integer return self.x end\n"
+    local CALLER = "function R.run(self): integer return %sself:danger() end\n"
 
     local function declared(first: string, second: string): string
-        return checked("export record R\n    x: integer\n" .. first .. second .. "end\n")
+        return checked("export record R\n    x: integer\nend\n" .. first .. second)
     end
 
     assert.eq(declared(METHOD, CALLER:format("")), "NUPP2604", "a call below")
