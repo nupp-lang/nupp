@@ -1,13 +1,13 @@
-local globals: any = _G
+import assert
 
-local test = require("assert")
+local globals: any = _G
 
 -- Runs `body` with `variables` set (false unsets one), then puts back what the
 -- process had.
 export function with(variables: any, body: any): nil
     local calls = globals.__NUPP_TEST_HOST_CALLS
     if type(calls) ~= "table" or calls.setenv == nil then
-        test.suite.skip("needs the runner's environment host calls")
+        assert.suite.skip("needs the runner's environment host calls")
     end
     local saved: any = {}
     for name, value in pairs(variables) do

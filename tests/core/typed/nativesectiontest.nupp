@@ -6,8 +6,9 @@ import tests.helpers.keptvalues
 import tests.helpers.typedchunks
 import tests.helpers.tempproject
 
+import assert
+
 local loader: any = require
-local test = require("assert")
 local bytecode: any = loader("nupp.core.optimize.source")
 local commands: any = loader("tests.helpers.incli")
 local construct: any = loader("nupp.core.optimize.construct")
@@ -91,7 +92,7 @@ local M = {}
 local function functionsOf(source: string): ({any}?, {integer})
     local ids: {integer} = {}
     if publish.kitFor(MACHINES[1]) == nil then
-        test.suite.skip("this compiler compiles nothing for this machine")
+        assert.suite.skip("this compiler compiles nothing for this machine")
         return nil, ids
     end
     local chunk, _, typed = typedchunks.typedChunk(source)
@@ -146,9 +147,9 @@ function M.everyTypedFunctionIsCompiledForEachMachine(): nil
     assert(#ids >= 4, "the program has its typed functions")
     for _, machine in ipairs(MACHINES) do
         local _, report = build(functions, machine)
-        test.eq(table.concat(release.lines(report), "\n", 2), "", machine)
-        test.eq(report.compiled, #ids, machine)
-        test.eq(report.made, #ids, machine)
+        assert.eq(table.concat(release.lines(report), "\n", 2), "", machine)
+        assert.eq(report.compiled, #ids, machine)
+        assert.eq(report.made, #ids, machine)
     end
 end
 
@@ -159,11 +160,11 @@ function M.theCodeIsTheSameOnAnyNumberOfThreads(): nil
     end
     local alone, one = build(functions, MACHINES[1], {lanes = 1})
     local together, several = build(functions, MACHINES[1], {lanes = 3})
-    test.eq(table.concat(several.failed, "\n"), "")
-    test.eq(one.lanes, 1)
-    test.eq(several.lanes, 3)
-    test.eq(several.made, #ids)
-    test(together == alone, "the threads made other code")
+    assert.eq(table.concat(several.failed, "\n"), "")
+    assert.eq(one.lanes, 1)
+    assert.eq(several.lanes, 3)
+    assert.eq(several.made, #ids)
+    assert(together == alone, "the threads made other code")
 end
 
 function M.aSectionSaysWhereEachFunctionIs(): nil
@@ -179,17 +180,17 @@ function M.aSectionSaysWhereEachFunctionIs(): nil
                 return id ~= left
             end
         })
-        test.eq(field(section, 0), native.MAGIC)
-        test.eq(field(section, 2), #section)
-        test.eq(field(section, FUNCTIONS), #functions)
+        assert.eq(field(section, 0), native.MAGIC)
+        assert.eq(field(section, 2), #section)
+        assert.eq(field(section, FUNCTIONS), #functions)
         local code, bytes = field(section, CODE), field(section, CODE_BYTES)
         local typed: integer = 0
         for id, fn in ipairs(functions) do
             local at = typedchunks.word(section, field(section, TABLE) + (id - 1) * WORD)
-            test.eq(at == 0, id == left or fn.code == "", "function " .. id)
+            assert.eq(at == 0, id == left or fn.code == "", "function " .. id)
             if at ~= 0 then
                 assert(at < bytes, "a function is in the code")
-                test.eq(typedchunks.word(section, code + at + WORD), #fn.code // INSTRUCTION_BYTES)
+                assert.eq(typedchunks.word(section, code + at + WORD), #fn.code // INSTRUCTION_BYTES)
                 local entry = enteredAt(fn.code)
                 local halves = typedchunks.word(section, code + at + 2 * WORD + entry // 2 * WORD)
                 local first = halves >> entry % 2 * HALF * 8 & 0xffffffff
@@ -199,12 +200,12 @@ function M.aSectionSaysWhereEachFunctionIs(): nil
         end
         assert(typed > 0, "a typed call enters some of them")
         local count = field(section, NAME_COUNT)
-        test.eq(field(section, SLOTS) + count * WORD, bytes)
+        assert.eq(field(section, SLOTS) + count * WORD, bytes)
         for index = 0, count - 1 do
             local row = field(section, NAMES) + index * 2 * WORD
             local at, length = typedchunks.word(section, row), typedchunks.word(section, row + WORD)
             assert(section:sub(at + 1, at + length):find("^nupp"), "a name of the runtime's")
-            test.eq(typedchunks.word(section, code + field(section, SLOTS) + index * WORD), 0, "no address")
+            assert.eq(typedchunks.word(section, code + field(section, SLOTS) + index * WORD), 0, "no address")
         end
     end
 end
@@ -217,7 +218,7 @@ function M.theNextBuildCompilesOnlyWhatChanged(): nil
     for _, machine in ipairs(MACHINES) do
         local first, all, kept = build(functions, machine)
         local again, report = build(functions, machine, {kept = kept})
-        test.eq(report.made, 0, machine)
+        assert.eq(report.made, 0, machine)
         assert(again == first, "kept code makes the same section")
         -- The function that changed and those it is built into.
         local changed = functionsOf(SOURCE:gsub("%* 3", "* 7") as string)
@@ -236,11 +237,11 @@ function M.itsOwnCodeCanBeLinked(): nil
     for _, machine in ipairs(MACHINES) do
         local options: any = {machine = machine, runtime = publish.kitFor(machine).runtime, platform = "linux"}
         local mapped = release.build(functions, options)
-        test.eq(next(mapped.files), nil)
+        assert.eq(next(mapped.files), nil)
         options.links = true
         local linked = release.build(functions, options)
         assert(linked.section == mapped.section, "the section holds the code either way")
-        test.eq(
+        assert.eq(
             field(linked.section, IDENTITY),
             math.tointeger(tonumber(linked.files["code.s"]:match("nuppnativelinked:\n  .quad (%d+)")))
         )
@@ -254,7 +255,7 @@ function M.anotherRuntimeGetsNoCode(): nil
     end
     local machine = MACHINES[1]
     local output = release.build(functions, {machine = machine, runtime = publish.kitFor(machine).runtime + 2})
-    test.eq(output, nil)
+    assert.eq(output, nil)
 end
 
 -- Clang gets each function once, in the file of the source it is from, the index says
@@ -276,8 +277,8 @@ function M.clangGetsEachFunctionOfItsSource(): nil
             links = true
         }
         local program, report, kept = release.build(functions, options)
-        test.eq(table.concat(release.lines(report), "\n", 2), "", machine)
-        test.eq(report.compiled, #ids, machine)
+        assert.eq(table.concat(release.lines(report), "\n", 2), "", machine)
+        assert.eq(report.compiled, #ids, machine)
         local files: {[string]: string} = program.files
         local index = files["index.s"] as string
         for place, id in ipairs(ids) do
@@ -285,20 +286,20 @@ function M.clangGetsEachFunctionOfItsSource(): nil
             for name, text in pairs(files) do
                 local own = name == (place % 2 == 0 and "module1.ll" or "module2.ll")
                 local _, count = text:gsub("\ndefine [^\n]*" .. define:gsub("%p", "%%%0"), "")
-                test.eq(count, own and 1 or 0, ("%s: function %d in %s"):format(machine, id, name))
+                assert.eq(count, own and 1 or 0, ("%s: function %d in %s"):format(machine, id, name))
             end
             local entry = ("Le%d_%d"):format(id, enteredAt(functions[id].code as string))
             assert(index:find("\n" .. entry .. ":\n", 1, true), machine .. ": no " .. entry)
         end
         local section: string = program.section
-        test.eq(field(section, 2), #section)
-        test.eq(field(section, BACKEND), native.LINKED_BACKEND)
-        test.eq(field(section, NAME_COUNT), 0)
-        test.eq(field(section, IDENTITY), math.tointeger(tonumber(index:match("nuppnativelinked:\n  .quad (%d+)"))))
+        assert.eq(field(section, 2), #section)
+        assert.eq(field(section, BACKEND), native.LINKED_BACKEND)
+        assert.eq(field(section, NAME_COUNT), 0)
+        assert.eq(field(section, IDENTITY), math.tointeger(tonumber(index:match("nuppnativelinked:\n  .quad (%d+)"))))
         -- What was kept makes the same files, and other code has another name.
         options.kept = kept
         local again, second = release.build(functions, options)
-        test.eq(second.made, 0, machine)
+        assert.eq(second.made, 0, machine)
         assert(again.section == section, "kept functions make the same section")
         functions[ids[1]].source = "other.nupp"
         assert(release.build(functions, options).section ~= section, "other files have another name")
@@ -326,7 +327,7 @@ local function built(source: string, variables: {[string]: string}): (string, st
     local own = source .. "-- " .. tempnames.unique() .. "\n"
     local directory: string = tempproject.create({["nupp.lua"] = MANIFEST, ["src/nupp/probe.nupp"] = own})
     local status, _, _, said = commands.run({"build"}, {cwd = directory, env = variables, merge = true})
-    test.eq(status, 0, said)
+    assert.eq(status, 0, said)
     local program = directory .. "/build/app"
     local pipe = assert(io.popen(("\"%s\" 2>&1"):format(program)))
     local printed = (pipe:read("*a") as string):gsub("\r\n", "\n")
@@ -351,7 +352,7 @@ function M.aProgramRunsTheCodeItsImageCarries(): nil
     assert(compiled > 0, said)
     -- Where no page may be mapped executable, the program runs in the interpreter.
     local runs = os.getenv("NUPP_CORE_MAP_CODE") == "deny" and 0 or compiled
-    test.eq(released, ("%s\ncarried\t%d\n"):format(answer as string, runs))
+    assert.eq(released, ("%s\ncarried\t%d\n"):format(answer as string, runs))
 end
 
 -- A benchmark's result stops its work from being removed in a release too.

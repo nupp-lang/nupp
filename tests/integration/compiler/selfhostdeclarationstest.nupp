@@ -5,7 +5,8 @@
 -- and per-kind nodes.
 import tests.helpers.selfhostcheck
 
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -14,7 +15,7 @@ local HERE: any = loader("tests.helpers.paths").tests
 local M = {}
 
 function M.declarationsAreHoisted(): nil
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -43,13 +44,13 @@ end
 -- body, so a recursive field does not have to repeat the table, and the name
 -- does not leak out beside it.
 function M.aQualifiedDeclarationNamesItselfInItsOwnBody(): nil
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat({"local m = {}", "record m.Node", "    parent: Node?", "end", "return m",}, "\n")
         ),
         ""
     )
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {"local m = {}", "record m.Node", "    kind: string", "end", "local stray: Node", "return m",},
@@ -64,7 +65,7 @@ end
 -- owner was attached to, `is` included: a nested record's runtime table hangs
 -- off its owner's, and without that path `is` had no runtime identity at all.
 function M.nestedTypesResolveThroughTheirOwnersTable(): nil
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -90,7 +91,7 @@ end
 -- Hoisting reaches into a record namespace as well as hoisting the owner. This
 -- matters when an earlier declaration describes a value using a nested type.
 function M.nestedRecordsResolveBeforeTheirOwnersBody(): nil
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -130,8 +131,8 @@ return step(7)
 ]]
     )
     local diags = check.check(result, "test.nupp", localEnv)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].message)
-    testAssert.eq(table.concat(attempted, ", "), "", "a lexical type never becomes a module dependency")
+    assert.eq(#diags, 0, diags[1] and diags[1].message)
+    assert.eq(table.concat(attempted, ", "), "", "a lexical type never becomes a module dependency")
 end
 
 function M.missingNestedTypesDoNotFallThroughToModules(): nil
@@ -152,18 +153,18 @@ function M.missingNestedTypesDoNotFallThroughToModules(): nil
     ) do
         local result = selfhostcheck.parse(case[1] .. "local value: " .. case[2] .. "\n")
         local diags = check.check(result, "test.nupp", localEnv)
-        testAssert.eq(#diags, 1, case[2])
-        testAssert.eq(diags[1].code, "NUPP2101", case[2])
+        assert.eq(#diags, 1, case[2])
+        assert.eq(diags[1].code, "NUPP2101", case[2])
         assert(diags[1].message:find("unknown nested type", 1, true), diags[1].message)
     end
-    testAssert.eq(table.concat(attempted, ", "), "", "a missing member does not change namespaces")
+    assert.eq(table.concat(attempted, ", "), "", "a missing member does not change namespaces")
 end
 
 -- A declaration attaches to one table. A deeper path would bind the type under
 -- one name and assign the runtime value to another, which silently stamped a
 -- nil metatable.
 function M.aDeclarationAttachesToOneTable(): nil
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {"local m = {}", "m.sub = {}", "record m.sub.Deep", "    id: uint32", "end", "return m",},
@@ -176,7 +177,7 @@ end
 
 -- Methods attach through the whole path, the way the declaration was written.
 function M.methodsAttachToAQualifiedRecord(): nil
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -200,13 +201,13 @@ end
 
 -- Hoisting must not make mutually recursive aliases loop forever.
 function M.anAliasDefinedInTermsOfItselfIsReported(): nil
-    testAssert.eq(selfhostcheck.diagsOf("local type A = B\nlocal type B = A\nlocal x: A = 1"), "NUPP2133")
+    assert.eq(selfhostcheck.diagsOf("local type A = B\nlocal type B = A\nlocal x: A = 1"), "NUPP2133")
 end
 
 -- Methods are hoisted too: their signatures are published before any body
 -- is checked, so two that call each other can both be written plainly.
 function M.methodsAreHoisted(): nil
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -229,7 +230,7 @@ function M.methodsAreHoisted(): nil
         ""
     )
     -- and the signature published is the one the annotations give
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -254,7 +255,7 @@ end
 -- method declares a record surface. Its signature is available to every other direct
 -- function in the block, while the runtime assignments remain in source order.
 function M.moduleFunctionsAreHoisted(): nil
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -274,7 +275,7 @@ function M.moduleFunctionsAreHoisted(): nil
         ),
         ""
     )
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -295,7 +296,7 @@ function M.moduleFunctionsAreHoisted(): nil
     -- Signature resolution happens after preceding value imports have entered scope.
     -- Resolving every signature at the block's initial declaration pre-pass would turn
     -- both uses of Type into any here.
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -315,7 +316,7 @@ function M.moduleFunctionsAreHoisted(): nil
         ),
         ""
     )
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -340,7 +341,7 @@ end
 -- Local functions still follow Lua's lexical flow: the name being defined is visible
 -- to its own body, but a separate local declaration below it is not.
 function M.localFunctionsRemainFlowSensitive(): nil
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             table.concat(
                 {
@@ -364,7 +365,7 @@ end
 -- trusted with it: reading a field belonging to another kind is an error.
 function M.perKindNodesAreADiscriminatedUnion(): nil
     local cstModule = "local cst = require(\"nupp.compiler.syntax.cst\")\n"
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             cstModule .. table.concat(
                 {
@@ -387,7 +388,7 @@ function M.perKindNodesAreADiscriminatedUnion(): nil
         "each arm reaches the fields its own kind carries"
     )
     -- a field that belongs to another kind is not there at all
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             cstModule .. table.concat(
                 {
@@ -405,7 +406,7 @@ function M.perKindNodesAreADiscriminatedUnion(): nil
         "a binop field is not readable on a name"
     )
     -- and the array part is still every child, in source order
-    testAssert.eq(
+    assert.eq(
         selfhostcheck.diagsOf(
             cstModule .. table.concat(
                 {

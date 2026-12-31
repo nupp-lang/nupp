@@ -1,9 +1,11 @@
+import assert
+
 local loader: any = require
 -- Files as Lua handles them, which this module opens and swaps freely.
 local io: any = io
 export const terminal: any = loader("io.cli")
 
-export const testAssert: any = require("assert")
+export const testAssert: any = assert
 -- What a build says about itself while it runs and when it finishes.
 --
 -- Two halves, tested the two ways they are reachable: the reporter directly,
