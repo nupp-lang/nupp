@@ -1,0 +1,44 @@
+194 blocks in 43 files
+53 tests/compiler/check/ownership/ownershiptest.nupp: 293 1434 1472 1693 1697 1725 3077 3259 3290 3335 3399 3415 4207 4225 4247 5139 5958 6232 6252 6271 6293 6297 6318 6428 6517 6543 6547 6598 6601 6605 6642 6645 6682 6704 6738 6742 6749 6804 6833 6880 6899 6927 6977 7066 7116 7149 7196 7392 8156 8723 9114 9200 9225
+37 tests/compiler/check/methodtest.nupp: 114 132 145 170 603 626 648 674 689 709 728 770 796 817 831 846 876 892 914 929 989 1097 1102 1122 1149 1406 1440 1466 1502 1517 1719 2163 2269 2284 2825 2836 2849
+9 tests/compiler/check/checktest.nupp: 278 1550 1580 1587 1593 1611 1615 1826 1879
+7 tests/compiler/pe/peownercallstest.lua: 87 116 137 149 160 175 187
+6 tests/programgraphtest.lua: 327 1244 1836 2040 2047 2230
+6 tests/tools/docs/doctest.nupp: 1586 1855 2318 2328 3383 6153
+5 tests/compiler/check/effects/nosuspendtest.nupp: 227 240 261 974 997
+5 tests/compiler/types/substitutiontest.nupp: 111 129 150 172 530
+4 tests/compiler/check/associated/associateddecltest.nupp: 323 333 344 356
+4 tests/compiler/check/effects/effecttransporttest.nupp: 310 332 644 663
+4 tests/compiler/pe/differentialcases.lua: 541 1154 1329 1468
+4 tests/compiler/pe/pecleanupstest.lua: 38 67 122 491
+4 tests/compiler/types/narrowingtest.nupp: 1623 1629 1649 1654
+4 tests/tools/lsp/lsptest.nupp: 1739 2688 3900 3981
+3 tests/compiler/check/argumentplucktest.nupp: 570 593 739
+3 tests/compiler/check/associated/associatedprojectiontest.nupp: 327 361 408
+3 tests/compiler/check/ownership/automaticdestructiontest.nupp: 855 882 907
+3 tests/corepiecetest.lua: 22 776 987
+2 tests/compiler/check/structtest.nupp: 214 440
+2 tests/compiler/syntax/typedtest.nupp: 134 266
+2 tests/recordcallabletest.lua: 217 221
+2 tests/stdlib/debug/logtest.nupp: 165 259
+2 tests/tools/movemethodstest.nupp: 354 360
+1 tests/compiler/check/associated/associatedcomposetest.nupp: 140
+1 tests/compiler/check/associated/associatedgradualtest.nupp: 171
+1 tests/compiler/check/packtest.nupp: 172
+1 tests/compiler/pe/pecleanupregistrationstest.lua: 46
+1 tests/compiler/pe/peownerstest.lua: 51
+1 tests/compiler/pe/perecordstest.lua: 29
+1 tests/compiler/pe/pesyntaxtest.lua: 88
+1 tests/compiler/pe/syntaxsweep.lua: 90
+1 tests/compiler/project/incrementaltest.nupp: 1596
+1 tests/compiler/types/typeleveltest.nupp: 2840
+1 tests/integration/compiler/selfhosttest.nupp: 69
+1 tests/integration/reload/hotreloadwatchtest.nupp: 273
+1 tests/integration/runtime/runtimetest.nupp: 192
+1 tests/nativerecordstest.lua: 34
+1 tests/nupp/compiler/syntax/syntaxtreetest.nupp: 50
+1 tests/tools/coverage/coveragetest.nupp: 148
+1 tests/tools/fmt/contracts/syntax/fmttest.nupp: 166
+1 tests/tools/lsp/lspclitest.nupp: 135
+1 tests/tools/packaging/bundle/delivery/bundletest.nupp: 226
+1 tests/vmqualifiedcleanuptest.nupp: 38
