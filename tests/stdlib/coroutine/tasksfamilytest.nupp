@@ -13,9 +13,10 @@
 -- cancelled task owns.
 import tests.helpers.taskscopes
 
+import assert
+
 local loader: any = require
 loader("nupp.runtime.standardcoroutine")
-local testAssert = require("assert")
 local tasks: any = require("coroutine")
 local time: any = require("coroutine")
 local suspension: any = loader("nupp.runtime.standardcoroutine").value
@@ -106,9 +107,9 @@ function M.gatherAnswersEveryBranchInTheOrderItWasGiven(): nil
         end,
     })
     g.release()
-    testAssert.eq(values[1], "first", "branch one")
-    testAssert.eq(values[2], "second", "branch two")
-    testAssert.eq(values[3], "third", "branch three")
+    assert.eq(values[1], "first", "branch one")
+    assert.eq(values[2], "second", "branch two")
+    assert.eq(values[3], "third", "branch three")
 end
 
 function M.gatherRunsBranchesTogetherRatherThanInTurn(): nil
@@ -129,7 +130,7 @@ function M.gatherRunsBranchesTogetherRatherThanInTurn(): nil
     g.release()
     -- Run in turn, this would be a:start a:end b:start b:end. Together, b starts while
     -- a is parked and finishes first, because it asked for less waiting.
-    testAssert.eq(table.concat(trace, " "), "a:start b:start b:end a:end", "interleaved")
+    assert.eq(table.concat(trace, " "), "a:start b:start b:end a:end", "interleaved")
 end
 
 function M.gatherReportsFailuresBesideValues(): nil
@@ -144,10 +145,10 @@ function M.gatherReportsFailuresBesideValues(): nil
         end,
     })
     g.release()
-    testAssert.eq(values[1], "fine", "the branch that returned")
-    testAssert.eq(errors[1], nil, "and had no error")
-    testAssert.eq(values[2], nil, "the branch that raised produced no value")
-    testAssert.eq(errors[2], "no good", "and its error is reported rather than raised")
+    assert.eq(values[1], "fine", "the branch that returned")
+    assert.eq(errors[1], nil, "and had no error")
+    assert.eq(values[2], nil, "the branch that raised produced no value")
+    assert.eq(errors[2], "no good", "and its error is reported rather than raised")
 end
 
 -- The failure array alone says which branches failed: a branch that returned `nil`,
@@ -166,13 +167,13 @@ function M.gatherTellsANilResultFromAFailure(): nil
             return false
         end,
     })
-    testAssert.eq(values[1], nil, "a nil result is a value")
-    testAssert.eq(errors[1], nil, "and not a failure")
-    testAssert.eq(values[2], nil, "a failed branch has no value")
-    testAssert.eq(errors[2], "no good", "and has its error")
-    testAssert.eq(errors[3], nil, "a branch that returned nothing did not fail")
-    testAssert.eq(values[4], false, "a false result is kept")
-    testAssert.eq(errors[4], nil, "and is not a failure")
+    assert.eq(values[1], nil, "a nil result is a value")
+    assert.eq(errors[1], nil, "and not a failure")
+    assert.eq(values[2], nil, "a failed branch has no value")
+    assert.eq(errors[2], "no good", "and has its error")
+    assert.eq(errors[3], nil, "a branch that returned nothing did not fail")
+    assert.eq(values[4], false, "a false result is kept")
+    assert.eq(errors[4], nil, "and is not a failure")
 end
 
 -- A branch answers one value. Keeping the first of several would drop the rest where
@@ -186,13 +187,13 @@ function M.gatherRefusesABranchThatReturnsSeveralValues(): nil
             return 3
         end,
     })
-    testAssert.eq(values[1], nil, "the long pack is not truncated into a value")
+    assert.eq(values[1], nil, "the long pack is not truncated into a value")
     assert(
         tostring(errors[1]):find("returned 2 values", 1, true) ~= nil,
         "the branch failed, naming the count: " .. tostring(errors[1])
     )
-    testAssert.eq(values[2], 3, "a sibling is unaffected")
-    testAssert.eq(errors[2], nil, "and did not fail")
+    assert.eq(values[2], 3, "a sibling is unaffected")
+    assert.eq(errors[2], nil, "and did not fail")
 end
 
 -- The one thing a scope will not do. A scope is fail-fast, so this is the whole
@@ -212,10 +213,10 @@ function M.gatherLetsASiblingFinishAfterABranchFails(): nil
         end,
     })
     g.release()
-    testAssert.eq(errors[1], "branch one failed", "the branch that raised")
-    testAssert.eq(finished, 1, "the sibling still ran to completion")
-    testAssert.eq(values[2], "late", "and reported its value")
-    testAssert.eq(g.outstanding(), 0, "no subscription was left waiting")
+    assert.eq(errors[1], "branch one failed", "the branch that raised")
+    assert.eq(finished, 1, "the sibling still ran to completion")
+    assert.eq(values[2], "late", "and reported its value")
+    assert.eq(g.outstanding(), 0, "no subscription was left waiting")
 end
 
 function M.raceAnswersWhicheverSettlesFirst(): nil
@@ -229,8 +230,8 @@ function M.raceAnswersWhicheverSettlesFirst(): nil
         end,
     })
     g.release()
-    testAssert.eq(value, "quick", "the winner's value")
-    testAssert.eq(index, 2, "and which branch won")
+    assert.eq(value, "quick", "the winner's value")
+    assert.eq(index, 2, "and which branch won")
 end
 
 function M.raceAnswersAFalseWinnerRatherThanNothing(): nil
@@ -246,8 +247,8 @@ function M.raceAnswersAFalseWinnerRatherThanNothing(): nil
         end,
     })
     g.release()
-    testAssert.eq(value, false, "the winner's value")
-    testAssert.eq(index, 2, "and which branch won")
+    assert.eq(value, false, "the winner's value")
+    assert.eq(index, 2, "and which branch won")
 end
 
 function M.raceCancelsAndUnwindsTheBranchesItAbandons(): nil
@@ -270,7 +271,7 @@ function M.raceCancelsAndUnwindsTheBranchesItAbandons(): nil
     -- place would keep the pump polling for a wait nobody is doing.
     assert(g.wasCancelled("slow"), "the loser unsubscribed")
     assert(not g.wasCancelled("quick"), "the winner did not")
-    testAssert.eq(g.outstanding(), 0, "and nothing was left pending")
+    assert.eq(g.outstanding(), 0, "and nothing was left pending")
     assert(cleaned, "the abandoned branch was raised through, not dropped")
     g.release()
 end
@@ -289,7 +290,7 @@ function M.raceRaisesWhereTheWinnerWonByFailing(): nil
         })
     end)
     g.release()
-    testAssert.eq(problem, "first out of the gate", "the winner's failure is the call's")
+    assert.eq(problem, "first out of the gate", "the winner's failure is the call's")
 end
 
 function M.aFamilyCallNestsInsideAnInstalledHandler(): nil
@@ -322,8 +323,8 @@ function M.aFamilyCallNestsInsideAnInstalledHandler(): nil
         })
     end)
     g.release()
-    testAssert.eq(values[1], "x", "the nested family answered")
-    testAssert.eq(values[2], "y", "both branches")
+    assert.eq(values[1], "x", "the nested family answered")
+    assert.eq(values[2], "y", "both branches")
     assert(parks > 0, "and the driver parked on the outer handler")
 end
 
@@ -363,8 +364,8 @@ function M.nestedFamilyCallsPreserveAnOuterBarrier(): nil
             end,
         })
     end)
-    testAssert.eq(saw, false, "the outer barrier remained visible through both drivers")
-    testAssert.eq(cancelled, true, "the refused subscription was cancelled")
+    assert.eq(saw, false, "the outer barrier remained visible through both drivers")
+    assert.eq(cancelled, true, "the refused subscription was cancelled")
     assert(
         tostring(errors[1]):find("cannot suspend here", 1, true) ~= nil,
         "the barrier reported the attempted suspension: " .. tostring(errors[1])
@@ -373,11 +374,11 @@ end
 
 function M.aFamilyOverNothingAnswersNothing(): nil
     local values, errors = tasks.gather({})
-    testAssert.eq(#values, 0, "no branches, no values")
-    testAssert.eq(#errors, 0, "and no errors")
+    assert.eq(#values, 0, "no branches, no values")
+    assert.eq(#errors, 0, "and no errors")
     local value, index = tasks.race({})
-    testAssert.eq(value, nil, "racing nothing has no winner")
-    testAssert.eq(index, nil, "and no index")
+    assert.eq(value, nil, "racing nothing has no winner")
+    assert.eq(index, nil, "and no index")
 end
 
 -- A task that opened a scope of its own owns that family too. Cancelling the task
@@ -415,12 +416,12 @@ function M.cancellingATaskReachesTheScopeItIsDraining(): nil
             handle:cancel("stop")
         end)
         local ok, problem = pcall(handle.await, handle)
-        testAssert.eq(ok, false, "the cancelled task answered")
+        assert.eq(ok, false, "the cancelled task answered")
         assert(tasks.iscancelled(problem), "the task raised " .. tostring(problem))
         status = handle:status()
     end)
-    testAssert.eq(status, "cancelled", "the task settled")
-    testAssert.eq(state.grandchild, "unwound", "the grandchild outlived the task that owned it")
+    assert.eq(status, "cancelled", "the task settled")
+    assert.eq(state.grandchild, "unwound", "the grandchild outlived the task that owned it")
 end
 
 function M.cancellingATaskReachesTheScopeItIsWaitingIn(): nil
@@ -432,7 +433,7 @@ function M.cancellingATaskReachesTheScopeItIsWaitingIn(): nil
             handle:cancel("stop")
         end)
     end)
-    testAssert.eq(state.grandchild, "unwound", "the grandchild outlived the task that owned it")
+    assert.eq(state.grandchild, "unwound", "the grandchild outlived the task that owned it")
 end
 
 function M.aSiblingFailureReachesAChildsOwnScope(): nil
@@ -447,8 +448,8 @@ function M.aSiblingFailureReachesAChildsOwnScope(): nil
         end)
     end)
     -- Exactly the sibling's failure: the cancelled task does not wrap it as suppressed.
-    testAssert.eq(problem, "sibling failed", "the scope's failure")
-    testAssert.eq(state.grandchild, "unwound", "the grandchild outlived the scope that failed")
+    assert.eq(problem, "sibling failed", "the scope's failure")
+    assert.eq(state.grandchild, "unwound", "the grandchild outlived the scope that failed")
 end
 
 function M.aSettleThatRaisesGivesBackTheFrame(): nil
@@ -463,12 +464,12 @@ function M.aSettleThatRaisesGivesBackTheFrame(): nil
         end)
     end)
     local ok, problem = pcall(scope.close, scope)
-    testAssert.eq(ok, false, "a wait nothing can answer settled")
+    assert.eq(ok, false, "a wait nothing can answer settled")
     assert(tostring(problem):find("no readiness source", 1, true), tostring(problem))
-    testAssert.eq(withdrawn, 1, "the abandoned wait was withdrawn once")
-    testAssert.eq(child:isdone(), true, "the child unwound before close raised")
-    testAssert.eq(loader("nupp.suspension").handled(), before, "the scope's frame handler outlived its settle")
-    testAssert.eq(tasks.deadline(), nil, "the scope is still registered on the frame")
+    assert.eq(withdrawn, 1, "the abandoned wait was withdrawn once")
+    assert.eq(child:isdone(), true, "the child unwound before close raised")
+    assert.eq(loader("nupp.suspension").handled(), before, "the scope's frame handler outlived its settle")
+    assert.eq(tasks.deadline(), nil, "the scope is still registered on the frame")
 end
 
 function M.aCancelledTaskCanParkWhileItDrainsItsOwnScope(): nil
@@ -514,7 +515,7 @@ function M.aCancelledTaskCanParkWhileItDrainsItsOwnScope(): nil
             end)
         end)
     end)
-    testAssert.eq(unwound, 150, "every grandchild unwound before the task let go of them")
+    assert.eq(unwound, 150, "every grandchild unwound before the task let go of them")
 end
 
 return M

@@ -3,10 +3,11 @@
 -- The ready path is what the baselines said to protect, so it is what most of this
 -- checks: a subscription that completes during the call must not build a park, must not
 -- consult a handler, and must answer straight through.
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
-local testAssert = require("assert")
 -- The checker's view of `coroutine` names only what is declared; the cases
 -- also read members that must be absent.
 local coroutine: any = coroutine
@@ -34,8 +35,8 @@ local M = {}
 function M.cancellationHelpersShareTheTaskAndProviderIdentity(): nil
     local private = loader("nupp.suspension.cancellation")
     local value = suspension.newcancellation("read", "closed")
-    testAssert.eq(value.operation, "read")
-    testAssert.eq(value.reason, "closed")
+    assert.eq(value.operation, "read")
+    assert.eq(value.reason, "closed")
     assert(suspension.iscancellation(value))
     assert(coroutine.iscancelled(value))
     assert(private.is(value))
@@ -46,13 +47,13 @@ function M.cancellationHelpersShareTheTaskAndProviderIdentity(): nil
 end
 
 function M.publicSurfaceKeepsSchedulingOnHost(): nil
-    testAssert.eq(coroutine.handled, nil)
-    testAssert.eq(coroutine.poll, nil)
-    testAssert.eq(coroutine.sus, nil)
-    testAssert.eq(type(coroutine.source), "function")
-    testAssert.eq(type(coroutine.cansuspend), "function")
-    testAssert.eq(type(suspensionHost.poll), "function")
-    testAssert.eq(suspensionHost.create, nil)
+    assert.eq(coroutine.handled, nil)
+    assert.eq(coroutine.poll, nil)
+    assert.eq(coroutine.sus, nil)
+    assert.eq(type(coroutine.source), "function")
+    assert.eq(type(coroutine.cansuspend), "function")
+    assert.eq(type(suspensionHost.poll), "function")
+    assert.eq(suspensionHost.create, nil)
 end
 
 function M.createPreservesArgumentsYieldsAndTrailingNils(): nil
@@ -62,25 +63,25 @@ function M.createPreservesArgumentsYieldsAndTrailingNils(): nil
 
     local co = coroutine.create(function(...)
         local args = pack(...)
-        testAssert.eq(args.n, 3)
-        testAssert.eq(args[1], "start")
-        testAssert.eq(args[2], nil)
+        assert.eq(args.n, 3)
+        assert.eq(args[1], "start")
+        assert.eq(args[2], nil)
         local resumed = pack(coroutine.yield("yielded", nil, 3, nil))
-        testAssert.eq(resumed.n, 3)
-        testAssert.eq(resumed[1], "resume")
+        assert.eq(resumed.n, 3)
+        assert.eq(resumed[1], "resume")
 
         return "done", nil, 4, nil
     end)
     local yielded = pack(coroutine.resume(co, "start", nil, nil))
-    testAssert.eq(yielded.n, 5)
-    testAssert.eq(yielded[1], true)
-    testAssert.eq(yielded[2], "yielded")
+    assert.eq(yielded.n, 5)
+    assert.eq(yielded[1], true)
+    assert.eq(yielded[2], "yielded")
     local done = pack(coroutine.resume(co, "resume", nil, nil))
-    testAssert.eq(done.n, 5)
-    testAssert.eq(done[1], true)
-    testAssert.eq(done[2], "done")
-    testAssert.eq(done[4], 4)
-    testAssert.eq(coroutine.status(co), "dead")
+    assert.eq(done.n, 5)
+    assert.eq(done[1], true)
+    assert.eq(done[2], "done")
+    assert.eq(done[4], 4)
+    assert.eq(coroutine.status(co), "dead")
 end
 
 function M.wrapPreservesArgumentsYieldsResultsAndFailures(): nil
@@ -89,22 +90,22 @@ function M.wrapPreservesArgumentsYieldsResultsAndFailures(): nil
     end
 
     local wrapped = coroutine.wrap(function(...)
-        testAssert.eq(select("#", ...), 3)
-        testAssert.eq((...), "start")
+        assert.eq(select("#", ...), 3)
+        assert.eq((...), "start")
         local resumed = pack(coroutine.yield("yielded", nil, 3, nil))
-        testAssert.eq(resumed.n, 3)
-        testAssert.eq(resumed[1], "resume")
+        assert.eq(resumed.n, 3)
+        assert.eq(resumed[1], "resume")
 
         return "done", nil, 4, nil
     end)
     local yielded = pack(wrapped("start", nil, nil))
-    testAssert.eq(yielded.n, 4)
-    testAssert.eq(yielded[1], "yielded")
-    testAssert.eq(yielded[3], 3)
+    assert.eq(yielded.n, 4)
+    assert.eq(yielded[1], "yielded")
+    assert.eq(yielded[3], 3)
     local done = pack(wrapped("resume", nil, nil))
-    testAssert.eq(done.n, 4)
-    testAssert.eq(done[1], "done")
-    testAssert.eq(done[3], 4)
+    assert.eq(done.n, 4)
+    assert.eq(done[1], "done")
+    assert.eq(done[3], 4)
     local ok, problem = pcall(wrapped)
     assert(not ok and tostring(problem):find("dead coroutine", 1, true), tostring(problem))
     local failure: any = {}
@@ -133,7 +134,7 @@ function M.wrapDoesNotCallAReplacementPublicResume(): nil
     local ok, answer = pcall(wrapped)
     coroutine.resume = previous
     assert(ok, tostring(answer))
-    testAssert.eq(answer, 42)
+    assert.eq(answer, 42)
 end
 
 -- What answers is the handler in force where the work was started, which a reader can
@@ -159,8 +160,8 @@ function M.createCapturesTheCreatingHandler(): nil
     end)
     local ok, result = handled(handler("resuming"), coroutine.resume, child)
     installation:close()
-    testAssert.eq(ok, true, tostring(result))
-    testAssert.eq(result, "creating")
+    assert.eq(ok, true, tostring(result))
+    assert.eq(result, "creating")
 end
 
 function M.wrapCapturesTheCreatingHandler(): nil
@@ -184,7 +185,7 @@ function M.wrapCapturesTheCreatingHandler(): nil
     end)
     local result = handled(handler("resuming"), wrapped)
     installation:close()
-    testAssert.eq(result, "creating")
+    assert.eq(result, "creating")
 end
 
 function M.wrapWaitsBelongToTheCreatingInstallation(): nil
@@ -212,9 +213,9 @@ function M.wrapWaitsBelongToTheCreatingInstallation(): nil
     end)
     wrapped()
     installation:close()
-    testAssert.eq(cancels, 1)
+    assert.eq(cancels, 1)
     assert(tostring(raised):find("cancelled", 1, true), tostring(raised))
-    testAssert.eq(coroutine.status(parked), "dead")
+    assert.eq(coroutine.status(parked), "dead")
 end
 
 function M.wrapSkipsClosedInstallationsAndDoesNotInheritAtResume(): nil
@@ -251,7 +252,7 @@ function M.answersASynchronousSubscriptionDirectly(): nil
         resume(42)
         return nil
     end)
-    testAssert.eq(answer, 42, "the value the subscription supplied")
+    assert.eq(answer, 42, "the value the subscription supplied")
 end
 
 function M.doesNotConsultAHandlerWhenTheSubscriptionIsReady(): nil
@@ -267,8 +268,8 @@ function M.doesNotConsultAHandlerWhenTheSubscriptionIsReady(): nil
             return nil
         end)
     end)
-    testAssert.eq(answer, 1, "the value")
-    testAssert.eq(asked, false, "a ready subscription never reaches the handler")
+    assert.eq(answer, 1, "the value")
+    assert.eq(asked, false, "a ready subscription never reaches the handler")
 end
 
 function M.parksThroughAnInstalledHandler(): nil
@@ -290,8 +291,8 @@ function M.parksThroughAnInstalledHandler(): nil
             end
         end)
     end)
-    testAssert.eq(parked, "waiting", "the handler was told what it was waiting for")
-    testAssert.eq(answer, "from the library", "and the value came through resume")
+    assert.eq(parked, "waiting", "the handler was told what it was waiting for")
+    assert.eq(answer, "from the library", "and the value came through resume")
 end
 
 function M.keepsPollingWhileSourcesAnswerZero(): nil
@@ -316,7 +317,7 @@ function M.keepsPollingWhileSourcesAnswerZero(): nil
         end
     end)
     source:release()
-    testAssert.eq(answer, "eventually", "the built-in handler drove the source through three quiet passes")
+    assert.eq(answer, "eventually", "the built-in handler drove the source through three quiet passes")
     assert(passes >= 4, "it kept polling: " .. passes)
 end
 
@@ -357,9 +358,9 @@ function M.blockingDriverWaitsOnTheSourceUsedByThePark(): nil
     end)
     preferred:release()
     unrelated:release()
-    testAssert.eq(answer, "ready", "the associated source settled the park")
-    testAssert.eq(waited, 1, "the blocking slice is bounded to one millisecond")
-    testAssert.eq(unrelatedWaits, 0, "an unrelated later-ordered source did not delay it")
+    assert.eq(answer, "ready", "the associated source settled the park")
+    assert.eq(waited, 1, "the blocking slice is bounded to one millisecond")
+    assert.eq(unrelatedWaits, 0, "an unrelated later-ordered source did not delay it")
 end
 
 function M.hostPollNeverCallsTheBlockingHalfOfASource(): nil
@@ -378,8 +379,8 @@ function M.hostPollNeverCallsTheBlockingHalfOfASource(): nil
     )
     suspensionHost.poll()
     source:release()
-    testAssert.eq(polls, 1, "the nonblocking operation ran")
-    testAssert.eq(waits, 0, "host polling did not sleep")
+    assert.eq(polls, 1, "the nonblocking operation ran")
+    assert.eq(waits, 0, "host polling did not sleep")
 end
 
 function M.contextSourcesSupportSeparatePollAndWaitOperations(): nil
@@ -393,7 +394,7 @@ function M.contextSourcesSupportSeparatePollAndWaitOperations(): nil
                 return 0
             end,
             function(milliseconds: any)
-                testAssert.eq(milliseconds, 1, "the context source received the slice")
+                assert.eq(milliseconds, 1, "the context source received the slice")
                 waited = true
                 pending(7)
                 return 1
@@ -404,7 +405,7 @@ function M.contextSourcesSupportSeparatePollAndWaitOperations(): nil
             pending = nil
         end
     end)
-    testAssert.eq(answer, 7, "the context-owned wait resumed")
+    assert.eq(answer, 7, "the context-owned wait resumed")
     assert(waited, "the blocking half ran")
 end
 
@@ -413,7 +414,7 @@ function M.requiresACancellationForARealPark(): nil
     local ok, err = pcall(coroutine.suspend, "waiting", function()
         return nil
     end)
-    testAssert.eq(ok, false, "an uncancellable park is refused")
+    assert.eq(ok, false, "an uncancellable park is refused")
     assert(tostring(err):find("no cancellation", 1, true) ~= nil, "and says why: " .. tostring(err))
 end
 
@@ -433,8 +434,8 @@ function M.refusesToParkWhereTheHandlerForbidsIt(): nil
             end
         end)
     end)
-    testAssert.eq(ok, false, "a barrier refuses the park")
-    testAssert.eq(cancelled, true, "and the subscription is cancelled rather than left live")
+    assert.eq(ok, false, "a barrier refuses the park")
+    assert.eq(cancelled, true, "and the subscription is cancelled rather than left live")
     assert(tostring(err):find("cannot suspend here", 1, true) ~= nil, "and says so: " .. tostring(err))
 end
 
@@ -450,7 +451,7 @@ function M.tellsAHandlerItsExtentEnded(): nil
     handled(handler, function()
         return nil
     end)
-    testAssert.eq(shutdowns, 1, "the handler was told, so it can abandon what it owns")
+    assert.eq(shutdowns, 1, "the handler was told, so it can abandon what it owns")
 end
 
 function M.givesTheSubscriptionTheContextBeforeItSubscribes(): nil
@@ -482,9 +483,9 @@ function M.keepsEveryResultOfAHandledBody(): nil
     local a, b, c = handled(handler, function()
         return 1, 2, 3
     end)
-    testAssert.eq(a, 1, "first")
-    testAssert.eq(b, 2, "second")
-    testAssert.eq(c, 3, "third, which a single-value wrapper would have dropped")
+    assert.eq(a, 1, "first")
+    assert.eq(b, 2, "second")
+    assert.eq(c, 3, "third, which a single-value wrapper would have dropped")
 end
 
 function M.refusesASecondResume(): nil
@@ -493,7 +494,7 @@ function M.refusesASecondResume(): nil
         resume(2)
         return nil
     end)
-    testAssert.eq(ok, false, "a one-shot resumption is one-shot")
+    assert.eq(ok, false, "a one-shot resumption is one-shot")
     assert(tostring(err):find("resumed twice", 1, true) ~= nil, "and says so: " .. tostring(err))
 end
 
@@ -508,7 +509,7 @@ function M.reportsAHandlerThatReturnsWithoutResuming(): nil
             end
         end)
     end)
-    testAssert.eq(ok, false, "a handler that does not resume broke its contract")
+    assert.eq(ok, false, "a handler that does not resume broke its contract")
     assert(
         tostring(err):find("without resuming", 1, true) ~= nil,
         "and is told so rather than handing back nil: " .. tostring(err)
@@ -516,7 +517,7 @@ function M.reportsAHandlerThatReturnsWithoutResuming(): nil
 end
 
 function M.restoresTheHandlerOnTheWayOutAndAfterAnError(): nil
-    testAssert.eq(loader("nupp.suspension").handled(), false, "nothing installed to begin with")
+    assert.eq(loader("nupp.suspension").handled(), false, "nothing installed to begin with")
     local handler: any = {
         park = function()
         end
@@ -525,12 +526,12 @@ function M.restoresTheHandlerOnTheWayOutAndAfterAnError(): nil
         assert(loader("nupp.suspension").handled(), "installed inside")
         return nil
     end)
-    testAssert.eq(loader("nupp.suspension").handled(), false, "and gone again after")
+    assert.eq(loader("nupp.suspension").handled(), false, "and gone again after")
 
     pcall(handled, handler, function()
         error("boom", 0)
     end)
-    testAssert.eq(
+    assert.eq(
         loader("nupp.suspension").handled(),
         false,
         "a handler left installed would answer for code that never asked"
@@ -567,10 +568,10 @@ function M.nestsHandlers(): nil
 
     local answer = handled(outer, function()
         local nested = handled(inner, wait)
-        testAssert.eq(nested, "inner", "the innermost handler answers")
+        assert.eq(nested, "inner", "the innermost handler answers")
         return wait()
     end)
-    testAssert.eq(answer, "outer", "and the outer one is restored")
+    assert.eq(answer, "outer", "and the outer one is restored")
 end
 
 function M.doesNotLeakBetweenCoroutines(): nil
@@ -589,7 +590,7 @@ function M.doesNotLeakBetweenCoroutines(): nil
         coroutine.resume(other)
         return nil
     end)
-    testAssert.eq(seen, false, "a coroutine does not inherit by accident")
+    assert.eq(seen, false, "a coroutine does not inherit by accident")
 end
 
 function M.keepsSourceRegistrationOrderForExactTies(): nil
@@ -605,7 +606,7 @@ function M.keepsSourceRegistrationOrderForExactTies(): nil
     suspensionHost.poll()
     first:release()
     second:release()
-    testAssert.eq(table.concat(order, ","), "first,second", "equal names and priorities keep registration order")
+    assert.eq(table.concat(order, ","), "first,second", "equal names and priorities keep registration order")
 end
 
 function M.mutatesSourcesWithoutChangingTheCurrentPollPass(): nil
@@ -645,14 +646,14 @@ function M.mutatesSourcesWithoutChangingTheCurrentPollPass(): nil
     end)
 
     suspensionHost.poll()
-    testAssert.eq(
+    assert.eq(
         table.concat(order, ","),
         "first,middle,last",
         "new sources wait for the next pass and a released source is skipped"
     )
     order = {}
     suspensionHost.poll()
-    testAssert.eq(
+    assert.eq(
         table.concat(order, ","),
         "new-early,middle,new-middle,last,new-late",
         "the next pass keeps poll order after mutations"
@@ -671,7 +672,7 @@ function M.releasingASourceIsIdempotent(): nil
     end)
     source:release()
     source:release()
-    testAssert.eq(suspensionHost.poll(), 0, "a released source is not polled")
+    assert.eq(suspensionHost.poll(), 0, "a released source is not polled")
 end
 
 function M.sourcesDoNotCollideByName(): nil
@@ -689,8 +690,8 @@ function M.sourcesDoNotCollideByName(): nil
     a:release()
     suspensionHost.poll()
     b:release()
-    testAssert.eq(first, 1, "the released one stopped")
-    testAssert.eq(second, 2, "the other kept going")
+    assert.eq(first, 1, "the released one stopped")
+    assert.eq(second, 2, "the other kept going")
 end
 
 -- With no pump registered and no synchronous resumption, nothing in this process can
@@ -710,7 +711,7 @@ function M.reportsAWaitNothingCanCompleteBeforeAndAfterATimerHasRun(): nil
             return function()
             end
         end)
-        testAssert.eq(ok, false, why)
+        assert.eq(ok, false, why)
         assert(
             tostring(err):find("no readiness source", 1, true) ~= nil,
             "and it says so rather than hanging: " .. tostring(err)
@@ -750,7 +751,7 @@ function M.aContextSourceTakesAnActivityPredicate(): nil
         return function()
         end
     end)
-    testAssert.eq(ok, false, "an idle context pump is not something that can make progress: " .. tostring(err))
+    assert.eq(ok, false, "an idle context pump is not something that can make progress: " .. tostring(err))
     assert(
         tostring(err):find("no readiness source", 1, true) ~= nil,
         "and it says so rather than hanging: " .. tostring(err)
@@ -773,7 +774,7 @@ function M.aCoroutineDoesNotUseAnExtentThatHasEnded(): nil
     end)
     installation:close()
     coroutine.resume(co)
-    testAssert.eq(seen, false, "a closed extent no longer answers for it")
+    assert.eq(seen, false, "a closed extent no longer answers for it")
 end
 
 function M.aCoroutineMayInstallItsOwn(): nil
@@ -798,8 +799,8 @@ function M.aCoroutineMayInstallItsOwn(): nil
 
         return nil
     end)
-    testAssert.eq(innerSeen, true, "its own handler answers inside")
-    testAssert.eq(afterSeen, true, "and the inherited one comes back after")
+    assert.eq(innerSeen, true, "its own handler answers inside")
+    assert.eq(afterSeen, true, "and the inherited one comes back after")
 end
 
 function M.releasingUnwindsAGenuinelyParkedCoroutine(): nil
@@ -833,12 +834,12 @@ function M.releasingUnwindsAGenuinelyParkedCoroutine(): nil
         raised = not ok and tostring(err) or nil
     end)
     coroutine.resume(parked)
-    testAssert.eq(cleanedUp, false, "it is genuinely parked, not finished")
+    assert.eq(cleanedUp, false, "it is genuinely parked, not finished")
 
     installation:close()
 
-    testAssert.eq(unsubscribed, true, "release unsubscribed the library")
-    testAssert.eq(cleanedUp, true, "and woke the park, so the stack unwound and the cleanup ran")
+    assert.eq(unsubscribed, true, "release unsubscribed the library")
+    assert.eq(cleanedUp, true, "and woke the park, so the stack unwound and the cleanup ran")
     assert(
         raised ~= nil and raised:find("cancelled", 1, true) ~= nil,
         "the suspension raised a cancellation: " .. tostring(raised)
@@ -871,9 +872,9 @@ function M.aNestedExtentDoesNotCancelTheEnclosingOnesParks(): nil
     -- The same handler again, and then gone.
     local inner = suspensionHost.install(handler)
     inner:close()
-    testAssert.eq(cancels, 0, "the inner extent left the outer's park alone")
+    assert.eq(cancels, 0, "the inner extent left the outer's park alone")
     outer:close()
-    testAssert.eq(cancels, 1, "and the extent that accepted it cancelled it")
+    assert.eq(cancels, 1, "and the extent that accepted it cancelled it")
 end
 
 function M.aFinishedParkIsNotCancelledLater(): nil
@@ -890,7 +891,7 @@ function M.aFinishedParkIsNotCancelledLater(): nil
         end
     end)
     installation:close()
-    testAssert.eq(cancels, 0, "a subscription that completed has nothing to cancel")
+    assert.eq(cancels, 0, "a subscription that completed has nothing to cancel")
 end
 
 function M.releaseRefusesToSucceedWithAParkStillUnfinished(): nil
@@ -915,7 +916,7 @@ function M.releaseRefusesToSucceedWithAParkStillUnfinished(): nil
     end)
     coroutine.resume(parked)
     local ok, err = pcall(installation.close, installation)
-    testAssert.eq(ok, false, "closing the scope on an unfinished park would be a lie")
+    assert.eq(ok, false, "closing the scope on an unfinished park would be a lie")
     assert(tostring(err):find("unfinished", 1, true) ~= nil, "and it names them: " .. tostring(err))
     assert(tostring(err):find("stuck", 1, true) ~= nil, "by operation: " .. tostring(err))
 end
@@ -948,9 +949,9 @@ function M.releaseAttemptsEveryCleanupBeforeReporting(): nil
     -- Both parks already finished -- the handler returned without resuming, so each
     -- `suspend` cancelled its own subscription and raised. What is left for release is
     -- the shutdown, which fails, and that failure has to surface rather than vanish.
-    testAssert.eq(cancelled, 2, "each suspend took its own subscription down")
+    assert.eq(cancelled, 2, "each suspend took its own subscription down")
     local ok, err = pcall(installation.close, installation)
-    testAssert.eq(ok, false, "the shutdown failure is reported rather than swallowed")
+    assert.eq(ok, false, "the shutdown failure is reported rather than swallowed")
     assert(tostring(err):find("shutdown blew up", 1, true) ~= nil, "and it is the one that failed: " .. tostring(err))
 end
 
@@ -968,8 +969,8 @@ function M.aFailingParkStillUnsubscribes(): nil
         end
     end)
     installation:close()
-    testAssert.eq(ok, false, "the park failed")
-    testAssert.eq(unsubscribed, true, "and the subscription was taken down rather than left live")
+    assert.eq(ok, false, "the park failed")
+    assert.eq(unsubscribed, true, "and the subscription was taken down rather than left live")
 end
 
 function M.aSubscriptionThatRaisesReleasesItsPumps(): nil
@@ -983,9 +984,9 @@ function M.aSubscriptionThatRaisesReleasesItsPumps(): nil
         end)
         error("subscribe blew up", 0)
     end)
-    testAssert.eq(ok, false, "the subscription failed")
+    assert.eq(ok, false, "the subscription failed")
     suspensionHost.poll()
-    testAssert.eq(polls, 0, "and its pump went with it")
+    assert.eq(polls, 0, "and its pump went with it")
 end
 
 function M.aFailedReleaseCanBeRetriedAndCancelsOnlyOnce(): nil
@@ -1023,14 +1024,14 @@ function M.aFailedReleaseCanBeRetriedAndCancelsOnlyOnce(): nil
 
     firstRelease = select(2, pcall(installation.close, installation))
     assert(firstRelease ~= nil, "the first release failed on the wake")
-    testAssert.eq(cancels, 1, "unsubscribed once")
-    testAssert.eq(wakes, 1, "and attempted the wake once")
+    assert.eq(cancels, 1, "unsubscribed once")
+    assert.eq(wakes, 1, "and attempted the wake once")
 
     failWake = false
     secondRelease = select(2, pcall(installation.close, installation))
-    testAssert.eq(cancels, 1, "the retry did not unsubscribe a second time")
-    testAssert.eq(wakes, 2, "but did deliver the wake it had kept")
-    testAssert.eq(secondRelease, nil, "and closed the scope: " .. tostring(secondRelease))
+    assert.eq(cancels, 1, "the retry did not unsubscribe a second time")
+    assert.eq(wakes, 2, "but did deliver the wake it had kept")
+    assert.eq(secondRelease, nil, "and closed the scope: " .. tostring(secondRelease))
 end
 
 function M.inactiveAssociatedSourceFallsBackAndCanBecomeActive(): nil
@@ -1090,13 +1091,13 @@ function M.inactiveAssociatedSourceFallsBackAndCanBecomeActive(): nil
     fallback:release()
     inactive:release()
     assert(ok, tostring(answer))
-    testAssert.eq(answer, "ready", "the associated source settled the wait")
-    testAssert.eq(fallbackWaits, 1, "a source without a predicate supplied the first wait")
-    testAssert.eq(fallbackSlice, 1, "the fallback kept the bounded blocking slice")
-    testAssert.eq(preferredWaits, 1, "the associated source became preferred once active")
-    testAssert.eq(preferredWasActive, true, "the associated source was not called while inactive")
-    testAssert.eq(preferredSlice, 1, "the preferred source kept the bounded blocking slice")
-    testAssert.eq(inactiveWaits, 0, "an unrelated inactive source never supplied a wait")
+    assert.eq(answer, "ready", "the associated source settled the wait")
+    assert.eq(fallbackWaits, 1, "a source without a predicate supplied the first wait")
+    assert.eq(fallbackSlice, 1, "the fallback kept the bounded blocking slice")
+    assert.eq(preferredWaits, 1, "the associated source became preferred once active")
+    assert.eq(preferredWasActive, true, "the associated source was not called while inactive")
+    assert.eq(preferredSlice, 1, "the preferred source kept the bounded blocking slice")
+    assert.eq(inactiveWaits, 0, "an unrelated inactive source never supplied a wait")
 end
 
 return M
