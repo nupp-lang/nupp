@@ -18,12 +18,15 @@ import compiler.edit.task
 local type Case = {
     name: string,
     graph: control.Graph,
-    old: boolean
+    old: boolean,
+    registers: integer?,
+    variant: string?
 }
 local type Run = {
     path: string,
     reference: string
 }
+local compare = os.getenv("ALLOCATE") ~= nil
 local pilot = os.getenv("PILOT") ~= nil
 local rounds = pilot and 2 or 24
 local trips = pilot and 20000 or 20000000
@@ -34,6 +37,8 @@ end]]
 
 local function job(c: Case, target: native.Target): selection.GraphJob
     return {
+        registers = c.registers,
+        blockOnly = c.registers == nil and c.variant ~= "auto",
         graph = c.graph,
         target = target,
         leaves = {weight = 1},
@@ -140,10 +145,47 @@ local function validate(c: Case, r: session.Revision, path: string): nil
     launch({path = path, reference = reference})
 end
 
+-- Fixed-layout experiment on total only. Its signed guard proves i+1
+-- safe. Replace that overflow branch with equal-width padding in the
+-- benchmark copy. Production selection and both sum checks stay intact.
+local function incrementStudy(target: native.Target, code: string): string
+    local found: integer, width: integer = 0, 0
+    local pad = ""
+    if target == "arm64" then
+        for at = 1, #code - 7, 4 do
+            local op = code:byte(at) | (code:byte(at + 1) << 8) | (code:byte(at + 2) << 16) | (code:byte(at + 3) << 24)
+            if op & ~1023 == 0xb1000400 then
+                assert(found == 0 and code:byte(at + 4) & 31 == 6 and code:byte(at + 7) == 0x54)
+                found, width, pad = at + 4, 4, binary.word(0xd503201f)
+            end
+        end
+    else
+        for at = 1, #code - 5 do
+            if code:byte(at) == 0x49
+                and code:byte(at + 1) == 0x83
+                and code:byte(at + 2) & 0xf8 == 0xc0
+                and code:byte(at + 3) == 1
+                and code:byte(at + 4) == 0x70
+            then
+                assert(found == 0)
+                found, width, pad = at + 4, 2, string.char(0x66, 0x90)
+            end
+        end
+    end
+    assert(found > 0)
+
+    return code:sub(1, found - 1) .. pad .. code:sub(found + width)
+end
+
 local function prepare(c: Case, target: native.Target, leaf: session.Entry): Run
     local code = selectOne(c, target).fragment.code
+    local label = c.variant or c.name
+    if label == "guard" then
+        assert(c.name == "total")
+        code = incrementStudy(target, code)
+    end
     local r = revision(target, code, leaf, nil)
-    local path = ".nupp/machine_" .. target .. "_" .. c.name
+    local path = ".nupp/machine_" .. target .. "_" .. label
     validate(c, r, path)
     local probes: {macho.Probe} = {{name = "run", x = trips, y = 7, mode = "finish", report = true}}
     local result = trips * (trips - 1) // 2 + 7
@@ -157,7 +199,7 @@ local function prepare(c: Case, target: native.Target, leaf: session.Entry): Run
     end
     local exe = link.update(path, r, probes, nil)
     link.verify(exe)
-    print("size", target, c.name, #code, #exe.contents, exe.linkMs, exe.signMs)
+    print("size", target, label, #code, #exe.contents, exe.linkMs, exe.signMs)
     if not c.old then
         local g = c.graph
         print(machine.listing(machine.select(g, target, control.verify(g, {weight = 1}))))
@@ -183,7 +225,7 @@ local function compileBatch(c: Case, target: native.Target, round: integer): nil
         print(
             "compile",
             target,
-            c.name,
+            c.variant or c.name,
             round,
             elapsed / count,
             verify / count,
@@ -203,18 +245,30 @@ local function edit(
     prior: link.Executable?
 ): link.Executable
     local probes: {macho.Probe} = {{name = "run", x = 11, y = 0, mode = "finish", report = true}}
-    local path = ".nupp/edit_" .. target .. "_" .. c.name
+    local label = c.variant or c.name
+    local path = ".nupp/edit_" .. target .. "_" .. label
     local n = 1 + round % 2
     local text = "export function run(x: i64): i64 return x + " .. tostring(n) .. " end"
+    local expected = 11 + n
+    if compare then
+        -- Change the second test between i == k and i < k. The latter
+        -- excludes the only input where the helper changes the result.
+        probes[1].y = 7
+        assert(c.name == "total")
+        c.graph.body.names[5] = n == 1 and "eq" or "lt"
+        expected = n == 1 and 62 or 55
+    end
     local start = os.monotonic()
-    c.graph = control.straight(flow.lower(source.parse(text)[1]))
+    if not compare then
+        c.graph = control.straight(flow.lower(source.parse(text)[1]))
+    end
     local r = revision(target, selectOne(c, target).fragment.code, leaf, prior)
     local exe = link.update(path, r, probes, prior)
-    local run = launch({path = path, reference = record(11 + n, 0)})
+    local run = launch({path = path, reference = record(expected, 0)})
     local elapsed = os.monotonic() - start
     if prior then
         assert(exe.written == #r.entries[1].code)
-        print("edit", target, c.name, round, elapsed, exe.linkMs, exe.signMs, run)
+        print("edit", target, label, round, elapsed, exe.linkMs, exe.signMs, run)
     end
 
     return exe
@@ -243,6 +297,23 @@ local function run(target: native.Target): nil
         {name = "add", graph = control.straight(scalar), old = false},
         {name = "frame", graph = control.straight(scalar), old = true}
     }
+    local automatic: Case = {name = "total", graph = loopexamples.total(), old = false, variant = "auto"}
+    if compare then
+        cases = {
+            {name = "total", graph = loopexamples.total(), old = false, registers = 4, variant = "whole"},
+            {name = "swap", graph = loopexamples.swap(), old = false, registers = 4, variant = "swapWhole"},
+            {name = "frequent", graph = loopexamples.frequent(), old = false, registers = 4, variant = "callWhole"},
+            {name = "total", graph = loopexamples.total(true), old = false, registers = 4, variant = "rotate"},
+            cases[1],
+            cases[2],
+            cases[3],
+            {name = "frequent", graph = loopexamples.frequent(), old = false, registers = 2, variant = "pressure"},
+            {name = "total", graph = loopexamples.total(false, true), old = false, registers = 4, variant = "layout"},
+            {name = "total", graph = loopexamples.total(), old = false, registers = 4, variant = "guard"},
+            automatic,
+            {name = "total", graph = loopexamples.total(true, true), old = false, registers = 4, variant = "both"}
+        }
+    end
     local outputs: {string} = {}
     four(cases, target, outputs, 1)
     for i = 1, 4 do
@@ -255,13 +326,22 @@ local function run(target: native.Target): nil
     end
     for round = 0, rounds do
         for j = 1, #cases do
+            -- Rotate each pair of mirrored rounds, so a periodic pause
+            -- during compilation cannot consistently hit one variant.
             local i = round % 2 == 0 and j or #cases + 1 - j
+            if compare then
+                i = (i - 1 + (round + 1) // 2) % #cases + 1
+            end
             compileBatch(cases[i], target, round)
             local elapsed = launch(runs[i])
             if round > 0 then
-                print("run", target, cases[i].name, round, elapsed)
+                print("run", target, cases[i].variant or cases[i].name, round, elapsed)
             end
         end
+    end
+    if compare then
+        -- Include the guarded default in the edit measurement.
+        cases[4] = automatic
     end
     local bases: {[integer]: link.Executable} = {}
     for round = 0, rounds do

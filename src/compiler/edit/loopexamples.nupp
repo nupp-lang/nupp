@@ -78,28 +78,52 @@ end
 
 -- total(n,k). v3 and v4 are the sum and induction variable. v10
 -- joins the two checked results. v4 dominates b5. Neither v8 nor v9 does.
-export function total(): control.Graph
+export function total(rotate: boolean?, straight: boolean?): control.Graph
     local g = graph()
     block(g, {0, 1})
     emit(g, ir.CONSTANT, 2, 0, 0, "", 0)
-    jump(g, 1, {2, 2})
-    block(g, {3, 4})
-    test(g, 5, 4, 0, "lt", 2, 6, {})
-    block(g, {})
-    test(g, 6, 4, 1, "eq", 3, 4, {})
-    block(g, {})
-    emit(g, ir.CALL, 7, 4, 1, "weight", 0)
-    emit(g, flow.ADD, 8, 3, 7, "+", 1)
-    jump(g, 5, {8})
+    if rotate then
+        test(g, 5, 2, 0, "lt", 1, straight and 5 or 6, {2, 2})
+    else
+        jump(g, 1, {2, 2})
+        block(g, {3, 4})
+        test(g, 5, 4, 0, "lt", 2, straight and 5 or 6, {})
+    end
+    local ordinary: integer = rotate and 2 or 3
+    local join = ordinary + (straight and 1 or 2)
+
+    local function special(): nil
+        block(g, {})
+        emit(g, ir.CALL, 7, 4, 1, "weight", 0)
+        emit(g, flow.ADD, 8, 3, 7, "+", 1)
+        jump(g, join, {8})
+    end
+
+    block(g, rotate and {3, 4} or {})
+    test(g, 6, 4, 1, "eq", straight and 6 or ordinary, straight and ordinary or ordinary + 1, {})
+    if not straight then
+        special()
+    end
     block(g, {})
     emit(g, flow.ADD, 9, 3, 4, "+", 2)
-    jump(g, 5, {9})
+    jump(g, join, {9})
     block(g, {10})
     emit(g, ir.CONSTANT, 11, 0, 0, "", 1)
     emit(g, flow.ADD, 12, 4, 11, "+", 3)
-    jump(g, 1, {10, 12})
-    block(g, {})
-    emit(g, ir.RETURN, 0, 3, 0, "", 0)
+    if rotate then
+        test(g, 13, 12, 0, "lt", 1, join + 1, {10, 12})
+        block(g, {})
+        emit(g, ir.RETURN, 0, 10, 0, "", 0)
+        block(g, {})
+        emit(g, ir.RETURN, 0, 2, 0, "", 0)
+    else
+        jump(g, 1, {10, 12})
+        block(g, {})
+        emit(g, ir.RETURN, 0, 3, 0, "", 0)
+    end
+    if straight then
+        special()
+    end
 
     return g
 end

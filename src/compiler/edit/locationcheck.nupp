@@ -1,6 +1,7 @@
 -- Interpret moves symbolically, separately from the allocator. Each block
 -- assumes only its live-in homes. Prove that assumption on every incoming
 -- edge, including back edges, without following runtime loop iterations.
+import compiler.edit.coloring
 import compiler.edit.allocation
 import compiler.edit.ir
 import compiler.edit.machine
@@ -10,6 +11,14 @@ const A = machine.A
 const B = machine.B
 local type State = {[integer]: integer}
 
+local function valid(p: allocation.Plan, location: integer): boolean
+    return location < p.words or (location >= coloring.FIRST and location < coloring.PRESERVED + p.saved)
+end
+
+local function register(p: allocation.Plan, r: integer): boolean
+    return r == A or r == B or (r >= coloring.FIRST and valid(p, r))
+end
+
 local function transfer(
     f: machine.Function,
     p: allocation.Plan,
@@ -18,12 +27,13 @@ local function transfer(
     edge: boolean
 ): nil
     for _, m in ipairs(moves) do
-        assert(m.src < p.words and m.dst < p.words)
-        assert(m.dst >= (edge and 0 or B))
+        assert(valid(p, m.src) and valid(p, m.dst))
+        assert(m.dst >= B)
         if edge then
-            assert(m.src ~= A and m.src ~= B)
+            assert(m.src ~= A and m.dst ~= A)
+            assert(p.homes or (m.src ~= B and m.dst ~= B))
         else
-            assert(m.src < 0 or m.dst < 0)
+            assert(m.src < 0 or register(p, m.src) or register(p, m.dst))
         end
         if m.src < B then
             local v = -3 - m.src
@@ -39,16 +49,21 @@ local function checkEdge(f: machine.Function, p: allocation.Plan, state: State, 
     local g = f.graph
     local dest = g.body.edges[e] + 1
     local actual: State, expected: State = {}, {}
-    for v = 0, #g.body.types - 1 do
-        if state[v] ~= nil then
-            actual[v] = assert(state[v])
-        end
-        if f.facts.incoming[dest] & (1 << v) ~= 0 and f.facts.literals[v] == nil then
-            expected[v] = v
+    for slot, value in pairs(state) do
+        if slot >= 0 then
+            actual[slot] = value
         end
     end
+    local params: State = {}
     for i, v in ipairs(g.parameters[dest]) do
-        expected[v] = g.arguments[e][i]
+        params[v] = g.arguments[e][i]
+    end
+    for v = 0, #g.body.types - 1 do
+        if params[v] ~= nil or (f.facts.incoming[dest] & (1 << v) ~= 0 and f.facts.literals[v] == nil) then
+            local slot = allocation.home(p, v)
+            assert(valid(p, slot) and expected[slot] == nil, "overlapping live homes")
+            expected[slot] = params[v] or v
+        end
     end
     transfer(f, p, actual, p.edges[e], true)
     for slot, v in pairs(expected) do
@@ -60,7 +75,13 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     local g = f.graph
     assert(#p.blocks == #f.blocks and #p.edges == #g.arguments)
     assert(p.words >= 0 and p.words <= #g.body.types + 1)
-    assert(p.bytes % 16 == 0 and p.bytes <= 288 and p.bytes >= 8 * (p.words + (f.facts.calls and 1 or 0)))
+    assert(p.saved >= 0 and p.saved <= coloring.LIMIT - coloring.PRESERVED)
+    assert(p.bytes % 16 == 0 and p.bytes <= 320 and p.bytes >= 8 * (p.words + p.saved + (f.facts.calls and 1 or 0)))
+    if p.homes then
+        for v, color in pairs(assert(p.homes)) do
+            assert(v >= 0 and v < #g.body.types and color >= coloring.FIRST and valid(p, color))
+        end
+    end
     local points: integer = 0
     assert((g.waits == nil) == (p.layout == nil))
     for i, block in ipairs(f.blocks) do
@@ -73,8 +94,9 @@ export function check(f: machine.Function, p: allocation.Plan): nil
         else
             for v = 0, #g.body.types - 1 do
                 if f.facts.incoming[i] & (1 << v) ~= 0 and f.facts.literals[v] == nil then
-                    assert(v < p.words)
-                    state[v] = v
+                    local slot = allocation.home(p, v)
+                    assert(valid(p, slot) and state[slot] == nil)
+                    state[slot] = v
                 end
             end
         end
@@ -83,19 +105,33 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             local s = p.blocks[i][j]
             transfer(f, p, state, s.moves, false)
             if ins.x >= 0 then
-                assert(s.left == A and state[A] == ins.x, "wrong left operand")
+                assert(register(p, s.left) and state[s.left] == ins.x, "wrong left operand")
             end
             if ins.immediate ~= nil then
                 assert(s.right == 0 and f.facts.literals[ins.y] == ins.immediate)
             elseif ins.y >= 0 then
-                assert(s.right == B and state[B] == ins.y, "wrong right operand")
+                assert(register(p, s.right) and state[s.right] == ins.y, "wrong right operand")
+            end
+            if ins.kind == ir.CALL or ins.kind == ir.RETURN then
+                assert(s.left == A)
             end
             if ins.kind == ir.CALL then
+                assert(s.dst == A)
                 state[A], state[B] = nil, nil
+                for r = coloring.FIRST, coloring.PRESERVED - 1 do
+                    state[r] = nil
+                end
             end
             if ins.result >= 0 then
-                assert(s.dst == A and s.dst == s.left, "illegal tied result")
+                assert(
+                    register(p, s.dst) and (f.target == "arm64" and p.homes or s.dst == s.left),
+                    "illegal tied result"
+                )
                 state[s.dst] = ins.result
+            end
+            if s.post then
+                assert(ins.result >= 0 or #assert(s.post) == 0)
+                transfer(f, p, state, assert(s.post), false)
             end
             if ins.edge > 0 then
                 local waits = g.waits
@@ -113,7 +149,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     for k, v in ipairs(point.values) do
                         local slot = point.slots[k]
                         assert(slot >= recovery.FIRST and slot < recovery.WORDS and used & (1 << slot) == 0)
-                        assert(v >= 0 and v < p.words and seen & (1 << v) == 0)
+                        assert(allocation.home(p, v) == v and v >= 0 and v < p.words and seen & (1 << v) == 0)
                         seen, used = seen | (1 << v), used | (1 << slot)
                     end
                     local required = f.facts.incoming[point.dest]

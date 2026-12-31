@@ -31,11 +31,13 @@ export function stack(arm: boolean, slot: integer, reg: integer, load: boolean):
         return word((load and 0xf94003e0 or 0xf90003e0) | (slot << 10) | reg)
     end
     local op = load and 0x8b or 0x89
+    local prefix = reg >= 8 and 0x4c or 0x48
+    reg = reg & 7
     if slot < 16 then
-        return byte(0x48, op, 0x44 + 8 * reg, 0x24, slot * 8)
+        return byte(prefix, op, 0x44 + 8 * reg, 0x24, slot * 8)
     end
 
-    return byte(0x48, op, 0x84 + 8 * reg, 0x24) .. word(slot * 8)
+    return byte(prefix, op, 0x84 + 8 * reg, 0x24) .. word(slot * 8)
 end
 
 local function access(w: Writer, slot: integer, reg: integer, load: boolean): nil

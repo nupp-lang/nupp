@@ -1,5 +1,6 @@
--- Locations >= 0 name private stack words. A and B are the two
--- allocatable registers. Smaller negative numbers name rematerializations.
+-- Locations 0..32 name private stack words. Higher IDs name registers. A and B are the
+-- two allocatable registers. Smaller negative numbers name rematerializations.
+import compiler.edit.coloring
 import compiler.edit.recovery
 import compiler.edit.ir
 import compiler.edit.machine
@@ -12,6 +13,7 @@ export type Move = {
 }
 export type Step = {
     moves: {Move},
+    post: {Move}?,
     left: integer,
     right: integer,
     dst: integer
@@ -20,17 +22,24 @@ export type Plan = {
     blocks: {{Step}},
     edges: {{Move}},
     words: integer,
+    saved: integer,
+    homes: coloring.Homes?,
     bytes: integer,
     layout: recovery.Layout?
 }
 
-local function source(f: machine.Function, v: integer): integer
-    return f.facts.literals[v] ~= nil and -3 - v or v
+export function home(p: Plan, v: integer): integer
+    local homes = p.homes
+    return homes and homes[v] or v
+end
+
+local function source(f: machine.Function, p: Plan, v: integer): integer
+    return f.facts.literals[v] ~= nil and -3 - v or home(p, v)
 end
 
 local function move(p: Plan, moves: {Move}, src: integer, dst: integer): nil
     moves[#moves + 1] = {src = src, dst = dst}
-    p.words = math.max(p.words, src + 1, dst + 1)
+    p.words = math.max(p.words, src < coloring.FIRST and src + 1 or 0, dst < coloring.FIRST and dst + 1 or 0)
 end
 
 -- Emit an edge's parallel assignment in isolation. When every remaining
@@ -39,10 +48,13 @@ local function parallel(f: machine.Function, p: Plan, e: integer): {Move}
     local g = f.graph
     local params = g.parameters[g.body.edges[e] + 1]
     local pending: {Move}, moves: {Move} = {}, {}
-    local scratch = #g.body.types
+    -- B is dead after the branch. The reference plan still exercises
+    -- the no-register case with a dedicated stack word.
+    local scratch = p.homes and B or #g.body.types
     for j, v in ipairs(g.arguments[e]) do
-        if params[j] ~= v then
-            pending[#pending + 1] = {src = source(f, v), dst = params[j]}
+        local from, to = source(f, p, v), home(p, params[j])
+        if from ~= to then
+            pending[#pending + 1] = {src = from, dst = to}
         end
     end
     while #pending > 0 do
@@ -93,11 +105,11 @@ local function block(f: machine.Function, p: Plan, id: integer): {Step}
         save(A, a, (x >= 0 and a ~= x) or ins.result >= 0, y)
         save(B, b, (y >= 0 and b ~= y) or ins.kind == ir.CALL, x)
         if x >= 0 and a ~= x then
-            move(p, moves, b == x and B or source(f, x), A)
+            move(p, moves, b == x and B or source(f, p, x), A)
             a = x
         end
         if y >= 0 and b ~= y then
-            move(p, moves, a == y and A or source(f, y), B)
+            move(p, moves, a == y and A or source(f, p, y), B)
             b = y
         end
         if ins.kind == ir.CALL then
@@ -112,16 +124,71 @@ local function block(f: machine.Function, p: Plan, id: integer): {Step}
     return code
 end
 
-export function allocate(f: machine.Function): Plan
-    local p: Plan = {blocks = {}, edges = {}, words = 0, bytes = 0}
+local function whole(f: machine.Function, p: Plan, id: integer): {Step}
+    local code: {Step} = {}
+    for j, ins in ipairs(f.blocks[id]) do
+        local moves: {Move}, post: {Move} = {}, {}
+        if id == 1 and j == 1 then
+            for k = 1, f.graph.body.arity do
+                move(p, moves, -k, home(p, k - 1))
+            end
+        end
+        local left: integer, right: integer, dst: integer = 0, 0, 0
+
+        local function operand(v: integer, temp: integer): integer
+            local src = source(f, p, v)
+            if src >= coloring.FIRST then
+                return src
+            end
+            move(p, moves, src, temp)
+
+            return temp
+        end
+
+        if ins.kind == ir.RETURN or ins.kind == ir.CALL then
+            left = A
+            move(p, moves, source(f, p, ins.x), A)
+        elseif ins.x >= 0 then
+            left = operand(ins.x, A)
+        end
+        if ins.y >= 0 and ins.immediate == nil then
+            right = operand(ins.y, B)
+        end
+        if ins.result >= 0 then
+            local result = home(p, ins.result)
+            dst = (ins.kind == ir.CALL or result < coloring.FIRST) and A or result
+            if f.target == "x86_64" and left ~= dst then
+                -- Preserve the second input before establishing the tie.
+                if right == dst then
+                    move(p, moves, right, B)
+                    right = B
+                end
+                move(p, moves, left, dst)
+                left = dst
+            end
+            if ins.after & (1 << ins.result) ~= 0 and dst ~= result then
+                move(p, post, dst, result)
+            end
+        end
+        code[j] = {moves = moves, left = left, right = right, dst = dst, post = post}
+    end
+
+    return code
+end
+
+export function allocate(f: machine.Function, registers: integer?): Plan
+    local p: Plan = {blocks = {}, edges = {}, words = 0, bytes = 0, saved = 0}
+    if registers ~= nil then
+        p.homes, p.saved = coloring.assign(f, registers)
+    end
     for i = 1, #f.blocks do
-        p.blocks[i] = block(f, p, i)
+        p.blocks[i] = p.homes and whole(f, p, i) or block(f, p, i)
     end
     for e = 1, #f.graph.body.edges do
         p.edges[e] = parallel(f, p, e)
     end
     -- Save the caller's logical frame pointer outside the spill area.
-    p.bytes = ((p.words + (f.facts.calls and 1 or 0) + 1) // 2) * 16
+    p.bytes = ((p.words + p.saved + (f.facts.calls and 1 or 0) + 1) // 2) * 16
 
     return p
 end

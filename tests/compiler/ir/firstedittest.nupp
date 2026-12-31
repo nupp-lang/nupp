@@ -1,6 +1,7 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import compiler.edit.allocation
+import compiler.edit.coloring
 import compiler.edit.control
 import compiler.edit.loopexamples
 import compiler.edit.locationcheck
@@ -9,6 +10,7 @@ import compiler.edit.recovery
 import compiler.edit.binary
 import compiler.edit.cleanup
 import compiler.edit.decisions
+import compiler.edit.encoding
 import compiler.edit.egraph
 import compiler.edit.expressions
 import compiler.edit.flow
@@ -935,6 +937,60 @@ function M.suspendedLocationsAndSchema(): nil
     local waits = assert(g.waits)
     assert(waits[3]).owner = 8
     assert(not pcall(control.verify, g, {}))
+end
+
+local function checkColors(target: native.Target): nil
+    local g = loopexamples.total()
+    local f = machine.select(g, target, control.verify(g, {weight = 1}))
+    local whole = allocation.allocate(f, 4)
+    locationcheck.check(f, whole)
+    assert(whole.words == 0 and whole.saved == 4 and #whole.edges[8] == 0)
+    assert(allocation.home(whole, 4) == allocation.home(whole, 12))
+    whole.saved = 3
+    assert(not pcall(locationcheck.check, f, whole))
+    local corrupt = allocation.allocate(f, 4)
+    local homes = assert(corrupt.homes)
+    homes[3] = assert(homes[4])
+    assert(not pcall(locationcheck.check, f, corrupt))
+    local calls = loopexamples.frequent()
+    local frequent = machine.select(calls, target, control.verify(calls, {weight = 1}))
+    local pressure = allocation.allocate(frequent, 2)
+    locationcheck.check(frequent, pressure)
+    assert(pressure.words > 0 and pressure.saved == 2)
+    local volatile = allocation.allocate(frequent, 4)
+    local color = allocation.home(volatile, 6)
+    assert(color >= coloring.PRESERVED)
+    -- Redirect a value live across the call to a caller-saved register.
+    local first = volatile.blocks[3][1]
+    first.dst = coloring.FIRST + 3
+    volatile.blocks[3][3].left = first.dst
+    assert(not pcall(locationcheck.check, frequent, volatile))
+    for _, graph in ipairs({g, loopexamples.swap(), calls, loopexamples.total(true, true)}) do
+        local job: selection.GraphJob = {
+            graph = graph,
+            target = target,
+            registers = 4,
+            leaves = {weight = 1},
+            base = 1024,
+            slots = {weight = 2048}
+        }
+        local candidate = selection.selectGraph(job).fragment.code
+        job.registers = nil
+        local chosen = selection.selectGraph(job).fragment.code
+        job.blockOnly = true
+        local baseline = selection.selectGraph(job).fragment.code
+        assert(chosen == (#candidate < #baseline and candidate or baseline))
+        local fun = machine.select(graph, target, control.verify(graph, {weight = 1}))
+        assert(encoding.minimum(fun, allocation.allocate(fun)) <= #baseline)
+        for n = 0, 4 do
+            locationcheck.check(fun, allocation.allocate(fun, n))
+        end
+    end
+end
+
+function M.colorLoopsAndCheckCallClobbers(): nil
+    checkColors("arm64")
+    checkColors("x86_64")
 end
 
 return M

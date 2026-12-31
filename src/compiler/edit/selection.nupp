@@ -74,6 +74,10 @@ export type Timings = {
 
 -- Keep the experimental join columns out of the portable wire format.
 export type GraphJob = {
+    -- Force either allocator for measurements. Otherwise use the smaller
+    -- checked encoding during the migration, keeping the reference on ties.
+    blockOnly: boolean?,
+    registers: integer?,
     reverse: boolean?,
     children: {[string]: recovery.Layout}?,
     graph: control.Graph,
@@ -90,25 +94,51 @@ export function selectGraph(job: GraphJob): Timings
     local verified = os.monotonic()
     local f = machine.select(g, target, facts)
     local selected = os.monotonic()
-    local plan = allocation.allocate(f)
-    local allocated = os.monotonic()
-    local mapped = allocated
+    local layout: recovery.Layout? = nil
     if g.waits then
-        plan.layout = recovery.build(g, facts, job.reverse == true, job.children)
-        mapped = os.monotonic()
+        layout = recovery.build(g, facts, job.reverse == true, job.children)
     end
-    locationcheck.check(f, plan)
-    local checked = os.monotonic()
-    local fragment = encoding.encode(f, plan, base, slots)
+    local mapped = os.monotonic()
+    local allocateMs, checkMs, encodeMs = 0.0, 0.0, 0.0
+
+    local function emit(registers: integer?, smaller: native.Fragment?): native.Fragment
+        local begin = os.monotonic()
+        local plan = allocation.allocate(f, registers)
+        plan.layout = layout
+        if smaller and encoding.minimum(f, plan) > #smaller.code then
+            allocateMs += os.monotonic() - begin
+            return smaller
+        end
+        local allocated = os.monotonic()
+        locationcheck.check(f, plan)
+        local checked = os.monotonic()
+        local result = encoding.encode(f, plan, base, slots)
+        allocateMs += allocated - begin
+        checkMs += checked - allocated
+        encodeMs += os.monotonic() - checked
+
+        return result
+    end
+
+    assert(not job.blockOnly or job.registers == nil)
+    local compare = not job.blockOnly and job.registers == nil and #f.blocks > 1
+    local fragment = emit(compare and 4 or job.registers, nil)
+    if compare then
+        local reference = emit(nil, fragment)
+        if #reference.code <= #fragment.code then
+            fragment = reference
+        end
+    end
+    assert(#fragment.code <= 1024, "machine fragment outgrew its development slot")
 
     return {
         fragment = fragment,
-        layout = plan.layout,
+        layout = layout,
         verifyMs = verified - start,
         selectMs = selected - verified,
-        allocateMs = allocated - selected,
-        recoveryMs = mapped - allocated,
-        checkMs = checked - mapped,
-        encodeMs = os.monotonic() - checked
+        allocateMs = allocateMs,
+        recoveryMs = mapped - selected,
+        checkMs = checkMs,
+        encodeMs = encodeMs
     }
 end

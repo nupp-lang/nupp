@@ -326,6 +326,106 @@ values per frame, one initialized field and one rollback owner. It uses
 fixed slots and a synchronous host driver. General managed fields, deeper
 call chains, handlers and concurrent resume or cancellation remain open.
 
+## Milestone 3 measurements
+
+For the typed graph path, assign homes across blocks using interference
+masks. Coalesce a block argument with its destination when they cannot
+be live together. Keep values live across calls in preserved registers
+or stack words. Pin suspension transfers to their checked fixed homes.
+The independent checker invalidates volatile registers on calls and
+checks tied inputs, simultaneous edge copies and resume coverage.
+
+During migration the selector keeps the smaller fragment, preferring
+the block allocator on ties. Encoding and checking both alternatives
+initially cost about twice the reference compile time on the worked
+loop. The selector now counts a lower bound on mandatory reference
+instructions. If even that bound exceeds the whole-function size,
+skip the reference encoding. Always check the selected plan.
+
+Run both drivers from the repository root.
+
+```sh
+ALLOCATE=1 ./bin/nupp run bench/first-edit/machine.nupp
+ALLOCATE=1 ./bin/nupp run bench/first-edit/resume.nupp
+```
+
+### Paired allocator comparison
+
+[81cbc81ab](https://github.com/nupp-lang/nupp/commit/81cbc81ab1e70761815c49d3666b760940ac4874)
+on the same MBP and seed. These are the repeat measurements after the
+other local validation jobs finished. Each pair below gives block
+allocation first and whole-function allocation alone second.
+
+| Target | Loop | Compile µs | Bytes | Execution ms | Paired change in execution, 95% interval |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ARM64 | Worked | 240 → 300 | 248 → 176 | 26.67 → 12.94 | −51.5% (−52.2 to −51.0%) |
+| ARM64 | Swap | 169 → 205 | 176 → 112 | 29.15 → 12.77 | −56.1% (−57.4 to −55.7%) |
+| ARM64 | Frequent call | 179 → 218 | 212 → 164 | 45.90 → 17.08 | −62.6% (−64.5 to −61.0%) |
+| x64 | Worked | 252 → 297 | 263 → 178 | 42.41 → 18.65 | −56.7% (−58.9 to −53.7%) |
+| x64 | Swap | 167 → 203 | 193 → 98 | 34.05 → 18.44 | −46.0% (−46.3 to −45.6%) |
+| x64 | Frequent call | 176 → 225 | 219 → 171 | 57.73 → 26.82 | −53.5% (−54.2 to −53.1%) |
+
+Use the milestone 1 method with 24 groups, rotating the start of each
+pair of mirrored rounds to distribute periodic host pauses. The compiler
+runs on ARM64 for both targets. The x64 programs run under Rosetta.
+Compile samples average 25 jobs per function. Execution includes launch,
+20 million trips and output. One and four workers agreed byte for byte.
+
+Including the size comparison, the default compiled the worked loop in
+325 µs for both targets. Its paired compile changes were +35.1% on ARM64
+(+26.8 to +38.9%) and +28.8% on x64 (+23.3 to +32.4%). It chose the
+same whole-function fragments shown above. The default ran in 12.85
+and 18.64 ms, down 51.8% and 56.0%. With concurrent local validation
+the corresponding decreases were 57.7% and 52.3%.
+
+The edit driver alternated equality and less-than on the second test
+of the typed loop, then patched, signed, launched and checked the
+result. Median edit times were 111.46 and 215.83 ms with p95 of 117.29
+and 227.16 ms. Paired changes of −0.5% (−1.0 to +0.7%) and −1.1%
+(−1.7 to +0.5%) were within the 5% margin.
+
+### What changed inside a trip
+
+Counts follow a continuing path without overflow in the linked code.
+Count calls as branches and exclude the callee body. Loads and stores
+are stack accesses. The remaining load on a frequent call restores
+the frame pointer.
+
+| Loop | Instructions | Loads | Stores | Register moves | Branches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Worked, ordinary arm | 24 → 9 | 10 → 0 | 5 → 0 | 0 → 0 | 5 → 5 |
+| Swap | 20 → 10 | 8 → 0 | 5 → 0 | 0 → 3 | 4 → 4 |
+| Frequent call, ARM64 | 27 → 13 | 11 → 1 | 6 → 0 | 0 → 2 | 6 → 6 |
+| Frequent call, x64 | 28 → 14 | 11 → 1 | 6 → 0 | 1 → 3 | 6 → 6 |
+
+Restricting the allocator to two preserved registers instead of four
+brought back eight loads and five stores per frequent-call trip. It
+took 40.38 ms on ARM64 and 58.35 ms under Rosetta. Keeping the frame
+pointer alive and moving values through calls still deserve measurement.
+
+Rotation alone reduced the worked loop to eight instructions but grew
+the fragments to 204 and 202 bytes. Rotation alone changed median time
+by −1.3% and −0.3%. Ordinary-arm fall-through alone changed it by −5.5%
+and +2.4%. Combining them changed it by −18.9% on ARM64 (−20.0 to
+−17.0%) and +3.5% on x64 (+2.6 to +4.3%). Under competing load the
+combined ARM64 change was only −1.7% (−7.7 to +0.3%). Keep the loop
+shape experimental.
+
+In a separate fixture-only experiment the guard `i < n` proves the unit
+increment safe. Replacing just its overflow branch with equal-width
+padding changed time by −4.2% (−18.8 to +0.3%) and −0.2% (−1.3 to
++1.2%). This holds layout fixed and leaves the cold stub in place.
+Keep the original checks in the compiler and defer general proofs to
+source loops and variable indexing.
+
+All 20 file transfers passed again. With the size check, the two
+suspending fragments used 604 + 236 ARM64 bytes and 657 + 233 x64 bytes.
+The reference child stayed smaller on both targets. Compiling both jobs
+took 3.20 and 3.36 ms. The two-million-trip suspension run took 21.56
+and 30.10 ms. These are absolute measurements. The graph fixtures
+still precede general frontend support and the old source paths remain
+in service for operations outside the graph subset.
+
 ## Evidence from the loop
 
 ### What the original listings establish
