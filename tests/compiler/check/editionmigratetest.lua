@@ -351,7 +351,7 @@ function M.aStringMadeFromBytesAndReadAsBytesBecomesABuffer()
         plan.text,
         table.concat(
             {
-                "local bytes = require(\"bytes\")",
+                "import bytes",
                 "",
                 "local header = bytes.Buffer.create(3)",
                 "header:resize(3)",

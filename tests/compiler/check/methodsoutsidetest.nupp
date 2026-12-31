@@ -337,7 +337,7 @@ local record Pool
     label: string
 end
 function Pool.constructor(self, size: integer?, label: string)
-    local initial = 0
+    local initial: integer = 0
     if size ~= nil then
         initial = size
     end
@@ -358,7 +358,7 @@ local record Pool
     label: string
 end
 function Pool.constructor(self, size: integer)
-    local initial = 0
+    local initial: integer = 0
     initial = size
     self.size = initial
 end

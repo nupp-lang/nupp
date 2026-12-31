@@ -25,6 +25,8 @@ conformance.case(
     function(): nil
         -- The reader that gives annotated `.lua` typed facts goes with `.lua` input.
         conformance.absent("src/nupp/compiler/annotatedlua.nupp")
+        -- The reader is gone, but a `.lua` program still compiles and runs.
+        conformance.refusesLua("return 1\n")
     end,
     EDITIONS
 )

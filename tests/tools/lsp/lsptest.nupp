@@ -4624,7 +4624,7 @@ function M.codeActionAddsTheMissingRequire(): nil
         "use.nupp",
         source,
         {line = 3, character = 20},
-        "require(\"lib.mathutil\")"
+        "import lib.mathutil"
     )
     loader("tests.helpers.scratchdir").remove(projectDir)
 
@@ -4632,8 +4632,8 @@ function M.codeActionAddsTheMissingRequire(): nil
     assert(actions[1].diagnostics[1].code == "NUPP2120", "the fix carries the diagnostic it discharges")
     assertContains(
         rewritten,
-        "local helper = require(\"lib.mathutil\")\nlocal mathutil = require(\"lib.mathutil\")",
-        "the require joins the ones already there"
+        "import lib.mathutil\n\nlocal helper = require(\"lib.mathutil\")",
+        "the import stands above the statements already there"
     )
     assert(rewritten:match("^%-%-%- Uses the math helpers%."), "the header comment still opens the file")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
@@ -4685,7 +4685,7 @@ function M.codeActionRequiresAndQualifiesTogether(): nil
         #actions == 1 and #actions[1].edit.changes[uri] == 2,
         "one fix, two edits: either alone leaves the file broken"
     )
-    assertContains(rewritten, "local shapes = require(\"shapes\")", "the require is added")
+    assertContains(rewritten, "import shapes", "the import is added")
     assertContains(rewritten, "local p: shapes.Point", "and used")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
 end

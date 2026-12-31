@@ -398,7 +398,9 @@ end
 -- Takes the signatures the block of `owner` repeats for its function `name` out of it.
 function Reading.unlist(self, owner: Owner, name: string): nil
     for _, entry in ipairs(outsidemembers.listed(owner.declaration, name)) do
-        if entry.type and entry.type.kind == "tfunc" then
+        -- A `@private` signature stays: privacy is a field's, and the function outside
+        -- the block has no way to say it.
+        if entry.type and entry.type.kind == "tfunc" and not annotated(annotationsOf(entry), "private") then
             local start = firstToken(annotationsOf(entry)[1] or entry)
             local from = triviaStart(start)
             self:edit(from, endOf(lastToken(entry)) - from, "")
@@ -422,6 +424,14 @@ function Reading.respell(self, whole: any, stat: any, owner: Owner, annotations:
     local isInterface = owner.declaration.declKind == "interface"
     local written = spelling()
     local implicit = path.method ~= nil and not body.explicitReceiver
+    -- Privacy is a field's: a function whose `@private` signature the block lists stays
+    -- as it is written, typed receiver and all.
+    for _, entry in ipairs(outsidemembers.listed(owner.declaration, token.text)) do
+        if annotated(annotationsOf(entry), "private") then
+            self:leave(firstToken(stat), name, "its @private signature is a field of the type")
+            return
+        end
+    end
     local why = receive(body, owner, written, implicit) or dropRepeated(body, owner, written)
     local signature: string? = nil
     if why == nil and isInterface and #outsidemembers.listed(owner.declaration, token.text) == 0 then

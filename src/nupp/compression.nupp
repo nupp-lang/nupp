@@ -231,6 +231,8 @@ local record Writer is CompressionWriter
     @private output: uint8[?]
     @private capacity: integer
 
+    @private drain: function(exclusive self: Writer, count: integer): (boolean, string?)
+    @private abort: @nosuspend function(takes self: Writer): nil
 end
 
 function Writer.write(exclusive self, bytes: string): (boolean, string?)
@@ -349,7 +351,7 @@ function Writer.close(takes self): nil
     error("nupp: compression writer was closed without finish", 2)
 end
 
-function Writer.drain(exclusive self, count: integer): (boolean, string?)
+function Writer.drain(exclusive self: Writer, count: integer): (boolean, string?)
     if count == 0 then
         return true, nil
     end
@@ -370,7 +372,7 @@ function Writer.drain(exclusive self, count: integer): (boolean, string?)
     return true, nil
 end
 
-function Writer.abort(takes self): nil
+function Writer.abort(takes self: Writer): nil
     closeBoth(self.state, self.destination)
 end
 
@@ -404,6 +406,8 @@ local record Reader is io.Reader
     @private maxExpansionRatio: number?
     @private streamFinished: boolean
     @private ended: boolean
+    @private refill: function(self: Reader): (boolean?, string?)
+    @private account: function(self: Reader, consumed: integer, written: integer): string?
 end
 
 function Reader.close(takes self): nil
@@ -575,7 +579,7 @@ end
 
 require("nupp.io.internal.bytes").readercompat(Reader as table)
 
-function Reader.refill(self): (boolean?, string?)
+function Reader.refill(self: Reader): (boolean?, string?)
     local writable = span.writecarray(self.input, self.capacity)
     local count, reason = self.source:readspan(writable)
     own.drop(writable)
@@ -591,7 +595,7 @@ function Reader.refill(self): (boolean?, string?)
     return count > 0, nil
 end
 
-function Reader.account(self, consumed: integer, written: integer): string?
+function Reader.account(self: Reader, consumed: integer, written: integer): string?
     self.inputTotal = self.inputTotal + consumed
     self.outputTotal = self.outputTotal + written
     if self.maxOutputBytes ~= nil and self.outputTotal > self.maxOutputBytes then

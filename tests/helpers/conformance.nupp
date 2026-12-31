@@ -638,6 +638,15 @@ export function refuses(accepted: string, refused: string): nil
     end
 end
 
+--- Raises unless `source` is refused as a program in a `.lua` file.
+export function refusesLua(source: string): nil
+    serial = serial + 1
+    local path = ("conformance%d.lua"):format(serial)
+    if compile(source, path, (path:gsub("%.lua$", ""))) ~= nil then
+        error("a .lua file compiles, but the contract retires .lua input", 0)
+    end
+end
+
 --- Raises unless running `source` raises at run time, with a message holding
 --- `needle` when one is given: with the typed lowering on when `typed` is set.
 ---

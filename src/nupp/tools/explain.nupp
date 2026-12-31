@@ -415,8 +415,8 @@ local ENTRIES: {any} = {
         rule = "A project can import modules it owns and modules from its direct project dependencies. "
         .. "A project reached through another dependency must be declared directly before its modules can be imported. "
         .. "Add it to the importing project's dependencies with a path relative to its manifest.",
-        wrong = "-- The client declares schema, and schema declares model.\nlocal shape = require(\"model.shape\")\n",
-        right = "-- Add model = {kind = \"project\", path = \"../model\"} to the client's dependencies.\nlocal shape = require(\"model.shape\")\n",
+        wrong = "-- The client declares schema, and schema declares model.\nimport model.shape\n",
+        right = "-- Add model = {kind = \"project\", path = \"../model\"} to the client's dependencies.\nimport model.shape\n",
         related = {"NUPP0007", "NUPP0008", "NUPP2144"},
         docs = "docs/reference/diagnostics.md#nupp2103",
     },
@@ -553,13 +553,12 @@ local ENTRIES: {any} = {
     },
     {
         code = "NUPP2120",
-        summary = "A project module is used without being required",
+        summary = "A project module is used without being imported",
         rule = "A project file does not put its basename into every other file's "
-        .. "scope. Bind the module with `require` before reading its members; the "
-        .. "diagnostic names the require call that makes the program valid.",
+        .. "scope. Bind the module with `import` before reading its members; the "
+        .. "diagnostic names the import that makes the program valid.",
         wrong = "local answer: number = mathutil.double(21)\nreturn answer\n",
-        right = "local mathutil = require(\"lib.mathutil\")\n"
-        .. "local answer: number = mathutil.double(21)\nreturn answer\n",
+        right = "import lib.mathutil\n" .. "local answer: number = mathutil.double(21)\nreturn answer\n",
         related = {"NUPP2101", "NUPP2105"},
         docs = "docs/learn/language/modules.md#naming-a-member-from-another-file",
     },
@@ -1638,13 +1637,13 @@ return use
         .. "its package exports, so `nupp.snapshot.policy<T, D>(...)` is the initializer "
         .. "of an exported module constant, calls `policy` by that name and writes both its "
         .. "type, under the name it was declared with, and its descriptor.",
-        wrong = "local snapshot = require(\"nupp.snapshot\")\n\n"
+        wrong = "import nupp.snapshot\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "local function make()\n    return snapshot.policy<Channel, string>({\n"
         .. "        capture = function(value: Channel): string\n            return value.name\n        end,\n"
         .. "        prepare = function(state: string, _: snapshot.RestoreContext): Channel\n"
         .. "            return Channel(name = state)\n        end,\n    })\nend\n\nexport const made = make\n",
-        right = "local snapshot = require(\"nupp.snapshot\")\n\n"
+        right = "import nupp.snapshot\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "export const policy = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
@@ -1658,11 +1657,11 @@ return use
         rule = "A policy is found by the identity of the type it covers, so it covers a "
         .. "record, struct, interface or cdef type rather than a primitive, a union or a "
         .. "structural table type.",
-        wrong = "local snapshot = require(\"nupp.snapshot\")\n\n"
+        wrong = "import nupp.snapshot\n\n"
         .. "export const policy = snapshot.policy<integer, string>({\n"
         .. "    capture = function(value: integer): string\n        return tostring(value)\n    end,\n"
         .. "    prepare = function(state: string, _: snapshot.RestoreContext): integer\n        return 0\n    end,\n})\n",
-        right = "local snapshot = require(\"nupp.snapshot\")\n\n"
+        right = "import nupp.snapshot\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "export const policy = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
@@ -1676,11 +1675,11 @@ return use
         rule = "Only the package that declares a type, or binds a cdef handle, says how it "
         .. "is restored. Another package cannot supply or replace the policy, so two "
         .. "libraries never disagree about one type.",
-        wrong = "local snapshot = require(\"nupp.snapshot\")\n\n"
+        wrong = "import nupp.snapshot\n\n"
         .. "export const policy = snapshot.policy<math.Random, integer>({\n"
         .. "    capture = function(value: math.Random): integer\n        return value:integer(1, 10)\n    end,\n"
         .. "    prepare = function(state: integer, _: snapshot.RestoreContext): math.Random\n        return math.Random(state)\n    end,\n})\n",
-        right = "local snapshot = require(\"nupp.snapshot\")\n\n"
+        right = "import nupp.snapshot\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "export const policy = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
@@ -1693,7 +1692,7 @@ return use
         summary = "A type has a second restore policy",
         rule = "A type has one restore policy, so a capture and a restore always agree "
         .. "about it. Remove one of the two declarations.",
-        wrong = "local snapshot = require(\"nupp.snapshot\")\n\n"
+        wrong = "import nupp.snapshot\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "export const policy = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
@@ -1702,7 +1701,7 @@ return use
         .. "export const again = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
         .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
-        right = "local snapshot = require(\"nupp.snapshot\")\n\n"
+        right = "import nupp.snapshot\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "export const policy = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
@@ -1716,7 +1715,7 @@ return use
         rule = "A resource is prepared after every resource its descriptor holds. Two "
         .. "descriptors that hold each other's types have no such order; keep the "
         .. "reference on one side only.",
-        wrong = "local snapshot = require(\"nupp.snapshot\")\n\n"
+        wrong = "import nupp.snapshot\n\n"
         .. "export record Left\n    id: integer\nend\n\nexport record Right\n    id: integer\nend\n\n"
         .. "export const left = snapshot.policy<Left, Right>({\n"
         .. "    capture = function(value: Left): Right\n        return Right(id = value.id)\n    end,\n"
@@ -1725,7 +1724,7 @@ return use
         .. "export const right = snapshot.policy<Right, Left>({\n"
         .. "    capture = function(value: Right): Left\n        return Left(id = value.id)\n    end,\n"
         .. "    prepare = function(state: Left, _: snapshot.RestoreContext): Right\n        return Right(id = state.id)\n    end,\n})\n",
-        right = "local snapshot = require(\"nupp.snapshot\")\n\n"
+        right = "import nupp.snapshot\n\n"
         .. "export record Left\n    id: integer\nend\n\nexport record Right\n    id: integer\nend\n\n"
         .. "export const left = snapshot.policy<Left, Right>({\n"
         .. "    capture = function(value: Left): Right\n        return Right(id = value.id)\n    end,\n"
@@ -1746,8 +1745,8 @@ return use
         .. "that would own its restore policy. Give that type a policy, or keep the value "
         .. "out of the capture. A value reached only through `any` is checked when it is "
         .. "saved, and the save names the same path.",
-        wrong = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Socket\n    handle: voidptr\nend\n\nexport record Player\n    conn: Socket\nend\n\nexport function save(player: Player): string\n    return snapshot.save(player)\nend\n",
-        right = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Socket\n    handle: voidptr\nend\n\nexport record Player\n    conn: Socket\nend\n\nlocal record SocketState\n    open: boolean\nend\n\nexport const socket = snapshot.policy<Socket, SocketState>({\n    capture = function(_: Socket): SocketState\n        return SocketState(open = false)\n    end,\n    prepare = function(_: SocketState, _: snapshot.RestoreContext): Socket\n        error(\"a socket is not restored\")\n    end,\n})\n\nexport function save(player: Player): string\n    return snapshot.save(player)\nend\n",
+        wrong = "import nupp.snapshot\n\nexport record Socket\n    handle: voidptr\nend\n\nexport record Player\n    conn: Socket\nend\n\nexport function save(player: Player): string\n    return snapshot.save(player)\nend\n",
+        right = "import nupp.snapshot\n\nexport record Socket\n    handle: voidptr\nend\n\nexport record Player\n    conn: Socket\nend\n\nlocal record SocketState\n    open: boolean\nend\n\nexport const socket = snapshot.policy<Socket, SocketState>({\n    capture = function(_: Socket): SocketState\n        return SocketState(open = false)\n    end,\n    prepare = function(_: SocketState, _: snapshot.RestoreContext): Socket\n        error(\"a socket is not restored\")\n    end,\n})\n\nexport function save(player: Player): string\n    return snapshot.save(player)\nend\n",
         related = {"NUPP2830", "NUPP2832"},
         docs = "docs/learn/runtime/data/snapshot-policies.md#capturability",
     },
@@ -1759,8 +1758,8 @@ return use
         .. "mode, read and allocate. A file write, a request, a spawned process, an open in "
         .. "any other mode, a call whose external effects nothing proves and a `prepare` the "
         .. "checker cannot see are refused; do them once the restore is published.",
-        wrong = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"w\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
-        right = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"r\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
+        wrong = "import nupp.snapshot\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"w\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
+        right = "import nupp.snapshot\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"r\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
         related = {"NUPP2830"},
         docs = "docs/learn/runtime/data/snapshot-policies.md#preparation",
     },
@@ -2111,13 +2110,13 @@ ENTRIES[
     code = "NUPP2910",
     summary = "A CPU caller uses a kernel with a native-only signature",
     rule = "Code running on the CPU cannot pass a SIMD vector or mask across the kernel boundary. Use spans and scalar parameters for a GPU map, or keep the SIMD helper as an ordinary function.",
-    wrong = "local array = require(\"nupp.array\")\nlocal simd = require(\"simd\")\n\n@gpu\n"
+    wrong = "import nupp.array\nimport simd\n\n@gpu\n"
     .. "local function twice(value: simd.Vector<float32, simd.Preferred>): simd.Vector<float32, simd.Preferred>\n"
     .. "    return value + value\nend\n\n"
     .. "local function caller(): simd.Vector<float32, simd.Preferred>\n"
     .. "    local species = simd.species(array.float)\n    return twice(species:splat(1.0))\nend\n\n"
     .. "return {twice = twice, caller = caller}\n",
-    right = "local simd = require(\"simd\")\n"
+    right = "import simd\n"
     .. "local function twice(value: simd.Vector<float32, simd.Preferred>): simd.Vector<float32, simd.Preferred>\n"
     .. "    return value + value\nend\nreturn twice\n",
     aot = true,
@@ -2134,11 +2133,11 @@ ENTRIES[
     .. "value the register file holds, as the vectors in it are. It has no field "
     .. "stores, in native code or as ordinary Lua, so the two never disagree "
     .. "about who sees a write. Construct a new aggregate with the field changed.",
-    wrong = "local simd = require(\"simd\")\n\nlocal struct Pair\n"
+    wrong = "import simd\n\nlocal struct Pair\n"
     .. "    re: simd.Vector<float32, simd.Preferred>\n    im: simd.Vector<float32, simd.Preferred>\nend\n\n"
     .. "local function conjugate(z: Pair): Pair\n    z.im = -z.im\n    return z\nend\n\n"
     .. "return {conjugate = conjugate, Pair = Pair}\n",
-    right = "local simd = require(\"simd\")\n\nlocal struct Pair\n"
+    right = "import simd\n\nlocal struct Pair\n"
     .. "    re: simd.Vector<float32, simd.Preferred>\n    im: simd.Vector<float32, simd.Preferred>\nend\n\n"
     .. "local function conjugate(z: Pair): Pair\n    return Pair(z.re, -z.im)\nend\n\n"
     .. "return {conjugate = conjugate, Pair = Pair}\n",
@@ -2507,8 +2506,8 @@ ENTRIES[
     code = "NUPP2303",
     summary = "A literal ffi.declare block does not parse as C",
     rule = "A literal string given directly to ffi.declare declares to the checker, so it has to be declarations the checker's C parser accepts. A string built at runtime, or reached only through a guard, is not read this way and so cannot be checked.",
-    wrong = "local ffi = require(\"ffi\")\nffi.declare([[ this is not C ]])\nreturn 0\n",
-    right = "local ffi = require(\"ffi\")\nffi.declare([[ int mini_add(int a, int b); ]])\nreturn 0\n",
+    wrong = "import ffi\nffi.declare([[ this is not C ]])\nreturn 0\n",
+    right = "import ffi\nffi.declare([[ int mini_add(int a, int b); ]])\nreturn 0\n",
     related = {"NUPP2301", "NUPP2304"},
     docs = "docs/learn/runtime/c-interop/index.md#hand-write-a-small-binding",
 }
@@ -2519,8 +2518,8 @@ ENTRIES[
     code = "NUPP2304",
     summary = "A typed FFI operation's type string does not name a C type",
     rule = "ffi.new, ffi.cast, ffi.typeof, ffi.istype, ffi.sizeof, and ffi.alignof read a literal string argument through the checker's C type parser when one is given, so that string has to name a type already declared, through a cdef or cheader the checker has already seen.",
-    wrong = "local ffi = require(\"ffi\")\nffi.declare([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstNoSuch\")\nreturn p\n",
-    right = "local ffi = require(\"ffi\")\nffi.declare([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstA\")\nreturn p\n",
+    wrong = "import ffi\nffi.declare([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstNoSuch\")\nreturn p\n",
+    right = "import ffi\nffi.declare([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstA\")\nreturn p\n",
     related = {"NUPP2303", "NUPP2203"},
     docs = "docs/learn/runtime/c-interop/index.md#typed-ffi-operations",
 }
@@ -2555,8 +2554,8 @@ ENTRIES[
     code = "NUPP2403",
     summary = "An SoA allocation or column projection has no resolved stored field",
     rule = "Structure-of-arrays storage accepts only a reified struct whose top-level fields have fixed C storage; a record, union, interface, GC-managed field, owned field, borrowed field, or variable-size field is not SoA-eligible. A row view's dot or literal bracket projection must likewise name one such stored field of that struct, not a dynamic name or an unknown one.",
-    wrong = "local soa = table.Array\nlocal ffi = require(\"ffi\")\n\nlocal rows = soa.alloc(ffi.typeof<int32>(), 4, \"columnar\")\nreturn rows\n",
-    right = "local soa = table.Array\nlocal ffi = require(\"ffi\")\n\nlocal struct Point\n    x: float\n    y: float\nend\n\nlocal rows = soa.alloc(ffi.typeof<Point>(), 4, \"columnar\")\nown.drop(rows)\n",
+    wrong = "local soa = table.Array\nimport ffi\n\nlocal rows = soa.alloc(ffi.typeof<int32>(), 4, \"columnar\")\nreturn rows\n",
+    right = "local soa = table.Array\nimport ffi\n\nlocal struct Point\n    x: float\n    y: float\nend\n\nlocal rows = soa.alloc(ffi.typeof<Point>(), 4, \"columnar\")\nown.drop(rows)\n",
     related = {"NUPP2402", "NUPP2009"},
     docs = "docs/reference/diagnostics.md#nupp2403",
 }
@@ -2746,7 +2745,7 @@ ENTRIES[
     summary = "A project module is reached by its full path instead of an import",
     rule = "The `inline-module-path` lint reports a qualified path that names a declared project module, or a type one exports, with no binding in between: in a project that also contains `module textutil`, `textutil.shout(text)` reaches the module the way an import would. The path is valid source, but it hides a dependency inside an expression, so the lint asks for the import at the top of the file. Its fix inserts the imports after the module header and shortens every such path in the file to its binding. Builtin namespaces and the public modules the compiler carries keep their qualified spelling. Default level is `warning`; `nupp check --deny inline-module-path` refuses it for one run.",
     wrong = "return textutil.shout(\"hello\")\n",
-    right = "const textutil = require(\"textutil\")\n\nreturn textutil.shout(\"hello\")\n",
+    right = "import textutil\n\nreturn textutil.shout(\"hello\")\n",
     related = {"NUPP2120"},
     docs = "docs/reference/lints.md#inline-module-path",
 }
@@ -2757,8 +2756,8 @@ ENTRIES[
     code = "NUPP2522",
     summary = "A save policy overrides what fields of a record save",
     rule = "What a field saves follows from its type: plain data saves as it is, and a resource saves through its type's restore policy. The `snapshot-field-override` lint reports a `transient` list in a per-shape save policy, which overrides that for named fields of one shape. Give the resource type a restore policy instead, or suppress the lint where the override is deliberate. Default level is `warning`.",
-    wrong = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache, {policies = {{shape = \"Cache\", transient = {\"scratch\"}}}})\nend\n",
-    right = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache)\nend\n",
+    wrong = "import nupp.snapshot\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache, {policies = {{shape = \"Cache\", transient = {\"scratch\"}}}})\nend\n",
+    right = "import nupp.snapshot\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache)\nend\n",
     related = {"NUPP2835"},
     docs = "docs/reference/lints.md#snapshot-field-override",
 }
@@ -2875,8 +2874,8 @@ ENTRIES[
     code = "NUPP2623",
     summary = "A value and its region don't stay together",
     rule = "Dropping a `Region<T>` frees its root and everything the root reaches, so a value that lives in one can't be kept anywhere that lasts longer: a record outside the region, another region, or a function that may keep its argument. A region in turn holds only what was built in it, so a value from outside can't be stored there. Store an id, copy the fields you need, or build the value where it is stored. Numbers, booleans and strings are copied, and a store that stays inside one region passes.",
-    wrong = "local region = require(\"region\")\nlocal record Enemy\n    id: integer\nend\nlocal record Level\n    boss: Enemy\nend\nlocal record Hud\n    target: Enemy?\n    id: integer = 0\nend\nlocal function load(): Level\n    return Level(boss = Enemy(id = 1))\nend\n\nlocal function aim(hud: Hud): nil\n    local level = region.create(load)\n    hud.target = level.root.boss\nend\n\nreturn aim\n",
-    right = "local region = require(\"region\")\nlocal record Enemy\n    id: integer\nend\nlocal record Level\n    boss: Enemy\nend\nlocal record Hud\n    target: Enemy?\n    id: integer = 0\nend\nlocal function load(): Level\n    return Level(boss = Enemy(id = 1))\nend\n\nlocal function aim(hud: Hud): nil\n    local level = region.create(load)\n    hud.id = level.root.boss.id\nend\n\nreturn aim\n",
+    wrong = "import region\nlocal record Enemy\n    id: integer\nend\nlocal record Level\n    boss: Enemy\nend\nlocal record Hud\n    target: Enemy?\n    id: integer = 0\nend\nlocal function load(): Level\n    return Level(boss = Enemy(id = 1))\nend\n\nlocal function aim(hud: Hud): nil\n    local level = region.create(load)\n    hud.target = level.root.boss\nend\n\nreturn aim\n",
+    right = "import region\nlocal record Enemy\n    id: integer\nend\nlocal record Level\n    boss: Enemy\nend\nlocal record Hud\n    target: Enemy?\n    id: integer = 0\nend\nlocal function load(): Level\n    return Level(boss = Enemy(id = 1))\nend\n\nlocal function aim(hud: Hud): nil\n    local level = region.create(load)\n    hud.id = level.root.boss.id\nend\n\nreturn aim\n",
     related = {"NUPP2602", "NUPP2608"},
     docs = "docs/learn/runtime/ownership/borrowing.md#values-that-live-in-a-region",
 }
