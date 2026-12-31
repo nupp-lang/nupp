@@ -1,5 +1,6 @@
 -- Locations >= 0 name private stack words. A and B are the two
 -- allocatable registers. Smaller negative numbers name rematerializations.
+import compiler.edit.recovery
 import compiler.edit.ir
 import compiler.edit.machine
 
@@ -19,7 +20,8 @@ export type Plan = {
     blocks: {{Step}},
     edges: {{Move}},
     words: integer,
-    bytes: integer
+    bytes: integer,
+    layout: recovery.Layout?
 }
 
 local function source(f: machine.Function, v: integer): integer

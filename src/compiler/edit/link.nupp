@@ -95,7 +95,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): string
             p.mode or ""
         ) .. "\0" .. binary.word(
             #p.name
-        ) .. p.name .. binary.wide(p.x) .. binary.wide(p.y) .. binary.wide(p.iterations or 0)
+        ) .. p.name .. binary.wide(p.x) .. binary.wide(p.y) .. binary.wide(p.iterations or 0) .. (p.transfer or "")
     end
 
     return binary.digest(table.concat(parts))

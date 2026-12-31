@@ -219,8 +219,9 @@ The [first measurements](unified-backend.md#milestone-1-measurements)
 cover all three loops on ARM64 and x64 under Rosetta. The worked loop
 took about 0.23 ms to compile for either target. On a matched checked
 increment, the smaller fragment ran faster and the time from edit to
-execution stayed within 5% of the frame path. Keep the block allocator
-for the suspension milestone.
+execution stayed within 5% of the frame path. The [suspension measurements](unified-backend.md#milestone-2-measurements)
+cover both file transfer directions and reversed frame slots. Use these
+results as the baseline for whole-function allocation.
 
 ### Reducing native code size
 

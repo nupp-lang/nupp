@@ -1,0 +1,212 @@
+-- A map belongs to one artifact. Only the revision, point and typed
+-- logical payload go on disk. Each frame has room for eight live i64s.
+import compiler.edit.binary
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.task
+
+export const WORDS = 20
+export const POINT = 5
+export const COMMITS = 6
+export const MASK = 7
+export const FIELD = 8
+export const OWNER = 9
+export const TRACE = 10
+export const FIRST = 12
+export type Point = {
+    id: integer,
+    dest: integer,
+    values: {integer},
+    slots: {integer},
+    wait: control.Wait
+}
+export type Layout = {
+    revision: string,
+    points: {Point},
+    child: string,
+    arity: integer
+}
+export type Ticket = {
+    bytes: string,
+    consumed: boolean
+}
+
+local function ids(values: {integer}): string
+    return binary.word(#values) .. binary.words(values)
+end
+
+-- Include the called revision and continuation obligations. A changed
+-- allocator or another target must produce the same key.
+local function identity(g: control.Graph, child: string): string
+    local b = g.body
+    local parts = {
+        "resume-v1",
+        binary.word(#child),
+        child,
+        ids(b.types),
+        ids(b.edges),
+        binary.words({
+            b.arity,
+            #b.blocks
+        })
+    }
+    for i, block in ipairs(b.blocks) do
+        parts[#parts + 1] = ids(g.parameters[i]) .. binary.word(block.count)
+        local w = assert(g.waits)[i]
+        if w then
+            parts[#parts + 1] = binary.words({w.point, w.pending, w.owner, w.field, #w.callee}) .. w.callee
+        else
+            parts[#parts + 1] = binary.word(0)
+        end
+    end
+    for _, args in ipairs(g.arguments) do
+        parts[#parts + 1] = ids(args)
+    end
+    for i, op in ipairs(b.operations) do
+        assert(op.kind ~= ir.CALL, "resume requires explicit call dependencies")
+        local name = b.names[i] or ""
+        parts[#parts + 1] = binary.words({op.kind, op.result, op.x, op.y, #name}) .. name
+        if op.kind == ir.CONSTANT then
+            parts[#parts + 1] = binary.wide(b.numbers[i])
+        elseif op.kind == flow.ADD then
+            parts[#parts + 1] = binary.wide(flow.site(b, i))
+        end
+    end
+
+    return binary.digest(table.concat(parts))
+end
+
+export function build(g: control.Graph, facts: control.Facts, reverse: boolean, children: {[string]: Layout}?): Layout
+    local points: {Point} = {}
+    local child = ""
+    for i, block in ipairs(g.body.blocks) do
+        local w = assert(g.waits)[i]
+        if w then
+            local op = g.body.operations[block.first + block.count]
+            local dest = g.body.edges[op.y + 1] + 1
+            if w.callee ~= "" then
+                local called = assert(assert(children)[w.callee], "missing suspended callee")
+                assert(called.arity == 1 and called.child == "" and (child == "" or child == called.revision))
+                child = called.revision
+            end
+            local values: {integer}, slots: {integer} = {}, {}
+            for v = 0, #g.body.types - 1 do
+                if facts.incoming[dest] & (1 << v) ~= 0 and facts.literals[v] == nil then
+                    local j = #values + 1
+                    assert(j <= WORDS - FIRST)
+                    values[j], slots[j] = v, reverse and WORDS - j or FIRST + j - 1
+                end
+            end
+            points[#points + 1] = {id = w.point, wait = w, dest = dest, values = values, slots = slots}
+        end
+    end
+
+    return {revision = identity(g, child), child = child, points = points, arity = g.body.arity}
+end
+
+export function read(data: string, slot: integer): integer
+    local n: integer = 0
+    for i = 8, 1, -1 do
+        n = (n << 8) | data:byte(slot * 8 + i)
+    end
+
+    return n
+end
+
+local function lookup(layout: Layout, point: integer): Point
+    for _, p in ipairs(layout.points) do
+        if p.id == point then
+            return p
+        end
+    end
+    error("unknown continuation")
+end
+
+local function validate(p: Point, count: integer, mask: integer): nil
+    assert(count > 0 and mask == (p.wait.owner >= 0 and 1 or 0), "invalid suspended obligations")
+end
+
+local function saveFrame(layout: Layout, frame: string, at: integer): (string, boolean)
+    assert(read(frame, at) == task.WAITING)
+    local p = lookup(layout, read(frame, at + POINT))
+    local count, mask = read(frame, at + COMMITS), read(frame, at + MASK)
+    validate(p, count, mask)
+    local body = layout.revision .. binary.wide(p.id) .. binary.wide(count) .. binary.wide(mask)
+    if mask == 1 then
+        body ..= binary.wide(read(frame, at + FIELD)) .. binary.wide(read(frame, at + OWNER))
+    end
+    for i, v in ipairs(p.values) do
+        body ..= binary.words({v, ir.I64}) .. binary.wide(read(frame, at + p.slots[i]))
+    end
+
+    return body, p.wait.callee ~= ""
+end
+
+export function save(layout: Layout, child: Layout?, frame: string): string
+    assert(#frame == 16 * WORDS)
+    local body, nested = saveFrame(layout, frame, 0)
+    if nested then
+        local sub = assert(child)
+        assert(sub.revision == layout.child)
+        local payload, deeper = saveFrame(sub, frame, WORDS)
+        assert(not deeper)
+        body ..= payload
+    end
+
+    return "NUPPSAV1" .. binary.digest(body) .. body
+end
+
+-- Validate both logical frames before handing off an instance. A failed
+-- validation does not consume the ticket. The receiver needs only its maps.
+export function restore(layout: Layout, child: Layout?, ticket: Ticket): string
+    assert(not ticket.consumed, "continuation already consumed")
+    local bytes_ = ticket.bytes
+    local n = #binary.digest("")
+    assert(#bytes_ <= 2048 and bytes_:sub(1, 8) == "NUPPSAV1")
+    assert(bytes_:sub(9, 8 + n) == binary.digest(bytes_:sub(9 + n)))
+    local cursor = 9 + n
+    local out: {string} = {}
+    for i = 1, 2 * WORDS do
+        out[i] = binary.wide(0)
+    end
+
+    local function take(): integer
+        assert(cursor + 7 <= #bytes_)
+        local value = read(bytes_:sub(cursor, cursor + 7), 0)
+        cursor += 8
+        return value
+    end
+
+    local function bind(map: Layout, base: integer): boolean
+        assert(bytes_:sub(cursor, cursor + n - 1) == map.revision, "wrong function revision")
+        cursor += n
+        local p = lookup(map, take())
+        local count = take()
+        local mask = take()
+        validate(p, count, mask)
+        out[base] = binary.wide(task.WAITING)
+        out[base + POINT] = binary.wide(p.id)
+        out[base + COMMITS] = binary.wide(count)
+        out[base + MASK] = binary.wide(mask)
+        if mask == 1 then
+            out[base + FIELD] = binary.wide(take())
+            out[base + OWNER] = binary.wide(take())
+        end
+        for i, v in ipairs(p.values) do
+            assert(take() == v, "wrong value or type")
+            out[base + p.slots[i]] = binary.wide(take())
+        end
+
+        return p.wait.callee ~= ""
+    end
+
+    if bind(layout, 1) then
+        local sub = assert(child)
+        assert(sub.revision == layout.child and not bind(sub, WORDS + 1))
+    end
+    assert(cursor == #bytes_ + 1)
+    ticket.consumed = true
+
+    return table.concat(out)
+end

@@ -4,6 +4,7 @@
 import compiler.edit.allocation
 import compiler.edit.ir
 import compiler.edit.machine
+import compiler.edit.recovery
 
 const A = machine.A
 const B = machine.B
@@ -60,6 +61,8 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     assert(#p.blocks == #f.blocks and #p.edges == #g.arguments)
     assert(p.words >= 0 and p.words <= #g.body.types + 1)
     assert(p.bytes % 16 == 0 and p.bytes <= 288 and p.bytes >= 8 * (p.words + (f.facts.calls and 1 or 0)))
+    local points: integer = 0
+    assert((g.waits == nil) == (p.layout == nil))
     for i, block in ipairs(f.blocks) do
         local state: State = {}
         if i == 1 then
@@ -95,11 +98,38 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 state[s.dst] = ins.result
             end
             if ins.edge > 0 then
+                local waits = g.waits
+                if waits and waits[i] then
+                    points += 1
+                    local w = assert(waits[i])
+                    local point = assert(p.layout).points[points]
+                    assert(point.id == w.point and point.dest == g.body.edges[ins.edge] + 1)
+                    assert(point.wait.pending == w.pending and point.wait.callee == w.callee)
+                    if w.owner >= 0 then
+                        assert(state[w.owner] == w.owner and state[w.field] == w.field)
+                    end
+                    local seen: integer, used: integer = 0, 0
+                    assert(#point.slots == #point.values)
+                    for k, v in ipairs(point.values) do
+                        local slot = point.slots[k]
+                        assert(slot >= recovery.FIRST and slot < recovery.WORDS and used & (1 << slot) == 0)
+                        assert(v >= 0 and v < p.words and seen & (1 << v) == 0)
+                        seen, used = seen | (1 << v), used | (1 << slot)
+                    end
+                    local required = f.facts.incoming[point.dest]
+                    for v in pairs(f.facts.literals) do
+                        required = required & ~(1 << v)
+                    end
+                    assert(seen == required and (w.pending < 0 or seen & (1 << w.pending) ~= 0))
+                end
                 checkEdge(f, p, state, ins.edge)
                 if ins.kind == ir.BRANCH then
                     checkEdge(f, p, state, ins.edge + 1)
                 end
             end
         end
+    end
+    if p.layout then
+        assert(points == #assert(p.layout).points)
     end
 end

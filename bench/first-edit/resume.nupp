@@ -1,0 +1,199 @@
+-- A source process returns its suspension buffer. The host saves only
+-- logical values, reopens the file and materializes the destination ABI.
+import compiler.edit.link
+import compiler.edit.loopexamples
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.recovery
+import compiler.edit.selection
+import compiler.edit.session
+import compiler.edit.task
+
+local type Artifact = {
+    target: native.Target,
+    layout: recovery.Layout,
+    child: recovery.Layout,
+    revision: session.Revision,
+    reverse: boolean
+}
+
+local empty = string.rep("\0", 16 * recovery.WORDS)
+local pilot = os.getenv("PILOT") ~= nil
+local read = recovery.read
+
+local function compile(target: native.Target, reverse: boolean, sample: integer): Artifact
+    local step: selection.GraphJob = {
+        target = target,
+        base = 2048,
+        graph = loopexamples.step(),
+        leaves = {},
+        slots = {},
+        reverse = reverse
+    }
+    local main: selection.GraphJob = {
+        target = target,
+        base = 1024,
+        graph = loopexamples.suspended(),
+        leaves = {},
+        slots = {step = 2048},
+        reverse = reverse
+    }
+    local start = os.monotonic()
+    local child = selection.selectGraph(step)
+    main.children = {step = assert(child.layout)}
+    local parent = selection.selectGraph(main)
+    local elapsed = os.monotonic() - start
+    local layout, inner = assert(parent.layout), assert(child.layout)
+    if sample > 0 then
+        print(
+            "compile",
+            target,
+            sample,
+            elapsed,
+            parent.verifyMs + child.verifyMs,
+            parent.selectMs + child.selectMs,
+            parent.allocateMs + child.allocateMs,
+            parent.checkMs + child.checkMs,
+            parent.encodeMs + child.encodeMs,
+            assert(parent.recoveryMs) + assert(child.recoveryMs)
+        )
+    end
+    local effects = session.FRAMED | session.SUSPENDS | session.FAILS
+    local revision: session.Revision = {
+        target = target,
+        origins = {},
+        entries = {
+            {name = "run", key = layout.revision, code = parent.fragment.code},
+            {name = "step", key = inner.revision, code = child.fragment.code}
+        },
+        effects = {run = effects, step = effects},
+        changed = {1, 2},
+        checked = {"run", "step"},
+        selected = {"run", "step"},
+        layoutChanged = true,
+        optimizeMs = 0,
+        encodeMs = elapsed
+    }
+
+    return {target = target, layout = layout, child = inner, revision = revision, reverse = reverse}
+end
+
+local function build(a: Artifact, input: string, x: integer, y: integer, action: string): string
+    local probe: macho.Probe = {name = "run", x = x, y = y, transfer = input, mode = "pause"}
+    if action == "cancel" then
+        probe.mode = "cancel"
+    elseif action == "resume" then
+        probe.mode = "resume"
+    end
+    local path = ".nupp/restore_" .. a.target
+    local exe = link.update(path, a.revision, {probe}, nil)
+    link.verify(exe)
+    if x > 1000 then
+        local rows = a.revision.entries
+        print("size", a.target, #rows[1].code, #rows[2].code, #exe.contents, exe.linkMs, exe.signMs)
+    end
+
+    return path
+end
+
+local function launch(path: string): (string, number)
+    local start = os.monotonic()
+    assert(os.execute(path .. " > " .. path .. ".out") == 0)
+    local elapsed = os.monotonic() - start
+    local buffer = link.read(path .. ".out")
+    assert(#buffer == #empty)
+
+    return buffer, elapsed
+end
+
+local function transfer(a: Artifact, b: Artifact, buffer: string, name: string): string
+    local path = ".nupp/save_" .. a.target .. "_" .. name .. "_" .. tostring(a.reverse)
+    local data = recovery.save(a.layout, a.child, buffer)
+    link.publish(path, data)
+    local ticket: recovery.Ticket = {bytes = link.read(path), consumed = false}
+    local input = recovery.restore(b.layout, b.child, ticket)
+    assert(recovery.save(b.layout, b.child, input) == data and ticket.consumed)
+    assert(not pcall(recovery.restore, b.layout, b.child, ticket))
+    print("file", a.target, b.target, name, a.reverse, b.reverse, #data, read(input, recovery.POINT))
+
+    return input
+end
+
+local function verify(
+    buffer: string,
+    status: integer,
+    result: integer,
+    commits: integer,
+    site: integer,
+    dropped: integer
+): nil
+    assert(read(buffer, 0) == status and read(buffer, 3) == result)
+    assert(read(buffer, 4) == site and read(buffer, recovery.COMMITS) == commits)
+    assert(read(buffer, 1) == (dropped >= 0 and 2 or 0) and read(buffer, 2) == (dropped >= 0 and 1 or 0))
+    if dropped >= 0 then
+        assert(read(buffer, recovery.TRACE) == dropped and read(buffer, recovery.TRACE + 1) == dropped + 42)
+    end
+    assert(read(buffer, recovery.MASK) == (status == task.WAITING and 1 or 0))
+end
+
+local function cross(a: Artifact, b: Artifact): nil
+    local function run(input: string, action: string): string
+        -- Poison original arguments. Resuming at entry would reuse them.
+        local output = launch(build(b, input, -1, -99, action))
+        return output
+    end
+
+    local zero = launch(build(a, empty, 0, -8, "pause"))
+    verify(zero, task.DONE, -8, 0, 0, -1)
+    local start = launch(build(a, empty, 3, -8, "pause"))
+    verify(start, task.WAITING, 0, 1, 0, -1)
+    local first = transfer(a, b, start, "yield")
+    verify(run(first, "resume"), task.DONE, -2, 6, 0, -1)
+    verify(run(first, "cancel"), task.CANCELLED, 0, 1, 0, 0)
+
+    -- Move through the child call, the next trip and a second suspended
+    -- call. Both the current partial value and rollback token must change.
+    local waiting = run(first, "pause")
+    assert(read(waiting, recovery.WORDS) == task.WAITING)
+    local nextTrip = launch(build(a, transfer(b, a, waiting, "child"), 0, 0, "pause"))
+    verify(nextTrip, task.WAITING, 0, 3, 0, -1)
+    local second = launch(build(a, nextTrip, 0, 0, "pause"))
+    verify(second, task.WAITING, 0, 4, 0, -1)
+    local nested = transfer(a, b, second, "nested")
+    verify(run(nested, "resume"), task.DONE, -2, 6, 0, -1)
+    local cancelled = run(nested, "cancel")
+    verify(cancelled, task.CANCELLED, 0, 4, 0, 1)
+    assert(read(cancelled, recovery.WORDS) == task.CANCELLED)
+    assert(run(cancelled, "resume") == cancelled)
+
+    local failing = launch(build(a, empty, 2, math.maxinteger, "pause"))
+    local child = launch(build(a, failing, 0, 0, "pause"))
+    verify(run(transfer(a, b, child, "overflow"), "resume"), task.OVERFLOW, 0, 2, 41, 0)
+    local late = launch(build(a, empty, 2, math.maxinteger - 2, "pause"))
+    verify(run(transfer(a, b, late, "late"), "resume"), task.OVERFLOW, 0, 4, 2, -1)
+end
+
+local function measure(a: Artifact): nil
+    local trips = pilot and 10000 or 2000000
+    local path = build(a, empty, trips, 0, "resume")
+    for round = 0, (pilot and 2 or 24) do
+        local replica = compile(a.target, false, round)
+        for i, entry in ipairs(a.revision.entries) do
+            assert(entry.code == replica.revision.entries[i].code)
+        end
+        local output, elapsed = launch(path)
+        verify(output, task.DONE, trips * (trips + 1) // 2, 2 * trips, 0, -1)
+        if round > 0 then
+            print("run", a.target, round, elapsed)
+        end
+    end
+end
+
+local arm = compile("arm64", false, 0)
+local intel = compile("x86_64", false, 0)
+cross(arm, intel)
+cross(intel, arm)
+cross(arm, compile("x86_64", true, 0))
+cross(intel, compile("arm64", true, 0))
+measure(arm)
+measure(intel)
