@@ -1,0 +1,209 @@
+-- Emit the checked block plan. A and B are x0/x1 or rax/rsi. The
+-- incoming frame pointer is x2 or rdx and is private to the encoder.
+import compiler.edit.allocation
+import compiler.edit.binary
+import compiler.edit.capacity
+import compiler.edit.cons
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.machine
+import compiler.edit.native
+import compiler.edit.task
+
+const word = binary.word
+const byte = string.char
+const FAILURE = -1
+const FINISH = -2
+
+local function stack(arm: boolean, slot: integer, reg: integer, load: boolean): string
+    if arm then
+        return word((load and 0xf94003e0 or 0xf90003e0) | (slot << 10) | reg)
+    end
+    local op = load and 0x8b or 0x89
+    if slot < 16 then
+        return byte(0x48, op, 0x44 + 8 * reg, 0x24, slot * 8)
+    end
+
+    return byte(0x48, op, 0x84 + 8 * reg, 0x24) .. word(slot * 8)
+end
+
+local function moves(f: machine.Function, list: {allocation.Move}): string
+    local arm = f.target == "arm64"
+    local b = arm and 1 or 6
+    local code = ""
+    for _, m in ipairs(list) do
+        local reg = m.dst == machine.B and b or 0
+        if m.src >= 0 then
+            code ..= stack(arm, m.src, reg, true)
+        elseif m.src < machine.B then
+            code ..= native.load(f.target, reg, assert(f.facts.literals[-3 - m.src]))
+        else
+            local src = m.src == machine.B and b or 0
+            if m.dst < 0 and src ~= reg then
+                code ..= arm and word(0xaa0003e0 | (src << 16) | reg) or byte(0x48, 0x89, 0xc0 + src * 8 + reg)
+            end
+            reg = src
+        end
+        if m.dst >= 0 then
+            code ..= stack(arm, m.dst, reg, false)
+        end
+    end
+
+    return code
+end
+
+local function frame(arm: boolean, bytes_: integer, calls: boolean): (string, string)
+    if arm then
+        local enter = calls and binary.words({0xa9bf7bfd, 0x910003fd}) or ""
+        local leave = calls and word(0xa8c17bfd) or ""
+        if bytes_ > 0 then
+            enter ..= word(0xd10003ff | (bytes_ << 10))
+            leave = word(0x910003ff | (bytes_ << 10)) .. leave
+        end
+        return enter, leave .. word(0xd65f03c0)
+    end
+    local arg = byte(0x48, 0x89, 0xf8)
+    if bytes_ == 0 then
+        return arg, byte(0xc3)
+    end
+
+    return byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(bytes_) .. arg, byte(0xc9, 0xc3)
+end
+
+local function arithmetic(arm: boolean, ins: machine.Instruction): string
+    local n = ins.immediate
+    local add = ins.kind == flow.ADD
+    if arm then
+        if n ~= nil then
+            return word((add and 0xb1000000 or 0xf100001f) | (n << 10))
+        end
+        return word(add and 0xab010000 or 0xeb01001f)
+    end
+    if n ~= nil then
+        return byte(0x48, 0x83, add and 0xc0 or 0xf8, n & 255)
+    end
+
+    return byte(0x48, add and 0x01 or 0x39, 0xf0)
+end
+
+-- Intern edge programs by destination and exact ordered moves. The
+-- offset keeps literal references and registers distinct from stack words.
+local function edgeKey(index: cons.Index, list: {allocation.Move}, dest: integer): integer
+    local id = cons.intern(index, 0, dest, 0, #index.keys + 1)
+    for i = #list, 1, -1 do
+        local m = list[i]
+        id = cons.intern(index, m.src + 64, m.dst, id, #index.keys + 1)
+    end
+
+    return id
+end
+
+export function encode(f: machine.Function, p: allocation.Plan, base: integer, slots: native.Slots): native.Fragment
+    local arm = f.target == "arm64"
+    local enter, leave = frame(arm, p.bytes, f.facts.calls)
+    local parts: {string}, patches: {native.Patch}, labels: {[integer]: integer} = {enter}, {}, {}
+    local sites: {integer}, split: {integer}, shared: {[integer]: integer} = {}, {}, {}
+    local edges = f.graph.body.edges
+    local index = cons.new({left = capacity.WORK}, false)
+    local tests: integer, branches: integer = 0, 0
+
+    local function put(s: string): nil
+        parts[#parts + 1] = s
+    end
+
+    local function patch(to: integer, order: string, invert: boolean, callee: string): nil
+        patches[
+            #patches + 1
+        ] = {index = #parts + 1, to = to, order = order, invert = invert, callee = callee, call = callee ~= ""}
+        put(string.rep("\0", arm and 4 or (callee == "" and 2 or 5)))
+        branches += 1
+    end
+
+    local function target(e: integer): integer
+        local dest = edges[e] + 1
+        if #p.edges[e] == 0 then
+            return dest
+        end
+        local key = edgeKey(index, p.edges[e], dest)
+        if shared[key] == nil then
+            split[#split + 1] = e
+            shared[key] = #f.blocks + #split
+        end
+
+        return assert(shared[key])
+    end
+
+    if f.facts.calls then
+        put(stack(arm, p.words, 2, false))
+    end
+    for id, block in ipairs(f.blocks) do
+        labels[id] = #parts + 1
+        for j, ins in ipairs(block) do
+            put(moves(f, p.blocks[id][j].moves))
+            if ins.kind == flow.ADD then
+                sites[#sites + 1] = ins.site
+                put(arithmetic(arm, ins))
+                patch(FINISH - #sites, "overflow", false, "")
+            elseif ins.kind == ir.CALL then
+                if not arm then
+                    put(byte(0x48, 0x89, 0xc7))
+                end
+                patch(0, "", false, ins.name)
+                put(stack(arm, p.words, 2, true))
+            elseif ins.kind == ir.RETURN then
+                put(native.load(f.target, arm and 1 or 6, task.DONE))
+                patch(FINISH, "", false, "")
+            elseif ins.kind == ir.BRANCH then
+                tests += 1
+                local yes, no = target(ins.edge), target(ins.edge + 1)
+                put(arithmetic(arm, ins))
+                if yes == id + 1 and id < #f.blocks then
+                    patch(no, ins.name, true, "")
+                else
+                    patch(yes, ins.name, false, "")
+                    if no ~= id + 1 or id == #f.blocks then
+                        patch(no, "", false, "")
+                    end
+                end
+            else
+                put(moves(f, p.edges[ins.edge]))
+                local dest = edges[ins.edge] + 1
+                if dest ~= id + 1 then
+                    patch(dest, "", false, "")
+                end
+            end
+        end
+    end
+    for i, e in ipairs(split) do
+        labels[#f.blocks + i] = #parts + 1
+        put(moves(f, p.edges[e]))
+        patch(edges[e] + 1, "", false, "")
+    end
+    for i, site in ipairs(sites) do
+        labels[FINISH - i] = #parts + 1
+        put(native.load(f.target, 0, site))
+        if i < #sites then
+            patch(FAILURE, "", false, "")
+        end
+    end
+    if #sites > 0 then
+        labels[FAILURE] = #parts + 1
+        put(arm and word(0xf9001040) or byte(0x48, 0x89, 0x42, 32))
+        put(native.load(f.target, 0, 0))
+        put(native.load(f.target, arm and 1 or 6, task.OVERFLOW))
+    end
+    labels[FINISH] = #parts + 1
+    put(arm and binary.words({0xf9000c40, 0xf9000041}) or byte(0x48, 0x89, 0x42, 24, 0x48, 0x89, 0x32))
+    put(leave)
+    local code = native.resolve(f.target, parts, labels, patches, base, slots)
+    assert(#code <= 1024, "machine fragment outgrew its development slot")
+
+    return {
+        code = code,
+        nodes = #f.blocks + #split,
+        tests = tests,
+        comparisons = tests,
+        branches = branches,
+        exhausted = false
+    }
+end

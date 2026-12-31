@@ -1,5 +1,10 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
+import compiler.edit.allocation
+import compiler.edit.control
+import compiler.edit.loopexamples
+import compiler.edit.locationcheck
+import compiler.edit.machine
 import compiler.edit.binary
 import compiler.edit.cleanup
 import compiler.edit.decisions
@@ -811,6 +816,82 @@ function M.fourBitRewriteDomains(): nil
 
     assert(grouping("local a = x + 1 return a + -1") == nil)
     assert(grouping("local a = 1 + -1 return x + a") == 7)
+end
+
+local function weight(name: string, i: integer): integer
+    assert(name == "weight")
+    return i == 7 and 14 or i
+end
+
+function M.loopDominanceAndSimultaneousBindings(): nil
+    local total, swap, frequent = loopexamples.total(), loopexamples.swap(), loopexamples.frequent()
+    for n = -2, 24 do
+        local count = math.max(0, n)
+        local sum = count * (count - 1) // 2
+        for k = -1, 9 do
+            assert(control.evaluate(total, n, k, weight) == sum + (n > 7 and k == 7 and 7 or 0))
+            assert(control.evaluate(swap, n, k, weight) == (count % 2 == 0 and k or -7))
+            assert(control.evaluate(frequent, n, k, weight) == sum + count * k + (n > 7 and 7 or 0))
+        end
+    end
+    local _, first = control.evaluate(frequent, 2, math.maxinteger, weight)
+    local _, second = control.evaluate(frequent, 3, math.maxinteger // 3, weight)
+    assert(first == 1 and second == 2)
+    total.arguments[8][1] = 8
+    assert(not pcall(control.verify, total, {weight = 1}))
+    swap.arguments[4][1] = 7
+    assert(not pcall(control.verify, swap, {}))
+    assert(not pcall(control.verify, frequent, {weight = 2}))
+end
+
+local function allocated(g: control.Graph, target: native.Target): (machine.Function, allocation.Plan)
+    local f = machine.select(g, target, control.verify(g, {weight = 1}))
+    local p = allocation.allocate(f)
+    locationcheck.check(f, p)
+    return f, p
+end
+
+local function checkMachine(target: native.Target): nil
+    local g = loopexamples.total()
+    local f, p = allocated(g, target)
+    assert(machine.listing(f):find("checked.add v4, #1 overflow@3", 1, true))
+    p.blocks[6][1].dst = machine.B
+    assert(not pcall(locationcheck.check, f, p))
+    local swap, cycle = allocated(loopexamples.swap(), target)
+    assert(cycle.words == #swap.graph.body.types + 1)
+    table.remove(cycle.edges[4])
+    assert(not pcall(locationcheck.check, swap, cycle))
+    local call, spill = allocated(loopexamples.frequent(), target)
+    local moves = spill.blocks[3][2].moves
+    assert(moves[1].dst == 6)
+    table.remove(moves, 1)
+    assert(not pcall(locationcheck.check, call, spill))
+    local tied = flow.lower(source.parse("export function f(x: i64): i64 local a = x + 1 return a + x end")[1])
+    local reuse, preserve = allocated(control.straight(tied), target)
+    table.remove(preserve.blocks[1][1].moves, 1)
+    assert(not pcall(locationcheck.check, reuse, preserve))
+    local dead = flow.lower(source.parse("export function f(x: i64, y: i64): i64 local a = x + 1 return y end")[1])
+    local unused, drop = allocated(control.straight(dead), target)
+    assert(drop.words == 0 and unused.blocks[1][1].site == flow.site(dead, 2))
+    local plan = allocation.allocate(call)
+    plan.bytes -= 8
+    assert(not pcall(locationcheck.check, call, plan))
+    for _, graph in ipairs({g, loopexamples.swap(), loopexamples.frequent()}) do
+        local job: selection.GraphJob = {
+            graph = graph,
+            target = target,
+            leaves = {weight = 1},
+            base = 1024,
+            slots = {weight = 2048}
+        }
+        local a, b = selection.selectGraph(job), selection.selectGraph(job)
+        assert(a.fragment.code == b.fragment.code and #a.fragment.code < 1024)
+    end
+end
+
+function M.checkMachineLocationsAndEdges(): nil
+    checkMachine("arm64")
+    checkMachine("x86_64")
 end
 
 return M

@@ -1,0 +1,125 @@
+-- Locations >= 0 name private stack words. A and B are the two
+-- allocatable registers. Smaller negative numbers name rematerializations.
+import compiler.edit.ir
+import compiler.edit.machine
+
+const A = machine.A
+const B = machine.B
+export type Move = {
+    src: integer,
+    dst: integer
+}
+export type Step = {
+    moves: {Move},
+    left: integer,
+    right: integer,
+    dst: integer
+}
+export type Plan = {
+    blocks: {{Step}},
+    edges: {{Move}},
+    words: integer,
+    bytes: integer
+}
+
+local function source(f: machine.Function, v: integer): integer
+    return f.facts.literals[v] ~= nil and -3 - v or v
+end
+
+local function move(p: Plan, moves: {Move}, src: integer, dst: integer): nil
+    moves[#moves + 1] = {src = src, dst = dst}
+    p.words = math.max(p.words, src + 1, dst + 1)
+end
+
+-- Emit an edge's parallel assignment in isolation. When every remaining
+-- destination is still a source, save one old word to break that cycle.
+local function parallel(f: machine.Function, p: Plan, e: integer): {Move}
+    local g = f.graph
+    local params = g.parameters[g.body.edges[e] + 1]
+    local pending: {Move}, moves: {Move} = {}, {}
+    local scratch = #g.body.types
+    for j, v in ipairs(g.arguments[e]) do
+        if params[j] ~= v then
+            pending[#pending + 1] = {src = source(f, v), dst = params[j]}
+        end
+    end
+    while #pending > 0 do
+        local used: {[integer]: boolean} = {}
+        for _, m in ipairs(pending) do
+            used[m.src] = true
+        end
+        local count = #pending
+        for i = count, 1, -1 do
+            local m = pending[i]
+            if not used[m.dst] then
+                move(p, moves, m.src, m.dst)
+                table.remove(pending, i)
+            end
+        end
+        if count == #pending then
+            local victim = pending[1].dst
+            move(p, moves, victim, scratch)
+            for _, m in ipairs(pending) do
+                if m.src == victim then
+                    m.src = scratch
+                end
+            end
+        end
+    end
+
+    return moves
+end
+
+local function block(f: machine.Function, p: Plan, id: integer): {Step}
+    local code: {Step} = {}
+    local a: integer = id == 1 and 0 or -1
+    local b: integer = id == 1 and f.graph.body.arity == 2 and 1 or -1
+    local saved: integer = id == 1 and 0 or f.facts.incoming[id]
+    for j, ins in ipairs(f.blocks[id]) do
+        local moves: {Move} = {}
+        local x, y = ins.x, ins.immediate == nil and ins.y or -1
+
+        local function save(reg: integer, v: integer, replace: boolean, other: integer): nil
+            if v >= 0 and saved & (1 << v) == 0 and f.facts.literals[v] == nil then
+                if (replace and other == v) or ins.after & (1 << v) ~= 0 and (replace or ins.edge > 0) then
+                    move(p, moves, reg, v)
+                    saved = saved | (1 << v)
+                end
+            end
+        end
+
+        save(A, a, (x >= 0 and a ~= x) or ins.result >= 0, y)
+        save(B, b, (y >= 0 and b ~= y) or ins.kind == ir.CALL, x)
+        if x >= 0 and a ~= x then
+            move(p, moves, b == x and B or source(f, x), A)
+            a = x
+        end
+        if y >= 0 and b ~= y then
+            move(p, moves, a == y and A or source(f, y), B)
+            b = y
+        end
+        if ins.kind == ir.CALL then
+            b = -1
+        end
+        if ins.result >= 0 then
+            a = ins.result
+        end
+        code[j] = {moves = moves, left = x >= 0 and A or 0, right = y >= 0 and B or 0, dst = ins.result >= 0 and A or 0}
+    end
+
+    return code
+end
+
+export function allocate(f: machine.Function): Plan
+    local p: Plan = {blocks = {}, edges = {}, words = 0, bytes = 0}
+    for i = 1, #f.blocks do
+        p.blocks[i] = block(f, p, i)
+    end
+    for e = 1, #f.graph.body.edges do
+        p.edges[e] = parallel(f, p, e)
+    end
+    -- Save the caller's logical frame pointer outside the spill area.
+    p.bytes = ((p.words + (f.facts.calls and 1 or 0) + 1) // 2) * 16
+
+    return p
+end
