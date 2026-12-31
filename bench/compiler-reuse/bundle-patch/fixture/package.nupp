@@ -1,5 +1,0 @@
-return Manifest(
-    edition = 1,
-    include = {"src"},
-    build = {kind = "binary", stub = "nupp", entries = {"src/main.nupp"}, output = "build/demo"}
-)

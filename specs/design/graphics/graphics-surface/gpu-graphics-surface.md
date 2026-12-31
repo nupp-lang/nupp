@@ -163,7 +163,7 @@ The GG-1 decision record states which of these each transport requires.
 
 On the browser, ordering is part of correctness. `handleBrowserEffects`
 currently settles the requests of one yielded batch through `Promise.all`
-(`runtime/wasm/app-runtime.mjs`), so resource creation, release and submit
+(the app runtime of the removed `runtime/wasm` host), so resource creation, release and submit
 can otherwise overtake one another across coroutines. Every GPU operation
 for one context (create, write, release, packet replay, submit, acquire and
 present) is appended to a per-context promise queue in effect-arrival
@@ -697,8 +697,8 @@ built from it, so the registration carries a lifetime obligation and never
 hands out an unretained handle.
 
 **The browser needs launch-protocol work.** The app runs in a Worker, and
-`runtime/wasm/browser-entry.mjs` posts its `run` message with no transfer
-list; `canvas` does not appear anywhere in `runtime/wasm/*.mjs`. A
+the browser entry of the removed `runtime/wasm` host posted its `run` message
+with no transfer list, and `canvas` appeared nowhere in that host. A
 canvas selector cannot resolve in a Worker. The HTML model requires
 transferring an `OffscreenCanvas` into the Worker on the transfer list. GG-6
 adds that documented host contract.
