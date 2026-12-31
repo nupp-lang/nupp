@@ -45,7 +45,7 @@ export type Edits = {
     --- Replaces a complete type annotation with a primitive name.
     typeFix: function(target: any, replacement: string): any?,
 
-    --- An edit adding a require where this file keeps them.
+    --- An edit adding an import where this file keeps them.
     requireEdit: function(name: string, moduleName: string): any?,
 
     --- The local this file already binds a module to, and whether a top-level require
@@ -232,15 +232,32 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
         })
     end
 
-    --- The top-level `local <name> = require("<module>")` statements, in source order,
-    --- as {stat, name, module}. Read syntactically: a fix needs to know what this file
-    --- has already written, which is true whether or not the module resolves.
+    --- The top-level `import <module>` and `local <name> = require("<module>")`
+    --- statements, in source order, as {stat, name, module}. Read syntactically: a fix
+    --- needs to know what this file has already written, which is true whether or not
+    --- the module resolves.
     local function topLevelRequires(): {any}
         local found = {}
         for _, block in ipairs(syntaxfields.Chunk.blocks(view, result.root) or {}) do
             for _, stat in ipairs(syntaxfields.Block.stats(view, block) or {}) do
                 local local_ = syntaxfields.LocalStmt.is(view, stat)
                 local names = local_ and syntaxfields.LocalStmt.names(view, stat) or nil
+                local importPath = local_
+                    and syntaxfields.LocalStmt.importTok(view, stat)
+                    and syntaxfields.LocalStmt.importPath(view, stat)
+                    or nil
+                if importPath and #importPath > 0 then
+                    local parts: {string} = {}
+                    for index, part in ipairs(importPath) do
+                        parts[index] = part.text
+                    end
+                    -- `import a.b.{T}` binds types only, so it gives the module no
+                    -- name.
+                    local last = parts[#parts]
+                    local whole = names ~= nil and #names == 1 and names[1].text == last
+                    found[#found + 1] = {stat = stat, name = whole and last or nil, module = table.concat(parts, ".")}
+                    continue
+                end
                 local exprs = local_ and syntaxfields.LocalStmt.exprs(view, stat) or nil
                 local expr = local_ and #(names or {}) == 1 and exprs and #exprs == 1 and exprs[1] or nil
                 local callee = expr and syntaxfields.Call.is(view, expr) and syntaxfields.Call.obj(view, expr) or nil
@@ -268,11 +285,15 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
         return found
     end
 
-    --- An edit adding `local <name> = require("<module>")` where this file keeps its
-    --- requires: after the last one, or on the first statement's own line when there
-    --- are none, never above the header comment that statement carries as trivia.
+    --- An edit adding `import <module>` where this file keeps its imports: after the
+    --- last one, or on the first statement's own line when there are none, never above
+    --- the header comment that statement carries as trivia. An import binds the last
+    --- name of its path, so there is no edit for any other name.
     function self.requireEdit(name: string, moduleName: string): any?
-        local line = ("local %s = require(%q)"):format(name, moduleName)
+        if (moduleName:match("([^.]+)$")) ~= name then
+            return nil
+        end
+        local line = "import " .. moduleName
         local requires = topLevelRequires()
         local after = requires[#requires]
         if after then
@@ -295,7 +316,7 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
     --- The local this file already binds `moduleName` to, if it binds one.
     function self.requiredAs(moduleName: string): string?
         for _, entry in ipairs(topLevelRequires()) do
-            if entry.module == moduleName then
+            if entry.module == moduleName and entry.name ~= nil then
                 return entry.name
             end
         end
@@ -346,7 +367,7 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
         for _, moduleName in ipairs(candidates) do
             local edit = self.requireEdit(name, moduleName)
             if edit then
-                fixes[#fixes + 1] = self.fix(("require(%q)"):format(moduleName), edit)
+                fixes[#fixes + 1] = self.fix("import " .. moduleName, edit)
             end
         end
         local quoted = {}
@@ -354,11 +375,11 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
             quoted[i] = ("%q"):format(moduleName)
         end
         if #candidates == 1 then
-            return ("%q names a project module; require(%s) to use it"):format(name, quoted[1]), true, fixes
+            return ("%q names a project module; import %s to use it"):format(name, candidates[1]), true, fixes
         end
 
         return (
-            "%q names project modules %s; require the one you mean"
+            "%q names project modules %s; import the one you mean"
         ):format(name, table.concat(quoted, ", ")), true, fixes
     end
 
