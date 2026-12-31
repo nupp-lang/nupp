@@ -547,13 +547,13 @@ end
 
 require("nupp.io.internal.bytes").readercompat(Reader as table)
 
-function Reader.unread(self, bytes: string): nil
+function Reader.unread(self: Reader, bytes: string): nil
     self.pending = bytes .. self.pending
     self.eof = false
 end
 
 -- Only a timed poll creates the two cells captured by the readiness callback.
-function Reader.pollUntil(borrows self, wanted: integer, timeoutms: integer): (string?, boolean)
+function Reader.pollUntil(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
     local chunk: string? = nil
     local ended = false
     await(
@@ -576,7 +576,7 @@ function Reader.pollUntil(borrows self, wanted: integer, timeoutms: integer): (s
     return chunk, ended
 end
 
-function Reader.takeNow(self, wanted: integer): (string?, boolean)
+function Reader.takeNow(self: Reader, wanted: integer): (string?, boolean)
     if not self.closed and #self.pending > 0 then
         local result = self.pending:sub(1, wanted)
         self.pending = self.pending:sub(#result + 1)
@@ -1030,7 +1030,7 @@ function Process.close(self): (boolean?, string?, integer?)
     return blockingFileCall(self.state, Process.closeFile, self)
 end
 
-function Process.closeFile(borrows self): (boolean?, string?, integer?)
+function Process.closeFile(borrows self: Process): (boolean?, string?, integer?)
     if self.state.reaped then
         error("attempt to use a closed file", 2)
     end
@@ -1060,7 +1060,7 @@ function Process.closeFile(borrows self): (boolean?, string?, integer?)
     return ended.exitcode == 0 and true or nil, "exit", ended.exitcode
 end
 
-function Process._drop(takes self): nil
+function Process._drop(takes self: Process): nil
     self:teardown()
     if self.stdin ~= nil then
         self.stdin:close()
@@ -1073,7 +1073,7 @@ function Process._drop(takes self): nil
     end
 end
 
-function Process.teardown(borrows self): nil
+function Process.teardown(borrows self: Process): nil
     local state = self.state
     if state.reaped then
         return

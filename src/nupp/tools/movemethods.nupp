@@ -424,6 +424,14 @@ function Reading.respell(self, whole: any, stat: any, owner: Owner, annotations:
     local isInterface = owner.declaration.declKind == "interface"
     local written = spelling()
     local implicit = path.method ~= nil and not body.explicitReceiver
+    -- Privacy is a field's: a function whose `@private` signature the block lists stays
+    -- as it is written, typed receiver and all.
+    for _, entry in ipairs(outsidemembers.listed(owner.declaration, token.text)) do
+        if annotated(annotationsOf(entry), "private") then
+            self:leave(firstToken(stat), name, "its @private signature is a field of the type")
+            return
+        end
+    end
     local why = receive(body, owner, written, implicit) or dropRepeated(body, owner, written)
     local signature: string? = nil
     if why == nil and isInterface and #outsidemembers.listed(owner.declaration, token.text) == 0 then
