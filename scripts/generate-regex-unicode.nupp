@@ -1,6 +1,6 @@
 -- Write the regex engine's Unicode tables from the pinned Unicode 18.0.0 UCD.
 --
---     lua scripts/generate-regex-unicode.lua UCD_DIRECTORY > src/regex/internal/unicodedata.nupp
+--     ./bin/nupp run scripts/generate-regex-unicode.nupp UCD_DIRECTORY > src/regex/internal/unicodedata.nupp
 --     ./bin/nupp fmt --write src/regex/internal/unicodedata.nupp
 --
 -- UCD_DIRECTORY is an unpacked UCD.zip: the general categories, scripts,
@@ -20,9 +20,15 @@
 -- The script reads its input with plain string searches only.
 local VERSION = "18.0.0"
 local ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+/"
-local root = assert(arg[1], "usage: lua scripts/generate-regex-unicode.lua UCD_DIRECTORY")
+local root = assert(io.cli.args[1], "usage: ./bin/nupp run scripts/generate-regex-unicode.nupp UCD_DIRECTORY")
 
-local function trim(text)
+--- An inclusive range of scalars: its first and its last.
+local type Range = {number}
+
+local type RangeMap = {[string]: {Range}}
+local type NameMap = {[string]: string}
+
+local function trim(text: string): string
     local first, last = 1, #text
     while first <= last and text:byte(first) <= 32 do
         first = first + 1
@@ -36,7 +42,7 @@ end
 
 -- The fields of a data line with its comment removed, or nil for a line that
 -- holds none.
-local function fields(line)
+local function fields(line: string): {string}?
     local hash = line:find("#", 1, true)
     if hash then
         line = line:sub(1, hash - 1)
@@ -44,7 +50,7 @@ local function fields(line)
     if trim(line) == "" then
         return nil
     end
-    local out = {}
+    local out: {string} = {}
     local at = 1
     while true do
         local semicolon = line:find(";", at, true)
@@ -59,22 +65,29 @@ local function fields(line)
     return out
 end
 
-local function bounds(field)
+local function hex(digits: string): number
+    local value = tonumber(digits, 16)
+    assert(value ~= nil, digits)
+
+    return value
+end
+
+local function bounds(field: string): number, number
     local dots = field:find("..", 1, true)
-    local first, last
+    local first: number, last: number
     if dots then
-        first = tonumber(field:sub(1, dots - 1), 16)
-        last = tonumber(field:sub(dots + 2), 16)
+        first = hex(field:sub(1, dots - 1))
+        last = hex(field:sub(dots + 2))
     else
-        first = tonumber(field, 16)
+        first = hex(field)
         last = first
     end
-    assert(first and last and first <= last and last <= 0x10ffff, field)
+    assert(first <= last and last <= 0x10ffff, field)
 
     return first, last
 end
 
-local function each(path, visit)
+local function each(path: string, visit: function(parts: {string}): nil): nil
     local file = assert(io.open(root .. "/" .. path, "r"))
     local header = assert(file:read("l"))
     local base = path
@@ -87,12 +100,12 @@ local function each(path, visit)
         slash = found
     end
     base = base:sub(slash + 1, #base - 4)
-    local versioned = header:find(base .. "-" .. VERSION .. ".txt", 1, true)
+    local versioned = header:find(base .. "-" .. VERSION .. ".txt", 1, true) ~= nil
     -- The emoji data names its version on a later line instead.
     if not versioned and header:find(base .. ".txt", 1, true) then
         for _ = 1, 8 do
             local line = file:read("l") or ""
-            versioned = versioned or line:find("Version: " .. VERSION, 1, true)
+            versioned = versioned or line:find("Version: " .. VERSION, 1, true) ~= nil
         end
     end
     assert(versioned, "wrong Unicode version in " .. path)
@@ -105,20 +118,31 @@ local function each(path, visit)
     assert(file:close())
 end
 
-local function add(ranges, first, last)
+local function add(ranges: {Range}, first: number, last: number): nil
     ranges[#ranges + 1] = {first, last}
+end
+
+-- The ranges `map` holds under `name`, which it holds from now on.
+local function under(map: RangeMap, name: string): {Range}
+    local ranges = map[name]
+    if ranges == nil then
+        ranges = {}
+        map[name] = ranges
+    end
+
+    return ranges
 end
 
 local SURROGATE_FIRST, SURROGATE_LAST = 0xd800, 0xdfff
 
 -- Sorted, merged and without surrogates, which no scalar set holds.
-local function canonical(ranges)
-    table.sort(ranges, function(left, right)
+local function canonical(ranges: {Range}): {Range}
+    table.sort(ranges, function(left: Range, right: Range): boolean
         return left[1] < right[1]
     end)
-    local merged = {}
+    local merged: {Range} = {}
     for _, range in ipairs(ranges) do
-        local pieces = {}
+        local pieces: {Range} = {}
         if range[2] < SURROGATE_FIRST or range[1] > SURROGATE_LAST then
             pieces[1] = range
         else
@@ -142,9 +166,9 @@ local function canonical(ranges)
     return merged
 end
 
-local function complement(ranges)
-    local out = {}
-    local next = 0
+local function complement(ranges: {Range}): {Range}
+    local out: {Range} = {}
+    local next: number = 0
     for _, range in ipairs(ranges) do
         if range[1] > next then
             add(out, next, range[1] - 1)
@@ -158,7 +182,7 @@ local function complement(ranges)
     return canonical(out)
 end
 
-local function number(out, value)
+local function number(out: {string}, value: number): nil
     assert(value >= 0)
     repeat
         local digit = value % 32
@@ -170,9 +194,9 @@ local function number(out, value)
     until value == 0
 end
 
-local function encodeRanges(ranges)
-    local out = {}
-    local previous = -1
+local function encodeRanges(ranges: {Range}): string
+    local out: {string} = {}
+    local previous: number = -1
     for _, range in ipairs(ranges) do
         number(out, range[1] - previous - 1)
         number(out, range[2] - range[1])
@@ -184,8 +208,8 @@ end
 
 -- The loose name a lookup compares: lowercase, without spaces, underscores
 -- or hyphens.
-local function loose(name)
-    local out = {}
+local function loose(name: string): string
+    local out: {string} = {}
     for at = 1, #name do
         local byte = name:byte(at)
         if byte >= 65 and byte <= 90 then
@@ -199,28 +223,26 @@ local function loose(name)
 end
 
 -- General categories, kept as their two-letter leaves.
-local categories = {}
-each("extracted/DerivedGeneralCategory.txt", function(parts)
+local categories: RangeMap = {}
+each("extracted/DerivedGeneralCategory.txt", function(parts: {string}): nil
     local first, last = bounds(parts[1])
     local name = parts[2]
-    categories[name] = categories[name] or {}
-    add(categories[name], first, last)
+    add(under(categories, name), first, last)
 end)
-categories.Cs = nil
+categories["Cs"] = nil
 
 -- Scripts by long name, with the short-name map ScriptExtensions.txt needs.
-local scripts = {}
-each("Scripts.txt", function(parts)
+local scripts: RangeMap = {}
+each("Scripts.txt", function(parts: {string}): nil
     local first, last = bounds(parts[1])
     local name = parts[2]
-    scripts[name] = scripts[name] or {}
-    add(scripts[name], first, last)
+    add(under(scripts, name), first, last)
 end)
 
-local categoryAliases = {}
-local scriptAliases = {}
-local longScript = {}
-each("PropertyValueAliases.txt", function(parts)
+local categoryAliases: NameMap = {}
+local scriptAliases: NameMap = {}
+local longScript: NameMap = {}
+each("PropertyValueAliases.txt", function(parts: {string}): nil
     if parts[1] == "gc" then
         local short = parts[2]
         for at = 2, #parts do
@@ -239,7 +261,7 @@ categoryAliases[loose("Surrogate")] = nil
 
 -- Every assigned scalar has a script; the rest are Unknown.
 do
-    local all = {}
+    local all: {Range} = {}
     for _, ranges in pairs(scripts) do
         for _, range in ipairs(ranges) do
             all[#all + 1] = {range[1], range[2]}
@@ -250,9 +272,9 @@ end
 
 -- Script extensions: the scalars listed, and for each script the listed
 -- scalars whose list names it.
-local listed = {}
-local extras = {}
-each("ScriptExtensions.txt", function(parts)
+local listed: {Range} = {}
+local extras: RangeMap = {}
+each("ScriptExtensions.txt", function(parts: {string}): nil
     local first, last = bounds(parts[1])
     add(listed, first, last)
     local list = parts[2]
@@ -262,22 +284,20 @@ each("ScriptExtensions.txt", function(parts)
         local short = list:sub(at, space - 1)
         if short ~= "" then
             local long = assert(longScript[short], short)
-            extras[long] = extras[long] or {}
-            add(extras[long], first, last)
+            add(under(extras, long), first, last)
         end
         at = space + 1
     end
 end)
 
 -- Binary properties: two-field lines of the property files.
-local properties = {}
+local properties: RangeMap = {}
 
-local function binary(parts)
+local function binary(parts: {string}): nil
     if #parts == 2 then
         local first, last = bounds(parts[1])
         local name = parts[2]
-        properties[name] = properties[name] or {}
-        add(properties[name], first, last)
+        add(under(properties, name), first, last)
     end
 end
 
@@ -286,8 +306,8 @@ each("DerivedCoreProperties.txt", binary)
 each("emoji/emoji-data.txt", binary)
 each("extracted/DerivedBinaryProperties.txt", binary)
 
-local propertyAliases = {}
-each("PropertyAliases.txt", function(parts)
+local propertyAliases: NameMap = {}
+each("PropertyAliases.txt", function(parts: {string}): nil
     local long = parts[2]
     if properties[long] then
         for at = 1, #parts do
@@ -306,17 +326,16 @@ local BREAKS = {
     {short = "WB", long = "Word_Break", path = "auxiliary/WordBreakProperty.txt"},
     {short = "SB", long = "Sentence_Break", path = "auxiliary/SentenceBreakProperty.txt"},
 }
-local breaks = {}
-local breakNames = {}
-local breakValueAliases = {}
+local breaks: {[string]: RangeMap} = {}
+local breakNames: NameMap = {}
+local breakValueAliases: {[string]: NameMap} = {}
 for _, entry in ipairs(BREAKS) do
-    local values = {}
-    each(entry.path, function(parts)
+    local values: RangeMap = {}
+    each(entry.path, function(parts: {string}): nil
         local first, last = bounds(parts[1])
-        values[parts[2]] = values[parts[2]] or {}
-        add(values[parts[2]], first, last)
+        add(under(values, parts[2]), first, last)
     end)
-    local all = {}
+    local all: {Range} = {}
     for _, ranges in pairs(values) do
         for _, range in ipairs(ranges) do
             all[#all + 1] = {range[1], range[2]}
@@ -326,23 +345,27 @@ for _, entry in ipairs(BREAKS) do
     breaks[entry.long] = values
     breakNames[loose(entry.short)] = entry.long
     breakNames[loose(entry.long)] = entry.long
-    breakValueAliases[entry.long] = {}
 end
-each("PropertyValueAliases.txt", function(parts)
+each("PropertyValueAliases.txt", function(parts: {string}): nil
     for _, entry in ipairs(BREAKS) do
         if parts[1] == entry.short then
+            local aliases = breakValueAliases[entry.long]
+            if aliases == nil then
+                aliases = {}
+                breakValueAliases[entry.long] = aliases
+            end
             local long = parts[3]
             for at = 2, #parts do
-                breakValueAliases[entry.long][loose(parts[at])] = long
+                aliases[loose(parts[at])] = long
             end
         end
     end
 end)
 
 -- Simple case folding orbits: scalars joined whenever one folds to another.
-local parent = {}
+local parent: {[number]: number} = {}
 
-local function find(scalar)
+local function find(scalar: number): number
     local at = scalar
     while parent[at] and parent[at] ~= at do
         at = parent[at]
@@ -351,7 +374,7 @@ local function find(scalar)
     return at
 end
 
-local function union(left, right)
+local function union(left: number, right: number): nil
     parent[left] = parent[left] or left
     parent[right] = parent[right] or right
     local a, b = find(left), find(right)
@@ -364,31 +387,34 @@ local function union(left, right)
     end
 end
 
-each("CaseFolding.txt", function(parts)
+each("CaseFolding.txt", function(parts: {string}): nil
     local status = parts[2]
     if status == "C" or status == "S" then
-        union(tonumber(parts[1], 16), tonumber(parts[3], 16))
+        union(hex(parts[1]), hex(parts[3]))
     end
 end)
-local orbits = {}
+local orbits: {[number]: {number}} = {}
 for scalar in pairs(parent) do
     local leader = find(scalar)
-    orbits[leader] = orbits[leader] or {}
     local members = orbits[leader]
+    if members == nil then
+        members = {}
+        orbits[leader] = members
+    end
     members[#members + 1] = scalar
 end
-local leaders = {}
+local leaders: {number} = {}
 for leader, members in pairs(orbits) do
     table.sort(members)
     leaders[#leaders + 1] = leader
 end
 table.sort(leaders)
 
-local function encodeFolds()
-    local out = {}
-    local previous = -1
+local function encodeFolds(): string
+    local out: {string} = {}
+    local previous: number = -1
     for _, leader in ipairs(leaders) do
-        local members = orbits[leader]
+        local members = orbits[leader] or {}
         assert(members[1] == leader and #members >= 2)
         number(out, #members - 2)
         number(out, leader - previous - 1)
@@ -401,8 +427,8 @@ local function encodeFolds()
     return table.concat(out)
 end
 
-local function sortedKeys(map)
-    local keys = {}
+local function sortedKeys<V>(map: {[string]: V}): {string}
+    local keys: {string} = {}
     for key in pairs(map) do
         keys[#keys + 1] = key
     end
@@ -411,7 +437,7 @@ local function sortedKeys(map)
     return keys
 end
 
-local function key(name)
+local function key(name: string): string
     local plain = true
     for at = 1, #name do
         local byte = name:byte(at)
@@ -428,8 +454,8 @@ local function key(name)
     return "[" .. string.format("%q", name) .. "]"
 end
 
-local function chunks(text)
-    local out = {}
+local function chunks(text: string): {string}
+    local out: {string} = {}
     local width = 96
     for at = 1, #text, width do
         out[#out + 1] = text:sub(at, at + width - 1)
@@ -438,7 +464,7 @@ local function chunks(text)
     return out
 end
 
-local function writeString(text, indent)
+local function writeString(text: string, indent: string): nil
     local pieces = chunks(text)
     if #pieces <= 1 then
         io.write("\"", text, "\"")
@@ -451,17 +477,17 @@ local function writeString(text, indent)
     io.write(indent, "})")
 end
 
-local function writeRangeMap(name, map)
+local function writeRangeMap(name: string, map: RangeMap): nil
     io.write("\nexport const ", name, ": {[string]: string} = {\n")
     for _, entry in ipairs(sortedKeys(map)) do
         io.write("    ", key(entry), " = ")
-        writeString(encodeRanges(canonical(map[entry])), "    ")
+        writeString(encodeRanges(canonical(map[entry] or {})), "    ")
         io.write(",\n")
     end
     io.write("}\n")
 end
 
-local function writeNameMap(name, map)
+local function writeNameMap(name: string, map: NameMap): nil
     io.write("\nexport const ", name, ": {[string]: string} = {\n")
     for _, entry in ipairs(sortedKeys(map)) do
         io.write("    ", key(entry), " = ", string.format("%q", map[entry]), ",\n")
@@ -470,10 +496,10 @@ local function writeNameMap(name, map)
 end
 
 io.write("@!internal\n")
-io.write("-- Generated by scripts/generate-regex-unicode.lua from Unicode ", VERSION, ".\n")
+io.write("-- Generated by scripts/generate-regex-unicode.nupp from Unicode ", VERSION, ".\n")
 io.write("-- Data license: notices/Unicode-LICENSE.txt. The script describes the\n")
 io.write("-- encoding; regex.internal.unicode decodes it.\n")
-io.write("")
+io.write("\n")
 io.write("export const VERSION = ", string.format("%q", VERSION), "\n")
 io.write("export const ALPHABET = ", string.format("%q", ALPHABET), "\n")
 writeRangeMap("CATEGORIES", categories)
@@ -489,8 +515,8 @@ writeNameMap("PROPERTYALIASES", propertyAliases)
 writeNameMap("BREAKNAMES", breakNames)
 for _, entry in ipairs(BREAKS) do
     local name = string.upper(loose(entry.long))
-    writeRangeMap(name, breaks[entry.long])
-    writeNameMap(name .. "ALIASES", breakValueAliases[entry.long])
+    writeRangeMap(name, breaks[entry.long] or {})
+    writeNameMap(name .. "ALIASES", breakValueAliases[entry.long] or {})
 end
 io.write("\nexport const FOLDS = ")
 writeString(encodeFolds(), "")
