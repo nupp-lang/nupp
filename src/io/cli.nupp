@@ -40,6 +40,11 @@ See
 [command-line-applications.md](docs/learn/projects/command-line-applications.md).
 ]]
 import nupp.cli.internal.optparser
+import nupp.cli.internal.application
+import nupp.cli.internal.decode
+import nupp.cli.internal.terminal
+import nupp.cli.internal.tablebuilder
+import nupp.derive
 import nupp.derive.{Entry}
 import nupp.cli.internal.decode.{DecodeError}
 import nupp.cli.internal.application.{Application, ApplicationOptions, Invocation}
@@ -137,7 +142,7 @@ cliModule.getopt = optparser.getopt
 
 --- Returns the descriptor generated for a command type.
 function cliModule.descriptor<T is table>(subject: Type<T>): table?, string?
-    return require("nupp.cli.internal.application").command(subject)
+    return application.command(subject)
 end
 
 --- Builds an application from a command type and its `subcommands` tree.
@@ -145,13 +150,13 @@ function cliModule.application<T is cliModule.Runnable>(
     roottype: Type<T>,
     options: cliModule.ApplicationOptions?
 ): cliModule.Application
-    return require("nupp.cli.internal.application").application(roottype, options)
+    return application.application(roottype, options)
 end
 
 --- @internal
 function cliModule.derivedfromcli(argv: {string}, entry: Entry): table?, cliModule.DecodeError?
     -- Both results: a cast of the call would keep only its first.
-    local value, problem = require("nupp.cli.internal.decode").fromCLI(argv, entry)
+    local value, problem = decode.fromCLI(argv, entry)
 
     return value as table?, problem
 end
@@ -742,17 +747,17 @@ end
 
 --- Decodes argv as a record deriving `Arguments` or `Command`.
 function cliModule.parse<T is table>(subject: Type<T>, argv: {string}): T?, cliModule.DecodeError?
-    local entry = require("nupp.derive").entry(subject)
+    local entry = derive.entry(subject)
     if entry == nil or entry.schema.data.cli == nil then
         return nil, {kind = "notDerived", message = "the requested type does not derive CLI arguments"}
     end
 
-    return require("nupp.cli.internal.decode").fromCLI(argv, entry)
+    return decode.fromCLI(argv, entry)
 end
 
 --- Returns the CLI schema carried by a derived type.
 function cliModule.schema<T is table>(subject: Type<T>): table?
-    local entry = require("nupp.derive").entry(subject)
+    local entry = derive.entry(subject)
     return entry and entry.schema.data.cli or nil
 end
 
@@ -775,32 +780,32 @@ type cliModule.Table = Table
 
 --- Sets the process-wide default color policy.
 function cliModule.setcolormode(wanted: cliModule.ColorMode): nil
-    return require("nupp.cli.internal.terminal").setColorMode(wanted)
+    return terminal.setColorMode(wanted)
 end
 
 --- Runs a body under one color policy and restores the previous policy.
 function cliModule.withcolormode(wanted: cliModule.ColorMode, body: function(): nil): nil
-    return require("nupp.cli.internal.terminal").withColorMode(wanted, body)
+    return terminal.withColorMode(wanted, body)
 end
 
 --- Reports whether escapes should be written to a stream.
 function cliModule.colorenabled(stream: io.File): boolean
-    return require("nupp.cli.internal.terminal").colorEnabled(stream)
+    return terminal.colorEnabled(stream)
 end
 
 --- Reports whether a stream is connected to a terminal.
 function cliModule.isterminal(stream: io.File): boolean
-    return require("nupp.cli.internal.terminal").isTerminal(stream)
+    return terminal.isTerminal(stream)
 end
 
 --- Reports how many columns a stream's terminal has, when it has one.
 function cliModule.columns(stream: io.File): integer?
-    return require("nupp.cli.internal.terminal").columns(stream)
+    return terminal.columns(stream)
 end
 
 --- Returns the generic styles selected for a stream.
 function cliModule.style(stream: io.File): cliModule.Style
-    return require("nupp.cli.internal.terminal").style(stream)
+    return terminal.style(stream)
 end
 
 --- Builds an aligned text table for a stream.
@@ -817,12 +822,12 @@ end
 --- @param stream the output stream, stdout unless specified
 --- @return a builder sharing flat storage across its rows and cells
 function cliModule.table(stream: io.File?): cliModule.Table
-    return require("nupp.cli.internal.tablebuilder").newtable(stream)
+    return tablebuilder.newtable(stream)
 end
 
 --- Selects the color associated with a diagnostic severity.
 function cliModule.severity(styles: cliModule.Style, name: string?): function(string): string
-    return require("nupp.cli.internal.terminal").forSeverity(styles, name)
+    return terminal.forSeverity(styles, name)
 end
 
 return cliModule
