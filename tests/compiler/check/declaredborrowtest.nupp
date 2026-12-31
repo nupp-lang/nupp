@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local diagnosticMod: any = loader("nupp.compiler.diagnostics")
 local environment: any = loader("nupp.compiler.project.env")
 local generics: any = loader("nupp.compiler.types.generics")
@@ -15,7 +16,7 @@ local function checked(source: any): (any, any, any)
     local path = root .. "/src/" .. name .. ".nupp"
     local env = sharedEnv
     local parsed, diagnostics, _, exports = environment.checkModuleSource(env, path, source, {moduleName = name})
-    testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message or "syntax")
+    assert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message or "syntax")
     local codes = {}
     for _, diagnostic in ipairs(diagnostics) do
         if diagnosticMod.severityOf(diagnostic) == "error" then
@@ -46,7 +47,7 @@ export function run(v: uint32*): nil
 end
 ]]
     )
-    testAssert.eq(codes, "")
+    assert.eq(codes, "")
 end
 
 function M.aDefinitionKeepsItsDeclaredSelfBorrow(): nil
@@ -56,18 +57,17 @@ export record R
     value: integer
     view: function(borrows self: R): R borrows(self)
 end
-function R.view(self): R
+function R:view(): R
     return self
 end
-
-local function use(borrows value: R): R borrows (value)
+local function use(borrows value: R): R borrows(value)
     return value:view()
 end
 ]]
     )
-    testAssert.eq(codes, "")
-    testAssert.eq(exports.types.R.byname.view.borrowsSelf, true)
-    testAssert.eq(exports.types.R.byname.view.paramModes[1], "borrows")
+    assert.eq(codes, "")
+    assert.eq(exports.types.R.byname.view.borrowsSelf, true)
+    assert.eq(exports.types.R.byname.view.paramModes[1], "borrows")
 end
 
 function M.aDefinitionBorrowsItsRenamedExplicitArgument(): nil
@@ -77,21 +77,20 @@ export record R
     value: integer
     pick: function(borrows self: R, borrows other: R): R borrows(other)
 end
-function R.pick(self, borrows selected: R): R
+function R:pick(borrows selected: R): R
     return selected
 end
-
-local function use(borrows owner: R, borrows other: R): R borrows (other)
+local function use(borrows owner: R, borrows other: R): R borrows(other)
     return owner:pick(other)
 end
 ]]
     )
-    testAssert.eq(codes, "")
+    assert.eq(codes, "")
     local signature = exports.types.R.byname.pick
-    testAssert.eq(signature.borrowsParam, 2)
+    assert.eq(signature.borrowsParam, 2)
     local bound = generics.dropSelf(signature)
-    testAssert.eq(bound.borrowsParam, 1)
-    testAssert.eq(bound.borrowsSelf or false, false)
+    assert.eq(bound.borrowsParam, 1)
+    assert.eq(bound.borrowsSelf or false, false)
 end
 
 function M.explicitAndDeclaredSourcesShareOneResultObligation(): nil
@@ -102,19 +101,16 @@ export record R
     pair: function(borrows self: R, borrows other: R,
         scoped join: function(borrows left: R, borrows right: R): R borrows(left, right)): R borrows(self)
 end
-function R.pair(
-    self,
-    borrows other: R,
-    scoped join: function(borrows left: R, borrows right: R): R borrows (left, right)
-): R borrows (other)
+function R:pair(borrows other: R,
+    scoped join: function(borrows left: R, borrows right: R): R borrows(left, right)): R borrows(other)
     return join(self, other)
 end
 ]]
     )
-    testAssert.eq(codes, "")
+    assert.eq(codes, "")
     local signature = generics.dropSelf(exports.types.R.byname.pair)
-    testAssert.eq(signature.borrowsSelf, true)
-    testAssert.eq(signature.borrowsParam, 1)
+    assert.eq(signature.borrowsSelf, true)
+    assert.eq(signature.borrowsParam, 1)
 end
 
 function M.aBorrowedResultKeepsItsNonfirstSlot(): nil
@@ -124,14 +120,14 @@ export record R
     value: integer
     view: function(borrows self: R): (integer, R borrows(self))
 end
-function R.view(self): (integer, R)
+function R:view(): (integer, R)
     return 7, self
 end
 ]]
     )
-    testAssert.eq(codes, "")
-    testAssert.eq(exports.types.R.byname.view.borrowsResult, 2)
-    testAssert.eq(generics.dropSelf(exports.types.R.byname.view).borrowsResult, 2)
+    assert.eq(codes, "")
+    assert.eq(exports.types.R.byname.view.borrowsResult, 2)
+    assert.eq(generics.dropSelf(exports.types.R.byname.view).borrowsResult, 2)
 end
 
 function M.aDefinitionCannotMoveTheBorrowToAnotherResultSlot(): nil
@@ -141,7 +137,7 @@ export record R
     value: integer
     view: function(borrows self: R, borrows other: R): (R, R borrows(self))
 end
-function R.view(self, borrows other: R): (R borrows (other), R)
+function R:view(borrows other: R): (R borrows(other), R)
     return other, self
 end
 ]]
@@ -176,14 +172,12 @@ end
 function R.parse(text: string, base: integer?): (integer, string)
     return 1, text
 end
-
-function R.close(self): nil
+function R:close(): nil
 end
-
 return R
 ]]
     )
-    testAssert.eq(codes, "")
+    assert.eq(codes, "")
 end
 
 function M.addingAReceiverShiftsEveryExplicitBorrowSource(): nil
@@ -200,11 +194,11 @@ function M.addingAReceiverShiftsEveryExplicitBorrowSource(): nil
         {1, 2}
     )
     local stored = generics.addSelf(signature, T.table_, "borrows")
-    testAssert.eq(stored.borrowsParams[1], 2)
-    testAssert.eq(stored.borrowsParams[2], 3)
+    assert.eq(stored.borrowsParams[1], 2)
+    assert.eq(stored.borrowsParams[2], 3)
     local bound = generics.dropSelf(stored)
-    testAssert.eq(bound.borrowsParams[1], 1)
-    testAssert.eq(bound.borrowsParams[2], 2)
+    assert.eq(bound.borrowsParams[1], 1)
+    assert.eq(bound.borrowsParams[2], 2)
 end
 
 function M.aDefinitionKeepsItsDeclaredExclusiveReceiver(): nil
@@ -214,13 +208,13 @@ export record R
     value: integer
     view: function(exclusive self: R): R borrows(self)
 end
-function R.view(self): R
+function R:view(): R
     return self
 end
 ]]
     )
-    testAssert.eq(codes, "")
-    testAssert.eq(exports.types.R.byname.view.paramModes[1], "exclusive")
+    assert.eq(codes, "")
+    assert.eq(exports.types.R.byname.view.paramModes[1], "exclusive")
 end
 
 function M.anExplicitBorrowCannotReplaceTheDeclaredSource(): nil
@@ -230,7 +224,7 @@ export record R
     value: integer
     view: function(borrows self: R, borrows other: R): R borrows(self)
 end
-function R.view(self, borrows other: R): R borrows (other)
+function R:view(borrows other: R): R borrows(other)
     return other
 end
 ]]
@@ -245,7 +239,7 @@ export record R
     value: integer
     view: function(borrows self: R, borrows other: R): R borrows(other)
 end
-function R.view(self, ...): R
+function R:view(...): R
     return R(value = 1)
 end
 ]]
@@ -269,8 +263,8 @@ local function use(borrows owner: R, borrows other: R): R borrows (other)
 end
 ]]
     )
-    testAssert.eq(codes, "")
-    testAssert.eq(exports.types.R.byname.pick.borrowsParam, 2)
+    assert.eq(codes, "")
+    assert.eq(exports.types.R.byname.pick.borrowsParam, 2)
 end
 
 function M.checkingAnImplementationKeepsTheCanonicalDeclarationBorrow(): nil
@@ -282,9 +276,9 @@ export record R
 end
 ]]
     )
-    testAssert.eq(codes, "")
+    assert.eq(codes, "")
     local original = declarations.types.R
-    testAssert.eq(original.byname.view.borrowsSelf, true)
+    assert.eq(original.byname.view.borrowsSelf, true)
     local implementation, implemented = checked(
         (
             [[
@@ -297,9 +291,9 @@ end
 ]]
         ):format(name)
     )
-    testAssert.eq(implementation, "")
-    testAssert.eq(implemented.types.R, original)
-    testAssert.eq(original.byname.view.borrowsSelf, true)
+    assert.eq(implementation, "")
+    assert.eq(implemented.types.R, original)
+    assert.eq(original.byname.view.borrowsSelf, true)
     local consumer = checked(
         (
             [[
@@ -310,7 +304,7 @@ end
 ]]
         ):format(name)
     )
-    testAssert.eq(consumer, "")
+    assert.eq(consumer, "")
 end
 
 function M.aBorrowedDeclarationAllowsAnOwnershipRefinement(): nil
@@ -320,20 +314,17 @@ local record R
     value: integer
     pick: function(borrows self: R, takes resource: R): R borrows(self)
 end
-
 local function cleanup(takes resource: R): nil
     local released = @unsafe own.release(resource)
 end
-
-function R.pick(self, takes resource: affine(R, cleanup)): R
+function R:pick(takes resource: affine(R, cleanup)): R
     own.drop(resource)
     return self
 end
-
 return R
 ]]
     )
-    testAssert.eq(codes, "")
+    assert.eq(codes, "")
 end
 
 function M.aDefinitionKeepsEverySharedDeclaredBorrow(): nil
@@ -348,12 +339,12 @@ function R:pair(): ]]
             .. result
             .. "\n    return self, self\nend\n"
         )
-        testAssert.eq(codes, "")
+        assert.eq(codes, "")
         local signature = exports.types.R.byname.pair
-        testAssert.eq(signature.borrowsResult, 0)
-        testAssert.eq(signature.borrowsSelf, true)
-        testAssert.eq(signature.rets[1].tag, "borrowed")
-        testAssert.eq(signature.rets[2].tag, "borrowed")
+        assert.eq(signature.borrowsResult, 0)
+        assert.eq(signature.borrowsSelf, true)
+        assert.eq(signature.rets[1].tag, "borrowed")
+        assert.eq(signature.rets[2].tag, "borrowed")
     end
 end
 

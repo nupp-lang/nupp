@@ -26,38 +26,37 @@ import serde.xml.internal.plan.{FieldOptions}
 import serde.xml.internal.tree.{Element}
 import serde.xml.internal.writer.{Writer}
 
+import nupp.internal.metatable
+import serde.xml.internal
+import serde.xml.internal.tree
+
 export serde.xml.internal.chars.{isname}
 export serde.xml.internal.plan.{FieldOptions}
 export serde.xml.internal.text.{counters, escapeattribute, escapetext}
 export serde.xml.internal.tree.{Attribute, Element}
 export serde.xml.internal.writer.{Writer}
 
-local cursors = require("serde.xml.internal.cursor")
-local plans = require("serde.xml.internal.plan")
-local trees = require("serde.xml.internal.tree")
-local writers = require("serde.xml.internal.writer")
 local declarations = require("nupp.serde.internal.declaration")
-local metatable = require("nupp.internal.metatable")
 
-local type Cursor = cursors.Cursor
+local type Cursor = internal.cursor.Cursor
 
 --- The kind of a start tag. A self-closing tag reads as a start and an end.
-export const START: integer = cursors.START
+export const START: integer = internal.cursor.START
 
 --- The kind of an end tag.
-export const END: integer = cursors.END
+export const END: integer = internal.cursor.END
 
 --- The kind of character data: text, references and CDATA together.
-export const TEXT: integer = cursors.TEXT
+export const TEXT: integer = internal.cursor.TEXT
 
 --- The kind of a comment, reported only with `comments = true`.
-export const COMMENT: integer = cursors.COMMENT
+export const COMMENT: integer = internal.cursor.COMMENT
 
 --- The kind of a processing instruction, reported only with `pis = true`.
-export const PI: integer = cursors.PI
+export const PI: integer = internal.cursor.PI
 
 --- The kind of a DOCTYPE declaration. It is reported, never applied.
-export const DOCTYPE: integer = cursors.DOCTYPE
+export const DOCTYPE: integer = internal.cursor.DOCTYPE
 
 --- What a reader reports and accepts beyond the default.
 ---
@@ -128,7 +127,7 @@ end
 --- The byte offset where the current token starts.
 function Reader.offset(self): integer
     local cursor = self.cursor
-    if cursor.kind == cursors.TEXT then
+    if cursor.kind == internal.cursor.TEXT then
         return cursor.ts
     end
 
@@ -192,7 +191,7 @@ end
 --- CDATA merged; or a comment's or processing instruction's contents.
 function Reader.text(self): string
     local cursor = self.cursor
-    if cursor.kind == cursors.TEXT then
+    if cursor.kind == internal.cursor.TEXT then
         return cursor:text()
     end
 
@@ -249,11 +248,11 @@ function Reader.elementtext(self): string
     local parts: {string} = {}
     while cursor:next() do
         local kind = cursor.kind
-        if kind == cursors.TEXT then
+        if kind == internal.cursor.TEXT then
             parts[#parts + 1] = cursor:text()
-        elseif kind == cursors.END then
+        elseif kind == internal.cursor.END then
             break
-        elseif kind == cursors.START then
+        elseif kind == internal.cursor.START then
             cursor:fail(cursor.tstart, "unexpected-element", "expected text, found <" .. cursor.tname .. ">")
         end
     end
@@ -273,12 +272,12 @@ function Reader.childtext(self, name: string): string?
     local cursor = self.cursor
     local level = cursor.depth
     while cursor:next() do
-        if cursor.kind == cursors.START then
+        if cursor.kind == internal.cursor.START then
             if cursor.tname == name then
                 return self:elementtext()
             end
             cursor:skip()
-        elseif cursor.kind == cursors.END and cursor.depth < level then
+        elseif cursor.kind == internal.cursor.END and cursor.depth < level then
             return nil
         end
     end
@@ -299,7 +298,7 @@ end
 --- @raises serde.Error when the document is not UTF-8 or declares another
 ---     encoding
 export function reader(source: string | Chunks, options: ReaderOptions?): Reader
-    local settings = cursors.Options(
+    local settings = internal.cursor.Options(
         namespaces = options ~= nil and options.namespaces == true,
         encoding = options ~= nil and options.encoding == true,
         strict = options ~= nil and options.strict == true,
@@ -309,9 +308,9 @@ export function reader(source: string | Chunks, options: ReaderOptions?): Reader
     )
     local cursor: Cursor
     if type(source) == "string" then
-        cursor = cursors.open(source as string, settings)
+        cursor = internal.cursor.open(source as string, settings)
     else
-        cursor = cursors.openstream(source as Chunks, settings, options ~= nil and options.maxtokenbytes or nil)
+        cursor = internal.cursor.openstream(source as Chunks, settings, options ~= nil and options.maxtokenbytes or nil)
     end
 
     return Reader(cursor = cursor)
@@ -339,7 +338,7 @@ end
 --- @return the root element
 --- @raises serde.Error when the document is malformed
 export function parse(source: string | Chunks, options: ReaderOptions?): Element
-    return trees.build(reader(source, options).cursor)
+    return tree.build(reader(source, options).cursor)
 end
 
 --- Starts a writer.
@@ -355,7 +354,7 @@ end
 --- @param declaration begin with an XML declaration
 --- @return the writer
 export function writer(sink: (function(chunk: string): nil)?, declaration: boolean?): Writer
-    return writers.new(sink, declaration)
+    return internal.writer.new(sink, declaration)
 end
 
 --- What a typed codec is built with.
@@ -396,9 +395,9 @@ export type CodecOptions = {
 --- name is spelled out as the patterns that read it, so decoding makes no
 --- token objects and no tree.
 export record Codec<T is own.Copyable>
-    @private @readonly plan: plans.Plan
+    @private @readonly plan: internal.plan.Plan
     @private @readonly anyroot: boolean
-    @private @readonly settings: cursors.Options
+    @private @readonly settings: internal.cursor.Options
     @private @readonly _type: (function(value: T): T)?
 end
 
@@ -408,7 +407,7 @@ end
 --- @return the record
 --- @raises serde.Error when the document is malformed or does not fit
 function Codec.decode(self, source: string | Chunks): T
-    return plans.decode(self.plan, source, self.anyroot, self.settings) as T
+    return internal.plan.decode(self.plan, source, self.anyroot, self.settings) as T
 end
 
 --- Decodes a document read from an [](io.Reader), in chunks, and closes
@@ -431,7 +430,7 @@ function Codec.decodefrom(self, takes source: io.Reader): T
         return data
     end
 
-    local ok, result = pcall(plans.decode, self.plan, pull, self.anyroot, self.settings)
+    local ok, result = pcall(internal.plan.decode, self.plan, pull, self.anyroot, self.settings)
     stream:close()
     if not ok then
         error(result, 0)
@@ -445,7 +444,7 @@ end
 --- @param value the record
 --- @return the document, without an XML declaration
 function Codec.encode(self, value: T): string
-    return plans.encode(self.plan, value)
+    return internal.plan.encode(self.plan, value)
 end
 
 local function planOptions(options: CodecOptions?): any
@@ -524,7 +523,7 @@ export function codec<T is own.Copyable>(target: Type<T>, options: CodecOptions?
             return cached as Codec<T>
         end
     end
-    local plan = plans.build(
+    local plan = internal.plan.build(
         target,
         options ~= nil and options.name or nil,
         options ~= nil and options.namespace or nil,
@@ -534,7 +533,7 @@ export function codec<T is own.Copyable>(target: Type<T>, options: CodecOptions?
     local result = Codec<T>(
         plan = plan,
         anyroot = options ~= nil and options.anyroot == true,
-        settings = cursors.Options(
+        settings = internal.cursor.Options(
             maxdepth = options ~= nil and options.maxdepth or 256,
             namespaces = options ~= nil and options.namespaces == true,
             encoding = options ~= nil and options.encoding == true,

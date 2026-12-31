@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- Projection member lookup, and the regressions the feature exists for.
 --
 -- A projection that answers concretely is that type. One that stays opaque reads its
@@ -15,7 +16,7 @@ local env = envMod.new(HERE .. "/..")
 local function diagnostics(source: any): ...any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
+    assert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
 
     return check.check(parsed, "test.nupp", env)
 end
@@ -34,11 +35,11 @@ local function src(...): any
 end
 
 local function clean(source: any): any
-    testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
+    assert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
 local function reports(source: any, want: any): any
-    testAssert.eq(codes(source), want, "for:\n" .. source)
+    assert.eq(codes(source), want, "for:\n" .. source)
 end
 
 local CONTRACTS = src(
@@ -607,8 +608,8 @@ end
 return use
 ]]
     )
-    testAssert.eq(#issues, 1)
-    testAssert.eq(issues[1].code, "NUPP2151")
+    assert.eq(#issues, 1)
+    assert.eq(issues[1].code, "NUPP2151")
     assert(issues[1].message:find("A.Item == B.Item", 1, true), issues[1].message)
     assert(issues[1].message:find("got string and integer", 1, true), issues[1].message)
     reports(

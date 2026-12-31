@@ -1,4 +1,5 @@
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 -- TLS over real loopback connections.
@@ -101,7 +102,7 @@ function child.omittedAuthorityUsesTheConfiguredSystemRoots(): nil
     else
         clientDone = false
     end
-    testAssert.eq(clientDone, false, "an explicit empty authority does not use system roots")
+    assert.eq(clientDone, false, "an explicit empty authority does not use system roots")
     assert(clientWhy ~= nil, "the explicit empty trust set is refused")
     if client ~= nil then
         client:close()
@@ -152,7 +153,7 @@ function M.anOmittedAuthorityUsesThePlatformTrustStore(): nil
     local output = pipe:read("*a")
     pipe:close()
     local status = tonumber(output:match("__exit__:(%d+)%s*$"))
-    testAssert.eq(status, 0, "the isolated system-root run succeeds:\n" .. output)
+    assert.eq(status, 0, "the isolated system-root run succeeds:\n" .. output)
     assert(output:find("1 tests, 1 passed", 1, true) ~= nil, "the isolated system-root case ran:\n" .. output)
 end
 
@@ -170,7 +171,7 @@ function M.aClientResumesAStoredSession(): nil
     )
     assert((shake(firstClient, firstServer)), "the first handshake completes")
     assert(firstServer:write("ticket follows"), "the server writes after its ticket")
-    testAssert.eq(
+    assert.eq(
         assert(firstClient:read(64)),
         "ticket follows",
         "the client consumes the post-handshake ticket before the bytes"
@@ -200,7 +201,7 @@ function M.aClientResumesAStoredSession(): nil
     assert(serverDone, "the resumed server finishes: " .. tostring(serverWhy))
     assert(secondClient:isresumed(), "the client says cached key material was used")
     assert(secondClient:write("abbreviated"), "a resumed session carries bytes")
-    testAssert.eq(assert(secondServer:read(64)), "abbreviated", "the server decrypts them")
+    assert.eq(assert(secondServer:read(64)), "abbreviated", "the server decrypts them")
 
     secondClient:close()
     secondServer:close()
@@ -229,7 +230,7 @@ function M.resumptionCacheSeparatesProtocolsAndTrustMaterial(): nil
     )
     assert((shake(firstClient, firstServer)), "the cache seed handshake completes")
     assert(firstServer:write("seed"), "the first server writes")
-    testAssert.eq(assert(firstClient:read(16)), "seed", "and the client collects its ticket")
+    assert.eq(assert(firstClient:read(16)), "seed", "and the client collects its ticket")
     firstClient:close()
     firstServer:close()
     firstServed:close()
@@ -251,8 +252,8 @@ function M.resumptionCacheSeparatesProtocolsAndTrustMaterial(): nil
         })
     )
     assert((shake(changedClient, changedServer)), "the changed ALPN handshake completes")
-    testAssert.eq(changedClient:protocol(), "http/1.1", "the changed protocol is negotiated")
-    testAssert.eq(changedClient:isresumed(), false, "a ticket cached for another ALPN offer is not resumed")
+    assert.eq(changedClient:protocol(), "http/1.1", "the changed protocol is negotiated")
+    assert.eq(changedClient:isresumed(), false, "a ticket cached for another ALPN offer is not resumed")
 
     changedClient:close()
     changedServer:close()
@@ -275,7 +276,7 @@ function M.resumptionCacheSeparatesProtocolsAndTrustMaterial(): nil
         })
     )
     assert((shake(trustClient, trustServer)), "the changed trust handshake completes")
-    testAssert.eq(trustClient:isresumed(), false, "a ticket cached under another certificate set is not resumed")
+    assert.eq(trustClient:isresumed(), false, "a ticket cached under another certificate set is not resumed")
 
     trustClient:close()
     trustServer:close()
@@ -298,7 +299,7 @@ function M.aRejectedTicketFallsBackToAFullHandshake(): nil
     local firstClient = assert(tls.tlsclient(firstSock, {verify = false, protocols = {"h2", "http/1.1"},}))
     assert((shake(firstClient, firstServer)), "the cache seed handshake completes")
     assert(firstServer:write("seed"), "the first server writes")
-    testAssert.eq(assert(firstClient:read(16)), "seed", "and the client collects its ticket")
+    assert.eq(assert(firstClient:read(16)), "seed", "and the client collects its ticket")
     firstClient:close()
     firstServer:close()
     firstServed:close()
@@ -317,12 +318,8 @@ function M.aRejectedTicketFallsBackToAFullHandshake(): nil
     )
     local fallbackClient = assert(tls.tlsclient(fallbackSock, {verify = false, protocols = {"h2", "http/1.1"},}))
     assert((shake(fallbackClient, fallbackServer)), "the fallback handshake completes")
-    testAssert.eq(fallbackClient:isresumed(), false, "offering a rejected ticket is not reported as resumption")
-    testAssert.eq(
-        fallbackClient:protocol(),
-        "http/1.1",
-        "the replacement handshake negotiates the new server preference"
-    )
+    assert.eq(fallbackClient:isresumed(), false, "offering a rejected ticket is not reported as resumption")
+    assert.eq(fallbackClient:protocol(), "http/1.1", "the replacement handshake negotiates the new server preference")
 
     fallbackClient:close()
     fallbackServer:close()
@@ -342,13 +339,13 @@ function M.aVerifiedHandshakeCarriesBytesBothWays(): nil
     assert(client:isverified(), "the client verified the peer's certificate")
     assert(client:isready(), "and says the session is ready")
     -- Neither side named protocols, so nothing was negotiated.
-    testAssert.eq(client:protocol(), nil, "the client negotiated no protocol")
-    testAssert.eq(server:protocol(), nil, "and neither did the server")
+    assert.eq(client:protocol(), nil, "the client negotiated no protocol")
+    assert.eq(server:protocol(), nil, "and neither did the server")
 
     assert(client:write("secret over the wire"), "the client writes plaintext")
-    testAssert.eq(assert(server:read(64)), "secret over the wire", "the server reads it decrypted")
+    assert.eq(assert(server:read(64)), "secret over the wire", "the server reads it decrypted")
     assert(server:write("ack"), "the server answers")
-    testAssert.eq(assert(client:read(64)), "ack", "and the client reads that")
+    assert.eq(assert(client:read(64)), "ack", "and the client reads that")
 
     client:close()
     server:close()
@@ -365,7 +362,7 @@ function M.anUntrustedCertificateIsRefused(): nil
     local client = assert(tls.tlsclient(clientSock, {hostname = "localhost"}))
 
     local clientDone, clientWhy = shake(client, server)
-    testAssert.eq(clientDone, false, "the handshake does not complete")
+    assert.eq(clientDone, false, "the handshake does not complete")
     assert(clientWhy ~= nil, "and the client says why")
 
     client:close()
@@ -384,7 +381,7 @@ function M.verificationCanBeTurnedOffDeliberately(): nil
     assert(clientDone, "an unverified handshake completes: " .. tostring(clientWhy))
     assert(serverDone, "on both sides")
     assert(client:write("plain trust"), "and carries bytes")
-    testAssert.eq(assert(server:read(64)), "plain trust", "which the server reads")
+    assert.eq(assert(server:read(64)), "plain trust", "which the server reads")
 
     client:close()
     server:close()
@@ -400,7 +397,7 @@ function M.verifyingWithNoNameIsAMistakeAtTheCallSite(): nil
     local ok = pcall(function()
         return tls.tlsclient(clientSock, {authority = CERT})
     end)
-    testAssert.eq(ok, false, "verifying with no hostname is refused")
+    assert.eq(ok, false, "verifying with no hostname is refused")
     serverSock:close()
     clientSock:close()
     listener:close()
@@ -420,7 +417,7 @@ function M.closeNotifyReadsAsTheEnd(): nil
     for _ = 1, 200 do
         loader("io.net").pump(2)
     end
-    testAssert.eq(assert(server:read(64)), "", "the peer's close_notify reads as the end")
+    assert.eq(assert(server:read(64)), "", "the peer's close_notify reads as the end")
     assert(server:isended(), "and the session says so")
 
     server:close()
@@ -433,10 +430,10 @@ function M.readingBeforeTheHandshakeIsRefused(): nil
     local listener, clientSock, serverSock = sockets()
     local client = assert(tls.tlsclient(clientSock, {verify = false}))
     local got, why = client:read(16)
-    testAssert.eq(got, nil, "reading before the handshake answers nil")
+    assert.eq(got, nil, "reading before the handshake answers nil")
     assert(why ~= nil, "and says why")
     local wrote, writeWhy = client:write("early")
-    testAssert.eq(wrote, false, "and so does writing")
+    assert.eq(wrote, false, "and so does writing")
     assert(writeWhy ~= nil, "with a reason")
     client:close()
     serverSock:close()
@@ -450,15 +447,15 @@ function M.closingDuringAHandshakeIsImmediateAndTerminal(): nil
     local client = assert(tls.tlsclient(clientSock, {hostname = "localhost", authority = CERT}))
 
     local done, why = client:step()
-    testAssert.eq(done, false, "one client pass leaves the handshake pending")
-    testAssert.eq(why, nil, "a pending handshake has not failed")
+    assert.eq(done, false, "one client pass leaves the handshake pending")
+    assert.eq(why, nil, "a pending handshake has not failed")
     client:close()
     -- close() frees the native session, so the accessors below answer from the
     -- record's own state rather than asking the backend about freed memory.
-    testAssert.eq(client:isreleased(), true, "closing releases the pending session")
-    testAssert.eq(client:isconnected(), false, "the closed session is terminal")
+    assert.eq(client:isreleased(), true, "closing releases the pending session")
+    assert.eq(client:isconnected(), false, "the closed session is terminal")
     local after, closedWhy = client:step()
-    testAssert.eq(after, nil, "a closed handshake cannot be driven again")
+    assert.eq(after, nil, "a closed handshake cannot be driven again")
     assert(closedWhy ~= nil, "the terminal result says why")
 
     server:close()
@@ -470,7 +467,7 @@ end
 function M.aPeerCloseDuringHandshakeBecomesAFailure(): nil
     local listener, clientSock, serverSock = sockets()
     local client = assert(tls.tlsclient(clientSock, {hostname = "localhost", authority = CERT}))
-    testAssert.eq(client:step(), false, "the client emits its first handshake flight")
+    assert.eq(client:step(), false, "the client emits its first handshake flight")
     serverSock:close()
 
     local done, why
@@ -481,7 +478,7 @@ function M.aPeerCloseDuringHandshakeBecomesAFailure(): nil
         end
         loader("io.net").pump(2)
     end
-    testAssert.eq(done, nil, "transport closure fails the pending handshake")
+    assert.eq(done, nil, "transport closure fails the pending handshake")
     assert(why ~= nil, "the failed handshake reports its terminal reason")
 
     client:close()
@@ -495,7 +492,7 @@ function M.aBadCertificateIsReportedRatherThanRaising(): nil
         certificate = "-----BEGIN CERTIFICATE-----\nnot a certificate\n-----END CERTIFICATE-----\n",
         privatekey = KEY,
     })
-    testAssert.eq(session, nil, "an unreadable certificate answers nil")
+    assert.eq(session, nil, "an unreadable certificate answers nil")
     assert(why ~= nil, "and says why")
     serverSock:close()
     clientSock:close()
@@ -520,10 +517,10 @@ function M.alpnNegotiatesOneProtocol(): nil
     )
     assert((shake(client, server)), "the handshake completes")
 
-    testAssert.eq(client:protocol(), server:protocol(), "both sides agree on one protocol")
+    assert.eq(client:protocol(), server:protocol(), "both sides agree on one protocol")
     -- The server picks, so its order decides even though the client asked for h2
     -- first. That is the whole reason the two lists are separate.
-    testAssert.eq(client:protocol(), "http/1.1", "and it is the server's first choice")
+    assert.eq(client:protocol(), "http/1.1", "and it is the server's first choice")
 
     client:close()
     server:close()
@@ -560,11 +557,11 @@ function M.aProtocolNameIsChecked(): nil
     local empty = pcall(function()
         return tls.tlsclient(clientSock, {verify = false, protocols = {""}})
     end)
-    testAssert.eq(empty, false, "an empty protocol name is refused at the call site")
+    assert.eq(empty, false, "an empty protocol name is refused at the call site")
     local long = pcall(function()
         return tls.tlsclient(clientSock, {verify = false, protocols = {("x"):rep(256)}})
     end)
-    testAssert.eq(long, false, "and so is one longer than a byte can count")
+    assert.eq(long, false, "and so is one longer than a byte can count")
     serverSock:close()
     clientSock:close()
     listener:close()
@@ -594,8 +591,8 @@ function M.providerReadsCannotExceedTheRequestedCount(): nil
         end,
     })
     local bytes, why = session:read(2)
-    testAssert.eq(bytes, nil, "an oversized provider read is refused")
-    testAssert.eq(why, "the TLS provider returned more bytes than requested", "the boundary failure is named")
+    assert.eq(bytes, nil, "an oversized provider read is refused")
+    assert.eq(why, "the TLS provider returned more bytes than requested", "the boundary failure is named")
     session:close()
 end
 
@@ -626,8 +623,8 @@ function M.providerWritesMustMakeValidProgress(): nil
         end,
     })
     local wrote, why = session:write("abc")
-    testAssert.eq(wrote, false, "an impossible provider write is refused")
-    testAssert.eq(why, "the TLS provider returned an invalid write count", "the boundary failure is named")
+    assert.eq(wrote, false, "an impossible provider write is refused")
+    assert.eq(why, "the TLS provider returned an invalid write count", "the boundary failure is named")
     session:close()
 end
 
@@ -655,12 +652,12 @@ function M.aClientNeedsNoOptionsTable(): nil
         end,
     })
     local ok, why = pcall(facade.tlsclient, {})
-    testAssert.eq(ok, false, "an unnamed verified client is refused")
+    assert.eq(ok, false, "an unnamed verified client is refused")
     assert(tostring(why):find("needs a hostname", 1, true) ~= nil, "for want of a name: " .. tostring(why))
-    testAssert.eq(#wrapped, 0, "before anything reached the provider")
+    assert.eq(#wrapped, 0, "before anything reached the provider")
     local session = assert(facade.tlsclient({}, {hostname = "example.com"}))
-    testAssert.eq(wrapped[1].verify, true, "a named client verifies by default")
-    testAssert.eq(wrapped[1].hostname, "example.com", "against the name it was given")
+    assert.eq(wrapped[1].verify, true, "a named client verifies by default")
+    assert.eq(wrapped[1].hostname, "example.com", "against the name it was given")
     session:close()
 end
 

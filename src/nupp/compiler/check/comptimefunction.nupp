@@ -6,14 +6,14 @@ annotations: this module validates the declaration, registers its body with the
 compile-time evaluator, checks it in a compile-time context, and publishes a sealed
 program when it is a direct module member. The generator erases the declaration.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local hash = require("nupp.compiler.hash")
-local apiidentity = require("nupp.compiler.apiidentity")
-local T = require("nupp.compiler.types")
-local F = require("nupp.compiler.syntax.syntaxfields")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local state = require("nupp.compiler.check.state")
+import nupp.compiler.syntax.cst
+import nupp.compiler.hash
+import nupp.compiler.apiidentity
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.check.state
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.comptime
 
 --- Checks a declaration around the ordinary function-statement handler.
 ---
@@ -22,15 +22,15 @@ local state = require("nupp.compiler.check.state")
 --- @param checkOrdinary the function handler that checks its signature and body
 local function check(c: state.Checker, helper: any, checkOrdinary: function(any): nil): nil
     local view = c.view
-    local qualified = F.FuncStmt.is(view, helper)
+    local qualified = syntaxfields.FuncStmt.is(view, helper)
     local name = syntaxview.field(view, helper, "name")
     local helperBody = syntaxview.field(view, helper, "body")
-    local generics = F.Funcbody.generics(view, helperBody)
+    local generics = syntaxfields.Funcbody.generics(view, helperBody)
     if generics then
         c.diag("NUPP2411", generics, "generic comptime functions are not yet available")
     end
-    for _, param in ipairs(F.Funcbody.params(view, helperBody) or {}) do
-        if param.namedVararg or not F.Param.name(view, param) then
+    for _, param in ipairs(syntaxfields.Funcbody.params(view, helperBody) or {}) do
+        if param.namedVararg or not syntaxfields.Param.name(view, param) then
             c.diag("NUPP2411", param, "comptime functions cannot be variadic")
         end
     end
@@ -42,9 +42,9 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
     end
     if helper.exported and not member then
         owner = c.moduleLocal
-        member = qualified and F.Funcname.base(view, name) or name
+        member = qualified and syntaxfields.Funcname.base(view, name) or name
     end
-    local helperName = F.LocalFuncStmt.is(view, helper) and name or member
+    local helperName = syntaxfields.LocalFuncStmt.is(view, helper) and name or member
     if not helperName then
         c.diag("NUPP2411", name, "comptime functions must be local or direct module members")
         checkOrdinary(helper)
@@ -71,9 +71,12 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
         return
     end
 
-    local sealedProgram = require(
-        "nupp.compiler.comptime"
-    ).sealTypeFunction(helper, c.comptimeFunctions, helper.comptimeSignature, helper.comptimeDefinition)
+    local sealedProgram = comptime.sealTypeFunction(
+        helper,
+        c.comptimeFunctions,
+        helper.comptimeSignature,
+        helper.comptimeDefinition
+    )
     local deriveNamespace = c.env and c.env.globalTypes and apiidentity.lookup(c.env.globalTypes, "types.derive")
     local infoType = deriveNamespace and deriveNamespace.nestedTypes and deriveNamespace.nestedTypes.Info
     local resultType = deriveNamespace and deriveNamespace.nestedTypes and deriveNamespace.nestedTypes.Result
@@ -83,7 +86,7 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
     if answerBase == resultType then
         local contract = answer.typeArgs and answer.typeArgs[1] or nil
         local hasContract = contract and contract.tag == "nominal" and contract.declKind == "interface"
-        local isUnconstrained = contract == T.any
+        local isUnconstrained = contract == types.any
         if #signature.params ~= 1
             or signature.params[1] ~= infoType
             or #signature.rets ~= 1
@@ -135,14 +138,14 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
                 if type(value) ~= "table" or syntaxview.isToken(value) then
                     return
                 end
-                local callee = F.Call.is(view, value) and F.Call.obj(view, value) or nil
+                local callee = syntaxfields.Call.is(view, value) and syntaxfields.Call.obj(view, value) or nil
                 if callee and apiidentity.expression(c, callee) == "types.derive.helper" then
-                    local args = F.Call.args(view, value)
+                    local args = syntaxfields.Call.args(view, value)
                     local arguments = args and syntaxview.field(view, args, "exprs") or {}
                     local modulePath = arguments[1] and c.pathKey(arguments[1]) or nil
                     local memberToken = arguments[2]
-                        and F.StringLit.is(view, arguments[2])
-                        and F.StringLit.token(view, arguments[2])
+                        and syntaxfields.StringLit.is(view, arguments[2])
+                        and syntaxfields.StringLit.token(view, arguments[2])
                         or nil
                     local memberText = memberToken and memberToken.text or nil
                     local memberName = memberText and (memberText:match("^\"(.*)\"$") or memberText:match("^'(.*)'$"))

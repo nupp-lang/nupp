@@ -1,8 +1,8 @@
 -- Existing host tables retain their identity. Checked private modules supply
 -- additional members and publish that same table as their internal value.
-local T = require("nupp.compiler.types")
-local members = require("nupp.compiler.types.members")
-local native = require("nupp.compiler.native")
+import nupp.compiler.types.members
+import nupp.compiler.native
+import nupp.compiler
 
 local ROOTS = {
     math = {module = "nupp.runtime.standardmath", members = {Random = true}},
@@ -263,7 +263,7 @@ export function type(c: any, root: string): any
         end
     end
     local merged = specification.direct and extension
-        or T.shape(
+        or compiler.types.shape(
             fields,
             {
                 readKey = original.t.indexReadKey,

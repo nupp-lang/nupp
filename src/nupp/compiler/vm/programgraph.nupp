@@ -1,40 +1,41 @@
-local preludeContracts = require("nupp.compiler.preludecontracts")
-
-local cst = require("nupp.compiler.syntax.cst")
-local bytecode = require("nupp.compiler.vm.corebytecode")
-local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
-local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
-local lexer = require("nupp.compiler.syntax.lexer")
-local types = require("nupp.compiler.types")
-local analysis = require("nupp.compiler.analysis")
-local graph = require("nupp.compiler.vm.graph")
-local inlineexpansion = require("nupp.compiler.vm.inlineexpansion")
-local construction = require("nupp.compiler.vm.construction")
-local functioncleanup = require("nupp.compiler.vm.functioncleanup")
-local builtinextensions = require("nupp.compiler.builtinextensions")
-local taggedvalues = require("nupp.compiler.vm.taggedvalues")
-local taggedstructs = require("nupp.compiler.vm.taggedstructs")
-local opcodes = require("nupp.compiler.vm.opcodes")
-local imagebytes = require("nupp.compiler.vm.imagebytes")
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local scalartypeof = require("nupp.compiler.vm.scalartypeof")
-local ownedcallables = require("nupp.compiler.vm.ownedcallables")
-local forwardedexports = require("nupp.compiler.vm.forwardedexports")
-local frozenvalues = require("nupp.compiler.vm.frozenvalues")
-local localrecord = require("nupp.compiler.vm.localrecord")
-local derivedrecipes = require("nupp.compiler.vm.derivedrecipes")
-local managedcalls = require("nupp.compiler.vm.managedcalls")
-local recordcallables = require("nupp.compiler.vm.recordcallables")
-local typewitness = require("nupp.compiler.typewitness")
-local indexedaccess = require("nupp.compiler.vm.indexedaccess")
-local namedarguments = require("nupp.compiler.vm.namedarguments")
-local aliasdowncast = require("nupp.compiler.vm.aliasdowncast")
-local stubmodules = require("nupp.compiler.vm.stubmodules")
-local scalarcapabilities = require("nupp.compiler.vm.scalarcapabilities")
-local scalarlanes = require("nupp.compiler.vm.scalarlanes")
-local structdefaults = require("nupp.compiler.vm.structdefaults")
-local columnaraccess = require("nupp.compiler.vm.columnaraccess")
-local sendableoutline = require("nupp.compiler.vm.sendableoutline")
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.outsidemembers
+import nupp.compiler.vm.outsidedefaults
+import nupp.compiler.syntax.lexer
+import nupp.compiler
+import nupp.compiler.analysis
+import nupp.compiler.vm.graph
+import nupp.compiler.vm.inlineexpansion
+import nupp.compiler.vm.construction
+import nupp.compiler.vm.functioncleanup
+import nupp.compiler.builtinextensions
+import nupp.compiler.vm.taggedvalues
+import nupp.compiler.vm.taggedstructs
+import nupp.compiler.vm.opcodes
+import nupp.compiler.vm.imagebytes
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.vm.scalartypeof
+import nupp.compiler.vm.ownedcallables
+import nupp.compiler.vm.forwardedexports
+import nupp.compiler.vm.frozenvalues
+import nupp.compiler.vm.localrecord
+import nupp.compiler.vm.derivedrecipes
+import nupp.compiler.vm.managedcalls
+import nupp.compiler.vm.recordcallables
+import nupp.compiler.typewitness
+import nupp.compiler.vm.indexedaccess
+import nupp.compiler.vm.namedarguments
+import nupp.compiler.vm.aliasdowncast
+import nupp.compiler.vm.stubmodules
+import nupp.compiler.vm.scalarcapabilities
+import nupp.compiler.vm.scalarlanes
+import nupp.compiler.vm.structdefaults
+import nupp.compiler.vm.columnaraccess
+import nupp.compiler.vm.sendableoutline
+import nupp.compiler.preludecontracts
+import nupp.compiler.vm.corebytecode
+import nupp.compiler.vm.unitcontracts
+import nupp.compiler.project.env
 
 -- Lua's `f "s"` and `f {...}` as the calls of one argument they are, which
 -- is the only form the core lowers: every call reads its argument list.
@@ -48,7 +49,8 @@ local function positionalArguments(node: any): nil
             local literal: any = cst.StringLit(kind = "string")
             literal.token = cst.add(literal, token)
             local value = lexer.stringValue(token.text)
-            literal.inferredType = value and types.literal(value, types.string) or types.string
+            literal.inferredType = value and compiler.types.literal(value, compiler.types.string)
+                or compiler.types.string
             for index, child in ipairs(node) do
                 if child == token then
                     node[index] = literal
@@ -343,7 +345,7 @@ export function builtinprojection(node: any): any
         token
         and token.text == name
         and definition
-        and preludeContracts.runtimeBinding(definition)
+        and preludecontracts.runtimeBinding(definition)
         and definition.name == name
         and definition.token
         and definition.token.text == name,
@@ -700,11 +702,11 @@ local function chunkRequire(name: string, anchor: any): any
 
     local callee = token("name", "require")
     local quoted = token("string", string.format("%q", name))
-    local argument = {kind = "string", token = quoted, inferredType = types.string, quoted}
+    local argument = {kind = "string", token = quoted, inferredType = compiler.types.string, quoted}
     local args = {kind = "args", exprs = {argument}, argument}
     local obj = {kind = "name", token = callee, callee}
 
-    return {kind = "call", obj = obj, args = args, inferredType = types.any, obj, args}
+    return {kind = "call", obj = obj, args = args, inferredType = compiler.types.any, obj, args}
 end
 
 -- The library calls a chunk guards: those it makes through a global name
@@ -1039,7 +1041,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     local forwardNames: {[any]: any} = {}
     for _, input in ipairs(modules) do
         if input.parsed.compilerCalls ~= nil then
-            require("nupp.compiler.vm.unitcontracts").attach(input.parsed)
+            unitcontracts.attach(input.parsed)
         end
     end
     for _, input in ipairs(modules) do
@@ -1188,7 +1190,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     -- image, even though the chunk only describes that one module.
     if p.chunkModule or moduleNames[sendableoutline.MODULE] ~= nil then
         -- The program's own modules are those outside the compiler's library.
-        local compilerRoot = require("nupp.compiler.project.env").compilerRoot()
+        local compilerRoot = env.compilerRoot()
         local library = compilerRoot ~= nil and (compilerRoot as string):gsub("\\", "/") .. "/src/" or nil
 
         local function own(name: string): boolean
@@ -1274,14 +1276,14 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             local signature = expected ~= nil and expected.tag == "func" and #expected.params == #slots and expected
                 or nil
             for index, id in ipairs(slots) do
-                local valueType = signature and signature.params[index] or types.any
+                local valueType = signature and signature.params[index] or compiler.types.any
                 local name = declaration(id, valueType)
                 local parameter = {kind = "param", name = name, name}
                 params[index], paramTypes[index] = parameter, valueType
                 scope = {id = id, token = name, previous = scope}
             end
             if signature == nil then
-                signature = types.func(paramTypes, {types.any})
+                signature = compiler.types.func(paramTypes, {compiler.types.any})
             end
             local block: any = {kind = "block", stats = {}}
             for _, statement in ipairs(item.body or {}) do
@@ -1290,12 +1292,12 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     materializedIR = statement.value,
                     materializedTypeObjects = node.materializedTypeObjects,
                     materializedScope = scope,
-                    inferredType = types.any,
+                    inferredType = compiler.types.any,
                     anchor
                 }
                 local stat: any
                 if statement.tag == "let" then
-                    local name = declaration(statement.id, types.any)
+                    local name = declaration(statement.id, compiler.types.any)
                     stat = {kind = "localStmt", names = {name}, types = {}, exprs = {expression}, name, expression}
                     scope = {id = statement.id, token = name, previous = scope}
                 elseif statement.tag == "return" then
@@ -2020,7 +2022,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 or 4
             local exprs = {}
             for index = 1, count do
-                exprs[index] = {kind = "nil", token = anchor, inferredType = types.any, anchor}
+                exprs[index] = {kind = "nil", token = anchor, inferredType = compiler.types.any, anchor}
             end
             local made = {kind = "call", args = {kind = "args", exprs = exprs}, anchor}
             local site = {id = #p.calls, owner = owner.id, node = made, dynamic = true, sendableSite = node}
@@ -2463,7 +2465,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             local function dynamicCall(count: integer): any
                 local exprs = {}
                 for index = 1, count do
-                    exprs[index] = {kind = "nil", token = anchor, inferredType = types.any, anchor}
+                    exprs[index] = {kind = "nil", token = anchor, inferredType = compiler.types.any, anchor}
                 end
                 local made = {kind = "call", args = {kind = "args", exprs = exprs}, anchor}
                 local site = {id = #p.calls, owner = owner.id, node = made, dynamic = true, logSite = logged}
@@ -2483,7 +2485,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             local sites = {}
             for index, debug in ipairs(node.formatIntrinsic.debugArguments or {}) do
                 if debug then
-                    local receiver = {kind = "nil", token = anchor, inferredType = types.any, anchor}
+                    local receiver = {kind = "nil", token = anchor, inferredType = compiler.types.any, anchor}
                     local made = {kind = "call", args = {kind = "args", exprs = {receiver}}, anchor}
                     local site = {id = #p.calls, owner = owner.id, node = made, dynamic = true, formatSite = node}
                     p.calls[#p.calls + 1], p.callByNode[made] = site, site
@@ -2497,8 +2499,8 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             local sites = {}
             for index = 2, #(node.args.exprs or {}) do
                 -- pcall(operation, value), checked as a call through `any` is.
-                local operation = {kind = "nil", token = anchor, inferredType = types.any, anchor}
-                local value = {kind = "nil", token = anchor, inferredType = types.any, anchor}
+                local operation = {kind = "nil", token = anchor, inferredType = compiler.types.any, anchor}
+                local value = {kind = "nil", token = anchor, inferredType = compiler.types.any, anchor}
                 local made = {kind = "call", args = {kind = "args", exprs = {operation, value}}, anchor}
                 local site = {id = #p.calls, owner = owner.id, node = made, dynamic = true, attemptSite = node}
                 p.calls[#p.calls + 1], p.callByNode[made] = site, site
@@ -2507,7 +2509,10 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             p.attemptSites[node] = sites
         end
         if p.chunk and node.cheaderCdef or node.kind == "cdefFunc" and p.foreignValues[node.name.definition] then
-            local call = {kind = "call", args = {kind = "args", exprs = {{kind = "nil", inferredType = types.any}}}}
+            local call = {
+                kind = "call",
+                args = {kind = "args", exprs = {{kind = "nil", inferredType = compiler.types.any}}}
+            }
             local site = {id = #p.calls, owner = owner.id, node = call, foreign = node}
             p.calls[#p.calls + 1], p.callByNode[call], p.foreignFactories[node] = site, site, site
             if node.cheaderCdef then
@@ -4254,7 +4259,7 @@ export function verifyOwner(p: any, owner: any, g: any): nil
                     own = own or item.own
                 end
                 need(
-                    captureId == bytecode.OWN_CLOSURE and own
+                    captureId == corebytecode.OWN_CLOSURE and own
                     or type(captureId) == "number"
                     and captureId >= 0
                     and captureId < #owner.captures

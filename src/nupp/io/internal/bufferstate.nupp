@@ -1,69 +1,68 @@
 @!internal
+import nupp.io.internal.portablebuffer
+import nupp.io.internal.nativebuffer
+import bytes.internal.allocatorcontract
 
-local portable = require("nupp.io.internal.portablebuffer")
-local fast = require("nupp.io.internal.nativebuffer")
-local contract = require("bytes.internal.allocatorcontract")
-
-export function create(bytes: string, advertisedCapacity: integer, allocator: contract.Allocator?): any
-    return portable.create(bytes, advertisedCapacity, allocator, fast)
+export function create(bytes: string, advertisedCapacity: integer, allocator: allocatorcontract.Allocator?): any
+    return portablebuffer.create(bytes, advertisedCapacity, allocator, nativebuffer)
 end
 
 -- The Core substitutes this module's exports as a unit. These functions keep
 -- their identity here so state construction and operations use one provider.
 export function length(borrows state: any): integer
-    return portable.length(state)
+    return portablebuffer.length(state)
 end
 
 export function capacity(borrows state: any): integer
-    return portable.capacity(state)
+    return portablebuffer.capacity(state)
 end
 
 export function read(borrows state: any): integer
-    return portable.read(state)
+    return portablebuffer.read(state)
 end
 
 export function closed(borrows state: any): boolean
-    return portable.closed(state)
+    return portablebuffer.closed(state)
 end
 
 export function data(borrows state: any): uint8[?] borrows (state)
-    return portable.data(state)
+    return portablebuffer.data(state)
 end
 
 export function setread(borrows state: any, position: integer): nil
-    return portable.setread(state, position)
+    return portablebuffer.setread(state, position)
 end
 
 export function reserve(borrows state: any, minimum: integer): nil
-    return portable.reserve(state, minimum)
+    return portablebuffer.reserve(state, minimum)
 end
 
 export function reset(borrows state: any): nil
-    return portable.reset(state)
+    return portablebuffer.reset(state)
 end
 
 export function resize(borrows state: any, wanted: integer): nil
-    return portable.resize(state, wanted)
+    return portablebuffer.resize(state, wanted)
 end
 
 export function text(borrows state: any, offset: integer, count: integer): string
-    return portable.text(state, offset, count)
+    return portablebuffer.text(state, offset, count)
 end
 
 export function close(borrows state: any): nil
-    return portable.close(state)
+    return portablebuffer.close(state)
 end
 
 export function preparewrite(borrows state: any, offset: integer, count: integer): (uint8[?] borrows (state), integer)
-    return portable.preparewrite(state, offset, count)
+    return portablebuffer.preparewrite(state, offset, count)
 end
 
 export function admitwrite(borrows state: any, token: integer, borrows prepared: uint8[?]): nil
-    return portable.admitwrite(state, token, prepared)
+    return portablebuffer.admitwrite(state, token, prepared)
 end
 
 export function dropwrite(borrows state: any, token: integer): nil
-    return portable.dropwrite(state, token)
+    return portablebuffer.dropwrite(state, token)
 end
 
 export function commitwrite(
@@ -73,12 +72,12 @@ export function commitwrite(
     offset: integer,
     used: integer
 ): nil
-    return portable.commitwrite(state, token, prepared, offset, used)
+    return portablebuffer.commitwrite(state, token, prepared, offset, used)
 end
 
 export function bindput(state: any): any
-    return portable.bindput(state, fast)
+    return portablebuffer.bindput(state, nativebuffer)
 end
 
-export const textbuilder: any = fast.new
-export const textfinish: any = fast.finish
+export const textbuilder: any = nativebuffer.new
+export const textfinish: any = nativebuffer.finish

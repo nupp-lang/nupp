@@ -13,11 +13,10 @@ The graph is `reflection.graph`'s, extended here with what a checker needs and a
 derive must never see: declaration keys, private and borrow state, overload entries,
 foreign-output contracts and the rest. None of it reaches the public descriptor.
 ]]
-
-local generics = require("nupp.compiler.types.generics")
-local members = require("nupp.compiler.types.members")
-local reflection = require("nupp.compiler.reflection")
-local T = require("nupp.compiler.types")
+import nupp.compiler.types.generics
+import nupp.compiler.types
+import nupp.compiler.reflection
+import nupp.compiler.fs
 
 export const SCHEMA = 18
 
@@ -66,34 +65,34 @@ export type DecodeOptions = {
 local PRIMITIVES: {
     [string]: any
 } = {
-    any = T.any,
-    unknown = T.unknown,
-    never = T.never,
-    open = T.open,
-    ["nil"] = T.nil_,
-    boolean = T.boolean,
-    string = T.string,
-    number = T.number,
-    integer = T.integer,
-    ["table"] = T.table_,
-    thread = T.thread,
-    userdata = T.userdata,
-    float32 = T.float32,
-    float64 = T.float,
-    cdata = T.cdata,
-    cstring = T.cstring,
-    voidptr = T.voidptr,
-    int8 = T.int8,
-    int16 = T.int16,
-    int32 = T.int32,
-    int64 = T.int64,
-    uint8 = T.uint8,
-    uint16 = T.uint16,
-    uint32 = T.uint32,
-    uint64 = T.uint64,
-    type = T.type_,
-    typepack = T.typepack,
-    functionconst = T.functionConst,
+    any = types.any,
+    unknown = types.unknown,
+    never = types.never,
+    open = types.open,
+    ["nil"] = types.nil_,
+    boolean = types.boolean,
+    string = types.string,
+    number = types.number,
+    integer = types.integer,
+    ["table"] = types.table_,
+    thread = types.thread,
+    userdata = types.userdata,
+    float32 = types.float32,
+    float64 = types.float,
+    cdata = types.cdata,
+    cstring = types.cstring,
+    voidptr = types.voidptr,
+    int8 = types.int8,
+    int16 = types.int16,
+    int32 = types.int32,
+    int64 = types.int64,
+    uint8 = types.uint8,
+    uint16 = types.uint16,
+    uint32 = types.uint32,
+    uint64 = types.uint64,
+    type = types.type_,
+    typepack = types.typepack,
+    functionconst = types.functionConst,
 }
 
 local function sortedNames(values: any): {string}
@@ -209,7 +208,7 @@ local processToken = ""
 --- process id keeps a restarted worker from reusing a name its predecessor issued.
 local function arenaName(): string
     if processToken == "" then
-        local pid = require("nupp.compiler.fs").processId()
+        local pid = fs.processId()
         processToken = pid ~= nil and tostring(pid) or tostring({}):match("(%x+)$") or "0"
     end
     nextArena = nextArena + 1
@@ -301,7 +300,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
         end
         local entry = {
             name = moduleName,
-            ["interface"] = addRoot(semantic["interface"] and semantic["interface"].type or T.unknown),
+            ["interface"] = addRoot(semantic["interface"] and semantic["interface"].type or types.unknown),
             types = {},
             values = {},
             typeDefs = copyDefinitions(exports.typeDefs),
@@ -377,7 +376,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
         return path ~= nil and projectPaths[path] == true and not ownedPaths[path]
     end
 
-    local rootTuple = T.tuple(roots)
+    local rootTuple = types.tuple(roots)
     local defaultProblem: string? = nil
 
     local function defaults(values: any, intern: function(any): integer?): {any}
@@ -536,7 +535,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
             -- record's slots, see them as the declaring module's check did.
             out.privateMembers = {}
             if t.privateFields ~= nil then
-                for _, field in ipairs(members.view(t).ordered) do
+                for _, field in ipairs(types.members.view(t).ordered) do
                     if t.privateFields[field.name] then
                         out.privateMembers[
                             #out.privateMembers + 1
@@ -844,7 +843,7 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 ) .. " (" .. tostring(key) .. ")"
             end
             if nominal == nil then
-                nominal = T.nominal(node.name or "?", node.kind, node.declarationKey)
+                nominal = types.nominal(node.name or "?", node.kind, node.declarationKey)
                 nominalMap[key] = nominal
             end
             built[index] = nominal
@@ -865,14 +864,16 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 -- Its receiving declaration may be a later descriptor slot.
                 selfOwners[index] = ownerIndex
             else
-                built[index] = T.typevar(node.name or "T", node.identity or namespace .. "type\0" .. tostring(index))
+                built[
+                    index
+                ] = types.typevar(node.name or "T", node.identity or namespace .. "type\0" .. tostring(index))
             end
         elseif node.kind == "packvar" then
-            built[index] = T.packvar(node.name or "P", node.identity or namespace .. "pack\0" .. tostring(index))
+            built[index] = types.packvar(node.name or "P", node.identity or namespace .. "pack\0" .. tostring(index))
         elseif node.kind == "constVar" then
             built[
                 index
-            ] = T.constvar(
+            ] = types.constvar(
                 node.name or "C",
                 node.domain or "unknown",
                 node.identity or namespace .. "const\0" .. tostring(index)
@@ -882,17 +883,17 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
 
     -- Self binders are interned by identity, but each receiving declaration
     -- owns its bound. Reuse an identity only while it belongs to this nominal.
-    local selfBounds: {[T.TypeVar]: any} = {}
+    local selfBounds: {[types.TypeVar]: any} = {}
     for index, node in ipairs(nodes) do
         local ownerIndex = selfOwners[index]
         if ownerIndex ~= nil then
             local owner = built[ownerIndex]
             local identity = node.identity or namespace .. "type\0" .. tostring(index)
-            local binder = T.typevar(node.name or "T", identity) as T.TypeVar
+            local binder = types.typevar(node.name or "T", identity) as types.TypeVar
             local bound = selfBounds[binder] or binder.bound
             while bound ~= nil and bound ~= owner do
                 identity = identity .. ":self:" .. owner.id
-                binder = T.typevar(node.name or "T", identity) as T.TypeVar
+                binder = types.typevar(node.name or "T", identity) as types.TypeVar
                 bound = selfBounds[binder] or binder.bound
             end
             selfBounds[binder] = owner
@@ -959,17 +960,17 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
         local term = optional(cleanup.constTerm)
         if cleanup.kind == "function" then
             if term then
-                return T.constFunctionCleanup(term, cleanup.name, functionType)
+                return types.constFunctionCleanup(term, cleanup.name, functionType)
             end
-            return T.functionCleanup(cleanup.key or cleanup.name or "?", cleanup.name or "?", functionType)
+            return types.functionCleanup(cleanup.key or cleanup.name or "?", cleanup.name or "?", functionType)
         elseif cleanup.kind == "closure" then
-            return T.closureCleanup()
+            return types.closureCleanup()
         elseif cleanup.kind == "method" then
-            return T.methodCleanup(cleanup.name or "?")
+            return types.methodCleanup(cleanup.name or "?")
         elseif cleanup.kind == "dropfield" then
-            return T.dropFieldCleanup(cleanup.field or "?")
+            return types.dropFieldCleanup(cleanup.field or "?")
         elseif cleanup.kind == "field" then
-            return T.fieldCleanup(cleanup.field or "?", cleanupOf(cleanup.cleanup or {}))
+            return types.fieldCleanup(cleanup.field or "?", cleanupOf(cleanup.cleanup or {}))
         end
         error("module interface has an unknown cleanup kind", 0)
     end
@@ -1006,32 +1007,32 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
             made = generics.reserveInstantiation(origin, map)
             reserved[#reserved + 1] = {origin = origin, map = map}
         elseif kind == "literal" then
-            made = T.literal(node.value, edge(node.base))
+            made = types.literal(node.value, edge(node.base))
         elseif kind == "constrained" then
-            made = T.constrained(edge(node.base), node.predicate, node.constraintKey, node.label)
+            made = types.constrained(edge(node.base), node.predicate, node.constraintKey, node.label)
         elseif kind == "array" then
             local elements = node.elements
-            made = T.array(
+            made = types.array(
                 edge(node.element),
                 elements and #elements > 0 and edgeArray(elements) or nil,
                 node.fresh == true
             )
         elseif kind == "map" then
-            made = T.indexer(
+            made = types.indexer(
                 optional(node.readKey),
                 optional(node.readValue),
                 optional(node.writeKey),
                 optional(node.writeValue)
             )
         elseif kind == "tuple" then
-            made = T.tuple(edgeArray(node.members))
+            made = types.tuple(edgeArray(node.members))
         elseif kind == "shape" then
             local fields: {any} = {}
             for _, field in ipairs(node.fields or {}) do
                 fields[#fields + 1] = {name = field.name, read = optional(field.read), write = optional(field.write),}
             end
             local indexer = node.index or {}
-            made = T.shape(
+            made = types.shape(
                 fields,
                 {
                     readKey = optional(indexer.readKey),
@@ -1043,35 +1044,35 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 node.closed == true
             )
         elseif kind == "union" then
-            made = T.union(edgeArray(node.members))
+            made = types.union(edgeArray(node.members))
         elseif kind == "intersection" then
-            made = T.intersection(edgeArray(node.members))
+            made = types.intersection(edgeArray(node.members))
         elseif kind == "ptr" then
-            made = T.ptr(edge(node.element))
+            made = types.ptr(edge(node.element))
         elseif kind == "carray" then
-            made = T.carray(edge(node.element), node.count, optional(node.countTerm))
+            made = types.carray(edge(node.element), node.count, optional(node.countTerm))
         elseif kind == "const" then
-            made = T.constOf(edge(node.element))
+            made = types.constOf(edge(node.element))
         elseif kind == "selfcontained" then
-            made = T.selfContained(edge(node.element))
+            made = types.selfContained(edge(node.element))
         elseif kind == "borrowed" then
-            made = T.borrowed(edge(node.element))
+            made = types.borrowed(edge(node.element))
         elseif kind == "pinned" then
-            made = T.pinned(edge(node.element))
+            made = types.pinned(edge(node.element))
         elseif kind == "affine" then
             local cleanups: {any} = {}
             for _, cleanup in ipairs(node.cleanups or {}) do
                 cleanups[#cleanups + 1] = cleanupOf(cleanup)
             end
-            made = T.affine(edge(node.element), cleanups, node.transferOnly == true)
+            made = types.affine(edge(node.element), cleanups, node.transferOnly == true)
         elseif kind == "ctype" then
-            made = T.ctype(edge(node.of))
+            made = types.ctype(edge(node.of))
         elseif kind == "metatable" then
-            made = T.metatable(edge(node.of))
+            made = types.metatable(edge(node.of))
         elseif kind == "typeobject" then
-            made = T.typeObject(edge(node.of))
+            made = types.typeObject(edge(node.of))
         elseif kind == "projection" then
-            made = T.projection(edge(node.of), node.name)
+            made = types.projection(edge(node.of), node.name)
         elseif kind == "pack" then
             local head, modes, names = {}, {}, {}
             for position, member in ipairs(node.head or {}) do
@@ -1089,12 +1090,12 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                     id = tail.id,
                 }
                 or nil
-            made = T.pack(head, builtTail, modes, names)
+            made = types.pack(head, builtTail, modes, names)
             if #(node.alternatives or {}) > 0 then
-                made = T.packUnion(edgeArray(node.alternatives))
+                made = types.packUnion(edgeArray(node.alternatives))
             end
         elseif kind == "protocolThread" then
-            made = T.protocolThread(
+            made = types.protocolThread(
                 edge(node.startPack),
                 edge(node.resumePack),
                 edge(node.yieldPack),
@@ -1130,14 +1131,14 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                     returnIndex = output.returnIndex,
                 }
             end
-            local equalities: {T.TypeEquality}? = nil
+            local equalities: {types.TypeEquality}? = nil
             if node.equalities ~= nil then
                 equalities = {}
                 for index, equality in ipairs(node.equalities) do
                     equalities[index] = {left = edge(equality.left), right = edge(equality.right)}
                 end
             end
-            made = T.func(
+            made = types.func(
                 params,
                 edgeArray(node.returns),
                 node.vararg == true,
@@ -1173,7 +1174,7 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 node.preservesPaths
             )
         elseif kind == "genericAlias" then
-            made = T.genericAlias(
+            made = types.genericAlias(
                 node.name,
                 edge(node.body),
                 edgeArray(node.typeParameters),
@@ -1184,13 +1185,13 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 defaultsOf(node.parameterDefaults)
             )
         elseif kind == "typeHandle" then
-            made = T.typeHandle(edge(node.bound))
+            made = types.typeHandle(edge(node.bound))
         elseif kind == "packResult" then
-            made = T.packResult(edge(node.pack))
+            made = types.packResult(edge(node.pack))
         elseif kind == "constLiteral" then
-            made = T.constLiteral(node.domain, node.value)
+            made = types.constLiteral(node.domain, node.value)
         elseif kind == "constOp" then
-            made = T.constOp(node.operation, edgeArray(node.operands))
+            made = types.constOp(node.operation, edgeArray(node.operands))
         elseif kind == "neutral" then
             if node.operation == "comptimeCall" then
                 local arguments: {any} = {}
@@ -1199,7 +1200,7 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                         or argument.kind == "typepack" and {kind = "typepack", value = edge(argument.pack),}
                         or {kind = "const", value = edge(argument.term),}
                 end
-                made = T.comptimeCall(
+                made = types.comptimeCall(
                     node.identity,
                     node.program,
                     arguments,
@@ -1211,7 +1212,7 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 for position, part in ipairs(node.templateParts or {}) do
                     parts[position] = part.literal ~= nil and part.literal or edge(part.type)
                 end
-                made = T.neutral(
+                made = types.neutral(
                     node.operation,
                     optional(node.subject),
                     optional(node.key),
@@ -1374,7 +1375,7 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 nominal.associatedRequirements as {any}
             )[
                 position
-            ] = T.AssociatedRequirement(
+            ] = types.AssociatedRequirement(
                 name = requirement.name,
                 bound = optional(requirement.bound),
                 selfBinder = optional(requirement.selfBinder),
@@ -1387,7 +1388,7 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 nominal.associatedAnswers as {[string]: any}
             )[
                 answer.name
-            ] = T.AssociatedAnswer(
+            ] = types.AssociatedAnswer(
                 type = edge(answer.type),
                 selfBinder = optional(answer.selfBinder),
                 kind = answer.answerKind or "answer",

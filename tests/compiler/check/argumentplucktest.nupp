@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")
@@ -11,7 +12,7 @@ local env = envMod.new(HERE .. "/..")
 
 local function parsed(source: any): any
     local result = parser.parse(source, "test.nupp")
-    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "unexpected syntax error")
+    assert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "unexpected syntax error")
     return result
 end
 
@@ -26,13 +27,13 @@ local function diagnostics(source: any): ...any
 end
 
 local function clean(source: any): any
-    testAssert.eq(diagnostics(source), "", "expected clean check for:\n" .. source)
+    assert.eq(diagnostics(source), "", "expected clean check for:\n" .. source)
 end
 
 local function run(source: any): ...any
     local result = parsed(source)
     local checked = check.check(result, "test.nupp", env, check.library("argumentplucktest"))
-    testAssert.eq(#checked, 0, checked[1] and checked[1].message or "unexpected check diagnostic")
+    assert.eq(#checked, 0, checked[1] and checked[1].message or "unexpected check diagnostic")
 
     return program.run(result, "argument_pluck_test")
 end
@@ -56,7 +57,7 @@ return (Task(name = "load", function(name: string): string
 end)).result
 ]]
     )
-    testAssert.eq(answer, "load!:nil")
+    assert.eq(answer, "load!:nil")
 end
 
 function M.aFinalFunctionLiteralFillsTheFinalParameterAfterNamedArguments(): nil
@@ -70,7 +71,7 @@ return invoke(name = "load", function(name, option): string
 end)
 ]]
     )
-    testAssert.eq(answer, "load:nil")
+    assert.eq(answer, "load:nil")
 end
 
 function M.aFinalShortFunctionKeepsGenericCallbackInference(): nil
@@ -82,7 +83,7 @@ end
 return invoke(value = "load", |value| -> value .. "!")
 ]]
     )
-    testAssert.eq(answer, "load!")
+    assert.eq(answer, "load!")
 end
 
 function M.aFinalFunctionLiteralPreservesMethodAndNamedEvaluationOrder(): nil
@@ -115,7 +116,7 @@ end)
 return result
 ]]
     )
-    testAssert.eq(answer, "name:nil:receiver,name,invoke,callback")
+    assert.eq(answer, "name:nil:receiver,name,invoke,callback")
 end
 
 function M.onlyOneFinalFunctionLiteralMayFollowNamedArguments(): nil
@@ -153,12 +154,12 @@ end
 function M.syntaxRoundTripsAndRecordsArgumentKinds(): nil
     local source = vector .. "\ndraw({x} = position, {y} = position, color = \"red\")"
     local result = parsed(source)
-    testAssert.eq(loader("nupp.compiler.syntax.cst").textOf(result.root), source)
+    assert.eq(loader("nupp.compiler.syntax.cst").textOf(result.root), source)
     local call = result.root.blocks[1].stats[2].expr
-    testAssert.eq(call.args.exprs[1].kind, "pluckArg")
-    testAssert.eq(#call.args.exprs[1].names, 1)
-    testAssert.eq(call.args.exprs[2].kind, "pluckArg")
-    testAssert.eq(call.args.exprs[3].kind, "namedArg")
+    assert.eq(call.args.exprs[1].kind, "pluckArg")
+    assert.eq(#call.args.exprs[1].names, 1)
+    assert.eq(call.args.exprs[2].kind, "pluckArg")
+    assert.eq(call.args.exprs[3].kind, "namedArg")
 end
 
 function M.aPluckIsSugarForReadingTheFieldTheParameterNames(): nil
@@ -174,7 +175,7 @@ function M.aPluckIsSugarForReadingTheFieldTheParameterNames(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, "12r")
+    assert.eq(answer, "12r")
 end
 
 -- The names of a group are a set. Every read is a field of one path, so no
@@ -200,8 +201,8 @@ function M.aGroupsNamesAreUnordered(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, 12)
-    testAssert.eq(reversed, straight, "a reordered group generates the same call")
+    assert.eq(answer, 12)
+    assert.eq(reversed, straight, "a reordered group generates the same call")
 end
 
 function M.dottedPathPluckLowersThroughEmbeddedRecords(): nil
@@ -225,7 +226,7 @@ function M.dottedPathPluckLowersThroughEmbeddedRecords(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, "12r")
+    assert.eq(answer, "12r")
 end
 
 function M.sharedPrefixesAreBoundWithoutOneUseLeafTemporaries(): nil
@@ -274,7 +275,7 @@ function M.sharedPrefixesAreBoundWithoutOneUseLeafTemporaries(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, "HBPSxyWHTU")
+    assert.eq(answer, "HBPSxyWHTU")
 end
 
 local nestedFixture = vector
@@ -294,7 +295,7 @@ local function draw(x: number, y: number): number return x + y end
 
 local function nestedBoth(source: any, expected: any): any
     local answer = run(nestedFixture .. source)
-    testAssert.eq(answer, expected, "nested pluck")
+    assert.eq(answer, expected, "nested pluck")
 end
 
 function M.lazyPlucksPreserveFalseNilAndSelectedBranches(): nil
@@ -478,7 +479,7 @@ function M.safeCallStatementUsesGuardsWithoutAnExpressionWrapper(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, 1)
+    assert.eq(answer, 1)
 end
 
 function M.returnedSafePluckUsesEarlyReturnsWithoutAWrapper(): nil
@@ -497,7 +498,7 @@ function M.returnedSafePluckUsesEarlyReturnsWithoutAWrapper(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, 11)
+    assert.eq(answer, 11)
 end
 
 -- base-passes: replaces the case that also tested for the method.
@@ -530,7 +531,7 @@ function M.safeReceiverPluckUsesAGuard(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, 11)
+    assert.eq(answer, 11)
 end
 
 function M.constructorCallsReuseTheSamePlan(): nil
@@ -556,7 +557,7 @@ function M.constructorCallsReuseTheSamePlan(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, 78)
+    assert.eq(answer, 78)
 end
 
 function M.callableObjectsReuseTheOrdinaryPlan(): nil
@@ -580,7 +581,7 @@ function M.callableObjectsReuseTheOrdinaryPlan(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, 9)
+    assert.eq(answer, 9)
 end
 
 function M.methodReceiverAndDottedOperandAreEachEvaluatedOnce(): nil
@@ -613,7 +614,7 @@ function M.methodReceiverAndDottedOperandAreEachEvaluatedOnce(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, 11)
+    assert.eq(answer, 11)
 end
 
 function M.pluckRejectsEffectfulAndComputedPlaceOperands(): nil
@@ -626,8 +627,8 @@ function M.pluckRejectsEffectfulAndComputedPlaceOperands(): nil
         },
         "\n"
     )
-    testAssert.eq(diagnostics(declaration .. "\ndraw({x, y} = make())"), "NUPP2006")
-    testAssert.eq(
+    assert.eq(diagnostics(declaration .. "\ndraw({x, y} = make())"), "NUPP2006")
+    assert.eq(
         diagnostics(
             declaration .. "\n" .. table.concat(
                 {"local positions: {Vec3} = {make()}", "draw({x, y} = positions[1])",},
@@ -650,13 +651,13 @@ function M.namedArgumentsCanFillAnOptionalGap(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, "nil2!")
+    assert.eq(answer, "nil2!")
 end
 
 -- A call keeps its several results only as the last argument, so one ahead of a
 -- pluck is adjusted to a single value and leaves the next parameter unfilled.
 function M.aCallAheadOfAPluckIsAdjustedToOneValue(): nil
-    testAssert.eq(
+    assert.eq(
         diagnostics(
             vector .. "\n" .. table.concat(
                 {
@@ -700,7 +701,7 @@ function M.aBoundedTypeParameterPlucksThroughItsBound(): nil
 end
 
 function M.aStaticInterfaceViewExposesOnlyItsOwnFields(): nil
-    testAssert.eq(
+    assert.eq(
         diagnostics(
             table.concat(
                 {
@@ -754,12 +755,12 @@ function M.namedLabelsSelectMethodBodiesWithoutADispatcher(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, "ns")
+    assert.eq(answer, "ns")
 end
 
 function M.invalidPluckAndArgumentBindingAreRejected(): nil
     -- A name that is not a field of the operand.
-    testAssert.eq(
+    assert.eq(
         diagnostics(
             vector .. "\n" .. table.concat(
                 {
@@ -773,7 +774,7 @@ function M.invalidPluckAndArgumentBindingAreRejected(): nil
         "NUPP2004"
     )
     -- A name that is not a parameter of the callee.
-    testAssert.eq(
+    assert.eq(
         diagnostics(
             vector .. "\n" .. table.concat(
                 {
@@ -787,7 +788,7 @@ function M.invalidPluckAndArgumentBindingAreRejected(): nil
         "NUPP2125"
     )
     -- A field whose type does not fit the parameter it fills.
-    testAssert.eq(
+    assert.eq(
         diagnostics(
             table.concat(
                 {
@@ -805,7 +806,7 @@ function M.invalidPluckAndArgumentBindingAreRejected(): nil
         "NUPP2125"
     )
     -- One parameter filled twice.
-    testAssert.eq(
+    assert.eq(
         diagnostics(
             vector .. "\n" .. table.concat(
                 {
@@ -819,7 +820,7 @@ function M.invalidPluckAndArgumentBindingAreRejected(): nil
         "NUPP2125"
     )
     -- A group naming one parameter twice.
-    testAssert.eq(
+    assert.eq(
         diagnostics(
             vector .. "\n" .. table.concat(
                 {
@@ -833,7 +834,7 @@ function M.invalidPluckAndArgumentBindingAreRejected(): nil
         "NUPP2125 NUPP2006"
     )
     -- A positional argument after a pluck.
-    testAssert.eq(
+    assert.eq(
         diagnostics(
             vector .. "\n" .. table.concat(
                 {
@@ -846,17 +847,17 @@ function M.invalidPluckAndArgumentBindingAreRejected(): nil
         ),
         "NUPP2125 NUPP2006"
     )
-    testAssert.eq(
+    assert.eq(
         diagnostics(table.concat({"local function f(x: number, y: number): nil end", "f(y = 2, x = 1)",}, "\n")),
         "NUPP2125"
     )
-    testAssert.eq(diagnostics("local unknown: any = nil\nunknown(x = 1)"), "NUPP2006")
+    assert.eq(diagnostics("local unknown: any = nil\nunknown(x = 1)"), "NUPP2006")
 end
 
 -- A construction fills fields rather than parameters, so there is nothing to
 -- pluck into even when the names would line up.
 function M.constructionHasNoParametersToPluckInto(): nil
-    testAssert.eq(
+    assert.eq(
         diagnostics(
             vector .. "\n" .. table.concat(
                 {
@@ -875,9 +876,9 @@ function M.constructionHasNoParametersToPluckInto(): nil
 end
 
 function M.formattingKeepsPluckGroupsReadable(): nil
-    testAssert.eq(fmt.format("draw( {x} =  position,color=\"red\")"), "draw({x} = position, color = \"red\")\n")
-    testAssert.eq(fmt.format("draw({x,y} =position,color=\"red\")"), "draw({x, y} = position, color = \"red\")\n")
-    testAssert.eq(
+    assert.eq(fmt.format("draw( {x} =  position,color=\"red\")"), "draw({x} = position, color = \"red\")\n")
+    assert.eq(fmt.format("draw({x,y} =position,color=\"red\")"), "draw({x, y} = position, color = \"red\")\n")
+    assert.eq(
         fmt.format("draw({x,y} =entity.body.position,color=\"red\")"),
         "draw({x, y} = entity.body.position, color = \"red\")\n"
     )

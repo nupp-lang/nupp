@@ -83,19 +83,18 @@ to the turn.
 ]]
 
 --- @namespace coroutine
+import nupp.suspension
 
-local source1 = require("nupp.tasks")
-
-local suspension = require("nupp.suspension")
-local constructors = require("nupp.runtime.coroutineconstructors")
-local cancellation = require("nupp.suspension.cancellation")
-local suspensionContract = require("nupp.suspension.contracts")
-local workerContract = require("nupp.workers.contracts")
-local inspection = require("nupp.workers.inspection")
-local progress = require("nupp.workers.progress")
-local channelTypes = require("nupp.workers.internal.channeltypes")
-local clockContract = require("nupp.runtime.contracts")
-local selectedTime = require("nupp.runtime.timeprovider").provider
+import nupp.suspension.cancellation
+import nupp.workers.inspection
+import nupp.workers.progress
+import nupp.tasks
+import nupp.runtime.coroutineconstructors
+import nupp.suspension.contracts
+import nupp.workers
+import nupp.workers.internal.channeltypes
+import nupp.runtime
+import nupp.runtime.timeprovider
 
 local function missingClock(...: any): never
     error("nupp.time: no clock provider is available", 2)
@@ -104,23 +103,23 @@ end
 --- Describes a sendable function accepted by [](coroutine.Scope.work) and
 --- [](coroutine.Scope.worker).
 --- The returned [](coroutine.Task) represents its running job.
-export type Worker = workerContract.Worker
+export type Worker = workers.contracts.Worker
 
 --- Describes a task body that takes no arguments.
-export type Nullary = source1.Nullary
+export type Nullary = tasks.Nullary
 
 --- Returns a child task's argument pack after validating ownership modes.
-export const Parameters = workerContract.Parameters
+export const Parameters = workers.contracts.Parameters
 
 --- Returns a worker function's argument pack after validating transfers.
-export const Submitted = workerContract.Submitted
+export const Submitted = workers.contracts.Submitted
 
 --- Returns two integer capacity arguments for a channel's message type.
 ---
 --- `ChannelLimits(T)` checks that `T` can cross a channel. The resulting
 --- arguments are the message count and retained-byte limits of
 --- [](coroutine.Scope.channel).
-export const ChannelLimits = workerContract.ChannelLimits
+export const ChannelLimits = workers.contracts.ChannelLimits
 
 --- Returns a channel's one-message argument pack with its ownership mode.
 ---
@@ -128,54 +127,54 @@ export const ChannelLimits = workerContract.ChannelLimits
 --- `T` argument with `takes` mode, so an owned payload transfers to the send.
 --- For `any`, the argument is plain and its value is copied instead.
 --- [](coroutine.Sender.send) and [](coroutine.Sender.trysend) use this pack.
-export const MessageArguments = workerContract.MessageArguments
+export const MessageArguments = workers.contracts.MessageArguments
 
-export type Cancellation = source1.Cancellation
-export type Scope = source1.Scope
-export type Status = source1.Status
-export type Task<F> = source1.Task<F>
+export type Cancellation = tasks.Cancellation
+export type Scope = tasks.Scope
+export type Status = tasks.Status
+export type Task<F> = tasks.Task<F>
 export type TaskSnapshot = inspection.TaskSnapshot
 export type ScopeSnapshot = inspection.ScopeSnapshot
 export type ProgressReport = progress.Report
 
 --- Owns a channel's sending direction, bounded by the scope that created it.
-export type Sender<T> = channelTypes.Sender<T>
+export type Sender<T> = channeltypes.Sender<T>
 
 --- Owns a channel's receiving direction, bounded by the scope that created it.
-export type Receiver<T> = channelTypes.Receiver<T>
+export type Receiver<T> = channeltypes.Receiver<T>
 
-export const Cancellation = source1.Cancellation
-export const Scope = source1.Scope
-export const checkpoint = source1.checkpoint
-export const report = source1.report
-export const deadline = source1.deadline
-export const gather = source1.gather
-export const scope = source1.open
-export const race = source1.race
-export const run = source1.run
+export const Cancellation = tasks.Cancellation
+export const Scope = tasks.Scope
+export const checkpoint = tasks.checkpoint
+export const report = tasks.report
+export const deadline = tasks.deadline
+export const gather = tasks.gather
+export const scope = tasks.open
+export const race = tasks.race
+export const run = tasks.run
 
 --- Reports whether a caught value is a task cancellation.
 ---
 --- @param value whatever was caught
 --- @return whether this is a cancellation
 export function iscancelled(value: any): boolean
-    return source1.isCancelled(value)
+    return tasks.isCancelled(value)
 end
 
 --- Describes the readiness sources associated with a subscription.
-export type Context = suspensionContract.Context
+export type Context = contracts.Context
 
 --- Owns a registered readiness source.
-export type Source = suspensionContract.Source
+export type Source = contracts.Source
 
 export const Context = suspension.Context
 export const Source = suspension.Source
 
 --- Registers a readiness source that the runtime drives while work waits.
-export const source: suspensionContract.Provider.["source"] = suspension.source
+export const source: contracts.Provider.["source"] = suspension.source
 
 --- Reports whether the active handler permits suspension here.
-export const cansuspend: suspensionContract.Provider.["cansuspend"] = suspension.canSuspend
+export const cansuspend: contracts.Provider.["cansuspend"] = suspension.canSuspend
 
 --- Creates a cancellation value shared by suspension, tasks and worker lanes.
 export const newcancellation: function(operation: string, reason: string?): any = cancellation.create
@@ -188,25 +187,28 @@ export const iscancellation: function(value: any): boolean = cancellation.is
 --- Closing that handler's installation cancels its outstanding waits. A
 --- coroutine started after the installation closes uses the surviving outer
 --- handler. Use [](coroutine.scope) to own a child's result and lifetime.
-export const create: suspensionContract.Create = constructors.create
+export const create: contracts.Create = coroutineconstructors.create
 
 --- Returns a callable coroutine inheriting the handler active at creation.
 ---
 --- Arguments, yielded values and results keep their value packs. Failures
 --- raise in the caller, including cancellation from the inherited installation.
-export const wrap = constructors.wrap
+export const wrap = coroutineconstructors.wrap
 
 --- Waits for a callback to produce a value while the handler runs other work.
 ---
 --- A pending subscription returns cancellation cleanup. Sources registered
 --- through its context are released when the wait ends.
 --- Use [](coroutine.source) when readiness needs a pump.
-export const suspend: suspensionContract.Provider.["suspend"] = suspension.suspend
+export const suspend: contracts.Provider.["suspend"] = suspension.suspend
 
-export const sleep: clockContract.ClockProvider.["sleep"] = selectedTime and selectedTime.sleep or missingClock
-export const sleepuntil: clockContract.ClockProvider.["sleepuntil"] = selectedTime and selectedTime.sleepuntil
+export const sleep: runtime.contracts.ClockProvider.["sleep"] = timeprovider.provider and timeprovider.provider.sleep
     or missingClock
-export const wakeat: clockContract.ClockProvider.["wakeat"] = selectedTime and selectedTime.wakeat or missingClock
+export const sleepuntil: runtime.contracts.ClockProvider.["sleepuntil"] = timeprovider.provider
+    and timeprovider.provider.sleepuntil
+    or missingClock
+export const wakeat: runtime.contracts.ClockProvider.["wakeat"] = timeprovider.provider and timeprovider.provider.wakeat
+    or missingClock
 
 --- @internal
 export const value: table = do
