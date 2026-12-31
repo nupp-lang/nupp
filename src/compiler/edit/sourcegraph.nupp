@@ -47,6 +47,8 @@ export function lower(d: source.Declaration): control.Graph
     local g: control.Graph = {body = b, parameters = {}, arguments = {}}
     local scope: Scope = {order = {}, values = {}, arrays = {}}
     local arrays: {integer} = {}
+    local borrowed: {[integer]: integer} = {}
+    local growing: {[integer]: boolean} = {}
     local cells = 0
     local literals: {[integer]: integer} = {}
     local at = d.first
@@ -232,6 +234,13 @@ export function lower(d: source.Declaration): control.Graph
             s.arrays[key] = owner
         elseif kind == "clear" then
             arrayOp(flow.CLEAR, array(s, key, at), -1, -1, at)
+        elseif kind == "push" then
+            local owner = array(s, key, at)
+            local item = evaluate(s, a.args[1])
+            if borrowed[owner] == nil then
+                growing[owner] = true
+            end
+            arrayOp(flow.PUSH, owner, item, -1, assert(a.methodAt))
         elseif kind == "assert" then
             if s.values[key] ~= nil or s.arrays[key] ~= nil then
                 source.reject(d.source, at, "cannot call a local value")
@@ -355,14 +364,29 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local args: {integer} = {}
-    for i, key in ipairs(d.parameters) do
+    for i = 1, #d.parameters do
         args[i] = value(ir.I64)
-        scope.order[i], scope.values[key] = key, args[i]
     end
     open(args)
+    local mask = d.arrayMask or 0
+    for i, key in ipairs(d.parameters) do
+        if mask & (1 << (i - 1)) ~= 0 then
+            local owner = #arrays + 1
+            arrays[owner], scope.arrays[key], borrowed[owner] = 0, owner, i
+            arrayOp(flow.ARGARRAY, owner, args[i], -1, d.first)
+        else
+            scope.order[#scope.order + 1], scope.values[key] = key, args[i]
+        end
+    end
     sequence(scope, 1, #d.actions + 1, true)
     if #arrays > 0 then
         g.arrays = arrays
+    end
+    if next(borrowed) ~= nil then
+        g.arrayParams = borrowed
+    end
+    if next(growing) ~= nil then
+        g.growing = growing
     end
     local ret = d.body[1]
     at = ret.left.at

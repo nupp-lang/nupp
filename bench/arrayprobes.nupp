@@ -1,0 +1,18 @@
+-- The framed probe writes five signed 64-bit words per call. Measure
+-- launch through exit, checking the saved output outside the interval.
+import compiler.edit.binary
+import compiler.edit.link
+
+export function record(result: integer, status: integer, site: integer): string
+    return binary.wide(result) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site)
+end
+
+export function launch(path: string, expected: string): number
+    assert(path:match("^[%w_./]+$"))
+    local start = os.monotonic()
+    assert(os.execute(path .. " > " .. path .. ".out") == 0, path)
+    local elapsed = os.monotonic() - start
+    assert(link.read(path .. ".out") == expected, path)
+
+    return elapsed
+end

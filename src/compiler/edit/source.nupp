@@ -40,6 +40,7 @@ export type Region = {
 export type Action = {
     region: Region?,
     callee: Token?,
+    methodAt: integer?,
     scalar: boolean?,
     kind: string,
     key: Token,
@@ -57,6 +58,7 @@ export type Declaration = {
     name: string,
     public: boolean,
     parameters: {string},
+    arrayMask: integer?,
     body: {Statement},
     text: string,
     first: integer,
@@ -274,6 +276,13 @@ local function integerType(c: Cursor): nil
     expect(c, "i64")
 end
 
+local function arrayType(c: Cursor): nil
+    expect(c, "Array")
+    expect(c, "<")
+    expect(c, "i64")
+    expect(c, ">")
+end
+
 local function expression(c: Cursor): Expression
     local left = operand(c)
     if c.token.text == "+" or c.token.text == "-" or c.token.text == "*" then
@@ -300,6 +309,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     local key = operand(c)
     local args: {Expression} = {}
     local kind = "write"
+    local methodAt: integer? = nil
     if binding then
         if not key.text:match("^[%a_][%w_]*$") then
             reject(c.source, key.at, "expected a local name")
@@ -307,10 +317,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
         if annotated and not scalar then
-            expect(c, "Array")
-            expect(c, "<")
-            expect(c, "i64")
-            expect(c, ">")
+            arrayType(c)
             expect(c, "=")
             if take(c, "{") then
                 if not take(c, "}") then
@@ -367,10 +374,16 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         if not key.text:match("^[%a_][%w_]*$") then
             reject(c.source, key.at, "expected an array name")
         end
-        expect(c, "clear")
+        local method = name(c)
+        if method.text ~= "clear" and method.text ~= "push" then
+            reject(c.source, method.at, "expected array method 'clear' or 'push'")
+        end
+        kind, methodAt = method.text, method.at
         expect(c, "(")
+        if kind == "push" then
+            args[1] = expression(c)
+        end
         expect(c, ")")
-        kind = "clear"
     elseif take(c, "(") then
         local argument = operand(c)
         expect(c, ")")
@@ -393,7 +406,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         args[1] = expression(c)
     end
 
-    local result: Action = {kind = kind, key = key, fields = {}, args = args, scalar = scalar}
+    local result: Action = {kind = kind, key = key, fields = {}, args = args, scalar = scalar, methodAt = methodAt}
     if (kind == "bind" or kind == "write") and args[1].op == "" and take(c, "(") then
         result.callee = args[1].left
         local argument = operand(c)
@@ -458,6 +471,7 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
                 or a.kind == "alias"
                 or a.kind == "assert"
                 or a.kind == "clear"
+                or a.kind == "push"
                 or structuredOperand(a.key)
             for _, arg in ipairs(a.args) do
                 structured = structured or structuredOperand(arg.left) or structuredOperand(arg.right)
@@ -569,13 +583,18 @@ export function parseModule(text: string): Module
         known[fn.text] = true
         expect(c, "(")
         local params: {string} = {}
+        local arrayMask: integer = 0
         repeat
             local param = name(c)
             if #params == 2 or params[1] == param.text then
                 reject(text, param.at, "expected at most two distinct parameters")
             end
             params[#params + 1] = param.text
-            integerType(c)
+            expect(c, ":")
+            if not take(c, "i64") then
+                arrayType(c)
+                arrayMask = arrayMask | (1 << (#params - 1))
+            end
         until not take(c, ",")
         expect(c, ")")
         if take(c, "yields") then
@@ -593,6 +612,8 @@ export function parseModule(text: string): Module
         for _, s in ipairs(body) do
             structured = structured or structuredOperand(s.left) or structuredOperand(s.right)
         end
+        local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
+        structured = structured or arrayMask ~= 0 and not forwarding
         if (structured or noraise or #actions > 0) and (#body ~= 1 or body[1].op == "call") then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
@@ -604,6 +625,7 @@ export function parseModule(text: string): Module
             name = fn.text,
             public = public,
             parameters = params,
+            arrayMask = arrayMask ~= 0 and arrayMask or nil,
             body = body,
             text = text:sub(first, last),
             source = text,

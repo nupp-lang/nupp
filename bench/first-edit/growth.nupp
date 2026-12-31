@@ -1,0 +1,265 @@
+-- Differential native growth checks on Darwin. GROWTH_TIMINGS=1 also
+-- records median compile and execution times for both code paths.
+import compiler.edit.arrayruntime
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.store
+import compiler.edit.task
+
+const program = [[
+export function stable(xs: Array<i64>, unused: i64): i64
+    local i = 0
+    local sum = 0
+    while i < #xs do
+        sum += xs[i]
+        i += 1
+    end
+    return sum
+end
+
+export function forward(xs: Array<i64>, unused: i64): i64
+    return stable(xs, unused)
+end
+
+export function append(value: i64, ys: Array<i64>): i64
+    local alias = ys
+    alias:push(value)
+    ys[0] = 17
+    return alias[#ys - 1]
+end
+
+export function growAliased(xs: Array<i64>, ys: Array<i64>): i64
+    local write = xs
+    local read = ys
+    write:push(42)
+    return read[#write - 1]
+end
+
+export function shrinkAliased(xs: Array<i64>, ys: Array<i64>): i64
+    local read = xs
+    local write = ys
+    local last = #read - 1
+    write:clear()
+    return read[last]
+end
+
+export function fresh(seed: i64, count: i64): i64
+    local xs: Array<i64> = {seed}
+    local alias = xs
+    local i = 1
+    while i < count do
+        alias:push(i)
+        i += 1
+    end
+    local last = #xs - 1
+    alias[last] = xs[0]
+    return xs[last] - xs[1]
+end
+
+export function clearHeap(read: i64, count: i64): i64
+    local xs: Array<i64> = {1}
+    local i = 1
+    while i < count do
+        xs:push(i)
+        i += 1
+    end
+    local alias = xs
+    alias:clear()
+    local result = #xs
+    if read ~= 0 then
+        result = xs[0]
+    end
+    return result
+end
+
+export function failBefore(index: i64, value: i64): i64
+    local xs: Array<i64> = {value}
+    local first = xs[index]
+    xs:push(first)
+    return xs[1]
+end
+]]
+
+local function linked(path: string, revision: session.Revision, probes: {macho.Probe}): string
+    local exe = link.update(path, revision, probes, nil)
+    link.verify(exe)
+
+    return exe.path
+end
+
+local function validate(path: string, revision: session.Revision): nil
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function check(probe: macho.Probe, result: integer, status: integer, marker: string?): nil
+        local site: integer = 0
+        if marker then
+            local first = assert(program:find("export function " .. probe.name .. "(", 1, true))
+            site = assert(program:find(marker, first, true)) - first + 1
+        end
+        probe.report, probe.mode = true, "finish"
+        probes[#probes + 1] = probe
+        expected ..= arrayprobes.record(result, status, site)
+    end
+
+    local function run(group: string): nil
+        arrayprobes.launch(linked(path .. "_" .. group, revision, probes), expected)
+        probes, expected = {}, ""
+    end
+
+    check({name = "stable", x = 0, y = 0, xs = {8, 7, 6, 5, 4, 3, 2, 1}}, 36, task.DONE)
+    check({name = "forward", x = 0, y = 0, xs = {10, -5, 2}}, 7, task.DONE)
+    run("left")
+    check({name = "append", x = 0, y = 0, ys = {11, 22}}, 0, task.DONE)
+    check({name = "append", x = 0, y = 0, ys = {}}, 17, task.DONE)
+    run("right")
+    check({name = "growAliased", x = 0, y = 0, xs = {21}, alias = true}, 42, task.DONE)
+    check({name = "growAliased", x = 0, y = 0, xs = {21}, ys = {7}}, 0, task.BOUNDS, "[#write")
+    run("growalias")
+    check({name = "shrinkAliased", x = 0, y = 0, xs = {21, 22}, alias = true}, 0, task.BOUNDS, "[last]")
+    check({name = "shrinkAliased", x = 0, y = 0, xs = {21, 22}, ys = {9}}, 22, task.DONE)
+    run("shrinkalias")
+    check({name = "fresh", x = 123, y = 129}, 122, task.DONE)
+    check({name = "clearHeap", x = 0, y = 65}, 0, task.DONE)
+    check({name = "clearHeap", x = 1, y = 65}, 0, task.BOUNDS, "[0]")
+    check({name = "failBefore", x = math.maxinteger, y = 7}, 0, task.BOUNDS, "[index]")
+    check({name = "failBefore", x = 0, y = math.mininteger}, math.mininteger, task.DONE)
+    run("local")
+end
+
+local function median(samples: {number}): number
+    table.sort(samples)
+
+    return samples[(#samples + 1) // 2]
+end
+
+local function compileTimes(
+    target: native.Target,
+    share: boolean,
+    mode: string,
+    workers: integer,
+    reference: session.Revision
+): nil
+    local edited = program:gsub("xs: Array<i64> = {seed}", "xs: Array<i64> = {0}")
+    local coldTimes: {number}, editTimes: {number}, undoTimes: {number} = {}, {}, {}
+    for round = 0, 5 do
+        local cache = store.new()
+        local start = os.monotonic()
+        local cold = session.compile(program, target, cache, nil, share, workers)
+        local built = os.monotonic()
+        local change = session.compile(edited, target, cache, cold, share, workers)
+        local patched = os.monotonic()
+        local undo = session.compile(program, target, cache, change, share, workers)
+        local stop = os.monotonic()
+        assert(#cold.checked == 8 and #change.checked == 1 and #undo.checked == 0)
+        for i, entry in ipairs(reference.entries) do
+            assert(cold.entries[i].code == entry.code and undo.entries[i].code == entry.code)
+        end
+        if round > 0 then
+            print("build", target, mode, workers, round, built - start, patched - built, stop - patched)
+            coldTimes[round], editTimes[round], undoTimes[round] = built - start, patched - built, stop - patched
+        end
+    end
+
+    print("compile", target, mode, workers, median(coldTimes), median(editTimes), median(undoTimes))
+end
+
+const stableCalls = 1000000
+const freshCalls = 200000
+
+local function executionTimes(
+    target: native.Target,
+    workload: string,
+    paths: {string},
+    result: integer,
+    calls: integer
+): nil
+    local expected = arrayprobes.record(result, task.DONE, 0)
+    local samples: {{number}} = {{}, {}}
+    for round = 0, 11 do
+        for j = 0, 1 do
+            local i = (j + round) % 2 + 1
+            local time = arrayprobes.launch(paths[i], expected)
+            if round > 0 then
+                samples[i][round] = time
+                print("sample", target, i == 1 and "checked" or "proved", workload, round, time)
+            end
+        end
+    end
+    for i, times in ipairs(samples) do
+        print("run", target, i == 1 and "checked" or "proved", workload, median(times), calls)
+    end
+end
+
+-- Adding the first push changes the shared runtime prefix. Editing its
+-- argument changes only the caller's slot. Undo removes the prefix again.
+local function relink(target: native.Target, path: string): nil
+    local base = [[export function run(xs: Array<i64>): i64
+        return xs[#xs - 1]
+    end]]
+    local cache = store.new()
+    local probes: {macho.Probe} = {{name = "run", xs = {5}, x = 0, y = 0, mode = "finish", report = true}}
+    local initial = session.compile(base, target, cache, nil, true)
+    local exe = link.update(path, initial, probes, nil)
+    arrayprobes.launch(path, arrayprobes.record(5, task.DONE, 0))
+    local inserted = base:gsub("return xs", "xs:push(6) return xs")
+    local growth = session.compile(inserted, target, cache, initial, true)
+    exe = link.update(path, growth, probes, exe)
+    assert(exe.written == macho.SLOT)
+    arrayprobes.launch(path, arrayprobes.record(6, task.DONE, 0))
+    local edit = session.compile((inserted:gsub("push%(6%)", "push(7)")), target, cache, growth, true)
+    exe = link.update(path, edit, probes, exe)
+    assert(exe.written > 0 and exe.written < macho.SLOT)
+    arrayprobes.launch(path, arrayprobes.record(7, task.DONE, 0))
+    local restored = session.compile(base, target, cache, edit, true)
+    exe = link.update(path, restored, probes, exe)
+    assert(#restored.checked == 0 and exe.written == macho.SLOT)
+    arrayprobes.launch(path, arrayprobes.record(5, task.DONE, 0))
+end
+
+local function measure(target: native.Target): nil
+    local _, _, _, runtime = arrayruntime.prefix(target)
+    print("helpers", target, runtime)
+    local prefix = ".nupp/growth_" .. target
+    relink(target, prefix .. "_edit")
+    local stablePaths: {string}, freshPaths: {string} = {}, {}
+    local timings = os.getenv("GROWTH_TIMINGS") == "1"
+    for i, share in ipairs({false, true}) do
+        local revision = session.compile(program, target, store.new(), nil, share)
+        local mode = share and "proved" or "checked"
+        local path = prefix .. "_" .. mode
+        validate(path, revision)
+        for _, entry in ipairs(revision.entries) do
+            print("size", target, mode, entry.name, #entry.code)
+        end
+        if timings then
+            compileTimes(target, share, mode, 1, revision)
+            compileTimes(target, share, mode, 4, revision)
+            stablePaths[i] = linked(path .. "_stable_timed", revision, {
+                {
+                    name = "stable",
+                    x = 0,
+                    y = 0,
+                    xs = {8, 7, 6, 5, 4, 3, 2, 1},
+                    report = true,
+                    mode = "finish",
+                    iterations = stableCalls
+                }
+            })
+            freshPaths[i] = linked(path .. "_fresh_timed", revision, {
+                {name = "fresh", x = 123, y = 65, report = true, mode = "finish", iterations = freshCalls}
+            })
+        end
+    end
+
+    if timings then
+        executionTimes(target, "stable", stablePaths, 36, stableCalls)
+        executionTimes(target, "fresh", freshPaths, 122, freshCalls)
+    end
+end
+
+measure("arm64")
+measure("x86_64")

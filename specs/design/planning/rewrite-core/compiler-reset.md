@@ -43,7 +43,7 @@ git merge origin/main
 ```
 
 If the worktree already exists, inspect and resume it. Record the exact
-base and pinned seed. Check whether batch 17 has landed. Use the existing
+base and pinned seed. Use the existing
 pinned bootstrap until the new seed passes verification.
 
 The first [executable edit](../../../../bench/first-edit/README.md)
@@ -54,8 +54,9 @@ use no generated files, cache, binaries or credentials from the mini.
 
 ## Cutover decision
 
-Finish batch 17 as the final legacy batch, including its language server
-memory fix. Freeze that implementation for bootstrap. Accept only fixes
+Keep the [language server memory fix](https://github.com/nupp-lang/nupp/pull/1208).
+Leave the other [batch 17 changes](https://github.com/nupp-lang/nupp/pull/1207)
+on their branch. Freeze the legacy implementation for bootstrap. Accept only fixes
 that block building the replacement. Archive other work in progress. Stop
 typing the old sources, converting imports, optimizing old rebuilds, making
 the legacy compiler self-host natively, removing its collector and starting
@@ -103,7 +104,7 @@ the IR interpreter and both native encoders.
 | Spec area | Demonstrated subset | Next evidence |
 | --- | --- | --- |
 | Numbers and values | Checked signed 64-bit arithmetic, named struct copies and record aliases | All widths, conversions, mixed-width diagnostics and copies across calls |
-| Collections | Local arrays, variable indexing, mutation, bounds proofs, failures and cleanup | Array parameters, growth, spans, maps and sets |
+| Collections | Local and borrowed arrays, growth, variable indexing, bounds proofs, failures and cleanup | Generic collection code, array results, spans, maps and sets |
 | Incremental compilation | Private edits, imported constants, layout and suspension changes, mapped reopen | A complete target-edition module closure and edits that skip untouched dependencies |
 | Execution | Native ARM64 and x64 fragments, one yield, cancellation and partial construction | Ownership across calls, managed fields, portable suspension, FFI and cross-target replay |
 | Bootstrap | The pinned host builds and tests the experimental modules | The replacement compiles itself and reproduces its own output |
@@ -218,6 +219,12 @@ checked arithmetic and its overflow branch indivisible until encoding.
    failure sites, private edits and deterministic parallel selection.
 5. Lower array reads and writes with explicit guards. Verify each
    removal and compare checked and optimized execution on both targets.
+6. Pass borrowed `Array<i64>` descriptors in either argument position.
+   Validate signatures before cache lookup and forward arguments in order.
+7. Grow shared arrays with `push`. Preserve caller ownership and release
+   local storage on successful and failing exits.
+8. Extend the same bounds analysis to unknown lengths and mutations through
+   aliases. Verify the proofs independently and measure both targets.
 
 The [first measurements](unified-backend.md#milestone-1-measurements)
 cover all three loops on ARM64 and x64 under Rosetta. The worked loop
@@ -231,7 +238,9 @@ checker on every selected plan. The [source measurements](unified-backend.md#mil
 show the same fragment sizes and nine-instruction ordinary path from
 edition 2 source. The two modules compile in under 5 ms at the median.
 The [indexing measurements](unified-backend.md#milestone-5-measurements)
-cover local arrays, including length changes through aliases.
+cover local arrays, including length changes through aliases. The
+[growth measurements](unified-backend.md#milestones-6-through-8)
+cover borrowed arrays, reallocation and proofs across mutation.
 
 ### Reducing native code size
 
@@ -541,6 +550,15 @@ no guarantee about its independence.
 
 ## Build order
 
+The backend milestones build pieces of steps 2 through 4. The next
+end-to-end checkpoint is a complete compiler module and its transitive
+imports in the adopted edition. Count every dependency that still needs
+the bootstrap host. Fixture coverage alone cannot establish readiness.
+
+Switch the default compiler after step 6 proves an independent bootstrap.
+Delete the old path at step 7 once its remaining consumers have moved.
+Neither decision depends on reproducing retired syntax.
+
 1. **Freeze the product.** Tag a working seed and reproducible release.
    Write the edition feature matrix and the runtime ABI. Inventory every
    shipped target and tool. Pair each capability with a test and a deletion
@@ -614,8 +632,8 @@ Keep the following changes independent within one integration branch.
 Use the same hand-authored IR fixtures before the producer is ready.
 Integrate one end-to-end change before adding language features. Run
 all sessions on the MBP. Respect the existing heavy-job lock and keep
-the combined worker count at four while batch 17 validation shares the
-machine. Keep builds sequential when measuring. Publish exact revisions,
+the combined worker count at four on the shared machine. Keep builds
+sequential when measuring. Publish exact revisions,
 commands, machine details, cache state and confidence intervals.
 
 ## Handoff evidence

@@ -97,7 +97,6 @@ export function selectGraph(job: GraphJob): Timings
             fragment = reference
         end
     end
-    assert(#fragment.code <= 1024, "machine fragment outgrew its development slot")
 
     return {
         fragment = fragment,

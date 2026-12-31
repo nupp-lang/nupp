@@ -2,6 +2,8 @@
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import tests.compiler.ir.sourceloops
 import tests.compiler.ir.boundstestcases
+import tests.compiler.ir.growthcases
+import tests.compiler.ir.growthproofs
 import tests.compiler.ir.literalbounds
 import compiler.edit.allocation
 import compiler.edit.coloring
@@ -1000,6 +1002,15 @@ M.arrayLoopProofs = boundstestcases.loops
 M.boundsInvalidations = boundstestcases.invalidations
 M.boundsGuards = boundstestcases.guards
 M.boundsCertificates = boundstestcases.certificates
+M.arrayArgumentContracts = growthcases.contracts
+M.localArrayGrowth = growthcases.localGrowth
+M.borrowArrayArguments = growthcases.borrowed
+M.arrayArgumentSyntax = growthcases.syntax
+M.appendIndex = growthproofs.appendIndex
+M.nonemptyTail = growthproofs.nonemptyTail
+M.aliasGrowthAndClear = growthproofs.aliasGrowthAndClear
+M.invalidateGrowthOnCall = growthproofs.unknownCall
+M.growthPreservesAnIndex = growthproofs.growthPreservesAnIndex
 M.boundsEffects = boundstestcases.effects
 M.boundsDependencies = boundstestcases.dependencies
 M.literalBoundsProofs = literalbounds.certificates

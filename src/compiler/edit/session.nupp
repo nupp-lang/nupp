@@ -15,6 +15,8 @@ import compiler.edit.source
 import compiler.edit.store
 
 export type Entry = {
+    arrayMask: integer?,
+    growth: boolean?,
     key: string,
     name: string,
     code: string
@@ -54,17 +56,30 @@ export function failure(r: Revision, entry: string, site: integer): string
     if site > 0 and d.source:sub(at, at + 5) == "assert" then
         return source.diagnostic(d.source, at, "assertion failed in " .. d.name)
     end
+    if site > 0 and d.source:sub(at, at + 3) == "push" then
+        return source.diagnostic(d.source, at, "array growth failed in " .. d.name)
+    end
     assert(site > 0 and flow.arithmetic(op) ~= 0)
 
     return source.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
 end
 
-local function summary(d: source.Declaration, effects: {[string]: integer}, known: ir.Signatures): integer
+local function summary(
+    d: source.Declaration,
+    effects: {[string]: integer},
+    known: ir.Signatures,
+    masks: {[string]: integer}
+): (integer, boolean)
+    local growth = false
     local flags = #d.actions > 0 and FRAMED or 0
     for _, a in ipairs(d.actions) do
         local callee = a.callee
         if callee and (known[callee.text] ~= 1 or effects[callee.text] ~= 0) then
             source.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
+        end
+        if a.kind == "push" then
+            growth = true
+            flags = flags | FAILS
         end
         if a.kind == "yield" then
             flags = flags | SUSPENDS
@@ -83,6 +98,11 @@ local function summary(d: source.Declaration, effects: {[string]: integer}, know
             flags = flags | FRAMED | FAILS
         end
         if s.op == "call" then
+            -- Tail transfers forward the leading ABI arguments unchanged.
+            local prefix = (1 << #s.arguments) - 1
+            if (d.arrayMask or 0) & prefix ~= (masks[s.left.text] or 0) then
+                source.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
+            end
             local called = effects[s.left.text] or 0
             if called ~= 0 and #d.body ~= 1 then
                 source.reject(d.source, s.left.at, "a framed call requires an unconditional tail transfer")
@@ -91,7 +111,7 @@ local function summary(d: source.Declaration, effects: {[string]: integer}, know
         end
     end
 
-    return flags
+    return flags, growth
 end
 
 local function identity(
@@ -106,7 +126,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v2" or "edition2-i64-frame-v9",
+        d.structured and "edition2-loop-v3" or "edition2-i64-frame-v9",
         target,
         tostring(share),
         tostring(effects),
@@ -146,7 +166,12 @@ local type Work = {
 
 local function accept(r: Revision, cache: store.Cache, index: integer, result: selection.Result): nil
     local entry = r.entries[index]
-    assert(#result.fragment.code <= macho.SLOT, "native fragment exceeds development slot")
+    if #result.fragment.code > macho.SLOT then
+        error(
+            "native function " .. entry.name .. " exceeds the " .. tostring(macho.SLOT) .. "-byte development slot",
+            0
+        )
+    end
     entry.code = result.fragment.code
     r.optimizeMs += result.optimizeMs
     r.encodeMs += result.encodeMs
@@ -186,7 +211,7 @@ local function selectAll(
 end
 
 local function needsProofs(d: source.Declaration): boolean
-    if d.noraise then
+    if d.noraise or d.arrayMask then
         return true
     end
     for _, a in ipairs(d.actions) do
@@ -242,6 +267,7 @@ export function compileDeclarations(
     assert(limit > 0, "invalid worker count")
     local known: ir.Signatures, slots: native.Slots, work: {Work} = {}, {}, {}
     local effects: {[string]: integer} = {}
+    local masks: {[string]: integer} = {}
     local revision: Revision = {
         parent = previous and previous.entries,
         target = target,
@@ -261,7 +287,8 @@ export function compileDeclarations(
             checkpoint()
         end
         local base = i * macho.SLOT
-        local flags = summary(d, effects, known)
+        local flags, growth = summary(d, effects, known, masks)
+        masks[d.name] = d.arrayMask or 0
         local key = identity(d, known, slots, base, target, share, flags)
         local code = cache.entries[key] or cache.lookup(key)
         local prepared: control.Graph? = nil
@@ -317,7 +344,7 @@ export function compileDeclarations(
         if old == nil or old.key ~= key then
             revision.changed[#revision.changed + 1] = i
         end
-        revision.entries[i] = {name = d.name, key = key, code = code or ""}
+        revision.entries[i] = {name = d.name, key = key, code = code or "", arrayMask = d.arrayMask, growth = growth}
         known[d.name], slots[d.name] = #d.parameters, base
     end
     selectAll(revision, cache, work, limit, checkpoint)

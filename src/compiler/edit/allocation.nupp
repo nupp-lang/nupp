@@ -1,5 +1,6 @@
 -- Locations 0..32 name private stack words. Higher IDs name registers. A and B are the
 -- two allocatable registers. Smaller negative numbers name rematerializations.
+import compiler.edit.arrayabi
 import compiler.edit.coloring
 import compiler.edit.flow
 import compiler.edit.recovery
@@ -27,6 +28,7 @@ export type Plan = {
     homes: coloring.Homes?,
     bytes: integer,
     arrays: {integer},
+    owned: {integer},
     layout: recovery.Layout?
 }
 
@@ -104,8 +106,9 @@ local function block(f: machine.Function, p: Plan, id: integer): {Step}
             end
         end
 
-        save(A, a, (x >= 0 and a ~= x) or ins.result >= 0, y)
-        save(B, b, (y >= 0 and b ~= y) or ins.kind == ir.CALL, x)
+        local call = machine.clobbers(ins.kind)
+        save(A, a, (x >= 0 and a ~= x) or ins.result >= 0 or call, y)
+        save(B, b, (y >= 0 and b ~= y) or call, x)
         if x >= 0 and a ~= x then
             move(p, moves, b == x and B or source(f, p, x), A)
             a = x
@@ -114,8 +117,8 @@ local function block(f: machine.Function, p: Plan, id: integer): {Step}
             move(p, moves, a == y and A or source(f, p, y), B)
             b = y
         end
-        if ins.kind == ir.CALL then
-            b = -1
+        if call then
+            a, b = -1, -1
         end
         if ins.result >= 0 then
             a = ins.result
@@ -179,7 +182,7 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
 end
 
 export function allocate(f: machine.Function, registers: integer?): Plan
-    local p: Plan = {blocks = {}, edges = {}, words = 0, bytes = 0, saved = 0, arrays = {}}
+    local p: Plan = {blocks = {}, edges = {}, words = 0, bytes = 0, saved = 0, arrays = {}, owned = {}}
     if registers ~= nil then
         p.homes, p.saved = coloring.assign(f, registers)
     end
@@ -191,9 +194,17 @@ export function allocate(f: machine.Function, registers: integer?): Plan
     end
     -- Save the caller's logical frame pointer outside the spill area.
     local words = p.words + p.saved + (f.facts.calls and 1 or 0)
+    local params, growing = f.graph.arrayParams or {}, f.graph.growing or {}
     for owner, length in ipairs(f.graph.arrays or {}) do
         p.arrays[owner] = words
-        words += 1 + length
+        if params[owner] then
+            words += 1
+        elseif growing[owner] then
+            p.owned[#p.owned + 1] = owner
+            words += arrayabi.WORDS + length
+        else
+            words += 1 + length
+        end
     end
     p.bytes = ((words + 1) // 2) * 16
 

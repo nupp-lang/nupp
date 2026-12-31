@@ -6,7 +6,6 @@ import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
-import compiler.edit.rows
 
 local type State = bounds.State
 const MIN = math.mininteger
@@ -59,16 +58,58 @@ local function recordBelow(s: State, index: integer, owner: integer): nil
     s.below[index] = (s.below[index] or 0) | ownerBit(owner)
 end
 
-local function invalidate(s: State, owner: integer): nil
-    forget(s, -owner)
-    local mask = ~ownerBit(owner)
+local function invalidate(s: State, owner: integer, monotone: boolean, grows: boolean): nil
+    local bit = ownerBit(owner)
     for v, array in pairs(s.length) do
         if array == owner then
             s.length[v] = nil
+            if grows then
+                recordBelow(s, v, owner)
+            end
         end
     end
-    for v, owners in pairs(s.below) do
-        s.below[v] = owners & mask
+    if not monotone then
+        for v, owners in pairs(s.below) do
+            s.below[v] = owners & ~bit
+        end
+    end
+end
+
+local function maxLength(g: control.Graph, owner: integer): integer
+    local params = g.arrayParams or {}
+    local growing = g.growing or {}
+    if params[owner] or growing[owner] then
+        return flow.MAX_LENGTH
+    end
+
+    return assert(g.arrays)[owner]
+end
+
+local function checkMutation(g: control.Graph, s: State, target: integer, push: boolean): nil
+    local params = g.arrayParams or {}
+    for owner in ipairs(g.arrays or {}) do
+        local knownTarget = owner == target
+        if knownTarget or (params[target] and params[owner]) then
+            local lo, hi = range(s, -owner)
+            lo = math.max(0, lo)
+            hi = math.min(maxLength(g, owner), hi)
+            invalidate(s, owner, push, knownTarget and push)
+            if push then
+                local increment = knownTarget and 1 or 0
+                local lowEnd = math.min(lo, flow.MAX_LENGTH - increment) + increment
+                setRange(s, -owner, lowEnd, math.min(hi + 1, flow.MAX_LENGTH))
+            else
+                setRange(s, -owner, 0, knownTarget and 0 or hi)
+            end
+        end
+    end
+end
+
+local function reflectLength(s: State, v: integer): nil
+    local owner = s.length[v]
+    if owner then
+        local lo, hi = range(s, v)
+        constrain(s, -owner, lo, hi)
     end
 end
 
@@ -113,6 +154,8 @@ local function compare(s: State, name: string, x: integer, y: integer): nil
     else
         assert(name == "ne")
     end
+    reflectLength(s, x)
+    reflectLength(s, y)
 end
 
 local function imply(actual: State, claimed: State, block: integer): nil
@@ -157,7 +200,8 @@ local function checkRemoval(
     end
 end
 
-local function operate(s: State, b: rows.Body, arrays: {integer}, facts: bounds.Facts, at: integer): nil
+local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: integer): nil
+    local b = g.body
     local op = b.operations[at]
     local k, v, x, y = op.kind, op.result, op.x, op.y
     local proof, safe = facts.removed[at], facts.safe[at]
@@ -177,20 +221,32 @@ local function operate(s: State, b: rows.Body, arrays: {integer}, facts: bounds.
         local hi, hiFits = endpoint(xh, subtract and yl or yh, subtract)
         assert(not safe or loFits and hiFits, "unproved overflow safety at operation " .. tostring(at))
         setRange(s, v, lo, hi)
-    elseif k == flow.LIST or k == flow.CLEAR then
+        if subtract and yl > 0 then
+            local owner = s.length[x]
+            if owner then
+                recordBelow(s, v, owner)
+            end
+        end
+    elseif k == flow.LIST or k == flow.ARGARRAY then
         local owner = b.numbers[at]
-        local n = k == flow.LIST and arrays[owner] or 0
-        invalidate(s, owner)
-        setRange(s, -owner, n, n)
+        invalidate(s, owner, false, false)
+        if k == flow.ARGARRAY then
+            setRange(s, -owner, 0, flow.MAX_LENGTH)
+        else
+            local n = assert(g.arrays)[owner]
+            setRange(s, -owner, n, n)
+        end
+    elseif k == flow.CLEAR or k == flow.PUSH then
+        checkMutation(g, s, b.numbers[at], k == flow.PUSH)
     elseif k == flow.LENGTH then
         local owner = b.numbers[at]
         local lo, hi = range(s, -owner)
-        setRange(s, v, math.max(lo, 0), math.min(hi, arrays[owner]))
+        setRange(s, v, math.max(lo, 0), math.min(hi, maxLength(g, owner)))
         s.length[v] = owner
     elseif k == ir.CALL then
-        for owner, capacity in ipairs(arrays) do
-            invalidate(s, owner)
-            setRange(s, -owner, 0, capacity)
+        for owner in ipairs(g.arrays or {}) do
+            invalidate(s, owner, false, false)
+            setRange(s, -owner, 0, maxLength(g, owner))
         end
     elseif k == flow.BOUNDS then
         local owner = b.numbers[at]
@@ -254,22 +310,17 @@ export function check(g: control.Graph, facts: bounds.Facts): nil
     for at, safe in pairs(facts.safe) do
         assert(not safe or not facts.exhausted and at >= 1 and at <= #b.operations, "invalid overflow proof location")
     end
-    local arrays = g.arrays or {}
     if facts.exhausted then
         assert(next(facts.removed) == nil and next(facts.safe) == nil)
         return
     end
     assert(not g.waits and #facts.entries == #b.blocks)
-    local abi = empty()
-    for owner, capacity in ipairs(arrays) do
-        setRange(abi, -owner, 0, capacity)
-    end
-    imply(abi, facts.entries[1], 1)
+    imply(empty(), facts.entries[1], 1)
     for id, block in ipairs(b.blocks) do
         local s = copy(facts.entries[id])
         local last = block.first + block.count
         for at = block.first + 1, last do
-            operate(s, b, arrays, facts, at)
+            operate(s, g, facts, at)
         end
         local k = b.operations[last].kind
         if k == ir.BRANCH or k == control.JUMP then
