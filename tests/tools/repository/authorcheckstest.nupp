@@ -1397,6 +1397,47 @@ function M.aTypedHandlerNeedsNoUse(): nil
     end
 end
 
+function M.aDeletedFileIsNamedOnlyByItsWholePathFromTheRoot(): nil
+    -- A root file named as a word is, wherever the word stands alone.
+    test(not uses.pathIn("        run: ./bin/nupp test", "run"))
+    test(not uses.pathIn("      - name: Run the suites, then run them again", "run"))
+    test(not uses.pathIn("scripts/seed-run scripts/run-all bin/run runner", "run"))
+    test(uses.pathIn("        run: ./run --fast", "run"))
+    -- A variable may hold any folder, so it roots only a path with one.
+    test(not uses.pathIn("read_api \"$inputs/run\" \"$run_path\"", "run"))
+    test(uses.pathIn("sh \"${ROOT}/scripts/old.lua\"", "scripts/old.lua"))
+    test(uses.pathIn("sh \"$(dirname \"$0\")/../run\"", "run"))
+    -- One with a dot is a file's name on its own, and not another folder's.
+    test(uses.pathIn("cp nupp.lua out/", "nupp.lua"))
+    test(not uses.pathIn("cp tests/fixtures/app/nupp.lua out/", "nupp.lua"))
+    -- A path with a folder is named from the root, to its end.
+    test(uses.pathIn("luajit scripts/old.lua", "scripts/old.lua"))
+    test(uses.pathIn("luajit ./scripts/old.lua:12", "scripts/old.lua"))
+    test(uses.pathIn("# As scripts/old.lua. Then more.", "scripts/old.lua"))
+    test(uses.pathIn("sh \"$root/scripts/old.lua\"", "scripts/old.lua"))
+    test(not uses.pathIn("luajit .github/scripts/old.lua", "scripts/old.lua"))
+    test(not uses.pathIn("cp scripts/old.lua.bak myscripts/old.lua scripts/old.luac x", "scripts/old.lua"))
+    test(uses.pathIn("cp scripts/old.lua.bak scripts/old.lua x", "scripts/old.lua"))
+
+    local c = fixture({["run"] = "\127ELF", ["scripts/old.lua"] = "x\n"}, {})
+    local listing = table.concat(
+        {
+            ".github/workflows/a.yml:5:        run: ./bin/nupp test",
+            ".github/workflows/a.yml:9:        run: luajit scripts/old.lua",
+            "scripts/b.sh:2:exec ./run \"$@\"",
+            "scripts/b.sh:3:luajit .github/scripts/old.lua",
+            "",
+        },
+        "\n"
+    )
+    local found: any = uses.names(c, context({{"-n -I -F", listing}}))
+    test.eq(
+        joined(found),
+        ".github/workflows/a.yml:9: names `scripts/old.lua`, which this change deletes\n"
+        .. "scripts/b.sh:2: names `run`, which this change deletes"
+    )
+end
+
 function M.aDeletedFileOrSuiteStillNamedInScriptsFails(): nil
     local c = fixture(
         {

@@ -6,7 +6,9 @@
 --     test AGENTS.md asks for. So does a handler of typed code: the build reads
 --     each function its family file exports, so nothing names one.
 --   * Deleted names: a file the change deletes, or a suite no file of the
---     head still holds, is not still named in `scripts/` or `.github/`.
+--     head still holds, is not still named in `scripts/` or `.github/`. A
+--     file is named by its whole path from the root, not by a longer path
+--     or a word that holds it.
 --   * Deleted cases: a test case the change deletes is named in the PR body,
 --     as `SUITE/CASE`, with the case that replaces it or the reason none
 --     does. A case deleted with a suite the triage record retires, or merges
@@ -187,8 +189,47 @@ local function wordIn(text: string, word: string): boolean
     return text:find("%f[%w_]" .. word:gsub("%p", "%%%0") .. "%f[^%w_]") ~= nil
 end
 
-local function textIn(text: string, path: string): boolean
-    return text:find(path, 1, true) ~= nil
+-- A byte a path is written with, and one the word before it may hold too
+-- where a shell variable names its root.
+const PATH_BYTE = "[%w_%-./]"
+const ROOT_BYTE = "[%w_%-./${}]"
+
+-- Whether what stands before a path in its word lets the path start at the
+-- checkout's root: nothing, `./` and `../` steps, or one shell variable. A
+-- variable may hold any folder, so it roots only a path that names a folder
+-- itself, and a name with neither a folder nor a dot is a word wherever it
+-- stands alone, as `run` is in every workflow, so it needs the steps.
+local function fromRoot(prefix: string, path: string): boolean
+    local folder = path:find("/", 1, true) ~= nil
+    if prefix == "" then
+        return folder or path:find(".", 1, true) ~= nil
+    end
+
+    return prefix:match("^[./]*/$") ~= nil or (folder and prefix:match("^%${?[%w_]+}?/$") ~= nil)
+end
+
+--- Whether `text` names the file at `path` from the checkout's root: as a
+--- whole path, not a part of a longer path or name. `scripts/x.lua` is named
+--- by `./scripts/x.lua`, `"$root/scripts/x.lua"` and `scripts/x.lua.` at a
+--- sentence's end, and not by `.github/scripts/x.lua` or `scripts/x.lua.bak`.
+export function pathIn(text: string, path: string): boolean
+    local at: integer = 1
+    while true do
+        local first, last = text:find(path, at, true)
+        if not first or not last then
+            return false
+        end
+        local start = first
+        while start > 1 and text:sub(start - 1, start - 1):match(ROOT_BYTE) do
+            start = start - 1
+        end
+        local after, beyond = text:sub(last + 1, last + 1), text:sub(last + 2, last + 2)
+        local ends = not after:match(PATH_BYTE) or (after == "." and not beyond:match(PATH_BYTE))
+        if ends and fromRoot(text:sub(start, first - 1), path) then
+            return true
+        end
+        at = first + 1
+    end
 end
 
 --- The Deleted names row.
@@ -220,7 +261,7 @@ export function names(c: Change, ctx: Context): Found
         end
     end
 
-    scan("-n -I -F", paths, textIn, "names of deleted files")
+    scan("-n -I -F", paths, pathIn, "names of deleted files")
     scan("-n -I -w -F", suites, wordIn, "names of deleted suites")
 
     return {problems = problems}
