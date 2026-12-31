@@ -8,8 +8,17 @@ stamp another identical to itself, which is what the payload format's
 determinism rests on.
 ]]
 
-local usageError = require("nupp.tools.cli.error").forCommand("fixpoint")
-local cliModule = require("io.cli")
+import io.cli
+
+import nupp.compiler.fs
+import nupp.compiler.process
+import nupp.tools.vm.fixpoint
+import nupp.tools.build.project
+import nupp.tools.cli.error
+import serde.json
+import nupp.tools.vm.packaging
+
+local usageError = error.forCommand("fixpoint")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -50,9 +59,6 @@ local function coreFixpoint(
     result: {[string]: any},
     diagnostics: {any}
 ): integer
-    local fs = require("nupp.compiler.fs")
-    local process = require("nupp.compiler.process")
-    local fixpoint = require("nupp.tools.vm.fixpoint")
     local root = fs.absolute(".")
     result.target = "core"
 
@@ -92,7 +98,7 @@ local function coreFixpoint(
         return fail(tostring(found.reason))
     end
     -- What each stage ran on and emitted, for whoever reviews the run.
-    fs.writeFile(fs.join(out, "receipt.json"), require("serde.json").encodevalue({stages = found.stages}))
+    fs.writeFile(fs.join(out, "receipt.json"), json.encodevalue({stages = found.stages}))
     if values.packageSeed then
         local revisionStatus, head = process.capture({"git", "rev-parse", "HEAD"}, {cwd = root})
         if revisionStatus ~= 0 then
@@ -101,9 +107,13 @@ local function coreFixpoint(
         -- The stage's own runtime when the build emitted one, and otherwise
         -- the bridge stages two and three ran on.
         local pairRuntime = fixpoint.stageRuntime(found.directory as string, runtime)
-        local packaged, why = require(
-            "nupp.tools.vm.packaging"
-        ).coreSeed(root, pairRuntime, found.image as string, (tostring(head):gsub("%s+$", "")), values.packageSeed)
+        local packaged, why = packaging.coreSeed(
+            root,
+            pairRuntime,
+            found.image as string,
+            (tostring(head):gsub("%s+$", "")),
+            values.packageSeed
+        )
         if packaged == nil then
             return fail("the core seed did not package: " .. tostring(why))
         end
@@ -149,7 +159,6 @@ local function run(options: any): integer
         return usageError("--binary verifies the packaged binary, on no particular runtime")
     end
     local asJson = values.format == "json"
-    local project = require("nupp.tools.build.project")
     -- The collector doubles as the request to stay quiet: what it fills is what gets
     -- said, so the human line does not land in front of the document.
     local result: {[string]: any} = {}
@@ -190,7 +199,7 @@ end
 ---     nupp fixpoint --binary
 ---     nupp fixpoint --runtime core --package-seed build/seed
 @cli("fixpoint")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Fixpoint
     --- The runtime stages two and three run on: the native core.
     @cli(value = "RUNTIME", choices = {"core"})

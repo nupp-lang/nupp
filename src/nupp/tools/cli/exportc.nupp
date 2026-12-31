@@ -1,10 +1,23 @@
 -- `nupp export-c`: canonical C declarations for ordinary Nupp structs.
 
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local usageError = require("nupp.tools.cli.error").forCommand("export-c")
-local cliModule = require("io.cli")
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local report = require("nupp.tools.cli.report")
+import io.cli
+
+import nupp.compiler.packagemanifest
+import nupp.tools.cli.report
+import nupp.compiler.fs
+import nupp.tools.build.manifest
+import nupp.compiler.syntax.parser
+import nupp.compiler.cinterop.cabi
+import nupp.compiler
+import nupp.compiler.targetlayout
+import nupp.compiler.project
+import nupp.compiler.check
+import nupp.tools.cli.error
+import nupp.compiler.syntax.cst
+import nupp.tools.cli.projectroot
+import nupp.tools.build.tasks
+
+local usageError = error.forCommand("export-c")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -22,7 +35,7 @@ local REPORT_SCHEMA = {
 -- than captured. That is what lets the visitor be written once above the loop over the
 -- files: a function built inside a loop is one LuaJIT never compiles.
 local function walk(node: any, visit: function(any, any): nil, context: any)
-    if not node or require("nupp.compiler.syntax.cst").isToken(node) then
+    if not node or cst.isToken(node) then
         return
     end
     visit(node, context)
@@ -33,14 +46,18 @@ end
 
 local function diagnostic(path: string, node: any, code: string, message: string, help: string?): any
     local token = node and (node.name or node[1]) or nil
-    return diagnosticMod.at(path, token and token.offset or 1, token and #(token.text or "") or 1, code, message, {
-        help = help
-    })
+    return compiler.diagnostic.at(
+        path,
+        token and token.offset or 1,
+        token and #(token.text or "") or 1,
+        code,
+        message,
+        {help = help}
+    )
 end
 
 local function run(options: any): integer
     local positional: {string} = options.inputs
-    local fs = require("nupp.compiler.fs")
     local paths: {string}, selections: {string} = {}, {}
     for _, value in ipairs(positional as {string}) do
         if fs.exists(value) then
@@ -67,13 +84,12 @@ local function run(options: any): integer
                 {declarations = selections}
             )
         end
-        io.stderr:write(require("nupp.tools.cli.error").message(message) .. "\n")
+        io.stderr:write(error.message(message) .. "\n")
 
         return 1
     end
 
-    local manifest = require("nupp.tools.build.manifest")
-    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, options.format == "json")
+    local directory, rootProblem = projectroot.choose(options.root, options.format == "json")
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
@@ -81,21 +97,17 @@ local function run(options: any): integer
     if not config then
         return refuse(report.MANIFEST, tostring(configErr))
     end
-    local target, targetErr = require("nupp.tools.build.tasks").targetConfig(config, options.target)
+    local target, targetErr = tasks.targetConfig(config, options.target)
     if not target then
         return refuse(report.UNKNOWN_NAME, tostring(targetErr))
     end
     config._target = target
-    local targetLayout = require("nupp.compiler.targetlayout")
-    local layoutKey = target.layoutTarget or targetLayout.hostKey()
+    local layoutKey = target.layoutTarget or targetlayout.hostKey()
     if not layoutKey then
         return refuse(report.MANIFEST, "the compiler host has no modeled C layout; configure build.layoutTarget")
     end
 
-    local envMod = require("nupp.compiler.project.env")
-    local env = envMod.new(directory, {config = config})
-    local parser = require("nupp.compiler.syntax.parser")
-    local checker = require("nupp.compiler.check")
+    local env = project.env.new(directory, {config = config})
     local allDiagnostics: {any} = {}
     local types, functions, sites = {}, {}, {}
 
@@ -127,8 +139,8 @@ local function run(options: any): integer
                 allDiagnostics[#allDiagnostics + 1] = one
             end
             if #result.errors == 0 then
-                local moduleName = envMod.moduleNameForPath(env, path)
-                local diagnostics, _, exports = checker.check(result, path, env as {[string]: any}, {
+                local moduleName = project.env.moduleNameForPath(env, path)
+                local diagnostics, _, exports = check.check(result, path, env as {[string]: any}, {
                     moduleName = moduleName
                 })
                 for _, one in ipairs(diagnostics) do
@@ -143,14 +155,12 @@ local function run(options: any): integer
         end
     end
 
-    local reportMod = require("nupp.tools.cli.report")
     local failed = false
     for _, one in ipairs(allDiagnostics) do
-        if require("nupp.compiler.diagnostics").isFatal(one) then
+        if compiler.diagnostics.isFatal(one) then
             failed = true
         end
     end
-    local cabi = require("nupp.compiler.cinterop.cabi")
     local aggregateDescriptions, functionSignatures = {}, {}
     local described = {}
 
@@ -280,15 +290,15 @@ local function run(options: any): integer
     end
 
     if options.format == "json" then
-        reportMod.write({
+        report.write({
             ok = not failed,
             output = not failed and output or nil,
             target = layoutKey,
             declarations = selections,
-            diagnostics = reportMod.diagnosticValues(allDiagnostics),
+            diagnostics = report.diagnosticValues(allDiagnostics),
         })
     else
-        require("nupp.compiler.diagnostics").report(allDiagnostics)
+        compiler.diagnostics.report(allDiagnostics)
         if not failed then
             io.write(output .. "\n")
         end
@@ -305,7 +315,7 @@ end
 ---     nupp export-c --target library -o include/library.h src/library.nupp library.Widget
 ---     nupp export-c --json -o include/game.h src/game.nupp game.Position
 @cli("export-c")
-@derive(cliModule.command)
+@derive(cli.command)
 local record ExportC
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")

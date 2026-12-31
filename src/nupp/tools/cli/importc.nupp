@@ -6,11 +6,20 @@ generate the ffi bindings at runtime, so the result is something a program
 requires, not something the checker merely reads.
 ]]
 
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local diagnosticsource = require("nupp.compiler.diagnosticsource")
-local usageError = require("nupp.tools.cli.error").forCommand("import-c")
-local cliModule = require("io.cli")
-local report = require("nupp.tools.cli.report")
+import io.cli
+
+import nupp.compiler.diagnosticsource
+import nupp.tools.cli.report
+import nupp.compiler.cinterop.importc
+import nupp.compiler.fs
+import nupp.tools.fmt
+import nupp.compiler.diagnostic
+import nupp.compiler.project
+import nupp.tools.cli.error
+import nupp.tools.cli.projectroot
+import nupp.tools.build.manifest
+
+local usageError = error.forCommand("import-c")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -38,13 +47,13 @@ local REPORT_SCHEMA = {
 
 --- An importer message as a diagnostic: a warning at the header line it names, when
 --- it names one.
-local function warningDiagnostic(header: string, warning: string): diagnosticMod.Diagnostic
+local function warningDiagnostic(header: string, warning: string): diagnostic.Diagnostic
     local line, message = warning:match("^[^:]+:(%d+): (.*)$")
     local offset = line
         and diagnosticsource.offsetAt(diagnosticsource.sourceReader()(header), tonumber(line) as integer, 1)
         or 0
 
-    return diagnosticMod.at(header, offset, 0, "", message or warning, {severity = "warning"})
+    return diagnostic.at(header, offset, 0, "", message or warning, {severity = "warning"})
 end
 
 -- An inspection writes nothing, so a header outside every root still names a
@@ -92,17 +101,14 @@ local function run(options: any): integer
     end
     local header = paths[1]
     local asJson = options.format == "json"
-    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, asJson)
+    local directory, rootProblem = projectroot.choose(options.root, asJson)
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
-    local reportMod = require("nupp.tools.cli.report")
-    local importc = require("nupp.compiler.cinterop.importc")
     local out = options.output and foldOutput(options.output) or (headerModuleName(header) .. ".nupp")
-    local config = require("nupp.tools.build.manifest").load(directory)
-    local envMod = require("nupp.compiler.project.env")
-    local destination = directory == "." and out or require("nupp.compiler.fs").absolute(out)
-    local moduleName = envMod.moduleNameInRoots(envMod.projectRoots(directory, config), destination)
+    local config = manifest.load(directory)
+    local destination = directory == "." and out or fs.absolute(out)
+    local moduleName = project.env.moduleNameInRoots(project.env.projectRoots(directory, config), destination)
     if not options.inspect and not moduleName then
         return usageError("output must be a .nupp file beneath the project root or an include root")
     end
@@ -156,9 +162,9 @@ local function run(options: any): integer
     end
     if options.inspect then
         if asJson then
-            reportMod.write({
+            report.write({
                 ok = true,
-                diagnostics = reportMod.diagnosticValues(diagnosticsOf()),
+                diagnostics = report.diagnosticValues(diagnosticsOf()),
                 direct = details and details.direct or 0,
                 bridged = details and details.bridged or 0,
                 skipped = details and details.skipped or 0,
@@ -183,7 +189,6 @@ local function run(options: any): integer
     -- than a truncated header reported as success. Text mode has already printed
     -- the warnings above; routing a failure through fail() would print them all
     -- again, restyled as errors.
-    local fs = require("nupp.compiler.fs")
 
     local function write(path: string, content: string): integer?
         local wrote, writeErr = fs.writeFile(path, content)
@@ -209,11 +214,10 @@ local function run(options: any): integer
     end
     -- Written in the one spelling `nupp fmt` produces, so the module passes the
     -- project's own format check from the moment it lands.
-    local fmt = require("nupp.tools.fmt")
-    local env = envMod.new(directory, {config = config})
+    local env = project.env.new(directory, {config = config})
     local formatted, formatErrors = fmt.format(text, out, {
         annotations = env.annotations,
-        methodParens = envMod.fmtMethodParensDefault(env)
+        methodParens = project.env.fmtMethodParensDefault(env)
     })
     if #formatErrors == 0 then
         text = formatted
@@ -223,11 +227,11 @@ local function run(options: any): integer
         return stopped
     end
     if asJson then
-        reportMod.write({
+        report.write({
             ok = true,
             output = out,
             bridgeOutput = bridgeOut and details and details.bridgeSource and bridgeOut or nil,
-            diagnostics = reportMod.diagnosticValues(diagnosticsOf()),
+            diagnostics = report.diagnosticValues(diagnosticsOf()),
             direct = details and details.direct or 0,
             bridged = details and details.bridged or 0,
             skipped = details and details.skipped or 0,
@@ -248,7 +252,7 @@ end
 ---     nupp import-c -l widget -o src/widget.nupp include/widget.h
 ---     nupp import-c --inspect --json include/widget.h
 @cli("import-c")
-@derive(cliModule.command)
+@derive(cli.command)
 local record ImportC
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")

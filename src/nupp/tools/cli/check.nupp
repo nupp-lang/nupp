@@ -17,10 +17,22 @@ source set it is, on one line it rewrites in place. Nothing is written anywhere
 else, which is what keeps a scripted check as quiet as it has always been.
 ]]
 
-local usageError = require("nupp.tools.cli.error").forCommand("check")
-local cliModule = require("io.cli")
-local fs = require("nupp.compiler.fs")
-local packagemanifest = require("nupp.compiler.packagemanifest")
+import io.cli
+
+import nupp.compiler.fs
+import nupp.compiler.packagemanifest
+import nupp.compiler.lints
+import nupp.tools.build.progress
+import nupp.tools.build.project
+import nupp.compiler.syntax.parser
+import nupp.compiler.check
+import nupp.tools.cli.report
+import nupp.compiler
+import nupp.tools.cli.error
+import nupp.tools.cli.projectroot
+import nupp.tools.build.manifest
+
+local usageError = error.forCommand("check")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -32,7 +44,7 @@ local REPORT_SCHEMA = {
             .. "project that reported one, or a run that never got as far as "
             .. "checking, such as one whose manifest could not be used (NUPP0002).",
         },
-        diagnostics = require("nupp.tools.cli.report").DIAGNOSTICS,
+        diagnostics = report.DIAGNOSTICS,
         platform = {type = "string"},
         platforms = {type = "array", items = {type = "object"}},
         timing = {
@@ -48,8 +60,8 @@ local REPORT_SCHEMA = {
                 totalMs = {type = "number", description = "Wall-clock milliseconds for the whole check."},
                 compiledModules = {type = "integer"},
                 reusedModules = {type = "integer"},
-                queries = require("nupp.tools.cli.report").QUERIES,
-                parallel = require("nupp.tools.cli.report").PARALLEL,
+                queries = report.QUERIES,
+                parallel = report.PARALLEL,
                 phases = {
                     type = "array",
                     description = "Every activity that took measurable time, longest "
@@ -66,7 +78,7 @@ local REPORT_SCHEMA = {
                     .. "for its own checking and not for its dependencies'. A module "
                     .. "reused from the cache still spends time being confirmed valid, "
                     .. "so it can appear here even when `compiledModules` is 0.",
-                    items = require("nupp.tools.cli.report").SLOWEST_ITEM,
+                    items = report.SLOWEST_ITEM,
                 },
             },
             required = {"totalMs", "compiledModules", "reusedModules", "queries", "phases", "slowest",},
@@ -90,11 +102,10 @@ local function run(options: any): integer
         return usageError("--target and --platform cannot be combined with source files")
     end
     local asJson = values.format == "json"
-    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
+    local directory, rootProblem = projectroot.choose(values.root, asJson)
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
-    local lints = require("nupp.compiler.lints")
     local deny: {string} = values.deny
     for _, key in ipairs(deny) do
         if not lints.get(key) and not lints.categories[key] then
@@ -105,10 +116,8 @@ local function run(options: any): integer
     -- Naming --progress explicitly overrules that, which is how somebody watching a
     -- --json check sees it move.
     local progressMode = values.progress or (asJson and "never" or nil)
-    local reportMod = require("nupp.tools.cli.report")
     local diagnostics: {any} = {}
 
-    local progress = require("nupp.tools.build.progress")
     local started = progress.now()
     local timing = {compiledModules = 0, reusedModules = 0, queries = {}, phases = {}, slowest = {}}
 
@@ -116,11 +125,10 @@ local function run(options: any): integer
         local total = progress.now() - started
         timing.totalMs = total
         timing.phases = {{name = "check", durationMs = total}}
-        reportMod.write({ok = ok, diagnostics = reportMod.diagnosticValues(diagnostics), timing = timing})
+        report.write({ok = ok, diagnostics = report.diagnosticValues(diagnostics), timing = timing})
     end
 
     if #paths == 0 then
-        local project = require("nupp.tools.build.project")
         local produced: {[string]: any} = {}
         local code = project.check(directory, {
             target = target,
@@ -137,9 +145,9 @@ local function run(options: any): integer
             produced.timing = timing
         end
         if asJson then
-            reportMod.write({
+            report.write({
                 ok = code == 0,
-                diagnostics = reportMod.diagnosticValues(diagnostics),
+                diagnostics = report.diagnosticValues(diagnostics),
                 platform = produced.platform,
                 platforms = produced.platforms,
                 timing = produced.timing,
@@ -147,9 +155,6 @@ local function run(options: any): integer
         end
         return code
     end
-    local parser = require("nupp.compiler.syntax.parser")
-    local check = require("nupp.compiler.check")
-    local diagnosticMod = require("nupp.compiler.diagnostics")
     local failed = false
 
     -- A file that cannot be read is answered here, before anything else is asked to
@@ -164,12 +169,7 @@ local function run(options: any): integer
             readable[#readable + 1] = path
             sources[path] = source
         else
-            reportMod.fileFailure(
-                path,
-                err,
-                "check that the path exists and is readable",
-                asJson and diagnostics or nil
-            )
+            report.fileFailure(path, err, "check that the path exists and is readable", asJson and diagnostics or nil)
             failed = true
         end
     end
@@ -190,12 +190,12 @@ local function run(options: any): integer
     -- file checked without it would be checked the wrong way and say it was fine.
     local config: any = nil
     if #readable > 0 and packagemanifest.located(directory) ~= nil then
-        local loaded, loadErr, problem = require("nupp.tools.build.manifest").load(directory)
+        local loaded, loadErr, problem = manifest.load(directory)
         if not loaded then
             if asJson then
                 diagnostics[#diagnostics + 1] = problem
-                    or reportMod.runDiagnostic(
-                        reportMod.MANIFEST,
+                    or report.runDiagnostic(
+                        report.MANIFEST,
                         tostring(loadErr),
                         "fix the manifest, or check the file from a directory without one",
                         packagemanifest.named(directory)
@@ -222,7 +222,6 @@ local function run(options: any): integer
         -- about. Asking anyway would resolve the project's dependencies and walk its
         -- source set to answer a question about a file somewhere else entirely.
         if #mine > 0 then
-            local project = require("nupp.tools.build.project")
             local unchecked: {string} = {}
             local produced: {[string]: any} = {}
             local code = project.check(directory, {
@@ -269,11 +268,11 @@ local function run(options: any): integer
         local source = sources[path] as string
         local result = parser.parse(source, path)
         if holdsManifest(path, source) then
-            local found = require("nupp.tools.build.manifest").diagnose(source, path)
+            local found = manifest.diagnose(source, path)
             if asJson then
                 diagnostics[#diagnostics + 1] = found[1]
             else
-                diagnosticMod.report(found)
+                compiler.diagnostics.report(found)
             end
             failed = failed or #found > 0
         elseif #result.errors > 0 then
@@ -282,7 +281,7 @@ local function run(options: any): integer
                     diagnostics[#diagnostics + 1] = diagnostic
                 end
             else
-                diagnosticMod.report(result.errors)
+                compiler.diagnostics.report(result.errors)
             end
             failed = true
         else
@@ -290,11 +289,11 @@ local function run(options: any): integer
             if asJson then
                 for _, diagnostic in ipairs(diags) do
                     diagnostics[#diagnostics + 1] = diagnostic
-                    if diagnosticMod.isFatal(diagnostic) then
+                    if compiler.diagnostics.isFatal(diagnostic) then
                         failed = true
                     end
                 end
-            elseif diagnosticMod.report(diags) then
+            elseif compiler.diagnostics.report(diags) then
                 failed = true
             end
         end
@@ -344,7 +343,7 @@ end
 ---     nupp check --json
 ---     nupp check --target app
 @cli("check")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Check
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")
