@@ -190,6 +190,88 @@ Keep the block allocator as a reference using the same interface and checker. Co
 
 Switch over after verifying semantics, bounded work and deterministic output on current fixtures and the new acceptance cases. Investigate any size regression with the instruction trace. Retain the prior smaller encoding during migration where needed. Delete duplicated selection logic once the common path meets the agreed requirements. Avoid a third encoder.
 
+## Milestone 1 measurements
+
+The [driver](../../../../bench/first-edit/machine.nupp) exercises the new
+selector on hand-built typed loops and on one function lowered from source.
+The source frontend still cannot compile these loops. Keep the existing
+decision and frame paths available until the remaining milestones pass.
+
+Run `./bin/nupp run bench/first-edit/machine.nupp` from the root on a Mac
+with Rosetta and the command-line developer tools. Set `PILOT=1` for a
+short correctness run. Measurements here use [450edd44a](https://github.com/nupp-lang/nupp/commit/450edd44a99ab13729950069c2aa21f65cadd157)
+on an Apple M5 Pro running macOS 26.6 with core seed 0.0.15-core-seed.15.
+The host compiler runs natively for both targets. Only the x64 executables
+run under Rosetta.
+
+| Target | Function | Compile µs | Bytes | Run ms |
+| --- | --- | ---: | ---: | ---: |
+| ARM64 | Worked loop | 233.3 | 248 | 27.88 |
+| ARM64 | Critical edge with swap | 161.1 | 176 | 30.96 |
+| ARM64 | Call every trip | 163.8 | 212 | 49.08 |
+| ARM64 | Checked increment | 33.5 | 44 | 31.96 |
+| ARM64 | Increment through frame encoder | 30.4 | 92 | 47.27 |
+| x64 | Worked loop | 235.3 | 263 | 48.89 |
+| x64 | Critical edge with swap | 155.4 | 193 | 36.10 |
+| x64 | Call every trip | 163.4 | 219 | 60.42 |
+| x64 | Checked increment | 32.6 | 43 | 48.21 |
+| x64 | Increment through frame encoder | 32.1 | 142 | 64.22 |
+
+Each compile sample averages 25 fresh jobs over the same input in a warm
+process with no fragment cache. Times include verification. One and four
+workers produced identical bytes on the four new jobs. Timings use one
+worker. Sizes include exits before slot padding and exclude the separate
+`weight` leaf (20 ARM64 bytes or 16 x64 bytes). Each two-slot development
+executable stayed at 51,344 or 26,768 bytes respectively.
+
+Run times include process launch and output. Each launch executes 20
+million loop trips or 20 million full increment calls with the same
+caller frame setup on both increment paths. The worked loop calls
+`weight` only at 7. The frequent loop adds 7 to the running sum before
+each call and keeps that sum live across the call. Here `weight(7)` is
+14 and other inputs return unchanged. The earlier assembly study used a
+different helper and harness. Only the increment has a matched baseline.
+
+After one warm-up, alternate forward and reverse order for 24 groups.
+Report medians. Paired changes use the median of per-group ratios and a
+95% percentile interval from 10,000 bootstrap resamples of groups.
+For the increment, ARM64 compile time rose 10.7% (8.8% to 12.5%) and
+execution time fell 32.3% (32.1% to 32.6%). The x64 compile change
+was −3.4% (−5.5% to −1.5%), inconclusive against a 5% margin. Execution
+time under Rosetta fell 25.0% (24.8% to 25.2%). Neither comparison
+establishes a compiler-wide change.
+
+### Where the time goes
+
+| Worked loop, µs | Verify | Select | Allocate | Check allocation | Encode |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 50.3 | 11.1 | 16.7 | 89.7 | 55.8 |
+| x64 | 50.6 | 10.7 | 16.8 | 90.4 | 63.0 |
+
+The independent checker was the largest stage. Keep it enabled as
+suspension changes liveness. The ARM64 ordinary path still stores and
+reloads a checked result before copying it to a block parameter. Preserve
+this baseline for the whole-function allocator.
+
+For the edit test, alternate the source between `x + 1` and `x + 2`.
+Parse and lower that declaration, compile it, patch its slot, sign,
+verify and launch the new executable, then check the output. The driver
+supplies the changed declaration directly and reuses the helper. This
+excludes project discovery and editor work. Stage medians need not sum
+to the median total.
+
+| Target | Cold link ms¹ | Patch ms | Sign and verify ms | Launch ms | Edit median ms | Edit p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 39.3 | 5.0 | 18.6 | 91.5 | 115.8 | 119.6 |
+| x64 | 33.6 | 4.3 | 14.6 | 201.6 | 220.6 | 231.5 |
+
+¹ The cold link is a single full link of the increment timing harness,
+separate from the 24 edits. It excludes signing. The edit totals exceed
+the proposal's 25 ms investigation threshold. First launch after
+replacement accounts for most of the time. Against the frame encoder,
+the paired edit change was +0.6% on ARM64 (−1.2% to +1.4%) and +0.3% on
+x64 (−0.5% to +1.0%). Both are within the 5% margin.
+
 ## Evidence from the loop
 
 ### What the original listings establish

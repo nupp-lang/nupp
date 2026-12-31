@@ -215,6 +215,13 @@ checked arithmetic and its overflow branch indivisible until encoding.
 3. Allocate across blocks. Measure register allocation, loop rotation,
    range proofs and block placement separately before switching over.
 
+The [first measurements](unified-backend.md#milestone-1-measurements)
+cover all three loops on ARM64 and x64 under Rosetta. The worked loop
+took about 0.23 ms to compile for either target. On a matched checked
+increment, the smaller fragment ran faster and the time from edit to
+execution stayed within 5% of the frame path. Keep the block allocator
+for the suspension milestone.
+
 ### Reducing native code size
 
 Start with work the compiler can prove unnecessary. Measure each step on
