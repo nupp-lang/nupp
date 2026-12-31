@@ -14,18 +14,17 @@ A typed call of a function that `callee` knows is built into the graph
 (nupp.core.optimize.inline), under the same walk: its instructions are points of a
 scope of their own, one for each call.
 ]]
-
-const expansions = require("nupp.core.optimize.expansions")
-const inline = require("nupp.core.optimize.inline")
-const staged = require("nupp.core.optimize.builder")
-const flat = require("nupp.compiler.vm.graphflat")
-const flatverify = require("nupp.compiler.vm.graphflatverify")
-const opcodes = require("nupp.core.bytecode.opcodes")
-const phases = require("nupp.core.optimize.phases")
-local context = require("nupp.runtime.core.context")
-const {type Phases} = require("nupp.core.optimize.phases")
-const {type Callee} = require("nupp.core.optimize.inline")
-const {type Builder, type Operands, type Scope} = require("nupp.core.optimize.builder")
+import nupp.core.optimize.expansions
+import nupp.core.optimize.inline
+import nupp.core.bytecode.opcodes
+import nupp.core.optimize.phases
+import nupp.runtime.core.context
+import nupp.core.optimize
+import nupp.compiler.vm.graphflat
+import nupp.compiler.vm.graphflatverify
+import nupp.core.optimize.phases.{Phases}
+import nupp.core.optimize.inline.{Callee}
+import nupp.core.optimize.builder.{Builder, Operands, Scope}
 
 -- The unconditional jump whose backward form charges the budget, sees a cancellation
 -- and runs finalizers (nupp.runtime.core.gueststep): every typed loop ends in one. A
@@ -131,7 +130,7 @@ export type Inlined = {
 }
 
 export type Result = {
-    graph: flat.Graph,
+    graph: graphflat.Graph,
 
     --- The byte of the instruction the graph starts at.
     entry: integer,
@@ -193,7 +192,7 @@ export function entryOf(instructions: {Instruction}): integer
         return 0
     end
 
-    return (first[TYPED_ENTRY + 1] as integer) * staged.INSTRUCTION_BYTES
+    return (first[TYPED_ENTRY + 1] as integer) * optimize.builder.INSTRUCTION_BYTES
 end
 
 local function bodyOf(instructions: {Instruction}, position: integer): Body
@@ -212,7 +211,7 @@ local function isIn(b: Builder, scope: Scope, body: integer): boolean
         if at.body == body then
             return true
         end
-        at = staged.callerOf(b, at)
+        at = optimize.builder.callerOf(b, at)
     end
 
     return false
@@ -242,9 +241,9 @@ end
 local function targetsOf(b: Builder, body: Body, index: integer): {integer}
     local name = body.instructions[index][1]
     if name == "CALLT" then
-        local pc = (index - 1) * staged.INSTRUCTION_BYTES
+        local pc = (index - 1) * optimize.builder.INSTRUCTION_BYTES
 
-        return {staged.readInteger(b, pc, 0)}
+        return {optimize.builder.readInteger(b, pc, 0)}
     end
 
     return {}
@@ -299,7 +298,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         local key = table.concat(frames, ",")
         local block = known[key]
         if block == nil then
-            block = staged.newBlock(b)
+            block = optimize.builder.newBlock(b)
             b.frames[block as integer] = frames
             known[key] = block
             if scope.depth == 0 then
@@ -307,42 +306,42 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             end
             work[#work + 1] = {scope = scope, index = index, block = block as integer}
         end
-        staged.reach(b, block as integer)
+        optimize.builder.reach(b, block as integer)
     end
 
     local function goTo(pc: integer): nil
-        if staged.stopped(b) then
+        if optimize.builder.stopped(b) then
             return
         end
-        local index = pc // staged.INSTRUCTION_BYTES + 1
+        local index = pc // optimize.builder.INSTRUCTION_BYTES + 1
         inline.eachFrame(b, function(): nil
             goOn(index)
         end)
     end
 
-    b = staged.new(columns(instructions), goTo)
+    b = optimize.builder.new(columns(instructions), goTo)
     inline.install(b)
     expansions.install(b)
-    local entry = staged.newBlock(b)
+    local entry = optimize.builder.newBlock(b)
     b.frames[entry] = {}
-    staged.begin(b, entry)
+    optimize.builder.begin(b, entry)
     b.closed[entry] = true
-    staged.enter(b, entry)
+    optimize.builder.enter(b, entry)
     local starts = entryOf(instructions)
     goTo(starts)
 
     -- Has the interpreter go on at byte `pc` of the current scope, and this at each
     -- byte of `resumes` it may come back at.
     local function leaveAt(pc: integer, resumes: {integer}): nil
-        staged.leave(
+        optimize.builder.leave(
             b,
             {
-                staged.constant(b, "voidptr", pc),
-                staged.regs(b),
-                staged.ints(b),
-                staged.floats(b),
-                staged.ctx(b),
-                staged.frame(b)
+                optimize.builder.constant(b, "voidptr", pc),
+                optimize.builder.regs(b),
+                optimize.builder.ints(b),
+                optimize.builder.floats(b),
+                optimize.builder.ctx(b),
+                optimize.builder.frame(b)
             },
             resumes
         )
@@ -359,13 +358,13 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         end
         local resumes: {integer} = {}
         if described.flow == "next" or described.flow == "branch" then
-            resumes[1] = index * staged.INSTRUCTION_BYTES
+            resumes[1] = index * optimize.builder.INSTRUCTION_BYTES
         end
         if described.jump ~= nil then
             local target = index + (instructions[index][(described.jump as integer) + 1] as integer)
-            resumes[#resumes + 1] = target * staged.INSTRUCTION_BYTES
+            resumes[#resumes + 1] = target * optimize.builder.INSTRUCTION_BYTES
         end
-        leaveAt((index - 1) * staged.INSTRUCTION_BYTES, resumes)
+        leaveAt((index - 1) * optimize.builder.INSTRUCTION_BYTES, resumes)
     end
 
     local built: integer, inlined: integer, brought: integer = 0, 0, 0
@@ -423,14 +422,14 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     -- Builds the call at byte `pc` as what `called` is the scope of, and leaves the
     -- block for where it runs something else.
     local function goInto(called: Scope, pc: integer): nil
-        if staged.stopped(b) then
+        if optimize.builder.stopped(b) then
             return
         end
         local caller = b.scope
         local otherwise = inline.enter(b, called, pc)
-        goTo((entries[called.index] as integer) * staged.INSTRUCTION_BYTES)
+        goTo((entries[called.index] as integer) * optimize.builder.INSTRUCTION_BYTES)
         b.scope = caller
-        staged.enter(b, otherwise)
+        optimize.builder.enter(b, otherwise)
     end
 
     -- Builds a return of the current scope, which is built into another, with `finish`.
@@ -439,24 +438,24 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         inline.eachFrame(b, function(): nil
             local scope = b.scope
             finish()
-            goTo(index * staged.INSTRUCTION_BYTES)
+            goTo(index * optimize.builder.INSTRUCTION_BYTES)
             b.scope = scope
         end)
     end
 
     -- The word, or the address, in field `name` of what `base` is the address of.
     local function fieldOf(base: integer, name: string, kind: string): integer
-        return staged.load(b, kind, WORD_BYTES, base, staged.layout(b, "int64", name))
+        return optimize.builder.load(b, kind, WORD_BYTES, base, optimize.builder.layout(b, "int64", name))
     end
 
     -- Goes on where `word` is 0, and has the interpreter make the jump at byte `pc`
     -- where it is not.
     local function interpretUnless(pc: integer, word: integer): nil
-        local busy = staged.branch(b, staged.binaryKnown(b, "==", word, 0, false))
+        local busy = optimize.builder.branch(b, optimize.builder.binaryKnown(b, "==", word, 0, false))
         local onward = b.current
-        staged.enter(b, busy)
+        optimize.builder.enter(b, busy)
         leaveAt(pc, {})
-        staged.enter(b, onward)
+        optimize.builder.enter(b, onward)
     end
 
     -- Leaves the jump at byte `pc` to the interpreter where a failure or a
@@ -464,68 +463,71 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     -- nupp.runtime.core.guestfinalizers's `quiet` says. Only another thread cancels
     -- while a loop runs, so the rest is read once for a loop that writes nothing.
     local function requireQuiet(pc: integer): nil
-        local ctx = staged.ctx(b)
+        local ctx = optimize.builder.ctx(b)
 
         local function word(at: integer): integer
-            return staged.load(b, "uint64", WORD_BYTES, ctx, staged.constant(b, "int64", at))
+            return optimize.builder.load(b, "uint64", WORD_BYTES, ctx, optimize.builder.constant(b, "int64", at))
         end
 
-        interpretUnless(pc, staged.poll(b, ctx, staged.constant(b, "int64", context.CANCELLED as integer)))
-        local at = staged.constant(b, "int64", context.SERVICE_SCOPE as integer)
-        local services = staged.load(b, "voidptr", WORD_BYTES, staged.ctx(b), at)
+        interpretUnless(
+            pc,
+            optimize.builder.poll(b, ctx, optimize.builder.constant(b, "int64", context.CANCELLED as integer))
+        )
+        local at = optimize.builder.constant(b, "int64", context.SERVICE_SCOPE as integer)
+        local services = optimize.builder.load(b, "voidptr", WORD_BYTES, optimize.builder.ctx(b), at)
         local held = fieldOf(services, HEAP_FIELD, "voidptr")
         local waiting = fieldOf(fieldOf(held, PENDING, "voidptr"), WAITING, "uint64")
-        local busy = staged.binary(b, "~", waiting, fieldOf(held, TAKEN, "uint64"))
-        busy = staged.binary(b, "|", busy, fieldOf(services, RUNNING, "uint64"))
-        busy = staged.binary(b, "|", busy, word(context.STATUS as integer))
-        local limited = staged.binaryKnown(
+        local busy = optimize.builder.binary(b, "~", waiting, fieldOf(held, TAKEN, "uint64"))
+        busy = optimize.builder.binary(b, "|", busy, fieldOf(services, RUNNING, "uint64"))
+        busy = optimize.builder.binary(b, "|", busy, word(context.STATUS as integer))
+        local limited = optimize.builder.binaryKnown(
             b,
             "~",
             word(context.REMAINING as integer),
             context.UNLIMITED as integer,
             false
         )
-        interpretUnless(pc, staged.binary(b, "|", busy, limited))
+        interpretUnless(pc, optimize.builder.binary(b, "|", busy, limited))
     end
 
     -- The header of the object of kind `kind` that `value` is, going on where it is
     -- one and adding to `misses` the blocks for where it isn't.
     local function headerOf(value: integer, kind: integer, misses: {integer}): integer
-        local tag = staged.binaryKnown(b, "&", value, TAG_MASK, false)
-        misses[#misses + 1] = staged.branch(b, staged.binaryKnown(b, "==", tag, TAG_OBJECT, false))
-        local bits = staged.binaryKnown(b, "&", value, PAYLOAD, false)
-        local header = staged.convert(b, "NativePointer", "voidptr", bits)
-        local found = staged.load(b, "int64", 1, header, staged.layout(b, "int64", KIND))
-        misses[#misses + 1] = staged.branch(b, staged.binaryKnown(b, "==", found, kind, false))
+        local tag = optimize.builder.binaryKnown(b, "&", value, TAG_MASK, false)
+        misses[#misses + 1] = optimize.builder.branch(b, optimize.builder.binaryKnown(b, "==", tag, TAG_OBJECT, false))
+        local bits = optimize.builder.binaryKnown(b, "&", value, PAYLOAD, false)
+        local header = optimize.builder.convert(b, "NativePointer", "voidptr", bits)
+        local found = optimize.builder.load(b, "int64", 1, header, optimize.builder.layout(b, "int64", KIND))
+        misses[#misses + 1] = optimize.builder.branch(b, optimize.builder.binaryKnown(b, "==", found, kind, false))
 
         return header
     end
 
     -- Goes on in one block from every one of `misses`.
     local function otherwise(misses: {integer}): nil
-        local rest = staged.newBlock(b)
+        local rest = optimize.builder.newBlock(b)
         for _, from in ipairs(misses) do
-            staged.enter(b, from)
-            staged.reach(b, rest)
+            optimize.builder.enter(b, from)
+            optimize.builder.reach(b, rest)
         end
-        staged.seal(b, rest)
-        staged.enter(b, rest)
+        optimize.builder.seal(b, rest)
+        optimize.builder.enter(b, rest)
     end
 
     -- Builds instruction `index` of the current scope, which takes a length, for a
     -- string, and goes on where its value is something else.
     local function measure(index: integer, instruction: Instruction): nil
         local misses: {integer} = {}
-        local header = headerOf(staged.readValue(b, instruction[3] as integer), STRING, misses)
+        local header = headerOf(optimize.builder.readValue(b, instruction[3] as integer), STRING, misses)
         local length = fieldOf(header, LENGTH, "uint64")
         if instruction[1] == LIST_LENGTH then
             -- It goes past the instructions that ask as Lua does.
-            staged.writeIntegerSlot(b, instruction[2] as integer, length)
-            goTo((index + (instruction[4] as integer)) * staged.INSTRUCTION_BYTES)
+            optimize.builder.writeIntegerSlot(b, instruction[2] as integer, length)
+            goTo((index + (instruction[4] as integer)) * optimize.builder.INSTRUCTION_BYTES)
         else
-            local boxed = staged.binaryKnown(b, "|", length, TAG_INTEGER, false)
-            staged.writeValue(b, instruction[2] as integer, boxed)
-            goTo(index * staged.INSTRUCTION_BYTES)
+            local boxed = optimize.builder.binaryKnown(b, "|", length, TAG_INTEGER, false)
+            optimize.builder.writeValue(b, instruction[2] as integer, boxed)
+            goTo(index * optimize.builder.INSTRUCTION_BYTES)
         end
         otherwise(misses)
     end
@@ -535,52 +537,81 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     -- one or the store means more.
     local function overwrite(index: integer, instruction: Instruction, kind: integer): nil
         local misses: {integer} = {}
-        local header = headerOf(staged.readValue(b, instruction[2] as integer), TABLE, misses)
+        local header = headerOf(optimize.builder.readValue(b, instruction[2] as integer), TABLE, misses)
 
         -- The word, or the address, in field `name` of the table past `before` bytes.
         local function inTable(name: string, before: integer, result: string): integer
-            return staged.load(
+            return optimize.builder.load(
                 b,
                 result,
                 WORD_BYTES,
                 header,
-                staged.binary(b, "+", before, staged.layout(b, "int64", name))
+                optimize.builder.binary(b, "+", before, optimize.builder.layout(b, "int64", name))
             )
         end
 
-        local form = staged.load(b, "int64", 4, header, staged.layout(b, "int64", FORM))
-        form = staged.binaryKnown(b, "~", staged.binaryKnown(b, "&", form, FORM_BITS, false), kind << FORM_SHIFT, false)
-        local flags = staged.load(b, "int64", 1, header, staged.layout(b, "int64", FLAGS))
-        local more = staged.binary(b, "|", form, staged.binaryKnown(b, "&", flags, FROZEN, false))
-        local body = staged.constant(b, "int64", HEADER_BYTES)
-        local metatable = staged.binaryKnown(b, "~", inTable(META, body, "int64"), NIL, false)
-        more = staged.binary(b, "|", more, metatable)
-        local at = staged.constant(b, "int64", context.SERVICE_SCOPE as integer)
-        local services = staged.load(b, "voidptr", WORD_BYTES, staged.ctx(b), at)
+        local form = optimize.builder.load(b, "int64", 4, header, optimize.builder.layout(b, "int64", FORM))
+        form = optimize.builder.binaryKnown(
+            b,
+            "~",
+            optimize.builder.binaryKnown(b, "&", form, FORM_BITS, false),
+            kind << FORM_SHIFT,
+            false
+        )
+        local flags = optimize.builder.load(b, "int64", 1, header, optimize.builder.layout(b, "int64", FLAGS))
+        local more = optimize.builder.binary(b, "|", form, optimize.builder.binaryKnown(b, "&", flags, FROZEN, false))
+        local body = optimize.builder.constant(b, "int64", HEADER_BYTES)
+        local metatable = optimize.builder.binaryKnown(b, "~", inTable(META, body, "int64"), NIL, false)
+        more = optimize.builder.binary(b, "|", more, metatable)
+        local at = optimize.builder.constant(b, "int64", context.SERVICE_SCOPE as integer)
+        local services = optimize.builder.load(b, "voidptr", WORD_BYTES, optimize.builder.ctx(b), at)
         local held = fieldOf(services, HEAP_FIELD, "voidptr")
-        local marking = staged.load(b, "int64", 1, held, staged.layout(b, "int64", MARKING))
-        more = staged.binary(b, "|", more, staged.binaryKnown(b, "&", marking, MARKING_CARDS, false))
-        misses[#misses + 1] = staged.branch(b, staged.binaryKnown(b, "==", more, 0, false))
+        local marking = optimize.builder.load(b, "int64", 1, held, optimize.builder.layout(b, "int64", MARKING))
+        more = optimize.builder.binary(
+            b,
+            "|",
+            more,
+            optimize.builder.binaryKnown(b, "&", marking, MARKING_CARDS, false)
+        )
+        misses[#misses + 1] = optimize.builder.branch(b, optimize.builder.binaryKnown(b, "==", more, 0, false))
 
         local word = instruction[6] as integer
         local from = ((word & 0xffffffff) ~ 0x80000000) - 0x80000000 - 1
-        local before = staged.binaryKnown(b, "+", staged.readIntegerBits(b, instruction[3] as integer), from, false)
-        local tail = staged.binary(b, "+", body, staged.layout(b, "int64", TABLE_BODY))
+        local before = optimize.builder.binaryKnown(
+            b,
+            "+",
+            optimize.builder.readIntegerBits(b, instruction[3] as integer),
+            from,
+            false
+        )
+        local tail = optimize.builder.binary(b, "+", body, optimize.builder.layout(b, "int64", TABLE_BODY))
         local packed = inTable(PACKED, tail, "voidptr")
-        local count = staged.binaryKnown(b, ">>", fieldOf(packed, ELEMENT_BYTES, "uint64"), 3, false)
-        misses[#misses + 1] = staged.branch(b, staged.binary(b, "<", before, count))
+        local count = optimize.builder.binaryKnown(b, ">>", fieldOf(packed, ELEMENT_BYTES, "uint64"), 3, false)
+        misses[#misses + 1] = optimize.builder.branch(b, optimize.builder.binary(b, "<", before, count))
         local bits: integer
         if instruction[1] == "LISTSET.F64" then
             -- Every NaN is stored as the one NaN value.
-            bits = staged.convert(b, "NativeFloatBits", "uint64", staged.readFloat(b, instruction[4] as integer))
-            local unusual = staged.binaryKnown(b, "&", bits, QNAN, false)
-            misses[#misses + 1] = staged.branch(b, staged.binaryKnown(b, "~=", unusual, QNAN, false))
+            bits = optimize.builder.convert(
+                b,
+                "NativeFloatBits",
+                "uint64",
+                optimize.builder.readFloat(b, instruction[4] as integer)
+            )
+            local unusual = optimize.builder.binaryKnown(b, "&", bits, QNAN, false)
+            misses[
+                #misses + 1
+            ] = optimize.builder.branch(b, optimize.builder.binaryKnown(b, "~=", unusual, QNAN, false))
         else
-            bits = staged.readIntegerBits(b, instruction[4] as integer)
+            bits = optimize.builder.readIntegerBits(b, instruction[4] as integer)
         end
-        local place = staged.convert(b, "NativeWordCast", "int64", staged.binaryKnown(b, "<<", before, 3, false))
-        staged.store(b, WORD_BYTES, fieldOf(packed, ELEMENTS, "voidptr"), place, bits)
-        goTo((index + (instruction[5] as integer)) * staged.INSTRUCTION_BYTES)
+        local place = optimize.builder.convert(
+            b,
+            "NativeWordCast",
+            "int64",
+            optimize.builder.binaryKnown(b, "<<", before, 3, false)
+        )
+        optimize.builder.store(b, WORD_BYTES, fieldOf(packed, ELEMENTS, "voidptr"), place, bits)
+        goTo((index + (instruction[5] as integer)) * optimize.builder.INSTRUCTION_BYTES)
         otherwise(misses)
     end
 
@@ -597,11 +628,11 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     -- Builds the jump at byte `pc` of the current scope to byte `target`, which it
     -- makes where value slot `slot` holds what counts as `truth`.
     local function jumpWhere(pc: integer, target: integer, slot: integer, truth: boolean): nil
-        local onward = pc + staged.INSTRUCTION_BYTES
+        local onward = pc + optimize.builder.INSTRUCTION_BYTES
         local misses: {integer} = {}
-        local value = staged.readValue(b, slot)
-        misses[1] = staged.branch(b, staged.binaryKnown(b, "~=", value, NIL, false))
-        misses[2] = staged.branch(b, staged.binaryKnown(b, "~=", value, FALSE, false))
+        local value = optimize.builder.readValue(b, slot)
+        misses[1] = optimize.builder.branch(b, optimize.builder.binaryKnown(b, "~=", value, NIL, false))
+        misses[2] = optimize.builder.branch(b, optimize.builder.binaryKnown(b, "~=", value, FALSE, false))
         if truth then
             jump(pc, target)
         else
@@ -621,11 +652,11 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         at += 1
         local body = bodies[point.scope.index] as Body
         local instruction = body.instructions[point.index]
-        staged.enter(b, point.block)
+        optimize.builder.enter(b, point.block)
         b.scope = point.scope
         b.position = point.scope.depth == 0 and point.index or body.position
         b.previous = point.index > 1 and body.instructions[point.index - 1][1] as string or ""
-        local pc = (point.index - 1) * staged.INSTRUCTION_BYTES
+        local pc = (point.index - 1) * optimize.builder.INSTRUCTION_BYTES
         local boxed = point.scope.boxed ~= nil
         local slots = point.scope.depth > 0 and not boxed and returned(instruction) or nil
         local first, count = answered(instruction)
@@ -643,13 +674,13 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
                 inline.answer(b, first, count)
             end)
         elseif boxed and returnsTyped(instruction[1] as string) then
-            goTo(pc + staged.INSTRUCTION_BYTES)
+            goTo(pc + optimize.builder.INSTRUCTION_BYTES)
         elseif instruction[1] == LOOP_JUMP then
-            jump(pc, pc + ((instruction[2] as integer) + 1) * staged.INSTRUCTION_BYTES)
+            jump(pc, pc + ((instruction[2] as integer) + 1) * optimize.builder.INSTRUCTION_BYTES)
         elseif truth ~= nil then
             jumpWhere(
                 pc,
-                pc + ((instruction[3] as integer) + 1) * staged.INSTRUCTION_BYTES,
+                pc + ((instruction[3] as integer) + 1) * optimize.builder.INSTRUCTION_BYTES,
                 instruction[2] as integer,
                 truth
             )
@@ -672,16 +703,16 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             builder(b, pc)
             built += 1
         end
-        if not staged.stopped(b) then
+        if not optimize.builder.stopped(b) then
             error("graph construction: the builder of " .. tostring(instruction[1]) .. " never ends", 0)
         end
     end
     for _, point in ipairs(work) do
-        staged.seal(b, point.block)
+        optimize.builder.seal(b, point.block)
     end
-    local graph = staged.finish(b)
+    local graph = optimize.builder.finish(b)
     started = phases.lap(spent, "build", started)
-    flatverify.verify(graph)
+    graphflatverify.verify(graph)
     phases.lap(spent, "verify", started)
 
     return {graph = graph, entry = starts, built = built, inlined = inlined, blocks = blocks, resumes = b.resumes}
