@@ -151,7 +151,6 @@ export record Reader is byteio.Reader
     @private closed: boolean
     @private eof: boolean
     @private pending: string
-    @private unread: function(self: Reader, bytes: string): nil
 end
 
 --- Whether the far end has finished and every byte it sent has been taken,
@@ -549,13 +548,13 @@ end
 
 require("nupp.io.internal.bytes").readercompat(Reader as table)
 
-function Reader.unread(self: Reader, bytes: string): nil
+function Reader.unread(self, bytes: string): nil
     self.pending = bytes .. self.pending
     self.eof = false
 end
 
 -- Only a timed poll creates the two cells captured by the readiness callback.
-pollUntil = function(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
+function pollUntil(borrows self: Reader, wanted: integer, timeoutms: integer): (string?, boolean)
     local chunk: string? = nil
     local ended = false
     await(
@@ -578,7 +577,7 @@ pollUntil = function(borrows self: Reader, wanted: integer, timeoutms: integer):
     return chunk, ended
 end
 
-takeNow = function(borrows self: Reader, wanted: integer): (string?, boolean)
+function takeNow(borrows self: Reader, wanted: integer): (string?, boolean)
     if not self.closed and #self.pending > 0 then
         local result = self.pending:sub(1, wanted)
         self.pending = self.pending:sub(#result + 1)
@@ -1030,7 +1029,7 @@ function Process.close(self): (boolean?, string?, integer?)
     return blockingFileCall(self.state, closeFile, self)
 end
 
-closeFile = function(borrows self: Process): (boolean?, string?, integer?)
+function closeFile(borrows self: Process): (boolean?, string?, integer?)
     if self.state.reaped then
         error("attempt to use a closed file", 2)
     end
@@ -1073,7 +1072,7 @@ function Process._drop(takes self: Process): nil
     end
 end
 
-teardown = function(borrows self: Process): nil
+function teardown(borrows self: Process): nil
     local state = self.state
     if state.reaped then
         return
