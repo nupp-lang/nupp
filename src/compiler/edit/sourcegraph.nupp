@@ -32,8 +32,8 @@ end
 
 export function lower(d: source.Declaration): control.Graph
     assert(d.structured)
-    if #d.parameters > 2 and not d.byteSpan then
-        source.requireWideGraph(d)
+    if not d.byteSpan and (#d.parameters > 2 or d.pairResult) then
+        source.requireScalarGraph(d)
     end
     if #d.actions > 256 then
         tokens.reject(d.source, d.actions[257].key.at, "too many scalar statements")
@@ -56,6 +56,7 @@ export function lower(d: source.Declaration): control.Graph
         recordWidths = recordWidths,
         byteSpan = d.byteSpan,
         optionalResult = d.optionalResult,
+        pairResult = d.pairResult,
         span = d.span,
         body = b,
         parameters = {},
@@ -379,16 +380,24 @@ export function lower(d: source.Declaration): control.Graph
         open(params)
     end
 
-    local function finishWith(s: Scope, e: source.Expression?): nil
-        if not e then
+    local function finishWith(s: Scope, e: source.Expression?, second: tokens.Token?): nil
+        assert((second ~= nil) == (d.pairResult == true))
+        local tag = d.optionalResult and ir.PRESENT or 0
+        local first: integer
+        if e then
+            first = evaluate(s, e)
+        else
             if not d.optionalResult then
                 tokens.reject(d.source, at, "nil requires an optional result")
             end
-            local zero = readScalar(s, {text = "0", at = at})
-            emit(ir.RETURN, zero, ir.ABSENT, "", at)
-        else
-            emit(ir.RETURN, evaluate(s, e), d.optionalResult and ir.PRESENT or 0, "", at)
+            first = readScalar(s, {text = "0", at = at})
+            tag = ir.ABSENT
         end
+        if second then
+            local extra = read(s, second)
+            emit(flow.SECOND, extra, 0, "", second.at, -1)
+        end
+        emit(ir.RETURN, first, tag, "", at)
     end
 
     -- A terminating arm contributes no values to its enclosing join.
@@ -399,7 +408,7 @@ export function lower(d: source.Declaration): control.Graph
             local region = a.region
             at = a.key.at
             if a.kind == "return" then
-                finishWith(s, a.args[1])
+                finishWith(s, a.args[1], a.second)
                 return true
             elseif not region then
                 statement(s, a, top)
@@ -516,14 +525,18 @@ export function lower(d: source.Declaration): control.Graph
             open({})
             finishBody(ret.no)
         elseif ret.op == "return" and ret.left.text == "nil" then
-            finishWith(scope, nil)
+            finishWith(scope, nil, ret.second)
         else
-            finishWith(scope, {
-                left = ret.left,
-                right = ret.right,
-                operatorAt = ret.operatorAt,
-                op = ret.op == "return" and "" or ret.op
-            })
+            finishWith(
+                scope,
+                {
+                    left = ret.left,
+                    right = ret.right,
+                    operatorAt = ret.operatorAt,
+                    op = ret.op == "return" and "" or ret.op
+                },
+                ret.second
+            )
         end
     end
 

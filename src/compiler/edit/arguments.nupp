@@ -23,6 +23,7 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
         or d.suspended
         or d.boolResult
         or d.optionalResult
+        or d.pairResult
         or d.body[1].op == "call"
     then
         tokens.reject(d.source, d.first, "expected at most two record or i64 parameters and a synchronous i64 result")

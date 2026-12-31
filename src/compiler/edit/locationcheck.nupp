@@ -4,6 +4,7 @@
 import compiler.edit.arithmetic
 import compiler.edit.arrayabi
 import compiler.edit.coloring
+import compiler.edit.control
 import compiler.edit.allocation
 import compiler.edit.flow
 import compiler.edit.ir
@@ -157,6 +158,14 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(s.right == 0 and f.facts.literals[ins.y] == ins.immediate)
             elseif ins.y >= 0 then
                 assert(register(p, s.right) and state[s.right] == ins.y, "wrong right operand")
+            end
+            if ins.kind == flow.SECOND then
+                assert(g.pairResult and (g.byteSpan and not g.waits or control.scalarPair(g)))
+                assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
+                assert(j < #block and block[j + 1].kind == ir.RETURN)
+                assert(ins.after & (1 << block[j + 1].x) ~= 0, "first result must stay live")
+            elseif ins.kind == ir.RETURN then
+                assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
             end
             if ins.kind == ir.CALL or ins.kind == ir.RETURN then
                 assert(s.left == A)

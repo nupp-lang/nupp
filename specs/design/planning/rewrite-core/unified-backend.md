@@ -1388,15 +1388,48 @@ probe key distinguish an omitted integer from zero. The optional hex
 result distinguishes a missing digit from a zero digit. Each index
 lowers to a bounds operation before the refinement pass.
 
-After checking the scalar range and excluding surrogates, the decoder
-uses the adopted `string.fromcodes` function. The seed supplies it today.
-The replacement still needs the native runtime implementation.
+The seed supplied `string.fromcodes` for this measurement. The next
+step implements the scalar encoder in Nupp.
 
 The census now finds 422 named definitions. Twenty of 60 migrated roots
 compile, seven with no functions. The 29 distinct variants total 4,376
 ARM64 bytes and 4,204 x64 bytes. The four added scans account for
 660 and 610 bytes respectively. Dynamic construction of UTF-8 and
 binary data still blocks the complete decoder and binary writer.
+
+### Two return values
+
+The [Unicode scanner](../../../../src/compiler/edit/literals.nupp)
+reads a braced escape from a borrowed byte span. It returns the scalar
+and the offset after the closing brace. On failure it returns nil and
+the first offending byte or the end of the input. A zero scalar is
+present. For example, starting at byte 1 of `x{1g}` gives nil and 3.
+The literal decoder translates that offset to the seed's source position.
+
+A synchronous span function may return `(i64, i64)` or `(i64?, i64)`.
+Lower the expressions left to right, including checks on the second
+operand. A SECOND operation immediately before RETURN saves the second
+word in the first unused suspension slot. The frame size stays fixed.
+Only a successful return makes that slot readable. No failure can
+publish a stale second value. The graph verifier checks the adjacency,
+the value use and the declared result shape.
+
+With one or two scalar `i64` parameters the result can be
+`(i64, i64)`. The [UTF-8 encoder](../../../../src/compiler/edit/utf8encode.nupp)
+returns a word with the first byte in its low bits and a byte count.
+A scalar NUL has a count of one. Check the bytes against
+`string.fromcodes` at every width transition and either side of
+the surrogate range. The seed still assembles the chunks, trims
+padding and joins them. A native buffer builder is still needed.
+
+Signed programs on ARM64 and x64 under Rosetta agree on the scalar,
+presence, byte offset, encoded bytes and length. The scanner costs
+472 ARM64 bytes and 505 x64 bytes before padding. The encoder takes
+328 and 329 bytes respectively. The inventory reaches 428 definitions
+in 62 modules, including a separate parser for constant maps. Twenty-one
+roots compile after capture migration, seven without code. The 31
+distinct functions use 5,176 ARM64 bytes and 5,038 x64 bytes. Neither
+top-level root compiles yet.
 
 ## Evidence from the loop
 

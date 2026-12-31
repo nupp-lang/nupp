@@ -151,3 +151,47 @@ export function chunkEnd(text: string, at: integer): integer
 
     return at
 end
+
+-- Scan a braced Unicode escape. Never lose the failing byte when
+-- reporting an incomplete scalar or a digit beyond the Unicode range.
+export function unicode(text: string, at: integer): (integer?, integer)
+    if at < 0 then
+        return nil, at
+    end
+    if at >= #text then
+        return nil, at
+    end
+    if assert(text:byte(at + 1)) ~= 123 then
+        return nil, at
+    end
+    at += 1
+    local first: integer = at
+    local code: integer = 0
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        if byte == 125 then
+            if at == first then
+                return nil, at
+            end
+            if code >= 55296 then
+                if code <= 57343 then
+                    return nil, at
+                end
+            end
+            local nextAt = at + 1
+            return code, nextAt
+        end
+        local part = digit(byte)
+        if part == 16 then
+            return nil, at
+        end
+        code = code * 16
+        code += part
+        if code > 1114111 then
+            return nil, at
+        end
+        at += 1
+    end
+
+    return nil, at
+end

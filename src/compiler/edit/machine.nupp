@@ -109,6 +109,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.name, ins.owner, ins.result = b.names[i], b.numbers[i], op.result
                 elseif k == ir.CALL then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
+                elseif k == flow.SECOND then
+                    -- Only x is a use. The following return's payload
+                    -- remains live across this store.
+                    ins.x = op.x
                 elseif k == ir.RETURN then
                     ins.x, ins.returnTag = op.x, op.y
                 else
@@ -206,6 +210,8 @@ export function listing(f: Function): string
                 end
             elseif ins.kind == ir.CALL then
                 s ..= "call " .. ins.name .. "(" .. x .. ")"
+            elseif ins.kind == flow.SECOND then
+                s = "second " .. x
             elseif ins.kind == ir.RETURN then
                 local tag = ins.returnTag
                 s = tag == ir.ABSENT and "return nil" or (tag == ir.PRESENT and "return present " or "return ") .. x

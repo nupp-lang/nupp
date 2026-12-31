@@ -232,14 +232,26 @@ local function byteDeclaration(text: string, items: {Token}, first: integer): (i
         seen[scalar], edits[close + 3] = true, "i64"
         close += 4
     end
+    if tokenText(items, close) ~= ")" or tokenText(items, close + 1) ~= ":" then
+        return nil, edits
+    end
     local result = close + 2
-    if tokenText(items, close) ~= ")"
-        or tokenText(items, close + 1) ~= ":"
-        or tokenText(items, result) ~= "integer"
-    then
+    local paired = tokenText(items, result) == "("
+    result += paired and 1 or 0
+    if tokenText(items, result) ~= "integer" then
         return nil, edits
     end
     local last = tokenText(items, result + 1) == "?" and result + 1 or result
+    if paired then
+        if tokenText(items, last + 1) ~= ","
+            or tokenText(items, last + 2) ~= "integer"
+            or tokenText(items, last + 3) ~= ")"
+        then
+            return nil, edits
+        end
+        edits[last + 2] = "i64"
+        last += 3
+    end
     local header = items[last]
     if text:sub(items[first].first, header.last):find("\n", 1, true) or not endsDeclaration(text, items, last) then
         return nil, edits
@@ -324,6 +336,16 @@ local function constantType(items: {Token}, first: integer): (integer?, Rewrites
 end
 
 local function signature(line: string): string
+    local params = line:match("^%a+ function [%a_][%w_]*%(([^()]*)%): %(integer(%s*,%s*)integer%)%s*$")
+    if params then
+        local integerParameter = "[%a_][%w_]*%s*:%s*integer"
+        if params:match("^%s*" .. integerParameter .. "%s*$")
+            or params:match("^%s*" .. integerParameter .. "%s*,%s*" .. integerParameter .. "%s*$")
+        then
+            line = line:gsub("(:%s*)integer%f[^%w_]", "%1i64")
+            return (line:gsub("%(integer(%s*,%s*)integer%)", "(i64%1i64)"))
+        end
+    end
     if line:match("^%a+ function [%a_][%w_]*<T>%(values: {T}%): integer%s*$") then
         line = line:gsub(": {T}", ": Span<T>")
     elseif line:match("^%a+ function [%a_][%w_]*%([^)]*%): [%a_][%w_%.]*%??%s*$") then

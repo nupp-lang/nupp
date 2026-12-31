@@ -8,6 +8,7 @@ import compiler.edit.binary
 import compiler.edit.native
 import compiler.edit.frame
 import compiler.edit.recovery
+import compiler.edit.task
 import compiler.edit.utf8scan
 
 const words = binary.words
@@ -25,6 +26,7 @@ export type Probe = {
     byteSpan: string?,
     textResult: boolean?,
     optionalResult: boolean?,
+    pairResult: boolean?,
     xs: {integer}?,
     ys: {integer}?,
     recordX: {integer}?,
@@ -203,6 +205,22 @@ end
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
+        if probe.pairResult then
+            assert(
+                probe.mode == "finish"
+                and not probe.transfer
+                and not probe.textResult
+                and not probe.text
+                and not probe.xs
+                and not probe.ys
+                and not probe.alias
+                and not probe.recordX
+                and not probe.recordY
+                and not probe.countFrees
+                and (probe.byteSpan ~= nil or (probe.z == nil and probe.w == nil)),
+                "result pairs require synchronous scalar or byte span arguments"
+            )
+        end
         if probe.recordX or probe.recordY then
             assert(
                 probe.mode == "finish"
@@ -308,6 +326,9 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         else
             size += probe.report and 40 or (probe.mode and 32 or 8)
             if probe.optionalResult then
+                size += 8
+            end
+            if probe.pairResult then
                 size += 8
             end
         end
@@ -432,6 +453,21 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             end
             if probe.optionalResult then
                 code ..= arm and word(0xf9400040 | (frame.PRESENCE << 10)) or byte(0x48, 0x8b, 0x42, frame.PRESENCE * 8)
+                save()
+            end
+            if probe.pairResult then
+                -- A failure may leave the previous call's value in this slot.
+                code ..= native.load(target, 0, 0)
+                if arm then
+                    code ..= words({
+                        0xf9400049,
+                        0xf100013f | (task.DONE << 10),
+                        0x54000041,
+                        0xf9400040 | (frame.SECOND << 10)
+                    })
+                else
+                    code ..= byte(0x48, 0x83, 0x3a, task.DONE, 0x75, 4, 0x48, 0x8b, 0x42, frame.SECOND * 8)
+                end
                 save()
             end
             if probe.mode == "pause" then

@@ -291,6 +291,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
         assert((p.textResult == true) == (entry.textResult == true), "wrong text result ABI for " .. p.name)
         assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
+        assert((p.pairResult == true) == (entry.pairResult == true), "wrong result pair ABI for " .. p.name)
         assert(entry.name == p.name and mask == (entry.arrayMask or 0), "wrong array arguments for " .. p.name)
         assert(not p.alias or p.recordX or (p.xs and not p.ys), "invalid argument alias")
         assert(mask == 0 or (p.mode == "finish" and not p.transfer))
@@ -311,6 +312,28 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
                 "optional result requires synchronous completion"
             )
             extra = "optional" .. extra
+        end
+        if p.pairResult then
+            local arity = entry.arity
+            local scalar = arity ~= nil
+                and (arity == 1 or arity == 2)
+                and mask == 0
+                and (entry.boolMask or 0) == 0
+                and not entry.textInput
+                and not entry.recordWidths
+                and p.byteSpan == nil
+                and p.z == nil
+                and p.w == nil
+                and (arity == 2 or p.y == 0)
+            assert(
+                (entry.byteSpan and p.byteSpan ~= nil or scalar)
+                and p.mode == "finish"
+                and not p.transfer
+                and not p.textResult
+                and not p.countFrees,
+                "result pairs require synchronous scalar or byte span arguments"
+            )
+            extra = "pair result" .. extra
         end
         if p.textResult then
             assert(

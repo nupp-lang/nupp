@@ -1,32 +1,8 @@
 -- Decode the adopted double-quoted literal and validate the resulting bytes.
 import compiler.edit.escapes
 import compiler.edit.literals
+import compiler.edit.utf8encode
 import compiler.edit.utf8scan
-
-local function unicode(source: string, at: integer): (string?, integer)
-    if source:sub(at, at) ~= "{" then
-        return nil, at
-    end
-    at += 1
-    local digit = literals.hex(source, at - 1)
-    if digit == nil then
-        return nil, at
-    end
-    local code: integer = 0
-    while digit ~= nil do
-        code = code * 16 + digit
-        if code > 0x10ffff then
-            return nil, at
-        end
-        at += 1
-        digit = literals.hex(source, at - 1)
-    end
-    if source:sub(at, at) ~= "}" or (code >= 0xd800 and code <= 0xdfff) then
-        return nil, at
-    end
-
-    return string.fromcodes(code), at + 1
-end
 
 local function escape(source: string, at: integer): (string?, integer)
     local kind = source:sub(at, at)
@@ -50,7 +26,15 @@ local function escape(source: string, at: integer): (string?, integer)
         end
         return string.char(high * 16 + low), at + 3
     elseif kind == "u" then
-        return unicode(source, at + 1)
+        local code, nextAt = literals.unicode(source, at)
+        if code == nil then
+            return nil, nextAt + 1
+        end
+        -- The seed assembles chunks as strings. Trim the zero padding
+        -- by byte count so that a scalar NUL survives the conversion.
+        local packed, size = utf8encode.pack(code)
+        local bytes = string.char(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255, packed >> 24)
+        return bytes:sub(1, size), nextAt + 1
     end
     local last = literals.decimalEnd(source, at - 1, 3)
     if last < at then

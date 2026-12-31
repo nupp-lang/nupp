@@ -19,6 +19,7 @@ export type Entry = {
     boolMask: integer?,
     textInput: boolean?,
     textResult: boolean?,
+    pairResult: boolean?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
@@ -146,7 +147,7 @@ local function summary(
         if a.kind == "yield" then
             flags = flags | SUSPENDS
         end
-        if a.key.bracket or a.kind == "assert" then
+        if a.key.bracket or a.kind == "assert" or a.second and a.second.bracket then
             flags = flags | FAILS
         end
         for _, arg in ipairs(a.args) do
@@ -156,7 +157,7 @@ local function summary(
         end
     end
     for _, s in ipairs(d.body) do
-        if arithmetic.classify(s.op) ~= nil or s.left.bracket or s.right.bracket then
+        if arithmetic.classify(s.op) ~= nil or s.left.bracket or s.right.bracket or s.second and s.second.bracket then
             flags = flags | FRAMED | FAILS
         end
         if s.op == "call" then
@@ -200,6 +201,9 @@ local function identity(
         tostring(flags),
         d.text
     }
+    if d.pairResult then
+        parts[#parts + 1] = "paired-i64-v1"
+    end
     if d.textResult then
         parts[#parts + 1] = d.optionalResult and "optional-utf8-v1" or "static-utf8-v1"
     elseif d.optionalResult then
@@ -508,11 +512,12 @@ local function compileBodies(
         local base = i * macho.SLOT
         if reuse
             and (
-                index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult)
+                index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult or d.pairResult)
                 or revision.entries[i].optionalResult ~= d.optionalResult
                 or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan or d.recordWidths and true)
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
+                or revision.entries[i].pairResult ~= d.pairResult
                 or revision.entries[i].byteSpan ~= d.byteSpan
                 or revision.entries[i].boolMask ~= d.boolMask
             )
@@ -536,7 +541,7 @@ local function compileBodies(
             if d.structInputs or d.textInput or d.byteSpan or d.recordWidths then
                 index.aggregates[d.name] = true
             end
-            if d.boolResult or d.optionalResult or d.textResult then
+            if d.boolResult or d.optionalResult or d.textResult or d.pairResult then
                 index.nonIntegerResults[d.name] = true
             end
         end
@@ -614,6 +619,7 @@ local function compileBodies(
             arity = #d.parameters,
             textInput = d.textInput,
             textResult = d.textResult,
+            pairResult = d.pairResult,
             byteSpan = d.byteSpan,
             recordWidths = d.recordWidths,
             recordKeys = d.recordKeys,

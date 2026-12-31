@@ -1,0 +1,41 @@
+-- The low byte comes first. The length counts all bytes including NUL.
+-- A caller can append the payload to a byte buffer without allocating
+-- an intermediate string or exposing invalid UTF-8.
+export function pack(code: integer): (integer, integer)
+    assert(code >= 0)
+    assert(code <= 1114111)
+    if code < 128 then
+        return code, 1
+    end
+    if code >= 55296 then
+        assert(code > 57343)
+    end
+
+    local last = code & 63
+    local tail = last | 128
+    local head = code >> 6
+    if head < 32 then
+        local first = head | 192
+        local rest = tail << 8
+        return first | rest, 2
+    end
+    local part = head & 63
+    local middle = part | 128
+    local suffix = tail << 8
+    local two = middle | suffix
+    head = head >> 6
+    if head < 16 then
+        local first = head | 224
+        local rest = two << 8
+        return first | rest, 3
+    end
+    local prefix = head >> 6
+    local first = prefix | 240
+    local low = head & 63
+    local second = low | 128
+    local endBytes = two << 8
+    local three = second | endBytes
+    local rest = three << 8
+
+    return first | rest, 4
+end

@@ -16,6 +16,9 @@ const byte = string.char
 -- Result metadata, failure site and optional payload presence.
 export const PRESENCE: integer = 5
 const HEADER = 6
+-- Synchronous pair functions never suspend. Their second result can
+-- reuse the first saved-value slot without growing the caller's frame.
+export const SECOND: integer = HEADER
 export const BYTES: integer = 8 * (HEADER + flow.MAX_VALUES + flow.MAX_FIELDS)
 local type Patch = {
     at: integer,
