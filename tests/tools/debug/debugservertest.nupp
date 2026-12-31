@@ -2,7 +2,7 @@
 -- run is written by hand, and messages go in and out as text.
 import tests.helpers.failurereports
 
-local test = require("assert")
+import assert
 
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
@@ -65,36 +65,36 @@ local function holds(schema: any, value: any, root: any, path: string): nil
     end
     local kind = type(value)
     if schema.type == "array" then
-        test(json.isarray(value), path .. " is a list")
+        assert(json.isarray(value), path .. " is a list")
         for index, item in ipairs(value) do
             holds(schema.items, item, root, path .. "[" .. tostring(index) .. "]")
         end
     elseif schema.type == "object" then
-        test(kind == "table", path .. " is an object")
+        assert(kind == "table", path .. " is an object")
         for key, item in pairs(value) do
-            test(schema.properties[key] ~= nil, path .. " has " .. tostring(key) .. ", which its schema doesn't")
+            assert(schema.properties[key] ~= nil, path .. " has " .. tostring(key) .. ", which its schema doesn't")
             holds(schema.properties[key], item, root, path .. "." .. tostring(key))
         end
         for _, key in ipairs(schema.required or {}) do
-            test(value[key] ~= nil, path .. " needs " .. key)
+            assert(value[key] ~= nil, path .. " needs " .. key)
         end
     elseif schema.type == "integer" then
-        test(kind == "number" and value == math.floor(value), path .. " is an integer")
+        assert(kind == "number" and value == math.floor(value), path .. " is an integer")
     else
-        test.eq(kind, schema.type, path)
+        assert.eq(kind, schema.type, path)
     end
     if schema.enum ~= nil then
         local found = false
         for _, choice in ipairs(schema.enum) do
             found = found or choice == value
         end
-        test(found, path .. " is one of its choices")
+        assert(found, path .. " is one of its choices")
     end
 end
 
 local function fits(schema: any, reply: any): string
     local encoded = encoding.encode(reply)
-    test(#encoded <= operations.REPLY_BYTES, "an answer of " .. tostring(#encoded) .. " bytes")
+    assert(#encoded <= operations.REPLY_BYTES, "an answer of " .. tostring(#encoded) .. " bytes")
     holds(schema, json.decodevalue(encoded), schema, "answer")
 
     return encoded
@@ -104,13 +104,13 @@ function M.answersMatchTheirSchemas(): nil
     within(failurereports.sample(), function(host: any, name: string): nil
         local overview = operations.overview(host, name)
         fits(schemas.RUN, overview)
-        test.eq(overview.failures[1].at, name .. "@1")
-        test.eq(overview.failures[1].position, "score.nupp:3")
-        test.eq(overview.output, "marked-output\n")
+        assert.eq(overview.failures[1].at, name .. "@1")
+        assert.eq(overview.failures[1].position, "score.nupp:3")
+        assert.eq(overview.output, "marked-output\n")
         local state = operations.state(host, {at = name .. "@1"})
         fits(schemas.STATE, state)
-        test.eq(state.frames[1].source[3].text, "assert(state.score >= 0)")
-        test.eq(state.frames[1].source[3].here, true)
+        assert.eq(state.frames[1].source[3].text, "assert(state.score >= 0)")
+        assert.eq(state.frames[1].source[3].here, true)
         fits(schemas.STATE, operations.state(host, {at = name .. "@1", path = "state.items", first = 5, after = 3}))
         fits(schemas.STATE, operations.state(host, {at = name .. "@1", path = "state.nothing"}))
         fits(schemas.RUN, operations.overview(host, "zzzz"))
@@ -120,12 +120,12 @@ end
 -- Without a frame, a path starts in the innermost one that has its variable.
 function M.aPathFindsItsFrame(): nil
     within(failurereports.sample(), function(host: any, name: string): nil
-        test.eq(operations.state(host, {at = name, path = "total"}).frame, 1)
-        test.eq(operations.state(host, {at = name, path = "total", frame = 0}).error.code, "no-variable")
-        test.eq(operations.state(host, {at = name, frame = 2}).error.code, "no-frame")
-        test.eq(operations.state(host, {at = name .. "@2"}).error.code, "no-failure")
-        test.eq(operations.state(host, {at = name .. "@1+3"}).error.code, "not-recorded")
-        test.eq(operations.state(host, {at = "@"}).error.code, "bad-moment")
+        assert.eq(operations.state(host, {at = name, path = "total"}).frame, 1)
+        assert.eq(operations.state(host, {at = name, path = "total", frame = 0}).error.code, "no-variable")
+        assert.eq(operations.state(host, {at = name, frame = 2}).error.code, "no-frame")
+        assert.eq(operations.state(host, {at = name .. "@2"}).error.code, "no-failure")
+        assert.eq(operations.state(host, {at = name .. "@1+3"}).error.code, "not-recorded")
+        assert.eq(operations.state(host, {at = "@"}).error.code, "bad-moment")
     end)
 end
 
@@ -139,7 +139,7 @@ function M.structureHoldsNothingOfTheProgram(): nil
             fits(schemas.STATE, operations.state(host, {at = name, path = "state.names"}))
         }) do
             for _, marked in ipairs({"marked", "negative", "fixed", "high score", "-4"}) do
-                test(not reply:find(marked, 1, true), marked .. " in " .. reply)
+                assert(not reply:find(marked, 1, true), marked .. " in " .. reply)
             end
         end
     end)
@@ -168,7 +168,7 @@ function M.noAnswerIsTooLarge(): nil
         fits(schemas.RUN, operations.overview(host, name))
         local state = operations.state(host, {at = name})
         fits(schemas.STATE, state)
-        test(state.ok and state.framesLeft > 0, "it says how many frames it leaves out")
+        assert(state.ok and state.framesLeft > 0, "it says how many frames it leaves out")
         fits(schemas.STATE, operations.state(host, {at = name, path = "variable1"}))
     end)
 end
@@ -179,7 +179,7 @@ function M.everyReplyIsKept(): nil
         operations.log(host, reply)
         operations.log(host, operations.overview(host, "zzzz"))
         local kept = fs.readFile(fs.join(host.store:folderOf(name), "replies.jsonl"))
-        test.eq(kept, encoding.encode(reply) .. "\n")
+        assert.eq(kept, encoding.encode(reply) .. "\n")
     end)
 end
 
@@ -188,7 +188,7 @@ local function serving(host: any): (any, {any})
     local sent: {any} = {}
     local server = servers.new(host, function(message: any): nil
         local line = encoding.encode(message)
-        test(not line:find("\n", 1, true), "a message is one line")
+        assert(not line:find("\n", 1, true), "a message is one line")
         sent[#sent + 1] = json.decodevalue(line)
     end)
 
@@ -203,31 +203,31 @@ function M.aClientOfTodaysProtocolIsServed(): nil
     within(failurereports.sample(), function(host: any, name: string): nil
         local server, sent = serving(host)
         ask(server, 1, "server/discover", {_meta = MODERN})
-        test.eq(sent[1].result.supportedVersions[1], "2026-07-28")
-        test.eq(sent[1].result.resultType, "complete")
-        test(sent[1].result.capabilities.tools ~= nil)
+        assert.eq(sent[1].result.supportedVersions[1], "2026-07-28")
+        assert.eq(sent[1].result.resultType, "complete")
+        assert(sent[1].result.capabilities.tools ~= nil)
         ask(server, "two", "tools/list", {_meta = MODERN})
-        test.eq(sent[2].id, "two")
-        test.eq(sent[2].result.tools[1].name, "run")
-        test.eq(sent[2].result.cacheScope, "public")
+        assert.eq(sent[2].id, "two")
+        assert.eq(sent[2].result.tools[1].name, "run")
+        assert.eq(sent[2].result.cacheScope, "public")
         ask(server, 3, "tools/call", {
             _meta = MODERN,
             name = "state",
             arguments = {at = name .. "@1", path = "state.score"}
         })
-        test.eq(sent[3].result.isError, false)
-        test.eq(sent[3].result.structuredContent.value.value, "-4")
-        test.eq(sent[3].result.content[1].text, "state.score: integer = -4")
+        assert.eq(sent[3].result.isError, false)
+        assert.eq(sent[3].result.structuredContent.value.value, "-4")
+        assert.eq(sent[3].result.content[1].text, "state.score: integer = -4")
         ask(server, 4, "tools/list", {
             _meta = {
                 ["io.modelcontextprotocol/protocolVersion"] = "1900-01-01",
                 ["io.modelcontextprotocol/clientCapabilities"] = {roots = {listChanged = false}}
             }
         })
-        test.eq(sent[4].error.code, -32022)
-        test.eq(sent[4].error.data.requested, "1900-01-01")
+        assert.eq(sent[4].error.code, -32022)
+        assert.eq(sent[4].error.data.requested, "1900-01-01")
         ask(server, 5, "tools/list", {})
-        test.eq(sent[5].error.code, -32602, "a request says its version")
+        assert.eq(sent[5].error.code, -32602, "a request says its version")
     end)
 end
 
@@ -235,15 +235,15 @@ function M.aClientThatShakesHandsIsServed(): nil
     within(failurereports.sample(), function(host: any, name: string): nil
         local server, sent = serving(host)
         ask(server, 1, "initialize", {protocolVersion = "2025-11-25", clientInfo = {name = "test", version = "1"}})
-        test.eq(sent[1].result.protocolVersion, "2025-11-25")
-        test.eq(sent[1].result.serverInfo.name, "nupp")
+        assert.eq(sent[1].result.protocolVersion, "2025-11-25")
+        assert.eq(sent[1].result.serverInfo.name, "nupp")
         server:receive("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
-        test.eq(#sent, 1, "a notification has no answer")
+        assert.eq(#sent, 1, "a notification has no answer")
         ask(server, 2, "tools/call", {name = "overview", arguments = {run = name}})
-        test.eq(sent[2].result.structuredContent.status, "failed")
-        test.eq(sent[2].result.resultType, nil)
+        assert.eq(sent[2].result.structuredContent.status, "failed")
+        assert.eq(sent[2].result.resultType, nil)
         ask(server, 3, "ping", nil)
-        test(sent[3].result ~= nil)
+        assert(sent[3].result ~= nil)
     end)
 end
 
@@ -261,10 +261,10 @@ function M.whatIsNotARequestIsAnsweredAsTheProtocolSays(): nil
         for index = 1, 4 do
             codes[index] = sent[index].error.code
         end
-        test.eq(table.concat(codes, " "), "-32700 -32600 -32601 -32602")
-        test.contains(sent[5].result.content[1].text, "takes no disclose")
-        test.contains(sent[6].result.content[1].text, "needs `at`")
-        test.eq(sent[7].result.isError, true)
+        assert.eq(table.concat(codes, " "), "-32700 -32600 -32601 -32602")
+        assert.contains(sent[5].result.content[1].text, "takes no disclose")
+        assert.contains(sent[6].result.content[1].text, "needs `at`")
+        assert.eq(sent[7].result.isError, true)
     end)
 end
 
@@ -314,16 +314,16 @@ function M.oneCallHoldsUpNoOther(): nil
         server.calls = {{id = 1, modern = true, job = first}, {id = 2, modern = true, job = second}}
         server:step()
         ask(server, 3, "tools/call", {_meta = MODERN, name = "overview", arguments = {run = name}})
-        test.eq(sent[1].id, 3)
+        assert.eq(sent[1].id, 3)
         server:receive("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}")
         server:step()
-        test.eq(second.run.status, "cancelled")
-        test.eq(#sent, 1, "a call that is called off has no answer")
-        test.eq(#server.calls, 1)
+        assert.eq(second.run.status, "cancelled")
+        assert.eq(#sent, 1, "a call that is called off has no answer")
+        assert.eq(#server.calls, 1)
         program.done = true
         server:step()
-        test.eq(sent[2].id, 1)
-        test.eq(#server.calls, 0)
+        assert.eq(sent[2].id, 1)
+        assert.eq(#server.calls, 0)
     end)
 end
 
@@ -333,8 +333,8 @@ function M.closingStopsWhatItStarted(): nil
         local job = pretend(host, name)
         server.calls = {{id = 1, modern = true, job = job}}
         server:close()
-        test.eq(job.run.status, "cancelled")
-        test.eq(#sent, 0)
+        assert.eq(job.run.status, "cancelled")
+        assert.eq(#sent, 0)
     end)
 end
 
@@ -342,14 +342,14 @@ function M.eachToolIsReadOffItsCommand(): nil
     local names: {string} = {}
     for index, tool in ipairs(toolset.all()) do
         names[index] = tool.name
-        test.eq(tool.input.type, "object")
-        test.eq(tool.output.type, "object")
-        test(#tool.description > 20, tool.name .. " says what it does")
+        assert.eq(tool.input.type, "object")
+        assert.eq(tool.output.type, "object")
+        assert(#tool.description > 20, tool.name .. " says what it does")
         for _, hidden in ipairs({"disclose", "root", "format", "schema", "output"}) do
-            test(tool.input.properties[hidden] == nil, tool.name .. " takes no " .. hidden)
+            assert(tool.input.properties[hidden] == nil, tool.name .. " takes no " .. hidden)
         end
     end
-    test.eq(
+    assert.eq(
         table.concat(names, " "),
         "run overview state check explain reference inspect definition references symbols"
     )
@@ -363,16 +363,16 @@ function M.aCompilersToolBecomesItsCommandLine(): nil
 
     local function line(name: string, input: any): string
         local request, problem = toolset.request(tools[name], input)
-        test(request ~= nil, problem)
+        assert(request ~= nil, problem)
 
         return table.concat(toolset.commandLine(tools[name], request), " ")
     end
 
-    test.eq(line("check", {files = {"a.nupp", "-b.nupp"}}), "check --json -- a.nupp -b.nupp")
-    test.eq(line("explain", {code = "NUPP2004"}), "explain --json -- NUPP2004")
-    test.eq(line("reference", {forCode = "NUPP2004"}), "reference --json --for=NUPP2004")
-    test.eq(line("inspect", {file = "a.nupp", line = 12, column = 8}), "lsp inspect --json -- a.nupp 12 8")
-    test.eq(
+    assert.eq(line("check", {files = {"a.nupp", "-b.nupp"}}), "check --json -- a.nupp -b.nupp")
+    assert.eq(line("explain", {code = "NUPP2004"}), "explain --json -- NUPP2004")
+    assert.eq(line("reference", {forCode = "NUPP2004"}), "reference --json --for=NUPP2004")
+    assert.eq(line("inspect", {file = "a.nupp", line = 12, column = 8}), "lsp inspect --json -- a.nupp 12 8")
+    assert.eq(
         line("references", {
             file = "a.nupp",
             line = 1,
@@ -381,7 +381,7 @@ function M.aCompilersToolBecomesItsCommandLine(): nil
         }),
         "lsp references --json --include-declaration -- a.nupp 1 2"
     )
-    test.eq(toolset.request(tools.reference, {output = "x"}), nil)
+    assert.eq(toolset.request(tools.reference, {output = "x"}), nil)
 end
 
 return M

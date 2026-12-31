@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local io: any = io
-local testAssert = require("assert")
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
 local lsp: any = loader("nupp.tools.lsp")
@@ -107,10 +108,10 @@ function M.aDocumentThatStaysBrokenStillCompletes(): nil
             offered = now
             assert(now:find("\"first\"", 1, true) and now:find("\"second\"", 1, true), now)
         end
-        testAssert.eq(now, offered, "completion after " .. edit .. " broken texts")
+        assert.eq(now, offered, "completion after " .. edit .. " broken texts")
     end
     s.change(GOOD)
-    testAssert.eq(held(), whole, "types once it parses again")
+    assert.eq(held(), whole, "types once it parses again")
     for edit = 21, 40 do
         s.change(broken(edit))
     end

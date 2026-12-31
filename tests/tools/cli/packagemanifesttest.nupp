@@ -1,7 +1,8 @@
 -- A `package.nupp`: what its one `Manifest` value may hold, where it says a
 -- mistake was written, and which file names a package root.
+import assert
+
 local loader: any = require
-local test = require("assert")
 local fs: any = loader("nupp.compiler.fs")
 local editionmigrate: any = loader("nupp.tools.editionmigrate")
 local incli: any = loader("tests.helpers.incli")
@@ -52,19 +53,19 @@ return Manifest(
 )
 ]]
     )
-    test.eq(config.name, "game")
-    test.eq(config.edition, 1)
-    test.eq(config.include[2], "build/generated")
-    test.eq(config.build.targets["my-app"].reload, false)
-    test.eq(config.build.targets["my-app"].entries[1], "main")
-    test.eq(config.generators.g.options.depth, -2)
-    test.eq(config.generators.g.options.ratio, 0.5)
+    assert.eq(config.name, "game")
+    assert.eq(config.edition, 1)
+    assert.eq(config.include[2], "build/generated")
+    assert.eq(config.build.targets["my-app"].reload, false)
+    assert.eq(config.build.targets["my-app"].entries[1], "main")
+    assert.eq(config.generators.g.options.depth, -2)
+    assert.eq(config.generators.g.options.ratio, 0.5)
 end
 
 function suite.aManifestWithNoEditionIsTheNewestOne(): nil
-    test.eq(read("return Manifest(name = \"game\")").edition, 2)
+    assert.eq(read("return Manifest(name = \"game\")").edition, 2)
     inDirectory({["nupp.lua"] = "return {}\n"}, function(directory: string): nil
-        test.eq(assert(manifest.load(directory)).edition, nil, "a Lua manifest without the key is still edition 1")
+        assert.eq(assert(manifest.load(directory)).edition, nil, "a Lua manifest without the key is still edition 1")
     end)
 end
 
@@ -87,13 +88,13 @@ function suite.whatIsNotDataIsRefusedWhereItIsWritten(): nil
     }) do
         local row: any = case
         local loaded, refused = packagemanifest.parse(row[1], "package.nupp")
-        test.eq(loaded, nil, row[1])
+        assert.eq(loaded, nil, row[1])
         local refusal = assert(refused)
-        test.contains(refusal.message, row[4])
+        assert.contains(refusal.message, row[4])
         local at = assert(refusal.at)
         local line, column = lineAndColumn(row[1], at.offset)
-        test.eq(line, row[2], row[1])
-        test.eq(column, row[3], row[1])
+        assert.eq(line, row[2], row[1])
+        assert.eq(column, row[3], row[1])
     end
 end
 
@@ -111,17 +112,17 @@ function suite.aMistakenKeyIsReportedAtItsOwnPosition(): nil
         local row: any = case
         inDirectory({["package.nupp"] = row[1]}, function(directory: string): nil
             local config, why = manifest.load(directory)
-            test.eq(config, nil, row[1])
-            test.contains(why, ("package.nupp:%d:"):format(row[2]))
-            test.contains(why, row[3])
+            assert.eq(config, nil, row[1])
+            assert.contains(why, ("package.nupp:%d:"):format(row[2]))
+            assert.contains(why, row[3])
         end)
         local found = manifest.diagnose(row[1], "package.nupp")
-        test.eq(#found, 1)
-        test.eq(found[1].code, "NUPP0002")
-        test.eq((lineAndColumn(row[1], found[1].span.offset)), row[2])
-        test.contains(found[1].message, row[3])
+        assert.eq(#found, 1)
+        assert.eq(found[1].code, "NUPP0002")
+        assert.eq((lineAndColumn(row[1], found[1].span.offset)), row[2])
+        assert.contains(found[1].message, row[3])
     end
-    test.eq(#manifest.diagnose("return Manifest(name = \"g\")", "package.nupp"), 0)
+    assert.eq(#manifest.diagnose("return Manifest(name = \"g\")", "package.nupp"), 0)
 end
 
 function suite.theManifestMarksItsPackageRootAndIsNoModuleOfIt(): nil
@@ -134,18 +135,18 @@ function suite.theManifestMarksItsPackageRootAndIsNoModuleOfIt(): nil
         ["nested/inner.nupp"] = "local two = 2\n",
     }
     inDirectory(files, function(directory: string): nil
-        test.eq(packagemanifest.named(directory), "package.nupp", "package.nupp is read before nupp.lua")
-        test.eq(assert(manifest.load(directory)).name, "outer")
-        test.eq(packagemanifest.located(fs.join(directory, "tools")), nil, "a module may be named package")
+        assert.eq(packagemanifest.named(directory), "package.nupp", "package.nupp is read before nupp.lua")
+        assert.eq(assert(manifest.load(directory)).name, "outer")
+        assert.eq(packagemanifest.located(fs.join(directory, "tools")), nil, "a module may be named package")
         local env = projectenv.new(directory, {cache = false})
-        test.eq((env.config as any).name, "outer")
+        assert.eq((env.config as any).name, "outer")
         local listed: {[string]: boolean} = {}
         for _, path in ipairs(projectenv.listSourceFiles(env)) do
             listed[path:sub(#directory + 2)] = true
         end
-        test(listed["main.nupp"] and listed["tools/package.nupp"], "the package's own modules are listed")
-        test(not listed["package.nupp"], "its manifest is not a module")
-        test(not listed["nested/inner.nupp"], "a package below it keeps its own files")
+        assert(listed["main.nupp"] and listed["tools/package.nupp"], "the package's own modules are listed")
+        assert(not listed["package.nupp"], "its manifest is not a module")
+        assert(not listed["nested/inner.nupp"], "a package below it keeps its own files")
     end)
 end
 
@@ -157,13 +158,13 @@ function suite.checkingAPackagesOwnManifestReadsItAsOne(): nil
     inDirectory(files, function(directory: string): nil
         for _, argv in ipairs({{"check", "package.nupp"}, {"check", "package.nupp", "src/main.nupp"}}) do
             local code, _, _, output = incli.run(argv, {cwd = directory})
-            test.eq(code, 0, output)
+            assert.eq(code, 0, output)
         end
     end)
 end
 
 function suite.migrationMovesTheManifestsEdition(): nil
-    test.eq(
+    assert.eq(
         editionmigrate.manifestWithEdition("return Manifest(edition = 1, name = \"g\")\n"),
         "return Manifest(edition = 2, name = \"g\")\n"
     )

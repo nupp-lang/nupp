@@ -1,7 +1,8 @@
 -- A call last in a list gives every result it has, whichever call it is: a
 -- table constructor, an argument list, a return, an assignment and a generic
 -- for take all of pcall's, xpcall's and select's as they take a function's.
-local test = require("assert")
+import assert
+
 -- The checker's signatures for these cannot name every result list the cases
 -- build, and the cases are about the lists themselves.
 local pcall: any = pcall
@@ -23,47 +24,47 @@ end
 
 function M.aTableTakesEveryResultOfItsLastCall(): nil
     local t = {three()}
-    test.eq(#t, 3)
-    test.eq(t[3], 3)
+    assert.eq(#t, 3)
+    assert.eq(t[3], 3)
     local shifted = {0, three()}
-    test.eq(#shifted, 4)
-    test.eq(shifted[4], 3)
+    assert.eq(#shifted, 4)
+    assert.eq(shifted[4], 3)
     local first = {three(), 9}
-    test.eq(#first, 2)
-    test.eq(first[2], 9)
+    assert.eq(#first, 2)
+    assert.eq(first[2], 9)
     local named = {n = 0, three()}
-    test.eq(#named, 3)
-    test.eq(named.n, 0)
+    assert.eq(#named, 3)
+    assert.eq(named.n, 0)
 end
 
 function M.aTableTakesEveryResultOfPcallAndXpcall(): nil
     local protected = {pcall(three)}
-    test.eq(#protected, 4)
-    test.eq(protected[1], true)
-    test.eq(protected[4], 3)
+    assert.eq(#protected, 4)
+    assert.eq(protected[1], true)
+    assert.eq(protected[4], 3)
     local handled = {xpcall(three, handler)}
-    test.eq(#handled, 4)
-    test.eq(handled[1], true)
-    test.eq(handled[4], 3)
+    assert.eq(#handled, 4)
+    assert.eq(handled[1], true)
+    assert.eq(handled[4], 3)
     local failed = {pcall(error, "boom", 0)}
-    test.eq(#failed, 2)
-    test.eq(failed[1], false)
-    test.eq(failed[2], "boom")
+    assert.eq(#failed, 2)
+    assert.eq(failed[1], false)
+    assert.eq(failed[2], "boom")
     local answered = {xpcall(error, handler, "boom", 0)}
-    test.eq(#answered, 2)
-    test.eq(answered[1], false)
-    test.eq(answered[2], "handled: boom")
+    assert.eq(#answered, 2)
+    assert.eq(answered[1], false)
+    assert.eq(answered[2], "handled: boom")
     local object = {}
     local kept = {pcall(error, object)}
-    test.eq(kept[2], object)
+    assert.eq(kept[2], object)
     local nested = {pcall(pcall, three)}
-    test.eq(#nested, 5)
-    test.eq(nested[2], true)
-    test.eq(nested[5], 3)
+    assert.eq(#nested, 5)
+    assert.eq(nested[2], true)
+    assert.eq(nested[5], 3)
     local after = {"first", pcall(three)}
-    test.eq(#after, 5)
-    test.eq(after[2], true)
-    test.eq(after[5], 3)
+    assert.eq(#after, 5)
+    assert.eq(after[2], true)
+    assert.eq(after[5], 3)
 end
 
 function M.selectGivesEveryValueFromItsIndexOn(): nil
@@ -71,21 +72,21 @@ function M.selectGivesEveryValueFromItsIndexOn(): nil
         return {select(index, ...)}
     end
 
-    test.eq(#from(2, "a", "b", "c"), 2)
-    test.eq(from(2, "a", "b", "c")[2], "c")
-    test.eq(#from(-2, "a", "b", "c"), 2)
-    test.eq(from(-2, "a", "b", "c")[1], "b")
-    test.eq(#from(4, "a", "b", "c"), 0)
-    test.eq(#{select(2, three())}, 2)
-    test.eq(({select(2, three())})[2], 3)
-    test.eq(#{select(1, "x", "y")}, 2)
-    test.eq(count(select(2, three())), 2)
-    test.eq(count(select(2, nil, nil, nil)), 2)
-    test.eq(select("#", select(2, "a", "b", "c")), 2)
+    assert.eq(#from(2, "a", "b", "c"), 2)
+    assert.eq(from(2, "a", "b", "c")[2], "c")
+    assert.eq(#from(-2, "a", "b", "c"), 2)
+    assert.eq(from(-2, "a", "b", "c")[1], "b")
+    assert.eq(#from(4, "a", "b", "c"), 0)
+    assert.eq(#{select(2, three())}, 2)
+    assert.eq(({select(2, three())})[2], 3)
+    assert.eq(#{select(1, "x", "y")}, 2)
+    assert.eq(count(select(2, three())), 2)
+    assert.eq(count(select(2, nil, nil, nil)), 2)
+    assert.eq(select("#", select(2, "a", "b", "c")), 2)
     local index = "#"
     local counted = {select(index, "a", "b", "c")}
-    test.eq(#counted, 1)
-    test.eq(counted[1], 3)
+    assert.eq(#counted, 1)
+    assert.eq(counted[1], 3)
     local ok, problem = pcall(
         function(...)
             return {select(-4, ...)}
@@ -94,7 +95,7 @@ function M.selectGivesEveryValueFromItsIndexOn(): nil
         "b",
         "c"
     )
-    test.eq(ok, false)
+    assert.eq(ok, false)
     assert(tostring(problem):find("bad argument #1 to 'select'", 1, true), tostring(problem))
 end
 
@@ -102,69 +103,69 @@ end
 -- and a chunk calls select through its environment because its arguments
 -- make a call, so every list still takes all it gives.
 function M.selectOverPcallGivesEveryValueInEveryList(): nil
-    test.eq(count(select(2, pcall(three))), 3)
-    test.eq(select("#", select(2, pcall(three))), 3)
-    test.eq(select("#", pcall(three)), 4)
+    assert.eq(count(select(2, pcall(three))), 3)
+    assert.eq(select("#", select(2, pcall(three))), 3)
+    assert.eq(select("#", pcall(three)), 4)
     local t = {select(2, pcall(three))}
-    test.eq(#t, 3)
-    test.eq(t[3], 3)
-    test.eq(string.format("%s %s %s", select(2, pcall(three))), "1 2 3")
+    assert.eq(#t, 3)
+    assert.eq(t[3], 3)
+    assert.eq(string.format("%s %s %s", select(2, pcall(three))), "1 2 3")
     local a, b, c = select(2, pcall(three))
-    test.eq(a, 1)
-    test.eq(b, 2)
-    test.eq(c, 3)
+    assert.eq(a, 1)
+    assert.eq(b, 2)
+    assert.eq(c, 3)
     local protected = pcall
-    test.eq(count(select(2, protected(three))), 3)
+    assert.eq(count(select(2, protected(three))), 3)
     local failed = {select(2, pcall(error, "boom", 0))}
-    test.eq(#failed, 1)
-    test.eq(failed[1], "boom")
-    test.eq(select(-1, pcall(three)), 3)
+    assert.eq(#failed, 1)
+    assert.eq(failed[1], "boom")
+    assert.eq(select(-1, pcall(three)), 3)
 end
 
 function M.assignmentsAndReturnsTakeEverySelectedValue(): nil
     local a, b = select(2, three())
-    test.eq(a, 2)
-    test.eq(b, 3)
+    assert.eq(a, 2)
+    assert.eq(b, 3)
     local x, y, z = select(-2, "p", "q", "r")
-    test.eq(x, "q")
-    test.eq(y, "r")
-    test.eq(z, nil)
+    assert.eq(x, "q")
+    assert.eq(y, "r")
+    assert.eq(z, nil)
 
     local function rest(...)
         return select(2, ...)
     end
 
-    test.eq(count(rest(1, 2, 3)), 2)
+    assert.eq(count(rest(1, 2, 3)), 2)
     local r1, r2 = rest(1, 2, 3)
-    test.eq(r1, 2)
-    test.eq(r2, 3)
+    assert.eq(r1, 2)
+    assert.eq(r2, 3)
 
     local function protected()
         return pcall(three)
     end
 
-    test.eq(count(protected()), 4)
+    assert.eq(count(protected()), 4)
 end
 
 function M.aLibraryCallWithOneResultFillsTheRestWithNil(): nil
     local upper, none = string.upper("x")
-    test.eq(upper, "X")
-    test.eq(none, nil)
+    assert.eq(upper, "X")
+    assert.eq(none, nil)
     local text, missing, absent = tostring(12)
-    test.eq(text, "12")
-    test.eq(missing, nil)
-    test.eq(absent, nil)
+    assert.eq(text, "12")
+    assert.eq(missing, nil)
+    assert.eq(absent, nil)
     local shown, more = ("ab"):rep(2)
-    test.eq(shown, "abab")
-    test.eq(more, nil)
+    assert.eq(shown, "abab")
+    assert.eq(more, nil)
 end
 
 function M.argumentListsTakeEveryResultOfTheirLastCall(): nil
-    test.eq(count(pcall(three)), 4)
-    test.eq(count(xpcall(three, handler)), 4)
-    test.eq(count(0, select(2, three())), 3)
-    test.eq(string.format("%s %s %s %s", pcall(three)), "true 1 2 3")
-    test.eq(string.format("%s %s", select(2, three())), "2 3")
+    assert.eq(count(pcall(three)), 4)
+    assert.eq(count(xpcall(three, handler)), 4)
+    assert.eq(count(0, select(2, three())), 3)
+    assert.eq(string.format("%s %s %s %s", pcall(three)), "true 1 2 3")
+    assert.eq(string.format("%s %s", select(2, three())), "2 3")
 end
 
 function M.aGenericForTakesEveryResultOfPcall(): nil
@@ -177,8 +178,8 @@ function M.aGenericForTakesEveryResultOfPcall(): nil
     ) do
         seen[#seen + 1] = key .. "=" .. value
     end
-    test.eq(#seen, 1)
-    test.eq(seen[1], "1=10")
+    assert.eq(#seen, 1)
+    assert.eq(seen[1], "1=10")
 end
 
 return M

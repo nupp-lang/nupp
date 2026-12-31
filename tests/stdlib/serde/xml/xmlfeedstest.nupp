@@ -3,7 +3,8 @@
 -- records. The same documents under other prefixes give the same results.
 import serde.xml
 
-local test = require("assert")
+import assert
+
 local M = {}
 
 local HERE = "tests/stdlib/serde/xml/fixtures/"
@@ -27,17 +28,17 @@ end
 
 function M.readsTorznabCaps(): nil
     local caps = parsed("torznab-caps.xml")
-    test((caps:child("server") as xml.Element):attr("title") == "Example Indexer")
-    test((caps:child("limits") as xml.Element):attr("max") == "100")
+    assert((caps:child("server") as xml.Element):attr("title") == "Example Indexer")
+    assert((caps:child("limits") as xml.Element):attr("max") == "100")
     local tv = (caps:child("searching") as xml.Element):child("tv-search") as xml.Element
-    test(tv:attr("supportedParams") == "q,season,ep,imdbid")
+    assert(tv:attr("supportedParams") == "q,season,ep,imdbid")
     local ids: {string} = {}
     for category in (caps:child("categories") as xml.Element):children("category") do
         for sub in category:children("subcat") do
             ids[#ids + 1] = sub:attr("id") as string
         end
     end
-    test(table.concat(ids, ",") == "2040,2045,5040")
+    assert(table.concat(ids, ",") == "2040,2045,5040")
 end
 
 local function torznabSummary(feed: xml.Element): string
@@ -60,8 +61,11 @@ end
 
 function M.readsTorznabSearchResultsWhateverThePrefix(): nil
     local summary = torznabSummary(parsed("torznab-search.xml"))
-    test(summary == "Show.S01E01.1080p|42|5040;Movie & Sequel (2026) 2160p|7|2045|https://indexer.example/api", summary)
-    test(torznabSummary(parsed("torznab-search-prefixed.xml")) == summary)
+    assert(
+        summary == "Show.S01E01.1080p|42|5040;Movie & Sequel (2026) 2160p|7|2045|https://indexer.example/api",
+        summary
+    )
+    assert(torznabSummary(parsed("torznab-search-prefixed.xml")) == summary)
 end
 
 function M.theRequirementsExampleRunsAsWritten(): nil
@@ -75,7 +79,7 @@ function M.theRequirementsExampleRunsAsWritten(): nil
         local seeders = item:find("attr", TORZNAB_FEED, {name = "seeders"})
         found[#found + 1] = seeders:attr("value")
     end
-    test(table.concat(found, ",") == "42,7")
+    assert(table.concat(found, ",") == "42,7")
 end
 
 local function rssSummary(feed: xml.Element): string
@@ -105,13 +109,13 @@ end
 
 function M.readsRssWithContentDublinCoreAndMediaRss(): nil
     local summary = rssSummary(parsed("rss.xml"))
-    test(
+    assert(
         summary == "First post|Ada|<p>Body with <b>markup</b> & an ampersand.</p>|https://blog.example/first.jpg|Cover|64"
         .. ";Second post|Grace|<p>Second body.</p>|-|-|-",
         summary
     )
-    test(rssSummary(parsed("rss-prefixed.xml")) == summary)
-    test(
+    assert(rssSummary(parsed("rss-prefixed.xml")) == summary)
+    assert(
         (
             (parsed("rss.xml"):child("channel") as xml.Element):child("description") as xml.Element
         ):text() == "Notes <and> links"
@@ -137,9 +141,9 @@ end
 
 function M.readsAtomWithMediaRssWhateverThePrefix(): nil
     local summary = atomSummary(parsed("atom.xml"))
-    test(summary == "Example Atom Feed|Atom entry one|Ada|First — summary|video/mp4|nonadult", summary)
-    test(atomSummary(parsed("atom-prefixed.xml")) == summary)
-    test(parsed("atom.xml"):child("title", MEDIA) == nil, "an Atom name does not match in another namespace")
+    assert(summary == "Example Atom Feed|Atom entry one|Ada|First — summary|video/mp4|nonadult", summary)
+    assert(atomSummary(parsed("atom-prefixed.xml")) == summary)
+    assert(parsed("atom.xml"):child("title", MEDIA) == nil, "an Atom name does not match in another namespace")
 end
 
 -- The same feeds as typed records.
@@ -192,12 +196,12 @@ end
 
 function M.decodesTorznabIntoRecordsWhateverThePrefix(): nil
     local summary = torznabRecords("torznab-search.xml")
-    test(
+    assert(
         summary == "Show.S01E01.1080p,1500000000,category=5040,seeders=42,peers=50,infohash=0123456789abcdef0123456789abcdef01234567"
         .. ";Movie & Sequel (2026) 2160p,30000000000,category=2045,seeders=7",
         summary
     )
-    test(torznabRecords("torznab-search-prefixed.xml") == summary)
+    assert(torznabRecords("torznab-search-prefixed.xml") == summary)
 end
 
 local record Post
@@ -228,9 +232,9 @@ local blogs = xml.codec(Blog, {
 function M.decodesRssIntoRecordsWhateverThePrefix(): nil
     local one = blogs:decode(fixture("rss.xml"))
     local two = blogs:decode(fixture("rss-prefixed.xml"))
-    test(#one.channel.posts == 2 and one.channel.posts[1].creator == "Ada")
-    test(one.channel.posts[1].encoded == "<p>Body with <b>markup</b> & an ampersand.</p>")
-    test(blogs:encode(one) == blogs:encode(two))
+    assert(#one.channel.posts == 2 and one.channel.posts[1].creator == "Ada")
+    assert(one.channel.posts[1].encoded == "<p>Body with <b>markup</b> & an ampersand.</p>")
+    assert(blogs:encode(one) == blogs:encode(two))
 end
 
 return M

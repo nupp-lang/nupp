@@ -3,9 +3,10 @@
 -- libraries, and typed requires.
 import tests.helpers.stdlibcheck
 
+import assert
+
 local loader: any = require
 local byteapi: any = loader("bytes")
-local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -140,11 +141,11 @@ end
 function M.formerResultClosesAnswerNothing(): nil
     local io = loader("io")
     local buffer = byteapi.Buffer.create("abc")
-    testAssert.eq(select("#", io.Reader.of("abcd"):scalar():close()), 0, "ScalarReader:close answers nothing")
-    testAssert.eq(select("#", buffer:writer():scalar():close()), 0, "a borrowing ScalarWriter answers nothing")
-    testAssert.eq(buffer:isreleased(), false, "a borrowing scalar writer leaves its buffer open")
-    testAssert.eq(select("#", buffer:close()), 0, "Buffer:close answers nothing")
-    testAssert.eq(select("#", buffer:close()), 0, "a second close is safe")
+    assert.eq(select("#", io.Reader.of("abcd"):scalar():close()), 0, "ScalarReader:close answers nothing")
+    assert.eq(select("#", buffer:writer():scalar():close()), 0, "a borrowing ScalarWriter answers nothing")
+    assert.eq(buffer:isreleased(), false, "a borrowing scalar writer leaves its buffer open")
+    assert.eq(select("#", buffer:close()), 0, "Buffer:close answers nothing")
+    assert.eq(select("#", buffer:close()), 0, "a second close is safe")
 end
 
 function M.portableWideIntegersUseFixedOperations(): nil
@@ -162,12 +163,12 @@ local negative: int64 = -4294967296
 return c < a, c >> 1LL, ~c, wide & bit, decimal + exponent + hex, grouped, negative
 ]]
     local nativeTree = parser.parse(source, "native-int64.nupp")
-    testAssert.eq(#check.check(nativeTree, "native-int64.nupp", sharedEnv), 0, "native int64 checks")
+    assert.eq(#check.check(nativeTree, "native-int64.nupp", sharedEnv), 0, "native int64 checks")
     local _, _, _, masked, forms, grouped, negative = program.run(nativeTree, "native-int64.nupp")
-    testAssert.eq(masked, 4294967296, "annotated uint64 bitwise result")
-    testAssert.eq(forms, 1017, "integral literal notation materializes at its width")
-    testAssert.eq(grouped, 4294967296, "parentheses preserve width")
-    testAssert.eq(negative, -4294967296, "negative literals preserve width")
+    assert.eq(masked, 4294967296, "annotated uint64 bitwise result")
+    assert.eq(forms, 1017, "integral literal notation materializes at its width")
+    assert.eq(grouped, 4294967296, "parentheses preserve width")
+    assert.eq(negative, -4294967296, "negative literals preserve width")
 end
 
 function M.wasmViewsLowerThroughTheOpaqueCheckedSurface(): nil
@@ -185,7 +186,7 @@ local readable = values:read()
 return #readable, readable[1].value
 ]]
     local tree = parser.parse(source, "wasm-view.nupp")
-    testAssert.eq(
+    assert.eq(
         #check.check(tree, "wasm-view.nupp", sharedEnv, {
             host = "browser"
         }),
@@ -212,7 +213,7 @@ function M.arenaLowersThroughTheStorageContract(): nil
     sharedEnv.loaded = {}
     local tree = parser.parse(source, "wasm-arena.nupp")
     local diags = check.check(tree, "wasm-arena.nupp", sharedEnv, {host = "browser"})
-    testAssert.eq(
+    assert.eq(
         #diags,
         0,
         "an arena checks through the storage contract" .. (diags[1] and (": " .. diags[1].message) or "")
@@ -220,7 +221,7 @@ function M.arenaLowersThroughTheStorageContract(): nil
 end
 
 function M.aComputedRequireArgumentIsChecked(): nil
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -235,7 +236,7 @@ function M.aComputedRequireArgumentIsChecked(): nil
         "",
         "a computed name of the right type checks"
     )
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -247,32 +248,32 @@ function M.aComputedRequireArgumentIsChecked(): nil
         "NUPP2004:2",
         "a field no value has is reported inside the call"
     )
-    testAssert.eq((diagsOf("local n: integer = 5\nreturn require(n)")), "NUPP2006:2", "require takes a string")
-    testAssert.eq((diagsOf("return require(\"serde\", \"extra\")")), "NUPP2007:1", "and takes one of them")
+    assert.eq((diagsOf("local n: integer = 5\nreturn require(n)")), "NUPP2006:2", "require takes a string")
+    assert.eq((diagsOf("return require(\"serde\", \"extra\")")), "NUPP2007:1", "and takes one of them")
 end
 
 function M.stringLibrary(): nil
     assertClean("local s: string = string.format(\"%d\", 3)")
-    testAssert.eq((diagsOf("local n: number = string.format(\"%d\", 3)")), "NUPP2001:1")
-    testAssert.eq((diagsOf("string.formt(\"%d\", 3)")), "NUPP2004:1")
+    assert.eq((diagsOf("local n: number = string.format(\"%d\", 3)")), "NUPP2001:1")
+    assert.eq((diagsOf("string.formt(\"%d\", 3)")), "NUPP2004:1")
     assertClean("local a, b = string.find(\"abc\", \"b\")\nlocal x: integer? = a")
 end
 
 function M.stringMethods(): nil
     assertClean("local s: string = (\"abc\"):sub(1, 2)")
     assertClean("local s: string = \"abc\"\nlocal u: string = s:upper()")
-    testAssert.eq((diagsOf("local s: string = \"abc\"\ns:sub(\"bad\")")), "NUPP2006:2")
+    assert.eq((diagsOf("local s: string = \"abc\"\ns:sub(\"bad\")")), "NUPP2006:2")
 end
 
 function M.mathAndBit(): nil
     assertClean("local n: number = math.floor(1.7)")
-    testAssert.eq((diagsOf("local i: integer = math.floor(1.7)")), "NUPP2001:1")
+    assert.eq((diagsOf("local i: integer = math.floor(1.7)")), "NUPP2001:1")
     assertClean("local n: number = math.max(1, 2, 3)")
-    testAssert.eq((diagsOf("math.floor(\"x\")")), "NUPP2006:1")
+    assert.eq((diagsOf("math.floor(\"x\")")), "NUPP2006:1")
 
     assertClean("local i: integer = 0xFF & 0x0F")
     assertClean("local a: int32 = math.i32.andbits(-1, 0x0F)")
-    testAssert.eq((diagsOf("math.i32.andbits(1)")), "NUPP2006:1")
+    assert.eq((diagsOf("math.i32.andbits(1)")), "NUPP2006:1")
 end
 
 function M.mathRandomOverloadsRequireIntegerBounds(): nil
@@ -286,9 +287,9 @@ function M.mathRandomOverloadsRequireIntegerBounds(): nil
             "\n"
         )
     )
-    testAssert.eq((diagsOf("math.random(4.5)")), "NUPP2125:1")
-    testAssert.eq((diagsOf("math.random(1.5, 4.5)")), "NUPP2125:1")
-    testAssert.eq((diagsOf("math.random(nil, 2)")), "NUPP2125:1")
+    assert.eq((diagsOf("math.random(4.5)")), "NUPP2125:1")
+    assert.eq((diagsOf("math.random(1.5, 4.5)")), "NUPP2125:1")
+    assert.eq((diagsOf("math.random(nil, 2)")), "NUPP2125:1")
 
     local unit = math.random()
     local upper = math.random(10)
@@ -296,7 +297,7 @@ function M.mathRandomOverloadsRequireIntegerBounds(): nil
     assert(type(unit) == "number" and unit >= 0 and unit < 1, "zero bounds return a unit float")
     assert(upper >= 1 and upper <= 10 and upper == math.floor(upper), "one bound returns an integer")
     assert(range >= 2 and range <= 4 and range == math.floor(range), "two bounds return an integer")
-    testAssert.eq((pcall as any)(math.random, nil, 2), false, "the rejected nil hole also fails in LuaJIT")
+    assert.eq((pcall as any)(math.random, nil, 2), false, "the rejected nil hole also fails in LuaJIT")
 end
 
 function M.mathMinMaxKeepIntegers(): nil
@@ -312,15 +313,15 @@ function M.mathMinMaxKeepIntegers(): nil
         )
     )
     assertClean("local w: number = math.min(1.5, 2)")
-    testAssert.eq((diagsOf("local bad: integer = math.min(1.5, 2.5)")), "NUPP2001:1")
-    testAssert.eq((diagsOf("math.min(\"nope\", 1)")), "NUPP2116:1")
+    assert.eq((diagsOf("local bad: integer = math.min(1.5, 2.5)")), "NUPP2001:1")
+    assert.eq((diagsOf("math.min(\"nope\", 1)")), "NUPP2116:1")
 end
 
 function M.typedVarargElements(): nil
     assertClean(
         table.concat({"local function sum(...: integer): integer", "    return 0", "end", "sum(1, 2, 3)",}, "\n")
     )
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -331,7 +332,7 @@ function M.typedVarargElements(): nil
         ),
         "NUPP2006:4"
     )
-    testAssert.eq((diagsOf("string.char(65, \"B\")")), "NUPP2006:1")
+    assert.eq((diagsOf("string.char(65, \"B\")")), "NUPP2006:1")
     assertClean(table.concat({"local function anything(...) end", "anything(1, \"two\", {})",}, "\n"))
 end
 
@@ -386,9 +387,9 @@ return useFile
 ]=]
         ):format(method)
         local parsed = parser.parse(source, "file-view-effects.nupp")
-        testAssert.eq(#parsed.errors, 0)
+        assert.eq(#parsed.errors, 0)
         for _, diagnostic in ipairs(check.check(parsed, "file-view-effects.nupp", env) or {}) do
-            testAssert.ne(diagnostic.severity, "error", diagnostic.message)
+            assert.ne(diagnostic.severity, "error", diagnostic.message)
         end
         assert(parsed.effects["runtime.file_views"], "checking a parameter-only " .. method .. " records its feature")
         assert(native.expand(parsed.effects)["stdlib.io"], "the view carries its byte-stream runtime")
@@ -437,7 +438,7 @@ end
 function M.removedPegNamespaceDoesNotResolve(): nil
     local got = diagsOf("return nupp.peg")
     assert(got:find("NUPP2004", 1, true), got)
-    testAssert.eq(
+    assert.eq(
         #native.features({
             ["stdlib.peg"] = true,
             ["stdlib.peg.compile"] = true
@@ -470,13 +471,13 @@ function M.selectOverloadsSeparateCountFromPackSelection(): nil
             "\n"
         )
     )
-    testAssert.eq((diagsOf("select(\"bad\", 1, 2)")), "NUPP2125:1")
+    assert.eq((diagsOf("select(\"bad\", 1, 2)")), "NUPP2125:1")
 
-    testAssert.eq(select("#", 1, "two", true), 3, "the count overload matches LuaJIT")
+    assert.eq(select("#", 1, "two", true), 3, "the count overload matches LuaJIT")
     local text, flag = select(2, 1, "two", true)
-    testAssert.eq(text, "two", "the numeric overload starts at its index")
-    testAssert.eq(flag, true, "and preserves the rest of the pack")
-    testAssert.eq((pcall as any)(select, "bad", 1, 2), false, "the rejected selector also fails in LuaJIT")
+    assert.eq(text, "two", "the numeric overload starts at its index")
+    assert.eq(flag, true, "and preserves the rest of the pack")
+    assert.eq((pcall as any)(select, "bad", 1, 2), false, "the rejected selector also fails in LuaJIT")
 end
 
 function M.collectgarbageOverloadsTrackResultKinds(): nil
@@ -492,13 +493,13 @@ function M.collectgarbageOverloadsTrackResultKinds(): nil
             "\n"
         )
     )
-    testAssert.eq((diagsOf("collectgarbage(\"unknown\")")), "NUPP2125:1")
+    assert.eq((diagsOf("collectgarbage(\"unknown\")")), "NUPP2125:1")
 
-    testAssert.eq(type(collectgarbage()), "number", "the default collection reports a number")
-    testAssert.eq(type(collectgarbage("count")), "number", "count reports a number")
-    testAssert.eq(type(collectgarbage("step", 0)), "boolean", "step reports a boolean")
-    testAssert.eq(type(collectgarbage("isrunning")), "boolean", "isrunning reports a boolean")
-    testAssert.eq((pcall as any)(collectgarbage, "unknown"), false, "the rejected operation also fails in LuaJIT")
+    assert.eq(type(collectgarbage()), "number", "the default collection reports a number")
+    assert.eq(type(collectgarbage("count")), "number", "count reports a number")
+    assert.eq(type(collectgarbage("step", 0)), "boolean", "step reports a boolean")
+    assert.eq(type(collectgarbage("isrunning")), "boolean", "isrunning reports a boolean")
+    assert.eq((pcall as any)(collectgarbage, "unknown"), false, "the rejected operation also fails in LuaJIT")
 end
 
 function M.pairsTyping(): nil
@@ -526,7 +527,7 @@ function M.pairsTyping(): nil
             "\n"
         )
     )
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -544,7 +545,7 @@ function M.tableLibrary(): nil
     assertClean("local s: string = table.concat({\"a\", \"b\"}, \",\")")
     assertClean("local t = table.new(16, 0)")
     assertClean("local t = table.new(16, 0)\ntable.clear(t)")
-    testAssert.eq((diagsOf("table.clear = function() end")), "NUPP2009:1")
+    assert.eq((diagsOf("table.clear = function() end")), "NUPP2009:1")
 end
 
 function M.moduleRequireTyped(): nil
@@ -558,14 +559,11 @@ function M.moduleRequireTyped(): nil
             "\n"
         )
     )
-    testAssert.eq(
+    assert.eq(
         (diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.make(\"a\", 2)",}, "\n"))),
         "NUPP2006:2"
     )
-    testAssert.eq(
-        (diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.nope()",}, "\n"))),
-        "NUPP2004:2"
-    )
+    assert.eq((diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.nope()",}, "\n"))), "NUPP2004:2")
 end
 
 function M.moduleRequiresCheckedCBinding(): nil
@@ -577,12 +575,12 @@ local direct: uint64 = clib.length("Nupp")
 local aliased: uint64 = length("Nupp")
 ]]
     )
-    testAssert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.length(42)")), "NUPP2006:2")
-    testAssert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.strlen(\"hi\")")), "NUPP2004:2")
+    assert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.length(42)")), "NUPP2006:2")
+    assert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.strlen(\"hi\")")), "NUPP2004:2")
 end
 
 function M.anUnresolvedModuleIsUnknown(): nil
-    testAssert.eq((diagsOf("local value: number = require(\"no.such.module\")")), "NUPP2001:1")
+    assert.eq((diagsOf("local value: number = require(\"no.such.module\")")), "NUPP2001:1")
     assertClean("local value = require(\"no.such.module\") as number")
 end
 

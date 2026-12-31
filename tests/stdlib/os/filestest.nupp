@@ -1,3 +1,5 @@
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 -- Files open through an untyped call: the suites hand them to dynamic
@@ -12,7 +14,6 @@ loader("nupp.runtime.standardos")
 -- prerequisite; without it the fallback skips rather than failing for another
 -- reason.
 loader("nupp.runtime.standardcoroutine")
-local test = require("assert")
 local native: any = loader("nupp.compiler.native")
 local stdlib: any = loader("nupp.compiler.stdlib")
 
@@ -69,7 +70,7 @@ end
 
 local function ready()
     if unavailable then
-        test.suite.skip("the files provider did not build: " .. unavailable)
+        assert.suite.skip("the files provider did not build: " .. unavailable)
     end
     return provider
 end
@@ -87,8 +88,8 @@ end
 function M.directoriesAreCreatedWithTheirParents(): nil
     local files = ready()
     assert(files.mkdir(inRoot("a/b/c")))
-    test.eq(files.stat(inRoot("a/b/c")), "directory")
-    test.eq(files.stat(inRoot("a")), "directory")
+    assert.eq(files.stat(inRoot("a/b/c")), "directory")
+    assert.eq(files.stat(inRoot("a")), "directory")
     assert(files.mkdir(inRoot("a/b/c")), "creating an existing directory succeeds")
 end
 
@@ -133,7 +134,7 @@ end
 function M.statRejectsNonBooleanLinkFlags(): nil
     local files = ready()
     for _, flag in ipairs({"true", 1, {}} as any) do
-        test.raises(
+        assert.raises(
             function()
                 files.stat(inRoot("unused"), flag)
             end,
@@ -147,21 +148,21 @@ function M.statDescribesAFileAndFailsOnAMissingOne(): nil
     assert(files.mkdir(inRoot("info")))
     write(inRoot("info/five.txt"), "hello")
     local kind, size, modified, readonly, err = files.stat(inRoot("info/five.txt"))
-    test.eq(kind, "file", tostring(err))
-    test.eq(size, 5)
-    test.eq(readonly, false)
-    test.eq(err, nil)
+    assert.eq(kind, "file", tostring(err))
+    assert.eq(size, 5)
+    assert.eq(readonly, false)
+    assert.eq(err, nil)
     assert(modified > 1500000000000, "a modification time is a Unix timestamp in milliseconds")
     local now = os.walltime()
     assert(math.abs(now - modified) < 1000, "a fresh write's time is the clock's, in the clock's unit")
 
     local count = select("#", files.stat(inRoot("info/absent")))
-    test.eq(count, 5, "a failure keeps the error in the last position")
+    assert.eq(count, 5, "a failure keeps the error in the last position")
     local missingKind, missingSize, missingModified, missingReadonly, reason = files.stat(inRoot("info/absent"))
-    test.eq(missingKind, nil)
-    test.eq(missingSize, nil)
-    test.eq(missingModified, nil)
-    test.eq(missingReadonly, nil)
+    assert.eq(missingKind, nil)
+    assert.eq(missingSize, nil)
+    assert.eq(missingModified, nil)
+    assert.eq(missingReadonly, nil)
     assert(isIoError(reason, "notfound"), "a missing path is notFound, whatever the platform said")
     assert(("cannot read: " .. reason):find(reason.message, 1, true), "and joins text as its message")
 end
@@ -170,15 +171,15 @@ function M.existsAnswersPresenceAndKeepsFailuresApart(): nil
     local files = ready()
     assert(files.mkdir(inRoot("presence")))
     write(inRoot("presence/here.txt"), "x")
-    test.eq(files.exists(inRoot("presence/here.txt")), true)
-    test.eq(files.exists(inRoot("presence")), true)
+    assert.eq(files.exists(inRoot("presence/here.txt")), true)
+    assert.eq(files.exists(inRoot("presence")), true)
     local missing, reason = files.exists(inRoot("presence/absent"))
-    test.eq(missing, false)
-    test.eq(reason, nil, "absence is an answer, not a failure")
-    test.eq(files.exists(inRoot("presence/absent/deeper")), false)
+    assert.eq(missing, false)
+    assert.eq(reason, nil, "absence is an answer, not a failure")
+    assert.eq(files.exists(inRoot("presence/absent/deeper")), false)
     assert(files.symlink(inRoot("presence/absent"), inRoot("presence/dangling")))
-    test.eq(files.exists(inRoot("presence/dangling")), false, "a dangling link does not resolve")
-    test.eq(files.stat(inRoot("presence/dangling"), true), "symlink", "but the link itself is there")
+    assert.eq(files.exists(inRoot("presence/dangling")), false, "a dangling link does not resolve")
+    assert.eq(files.stat(inRoot("presence/dangling"), true), "symlink", "but the link itself is there")
 end
 
 function M.symbolicLinksAreCreatedReadAndDistinguished(): nil
@@ -187,16 +188,16 @@ function M.symbolicLinksAreCreatedReadAndDistinguished(): nil
     write(inRoot("links/target.txt"), "bytes")
     assert(files.symlink(inRoot("links/target.txt"), inRoot("links/alias")))
 
-    test.eq(files.stat(inRoot("links/alias"), true), "symlink")
-    test.eq(files.stat(inRoot("links/target.txt"), true), "file")
+    assert.eq(files.stat(inRoot("links/alias"), true), "symlink")
+    assert.eq(files.stat(inRoot("links/target.txt"), true), "file")
     local missing, _, _, _, reason = files.stat(inRoot("links/absent"), true)
-    test.eq(missing, nil)
+    assert.eq(missing, nil)
     assert(isIoError(reason, "notfound"), "a missing link is a reason, not a kind")
-    test.eq(files.stat(inRoot("links/alias")), "file", "stat follows the link by default")
-    test.eq(files.stat(inRoot("links/alias"), false), "file", "false follows the link")
-    test.eq(files.stat(inRoot("links/alias"), nil), "file", "nil follows the link")
+    assert.eq(files.stat(inRoot("links/alias")), "file", "stat follows the link by default")
+    assert.eq(files.stat(inRoot("links/alias"), false), "file", "false follows the link")
+    assert.eq(files.stat(inRoot("links/alias"), nil), "file", "nil follows the link")
     local target = assert(files.readlink(inRoot("links/alias")))
-    test.eq(target:tostring(), inRoot("links/target.txt"), "a link's target is a path value")
+    assert.eq(target:tostring(), inRoot("links/target.txt"), "a link's target is a path value")
 end
 
 function M.listingDescribesEachChildWithoutFollowingLinks(): nil
@@ -210,13 +211,13 @@ function M.listingDescribesEachChildWithoutFollowingLinks(): nil
         kinds[name] = kind
         count += 1
     end
-    test.eq(count, 3)
-    test.eq(kinds["child"], "directory")
-    test.eq(kinds["file.txt"], "file")
-    test.eq(kinds["alias"], "symlink")
+    assert.eq(count, 3)
+    assert.eq(kinds["child"], "directory")
+    assert.eq(kinds["file.txt"], "file")
+    assert.eq(kinds["alias"], "symlink")
 
     local ok, reason = pcall(files.list, inRoot("listing/absent"))
-    test.eq(ok, false)
+    assert.eq(ok, false)
     assert(
         type(reason) == "string" and reason:find(inRoot("listing/absent"), 1, true),
         "a directory that cannot be read raises with its name: " .. tostring(reason)
@@ -231,12 +232,12 @@ function M.listingStreamsDirectoriesLargerThanOneBatch(): nil
     end
     local seen, count = {}, 0
     for name, kind in files.list(inRoot("many")) do
-        test.eq(kind, "file")
+        assert.eq(kind, "file")
         assert(not seen[name], "an entry arrives once: " .. name)
         seen[name] = true
         count += 1
     end
-    test.eq(count, 600)
+    assert.eq(count, 600)
 
     -- A loop that stops early leaves its directory to the collector, so many
     -- abandoned listings must not exhaust anything.
@@ -251,7 +252,7 @@ function M.listingStreamsDirectoriesLargerThanOneBatch(): nil
     for _ in files.list(inRoot("many")) do
         after += 1
     end
-    test.eq(after, 600)
+    assert.eq(after, 600)
 end
 
 function M.globbingMatchesRecursivelyAndSortsPaths(): nil
@@ -274,7 +275,7 @@ function M.globbingMatchesRecursivelyAndSortsPaths(): nil
         assert(type(path) == "table", "a match is a path value")
         matches[index] = nativePath(path:tostring())
     end
-    test.eq(
+    assert.eq(
         table.concat(matches, "|"),
         table.concat(
             {
@@ -285,10 +286,10 @@ function M.globbingMatchesRecursivelyAndSortsPaths(): nil
             "|"
         )
     )
-    test.eq(#assert(files.glob(inRoot("glob/*.txt"))), 0, "no matches answers an empty list")
+    assert.eq(#assert(files.glob(inRoot("glob/*.txt"))), 0, "no matches answers an empty list")
 
     local invalid, reason = files.glob(inRoot("glob/["))
-    test.eq(invalid, nil)
+    assert.eq(invalid, nil)
     assert(isIoError(reason), "an invalid pattern answers a reason")
 end
 
@@ -297,7 +298,7 @@ function M.renamingAndRemovingMoveAndDeletePaths(): nil
     assert(files.mkdir(inRoot("moves/tree/deep")))
     write(inRoot("moves/from.txt"), "content")
     assert(os.rename(io.Path.of(inRoot("moves/from.txt")), inRoot("moves/to.txt")))
-    test.eq(files.stat(inRoot("moves/to.txt")), "file")
+    assert.eq(files.stat(inRoot("moves/to.txt")), "file")
     assert(not files.exists(inRoot("moves/from.txt")))
 
     assert(os.remove(io.Path.of(inRoot("moves/to.txt"))))
@@ -314,24 +315,24 @@ function M.temporariesAreCreatedNotProposed(): nil
     assert(files.mkdir(inRoot("temporary")))
     local file = assert(files.mktemp("unit-", ".tmp", inRoot("temporary")))
     local name = file:tostring()
-    test.eq(files.stat(name), "file", "the temporary file exists when its name is answered")
+    assert.eq(files.stat(name), "file", "the temporary file exists when its name is answered")
     assert(
         name:find("/unit-", 1, true) and name:sub(-4) == ".tmp",
         "the generated name carries the prefix and suffix: " .. name
     )
 
     local other = assert(files.mktemp(nil, nil, inRoot("temporary")))
-    test.ne(other:tostring(), name, "two temporaries do not collide")
+    assert.ne(other:tostring(), name, "two temporaries do not collide")
 
     local directory = assert(files.mktempdir(nil, nil, inRoot("temporary")))
-    test.eq(files.stat(directory:tostring()), "directory")
+    assert.eq(files.stat(directory:tostring()), "directory")
 
     local absent, reason = files.mktemp(nil, nil, inRoot("temporary/absent"))
-    test.eq(absent, nil)
+    assert.eq(absent, nil)
     assert(isIoError(reason), "an unusable directory answers a reason")
 
     local escaped, escapeReason = files.mktemp("../outside-", nil, inRoot("temporary"))
-    test.eq(escaped, nil)
+    assert.eq(escaped, nil)
     assert(isIoError(escapeReason), "a name fragment cannot escape its selected directory")
 
     other:close()
@@ -344,10 +345,10 @@ function M.aTemporaryIsRemovedOnCloseAndKeptOnPersist(): nil
     assert(files.mkdir(inRoot("settling")))
     local doomed = assert(files.mktemp(nil, nil, inRoot("settling")))
     local name = doomed:tostring()
-    test.eq(doomed:path():tostring(), name, "a temporary answers its path as a path value too")
-    test.eq(files.stat(name), "file")
-    test.eq(select("#", doomed:close()), 0, "a temporary's close answers nothing")
-    test.eq(files.exists(name), false, "closing removes what was created")
+    assert.eq(doomed:path():tostring(), name, "a temporary answers its path as a path value too")
+    assert.eq(files.stat(name), "file")
+    assert.eq(select("#", doomed:close()), 0, "a temporary's close answers nothing")
+    assert.eq(files.exists(name), false, "closing removes what was created")
     assert(doomed:isreleased())
     doomed:close()
 
@@ -356,7 +357,7 @@ function M.aTemporaryIsRemovedOnCloseAndKeptOnPersist(): nil
     assert(kept:persist(inRoot("settling/report.txt")))
     assert(kept:isreleased(), "persisting discharges the obligation")
     kept:close()
-    test.eq(assert(readFile(inRoot("settling/report.txt"))), "final", "the persisted file survives the close")
+    assert.eq(assert(readFile(inRoot("settling/report.txt"))), "final", "the persisted file survives the close")
 end
 
 function M.wholeFilesAreReadWrittenAndCopied(): nil
@@ -370,31 +371,31 @@ function M.wholeFilesAreReadWrittenAndCopied(): nil
 
     succeeds("create whole directory", files.mkdir(inRoot("whole")))
     succeeds("initial write", writeFile(inRoot("whole/a.txt"), "hello"))
-    test.eq(assert(readFile(inRoot("whole/a.txt"))), "hello")
+    assert.eq(assert(readFile(inRoot("whole/a.txt"))), "hello")
     succeeds("append", appendFile(inRoot("whole/a.txt"), " world"))
-    test.eq(assert(readFile(inRoot("whole/a.txt"))), "hello world")
+    assert.eq(assert(readFile(inRoot("whole/a.txt"))), "hello world")
 
     succeeds("append creates a missing file", appendFile(inRoot("whole/new.txt"), "created"))
-    test.eq(assert(readFile(inRoot("whole/new.txt"))), "created")
+    assert.eq(assert(readFile(inRoot("whole/new.txt"))), "created")
 
     succeeds("atomic replacement", files.writeatomic(inRoot("whole/a.txt"), "replaced"))
-    test.eq(assert(readFile(inRoot("whole/a.txt"))), "replaced")
+    assert.eq(assert(readFile(inRoot("whole/a.txt"))), "replaced")
     for name in files.list(inRoot("whole")) do
         assert(not name:find("^%.nupp%-write%-"), "an atomic write leaves no temporary behind: " .. name)
     end
 
     succeeds("copy", files.copy(inRoot("whole/a.txt"), inRoot("whole/b.txt")))
-    test.eq(assert(readFile(inRoot("whole/b.txt"))), "replaced")
+    assert.eq(assert(readFile(inRoot("whole/b.txt"))), "replaced")
 
     succeeds("empty write", writeFile(inRoot("whole/empty.txt"), ""))
-    test.eq(assert(readFile(inRoot("whole/empty.txt"))), "")
+    assert.eq(assert(readFile(inRoot("whole/empty.txt"))), "")
     -- `nul`, even with an extension, names the Windows null device rather than
     -- an ordinary file. The contents are what this case is about, not the name.
     succeeds("NUL write", writeFile(inRoot("whole/embedded-nul.bin"), "a\0b"))
-    test.eq(assert(readFile(inRoot("whole/embedded-nul.bin"))), "a\0b", "a NUL byte is content, not a terminator")
+    assert.eq(assert(readFile(inRoot("whole/embedded-nul.bin"))), "a\0b", "a NUL byte is content, not a terminator")
 
     local missing, reason = readFile(inRoot("whole/absent"))
-    test.eq(missing, nil)
+    assert.eq(missing, nil)
     assert(type(reason) == "string" and #reason > 0)
 end
 
@@ -402,30 +403,30 @@ function M.transfersSettleThroughTheLaneAndReleaseTheirSlots(): nil
     local files = ready()
     local backend = loader("nupp.runtime.provider.nativefiles")
     assert(files.mkdir(inRoot("lane")))
-    test.eq(backend.pendingTransfers(), 0, "the lane starts idle")
+    assert.eq(backend.pendingTransfers(), 0, "the lane starts idle")
 
     local payload = ("lane"):rep(50000)
     for index = 1, 24 do
         assert(backend.write(inRoot("lane/" .. index .. ".bin"), payload))
     end
     for index = 1, 24 do
-        test.eq(#assert(backend.read(inRoot("lane/" .. index .. ".bin"))), #payload)
+        assert.eq(#assert(backend.read(inRoot("lane/" .. index .. ".bin"))), #payload)
     end
     assert(backend.append(inRoot("lane/1.bin"), ":tail"))
-    test.eq(assert(backend.read(inRoot("lane/1.bin"))), payload .. ":tail")
-    test.eq(backend.pendingTransfers(), 0, "every settled transfer gave its slot back")
+    assert.eq(assert(backend.read(inRoot("lane/1.bin"))), payload .. ":tail")
+    assert.eq(backend.pendingTransfers(), 0, "every settled transfer gave its slot back")
 
     local missing, reason = backend.read(inRoot("lane/absent"))
-    test.eq(missing, nil)
+    assert.eq(missing, nil)
     assert(type(reason) == "string" and #reason > 0)
-    test.eq(backend.pendingTransfers(), 0, "a refused transfer holds nothing")
+    assert.eq(backend.pendingTransfers(), 0, "a refused transfer holds nothing")
 
     local written, why = backend.write(inRoot("lane/absent/deep.bin"), "x")
     assert(
         not written and type(why) == "string" and #why > 0,
         "a write that fails on the worker carries its reason back"
     )
-    test.eq(backend.pendingTransfers(), 0)
+    assert.eq(backend.pendingTransfers(), 0)
 end
 
 -- The point of the whole design: the call below is the same call in both cases.
@@ -452,18 +453,18 @@ function M.aTransferParksUnderAHandlerAndBlocksWithoutOne(): nil
     local answers: any = {pcall(backend.read, inRoot("parking/payload.bin"))}
     installation:close()
     assert(answers[1], answers[2])
-    test.eq(#answers[2], 160000, "the parked read answered its bytes")
+    assert.eq(#answers[2], 160000, "the parked read answered its bytes")
     if parked ~= nil then
-        test.eq(parked, "file transfer", "the handler was told what it was waiting for")
+        assert.eq(parked, "file transfer", "the handler was told what it was waiting for")
         assert(pumped > 0, "the handler drove the pump the library registered")
     else
-        test.eq(pumped, 0, "a transfer already ready before suspension needs no handler work")
+        assert.eq(pumped, 0, "a transfer already ready before suspension needs no handler work")
     end
-    test.eq(backend.pendingTransfers(), 0)
+    assert.eq(backend.pendingTransfers(), 0)
 
     -- Without a handler the same call still answers, having waited by itself.
-    test.eq(#assert(backend.read(inRoot("parking/payload.bin"))), 160000)
-    test.eq(backend.pendingTransfers(), 0)
+    assert.eq(#assert(backend.read(inRoot("parking/payload.bin"))), 160000)
+    assert.eq(backend.pendingTransfers(), 0)
 end
 
 -- Losing a race is the ordinary way a transfer is abandoned, and the lane's
@@ -475,7 +476,7 @@ function M.aCancelledTransferGivesItsLaneSlotBack(): nil
     local tasks = loader("coroutine")
     assert(files.mkdir(inRoot("cancel")))
     assert(backend.write(inRoot("cancel/large.bin"), ("drop"):rep(1000000)))
-    test.eq(backend.pendingTransfers(), 0, "the lane starts idle")
+    assert.eq(backend.pendingTransfers(), 0, "the lane starts idle")
 
     -- The read is large enough to park, and the other branch settles at once, so
     -- the race abandons the read while it is still in flight.
@@ -490,7 +491,7 @@ function M.aCancelledTransferGivesItsLaneSlotBack(): nil
         end,
     })
     assert(value ~= nil)
-    test.eq(backend.pendingTransfers(), 0, "a cancelled transfer gave its slot and bytes back")
+    assert.eq(backend.pendingTransfers(), 0, "a cancelled transfer gave its slot and bytes back")
 end
 
 function M.anAtomicWriteLeavesTheDestinationAloneWhenItFails(): nil
@@ -499,42 +500,42 @@ function M.anAtomicWriteLeavesTheDestinationAloneWhenItFails(): nil
     assert(writeFile(inRoot("atomic/kept.txt"), "original"))
     local written, reason = files.writeatomic(inRoot("atomic/absent/kept.txt"), "replacement")
     assert(not written and isIoError(reason))
-    test.eq(assert(readFile(inRoot("atomic/kept.txt"))), "original")
+    assert.eq(assert(readFile(inRoot("atomic/kept.txt"))), "original")
 end
 
 function M.anOpenFileReadsAndWritesThroughTheSharedContracts(): nil
     local files = ready()
-    test.eq(files.pendingtransfers, nil, "transfer accounting is private")
-    test.eq(files.open, nil, "file acquisition belongs to io.open")
-    test.eq(files.lines, nil, "file iteration belongs to io.lines and Reader:lines")
-    test.eq(files.read, nil, "whole-file reads use io.open")
-    test.eq(files.write, nil, "whole-file writes use io.open")
-    test.eq(files.append, nil, "append uses io.open with append mode")
+    assert.eq(files.pendingtransfers, nil, "transfer accounting is private")
+    assert.eq(files.open, nil, "file acquisition belongs to io.open")
+    assert.eq(files.lines, nil, "file iteration belongs to io.lines and Reader:lines")
+    assert.eq(files.read, nil, "whole-file reads use io.open")
+    assert.eq(files.write, nil, "whole-file writes use io.open")
+    assert.eq(files.append, nil, "append uses io.open with append mode")
     assert(files.mkdir(inRoot("handles")))
     assert(writeFile(inRoot("handles/source.txt"), "hello world!"))
 
     local file = assert(open(inRoot("handles/source.txt"), "rb"))
-    test.eq(assert(file:seek("end")), 12)
-    test.eq(assert(file:seek("set", 0)), 0)
+    assert.eq(assert(file:seek("end")), 12)
+    assert.eq(assert(file:seek("set", 0)), 0)
     local reader = file:reader()
-    test.eq(reader:read(5), "hello")
-    test.eq(assert(file:seek()), 5)
-    test.eq(reader:read(64), " world!")
-    test.eq(reader:read(64), "", "a byte reader at the end returns no bytes")
-    test.eq(file:read(1), nil, "Lua file reads return nil at EOF")
-    test.eq(assert(file:seek("set", 6)), 6)
-    test.eq(reader:read(5), "world")
-    test.eq(assert(file:seek("end", -1)), 11)
-    test.eq(reader:read(4), "!")
+    assert.eq(reader:read(5), "hello")
+    assert.eq(assert(file:seek()), 5)
+    assert.eq(reader:read(64), " world!")
+    assert.eq(reader:read(64), "", "a byte reader at the end returns no bytes")
+    assert.eq(file:read(1), nil, "Lua file reads return nil at EOF")
+    assert.eq(assert(file:seek("set", 6)), 6)
+    assert.eq(reader:read(5), "world")
+    assert.eq(assert(file:seek("end", -1)), 11)
+    assert.eq(reader:read(4), "!")
     local invalid, invalidReason = file:seek("cur", -100)
-    test.eq(invalid, nil)
+    assert.eq(invalid, nil)
     assert(type(invalidReason) == "string", "a seek before the start returns a reason")
-    test.eq(assert(file:seek()), 12, "a failed seek leaves the cursor unchanged")
+    assert.eq(assert(file:seek()), 12, "a failed seek leaves the cursor unchanged")
     reader:close()
-    test.eq(io.type(file), "file", "closing a byte view leaves its file open")
+    assert.eq(io.type(file), "file", "closing a byte view leaves its file open")
     assert(file:close())
-    test.eq(io.type(file), "closed file")
-    test.raises(
+    assert.eq(io.type(file), "closed file")
+    assert.raises(
         function()
             file:read(1)
         end,
@@ -547,10 +548,10 @@ function M.anOpenFileReadsAndWritesThroughTheSharedContracts(): nil
     assert(writer:flush())
     writer:close()
     assert(out:close(), "a Lua file close reports success")
-    test.eq(assert(readFile(inRoot("handles/sink.txt"))), "prefix:")
+    assert.eq(assert(readFile(inRoot("handles/sink.txt"))), "prefix:")
 
     local missing, reason = open(inRoot("handles/absent"))
-    test.eq(missing, nil)
+    assert.eq(missing, nil)
     assert(type(reason) == "string" and #reason > 0)
     local accepted, invalidFile, invalidMode = pcall(io.open, inRoot("handles/sink.txt"), "sideways")
     assert(not accepted or invalidFile == nil and type(invalidMode) == "string", "invalid modes are refused")
@@ -561,14 +562,14 @@ function M.privateFileProviderRejectsInexactSeekPositions(): nil
     assert(writeFile(inRoot("seek-integer-boundary"), "x"))
     local nativeFiles = loader("nupp.runtime.provider.nativefiles")
     local file = assert(nativeFiles.open(inRoot("seek-integer-boundary")))
-    test.eq(assert(file:seek(9007199254740991)), 9007199254740991)
+    assert.eq(assert(file:seek(9007199254740991)), 9007199254740991)
     local overflow, overflowReason = file:seek(1, "current")
-    test.eq(overflow, nil)
+    assert.eq(overflow, nil)
     assert(isIoError(overflowReason), "a seek beyond the exact integer range returns a reason")
-    test.eq(assert(file:position()), 9007199254740991, "a refused seek leaves the cursor unchanged")
-    test.eq(assert(file:seek(0)), 0)
-    test.eq(assert(file:read(1)), "x")
-    test.eq(assert(file:position()), 1)
+    assert.eq(assert(file:position()), 9007199254740991, "a refused seek leaves the cursor unchanged")
+    assert.eq(assert(file:seek(0)), 0)
+    assert.eq(assert(file:read(1)), "x")
+    assert.eq(assert(file:position()), 1)
     file:close()
 end
 
@@ -582,20 +583,20 @@ function M.transfersMoveBytesWithoutAStringInBetween(): nil
     local sink = assert(open(inRoot("transfer/copy.bin"), "w"))
     local reader = source:reader()
     local writer = sink:writer()
-    test.eq(reader:transferto(writer), #payload)
+    assert.eq(reader:transferto(writer), #payload)
     reader:close()
     writer:close()
     source:close()
     sink:close()
-    test.eq(assert(readFile(inRoot("transfer/copy.bin"))), payload)
+    assert.eq(assert(readFile(inRoot("transfer/copy.bin"))), payload)
 
     local file = assert(open(inRoot("transfer/big.bin")))
     local buffer = buffers.Buffer.create()
     local copied = file:reader()
-    test.eq(copied:readinto(buffer, 0, 5), 5)
-    test.eq(buffer:tostring(), "chunk")
-    test.eq(copied:readinto(buffer, 8, 5), 5, "a read lands where it is told")
-    test.eq(buffer:tostring(), "chunk\0\0\0chunk", "the gap before an offset reads as zero bytes")
+    assert.eq(copied:readinto(buffer, 0, 5), 5)
+    assert.eq(buffer:tostring(), "chunk")
+    assert.eq(copied:readinto(buffer, 8, 5), 5, "a read lands where it is told")
+    assert.eq(buffer:tostring(), "chunk\0\0\0chunk", "the gap before an offset reads as zero bytes")
     copied:close()
     file:close()
 end
@@ -607,15 +608,15 @@ function M.aBufferWritesIntoAFileFromItsOwnStorage(): nil
     local file = assert(open(inRoot("frombuffer/out.bin"), "w"))
     local writer = file:writer()
     local bytes = buffer:span()
-    test.eq(writer:writespan(bytes:slice(1, 7)), 7)
-    test.eq(writer:writespan(bytes:slice(8)), 4)
+    assert.eq(writer:writespan(bytes:slice(1, 7)), 7)
+    assert.eq(writer:writespan(bytes:slice(8)), 4)
     local prefix = buffer:span(1, 3)
-    test.eq(writer:writespan(prefix), 3)
+    assert.eq(writer:writespan(prefix), 3)
     assert(writer:flush())
     writer:close()
     file:close()
-    test.eq(assert(readFile(inRoot("frombuffer/out.bin"))), "prefix:bodypre")
-    test.raises(
+    assert.eq(assert(readFile(inRoot("frombuffer/out.bin"))), "prefix:bodypre")
+    assert.raises(
         function()
             local other = assert(open(inRoot("frombuffer/out.bin"), "w"))
             local writer = other:writer()
@@ -639,16 +640,16 @@ function M.fileReadLeasesCommitPartialProgressAndPreserveBytesOnFailure(): nil
     assert(writeFile(path, "abc"))
     local input = assert(nativeFiles.open(path, "r"))
     local output = buffers.Buffer.create("prefix")
-    test.eq(input:readinto(output:reserve(12)), 3)
-    test.eq(output:tostring(), "prefixabc")
-    test.eq(input:readinto(output:reserve(12)), 0)
+    assert.eq(input:readinto(output:reserve(12)), 3)
+    assert.eq(output:tostring(), "prefixabc")
+    assert.eq(input:readinto(output:reserve(12)), 0)
     input:close()
 
     local writeOnly = assert(nativeFiles.open(path, "w"))
     local written, failure = writeOnly:readinto(output:reserve(12))
-    test.eq(written, nil)
+    assert.eq(written, nil)
     assert(type(failure) == "string" and #failure > 0, tostring(failure))
-    test.eq(output:tostring(), "prefixabc")
+    assert.eq(output:tostring(), "prefixabc")
     writeOnly:close()
     output:close()
 end
@@ -683,24 +684,24 @@ function M.linesSplitOnEitherPlatformsEnding(): nil
     assert(files.mkdir(inRoot("lines")))
     assert(writeFile(inRoot("lines/mixed.txt"), "one\ntwo\r\nthree"))
     local seen, reason = readFileLines(inRoot("lines/mixed.txt"))
-    test.eq(table.concat(seen, "|"), "one|two|three")
-    test.eq(reason, nil, "the end of the file has no reason")
+    assert.eq(table.concat(seen, "|"), "one|two|three")
+    assert.eq(reason, nil, "the end of the file has no reason")
 
     assert(writeFile(inRoot("lines/trailing.txt"), "only\n"))
     local trailing = readFileLines(inRoot("lines/trailing.txt"))
-    test.eq(#trailing, 1, "a trailing newline does not make an empty line")
-    test.eq(trailing[1], "only")
+    assert.eq(#trailing, 1, "a trailing newline does not make an empty line")
+    assert.eq(trailing[1], "only")
 
     assert(writeFile(inRoot("lines/empty.txt"), ""))
-    test.eq(#readFileLines(inRoot("lines/empty.txt")), 0, "an empty file has no lines")
+    assert.eq(#readFileLines(inRoot("lines/empty.txt")), 0, "an empty file has no lines")
 
     assert(writeFile(inRoot("lines/long.txt"), ("x"):rep(20) .. "\n"))
     local long, longReason = readFileLines(inRoot("lines/long.txt"), 8)
-    test.eq(#long, 0)
+    assert.eq(#long, 0)
     assert(type(longReason) == "string", "a line past the limit answers a reason")
 
     local missing, missingReason = readFileLines(inRoot("lines/absent"))
-    test.eq(missing, nil)
+    assert.eq(missing, nil)
     assert(type(missingReason) == "string" and #missingReason > 0, "a missing file returns its error")
 end
 
@@ -713,7 +714,7 @@ function M.aFailingReadAnswersAReasonRatherThanEndingTheLines(): nil
     if file ~= nil then
         local seen, reason = readLines(file:reader():lines())
         file:close()
-        test.eq(#seen, 0)
+        assert.eq(#seen, 0)
         assert(type(reason) == "string" and #reason > 0, "a failed read answers the platform's reason")
     end
 end
@@ -737,53 +738,53 @@ function M.aReadThatFailsMidFileSurfacesFromTheLineReader(): nil
         end,
     }
     local lines = loader("nupp.io.internal.bytes").Reader.lines(reader)
-    test.eq(lines:read(), "one")
+    assert.eq(lines:read(), "one")
     local line, reason = lines:read()
-    test.eq(line, nil, "a failed read is not a line")
-    test.eq(reason, "the disk went away", "and it is not the end of the file either")
+    assert.eq(line, nil, "a failed read is not a line")
+    assert.eq(reason, "the disk went away", "and it is not the end of the file either")
     lines:close()
-    test.eq(closed, 1, "closing the lines closes the reader they took")
+    assert.eq(closed, 1, "closing the lines closes the reader they took")
 end
 
 function M.argumentsAreCheckedAtTheCallSite(): nil
     local files = ready()
-    test.raises(
+    assert.raises(
         function()
             files.stat(42)
         end,
         "must be a path or a string"
     )
-    test.raises(
+    assert.raises(
         function()
             (os as any).rename(inRoot("a"), true)
         end,
         "string expected"
     )
-    test.raises(
+    assert.raises(
         function()
             files.symlink(inRoot("a"), inRoot("b"), "sideways")
         end,
         "symlink kind"
     )
-    test.raises(
+    assert.raises(
         function()
             files.mktemp(7)
         end,
         "prefix must be a string"
     )
-    test.raises(
+    assert.raises(
         function()
             files.mktempdir(nil, true)
         end,
         "suffix must be a string"
     )
-    test.raises(
+    assert.raises(
         function()
             files.appdir("documents")
         end,
         "expected \"config\""
     )
-    test.raises(
+    assert.raises(
         function()
             (os as any).remove(inRoot("a"), "yes")
         end,
@@ -791,13 +792,13 @@ function M.argumentsAreCheckedAtTheCallSite(): nil
     )
     assert(writeFile(inRoot("integer-boundary"), "x"))
     local file = assert(loader("nupp.runtime.provider.nativefiles").open(inRoot("integer-boundary")))
-    test.raises(
+    assert.raises(
         function()
             file:seek(math.huge)
         end,
         "must be an integer"
     )
-    test.raises(
+    assert.raises(
         function()
             file:read(math.huge)
         end,
@@ -816,23 +817,23 @@ function M.aPathObjectIsAcceptedWhereverAStringIs(): nil
         },
     })
     assert(files.mkdir(asPath))
-    test.eq(files.stat(inRoot("viapath")), "directory")
-    test.eq(files.exists(asPath), true)
+    assert.eq(files.stat(inRoot("viapath")), "directory")
+    assert.eq(files.exists(asPath), true)
 end
 
 function M.theProviderIsSelectedOnlyByReachingIt(): nil
-    test.eq(native.forModule("io.internal.files"), "runtime.files")
-    test.eq(native.forModuleMember("nupp.runtime.standardos", "stat"), "runtime.files")
-    test.eq(native.forModuleMember("nupp.runtime.standardos", "list"), "runtime.files")
-    test.eq(native.forModuleMember("nupp.runtime.standardos", "monotonic"), nil)
-    test.eq(native.forModule("nupp.runtime.provider.nativefiles"), "native.files")
+    assert.eq(native.forModule("io.internal.files"), "runtime.files")
+    assert.eq(native.forModuleMember("nupp.runtime.standardos", "stat"), "runtime.files")
+    assert.eq(native.forModuleMember("nupp.runtime.standardos", "list"), "runtime.files")
+    assert.eq(native.forModuleMember("nupp.runtime.standardos", "monotonic"), nil)
+    assert.eq(native.forModule("nupp.runtime.provider.nativefiles"), "native.files")
     local feature = assert(native.feature("native.files"))
-    test.eq(feature.providerFeature, "files")
-    test.eq(feature.providerDriver, "native-rust")
-    test.eq(feature.provider, "nupp_native")
-    test.eq(feature.library, "nupp_native")
-    test.eq(feature.runtimeModule, "nupp.runtime.provider.nativefiles")
-    test.eq(
+    assert.eq(feature.providerFeature, "files")
+    assert.eq(feature.providerDriver, "native-rust")
+    assert.eq(feature.provider, "nupp_native")
+    assert.eq(feature.library, "nupp_native")
+    assert.eq(feature.runtimeModule, "nupp.runtime.provider.nativefiles")
+    assert.eq(
         table.concat(feature.requires or {}, ","),
         "runtime.files,native.path,stdlib.io,runtime.spanview,runtime.suspension,runtime.native"
     )
@@ -852,24 +853,24 @@ end
 
 function M.appPathsAreScopedPortableAndStable(): nil
     local files = ready()
-    test.eq(files.appid(), nil)
+    assert.eq(files.appid(), nil)
     local missing, reason = files.appdir("data")
-    test.eq(missing, nil)
+    assert.eq(missing, nil)
     assert(tostring(reason):find("setappid", 1, true))
 
     local app = "portable-files-" .. tostring(math.random(1, 1000000000))
     files.setappid("nupp", app)
     local organization, selected = files.appid()
-    test.eq(organization, "nupp")
-    test.eq(selected, app)
+    assert.eq(organization, "nupp")
+    assert.eq(selected, app)
     local apppaths = loader("io.internal.files.path")
-    test.eq(apppaths.encodeid("Tecs"), "Tecs")
-    test.eq(apppaths.encodeid("a%b"), "a%25b")
-    test.eq(apppaths.encodeid("a/b\\c"), "a%2Fb%5Cc")
-    test.eq(apppaths.encodeid("line\nfeed"), "line%0Afeed")
-    test.eq(apppaths.encodeid("tail."), "tail%2E")
-    test.eq(apppaths.encodeid("NUL"), "%4EUL")
-    test.eq(apppaths.encodeid("COM¹"), "%43OM¹")
+    assert.eq(apppaths.encodeid("Tecs"), "Tecs")
+    assert.eq(apppaths.encodeid("a%b"), "a%25b")
+    assert.eq(apppaths.encodeid("a/b\\c"), "a%2Fb%5Cc")
+    assert.eq(apppaths.encodeid("line\nfeed"), "line%0Afeed")
+    assert.eq(apppaths.encodeid("tail."), "tail%2E")
+    assert.eq(apppaths.encodeid("NUL"), "%4EUL")
+    assert.eq(apppaths.encodeid("COM¹"), "%43OM¹")
     assert(apppaths.encodeid("/") ~= apppaths.encodeid("%2F"), "identity escaping remains reversible")
     local returned = assert(files.appdir("cache"))
     assert(legacy.get(returned) == loader("io.internal.pathtypes").Path)
@@ -884,10 +885,10 @@ function M.appPathsAreScopedPortableAndStable(): nil
         assert(handle:write("unified path"))
         assert(handle:close())
     end
-    test.eq(assert(readFile(note)), "unified path")
-    test.eq(note:parent(), data)
+    assert.eq(assert(readFile(note)), "unified path")
+    assert.eq(note:parent(), data)
     local canonical = assert(note:canonicalize())
-    test.eq(assert(readFile(canonical)), "unified path")
+    assert.eq(assert(readFile(canonical)), "unified path")
     local safe = data:join("save files", "slot-1.dat")
     assert(safe:tostring():find("save files", 1, true))
     for _, invalid in ipairs(
@@ -912,7 +913,7 @@ function M.appPathsAreScopedPortableAndStable(): nil
             "tail ",
         } as any
     ) do
-        test.raises(
+        assert.raises(
             function()
                 data:join(invalid)
             end,
@@ -943,7 +944,7 @@ function M.nativeCapabilitiesAreReportedOnce(): nil
             "persist",
         } as any
     ) do
-        test.eq((caps as any)[name], true, "native capability " .. name)
+        assert.eq((caps as any)[name], true, "native capability " .. name)
     end
     assert(legacy.rawequal(os.info().fs, caps), "the report is built once and shared")
     assert(files.persiststorage())
@@ -958,12 +959,12 @@ function M.aFilesRestorePolicyReopensItInPlaceAndRefusesChangedContents(): nil
     out:close()
 
     local file: any = assert(files.open(path, "r"))
-    test.eq(file:read(3), "abc")
+    assert.eq(file:read(3), "abc")
     local saved = files.fileRestore.capture(file)
     file:close()
     local context: any = {mode = "resume", path = "file"}
     local restored: any = files.fileRestore.prepare(saved, context)
-    test.eq(restored:read(3), "def")
+    assert.eq(restored:read(3), "def")
     files.fileRestore.discard(restored)
     assert(restored:isreleased())
 

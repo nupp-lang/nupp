@@ -2,12 +2,13 @@
 -- together, they have to be the bytes `saveThread` writes of the same stopped
 -- program. Each case holds a graph in a suspended coroutine and changes it between
 -- captures.
+import assert
+
 local loader: any = require
 local coresnapshot = loader("nupp.runtime.provider.coresnapshot")
 local chains = loader("nupp.runtime.snapshotchain")
 local writes = loader("nupp.runtime.provider.snapshotwrites")
 local storage = loader("nupp.runtime.storage")
-local test = require("assert")
 local yield = coroutine.yield
 local M = {}
 
@@ -42,7 +43,7 @@ end
 local function recording(thread: thread, body: function(any, any): nil): nil
     local marks, reason = pcall(writes.mark, true)
     if not marks then
-        test.suite.skip(tostring(reason))
+        assert.suite.skip(tostring(reason))
         return
     end
     writes.mark(false)

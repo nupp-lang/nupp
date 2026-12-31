@@ -2,9 +2,10 @@
 -- provider results, failed and repeated closes, reaps and second closers.
 import tests.helpers.fakeprocess
 
+import assert
+
 local loader: any = require
 loader("nupp.runtime.standardcoroutine")
-local testAssert = require("assert")
 local suspensionHost: any = loader("coroutine.host")
 
 local M = {}
@@ -122,7 +123,7 @@ function M.aReapThatReleasedAndComplainedIsStillAReap(): nil
     end
 
     child:_drop()
-    testAssert.eq(calls, 0, "a released child is never offered to the platform again")
+    assert.eq(calls, 0, "a released child is never offered to the platform again")
 end
 
 function M.aRefusalWithNoReasonIsStillARefusal(): nil
@@ -183,7 +184,7 @@ function M.aStreamReleasedWithAComplaintStaysClosed(): nil
         end
 
         stream:close()
-        testAssert.eq(calls, 0, which .. ": a released descriptor is never offered to the platform again")
+        assert.eq(calls, 0, which .. ": a released descriptor is never offered to the platform again")
         child:_drop()
     end
 end
@@ -335,12 +336,12 @@ function M.aWriteEndsWhenTheChildDoesRatherThanWaitingForever(): nil
     child:wait()
     local payload = "input for a child that is no longer there"
     local sent = child.stdin:send(payload)
-    testAssert.eq(sent, 0, "nothing went, because nobody was reading")
+    assert.eq(sent, 0, "nothing went, because nobody was reading")
     assert(child.stdin.gone, "and the writer knows the far end has gone")
     -- Without `isended` the two zeroes an `offer` answers -- no room yet, no reader
     -- ever -- are indistinguishable, and a drain loop's only safe reading is retry.
     assert(child.stdin:isended(), "which is what tells a drain loop to stop rather than retry")
-    testAssert.eq(child.stdin:offer(payload), 0, "an offer takes nothing either")
+    assert.eq(child.stdin:offer(payload), 0, "an offer takes nothing either")
     assert(not child.stdin.closed, "while this end is still open, since the descriptor is still ours to close")
     child:_drop()
     assert(backend.state.closed["in"], "and closing the child does release it")
@@ -353,8 +354,8 @@ function M.aPartialWriteKeepsWhatWentBeforeTheChildLeft(): nil
     local child = fakeprocess.spawnOn(backend, {args = {"head"}})
     local sent = child.stdin:send("far more input than this child will ever read")
     child:_drop()
-    testAssert.eq(sent, 8, "the two chunks that landed before it stopped reading")
-    testAssert.eq(table.concat(backend.state.written), "far more", "and those are the bytes the child actually got")
+    assert.eq(sent, 8, "the two chunks that landed before it stopped reading")
+    assert.eq(table.concat(backend.state.written), "far more", "and those are the bytes the child actually got")
 end
 
 function M.dropReenteredFromItsOwnTeardownJustReturns(): nil
@@ -385,7 +386,7 @@ function M.dropReenteredFromItsOwnTeardownJustReturns(): nil
     local ok, err = coroutine.resume(frame)
     assert(ok, "the teardown finished: " .. tostring(err))
     assert(reentries > 0, "the teardown really was reentered")
-    testAssert.eq(backend.state.kills, 1, "and did not start over: one kill")
+    assert.eq(backend.state.kills, 1, "and did not start over: one kill")
     assert(backend.state.reaped, "one reap, and the child released")
 end
 
@@ -473,9 +474,9 @@ function M.aSecondCloserUnderASchedulerWaitsForTheTeardown(): nil
         suspensionHost.poll()
     end
     assert(order["second sawTeardown"], "the second really did arrive mid-teardown")
-    testAssert.eq(backend.state.kills, 1, "the child was ended once, not once per caller")
+    assert.eq(backend.state.kills, 1, "the child was ended once, not once per caller")
     assert(backend.state.reaped, "and released")
-    testAssert.eq(order[#order], "second returned", "with the second returning only after the teardown it waited on")
+    assert.eq(order[#order], "second returned", "with the second returning only after the teardown it waited on")
 end
 
 function M.aRestoredChildFailsOnFirstUseAndSettlesWhenKilled(): nil

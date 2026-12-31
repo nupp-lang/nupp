@@ -1,3 +1,5 @@
+import assert
+
 local loader: any = require
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
@@ -2244,7 +2246,6 @@ end
 -- `export const` can publish a local under another name. The local holds the
 -- documentation, and a reader reaches it, and what hangs off it, by that name.
 function M.directlyExportedNamesDocumentTheLocalsTheyPublish(): nil
-    local testAssert = require("assert")
     local module = assert(
         doc.extract(
             [[
@@ -2284,10 +2285,10 @@ export const ops = operations
         items[item.path] = item
     end
     assert(#module.items == 3, "only the published names are documented")
-    testAssert.eq(items["job.id"].kind, "function")
-    testAssert.eq(items["job.id"].doc.text, "Numbers a job.")
-    testAssert.eq(items["job.ops"].doc.text, "Shared operations.")
-    testAssert.eq(items["job.ops.start"].kind, "function")
+    assert.eq(items["job.id"].kind, "function")
+    assert.eq(items["job.id"].doc.text, "Numbers a job.")
+    assert.eq(items["job.ops"].doc.text, "Shared operations.")
+    assert.eq(items["job.ops.start"].kind, "function")
 end
 
 -- An explicitly typed or owned receiver has to be written as an ordinary first
@@ -7179,7 +7180,6 @@ function M.coroutinePageDocumentsComputedPacksAndWorkerExamples(): nil
 end
 
 function M.nestedAliasesShowTheirPublicContracts(): nil
-    local testAssert = require("assert")
     local dir = tempProject({
         [
             "src/errors.nupp"
@@ -7280,13 +7280,13 @@ export type Process = implementation.Process
         members[member.name] = member
     end
     assert(members.Options.isType and members.Exit.isType and members.Result.isType and members.Reader.isType)
-    testAssert.eq(members.Reader.members[1].path, "api.Process.Reader.isended")
-    testAssert.eq(#members.Reader.members, 1, "private fields and their out-of-line bodies stay hidden")
-    testAssert.eq(members.Options.members[1].path, "api.Process.Options.args")
-    testAssert.eq(members.Options.members[1].text, "The executable and its arguments.")
-    testAssert.eq(members.Options.members[2].type, "Error.Mode?")
-    testAssert.eq(members.Exit.members[1].path, "api.Process.Exit.exitcode")
-    testAssert.eq(members.Result.members[1].type, "Process.Exit")
+    assert.eq(members.Reader.members[1].path, "api.Process.Reader.isended")
+    assert.eq(#members.Reader.members, 1, "private fields and their out-of-line bodies stay hidden")
+    assert.eq(members.Options.members[1].path, "api.Process.Options.args")
+    assert.eq(members.Options.members[1].text, "The executable and its arguments.")
+    assert.eq(members.Options.members[2].type, "Error.Mode?")
+    assert.eq(members.Exit.members[1].path, "api.Process.Exit.exitcode")
+    assert.eq(members.Result.members[1].type, "Process.Exit")
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "markdown", output = "api.md"}) == 0)
     local markdown = readFile(dir .. "/api.md")
     assert(not markdown:find("shared.Options", 1, true), markdown)
