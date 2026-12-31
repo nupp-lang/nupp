@@ -69,6 +69,13 @@ comma. They are what tells `import geom.shapes.Point`, a module, from
 be read without looking anything up. The braces bind only the types: a file
 that also calls `shapes.parse` imports `geom.shapes` too.
 
+The built-in libraries `coroutine`, `debug`, `io`, `math`, `os`, `string` and
+`table` are in scope in every file and are never imported. `import io` is an
+error that says to delete the import, even in a package that holds modules
+below `io`, because the import would bind `io` to nothing and hide the
+library. A module below one is imported by its whole path, such as
+`import io.files` or `import coroutine.host`.
+
 ### Types only
 
 A function called by its bare name hides where it comes from, and a common

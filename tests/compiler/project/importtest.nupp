@@ -293,6 +293,31 @@ function M.anImportOfNoModuleIsReported(): nil
     reported({["src/app.nupp"] = "import missing.part\n\nexport const SIZE = 1\n"}, "app", "NUPP2167")
 end
 
+function M.anImportOfABuiltInLibraryIsRefused(): nil
+    -- A package may hold modules below a built-in name, as the standard library does
+    -- below `io`. The import still names no module, and would hide the library.
+    for _, name in ipairs({"io", "os", "table", "string", "math", "coroutine", "debug"}) do
+        reported(
+            {
+                ["src/" .. name .. "/extra.nupp"] = "export const SIZE = 1\n",
+                ["src/app.nupp"] = "import " .. name .. "\n\nexport const SIZE = 1\n"
+            },
+            "app",
+            "NUPP2167",
+            "delete the import and use `" .. name .. "` as it is"
+        )
+    end
+    clean(
+        {
+            ["src/io/extra.nupp"] = "export const SIZE = 1\n",
+            [
+                "src/app.nupp"
+            ] = "import io.extra\n\nlocal function out(): any\n    return io.stdout\nend\n\nexport const SIZE = extra.SIZE\n"
+        },
+        "app"
+    )
+end
+
 function M.aNameMissingFromAPackagesPrivateFileIsReportedAsMissing(): nil
     local private = "@!internal\n\nexport function secret(): integer\n    return 1\nend\n"
     for _, case in ipairs({

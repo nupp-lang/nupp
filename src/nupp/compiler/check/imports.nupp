@@ -138,6 +138,12 @@ export function pathBound(c: state.Checker, name: string): string?
     return path
 end
 
+-- The libraries every file has in scope without importing them. None is a module of
+-- its own, so an import of one would bind the name to nothing and hide the library.
+local BUILT_IN: {
+    [string]: boolean
+} = {coroutine = true, debug = true, io = true, math = true, os = true, string = true, table = true,}
+
 -- Whether any module lies below `path`.
 local function hasChildren(c: state.Checker, path: string): boolean
     local prefix = path .. "."
@@ -173,6 +179,14 @@ export function settle(c: state.Checker, stat: any): boolean
     local path = pathOf(stat)
     if env.resolveModule(env, path) or env.findModulePath(env, path) then
         return false
+    end
+    if BUILT_IN[path] then
+        c.diag("NUPP2167", stat.importPath[1], ("`%s` is always in scope and is not imported"):format(path), nil, {
+            help = ("delete the import and use `%s` as it is; import a module below it by its whole path"):format(path)
+        })
+        stat.importRefused = true
+
+        return true
     end
     if not stat.pattern and hasChildren(c, path) then
         stat.namespaceOnly = true
