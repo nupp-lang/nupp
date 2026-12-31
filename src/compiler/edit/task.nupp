@@ -9,6 +9,7 @@ export const DONE = 2
 export const OVERFLOW = 3
 export const CANCELLED = 4
 export const BOUNDS = 5
+export const ASSERTION = 6
 export type Task = {
     body: rows.Body,
     status: integer,

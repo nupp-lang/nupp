@@ -53,6 +53,7 @@ local function unchanged(r: session.Revision): session.Revision
         entries = r.entries,
         target = r.target,
         effects = r.effects,
+        proofs = r.proofs,
         origins = r.origins,
         checked = {},
         selected = {},
@@ -85,6 +86,7 @@ export function refresh(w: Workspace, changes: modules.Sources, cancelled: (func
         end
         local staged = store.new()
         local saved = w.cache
+        staged.prior = saved.proofs
         staged.lookup = function(key: string): string?
             return saved.entries[key] or saved.lookup(key)
         end
@@ -101,6 +103,9 @@ export function refresh(w: Workspace, changes: modules.Sources, cancelled: (func
         checkpoint()
         for _, key in ipairs(staged.order) do
             store.remember(saved, key, assert(staged.entries[key]))
+        end
+        for _, key in ipairs(staged.proofOrder) do
+            store.rememberProof(saved, key, assert(staged.proofs[key]))
         end
         w.files, w.current = files, nextRevision
 

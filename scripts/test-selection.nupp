@@ -130,6 +130,9 @@ local function rewriteSuites(paths: {string}): {string}?
             or path == "bench/first-edit/verify"
             or path == "tests/compiler/ir/firstedittest.nupp"
             or path == "tests/compiler/ir/sourceloops.nupp"
+            or path == "tests/compiler/ir/boundscheck.nupp"
+            or path == "tests/compiler/ir/boundstestcases.nupp"
+            or path == "tests/compiler/ir/literalbounds.nupp"
         then
             code = true
         elseif path == "tests/compiler/check/effects/nogclibrary.txt" then

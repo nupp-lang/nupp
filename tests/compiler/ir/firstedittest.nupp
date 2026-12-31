@@ -1,6 +1,8 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import tests.compiler.ir.sourceloops
+import tests.compiler.ir.boundstestcases
+import tests.compiler.ir.literalbounds
 import compiler.edit.allocation
 import compiler.edit.coloring
 import compiler.edit.control
@@ -994,6 +996,14 @@ function M.colorLoopsAndCheckCallClobbers(): nil
     checkColors("x86_64")
 end
 
+M.arrayLoopProofs = boundstestcases.loops
+M.boundsInvalidations = boundstestcases.invalidations
+M.boundsGuards = boundstestcases.guards
+M.boundsCertificates = boundstestcases.certificates
+M.boundsEffects = boundstestcases.effects
+M.boundsDependencies = boundstestcases.dependencies
+M.literalBoundsProofs = literalbounds.certificates
+M.literalBoundsCleanup = literalbounds.cleanup
 M.sourceLoopValues = sourceloops.values
 M.sourceLoopJoins = sourceloops.joins
 M.sourceLoopReuse = sourceloops.reuse

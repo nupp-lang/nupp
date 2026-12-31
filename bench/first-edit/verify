@@ -5,5 +5,7 @@ cd "$(dirname "$0")/../.."
 export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
 ./bin/nupp --version
 ./bin/nupp check src/compiler/edit/*.nupp tests/compiler/ir/firstedittest.nupp \
-    tests/compiler/ir/sourceloops.nupp bench/first-edit/sourceloops.nupp
+    tests/compiler/ir/sourceloops.nupp tests/compiler/ir/boundscheck.nupp \
+    tests/compiler/ir/boundstestcases.nupp tests/compiler/ir/literalbounds.nupp \
+    bench/first-edit/sourceloops.nupp bench/first-edit/indexing.nupp
 ./bin/nupp test --fresh firstedittest

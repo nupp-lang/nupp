@@ -3,6 +3,7 @@
 -- bound argument and replaces that parameter with its result on success.
 import compiler.edit.flow
 import compiler.edit.ir
+import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.task
 
@@ -15,6 +16,9 @@ export type Wait = {
     field: integer
 }
 export type Graph = {
+    arrays: {integer}?,
+    safe: {[integer]: boolean}?,
+    accesses: {[integer]: refinement.Proof}?,
     waits: {[integer]: Wait}?,
     body: rows.Body,
     parameters: {{integer}},
@@ -71,6 +75,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         integer
     }, outgoing: {integer}, generated: {integer}, killed: {integer}, params: {integer} = {}, {}, {}, {}, {}
     local literals: {[integer]: integer} = {}
+    local arrays = g.arrays or {}
+    local accesses = g.accesses or {}
+    assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not g.waits))
+    local allocated, total = 0, 0
+    local filled: {integer} = {}
     local defined: integer, cursor: integer, edge: integer = 0, 0, 0
     local calls = false
     local waits = g.waits or {}
@@ -101,7 +110,68 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             local k, v = op.kind, op.result
             local last = j == block.count
             assert(last == (k == JUMP or k == ir.BRANCH or k == ir.RETURN))
-            if k == ir.CONSTANT then
+            local produces = not last
+            if k == flow.LIST
+                or k == flow.INIT
+                or k == flow.STORE
+                or k == flow.LOAD
+                or k == flow.LENGTH
+                or k == flow.CLEAR
+                or k == flow.BOUNDS
+            then
+                local owner = b.numbers[cursor]
+                local width = assert(arrays[owner])
+                produces = k == flow.LOAD or k == flow.LENGTH
+                if k == flow.LIST then
+                    allocated += 1
+                    assert(i == 1 and allocated == owner and width >= 0)
+                    total += width
+                    assert(total <= flow.MAX_FIELDS)
+                    filled[owner] = 0
+                elseif k == flow.INIT then
+                    use(op.x)
+                    use(op.y)
+                    assert(i == 1 and owner == allocated and filled[owner] < width and literals[op.x] == filled[owner])
+                    filled[owner] += 1
+                else
+                    assert(filled[owner] == width, "array not initialized")
+                    if k == flow.BOUNDS then
+                        use(op.x)
+                        use(op.y)
+                        local length = b.operations[cursor - 1]
+                        assert(
+                            j > 1
+                            and length.kind == flow.LENGTH
+                            and length.result == op.y
+                            and b.numbers[cursor - 1] == owner
+                        )
+                        assert(flow.site(b, cursor) > 0)
+                    elseif k == flow.LOAD or k == flow.STORE then
+                        use(op.x)
+                        if k == flow.STORE then
+                            use(op.y)
+                        end
+                        local guard = b.operations[cursor - 1]
+                        local proof = accesses[cursor]
+                        assert(j > 1 and b.numbers[cursor - 1] == owner, "wrong guard owner")
+                        if proof then
+                            assert(guard.kind == flow.LENGTH and guard.result == proof.length)
+                            assert(proof.owner == owner and proof.index == op.x)
+                            assert(refinement.inRange(proof.lower, proof.upper, proof.minimumLength, proof.relational))
+                        else
+                            assert(guard.kind == flow.BOUNDS and guard.x == op.x, "unguarded array access")
+                        end
+                    end
+                end
+                assert(produces or v == -1)
+            elseif k == flow.ASSERT then
+                use(op.x)
+                use(op.y)
+                local name = b.names[cursor]
+                assert(name == "lt" or name == "ge" or name == "eq" or name == "ne")
+                assert(flow.site(b, cursor) > 0 and v == -1)
+                produces = false
+            elseif k == ir.CONSTANT then
                 assert(math.type(b.numbers[cursor]) == "integer")
                 literals[v] = b.numbers[cursor]
             elseif k == flow.ADD or k == flow.SUB then
@@ -136,7 +206,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     end
                 end
             end
-            if not last then
+            if produces then
                 define(v, k == ir.COMPARE and ir.BOOL or ir.I64)
                 made = made | (1 << v)
             end
@@ -163,6 +233,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         end
         params[i], generated[i], killed[i] = bound, need, made
         incoming[i], outgoing[i] = need, 0
+    end
+    assert(allocated == #arrays)
+    for owner, capacity in ipairs(arrays) do
+        assert(filled[owner] == capacity)
     end
     assert(cursor == #b.operations and edge == #b.edges and defined == (1 << #b.types) - 1)
     for id in pairs(waits) do
@@ -203,6 +277,8 @@ end
 export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string, integer): integer): (integer, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
+    local arrays: {{integer}}, lengths: {integer} = {}, {}
+    local safe = g.safe or {}
     local id: integer = 1
     for step = 1, 100000 do
         local block = b.blocks[id]
@@ -210,10 +286,36 @@ export function evaluate(g: Graph, x: integer, y: integer, leaf: function(string
         for i = block.first + 1, block.first + block.count do
             local op = b.operations[i]
             local k, v = op.kind, op.result + 1
-            if k == ir.CONSTANT then
+            local owner = b.numbers[i]
+            if k == flow.LIST then
+                arrays[owner], lengths[owner] = {}, assert(g.arrays)[owner]
+            elseif k == flow.LENGTH then
+                values[v] = lengths[owner]
+            elseif k == flow.CLEAR then
+                lengths[owner] = 0
+            elseif k == flow.BOUNDS then
+                local index = values[op.x + 1]
+                if index < 0 or index >= values[op.y + 1] then
+                    return 0, flow.site(b, i)
+                end
+            elseif k == flow.INIT or k == flow.STORE then
+                arrays[owner][values[op.x + 1] + 1] = values[op.y + 1]
+            elseif k == flow.LOAD then
+                values[v] = arrays[owner][values[op.x + 1] + 1]
+            elseif k == flow.ASSERT then
+                local name, a, c = b.names[i], values[op.x + 1], values[op.y + 1]
+                if name == "lt" and a >= c
+                    or name == "ge" and a < c
+                    or name == "eq" and a ~= c
+                    or name == "ne" and a == c
+                then
+                    return 0, flow.site(b, i)
+                end
+            elseif k == ir.CONSTANT then
                 values[v] = b.numbers[i]
             elseif k == flow.ADD or k == flow.SUB then
-                local sum = task.compute(k, values[op.x + 1], values[op.y + 1])
+                local a, c = values[op.x + 1], values[op.y + 1]
+                local sum = safe[i] and (k == flow.ADD and a + c or a - c) or task.compute(k, a, c)
                 if sum == nil then
                     return 0, flow.site(b, i)
                 end

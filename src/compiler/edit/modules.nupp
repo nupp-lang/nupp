@@ -25,15 +25,46 @@ local function bind(d: source.Declaration, names: Scope): nil
 
     local locals: {[string]: boolean} = {}
 
-    local function resolve(t: source.Token): source.Token
+    local function resolveScalar(t: source.IndexOperand): string
+        local length = t.text:match("^#([%a_][%w_]*)$")
+        if length then
+            if not locals[length] then
+                source.reject(d.source, t.at, "unknown array " .. length)
+            end
+
+            return t.text
+        end
         if locals[t.text:match("^[%a_][%w_]*") or ""] or parameter(t.text) or t.text:match("^%-?%d+$") then
-            return t
+            return t.text
         end
         local value = names.constants[t.text]
         if value == nil or parameter(t.text:match("^([^.]+)") or "") then
             source.reject(d.source, t.at, "unknown integer " .. t.text)
         end
         d.inputs[#d.inputs + 1] = t.text .. "=" .. value
+
+        return value
+    end
+
+    local function resolve(t: source.Token): source.Token
+        local index = t.index
+        if index then
+            local root = assert(t.text:match("^([%a_][%w_]*)"))
+            if not locals[root] then
+                source.reject(d.source, t.at, "unknown array " .. root)
+            end
+            index.left.text = resolveScalar(index.left)
+            local right = index.right
+            if right then
+                right.text = resolveScalar(right)
+            end
+
+            return t
+        end
+        local value = resolveScalar({text = t.text, at = t.at})
+        if value == t.text then
+            return t
+        end
 
         return {at = t.at, text = value}
     end
@@ -65,13 +96,17 @@ local function bind(d: source.Declaration, names: Scope): nil
                 if callee then
                     action.callee = call(callee)
                 end
+                if action.key.index then
+                    action.key = resolve(action.key)
+                end
                 for _, arg in ipairs(action.args) do
                     arg.left = resolve(arg.left)
                     if arg.op ~= "" then
                         arg.right = resolve(arg.right)
                     end
                 end
-                if action.kind ~= "write" and action.kind ~= "drop" and action.kind ~= "yield" then
+                local kind = action.kind
+                if kind == "bind" or kind == "alias" or kind == "list" or kind == "struct" or kind == "record" then
                     added[#added + 1] = action.key.text
                     locals[action.key.text] = true
                 end

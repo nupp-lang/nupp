@@ -65,6 +65,7 @@ local function compile(target: native.Target, reverse: boolean, sample: integer)
     local revision: session.Revision = {
         target = target,
         origins = {},
+        proofs = {},
         entries = {
             {name = "run", key = layout.revision, code = parent.fragment.code},
             {name = "step", key = inner.revision, code = child.fragment.code}

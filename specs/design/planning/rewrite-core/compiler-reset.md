@@ -103,7 +103,7 @@ the IR interpreter and both native encoders.
 | Spec area | Demonstrated subset | Next evidence |
 | --- | --- | --- |
 | Numbers and values | Checked signed 64-bit arithmetic, named struct copies and record aliases | All widths, conversions, mixed-width diagnostics and copies across calls |
-| Collections | Array literals, constant indices, mutation, bounds failures and cleanup | Variable indices, growth, spans, maps and sets |
+| Collections | Local arrays, variable indexing, mutation, bounds proofs, failures and cleanup | Array parameters, growth, spans, maps and sets |
 | Incremental compilation | Private edits, imported constants, layout and suspension changes, mapped reopen | A complete target-edition module closure and edits that skip untouched dependencies |
 | Execution | Native ARM64 and x64 fragments, one yield, cancellation and partial construction | Ownership across calls, managed fields, portable suspension, FFI and cross-target replay |
 | Bootstrap | The pinned host builds and tests the experimental modules | The replacement compiles itself and reproduces its own output |
@@ -216,6 +216,8 @@ checked arithmetic and its overflow branch indivisible until encoding.
    range proofs and block placement separately before switching over.
 4. Compile source loops through the workspace. Verify calls, joins,
    failure sites, private edits and deterministic parallel selection.
+5. Lower array reads and writes with explicit guards. Verify each
+   removal and compare checked and optimized execution on both targets.
 
 The [first measurements](unified-backend.md#milestone-1-measurements)
 cover all three loops on ARM64 and x64 under Rosetta. The worked loop
@@ -228,7 +230,8 @@ targets. Keep the block allocator as a size reference and the common
 checker on every selected plan. The [source measurements](unified-backend.md#milestone-4-measurements)
 show the same fragment sizes and nine-instruction ordinary path from
 edition 2 source. The two modules compile in under 5 ms at the median.
-Next, add variable indexing with the bounds work below.
+The [indexing measurements](unified-backend.md#milestone-5-measurements)
+cover local arrays, including length changes through aliases.
 
 ### Reducing native code size
 
@@ -410,8 +413,7 @@ fallback which silently changes static operations into dynamic ones.
 
 ### Bounds checks and proofs
 
-Implement this with source loops and variable indexing. The hand-built
-backend loops do not start this work. Follow
+Use the typed graph for source loops and variable indexing. Follow
 [Predicate refinements](language-core.md#predicate-refinements).
 
 1. Lower every indexed read and write, including a constant index, to an

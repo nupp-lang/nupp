@@ -1,4 +1,4 @@
--- Structured scalar source to typed block arguments. Only bindings
+-- Scalar and array source to typed block arguments. Only scalar bindings
 -- assigned in the loop get header parameters. A branch joins distinct
 -- definitions once for each ordered pair of incoming values.
 import compiler.edit.cons
@@ -10,13 +10,18 @@ import compiler.edit.source
 
 local type Scope = {
     order: {string},
-    values: {[string]: integer}
+    values: {[string]: integer},
+    arrays: {[string]: integer}
 }
 
 local function fork(scope: Scope): Scope
-    local copy: Scope = {order = {}, values = {}}
+    local copy: Scope = {order = {}, values = {}, arrays = {}}
     for i, key in ipairs(scope.order) do
         copy.order[i], copy.values[key] = key, assert(scope.values[key])
+    end
+
+    for key, owner in pairs(scope.arrays) do
+        copy.arrays[key] = owner
     end
 
     return copy
@@ -40,7 +45,9 @@ export function lower(d: source.Declaration): control.Graph
         first = d.first
     }
     local g: control.Graph = {body = b, parameters = {}, arguments = {}}
-    local scope: Scope = {order = {}, values = {}}
+    local scope: Scope = {order = {}, values = {}, arrays = {}}
+    local arrays: {integer} = {}
+    local cells = 0
     local literals: {[integer]: integer} = {}
     local at = d.first
 
@@ -63,8 +70,20 @@ export function lower(d: source.Declaration): control.Graph
         literals = {}
     end
 
-    local function emit(kind: integer, x: integer, y: integer, name: string, position: integer): integer
-        local result = kind < ir.BRANCH and value(kind == ir.COMPARE and ir.BOOL or ir.I64) or 0
+    local function emit(
+        kind: integer,
+        x: integer,
+        y: integer,
+        name: string,
+        position: integer,
+        resultType: integer?
+    ): integer
+        local result: integer = 0
+        if resultType ~= nil then
+            result = resultType < 0 and -1 or value(resultType)
+        elseif kind < ir.BRANCH then
+            result = value(kind == ir.COMPARE and ir.BOOL or ir.I64)
+        end
         local i = #b.operations + 1
         b.operations[i] = {kind = kind, result = result, x = x, y = y}
         b.positions[i], b.names[i] = position, name
@@ -73,7 +92,27 @@ export function lower(d: source.Declaration): control.Graph
         return result
     end
 
-    local function read(s: Scope, t: source.Token): integer
+    local function array(s: Scope, name: string, at: integer): integer
+        local owner = s.arrays[name]
+        if owner == nil then
+            source.reject(d.source, at, "expected an array " .. name)
+        end
+
+        return owner
+    end
+
+    local function arrayOp(kind: integer, owner: integer, x: integer, y: integer, at: integer): integer
+        local ty = (kind == flow.LENGTH or kind == flow.LOAD) and ir.I64 or -1
+        local result = emit(kind, x, y, "", at, ty)
+        b.numbers[#b.operations] = owner
+
+        return result
+    end
+
+    local function readScalar(s: Scope, t: source.Token): integer
+        if t.text:sub(1, 1) == "#" then
+            return arrayOp(flow.LENGTH, array(s, t.text:sub(2), t.at), -1, -1, t.at)
+        end
         local id = s.values[t.text]
         if id ~= nil then
             return id
@@ -90,6 +129,37 @@ export function lower(d: source.Declaration): control.Graph
         b.numbers[#b.operations], literals[n] = n, v
 
         return v
+    end
+
+    local function subscript(s: Scope, t: source.Token): (integer, integer)
+        local owner = array(s, assert(t.text:match("^([%a_][%w_]*)")), t.at)
+        local sub = assert(t.index)
+        local index = readScalar(s, {text = sub.left.text, at = sub.left.at})
+        local right = sub.right
+        if right then
+            local op = assert(sub.op)
+            local offset = readScalar(s, {text = right.text, at = right.at})
+            index = emit(flow.arithmetic(op), index, offset, op, assert(sub.operatorAt))
+        end
+
+        return owner, index
+    end
+
+    local function bounds(owner: integer, index: integer, at: integer): nil
+        local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+        arrayOp(flow.BOUNDS, owner, index, length, at)
+    end
+
+    local function read(s: Scope, t: source.Token): integer
+        local bracket = t.bracket
+        if bracket ~= nil then
+            local owner, index = subscript(s, t)
+            bounds(owner, index, bracket)
+
+            return arrayOp(flow.LOAD, owner, index, -1, bracket)
+        end
+
+        return readScalar(s, t)
     end
 
     local function evaluate(s: Scope, e: source.Expression): integer
@@ -125,22 +195,82 @@ export function lower(d: source.Declaration): control.Graph
         return flip and no or yes, flip and yes or no
     end
 
-    local function assign(s: Scope, a: source.Action): nil
-        local key = a.key.text
-        if a.kind == "bind" then
-            if s.values[key] ~= nil then
+    local function call(s: Scope, callee: source.Token, argument: integer): integer
+        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil then
+            source.reject(d.source, callee.at, "cannot call a local value")
+        end
+
+        return emit(ir.CALL, argument, 1, callee.text, callee.at)
+    end
+
+    local function statement(s: Scope, a: source.Action, top: boolean): nil
+        local key, kind = a.key.text, a.kind
+        if kind == "list" or kind == "bind" or kind == "alias" then
+            if s.values[key] ~= nil or s.arrays[key] ~= nil then
                 source.reject(d.source, at, "duplicate local " .. key)
             end
-            s.order[#s.order + 1] = key
-        elseif a.kind ~= "write" or s.values[key] == nil then
-            source.reject(d.source, at, "expected a scalar binding or assignment")
         end
-        local callee = a.callee
-        if callee and s.values[callee.text] ~= nil then
-            source.reject(d.source, callee.at, "cannot call an integer")
+        if kind == "list" then
+            if not top or #b.blocks ~= 1 then
+                source.reject(d.source, at, "array literals must precede control flow")
+            end
+            if #arrays >= flow.MAX_FIELDS then
+                source.reject(d.source, at, "too many array owners")
+            end
+            cells += #a.args
+            if cells > flow.MAX_FIELDS then
+                source.reject(d.source, at, "too many array cells")
+            end
+            local owner = #arrays + 1
+            arrays[owner] = #a.args
+            arrayOp(flow.LIST, owner, -1, -1, at)
+            for i, expression in ipairs(a.args) do
+                local index = readScalar(s, {text = tostring(i - 1), at = expression.left.at})
+                local item = evaluate(s, expression)
+                arrayOp(flow.INIT, owner, index, item, expression.left.at)
+            end
+            s.arrays[key] = owner
+        elseif kind == "clear" then
+            arrayOp(flow.CLEAR, array(s, key, at), -1, -1, at)
+        elseif kind == "assert" then
+            if s.values[key] ~= nil or s.arrays[key] ~= nil then
+                source.reject(d.source, at, "cannot call a local value")
+            end
+            local test = a.args[1]
+            local name, x, y, flip = ir.comparison(test.op, read(s, test.left), read(s, test.right))
+            local predicate = flip and (name == "lt" and "ge" or "ne") or name
+            emit(flow.ASSERT, x, y, predicate, at, -1)
+        elseif kind == "call" then
+            call(s, assert(a.callee), evaluate(s, a.args[1]))
+        elseif kind == "bind" or kind == "alias" then
+            local e, callee = a.args[1], a.callee
+            local alias = e.op == "" and not callee and s.arrays[e.left.text] or nil
+            if alias ~= nil and not a.scalar then
+                s.arrays[key] = alias
+            elseif kind == "alias" then
+                source.reject(d.source, e.left.at, "expected an array alias")
+            else
+                local x = evaluate(s, e)
+                s.order[#s.order + 1] = key
+                s.values[key] = callee and call(s, callee, x) or x
+            end
+        elseif kind == "write" then
+            local bracket, callee = a.key.bracket, a.callee
+            if bracket ~= nil then
+                local owner, index = subscript(s, a.key)
+                local x = evaluate(s, a.args[1])
+                local item = callee and call(s, callee, x) or x
+                bounds(owner, index, bracket)
+                arrayOp(flow.STORE, owner, index, item, bracket)
+            elseif s.values[key] ~= nil then
+                local x = evaluate(s, a.args[1])
+                s.values[key] = callee and call(s, callee, x) or x
+            else
+                source.reject(d.source, at, "expected a scalar assignment")
+            end
+        else
+            source.reject(d.source, at, "expected a scalar or array statement")
         end
-        local x = evaluate(s, a.args[1])
-        s.values[key] = callee and emit(ir.CALL, x, 1, callee.text, callee.at) or x
     end
 
     local function join(s: Scope, left: Scope, right: Scope, a: integer, z: integer): nil
@@ -164,14 +294,14 @@ export function lower(d: source.Declaration): control.Graph
         open(params)
     end
 
-    local function sequence(s: Scope, first: integer, finish: integer): nil
+    local function sequence(s: Scope, first: integer, finish: integer, top: boolean): nil
         local i = first
         while i < finish do
             local a = d.actions[i]
             local region = a.region
             at = a.key.at
             if not region then
-                assign(s, a)
+                statement(s, a, top)
                 i += 1
             elseif a.kind == "while" then
                 local written: {[string]: boolean} = {}
@@ -198,7 +328,7 @@ export function lower(d: source.Declaration): control.Graph
                 b.edges[yes] = #b.blocks
                 open({})
                 local body = fork(s)
-                sequence(body, i + 1, region.finish)
+                sequence(body, i + 1, region.finish, false)
                 local back = jump()
                 b.edges[back] = header
                 for j, key in ipairs(carried) do
@@ -212,11 +342,11 @@ export function lower(d: source.Declaration): control.Graph
                 local left, right = fork(s), fork(s)
                 b.edges[yes] = #b.blocks
                 open({})
-                sequence(left, i + 1, region.alternate)
+                sequence(left, i + 1, region.alternate, false)
                 local aEdge = jump()
                 b.edges[no] = #b.blocks
                 open({})
-                sequence(right, region.alternate, region.finish)
+                sequence(right, region.alternate, region.finish, false)
                 local bEdge = jump()
                 join(s, left, right, aEdge, bEdge)
                 i = region.finish
@@ -230,7 +360,10 @@ export function lower(d: source.Declaration): control.Graph
         scope.order[i], scope.values[key] = key, args[i]
     end
     open(args)
-    sequence(scope, 1, #d.actions + 1)
+    sequence(scope, 1, #d.actions + 1, true)
+    if #arrays > 0 then
+        g.arrays = arrays
+    end
     local ret = d.body[1]
     at = ret.left.at
     local x = evaluate(scope, {
