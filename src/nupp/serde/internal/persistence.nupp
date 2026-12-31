@@ -51,33 +51,30 @@ local record Selected<T is own.Copyable> is Registered
     @readonly key: util.Key<T>
     @readonly binding: internal.value.Binding<T>
     @readonly migration: Migration?
-    function save(self, borrows store: util.Store): StoreEntry?
-        local value = store:get(self.key)
-        if value == nil then
-            return nil
-        end
+end
 
-        return StoreEntry(
-            name = self.name,
-            version = self.version,
-            value = documentcodec.fromBinding(self.binding, value)
+function Selected.save(self, borrows store: util.Store): StoreEntry?
+    local value = store:get(self.key)
+    if value == nil then
+        return nil
+    end
+
+    return StoreEntry(name = self.name, version = self.version, value = documentcodec.fromBinding(self.binding, value))
+end
+
+function Selected.restore(self, store: util.Store, entry: StoreEntry): nil
+    local value = entry.value
+    assert(entry.version >= 1 and entry.version % 1 == 0, "invalid persisted key version")
+    if entry.version ~= self.version then
+        assert(
+            entry.version < self.version and self.migration ~= nil,
+            "unsupported persisted key version: " .. self.name
         )
+        value = (self.migration as Migration):apply(entry.version, value)
     end
-
-    function restore(self, store: util.Store, entry: StoreEntry): nil
-        local value = entry.value
-        assert(entry.version >= 1 and entry.version % 1 == 0, "invalid persisted key version")
-        if entry.version ~= self.version then
-            assert(
-                entry.version < self.version and self.migration ~= nil,
-                "unsupported persisted key version: " .. self.name
-            )
-            value = (self.migration as Migration):apply(entry.version, value)
-        end
-        local restored = documentcodec.into(self.binding, value)
-        assert(restored ~= nil, "persisted key value cannot be nil")
-        store:set(self.key, restored)
-    end
+    local restored = documentcodec.into(self.binding, value)
+    assert(restored ~= nil, "persisted key value cannot be nil")
+    store:set(self.key, restored)
 end
 
 --- Saves and restores the entries of a [](types.Store) by name and
@@ -158,52 +155,53 @@ local record Owned is StoreRegistry
     @readonly names: {[string]: Registered} = {}
     @readonly keys: {[integer]: boolean} = {}
     @readonly ordered: {Registered} = {}
-    function register<T is own.Copyable>(
-        self,
-        name: string,
-        key: util.Key<T>,
-        binding: internal.value.Binding<T>,
-        version: integer,
-        migration: Migration?
-    ): nil
-        assert(name ~= "" and self.names[name] == nil, "duplicate or empty persistent name")
-        assert(not self.keys[key.id], "store key already has a persistence binding")
-        assert(version >= 1 and version % 1 == 0, "invalid persistence version")
-        local entry = Selected<T>(name = name, key = key, binding = binding, version = version, migration = migration)
-        self.names[name] = entry
-        self.keys[key.id] = true
-        self.ordered[#self.ordered + 1] = entry
-    end
+end
 
-    function save(self, borrows store: util.Store): StoreSnapshot
-        local entries: {StoreEntry} = {}
-        for _, selected in ipairs(self.ordered) do
-            local entry = selected:save(store)
-            if entry ~= nil then
-                entries[#entries + 1] = entry
-            end
+function Owned.register<T is own.Copyable>(
+    self,
+    name: string,
+    key: util.Key<T>,
+    binding: internal.value.Binding<T>,
+    version: integer,
+    migration: Migration?
+): nil
+    assert(name ~= "" and self.names[name] == nil, "duplicate or empty persistent name")
+    assert(not self.keys[key.id], "store key already has a persistence binding")
+    assert(version >= 1 and version % 1 == 0, "invalid persistence version")
+    local entry = Selected<T>(name = name, key = key, binding = binding, version = version, migration = migration)
+    self.names[name] = entry
+    self.keys[key.id] = true
+    self.ordered[#self.ordered + 1] = entry
+end
+
+function Owned.save(self, borrows store: util.Store): StoreSnapshot
+    local entries: {StoreEntry} = {}
+    for _, selected in ipairs(self.ordered) do
+        local entry = selected:save(store)
+        if entry ~= nil then
+            entries[#entries + 1] = entry
         end
-
-        return StoreSnapshot(entries = entries)
     end
 
-    function load(self, snapshot: StoreSnapshot, unknown: "reject" | "skip"): util.Store
-        assert(snapshot.format == 1, "unsupported persistence snapshot version")
-        local result = util.newStore()
-        local seen: {[string]: boolean} = {}
-        for _, entry in ipairs(snapshot.entries) do
-            assert(not seen[entry.name], "duplicate persisted key: " .. entry.name)
-            seen[entry.name] = true
-            local selected = self.names[entry.name]
-            if selected ~= nil then
-                selected:restore(result, entry)
-            else
-                assert(unknown == "skip", "unknown persisted key: " .. entry.name)
-            end
+    return StoreSnapshot(entries = entries)
+end
+
+function Owned.load(self, snapshot: StoreSnapshot, unknown: "reject" | "skip"): util.Store
+    assert(snapshot.format == 1, "unsupported persistence snapshot version")
+    local result = util.newStore()
+    local seen: {[string]: boolean} = {}
+    for _, entry in ipairs(snapshot.entries) do
+        assert(not seen[entry.name], "duplicate persisted key: " .. entry.name)
+        seen[entry.name] = true
+        local selected = self.names[entry.name]
+        if selected ~= nil then
+            selected:restore(result, entry)
+        else
+            assert(unknown == "skip", "unknown persisted key: " .. entry.name)
         end
-
-        return result
     end
+
+    return result
 end
 
 --- Starts an empty [](StoreRegistry).
@@ -212,50 +210,52 @@ export function storeregistry(): StoreRegistry
 end
 
 local record Mapping is scalar.Conversion<StoreSnapshot, document.Document>
-    function project(self, borrows value: StoreSnapshot): document.Document
-        local entries: {document.Document} = {}
-        for _, entry in ipairs(value.entries) do
-            entries[#entries + 1] = document.object({
-                document.Entry(name = "name", value = document.string(entry.name)),
-                document.Entry(name = "version", value = document.numbertoken(tostring(entry.version))),
-                document.Entry(name = "value", value = document.boundary(entry.value))
-            })
-        end
+end
 
-        return document.object({
-            document.Entry(name = "format", value = document.numbertoken(tostring(value.format))),
-            document.Entry(name = "entries", value = document.list(entries))
+function Mapping.project(self, borrows value: StoreSnapshot): document.Document
+    local entries: {document.Document} = {}
+    for _, entry in ipairs(value.entries) do
+        entries[#entries + 1] = document.object({
+            document.Entry(name = "name", value = document.string(entry.name)),
+            document.Entry(name = "version", value = document.numbertoken(tostring(entry.version))),
+            document.Entry(name = "value", value = document.boundary(entry.value))
         })
     end
 
-    function restore(self, value: document.Document): StoreSnapshot
-        assert(value.kind == "structure" and value:size() == 2, "invalid persistence snapshot")
-        assert(assert(value:get("format")):numbertoken() == "1", "unsupported persistence snapshot version")
-        local entries = assert(value:get("entries"))
-        assert(entries.kind == "list", "invalid persisted entries")
-        local result: {StoreEntry} = {}
-        for index = 1, entries:size() do
-            local entry = entries:at(index)
-            assert(entry.kind == "structure" and entry:size() == 3, "invalid persisted entry")
-            local version = tonumber(assert(entry:get("version")):numbertoken())
-            assert(
-                version ~= nil and version >= 1 and version <= 9007199254740991 and version % 1 == 0,
-                "invalid persisted key version"
-            )
-            local contents = assert(entry:get("value"))
-            -- JSON document contents have no explicit boundary tag; a native
-            -- persistence document retains it. Both use this explicit mapping.
-            if contents.kind == "document" then
-                contents = contents:document()
-            end
-            result[
-                #result + 1
-            ] = StoreEntry(name = assert(entry:get("name")):string(), version = version as integer, value = contents)
-        end
-
-        return StoreSnapshot(entries = result)
-    end
+    return document.object({
+        document.Entry(name = "format", value = document.numbertoken(tostring(value.format))),
+        document.Entry(name = "entries", value = document.list(entries))
+    })
 end
+
+function Mapping.restore(self, value: document.Document): StoreSnapshot
+    assert(value.kind == "structure" and value:size() == 2, "invalid persistence snapshot")
+    assert(assert(value:get("format")):numbertoken() == "1", "unsupported persistence snapshot version")
+    local entries = assert(value:get("entries"))
+    assert(entries.kind == "list", "invalid persisted entries")
+    local result: {StoreEntry} = {}
+    for index = 1, entries:size() do
+        local entry = entries:at(index)
+        assert(entry.kind == "structure" and entry:size() == 3, "invalid persisted entry")
+        local version = tonumber(assert(entry:get("version")):numbertoken())
+        assert(
+            version ~= nil and version >= 1 and version <= 9007199254740991 and version % 1 == 0,
+            "invalid persisted key version"
+        )
+        local contents = assert(entry:get("value"))
+        -- JSON document contents have no explicit boundary tag; a native
+        -- persistence document retains it. Both use this explicit mapping.
+        if contents.kind == "document" then
+            contents = contents:document()
+        end
+        result[
+            #result + 1
+        ] = StoreEntry(name = assert(entry:get("name")):string(), version = version as integer, value = contents)
+    end
+
+    return StoreSnapshot(entries = result)
+end
+
 -- A document member, so every codec's default policy reads the snapshot.
 local member = document.Member(name = "$store")
 local selected: internal.value.Binding<StoreSnapshot> = internal.value.Bound<StoreSnapshot, document.Member>(

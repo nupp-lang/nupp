@@ -2,11 +2,12 @@ local own = require("own")
 local closed: {integer} = {}
 local record Resource is own.Closeable
     value: integer
-    function close(takes self): nil
-        local value = self.value
-        @unsafe own.release(self)
-        closed[#closed + 1] = value
-    end
+end
+
+function Resource.close(takes self): nil
+    local value = self.value
+    @unsafe own.release(self)
+    closed[#closed + 1] = value
 end
 
 local function unused(): nil

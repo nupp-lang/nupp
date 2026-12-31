@@ -71,20 +71,6 @@ export record Buffer<T> is api.Buffer<T>
     --- Number of logical elements in this buffer or view.
     @readonly count: integer
 
-    --- Releases a root buffer's allocation through its context, or ends a
-    --- view, without suspending. A buffer whose context already closed has
-    --- nothing left to release.
-    function close(takes self): nil
-        local buffer = @unsafe own.release(self)
-        if not buffer._root or buffer._state.released then
-            return
-        end
-        buffer._state.released = true
-        local context = buffer._context
-        local release = context._releaseBuffer as Release
-        release(context, buffer)
-    end
-
     --- Logical tensor dimensions. The returned table is a copy.
     dimensions: function(borrows self: Buffer<T>): {integer}
 
@@ -105,6 +91,20 @@ export record Buffer<T> is api.Buffer<T>
     subview: function(borrows self: Buffer<T>, origin: {integer}, shape: {integer}): affine(Buffer<T>) borrows (self)
 end
 
+--- Releases a root buffer's allocation through its context, or ends a
+--- view, without suspending. A buffer whose context already closed has
+--- nothing left to release.
+function Buffer.close(takes self): nil
+    local buffer = @unsafe own.release(self)
+    if not buffer._root or buffer._state.released then
+        return
+    end
+    buffer._state.released = true
+    local context = buffer._context
+    local release = context._releaseBuffer as Release
+    release(context, buffer)
+end
+
 --- A compiled compute entry owned by its context.
 --- @internal
 export record Kernel is api.Kernel
@@ -119,18 +119,18 @@ export record Kernel is api.Kernel
     @readonly _artifacts: api.ArtifactSet
 
     _released: boolean
+end
 
-    --- Releases the compiled kernel through its context without suspending.
-    --- Bindings that name it refuse to dispatch afterwards.
-    function close(borrows self): nil
-        if self._released then
-            return
-        end
-        self._released = true
-        local context = self._anchor
-        local release = context._releaseKernel as Release
-        release(context, self._handle)
+--- Releases the compiled kernel through its context without suspending.
+--- Bindings that name it refuse to dispatch afterwards.
+function Kernel.close(borrows self): nil
+    if self._released then
+        return
     end
+    self._released = true
+    local context = self._anchor
+    local release = context._releaseKernel as Release
+    release(context, self._handle)
 end
 
 --- The canonical shader artifact emitted for a verified GPU kernel.

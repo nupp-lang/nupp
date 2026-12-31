@@ -9,10 +9,10 @@ cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"n
 
 local record Voice
     name: string
+end
 
-    function label(self): string
-        return "voice " .. self.name
-    end
+function Voice.label(self): string
+    return "voice " .. self.name
 end
 
 local record Track

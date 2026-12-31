@@ -5,10 +5,10 @@ import nupp.core.cataloginstanceshapes.{Shape}
 
 local record Square is Shape
     side: integer
+end
 
-    function area(self): integer
-        return self.side * self.side
-    end
+function Square.area(self): integer
+    return self.side * self.side
 end
 
 local score: integer = 0

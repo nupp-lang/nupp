@@ -44,11 +44,12 @@ assert(codec:encode(links, chain) == "{\"value\":1,\"next\":{\"value\":2,\"next\
 local count = 0
 local record Validated
     text: string
-    constructor(self, text: string)
-        assert(text ~= "bad", "constructor validation")
-        count += 1
-        self.text = text
-    end
+end
+
+function Validated.constructor(self, text: string)
+    assert(text ~= "bad", "constructor validation")
+    count += 1
+    self.text = text
 end
 local validated = serde.binding(Validated)
 assert(codec:decode(validated, "{\"text\":\"ok\"}").text == "ok" and count == 1)

@@ -95,81 +95,81 @@ local record Native is contracts.MutableWindow
 
     --- The surface registration, while the window has one.
     registration: surfaces.Registration?
+end
 
-    --- Reads the size and scale SDL3 reports now.
-    function refresh(self): nil
-        local pixelWidth, pixelHeight = sdlvideo.pixelsize(self.handle)
-        local scale = sdlvideo.displayscale(self.handle)
-        if pixelWidth ~= self.pixelWidth or pixelHeight ~= self.pixelHeight or scale ~= self.scale then
-            self.pixelWidth = pixelWidth
-            self.pixelHeight = pixelHeight
-            self.scale = scale
-            self.width = logicalsize(pixelWidth, scale)
-            self.height = logicalsize(pixelHeight, scale)
-            self.revision = self.revision + 1
-        end
+--- Reads the size and scale SDL3 reports now.
+function Native.refresh(self): nil
+    local pixelWidth, pixelHeight = sdlvideo.pixelsize(self.handle)
+    local scale = sdlvideo.displayscale(self.handle)
+    if pixelWidth ~= self.pixelWidth or pixelHeight ~= self.pixelHeight or scale ~= self.scale then
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.scale = scale
+        self.width = logicalsize(pixelWidth, scale)
+        self.height = logicalsize(pixelHeight, scale)
+        self.revision = self.revision + 1
     end
+end
 
-    --- Takes one SDL3 window event for this window.
-    function handle_event(self, kind: integer): nil
-        if kind == sdlvideo.EVENT_WINDOW_PIXEL_SIZE_CHANGED or kind == sdlvideo.EVENT_WINDOW_DISPLAY_SCALE_CHANGED then
-            self.pump:post(|| -> self:refresh())
-        elseif kind == sdlvideo.EVENT_WINDOW_CLOSE_REQUESTED then
-            self.closing = true
-            self.pump:post(|| -> do
-                self.closed = true
-            end)
-        elseif kind == sdlvideo.EVENT_WINDOW_OCCLUDED or kind == sdlvideo.EVENT_WINDOW_MINIMIZED then
-            self.hidden = true
-        elseif kind == sdlvideo.EVENT_WINDOW_RESTORED or kind == sdlvideo.EVENT_WINDOW_EXPOSED then
-            self.hidden = false
-        end
+--- Takes one SDL3 window event for this window.
+function Native.handle_event(self, kind: integer): nil
+    if kind == sdlvideo.EVENT_WINDOW_PIXEL_SIZE_CHANGED or kind == sdlvideo.EVENT_WINDOW_DISPLAY_SCALE_CHANGED then
+        self.pump:post(|| -> self:refresh())
+    elseif kind == sdlvideo.EVENT_WINDOW_CLOSE_REQUESTED then
+        self.closing = true
+        self.pump:post(|| -> do
+            self.closed = true
+        end)
+    elseif kind == sdlvideo.EVENT_WINDOW_OCCLUDED or kind == sdlvideo.EVENT_WINDOW_MINIMIZED then
+        self.hidden = true
+    elseif kind == sdlvideo.EVENT_WINDOW_RESTORED or kind == sdlvideo.EVENT_WINDOW_EXPOSED then
+        self.hidden = false
     end
+end
 
-    --- Runs passes until one has come: drains the queue, then waits for the
-    --- frame deadline unless the window is hidden.
-    function drive(self): nil
-        while not self.pump.ready do
-            sdlruntime.pump()
-            if self.closing then
-                self.pump:pass(0)
-            elseif self.hidden then
-                coroutine.sleep(HIDDEN_SLEEP)
+--- Runs passes until one has come: drains the queue, then waits for the
+--- frame deadline unless the window is hidden.
+function Native.drive(self): nil
+    while not self.pump.ready do
+        sdlruntime.pump()
+        if self.closing then
+            self.pump:pass(0)
+        elseif self.hidden then
+            coroutine.sleep(HIDDEN_SLEEP)
+        else
+            local now = os.monotonic()
+            if now >= self.deadline then
+                self.pump:pass((now - self.last) / 1000)
+                self.last = now
+                self.deadline = math.max(self.deadline + self.period, now)
             else
-                local now = os.monotonic()
-                if now >= self.deadline then
-                    self.pump:pass((now - self.last) / 1000)
-                    self.last = now
-                    self.deadline = math.max(self.deadline + self.period, now)
-                else
-                    coroutine.sleep(math.min(self.deadline - now, MAX_SLEEP))
-                end
+                coroutine.sleep(math.min(self.deadline - now, MAX_SLEEP))
             end
         end
     end
+end
 
-    function nextFrame(borrows self): number?
-        return self.pump:next(self, || -> self:drive())
+function Native.nextFrame(borrows self): number?
+    return self.pump:next(self, || -> self:drive())
+end
+
+function Native.frames(borrows self): types.FrameSource borrows (self)
+    return function(): number?
+        return self:nextFrame()
     end
+end
 
-    function frames(borrows self): types.FrameSource borrows (self)
-        return function(): number?
-            return self:nextFrame()
-        end
+function Native.shutdown(borrows self): nil
+    self.closed = true
+    local unroute = self.unroute
+    if unroute ~= nil then
+        self.unroute = nil
+        unroute()
     end
-
-    function shutdown(borrows self): nil
-        self.closed = true
-        local unroute = self.unroute
-        if unroute ~= nil then
-            self.unroute = nil
-            unroute()
-        end
-        local registration = self.registration
-        if registration ~= nil then
-            self.registration = nil
-            registration:unregister()
-        end
+    local registration = self.registration
+    if registration ~= nil then
+        self.registration = nil
+        registration:unregister()
     end
 end
 

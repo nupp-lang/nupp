@@ -183,10 +183,10 @@ local record Explain
     --- Diagnostic code to explain.
     @cli(positional = "CODE")
     code: string?
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Explain.run(self): integer
+    return run(self)
 end
 
 function Explain.reportSchema(): any

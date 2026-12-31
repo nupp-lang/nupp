@@ -21,9 +21,10 @@ end
 
 export record Name is internal.value.WireField
     @readonly name: string
-    function diagnosticlabel(self): string
-        return self.name
-    end
+end
+
+function Name.diagnosticlabel(self): string
+    return self.name
 end
 
 --- A map entry, whose key is itself a document.
@@ -57,164 +58,164 @@ export record Document
     @private @readonly elements: {Document}
     @private @readonly fields: {Entry}
     @private @readonly source: internal.value.Context?
+end
 
-    --- Returns how many values the document holds directly.
-    ---
-    --- A structure or union counts its members, a map its entries, and a
-    --- list or tuple its elements. A boundary counts its contents as one,
-    --- and any other kind returns 0.
-    --- @return the count
-    function size(self): integer
-        if self.kind == "structure" or self.kind == "union" then
-            return #self.fields
-        elseif self.kind == "map" then
-            return #(self.entries as {MapEntry})
-        else
-            return #self.elements
+--- Returns how many values the document holds directly.
+---
+--- A structure or union counts its members, a map its entries, and a
+--- list or tuple its elements. A boundary counts its contents as one,
+--- and any other kind returns 0.
+--- @return the count
+function Document.size(self): integer
+    if self.kind == "structure" or self.kind == "union" then
+        return #self.fields
+    elseif self.kind == "map" then
+        return #(self.entries as {MapEntry})
+    else
+        return #self.elements
+    end
+end
+
+--- Returns the element at a position in a list or tuple.
+--- @param index the 1-based position
+--- @return the element
+--- @raises string when no element is at the index
+function Document.at(self, index: integer): Document
+    local value = self.elements[index]
+    if value == nil then
+        error("document index out of range", 2)
+    end
+
+    return value
+end
+
+--- Finds the member of a structure or union by name.
+---
+--- Any other kind has no members, so it returns nil.
+--- @param name the member name
+--- @return the member's value, or nil when no member has the name
+function Document.get(self, name: string): Document?
+    for _, field in ipairs(self.fields) do
+        if field.name == name then
+            return field.value
         end
     end
 
-    --- Returns the element at a position in a list or tuple.
-    --- @param index the 1-based position
-    --- @return the element
-    --- @raises string when no element is at the index
-    function at(self, index: integer): Document
-        local value = self.elements[index]
-        if value == nil then
-            error("document index out of range", 2)
-        end
+    return nil
+end
 
-        return value
-    end
+--- Returns the string a `string` document holds.
+--- @raises string when the document is not a string
+function Document.string(self): string
+    assert(self.kind == "string", "document is not a string")
+    return self.text as string
+end
 
-    --- Finds the member of a structure or union by name.
-    ---
-    --- Any other kind has no members, so it returns nil.
-    --- @param name the member name
-    --- @return the member's value, or nil when no member has the name
-    function get(self, name: string): Document?
-        for _, field in ipairs(self.fields) do
-            if field.name == name then
-                return field.value
-            end
-        end
+--- Returns the lexeme a `numbertoken` document holds.
+--- @return the number as it was written
+--- @raises string when the document is not a number token
+function Document.numbertoken(self): string
+    assert(self.kind == "numbertoken", "document is not a number token")
+    return self.text as string
+end
 
-        return nil
-    end
+--- Returns the value a `bool` document holds.
+--- @raises string when the document is not a boolean
+function Document.bool(self): boolean
+    assert(self.kind == "bool", "document is not a boolean")
+    return self.flag as boolean
+end
 
-    --- Returns the string a `string` document holds.
-    --- @raises string when the document is not a string
-    function string(self): string
-        assert(self.kind == "string", "document is not a string")
-        return self.text as string
-    end
+--- Returns the fixed-width integer an `integer` document holds.
+--- @return the integer's decimal digits, width, and signedness
+--- @raises string when the document is not an integer
+function Document.integer(self): internal.value.Integer
+    assert(self.kind == "integer", "document is not an integer")
+    return self.integerValue as internal.value.Integer
+end
 
-    --- Returns the lexeme a `numbertoken` document holds.
-    --- @return the number as it was written
-    --- @raises string when the document is not a number token
-    function numbertoken(self): string
-        assert(self.kind == "numbertoken", "document is not a number token")
-        return self.text as string
-    end
+--- Returns the exact decimal a `decimal` document holds.
+--- @return the decimal's coefficient and exponent
+--- @raises string when the document is not a decimal
+function Document.decimal(self): internal.value.Decimal
+    assert(self.kind == "decimal", "document is not a decimal")
+    return self.decimalValue as internal.value.Decimal
+end
 
-    --- Returns the value a `bool` document holds.
-    --- @raises string when the document is not a boolean
-    function bool(self): boolean
-        assert(self.kind == "bool", "document is not a boolean")
-        return self.flag as boolean
-    end
+--- Returns the float a `float` document holds.
+--- @return the float's value and width
+--- @raises string when the document is not a float
+function Document.float(self): internal.value.Float
+    assert(self.kind == "float", "document is not a float")
+    return self.floatValue as internal.value.Float
+end
 
-    --- Returns the fixed-width integer an `integer` document holds.
-    --- @return the integer's decimal digits, width, and signedness
-    --- @raises string when the document is not an integer
-    function integer(self): internal.value.Integer
-        assert(self.kind == "integer", "document is not an integer")
-        return self.integerValue as internal.value.Integer
-    end
+--- Returns the binary data a `bytes` document holds.
+--- @return the data as a string
+--- @raises string when the document is not bytes
+function Document.bytes(self): string
+    assert(self.kind == "bytes", "document is not bytes")
+    return self.text as string
+end
 
-    --- Returns the exact decimal a `decimal` document holds.
-    --- @return the decimal's coefficient and exponent
-    --- @raises string when the document is not a decimal
-    function decimal(self): internal.value.Decimal
-        assert(self.kind == "decimal", "document is not a decimal")
-        return self.decimalValue as internal.value.Decimal
-    end
+--- Returns the integer a `biginteger` document holds.
+--- @return the integer's decimal text
+--- @raises string when the document is not a big integer
+function Document.biginteger(self): string
+    assert(self.kind == "biginteger", "document is not a big integer")
+    return self.text as string
+end
 
-    --- Returns the float a `float` document holds.
-    --- @return the float's value and width
-    --- @raises string when the document is not a float
-    function float(self): internal.value.Float
-        assert(self.kind == "float", "document is not a float")
-        return self.floatValue as internal.value.Float
-    end
+--- Returns the timestamp a `timestamp` document holds.
+--- @raises string when the document is not a timestamp
+function Document.timestamp(self): internal.value.Timestamp
+    assert(self.kind == "timestamp", "document is not a timestamp")
+    return self.time as internal.value.Timestamp
+end
 
-    --- Returns the binary data a `bytes` document holds.
-    --- @return the data as a string
-    --- @raises string when the document is not bytes
-    function bytes(self): string
-        assert(self.kind == "bytes", "document is not bytes")
-        return self.text as string
-    end
+--- Returns a snapshot of the atom an `atom` document holds.
+---
+--- Each call returns a new snapshot, so the document keeps its own.
+--- @raises string when the document is not an atom
+function Document.atom(self): internal.value.Atom
+    assert(self.kind == "atom", "document is not an atom")
+    return (self.atomValue as internal.value.Atom):snapshot()
+end
 
-    --- Returns the integer a `biginteger` document holds.
-    --- @return the integer's decimal text
-    --- @raises string when the document is not a big integer
-    function biginteger(self): string
-        assert(self.kind == "biginteger", "document is not a big integer")
-        return self.text as string
-    end
+--- Returns the entry at a position in a `map` document.
+--- @param index the 1-based position
+--- @return the entry
+--- @raises string when the document is not a map
+--- @raises string when no entry is at the index
+function Document.entry(self, index: integer): MapEntry
+    assert(self.kind == "map", "document is not a map")
+    return (assert((self.entries as {MapEntry})[index], "document entry out of range"))
+end
 
-    --- Returns the timestamp a `timestamp` document holds.
-    --- @raises string when the document is not a timestamp
-    function timestamp(self): internal.value.Timestamp
-        assert(self.kind == "timestamp", "document is not a timestamp")
-        return self.time as internal.value.Timestamp
-    end
+--- Returns the member at a position in a `structure` or `union` document.
+--- @param index the 1-based position
+--- @return the member
+--- @raises string when the document is neither a structure nor a union
+--- @raises string when no member is at the index
+function Document.field(self, index: integer): Entry
+    assert(self.kind == "structure" or self.kind == "union", "document has no named members")
+    return (assert(self.fields[index], "document member out of range"))
+end
 
-    --- Returns a snapshot of the atom an `atom` document holds.
-    ---
-    --- Each call returns a new snapshot, so the document keeps its own.
-    --- @raises string when the document is not an atom
-    function atom(self): internal.value.Atom
-        assert(self.kind == "atom", "document is not an atom")
-        return (self.atomValue as internal.value.Atom):snapshot()
-    end
+--- Returns the contents of a `document` boundary.
+--- @raises string when the document is not a boundary
+function Document.document(self): Document
+    assert(self.kind == "document", "document is not a boundary")
+    return self.elements[1]
+end
 
-    --- Returns the entry at a position in a `map` document.
-    --- @param index the 1-based position
-    --- @return the entry
-    --- @raises string when the document is not a map
-    --- @raises string when no entry is at the index
-    function entry(self, index: integer): MapEntry
-        assert(self.kind == "map", "document is not a map")
-        return (assert((self.entries as {MapEntry})[index], "document entry out of range"))
-    end
-
-    --- Returns the member at a position in a `structure` or `union` document.
-    --- @param index the 1-based position
-    --- @return the member
-    --- @raises string when the document is neither a structure nor a union
-    --- @raises string when no member is at the index
-    function field(self, index: integer): Entry
-        assert(self.kind == "structure" or self.kind == "union", "document has no named members")
-        return (assert(self.fields[index], "document member out of range"))
-    end
-
-    --- Returns the contents of a `document` boundary.
-    --- @raises string when the document is not a boundary
-    function document(self): Document
-        assert(self.kind == "document", "document is not a boundary")
-        return self.elements[1]
-    end
-
-    --- Returns the context the document carries.
-    ---
-    --- A decoded document carries the context it was read under, and
-    --- [](serde.document.withcontext) attaches one to any document.
-    --- @return the context, or nil when the document has none
-    function context(self): internal.value.Context?
-        return self.source
-    end
+--- Returns the context the document carries.
+---
+--- A decoded document carries the context it was read under, and
+--- [](serde.document.withcontext) attaches one to any document.
+--- @return the context, or nil when the document has none
+function Document.context(self): internal.value.Context?
+    return self.source
 end
 
 local root = Member(name = "$document")
@@ -224,32 +225,40 @@ local read: function(exclusive reader: internal.value.DocumentReader): Document
 local shared: internal.value.DocumentAdapter<Document>
 
 local record Fields is internal.value.Members<Member, Document>
-    function apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
-        for _, field in ipairs(value.fields) do
-            write(field.value, Member(name = field.name), writer)
-        end
+end
+
+function Fields.apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
+    for _, field in ipairs(value.fields) do
+        write(field.value, Member(name = field.name), writer)
     end
 end
+
 local record Elements is internal.value.Members<Member, Document>
-    function apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
-        for _, child in ipairs(value.elements) do
-            write(child, element, writer)
-        end
+end
+
+function Elements.apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
+    for _, child in ipairs(value.elements) do
+        write(child, element, writer)
     end
 end
+
 local record One is internal.value.Members<Member, Document>
-    function apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
-        write(value, element, writer)
-    end
 end
+
+function One.apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
+    write(value, element, writer)
+end
+
 local one = One()
 local record Entries is internal.value.Members<Member, Document>
-    function apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
-        for _, entry in ipairs(value.entries as {MapEntry}) do
-            writer:writeentry(entry.key, one, entry.value, one)
-        end
+end
+
+function Entries.apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
+    for _, entry in ipairs(value.entries as {MapEntry}) do
+        writer:writeentry(entry.key, one, entry.value, one)
     end
 end
+
 local fields, elements, entries = Fields(), Elements(), Entries()
 
 write = function(borrows value: Document, member: Member, exclusive writer: internal.value.Writer<Member>): nil
@@ -294,31 +303,42 @@ write = function(borrows value: Document, member: Member, exclusive writer: inte
 end
 
 local record AddElement is internal.value.DocumentElement<{Document}>
-    function apply(
-        self,
-        exclusive state: {Document},
-        index: integer,
-        exclusive reader: internal.value.DocumentReader
-    ): nil
-        state[index] = read(reader)
-    end
 end
+
+function AddElement.apply(
+    self,
+    exclusive state: {Document},
+    index: integer,
+    exclusive reader: internal.value.DocumentReader
+): nil
+    state[index] = read(reader)
+end
+
 local record AddField is internal.value.DocumentMember<{Entry}>
-    function apply(self, exclusive state: {Entry}, name: string, exclusive reader: internal.value.DocumentReader): nil
-        state[#state + 1] = Entry(name = name, value = read(reader))
-    end
 end
+
+function AddField.apply(
+    self,
+    exclusive state: {Entry},
+    name: string,
+    exclusive reader: internal.value.DocumentReader
+): nil
+    state[#state + 1] = Entry(name = name, value = read(reader))
+end
+
 local record AddEntry is internal.value.DocumentEntry<{MapEntry}>
-    function apply(
-        self,
-        exclusive state: {MapEntry},
-        exclusive key: internal.value.DocumentReader,
-        exclusive value: internal.value.DocumentReader
-    ): nil
-        local keyValue = read(key)
-        state[#state + 1] = MapEntry(key = keyValue, value = read(value))
-    end
 end
+
+function AddEntry.apply(
+    self,
+    exclusive state: {MapEntry},
+    exclusive key: internal.value.DocumentReader,
+    exclusive value: internal.value.DocumentReader
+): nil
+    local keyValue = read(key)
+    state[#state + 1] = MapEntry(key = keyValue, value = read(value))
+end
+
 local addElement, addField, addEntry = AddElement(), AddField(), AddEntry()
 
 read = function(exclusive reader: internal.value.DocumentReader): Document
@@ -400,37 +420,41 @@ end
 local description = Description(kind = "dynamic", member = root, nullable = true, canread = false, children = {})
 
 local record Contents is internal.value.Adapter<Document, Member>
-    function describe(self, direction: internal.value.Direction): internal.value.Description<Member>
-        return description
-    end
+end
 
-    function write(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
-        write(value, root, writer)
-    end
+function Contents.describe(self, direction: internal.value.Direction): internal.value.Description<Member>
+    return description
+end
 
-    function read(self, exclusive reader: internal.value.Reader<Member>): Document
-        error("document input uses the document contents reader", 2)
-    end
+function Contents.write(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
+    write(value, root, writer)
+end
+
+function Contents.read(self, exclusive reader: internal.value.Reader<Member>): Document
+    error("document input uses the document contents reader", 2)
 end
 
 local record Adapter is internal.value.DocumentAdapter<Document>
-    function discard(self, takes value: Document): nil
-        local _copy = @unsafe own.release(value)
-    end
 
     @readonly binding: internal.value.Binding<Document>
-    function context(self, borrows document: Document): internal.value.Context?
-        return document.source
-    end
-
-    function contents(self): internal.value.Binding<Document>
-        return self.binding
-    end
-
-    function readcontents(self, exclusive reader: internal.value.DocumentReader): Document
-        return read(reader)
-    end
 end
+
+function Adapter.discard(self, takes value: Document): nil
+    local _copy = @unsafe own.release(value)
+end
+
+function Adapter.context(self, borrows document: Document): internal.value.Context?
+    return document.source
+end
+
+function Adapter.contents(self): internal.value.Binding<Document>
+    return self.binding
+end
+
+function Adapter.readcontents(self, exclusive reader: internal.value.DocumentReader): Document
+    return read(reader)
+end
+
 shared = Adapter(binding = internal.value.Bound<Document, Member>(adapter = Contents()))
 
 --- Returns the adapter that reads and writes a [](Document) as its contents.
@@ -595,33 +619,35 @@ end
 
 local record Policy<M is internal.value.Member> is plan.Policy<M>
     @readonly epoch: boolean
-    function name(self, member: M): string
-        return member.name
-    end
+end
 
-    function select(self, member: M, direction: internal.value.Direction): plan.Selection
-        return "traverse"
-    end
+function Policy.name(self, member: M): string
+    return member.name
+end
 
-    function timestamp(self, member: M, borrows value: internal.value.Timestamp): json.values.EncodedValue
-        return self.epoch and json.values.numbertoken(timestamps.formatepoch(value))
-            or json.values.encoded(timestamps.formatdatetime(value))
-    end
+function Policy.select(self, member: M, direction: internal.value.Direction): plan.Selection
+    return "traverse"
+end
 
-    function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): internal.value.Timestamp
-        if kind == "number" then
-            return timestamps.parseepoch(text)
-        else
-            return timestamps.parsedatetime(text)
-        end
+function Policy.timestamp(self, member: M, borrows value: internal.value.Timestamp): json.values.EncodedValue
+    return self.epoch and json.values.numbertoken(timestamps.formatepoch(value))
+        or json.values.encoded(timestamps.formatdatetime(value))
+end
+
+function Policy.parsetimestamp(self, member: M, text: string, kind: "string" | "number"): internal.value.Timestamp
+    if kind == "number" then
+        return timestamps.parseepoch(text)
+    else
+        return timestamps.parsedatetime(text)
     end
 end
 
 local record NameFactory is plan.PolicyFactory
     @readonly epoch: boolean
-    function policy<M is internal.value.Member>(self, member: M): plan.Policy<M>
-        return Policy<M>(epoch = self.epoch)
-    end
+end
+
+function NameFactory.policy<M is internal.value.Member>(self, member: M): plan.Policy<M>
+    return Policy<M>(epoch = self.epoch)
 end
 
 -- Any model's members under their own names, which is what a document's are.

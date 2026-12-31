@@ -27,182 +27,182 @@ export record Output<M is internal.value.Member> is aggregate.Writer<M>
     @private @readonly depth: integer = 0
     @private result: document.Document?
     @private closed: boolean = false
+end
 
-    function live(self): nil
-        assert(not self.closed, "document writer scope has expired")
+function Output.live(self): nil
+    assert(not self.closed, "document writer scope has expired")
+end
+
+function Output.finish(self): document.Document
+    self:live()
+    assert(#self.frames == 0, "unfinished document aggregate")
+    return (assert(self.result, "binding did not emit a value"))
+end
+
+function Output.close(takes self): nil
+    self.closed = true
+end
+
+function Output.include(exclusive self, member: M): boolean
+    self:live()
+    return true
+end
+
+function Output.put(exclusive self, member: M, value: document.Document): nil
+    self:live()
+    if self.source ~= nil and value:context() == nil then
+        value = document.withcontext(value, self.source)
     end
-
-    function finish(self): document.Document
-        self:live()
-        assert(#self.frames == 0, "unfinished document aggregate")
-        return (assert(self.result, "binding did not emit a value"))
-    end
-
-    function close(takes self): nil
-        self.closed = true
-    end
-
-    function include(exclusive self, member: M): boolean
-        self:live()
-        return true
-    end
-
-    function put(exclusive self, member: M, value: document.Document): nil
-        self:live()
-        if self.source ~= nil and value:context() == nil then
-            value = document.withcontext(value, self.source)
-        end
-        local frame = self.frames[#self.frames]
-        if frame == nil then
-            assert(self.result == nil, "binding emitted more than one value")
-            self.result = value
-        elseif frame.kind == "structure" or frame.kind == "union" then
-            assert(not frame.names[member.name], "duplicate logical document member")
-            frame.names[member.name] = true
-            frame.fields[#frame.fields + 1] = document.Entry(name = member.name, value = value)
-        elseif frame.kind == "map" then
-            assert(frame.inEntry, "map value outside an entry")
-            if frame.readingKey then
-                assert(frame.key == nil, "map key emitted more than one value")
-                frame.key = value
-            else
-                local key = assert(frame.key, "map entry has no key or emitted more than one value")
-                frame.entries[#frame.entries + 1] = document.MapEntry(key = key, value = value)
-                frame.key = nil
-            end
+    local frame = self.frames[#self.frames]
+    if frame == nil then
+        assert(self.result == nil, "binding emitted more than one value")
+        self.result = value
+    elseif frame.kind == "structure" or frame.kind == "union" then
+        assert(not frame.names[member.name], "duplicate logical document member")
+        frame.names[member.name] = true
+        frame.fields[#frame.fields + 1] = document.Entry(name = member.name, value = value)
+    elseif frame.kind == "map" then
+        assert(frame.inEntry, "map value outside an entry")
+        if frame.readingKey then
+            assert(frame.key == nil, "map key emitted more than one value")
+            frame.key = value
         else
-            frame.elements[#frame.elements + 1] = value
+            local key = assert(frame.key, "map entry has no key or emitted more than one value")
+            frame.entries[#frame.entries + 1] = document.MapEntry(key = key, value = value)
+            frame.key = nil
         end
+    else
+        frame.elements[#frame.elements + 1] = value
     end
+end
 
-    function writenull(exclusive self, member: M): nil
-        self:put(member, document.null())
-    end
+function Output.writenull(exclusive self, member: M): nil
+    self:put(member, document.null())
+end
 
-    function writebool(exclusive self, member: M, value: boolean): nil
-        self:put(member, document.bool(value))
-    end
+function Output.writebool(exclusive self, member: M, value: boolean): nil
+    self:put(member, document.bool(value))
+end
 
-    function writeinteger(exclusive self, member: M, borrows value: internal.value.Integer): nil
-        self:put(member, document.integer(numbers.integer(value.decimal, value.width, value.signed)))
-    end
+function Output.writeinteger(exclusive self, member: M, borrows value: internal.value.Integer): nil
+    self:put(member, document.integer(numbers.integer(value.decimal, value.width, value.signed)))
+end
 
-    function writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
-        self:put(member, document.float(internal.value.Float(value = numbers.float(value, width, true), width = width)))
-    end
+function Output.writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
+    self:put(member, document.float(internal.value.Float(value = numbers.float(value, width, true), width = width)))
+end
 
-    function writebiginteger(exclusive self, member: M, value: string): nil
-        self:put(member, document.biginteger(value))
-    end
+function Output.writebiginteger(exclusive self, member: M, value: string): nil
+    self:put(member, document.biginteger(value))
+end
 
-    function writedecimal(exclusive self, member: M, borrows value: internal.value.Decimal): nil
-        self:put(
-            member,
-            document.decimal(internal.value.Decimal(coefficient = value.coefficient, exponent = value.exponent))
-        )
-    end
+function Output.writedecimal(exclusive self, member: M, borrows value: internal.value.Decimal): nil
+    self:put(
+        member,
+        document.decimal(internal.value.Decimal(coefficient = value.coefficient, exponent = value.exponent))
+    )
+end
 
-    function writenumbertoken(exclusive self, member: M, value: string): nil
-        self:put(member, document.numbertoken(value))
-    end
+function Output.writenumbertoken(exclusive self, member: M, value: string): nil
+    self:put(member, document.numbertoken(value))
+end
 
-    function writestring(exclusive self, member: M, value: string): nil
-        self:put(member, document.string(value))
-    end
+function Output.writestring(exclusive self, member: M, value: string): nil
+    self:put(member, document.string(value))
+end
 
-    function writebytes(exclusive self, member: M, value: string): nil
-        self:put(member, document.bytes(value))
-    end
+function Output.writebytes(exclusive self, member: M, value: string): nil
+    self:put(member, document.bytes(value))
+end
 
-    function writetimestamp(exclusive self, member: M, borrows value: internal.value.Timestamp): nil
-        self:put(member, document.timestamp(internal.value.Timestamp(seconds = value.seconds, nanos = value.nanos)))
-    end
+function Output.writetimestamp(exclusive self, member: M, borrows value: internal.value.Timestamp): nil
+    self:put(member, document.timestamp(internal.value.Timestamp(seconds = value.seconds, nanos = value.nanos)))
+end
 
-    function writeatom<A is internal.value.Atom>(exclusive self, member: M, borrows value: A): nil
-        self:put(member, document.atom(value))
-    end
+function Output.writeatom<A is internal.value.Atom>(exclusive self, member: M, borrows value: A): nil
+    self:put(member, document.atom(value))
+end
 
-    function writedocument<D>(
-        exclusive self,
-        member: M,
-        borrows value: D,
-        adapter: internal.value.DocumentAdapter<D>
-    ): nil
-        self:put(member, document.boundary(fromContents(adapter, value, self.depth + #self.frames + 1)))
-    end
+function Output.writedocument<D>(
+    exclusive self,
+    member: M,
+    borrows value: D,
+    adapter: internal.value.DocumentAdapter<D>
+): nil
+    self:put(member, document.boundary(fromContents(adapter, value, self.depth + #self.frames + 1)))
+end
 
-    function aggregate<S>(
-        exclusive self,
-        member: M,
-        kind: internal.value.Kind,
-        size: integer?,
-        borrows source: S,
-        emit: internal.value.Members<M, S>
-    ): nil
-        self:live()
-        if self.depth + #self.frames >= 128 then
-            error(errors.Error(code = "limit", message = "document nesting limit exceeded", path = "$", cause = nil), 0)
-        end
-        local frame = Frame(kind = kind)
-        self.frames[#self.frames + 1] = frame
-        emit:apply(source, self)
-        local value: document.Document
-        if kind == "structure" then
-            value = document.object(frame.fields)
-        elseif kind == "union" then
-            assert(#frame.fields == 1, "union requires exactly one alternative")
-            value = document.union(frame.fields[1].name, frame.fields[1].value)
-        elseif kind == "map" then
-            value = document.map(frame.entries)
-        elseif kind == "tuple" then
-            value = document.tuple(frame.elements)
-        else
-            value = document.list(frame.elements)
-        end
-        assert(size == nil or value:size() == size, "wrong aggregate size")
-        table.remove(self.frames)
-        self:put(member, value)
+function Output.aggregate<S>(
+    exclusive self,
+    member: M,
+    kind: internal.value.Kind,
+    size: integer?,
+    borrows source: S,
+    emit: internal.value.Members<M, S>
+): nil
+    self:live()
+    if self.depth + #self.frames >= 128 then
+        error(errors.Error(code = "limit", message = "document nesting limit exceeded", path = "$", cause = nil), 0)
     end
+    local frame = Frame(kind = kind)
+    self.frames[#self.frames + 1] = frame
+    emit:apply(source, self)
+    local value: document.Document
+    if kind == "structure" then
+        value = document.object(frame.fields)
+    elseif kind == "union" then
+        assert(#frame.fields == 1, "union requires exactly one alternative")
+        value = document.union(frame.fields[1].name, frame.fields[1].value)
+    elseif kind == "map" then
+        value = document.map(frame.entries)
+    elseif kind == "tuple" then
+        value = document.tuple(frame.elements)
+    else
+        value = document.list(frame.elements)
+    end
+    assert(size == nil or value:size() == size, "wrong aggregate size")
+    table.remove(self.frames)
+    self:put(member, value)
+end
 
-    function writeentry<K, V>(
-        exclusive self,
-        borrows key: K,
-        keyemit: internal.value.Members<M, K>,
-        borrows value: V,
-        valueemit: internal.value.Members<M, V>
-    ): nil
-        self:live()
-        local frame = assert(self.frames[#self.frames], "entry outside map")
-        assert(frame.kind == "map" and not frame.inEntry, "entry outside map")
-        frame.inEntry, frame.readingKey = true, true
-        keyemit:apply(key, self)
-        assert(frame.key ~= nil, "map key did not emit a value")
-        frame.readingKey = false
-        local before = #frame.entries
-        valueemit:apply(value, self)
-        assert(#frame.entries == before + 1, "map entry did not emit a value")
-        frame.inEntry = false
-    end
+function Output.writeentry<K, V>(
+    exclusive self,
+    borrows key: K,
+    keyemit: internal.value.Members<M, K>,
+    borrows value: V,
+    valueemit: internal.value.Members<M, V>
+): nil
+    self:live()
+    local frame = assert(self.frames[#self.frames], "entry outside map")
+    assert(frame.kind == "map" and not frame.inEntry, "entry outside map")
+    frame.inEntry, frame.readingKey = true, true
+    keyemit:apply(key, self)
+    assert(frame.key ~= nil, "map key did not emit a value")
+    frame.readingKey = false
+    local before = #frame.entries
+    valueemit:apply(value, self)
+    assert(#frame.entries == before + 1, "map entry did not emit a value")
+    frame.inEntry = false
+end
 
-    function writeunknown<F is internal.value.WireField, D>(
-        exclusive self,
-        field: F,
-        borrows value: D,
-        adapter: internal.value.DocumentAdapter<D>
-    ): nil
-        self:live()
-        if not (field is document.Name) then
-            error("wire field needs an explicit logical identity mapping", 2)
-        end
-        local frame = assert(self.frames[#self.frames], "unknown field outside structure")
-        assert(frame.kind == "structure" or frame.kind == "union", "unknown field outside structure")
-        local name = (field as document.Name).name
-        assert(not frame.names[name], "unknown field collides with a logical member")
-        frame.names[name] = true
-        frame.fields[
-            #frame.fields + 1
-        ] = document.Entry(name = name, value = fromContents(adapter, value, self.depth + #self.frames))
+function Output.writeunknown<F is internal.value.WireField, D>(
+    exclusive self,
+    field: F,
+    borrows value: D,
+    adapter: internal.value.DocumentAdapter<D>
+): nil
+    self:live()
+    if not (field is document.Name) then
+        error("wire field needs an explicit logical identity mapping", 2)
     end
+    local frame = assert(self.frames[#self.frames], "unknown field outside structure")
+    assert(frame.kind == "structure" or frame.kind == "union", "unknown field outside structure")
+    local name = (field as document.Name).name
+    assert(not frame.names[name], "unknown field collides with a logical member")
+    frame.names[name] = true
+    frame.fields[
+        #frame.fields + 1
+    ] = document.Entry(name = name, value = fromContents(adapter, value, self.depth + #self.frames))
 end
 
 Output.writestruct = aggregate.Writer.writestruct
@@ -214,15 +214,16 @@ Output.writemap = aggregate.Writer.writemap
 local record Capture<T> is internal.value.Consumer<T, T, document.Document>
     @readonly context: internal.value.Context?
     @readonly depth: integer = 0
-    function apply<M is internal.value.Member>(
-        self,
-        adapter: internal.value.Adapter<T, M>,
-        borrows value: T
-    ): document.Document
-        local writer = Output<M>(source = self.context, depth = self.depth)
-        adapter:write(value, writer)
-        return writer:finish()
-    end
+end
+
+function Capture.apply<M is internal.value.Member>(
+    self,
+    adapter: internal.value.Adapter<T, M>,
+    borrows value: T
+): document.Document
+    local writer = Output<M>(source = self.context, depth = self.depth)
+    adapter:write(value, writer)
+    return writer:finish()
 end
 
 fromContents = function<D>(

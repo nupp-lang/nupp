@@ -101,17 +101,6 @@ local record TaskImpl
     _after: any
     _times: inspection.Times?
     inspectionId: integer?
-
-    --- Waits for the child and returns exactly the values its function returned.
-    await: function(TaskImpl): ...any
-
-    --- Whether the child has settled and its reply has reached this Lua state.
-    isdone: @nosuspend function(TaskImpl): boolean
-
-    status: @nosuspend function(TaskImpl): string
-    inspect: function(TaskImpl): inspection.TaskSnapshot
-
-    cancel: @nosuspend function(TaskImpl, string?): boolean
 end
 
 type workers.Scope = contracts.Scope
@@ -303,13 +292,13 @@ local function submit(entry: Submission): nil
     tasks[#tasks + 1] = entry
 end
 
-function TaskImpl:isdone(): boolean
+function TaskImpl.isdone(self): boolean
     return self._state == "done" or self._state == "failed" or self._state == "cancelled"
 end
 
 TaskImpl.isdone = TaskImpl.isdone as any
 
-function TaskImpl:status(): string
+function TaskImpl.status(self): string
     return self._state
 end
 
@@ -326,11 +315,11 @@ local function describe(task: TaskImpl, captured: number?): inspection.TaskSnaps
     )
 end
 
-function TaskImpl:inspect(): inspection.TaskSnapshot
+function TaskImpl.inspect(self): inspection.TaskSnapshot
     return describe(self, inspection.now())
 end
 
-function TaskImpl:cancel(reason: string?): boolean
+function TaskImpl.cancel(self, reason: string?): boolean
     if self:isdone() or self._requested then
         return false
     end
@@ -431,7 +420,7 @@ end
 
 workers.settle = settleForScope
 
-function TaskImpl:await(): ...any
+function TaskImpl.await(self): ...any
     self._observed = true
     awaitSettlement(self)
     leave(self)

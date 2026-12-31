@@ -22,67 +22,67 @@ export record Entry is types.Pad
 
     --- The provider's answer for a button.
     readButton: function(which: types.Button): boolean
+end
 
-    function axis(borrows self, which: types.Axis): number
-        return self.readAxis(which)
-    end
+function Entry.axis(borrows self, which: types.Axis): number
+    return self.readAxis(which)
+end
 
-    function button(borrows self, which: types.Button): boolean
-        return self.readButton(which)
-    end
+function Entry.button(borrows self, which: types.Button): boolean
+    return self.readButton(which)
 end
 
 --- The slots, and the bus that carries their events.
 export record Slots
     events: events.MessageBus<integer>
     entries: {[integer]: Entry}
+end
 
-    --- Adds a pad in the lowest free slot and emits `Connected`.
-    function add(
-        self,
-        name: string,
-        readAxis: function(which: types.Axis): number,
-        readButton: function(which: types.Button): boolean
-    ): Entry
-        local slot: integer = 1
-        while self.entries[slot] ~= nil do
-            slot = slot + 1
-        end
-        local entry = Entry(slot = slot, name = name, readAxis = readAxis, readButton = readButton)
-        self.entries[slot] = entry
-        self.events:emit(slot, types.Connected, slot = slot, name = name)
-
-        return entry
+--- Adds a pad in the lowest free slot and emits `Connected`.
+function Slots.add(
+    self,
+    name: string,
+    readAxis: function(which: types.Axis): number,
+    readButton: function(which: types.Button): boolean
+): Entry
+    local slot: integer = 1
+    while self.entries[slot] ~= nil do
+        slot = slot + 1
     end
+    local entry = Entry(slot = slot, name = name, readAxis = readAxis, readButton = readButton)
+    self.entries[slot] = entry
+    self.events:emit(slot, types.Connected, slot = slot, name = name)
 
-    --- Frees `slot` and emits `Disconnected`. Nothing happens for a free slot.
-    function remove(self, slot: integer): nil
-        if self.entries[slot] == nil then
-            return
-        end
-        self.entries[slot] = nil
-        self.events:emit(slot, types.Disconnected, slot = slot)
-    end
+    return entry
+end
 
-    --- Emits a button edge for the pad in `slot`, if there is one.
-    function press(self, slot: integer, button: types.Button, down: boolean): nil
-        if self.entries[slot] == nil then
-            return
-        end
-        if down then
-            self.events:emit(slot, types.ButtonDown, slot = slot, button = button)
-        else
-            self.events:emit(slot, types.ButtonUp, slot = slot, button = button)
-        end
+--- Frees `slot` and emits `Disconnected`. Nothing happens for a free slot.
+function Slots.remove(self, slot: integer): nil
+    if self.entries[slot] == nil then
+        return
     end
+    self.entries[slot] = nil
+    self.events:emit(slot, types.Disconnected, slot = slot)
+end
 
-    --- Emits an axis change for the pad in `slot`, if there is one.
-    function move(self, slot: integer, axis: types.Axis, value: number): nil
-        if self.entries[slot] == nil then
-            return
-        end
-        self.events:emit(slot, types.AxisMoved, slot = slot, axis = axis, value = value)
+--- Emits a button edge for the pad in `slot`, if there is one.
+function Slots.press(self, slot: integer, button: types.Button, down: boolean): nil
+    if self.entries[slot] == nil then
+        return
     end
+    if down then
+        self.events:emit(slot, types.ButtonDown, slot = slot, button = button)
+    else
+        self.events:emit(slot, types.ButtonUp, slot = slot, button = button)
+    end
+end
+
+--- Emits an axis change for the pad in `slot`, if there is one.
+function Slots.move(self, slot: integer, axis: types.Axis, value: number): nil
+    if self.entries[slot] == nil then
+        return
+    end
+    self.events:emit(slot, types.AxisMoved, slot = slot, axis = axis, value = value)
 end
 
 --- The open subsystem a program holds: the slots, and what the provider
@@ -93,27 +93,27 @@ export record Handle is types.Pads
 
     --- What closing the handle releases, or nil.
     release: (function(): nil)?
+end
 
-    function get(borrows self, slot: integer): types.Pad?
-        return self.slotTable.entries[slot]
+function Handle.get(borrows self, slot: integer): types.Pad?
+    return self.slotTable.entries[slot]
+end
+
+function Handle.slots(borrows self): {integer}
+    local result: {integer} = {}
+    for slot in pairs(self.slotTable.entries) do
+        result[#result + 1] = slot
     end
+    table.sort(result)
 
-    function slots(borrows self): {integer}
-        local result: {integer} = {}
-        for slot in pairs(self.slotTable.entries) do
-            result[#result + 1] = slot
-        end
-        table.sort(result)
+    return result
+end
 
-        return result
-    end
-
-    function close(takes self): nil
-        local release = self.release
-        if release ~= nil then
-            self.release = nil
-            release()
-        end
+function Handle.close(takes self): nil
+    local release = self.release
+    if release ~= nil then
+        self.release = nil
+        release()
     end
 end
 

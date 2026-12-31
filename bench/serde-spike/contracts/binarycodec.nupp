@@ -7,10 +7,12 @@ import serde.adapters
 import serde.document
 
 local record Numbers is binarycodec.Policy
-    function number<M is serde.Member>(self, member: M): integer
-        return member.index or 1
-    end
 end
+
+function Numbers.number<M is serde.Member>(self, member: M): integer
+    return member.index or 1
+end
+
 local policy = Numbers()
 local binary = binarycodec.codec(policy)
 local record Packet
@@ -62,52 +64,58 @@ assert(not pcall(binary.decode, binary, binding, example.binary.encode({entries[
 local record IndexField<T, S is own.Closeable, M is serde.Member> is adapters.FieldConsumer<T, S, M, nil>
     @readonly layout: adapters.Layout<M>
     @readonly required: boolean
-    function apply<V is own.Copyable>(
-        self,
-        member: M,
-        has: adapters.Has<T>,
-        get: adapters.Get<T, V>,
-        set: adapters.Set<S, V>,
-        adapter: serde.Adapter<V, M>,
-        fallback: (function(): V)?
-    ): nil
-        if fallback ~= nil then
-            self.layout:adddefault(member, adapter, fallback)
-        else
-            self.layout:add(member, adapter, self.required)
-        end
+end
+
+function IndexField.apply<V is own.Copyable>(
+    self,
+    member: M,
+    has: adapters.Has<T>,
+    get: adapters.Get<T, V>,
+    set: adapters.Set<S, V>,
+    adapter: serde.Adapter<V, M>,
+    fallback: (function(): V)?
+): nil
+    if fallback ~= nil then
+        self.layout:adddefault(member, adapter, fallback)
+    else
+        self.layout:add(member, adapter, self.required)
     end
 end
+
 local record IndexStructure<
     T,
     M is serde.Member
 > is adapters.StructureConsumer<T, M, serde.Binding<adapters.IndexedValue>>
-    function apply<S is own.Closeable>(
-        self,
-        member: M,
-        fields: const{adapters.Field<T, S, M>},
-        construction: adapters.Construction<T, S>,
-        unknown: serde.UnknownConsumer<S>,
-        additional: serde.Members<M, T>?
-    ): serde.Binding<adapters.IndexedValue>
-        assert(additional == nil, "this indexed fixture needs fixed known fields")
-        local layout = adapters.layout(member)
-        for _, field in ipairs(fields) do
-            field:accept(IndexField<T, S, M>(layout = layout, required = field.required))
-        end
+end
 
-        return layout:binding()
+function IndexStructure.apply<S is own.Closeable>(
+    self,
+    member: M,
+    fields: const{adapters.Field<T, S, M>},
+    construction: adapters.Construction<T, S>,
+    unknown: serde.UnknownConsumer<S>,
+    additional: serde.Members<M, T>?
+): serde.Binding<adapters.IndexedValue>
+    assert(additional == nil, "this indexed fixture needs fixed known fields")
+    local layout = adapters.layout(member)
+    for _, field in ipairs(fields) do
+        field:accept(IndexField<T, S, M>(layout = layout, required = field.required))
     end
+
+    return layout:binding()
 end
+
 local record IndexBinding<T> is serde.Consumer<T, nil, serde.Binding<adapters.IndexedValue>>
-    function apply<M is serde.Member>(
-        self,
-        adapter: serde.Adapter<T, M>,
-        borrows state: nil
-    ): serde.Binding<adapters.IndexedValue>
-        return assert(adapters.inspect(adapter, IndexStructure<T, M>()))
-    end
 end
+
+function IndexBinding.apply<M is serde.Member>(
+    self,
+    adapter: serde.Adapter<T, M>,
+    borrows state: nil
+): serde.Binding<adapters.IndexedValue>
+    return assert(adapters.inspect(adapter, IndexStructure<T, M>()))
+end
+
 -- Declaration bindings wrap their structure adapter, so use a separately owned
 -- model for inspectable record/indexed access below.
 local record Member is serde.Member
@@ -130,40 +138,48 @@ local record Builder is own.Closeable
     name: string?
     blob: string?
     unknown: {Captured} = {}
-    function close(takes self): nil
-    end
 end
-local record Construction is adapters.Construction<Envelope, Builder>
-    function begin(self): Builder
-        return Builder()
-    end
 
-    function finish(self, takes state: Builder): Envelope
-        local owned: Builder = state
-        local value = Envelope(name = assert(owned.name), blob = assert(owned.blob), unknown = owned.unknown)
-        owned:close()
-        return value
-    end
+function Builder.close(takes self): nil
 end
+
+local record Construction is adapters.Construction<Envelope, Builder>
+end
+
+function Construction.begin(self): Builder
+    return Builder()
+end
+
+function Construction.finish(self, takes state: Builder): Envelope
+    local owned: Builder = state
+    local value = Envelope(name = assert(owned.name), blob = assert(owned.blob), unknown = owned.unknown)
+    owned:close()
+    return value
+end
+
 local record Unknown is serde.UnknownConsumer<Builder>
-    function apply<F is serde.WireField>(
-        self,
-        exclusive state: Builder,
-        identity: F,
-        exclusive reader: serde.UnknownReader
-    ): nil
-        state.unknown[
-            #state.unknown + 1
-        ] = Captured(field = example.binary.identity(identity), value = reader:capturevalue(document.adapter()))
-    end
 end
+
+function Unknown.apply<F is serde.WireField>(
+    self,
+    exclusive state: Builder,
+    identity: F,
+    exclusive reader: serde.UnknownReader
+): nil
+    state.unknown[
+        #state.unknown + 1
+    ] = Captured(field = example.binary.identity(identity), value = reader:capturevalue(document.adapter()))
+end
+
 local record Additional is serde.Members<Member, Envelope>
-    function apply(self, borrows value: Envelope, exclusive writer: serde.Writer<Member>): nil
-        for _, entry in ipairs(value.unknown) do
-            writer:writeunknown(entry.field, entry.value, document.adapter())
-        end
+end
+
+function Additional.apply(self, borrows value: Envelope, exclusive writer: serde.Writer<Member>): nil
+    for _, entry in ipairs(value.unknown) do
+        writer:writeunknown(entry.field, entry.value, document.adapter())
     end
 end
+
 local fields: {adapters.Field<Envelope, Builder, Member>} = {
     adapters.field<Envelope, Builder, string, Member>(
         name,
@@ -218,15 +234,17 @@ local wrongWire = example.binary.Entry(field = example.binary.Field(number = 1, 
 assert(not pcall(binary.decode, binary, opened, example.binary.encode({wrongWire, second})))
 
 local record Skip is serde.UnknownConsumer<Builder>
-    function apply<F is serde.WireField>(
-        self,
-        exclusive state: Builder,
-        field: F,
-        exclusive reader: serde.UnknownReader
-    ): nil
-        reader:skipvalue()
-    end
 end
+
+function Skip.apply<F is serde.WireField>(
+    self,
+    exclusive state: Builder,
+    field: F,
+    exclusive reader: serde.UnknownReader
+): nil
+    reader:skipvalue()
+end
+
 local skipping = serde.Bound<Envelope, Member>(adapter = adapters.structure(root, fields, Construction(), Skip(), nil))
 local skipped = binary:decode(skipping, example.binary.encode({future, first, second}))
 assert(skipped.name == envelope.name and #skipped.unknown == 0)

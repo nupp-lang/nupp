@@ -217,10 +217,10 @@ local record Fixpoint
 
     --- Print the JSON Schema of JSON output and exit.
     schema: boolean = false
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Fixpoint.run(self): integer
+    return run(self)
 end
 
 function Fixpoint.reportSchema(): any

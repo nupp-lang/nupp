@@ -14,13 +14,16 @@ export interface Benchmark<R> is Runnable
 
     verifyResult: function(self, result: R): boolean
 
-    function innerBenchmarkLoop(self, innerIterations: integer): boolean
-        for _ = 1, innerIterations do
-            if not self:verifyResult(self:benchmark()) then
-                return false
-            end
-        end
+    innerBenchmarkLoop: function(self, innerIterations: integer): boolean
+end
 
-        return true
+@default
+function Benchmark.innerBenchmarkLoop(self, innerIterations: integer): boolean
+    for _ = 1, innerIterations do
+        if not self:verifyResult(self:benchmark()) then
+            return false
+        end
     end
+
+    return true
 end

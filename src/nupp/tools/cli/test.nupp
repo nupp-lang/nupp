@@ -524,43 +524,43 @@ local record Test
     --- Arguments owned by the selected test command.
     @cli(remainder = true, value = "ARG")
     arguments: {string} = {}
+end
 
-    function run(self): integer
-        if self.arguments[1] == "--internal-runner" then
-            local runnerArguments: {string} = {}
-            for index = 2, #self.arguments do
-                runnerArguments[#runnerArguments + 1] = self.arguments[index]
-            end
-            return testrunner.run(runnerArguments)
+function Test.run(self): integer
+    if self.arguments[1] == "--internal-runner" then
+        local runnerArguments: {string} = {}
+        for index = 2, #self.arguments do
+            runnerArguments[#runnerArguments + 1] = self.arguments[index]
         end
-        if self.coverageOut ~= nil and not self.coverage then
-            return usageError("--coverage-out requires --coverage")
-        elseif self.debug and self.coverage then
-            return usageError("--debug and --coverage each need a run of their own")
-        elseif self.reportJson and not self.coverage then
-            return usageError("--report-json requires --coverage")
-        elseif self.reportJson and #self.arguments > 0 then
-            return usageError("--report-json does not run tests or accept test arguments")
-        end
-        local colorCode = applyTestColor(self.arguments)
-        if colorCode ~= nil then
-            return colorCode
-        end
-        local asJson = asksForJson(self.arguments)
-        local directory, rootProblem = projectroot.choose(self.root, asJson or self.reportJson)
-        if directory == nil then
-            return usageError(tostring(rootProblem))
-        end
-        if self.coverage then
-            return runCoverage(directory, self)
-        end
-
-        if self.debug then
-            return runDebugged(directory, self, asJson)
-        end
-
-        return runTests(directory, self.arguments, asJson)
+        return testrunner.run(runnerArguments)
     end
+    if self.coverageOut ~= nil and not self.coverage then
+        return usageError("--coverage-out requires --coverage")
+    elseif self.debug and self.coverage then
+        return usageError("--debug and --coverage each need a run of their own")
+    elseif self.reportJson and not self.coverage then
+        return usageError("--report-json requires --coverage")
+    elseif self.reportJson and #self.arguments > 0 then
+        return usageError("--report-json does not run tests or accept test arguments")
+    end
+    local colorCode = applyTestColor(self.arguments)
+    if colorCode ~= nil then
+        return colorCode
+    end
+    local asJson = asksForJson(self.arguments)
+    local directory, rootProblem = projectroot.choose(self.root, asJson or self.reportJson)
+    if directory == nil then
+        return usageError(tostring(rootProblem))
+    end
+    if self.coverage then
+        return runCoverage(directory, self)
+    end
+
+    if self.debug then
+        return runDebugged(directory, self, asJson)
+    end
+
+    return runTests(directory, self.arguments, asJson)
 end
 
 function Test.reportSchema(): any

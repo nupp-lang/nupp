@@ -25,11 +25,12 @@ end
 
 export record Budget
     values: integer = 0
-    function step(self, path: string): nil
-        self.values += 1
-        if self.values > 1000000 then
-            error(errors.Error(code = "limit", message = "value limit exceeded", path = path, cause = nil), 0)
-        end
+end
+
+function Budget.step(self, path: string): nil
+    self.values += 1
+    if self.values > 1000000 then
+        error(errors.Error(code = "limit", message = "value limit exceeded", path = path, cause = nil), 0)
     end
 end
 
@@ -42,16 +43,16 @@ end
 export record Out
     @readonly parts: {string}
     count: integer = 0
+end
 
-    function put(self, text: string): nil
-        local count = self.count + 1
-        self.count = count
-        self.parts[count] = text
-    end
+function Out.put(self, text: string): nil
+    local count = self.count + 1
+    self.count = count
+    self.parts[count] = text
+end
 
-    function text(self): string
-        return table.concat(self.parts, "", 1, self.count)
-    end
+function Out.text(self): string
+    return table.concat(self.parts, "", 1, self.count)
 end
 
 --- A fresh, empty output.

@@ -4,10 +4,13 @@ import bytes.span.{ByteWriteSpan}
 
 export interface Stream is io.Writer
     --- Takes the context into a scalar writer, loading its adapter on demand.
-    @override
-    function scalar(takes self): affine(io.ScalarWriter)
-        return scalars.writer(self)
-    end
+    scalar: function(takes self): affine(io.ScalarWriter)
+end
+
+@default
+@override
+function Stream.scalar(takes self): affine(io.ScalarWriter)
+    return scalars.writer(self)
 end
 
 --- A running checksum. As a writer it accepts every byte it is given, so `write`

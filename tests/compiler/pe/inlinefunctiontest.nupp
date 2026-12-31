@@ -217,14 +217,14 @@ local closed: integer = 0
 
 local record Resource
     id: integer
+end
 
-    constructor(self, id: integer): affine(Resource, Resource.destroy)
-        self.id = id
-    end
+function Resource.constructor(self, id: integer): affine(Resource, Resource.destroy)
+    self.id = id
+end
 
-    function destroy(takes self): nil
-        closed = closed * 10 + self.id
-    end
+function Resource.destroy(takes self): nil
+    closed = closed * 10 + self.id
 end
 
 @inline

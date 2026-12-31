@@ -75,10 +75,12 @@ assert(
 
 local record Custom is types.Debug
     value: integer
-    function debug(self): string
-        return "CUSTOM(" .. self.value .. ")"
-    end
 end
+
+function Custom.debug(self): string
+    return "CUSTOM(" .. self.value .. ")"
+end
+
 local record Nested
     custom: Custom
     list: {Custom}

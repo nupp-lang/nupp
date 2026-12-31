@@ -1,14 +1,14 @@
 local namespace = {}
 record namespace.Counter
     value: integer
+end
 
-    constructor(self, value: integer)
-        self.value = value
-    end
+function namespace.Counter.constructor(self, value: integer)
+    self.value = value
+end
 
-    function copy(self): namespace.Counter
-        return namespace.Counter(self.value)
-    end
+function namespace.Counter.copy(self): namespace.Counter
+    return namespace.Counter(self.value)
 end
 
 local first = namespace.Counter(4)

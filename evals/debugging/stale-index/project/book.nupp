@@ -9,56 +9,56 @@ end
 export record Book
     contacts: {Contact}
     places: {[string]: integer}
+end
 
-    function add(self, name: string, number: string): nil
-        self.contacts[#self.contacts + 1] = Contact(name = name, number = number, calls = 0)
-        self.places[name] = #self.contacts
+function Book.add(self, name: string, number: string): nil
+    self.contacts[#self.contacts + 1] = Contact(name = name, number = number, calls = 0)
+    self.places[name] = #self.contacts
+end
+
+function Book.find(self, name: string): Contact?
+    local place = self.places[name]
+    if place == nil then
+        return nil
     end
 
-    function find(self, name: string): Contact?
-        local place = self.places[name]
-        if place == nil then
-            return nil
-        end
+    return self.contacts[place]
+end
 
-        return self.contacts[place]
+--- Removes a contact, filling its place with the last one.
+function Book.remove(self, name: string): boolean
+    local place = self.places[name]
+    if place == nil then
+        return false
     end
+    local last = #self.contacts
+    self.contacts[place] = self.contacts[last]
+    self.contacts[last] = nil
+    self.places[name] = nil
 
-    --- Removes a contact, filling its place with the last one.
-    function remove(self, name: string): boolean
-        local place = self.places[name]
-        if place == nil then
-            return false
-        end
-        local last = #self.contacts
-        self.contacts[place] = self.contacts[last]
-        self.contacts[last] = nil
-        self.places[name] = nil
+    return true
+end
 
-        return true
+function Book.rename(self, from: string, to: string): boolean
+    local place = self.places[from]
+    if place == nil then
+        return false
     end
+    self.contacts[place].name = to
+    self.places[to] = place
+    self.places[from] = nil
 
-    function rename(self, from: string, to: string): boolean
-        local place = self.places[from]
-        if place == nil then
-            return false
-        end
-        self.contacts[place].name = to
-        self.places[to] = place
-        self.places[from] = nil
+    return true
+end
 
-        return true
+function Book.call(self, name: string): string
+    local contact = self:find(name)
+    if contact == nil then
+        error("no contact is named " .. name)
     end
+    contact.calls = contact.calls + 1
 
-    function call(self, name: string): string
-        local contact = self:find(name)
-        if contact == nil then
-            error("no contact is named " .. name)
-        end
-        contact.calls = contact.calls + 1
-
-        return contact.number
-    end
+    return contact.number
 end
 
 export function open(): Book

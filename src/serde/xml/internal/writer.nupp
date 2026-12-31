@@ -45,218 +45,218 @@ export record Writer
     @private sink: (function(chunk: string): nil)?
     @private wroteRoot: boolean = false
     @private finished: boolean = false
+end
 
-    function put(self, piece: string): nil
-        local count = self.count + 1
-        self.parts[count] = piece
-        self.count = count
-        if self.sink ~= nil and count >= FLUSH_PARTS then
-            self:flush()
+function Writer.put(self, piece: string): nil
+    local count = self.count + 1
+    self.parts[count] = piece
+    self.count = count
+    if self.sink ~= nil and count >= FLUSH_PARTS then
+        self:flush()
+    end
+end
+
+--- Hands what is gathered to the sink, when there is one.
+function Writer.flush(self): nil
+    local sink = self.sink
+    if sink ~= nil and self.count > 0 then
+        local chunk = concat(self.parts, "", 1, self.count)
+        self.parts = {}
+        self.count = 0
+        sink(chunk)
+    end
+end
+
+function Writer.closeStart(self): nil
+    if self.pendingStart then
+        self:put(">")
+        self.pendingStart = false
+    end
+end
+
+function Writer.ready(self): nil
+    if self.finished then
+        refuse("the writer is finished")
+    end
+end
+
+--- Opens an element.
+---
+--- @param name the qualified name
+--- @param attributes attribute values by qualified name, written in name order
+--- @raises string when a name is invalid, a value holds a character XML
+---     does not allow, or a second root element is started
+function Writer.start(self, name: string, attributes: {[string]: string}?): Writer
+    self:ready()
+    checkname(name)
+    if #self.open == 0 then
+        if self.wroteRoot then
+            refuse("a document has one root element")
+        end
+        self.wroteRoot = true
+    end
+    self:closeStart()
+    self:put("<" .. name)
+    self.pendingStart = true
+    if attributes ~= nil then
+        local names: {string} = {}
+        for key in pairs(attributes) do
+            names[#names + 1] = key
+        end
+        table.sort(names)
+        for _, key in ipairs(names) do
+            self:attribute(key, attributes[key] as string)
         end
     end
+    self.open[#self.open + 1] = name
+    self.pendingStart = true
 
-    --- Hands what is gathered to the sink, when there is one.
-    function flush(self): nil
-        local sink = self.sink
-        if sink ~= nil and self.count > 0 then
-            local chunk = concat(self.parts, "", 1, self.count)
-            self.parts = {}
-            self.count = 0
-            sink(chunk)
-        end
+    return self
+end
+
+--- Adds an attribute to the element just opened.
+---
+--- @raises string when no start tag is open for attributes
+function Writer.attribute(self, name: string, value: string): Writer
+    if not self.pendingStart then
+        refuse("an attribute must follow its element's start")
+    end
+    checkname(name)
+    checkchars(value, "attribute " .. name)
+    self:put(" " .. name .. "=\"" .. text.escapeattribute(value) .. "\"")
+
+    return self
+end
+
+--- Writes character data, escaped.
+---
+--- @raises string when there is no open element, or the text holds a
+---     character XML does not allow
+function Writer.text(self, value: string): Writer
+    self:ready()
+    if #self.open == 0 then
+        refuse("text must be inside an element")
+    end
+    checkchars(value, "text")
+    self:closeStart()
+    if value ~= "" then
+        self:put(text.escapetext(value))
     end
 
-    function closeStart(self): nil
-        if self.pendingStart then
-            self:put(">")
-            self.pendingStart = false
+    return self
+end
+
+--- Writes a CDATA section, splitting it where the text holds `]]>`.
+function Writer.cdata(self, value: string): Writer
+    self:ready()
+    if #self.open == 0 then
+        refuse("CDATA must be inside an element")
+    end
+    checkchars(value, "CDATA")
+    self:closeStart()
+    local split = gsub(value, "%]%]>", "]]]]><![CDATA[>")
+    self:put("<![CDATA[" .. split .. "]]>")
+
+    return self
+end
+
+--- Writes a comment.
+---
+--- @raises string when the comment holds `--` or ends with `-`
+function Writer.comment(self, value: string): Writer
+    self:ready()
+    checkchars(value, "comment")
+    if find(value, "--", 1, true) or find(value, "-$") then
+        refuse("a comment cannot hold -- or end with -")
+    end
+    self:closeStart()
+    self:put("<!--" .. value .. "-->")
+
+    return self
+end
+
+--- Writes a processing instruction.
+function Writer.pi(self, target: string, data: string?): Writer
+    self:ready()
+    checkname(target)
+    if target:lower() == "xml" then
+        refuse("a processing instruction cannot be named xml")
+    end
+    if data ~= nil then
+        checkchars(data as string, "processing instruction")
+        if find(data as string, "?>", 1, true) then
+            refuse("a processing instruction cannot hold ?>")
         end
     end
+    self:closeStart()
+    self:put("<?" .. target .. (data ~= nil and data ~= "" and " " .. (data as string) or "") .. "?>")
 
-    function ready(self): nil
-        if self.finished then
-            refuse("the writer is finished")
-        end
+    return self
+end
+
+--- Closes the innermost open element.
+---
+--- @param name the element's name, checked when given
+--- @raises string when nothing is open or the name is not the open one's
+function Writer.finishelement(self, name: string?): Writer
+    self:ready()
+    local depth = #self.open
+    if depth == 0 then
+        refuse("no element is open")
+    end
+    local open = self.open[depth]
+    if name ~= nil and name ~= open then
+        refuse("</" .. (name as string) .. "> does not close <" .. open .. ">")
+    end
+    self.open[depth] = nil
+    if self.pendingStart then
+        self.pendingStart = false
+        self:put("/>")
+    else
+        self:put("</" .. open .. ">")
     end
 
-    --- Opens an element.
-    ---
-    --- @param name the qualified name
-    --- @param attributes attribute values by qualified name, written in name order
-    --- @raises string when a name is invalid, a value holds a character XML
-    ---     does not allow, or a second root element is started
-    function start(self, name: string, attributes: {[string]: string}?): Writer
-        self:ready()
-        checkname(name)
-        if #self.open == 0 then
-            if self.wroteRoot then
-                refuse("a document has one root element")
-            end
-            self.wroteRoot = true
-        end
-        self:closeStart()
-        self:put("<" .. name)
-        self.pendingStart = true
-        if attributes ~= nil then
-            local names: {string} = {}
-            for key in pairs(attributes) do
-                names[#names + 1] = key
-            end
-            table.sort(names)
-            for _, key in ipairs(names) do
-                self:attribute(key, attributes[key] as string)
-            end
-        end
-        self.open[#self.open + 1] = name
-        self.pendingStart = true
+    return self
+end
 
-        return self
+--- Writes an element tree.
+function Writer.element(self, node: Element): Writer
+    local attributes: {[string]: string} = {}
+    for _, attribute in ipairs(node.attributes) do
+        attributes[attribute.name] = attribute.value
     end
-
-    --- Adds an attribute to the element just opened.
-    ---
-    --- @raises string when no start tag is open for attributes
-    function attribute(self, name: string, value: string): Writer
-        if not self.pendingStart then
-            refuse("an attribute must follow its element's start")
-        end
-        checkname(name)
-        checkchars(value, "attribute " .. name)
-        self:put(" " .. name .. "=\"" .. text.escapeattribute(value) .. "\"")
-
-        return self
-    end
-
-    --- Writes character data, escaped.
-    ---
-    --- @raises string when there is no open element, or the text holds a
-    ---     character XML does not allow
-    function text(self, value: string): Writer
-        self:ready()
-        if #self.open == 0 then
-            refuse("text must be inside an element")
-        end
-        checkchars(value, "text")
-        self:closeStart()
-        if value ~= "" then
-            self:put(text.escapetext(value))
-        end
-
-        return self
-    end
-
-    --- Writes a CDATA section, splitting it where the text holds `]]>`.
-    function cdata(self, value: string): Writer
-        self:ready()
-        if #self.open == 0 then
-            refuse("CDATA must be inside an element")
-        end
-        checkchars(value, "CDATA")
-        self:closeStart()
-        local split = gsub(value, "%]%]>", "]]]]><![CDATA[>")
-        self:put("<![CDATA[" .. split .. "]]>")
-
-        return self
-    end
-
-    --- Writes a comment.
-    ---
-    --- @raises string when the comment holds `--` or ends with `-`
-    function comment(self, value: string): Writer
-        self:ready()
-        checkchars(value, "comment")
-        if find(value, "--", 1, true) or find(value, "-$") then
-            refuse("a comment cannot hold -- or end with -")
-        end
-        self:closeStart()
-        self:put("<!--" .. value .. "-->")
-
-        return self
-    end
-
-    --- Writes a processing instruction.
-    function pi(self, target: string, data: string?): Writer
-        self:ready()
-        checkname(target)
-        if target:lower() == "xml" then
-            refuse("a processing instruction cannot be named xml")
-        end
-        if data ~= nil then
-            checkchars(data as string, "processing instruction")
-            if find(data as string, "?>", 1, true) then
-                refuse("a processing instruction cannot hold ?>")
-            end
-        end
-        self:closeStart()
-        self:put("<?" .. target .. (data ~= nil and data ~= "" and " " .. (data as string) or "") .. "?>")
-
-        return self
-    end
-
-    --- Closes the innermost open element.
-    ---
-    --- @param name the element's name, checked when given
-    --- @raises string when nothing is open or the name is not the open one's
-    function finishelement(self, name: string?): Writer
-        self:ready()
-        local depth = #self.open
-        if depth == 0 then
-            refuse("no element is open")
-        end
-        local open = self.open[depth]
-        if name ~= nil and name ~= open then
-            refuse("</" .. (name as string) .. "> does not close <" .. open .. ">")
-        end
-        self.open[depth] = nil
-        if self.pendingStart then
-            self.pendingStart = false
-            self:put("/>")
+    self:start(node.name, attributes)
+    for _, child in ipairs(node.nodes) do
+        if type(child) == "string" then
+            self:text(child as string)
         else
-            self:put("</" .. open .. ">")
+            self:element(child as Element)
         end
+    end
+    self:finishelement(node.name)
 
-        return self
+    return self
+end
+
+--- Ends the document.
+---
+--- @return the document, or the empty string when it went to a sink
+--- @raises string when an element is still open or nothing was written
+function Writer.finish(self): string
+    self:ready()
+    if #self.open > 0 then
+        refuse("<" .. self.open[#self.open] .. "> is not closed")
+    end
+    if not self.wroteRoot then
+        refuse("the document has no root element")
+    end
+    self.finished = true
+    if self.sink ~= nil then
+        self:flush()
+        return ""
     end
 
-    --- Writes an element tree.
-    function element(self, node: Element): Writer
-        local attributes: {[string]: string} = {}
-        for _, attribute in ipairs(node.attributes) do
-            attributes[attribute.name] = attribute.value
-        end
-        self:start(node.name, attributes)
-        for _, child in ipairs(node.nodes) do
-            if type(child) == "string" then
-                self:text(child as string)
-            else
-                self:element(child as Element)
-            end
-        end
-        self:finishelement(node.name)
-
-        return self
-    end
-
-    --- Ends the document.
-    ---
-    --- @return the document, or the empty string when it went to a sink
-    --- @raises string when an element is still open or nothing was written
-    function finish(self): string
-        self:ready()
-        if #self.open > 0 then
-            refuse("<" .. self.open[#self.open] .. "> is not closed")
-        end
-        if not self.wroteRoot then
-            refuse("the document has no root element")
-        end
-        self.finished = true
-        if self.sink ~= nil then
-            self:flush()
-            return ""
-        end
-
-        return concat(self.parts, "", 1, self.count)
-    end
+    return concat(self.parts, "", 1, self.count)
 end
 
 --- Starts a writer.

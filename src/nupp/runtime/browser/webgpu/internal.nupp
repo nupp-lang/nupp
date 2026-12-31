@@ -66,18 +66,6 @@ record gpu.Context is api.KernelContext
 
     _destroy: @nosuspend function(state: any): nil
 
-    _allocate: function<T>(
-        borrows self: Context,
-        elementType: T?,
-        element: any,
-        count: integer,
-        dimensions: {integer}?,
-        strides: {integer}?
-    ): affine(api.Buffer<T>) borrows (self)
-
-    _releaseBuffer: function(borrows self: Context, buffer: any): nil
-    _releaseKernel: function(borrows self: Context, handle: any): nil
-
 end
 
 local function live(borrows context: gpu.Context): nil
@@ -159,13 +147,13 @@ end
 
 local contextdestroyNosuspend = contextdestroy as @nosuspend function(any): nil
 
-function gpu.Context.driver(borrows self: gpu.Context): string
+function gpu.Context.driver(borrows self): string
     live(self)
     return "webgpu"
 end
 
 function gpu.Context.buffer<T>(
-    borrows self: gpu.Context,
+    borrows self,
     element: Scalar<T> | Type<T>,
     count: integer
 ): affine(api.Buffer<T>) borrows (self)
@@ -173,7 +161,7 @@ function gpu.Context.buffer<T>(
 end
 
 function gpu.Context.tensor<T>(
-    borrows self: gpu.Context,
+    borrows self,
     element: Scalar<T> | Type<T>,
     shape: {integer}
 ): affine(api.Buffer<T>) borrows (self)
@@ -182,7 +170,7 @@ function gpu.Context.tensor<T>(
 end
 
 function gpu.Context._allocate<T>(
-    borrows self: gpu.Context,
+    borrows self,
     elementType: T?,
     element: any,
     count: integer,
@@ -225,7 +213,7 @@ function gpu.Context._allocate<T>(
 end
 
 function gpu.Context.compilegenerated(
-    borrows self: gpu.Context,
+    borrows self,
     artifacts: api.ArtifactSet,
     readonlybuffers: integer,
     writablebuffers: integer,
@@ -297,7 +285,7 @@ local function boundStates(borrows binding: gpu.Binding, writing: boolean): {any
 end
 
 function gpu.Binding.setread<T>(
-    borrows self: gpu.Binding,
+    borrows self,
     slot: integer,
     borrows bufferValue: api.Buffer<T>,
     matchcount: boolean
@@ -325,7 +313,7 @@ function gpu.Binding.setread<T>(
 end
 
 function gpu.Binding.setwrite<T>(
-    borrows self: gpu.Binding,
+    borrows self,
     slot: integer,
     borrows bufferValue: api.Buffer<T>,
     matchcount: boolean
@@ -355,7 +343,7 @@ function gpu.Binding.setwrite<T>(
     self._writeOffsets[slot + 1] = buffer._offset
 end
 
-function gpu.Binding.dispatchwords(borrows self: gpu.Binding, scalars: {uint32}): nil
+function gpu.Binding.dispatchwords(borrows self, scalars: {uint32}): nil
     if self._released or self._kernel._released then
         error("nupp: browser GPU binding or kernel was released", 2)
     end
@@ -402,11 +390,7 @@ function gpu.Binding.dispatchwords(borrows self: gpu.Binding, scalars: {uint32})
     })
 end
 
-function gpu.Context.upload<T>(
-    borrows self: gpu.Context,
-    borrows bufferValue: api.Buffer<T>,
-    borrows source: Span<T>
-): nil
+function gpu.Context.upload<T>(borrows self, borrows bufferValue: api.Buffer<T>, borrows source: Span<T>): nil
     local buffer = own.borrow(bufferValue as types.Buffer<T>)
     live(self)
     local pointer, count = source:ref()
@@ -431,7 +415,7 @@ function gpu.Context.upload<T>(
     })
 end
 
-function gpu.Context.enqueuedownload<T>(borrows self: gpu.Context, borrows bufferValue: api.Buffer<T>): nil
+function gpu.Context.enqueuedownload<T>(borrows self, borrows bufferValue: api.Buffer<T>): nil
     local buffer = own.borrow(bufferValue as types.Buffer<T>)
     live(self)
     if buffer._context ~= self or buffer._state.released or not buffer:isdense() then
@@ -445,13 +429,13 @@ function gpu.Context.enqueuedownload<T>(borrows self: gpu.Context, borrows buffe
     })
 end
 
-function gpu.Context.synchronize(borrows self: gpu.Context): nil
+function gpu.Context.synchronize(borrows self): nil
     live(self)
     response.await("gpu", {operation = "runtime-synchronize",})
 end
 
 function gpu.Context.readdownloaded<T>(
-    borrows self: gpu.Context,
+    borrows self,
     borrows bufferValue: api.Buffer<T>,
     exclusive destination: WriteSpan<T>
 ): nil
@@ -470,7 +454,7 @@ function gpu.Context.readdownloaded<T>(
 end
 
 function gpu.Context.download<T>(
-    borrows self: gpu.Context,
+    borrows self,
     borrows bufferValue: api.Buffer<T>,
     exclusive destination: WriteSpan<T>
 ): nil
@@ -480,7 +464,7 @@ function gpu.Context.download<T>(
     self:readdownloaded(buffer, destination)
 end
 
-function gpu.Context._releaseBuffer(borrows self: gpu.Context, buffer: any): nil
+function gpu.Context._releaseBuffer(borrows self, buffer: any): nil
     if self._closed then
         return
     end
@@ -496,7 +480,7 @@ function gpu.Context._releaseBuffer(borrows self: gpu.Context, buffer: any): nil
     )
 end
 
-function gpu.Context._releaseKernel(borrows self: gpu.Context, handle: any): nil
+function gpu.Context._releaseKernel(borrows self, handle: any): nil
     if self._closed then
         return
     end
@@ -505,17 +489,17 @@ function gpu.Context._releaseKernel(borrows self: gpu.Context, handle: any): nil
     end)
 end
 
-function gpu.Binding.close(borrows self: gpu.Binding): nil
+function gpu.Binding.close(borrows self): nil
     local binding = self
     binding._released = true
 end
 
-function gpu.Binding.dispatchpacked(borrows self: gpu.Binding, uniforms: any, uniformbytes: integer): nil
+function gpu.Binding.dispatchpacked(borrows self, uniforms: any, uniformbytes: integer): nil
     error("nupp: linear32 GPU dispatch requires scalar words", 2)
 end
 
 function gpu.Context.bindkernel(
-    borrows self: gpu.Context,
+    borrows self,
     borrows kernelValue: api.Kernel,
     count: integer
 ): api.Binding borrows (self)
@@ -548,7 +532,7 @@ function gpu.Context.bindkernel(
     )
 end
 
-function gpu.Context.close(takes self: gpu.Context): nil
+function gpu.Context.close(takes self): nil
     local state = @unsafe own.release(self)
     state._destroy(state)
 end

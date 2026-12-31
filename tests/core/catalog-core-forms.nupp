@@ -88,10 +88,12 @@ end
 -- A method call leaving its last parameters off passes them nil.
 local record Adder
     base: integer
-    function add(self, a: integer, b: integer?): integer
-        return self.base + a + (b or 0)
-    end
 end
+
+function Adder.add(self, a: integer, b: integer?): integer
+    return self.base + a + (b or 0)
+end
+
 local adder = Adder(base = 100)
 if adder:add(1) == 101 and adder:add(1, 2) == 103 then
     score = score + 64

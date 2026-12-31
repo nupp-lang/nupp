@@ -11,32 +11,32 @@ end
 export record Pool
     things: {Thing}
     free: {integer}
+end
 
-    --- Puts a new thing in a free slot and says which, or nil when none is free.
-    function spawn(self, kind: string, x: number, speed: number, life: integer): integer?
-        local slot = table.remove(self.free)
-        if slot == nil then
-            return nil
-        end
-        local thing = self.things[slot]
-        thing.kind, thing.x, thing.speed, thing.life, thing.alive = kind, x, speed, life, true
+--- Puts a new thing in a free slot and says which, or nil when none is free.
+function Pool.spawn(self, kind: string, x: number, speed: number, life: integer): integer?
+    local slot = table.remove(self.free)
+    if slot == nil then
+        return nil
+    end
+    local thing = self.things[slot]
+    thing.kind, thing.x, thing.speed, thing.life, thing.alive = kind, x, speed, life, true
 
-        return slot
+    return slot
+end
+
+function Pool.release(self, slot: integer): nil
+    self.things[slot].alive = false
+    self.free[#self.free + 1] = slot
+end
+
+function Pool.count(self): integer
+    local alive: integer = 0
+    for _, thing in ipairs(self.things) do
+        alive = alive + (thing.alive and 1 or 0)
     end
 
-    function release(self, slot: integer): nil
-        self.things[slot].alive = false
-        self.free[#self.free + 1] = slot
-    end
-
-    function count(self): integer
-        local alive: integer = 0
-        for _, thing in ipairs(self.things) do
-            alive = alive + (thing.alive and 1 or 0)
-        end
-
-        return alive
-    end
+    return alive
 end
 
 export function create(size: integer): Pool

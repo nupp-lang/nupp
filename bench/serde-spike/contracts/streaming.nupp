@@ -23,11 +23,13 @@ local name, payload = assert(shape:member("name")), assert(shape:member("payload
 local streaming = assert(shape:member("stream"))
 local record Stream
     reads: integer = 0
-    function next(self): string?
-        self.reads += 1
-        return self.reads == 1 and "unbuffered bytes" or nil
-    end
 end
+
+function Stream.next(self): string?
+    self.reads += 1
+    return self.reads == 1 and "unbuffered bytes" or nil
+end
+
 local record Description is serde.Description<smithy.Member>
     @readonly member: smithy.Member
     @readonly kind: serde.Kind = "opaque"
@@ -39,38 +41,44 @@ local record Description is serde.Description<smithy.Member>
 end
 local record Streaming is serde.Adapter<Stream, smithy.Member>
     @readonly description: Description
-    function describe(self, direction: serde.Direction): serde.Description<smithy.Member>
-        return self.description
-    end
-
-    function write(self, borrows value: Stream, exclusive writer: serde.Writer<smithy.Member>): nil
-        error("stream must be routed outside finite serialization")
-    end
-
-    function read(self, exclusive reader: serde.Reader<smithy.Member>): Stream
-        error("stream must be supplied by the transport")
-    end
 end
+
+function Streaming.describe(self, direction: serde.Direction): serde.Description<smithy.Member>
+    return self.description
+end
+
+function Streaming.write(self, borrows value: Stream, exclusive writer: serde.Writer<smithy.Member>): nil
+    error("stream must be routed outside finite serialization")
+end
+
+function Streaming.read(self, exclusive reader: serde.Reader<smithy.Member>): Stream
+    error("stream must be supplied by the transport")
+end
+
 local record Request
     name: string
     payload: string
     stream: Stream
 end
 local record Builder is own.Closeable
-    function close(takes self): nil
-    end
 end
-local record Construction is adapters.Construction<Request, Builder>
-    function begin(self): Builder
-        return Builder()
-    end
 
-    function finish(self, takes state: Builder): Request
-        local owned: Builder = state
-        owned:close()
-        error("encoding-only request")
-    end
+function Builder.close(takes self): nil
 end
+
+local record Construction is adapters.Construction<Request, Builder>
+end
+
+function Construction.begin(self): Builder
+    return Builder()
+end
+
+function Construction.finish(self, takes state: Builder): Request
+    local owned: Builder = state
+    owned:close()
+    error("encoding-only request")
+end
+
 local streamAdapter = Streaming(description = Description(member = streaming))
 local fields: {adapters.Field<Request, Builder, smithy.Member>} = {
     adapters.field<Request, Builder, string, smithy.Member>(

@@ -5,10 +5,10 @@
 --- A counter that starts at three times its seed.
 export record Counter
     n: integer
+end
 
-    constructor(self, seed: integer)
-        self.n = seed * 3
-    end
+function Counter.constructor(self, seed: integer)
+    self.n = seed * 3
 end
 
 export function doubled(value: integer): integer

@@ -15,9 +15,11 @@ import nupp.digest.internal.digestprovider.{State}
 local record Algorithm is macprovider.Algorithm
     @readonly name: string = "hmac-sha256"
     @readonly digestsize: integer = 32
-    function create(self, key: string): State
-        return builtin.hmacSha256(key)
-    end
 end
+
+function Algorithm.create(self, key: string): State
+    return builtin.hmacSha256(key)
+end
+
 local provider: macprovider.Provider = {algorithms = {["hmac-sha256"] = Algorithm()}}
 return provider

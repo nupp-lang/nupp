@@ -155,10 +155,10 @@ local record Lints
 
     --- Print the JSON Schema of JSON output and exit.
     schema: boolean = false
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Lints.run(self): integer
+    return run(self)
 end
 
 function Lints.reportSchema(): any

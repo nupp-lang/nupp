@@ -19,15 +19,17 @@ local record Email
     text: string
 end
 local record EmailConversion is adapters.Conversion<Email, string>
-    function project(self, borrows value: Email): string
-        return value.text:sub(1)
-    end
-
-    function restore(self, value: string): Email
-        assert(value:find("@", 1, true), "invalid email")
-        return Email(text = value)
-    end
 end
+
+function EmailConversion.project(self, borrows value: Email): string
+    return value.text:sub(1)
+end
+
+function EmailConversion.restore(self, value: string): Email
+    assert(value:find("@", 1, true), "invalid email")
+    return Email(text = value)
+end
+
 local emailAdapter = adapters.convert(adapters.text(email), EmailConversion())
 local layout = adapters.layout(root)
 local emailSlot = layout:adddefault(email, emailAdapter, function(): Email
@@ -62,58 +64,64 @@ local record InspectField<
     M is serde.Member
 > is adapters.FieldConsumer<adapters.IndexedValue, S, M, integer>
     @readonly source: adapters.IndexedValue
-    function apply<V is own.Copyable>(
-        self,
-        member: M,
-        has: adapters.Has<adapters.IndexedValue>,
-        get: adapters.Get<adapters.IndexedValue, V>,
-        set: adapters.Set<S, V>,
-        adapter: serde.Adapter<V, M>,
-        fallback: (function(): V)?
-    ): integer
-        if has(self.source) then
-            if get.kind == "borrowed" then
-                get.read(self.source)
-            else
-                get.read(self.source)
-            end
-            return 1
-        elseif fallback ~= nil then
-            fallback()
-            return 2
+end
+
+function InspectField.apply<V is own.Copyable>(
+    self,
+    member: M,
+    has: adapters.Has<adapters.IndexedValue>,
+    get: adapters.Get<adapters.IndexedValue, V>,
+    set: adapters.Set<S, V>,
+    adapter: serde.Adapter<V, M>,
+    fallback: (function(): V)?
+): integer
+    if has(self.source) then
+        if get.kind == "borrowed" then
+            get.read(self.source)
         else
-            return 0
+            get.read(self.source)
         end
+        return 1
+    elseif fallback ~= nil then
+        fallback()
+        return 2
+    else
+        return 0
     end
 end
+
 local record InspectStructure<M is serde.Member> is adapters.StructureConsumer<adapters.IndexedValue, M, integer>
     @readonly source: adapters.IndexedValue
-    function apply<S is own.Closeable>(
-        self,
-        member: M,
-        fields: const{adapters.Field<adapters.IndexedValue, S, M>},
-        construction: adapters.Construction<adapters.IndexedValue, S>,
-        unknown: serde.UnknownConsumer<S>,
-        additional: serde.Members<M, adapters.IndexedValue>?
-    ): integer
-        local result: integer = 0
-        for _, field in ipairs(fields) do
-            result += field:accept(InspectField<S, M>(source = self.source))
-        end
-
-        return result
-    end
 end
+
+function InspectStructure.apply<S is own.Closeable>(
+    self,
+    member: M,
+    fields: const{adapters.Field<adapters.IndexedValue, S, M>},
+    construction: adapters.Construction<adapters.IndexedValue, S>,
+    unknown: serde.UnknownConsumer<S>,
+    additional: serde.Members<M, adapters.IndexedValue>?
+): integer
+    local result: integer = 0
+    for _, field in ipairs(fields) do
+        result += field:accept(InspectField<S, M>(source = self.source))
+    end
+
+    return result
+end
+
 local record Inspect is serde.Consumer<adapters.IndexedValue, nil, integer>
     @readonly source: adapters.IndexedValue
-    function apply<M is serde.Member>(
-        self,
-        adapter: serde.Adapter<adapters.IndexedValue, M>,
-        borrows state: nil
-    ): integer
-        return assert(adapters.inspect(adapter, InspectStructure<M>(source = self.source)))
-    end
 end
+
+function Inspect.apply<M is serde.Member>(
+    self,
+    adapter: serde.Adapter<adapters.IndexedValue, M>,
+    borrows state: nil
+): integer
+    return assert(adapters.inspect(adapter, InspectStructure<M>(source = self.source)))
+end
+
 assert(binding:accept(Inspect(source = empty), nil) == 2)
 assert(binding:accept(Inspect(source = decoded), nil) == 4)
 assert(codec:encode(binding, empty) == "{\"email\":\"default@example.com\"}")

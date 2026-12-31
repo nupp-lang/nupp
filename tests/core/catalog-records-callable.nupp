@@ -9,25 +9,25 @@ local made: integer = 0
 local record Point
     x: integer
     y: integer = 4
+end
 
-    function total(self): integer
-        return self.x + self.y
-    end
+function Point.total(self): integer
+    return self.x + self.y
 end
 
 local record Counter
     count: integer
     step: integer = 2
+end
 
-    constructor(self, start: integer)
-        self.count = start
-        made = made + 1
-    end
+function Counter.constructor(self, start: integer)
+    self.count = start
+    made = made + 1
+end
 
-    function bump(self): integer
-        self.count = self.count + self.step
-        return self.count
-    end
+function Counter.bump(self): integer
+    self.count = self.count + self.step
+    return self.count
 end
 
 local Make: Type<Point> = Point

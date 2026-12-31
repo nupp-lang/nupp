@@ -42,23 +42,23 @@ export record Vector2D is Comparable<Vector2D>
     x: number
 
     y: number
+end
 
-    function plus(self, other: Vector2D): Vector2D
-        return Vector2D(x = self.x + other.x, y = self.y + other.y)
+function Vector2D.plus(self, other: Vector2D): Vector2D
+    return Vector2D(x = self.x + other.x, y = self.y + other.y)
+end
+
+function Vector2D.minus(self, other: Vector2D): Vector2D
+    return Vector2D(x = self.x - other.x, y = self.y - other.y)
+end
+
+function Vector2D.compareTo(self, other: Vector2D): integer
+    local result = compareNumbers(self.x, other.x)
+    if result ~= 0 then
+        return result
     end
 
-    function minus(self, other: Vector2D): Vector2D
-        return Vector2D(x = self.x - other.x, y = self.y - other.y)
-    end
-
-    function compareTo(self, other: Vector2D): integer
-        local result = compareNumbers(self.x, other.x)
-        if result ~= 0 then
-            return result
-        end
-
-        return compareNumbers(self.y, other.y)
-    end
+    return compareNumbers(self.y, other.y)
 end
 
 export record Vector3D
@@ -67,30 +67,30 @@ export record Vector3D
     y: number
 
     z: number
+end
 
-    function plus(self, other: Vector3D): Vector3D
-        return Vector3D(x = self.x + other.x, y = self.y + other.y, z = self.z + other.z)
-    end
+function Vector3D.plus(self, other: Vector3D): Vector3D
+    return Vector3D(x = self.x + other.x, y = self.y + other.y, z = self.z + other.z)
+end
 
-    function minus(self, other: Vector3D): Vector3D
-        return Vector3D(x = self.x - other.x, y = self.y - other.y, z = self.z - other.z)
-    end
+function Vector3D.minus(self, other: Vector3D): Vector3D
+    return Vector3D(x = self.x - other.x, y = self.y - other.y, z = self.z - other.z)
+end
 
-    function dot(self, other: Vector3D): number
-        return self.x * other.x + self.y * other.y + self.z * other.z
-    end
+function Vector3D.dot(self, other: Vector3D): number
+    return self.x * other.x + self.y * other.y + self.z * other.z
+end
 
-    function squaredMagnitude(self): number
-        return self:dot(self)
-    end
+function Vector3D.squaredMagnitude(self): number
+    return self:dot(self)
+end
 
-    function magnitude(self): number
-        return math.sqrt(self:squaredMagnitude())
-    end
+function Vector3D.magnitude(self): number
+    return math.sqrt(self:squaredMagnitude())
+end
 
-    function times(self, amount: number): Vector3D
-        return Vector3D(x = self.x * amount, y = self.y * amount, z = self.z * amount)
-    end
+function Vector3D.times(self, amount: number): Vector3D
+    return Vector3D(x = self.x * amount, y = self.y * amount, z = self.z * amount)
 end
 
 export type Color = "red" | "black"
@@ -107,33 +107,33 @@ export record Node<K, V>
     parent: Node<K, V>?
 
     color: Color = "red"
+end
 
-    --- The leftmost node of the subtree this one roots.
-    function treeMinimum(self): Node
-        local current = self as Node
-        local left = current.left
-        while left ~= nil do
-            current = left
-            left = current.left
-        end
-
-        return current
+--- The leftmost node of the subtree this one roots.
+function Node.treeMinimum(self): Node
+    local current = self as Node
+    local left = current.left
+    while left ~= nil do
+        current = left
+        left = current.left
     end
 
-    function successor(self): Node?
-        local x = self as Node
-        local right = x.right
-        if right ~= nil then
-            return right:treeMinimum()
-        end
-        local y = x.parent
-        while y ~= nil and x == y.right do
-            x = y
-            y = y.parent
-        end
+    return current
+end
 
-        return y
+function Node.successor(self): Node?
+    local x = self as Node
+    local right = x.right
+    if right ~= nil then
+        return right:treeMinimum()
     end
+    local y = x.parent
+    while y ~= nil and x == y.right do
+        x = y
+        y = y.parent
+    end
+
+    return y
 end
 
 --- One key and its value, as a tree walk gives them.
@@ -146,302 +146,302 @@ end
 --- A sorted map, balanced as Cormen et al.'s red-black trees are.
 export record RedBlackTree<K is Comparable<K>, V>
     root: Node<K, V>?
+end
 
-    function put(self, key: K, value: V): V?
-        local y: Node<K, V>? = nil
-        local x = self.root
-        while x ~= nil do
-            y = x
-            local comparisonResult = key:compareTo(x.key)
-            if comparisonResult < 0 then
-                x = x.left
-            elseif comparisonResult > 0 then
-                x = x.right
+function RedBlackTree.put(self, key: K, value: V): V?
+    local y: Node<K, V>? = nil
+    local x = self.root
+    while x ~= nil do
+        y = x
+        local comparisonResult = key:compareTo(x.key)
+        if comparisonResult < 0 then
+            x = x.left
+        elseif comparisonResult > 0 then
+            x = x.right
+        else
+            local oldValue = x.value
+            x.value = value
+
+            return oldValue
+        end
+    end
+    local z = Node<K, V>(key = key, value = value)
+    z.parent = y
+    if y == nil then
+        self.root = z
+    elseif key:compareTo(y.key) < 0 then
+        y.left = z
+    else
+        y.right = z
+    end
+    self:rebalanceAfterInsert(z)
+
+    return nil
+end
+
+function RedBlackTree.rebalanceAfterInsert(self, inserted: Node<K, V>): nil
+    local x = inserted
+    while x ~= self.root and (x.parent as Node<K, V>).color == "red" do
+        local parent = x.parent as Node<K, V>
+        local grandparent = parent.parent as Node<K, V>
+        if parent == grandparent.left then
+            local y = grandparent.right
+            if y ~= nil and y.color == "red" then
+                parent.color = "black"
+                y.color = "black"
+                grandparent.color = "red"
+                x = grandparent
             else
-                local oldValue = x.value
-                x.value = value
-
-                return oldValue
+                if x == parent.right then
+                    x = parent
+                    self:leftRotate(x)
+                end
+                local xParent = x.parent as Node<K, V>
+                xParent.color = "black"
+                local xGrandparent = xParent.parent as Node<K, V>
+                xGrandparent.color = "red"
+                self:rightRotate(xGrandparent)
+            end
+        else
+            local y = grandparent.left
+            if y ~= nil and y.color == "red" then
+                parent.color = "black"
+                y.color = "black"
+                grandparent.color = "red"
+                x = grandparent
+            else
+                if x == parent.left then
+                    x = parent
+                    self:rightRotate(x)
+                end
+                local xParent = x.parent as Node<K, V>
+                xParent.color = "black"
+                local xGrandparent = xParent.parent as Node<K, V>
+                xGrandparent.color = "red"
+                self:leftRotate(xGrandparent)
             end
         end
-        local z = Node<K, V>(key = key, value = value)
-        z.parent = y
-        if y == nil then
-            self.root = z
-        elseif key:compareTo(y.key) < 0 then
-            y.left = z
-        else
-            y.right = z
-        end
-        self:rebalanceAfterInsert(z)
+    end
+    (self.root as Node<K, V>).color = "black"
+end
 
+function RedBlackTree.remove(self, key: K): V?
+    local z = self:findNode(key)
+    if z == nil then
         return nil
     end
-
-    function rebalanceAfterInsert(self, inserted: Node<K, V>): nil
-        local x = inserted
-        while x ~= self.root and (x.parent as Node<K, V>).color == "red" do
-            local parent = x.parent as Node<K, V>
-            local grandparent = parent.parent as Node<K, V>
-            if parent == grandparent.left then
-                local y = grandparent.right
-                if y ~= nil and y.color == "red" then
-                    parent.color = "black"
-                    y.color = "black"
-                    grandparent.color = "red"
-                    x = grandparent
-                else
-                    if x == parent.right then
-                        x = parent
-                        self:leftRotate(x)
-                    end
-                    local xParent = x.parent as Node<K, V>
-                    xParent.color = "black"
-                    local xGrandparent = xParent.parent as Node<K, V>
-                    xGrandparent.color = "red"
-                    self:rightRotate(xGrandparent)
-                end
-            else
-                local y = grandparent.left
-                if y ~= nil and y.color == "red" then
-                    parent.color = "black"
-                    y.color = "black"
-                    grandparent.color = "red"
-                    x = grandparent
-                else
-                    if x == parent.left then
-                        x = parent
-                        self:rightRotate(x)
-                    end
-                    local xParent = x.parent as Node<K, V>
-                    xParent.color = "black"
-                    local xGrandparent = xParent.parent as Node<K, V>
-                    xGrandparent.color = "red"
-                    self:leftRotate(xGrandparent)
-                end
-            end
-        end
-        (self.root as Node<K, V>).color = "black"
+    local y: Node<K, V> = (z.left == nil or z.right == nil) ? z : z:successor() as Node<K, V>
+    local x = y.left ~= nil ? y.left : y.right
+    local xParent: Node<K, V>?
+    if x ~= nil then
+        x.parent = y.parent
+        xParent = x.parent
+    else
+        xParent = y.parent
     end
-
-    function remove(self, key: K): V?
-        local z = self:findNode(key)
-        if z == nil then
-            return nil
-        end
-        local y: Node<K, V> = (z.left == nil or z.right == nil) ? z : z:successor() as Node<K, V>
-        local x = y.left ~= nil ? y.left : y.right
-        local xParent: Node<K, V>?
-        if x ~= nil then
-            x.parent = y.parent
-            xParent = x.parent
-        else
-            xParent = y.parent
-        end
-        local yParent = y.parent
-        if yParent == nil then
-            self.root = x
-        elseif y == yParent.left then
-            yParent.left = x
-        else
-            yParent.right = x
-        end
-        if y ~= z then
-            if y.color == "black" then
-                self:removeFixup(x, xParent)
-            end
-            y.parent = z.parent
-            y.color = z.color
-            y.left = z.left
-            y.right = z.right
-            local zLeft = z.left
-            if zLeft ~= nil then
-                zLeft.parent = y
-            end
-            local zRight = z.right
-            if zRight ~= nil then
-                zRight.parent = y
-            end
-            local zParent = z.parent
-            if zParent ~= nil then
-                if zParent.left == z then
-                    zParent.left = y
-                else
-                    zParent.right = y
-                end
-            else
-                self.root = y
-            end
-        elseif y.color == "black" then
+    local yParent = y.parent
+    if yParent == nil then
+        self.root = x
+    elseif y == yParent.left then
+        yParent.left = x
+    else
+        yParent.right = x
+    end
+    if y ~= z then
+        if y.color == "black" then
             self:removeFixup(x, xParent)
         end
-
-        return z.value
-    end
-
-    function get(self, key: K): V?
-        local node = self:findNode(key)
-        if node == nil then
-            return nil
+        y.parent = z.parent
+        y.color = z.color
+        y.left = z.left
+        y.right = z.right
+        local zLeft = z.left
+        if zLeft ~= nil then
+            zLeft.parent = y
         end
-
-        return node.value
-    end
-
-    function forEach(self, fn: function(Entry<K, V>): nil): nil
-        local root = self.root
-        if root == nil then
-            return
+        local zRight = z.right
+        if zRight ~= nil then
+            zRight.parent = y
         end
-        local current: Node<K, V>? = root:treeMinimum()
-        while current ~= nil do
-            fn(Entry<K, V>(key = current.key, value = current.value))
-            current = current:successor()
-        end
-    end
-
-    function findNode(self, key: K): Node<K, V>?
-        local current = self.root
-        while current ~= nil do
-            local comparisonResult = key:compareTo(current.key)
-            if comparisonResult == 0 then
-                return current
-            end
-            if comparisonResult < 0 then
-                current = current.left
+        local zParent = z.parent
+        if zParent ~= nil then
+            if zParent.left == z then
+                zParent.left = y
             else
-                current = current.right
+                zParent.right = y
             end
+        else
+            self.root = y
         end
+    elseif y.color == "black" then
+        self:removeFixup(x, xParent)
+    end
 
+    return z.value
+end
+
+function RedBlackTree.get(self, key: K): V?
+    local node = self:findNode(key)
+    if node == nil then
         return nil
     end
 
-    function leftRotate(self, x: Node<K, V>): Node<K, V>
-        local y = x.right as Node<K, V>
-        x.right = y.left
-        local yLeft = y.left
-        if yLeft ~= nil then
-            yLeft.parent = x
-        end
-        y.parent = x.parent
-        local xParent = x.parent
-        if xParent == nil then
-            self.root = y
-        elseif x == xParent.left then
-            xParent.left = y
-        else
-            xParent.right = y
-        end
-        y.left = x
-        x.parent = y
+    return node.value
+end
 
-        return y
+function RedBlackTree.forEach(self, fn: function(Entry<K, V>): nil): nil
+    local root = self.root
+    if root == nil then
+        return
+    end
+    local current: Node<K, V>? = root:treeMinimum()
+    while current ~= nil do
+        fn(Entry<K, V>(key = current.key, value = current.value))
+        current = current:successor()
+    end
+end
+
+function RedBlackTree.findNode(self, key: K): Node<K, V>?
+    local current = self.root
+    while current ~= nil do
+        local comparisonResult = key:compareTo(current.key)
+        if comparisonResult == 0 then
+            return current
+        end
+        if comparisonResult < 0 then
+            current = current.left
+        else
+            current = current.right
+        end
     end
 
-    function rightRotate(self, y: Node<K, V>): Node<K, V>
-        local x = y.left as Node<K, V>
-        y.left = x.right
-        local xRight = x.right
-        if xRight ~= nil then
-            xRight.parent = y
-        end
-        x.parent = y.parent
-        local yParent = y.parent
-        if yParent == nil then
-            self.root = x
-        elseif y == yParent.left then
-            yParent.left = x
-        else
-            yParent.right = x
-        end
-        x.right = y
-        y.parent = x
+    return nil
+end
 
-        return x
+function RedBlackTree.leftRotate(self, x: Node<K, V>): Node<K, V>
+    local y = x.right as Node<K, V>
+    x.right = y.left
+    local yLeft = y.left
+    if yLeft ~= nil then
+        yLeft.parent = x
     end
+    y.parent = x.parent
+    local xParent = x.parent
+    if xParent == nil then
+        self.root = y
+    elseif x == xParent.left then
+        xParent.left = y
+    else
+        xParent.right = y
+    end
+    y.left = x
+    x.parent = y
 
-    function removeFixup(self, start: Node<K, V>?, startParent: Node<K, V>?): nil
-        local x = start
-        local xParent = startParent
-        while x ~= self.root and (x == nil or x.color == "black") do
-            local parent = xParent as Node<K, V>
-            if x == parent.left then
-                local w = parent.right as Node<K, V>
-                if w.color == "red" then
-                    w.color = "black"
-                    parent.color = "red"
-                    self:leftRotate(parent)
+    return y
+end
+
+function RedBlackTree.rightRotate(self, y: Node<K, V>): Node<K, V>
+    local x = y.left as Node<K, V>
+    y.left = x.right
+    local xRight = x.right
+    if xRight ~= nil then
+        xRight.parent = y
+    end
+    x.parent = y.parent
+    local yParent = y.parent
+    if yParent == nil then
+        self.root = x
+    elseif y == yParent.left then
+        yParent.left = x
+    else
+        yParent.right = x
+    end
+    x.right = y
+    y.parent = x
+
+    return x
+end
+
+function RedBlackTree.removeFixup(self, start: Node<K, V>?, startParent: Node<K, V>?): nil
+    local x = start
+    local xParent = startParent
+    while x ~= self.root and (x == nil or x.color == "black") do
+        local parent = xParent as Node<K, V>
+        if x == parent.left then
+            local w = parent.right as Node<K, V>
+            if w.color == "red" then
+                w.color = "black"
+                parent.color = "red"
+                self:leftRotate(parent)
+                w = parent.right as Node<K, V>
+            end
+            local wLeft = w.left
+            local wRight = w.right
+            if (wLeft == nil or wLeft.color == "black") and (wRight == nil or wRight.color == "black") then
+                w.color = "red"
+                x = parent
+                xParent = parent.parent
+            else
+                if wRight == nil or wRight.color == "black" then
+                    (wLeft as Node<K, V>).color = "black"
+                    w.color = "red"
+                    self:rightRotate(w)
                     w = parent.right as Node<K, V>
                 end
-                local wLeft = w.left
-                local wRight = w.right
-                if (wLeft == nil or wLeft.color == "black") and (wRight == nil or wRight.color == "black") then
-                    w.color = "red"
-                    x = parent
-                    xParent = parent.parent
-                else
-                    if wRight == nil or wRight.color == "black" then
-                        (wLeft as Node<K, V>).color = "black"
-                        w.color = "red"
-                        self:rightRotate(w)
-                        w = parent.right as Node<K, V>
-                    end
-                    w.color = parent.color
-                    parent.color = "black"
-                    local right = w.right
-                    if right ~= nil then
-                        right.color = "black"
-                    end
-                    self:leftRotate(parent)
-                    x = self.root
-                    xParent = x?.parent
+                w.color = parent.color
+                parent.color = "black"
+                local right = w.right
+                if right ~= nil then
+                    right.color = "black"
                 end
+                self:leftRotate(parent)
+                x = self.root
+                xParent = x?.parent
+            end
+        else
+            local w = parent.left as Node<K, V>
+            if w.color == "red" then
+                w.color = "black"
+                parent.color = "red"
+                self:rightRotate(parent)
+                w = parent.left as Node<K, V>
+            end
+            local wLeft = w.left
+            local wRight = w.right
+            if (wRight == nil or wRight.color == "black") and (wLeft == nil or wLeft.color == "black") then
+                w.color = "red"
+                x = parent
+                xParent = parent.parent
             else
-                local w = parent.left as Node<K, V>
-                if w.color == "red" then
-                    w.color = "black"
-                    parent.color = "red"
-                    self:rightRotate(parent)
+                if wLeft == nil or wLeft.color == "black" then
+                    (wRight as Node<K, V>).color = "black"
+                    w.color = "red"
+                    self:leftRotate(w)
                     w = parent.left as Node<K, V>
                 end
-                local wLeft = w.left
-                local wRight = w.right
-                if (wRight == nil or wRight.color == "black") and (wLeft == nil or wLeft.color == "black") then
-                    w.color = "red"
-                    x = parent
-                    xParent = parent.parent
-                else
-                    if wLeft == nil or wLeft.color == "black" then
-                        (wRight as Node<K, V>).color = "black"
-                        w.color = "red"
-                        self:leftRotate(w)
-                        w = parent.left as Node<K, V>
-                    end
-                    w.color = parent.color
-                    parent.color = "black"
-                    local left = w.left
-                    if left ~= nil then
-                        left.color = "black"
-                    end
-                    self:rightRotate(parent)
-                    x = self.root
-                    xParent = x?.parent
+                w.color = parent.color
+                parent.color = "black"
+                local left = w.left
+                if left ~= nil then
+                    left.color = "black"
                 end
+                self:rightRotate(parent)
+                x = self.root
+                xParent = x?.parent
             end
         end
-        if x ~= nil then
-            x.color = "black"
-        end
+    end
+    if x ~= nil then
+        x.color = "black"
     end
 end
 
 export record CallSign is Comparable<CallSign>
     value: integer
+end
 
-    function compareTo(self, other: CallSign): integer
-        return self.value == other.value ? 0 : (self.value < other.value ? -1 : 1)
-    end
+function CallSign.compareTo(self, other: CallSign): integer
+    return self.value == other.value ? 0 : (self.value < other.value ? -1 : 1)
 end
 
 export record Aircraft
@@ -464,52 +464,52 @@ export record Motion
     posOne: Vector3D
 
     posTwo: Vector3D
+end
 
-    function delta(self): Vector3D
-        return self.posTwo:minus(self.posOne)
-    end
+function Motion.delta(self): Vector3D
+    return self.posTwo:minus(self.posOne)
+end
 
-    function findIntersection(self, other: Motion): Vector3D?
-        local init1 = self.posOne
-        local init2 = other.posOne
-        local vec1 = self:delta()
-        local vec2 = other:delta()
-        local radius = PROXIMITY_RADIUS
-        local a = vec2:minus(vec1):squaredMagnitude()
-        if a ~= 0.0 then
-            local b = 2.0 * init1:minus(init2):dot(vec1:minus(vec2))
-            local c = -radius * radius + init2:minus(init1):squaredMagnitude()
-            local discr = b * b - 4.0 * a * c
-            if discr < 0.0 then
-                return nil
-            end
-            local v1 = (-b - math.sqrt(discr)) / (2.0 * a)
-            local v2 = (-b + math.sqrt(discr)) / (2.0 * a)
-            if v1 <= v2 and ((v1 <= 1.0 and 1.0 <= v2) or (v1 <= 0.0 and 0.0 <= v2) or (0.0 <= v1 and v2 <= 1.0)) then
-                local v = v1 <= 0.0 ? 0.0 : v1
-                local result1 = init1:plus(vec1:times(v))
-                local result2 = init2:plus(vec2:times(v))
-                local result = result1:plus(result2):times(0.5)
-                if result.x >= MIN_X
-                    and result.x <= MAX_X
-                    and result.y >= MIN_Y
-                    and result.y <= MAX_Y
-                    and result.z >= MIN_Z
-                    and result.z <= MAX_Z
-                then
-                    return result
-                end
-            end
-
+function Motion.findIntersection(self, other: Motion): Vector3D?
+    local init1 = self.posOne
+    local init2 = other.posOne
+    local vec1 = self:delta()
+    local vec2 = other:delta()
+    local radius = PROXIMITY_RADIUS
+    local a = vec2:minus(vec1):squaredMagnitude()
+    if a ~= 0.0 then
+        local b = 2.0 * init1:minus(init2):dot(vec1:minus(vec2))
+        local c = -radius * radius + init2:minus(init1):squaredMagnitude()
+        local discr = b * b - 4.0 * a * c
+        if discr < 0.0 then
             return nil
         end
-        local dist = init2:minus(init1):magnitude()
-        if dist <= radius then
-            return init1:plus(init2):times(0.5)
+        local v1 = (-b - math.sqrt(discr)) / (2.0 * a)
+        local v2 = (-b + math.sqrt(discr)) / (2.0 * a)
+        if v1 <= v2 and ((v1 <= 1.0 and 1.0 <= v2) or (v1 <= 0.0 and 0.0 <= v2) or (0.0 <= v1 and v2 <= 1.0)) then
+            local v = v1 <= 0.0 ? 0.0 : v1
+            local result1 = init1:plus(vec1:times(v))
+            local result2 = init2:plus(vec2:times(v))
+            local result = result1:plus(result2):times(0.5)
+            if result.x >= MIN_X
+                and result.x <= MAX_X
+                and result.y >= MIN_Y
+                and result.y <= MAX_Y
+                and result.z >= MIN_Z
+                and result.z <= MAX_Z
+            then
+                return result
+            end
         end
 
         return nil
     end
+    local dist = init2:minus(init1):magnitude()
+    if dist <= radius then
+        return init1:plus(init2):times(0.5)
+    end
+
+    return nil
 end
 
 local horizontal = Vector2D(x = GOOD_VOXEL_SIZE, y = 0.0)
@@ -633,83 +633,81 @@ end
 
 export record CollisionDetector
     state: RedBlackTree<CallSign, Vector3D>
+end
 
-    constructor(self)
-        self.state = RedBlackTree<CallSign, Vector3D>()
-    end
+function CollisionDetector.constructor(self)
+    self.state = RedBlackTree<CallSign, Vector3D>()
+end
 
-    function handleNewFrame(self, frame: som.Vector<Aircraft>): som.Vector<Collision>
-        local motions = som.Vector<Motion>()
-        local seen = RedBlackTree<CallSign, boolean>()
-        frame:forEach(function(aircraft: Aircraft): nil
-            local oldPosition = self.state:put(aircraft.callsign, aircraft.position)
-            local newPosition = aircraft.position
-            seen:put(aircraft.callsign, true)
-            motions:append(
-                Motion(callsign = aircraft.callsign, posOne = oldPosition ?? newPosition, posTwo = newPosition)
-            )
-        end)
+function CollisionDetector.handleNewFrame(self, frame: som.Vector<Aircraft>): som.Vector<Collision>
+    local motions = som.Vector<Motion>()
+    local seen = RedBlackTree<CallSign, boolean>()
+    frame:forEach(function(aircraft: Aircraft): nil
+        local oldPosition = self.state:put(aircraft.callsign, aircraft.position)
+        local newPosition = aircraft.position
+        seen:put(aircraft.callsign, true)
+        motions:append(Motion(callsign = aircraft.callsign, posOne = oldPosition ?? newPosition, posTwo = newPosition))
+    end)
 
-        local toRemove = som.Vector<CallSign>()
-        self.state:forEach(function(e: Entry<CallSign, Vector3D>): nil
-            if not seen:get(e.key) then
-                toRemove:append(e.key)
-            end
-        end)
-        toRemove:forEach(function(e: CallSign): nil
-            self.state:remove(e)
-        end)
+    local toRemove = som.Vector<CallSign>()
+    self.state:forEach(function(e: Entry<CallSign, Vector3D>): nil
+        if not seen:get(e.key) then
+            toRemove:append(e.key)
+        end
+    end)
+    toRemove:forEach(function(e: CallSign): nil
+        self.state:remove(e)
+    end)
 
-        local allReduced = reduceCollisionSet(motions)
-        local collisions = som.Vector<Collision>()
-        allReduced:forEach(function(reduced: som.Vector<Motion>): nil
-            for i = 1, reduced:size() do
-                local motion1 = reduced:at(i) as Motion
-                for j = i + 1, reduced:size() do
-                    local motion2 = reduced:at(j) as Motion
-                    local collision = motion1:findIntersection(motion2)
-                    if collision ~= nil then
-                        collisions:append(
-                            Collision(aircraftA = motion1.callsign, aircraftB = motion2.callsign, position = collision)
-                        )
-                    end
+    local allReduced = reduceCollisionSet(motions)
+    local collisions = som.Vector<Collision>()
+    allReduced:forEach(function(reduced: som.Vector<Motion>): nil
+        for i = 1, reduced:size() do
+            local motion1 = reduced:at(i) as Motion
+            for j = i + 1, reduced:size() do
+                local motion2 = reduced:at(j) as Motion
+                local collision = motion1:findIntersection(motion2)
+                if collision ~= nil then
+                    collisions:append(
+                        Collision(aircraftA = motion1.callsign, aircraftB = motion2.callsign, position = collision)
+                    )
                 end
             end
-        end)
+        end
+    end)
 
-        return collisions
-    end
+    return collisions
 end
 
 export record Simulator
     aircraft: som.Vector<CallSign>
+end
 
-    constructor(self, numAircraft: integer)
-        self.aircraft = som.Vector<CallSign>()
-        for i = 0, numAircraft - 1 do
-            self.aircraft:append(CallSign(value = i))
-        end
+function Simulator.constructor(self, numAircraft: integer)
+    self.aircraft = som.Vector<CallSign>()
+    for i = 0, numAircraft - 1 do
+        self.aircraft:append(CallSign(value = i))
+    end
+end
+
+function Simulator.simulate(self, time: number): som.Vector<Aircraft>
+    local frame = som.Vector<Aircraft>()
+    for i = 0, self.aircraft:size() - 1, 2 do
+        frame:append(
+            Aircraft(
+                callsign = self.aircraft:at(i + 1) as CallSign,
+                position = Vector3D(x = time, y = math.cos(time) * 2 + i * 3, z = 10)
+            )
+        )
+        frame:append(
+            Aircraft(
+                callsign = self.aircraft:at(i + 2) as CallSign,
+                position = Vector3D(x = time, y = math.sin(time) * 2 + i * 3, z = 10)
+            )
+        )
     end
 
-    function simulate(self, time: number): som.Vector<Aircraft>
-        local frame = som.Vector<Aircraft>()
-        for i = 0, self.aircraft:size() - 1, 2 do
-            frame:append(
-                Aircraft(
-                    callsign = self.aircraft:at(i + 1) as CallSign,
-                    position = Vector3D(x = time, y = math.cos(time) * 2 + i * 3, z = 10)
-                )
-            )
-            frame:append(
-                Aircraft(
-                    callsign = self.aircraft:at(i + 2) as CallSign,
-                    position = Vector3D(x = time, y = math.sin(time) * 2 + i * 3, z = 10)
-                )
-            )
-        end
-
-        return frame
-    end
+    return frame
 end
 
 --- The collisions counted for each number of aircraft the suite checks.
@@ -718,32 +716,33 @@ local EXPECTED: {
 } = {[1000] = 14484, [500] = 14484, [250] = 10830, [200] = 8655, [100] = 4305, [10] = 390, [2] = 42,}
 
 export record CD is Runnable
-    function benchmark(self, numAircrafts: integer): integer
-        local numFrames: integer = 200
-        local simulator = Simulator(numAircrafts)
-        local detector = CollisionDetector()
-        local actualCollisions: integer = 0
-        for i = 0, numFrames - 1 do
-            local time = i / 10.0
-            local collisions = detector:handleNewFrame(simulator:simulate(time))
-            actualCollisions += collisions:size()
-        end
+end
 
-        return actualCollisions
+function CD.benchmark(self, numAircrafts: integer): integer
+    local numFrames: integer = 200
+    local simulator = Simulator(numAircrafts)
+    local detector = CollisionDetector()
+    local actualCollisions: integer = 0
+    for i = 0, numFrames - 1 do
+        local time = i / 10.0
+        local collisions = detector:handleNewFrame(simulator:simulate(time))
+        actualCollisions += collisions:size()
     end
 
-    function innerBenchmarkLoop(self, innerIterations: integer): boolean
-        return self:verifyResult(self:benchmark(innerIterations), innerIterations)
+    return actualCollisions
+end
+
+function CD.innerBenchmarkLoop(self, innerIterations: integer): boolean
+    return self:verifyResult(self:benchmark(innerIterations), innerIterations)
+end
+
+function CD.verifyResult(self, actualCollisions: integer, numAircrafts: integer): boolean
+    local expected = EXPECTED[numAircrafts]
+    if expected == nil then
+        print("No verification result for " .. numAircrafts .. " found")
+        print("Result is: " .. actualCollisions)
+        return false
     end
 
-    function verifyResult(self, actualCollisions: integer, numAircrafts: integer): boolean
-        local expected = EXPECTED[numAircrafts]
-        if expected == nil then
-            print("No verification result for " .. numAircrafts .. " found")
-            print("Result is: " .. actualCollisions)
-            return false
-        end
-
-        return actualCollisions == expected
-    end
+    return actualCollisions == expected
 end

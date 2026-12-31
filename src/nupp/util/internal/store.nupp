@@ -32,24 +32,6 @@ end
 ---
 --- @export
 export record Key<T>
-    constructor(self, name: string?)
-        if name ~= nil then
-            if name == "" then
-                error("nupp: a key name must not be empty", 2)
-            elseif named[name] ~= nil then
-                error("nupp: key " .. name .. " is already registered", 2)
-            end
-        end
-        self.id = nextId
-        self.name = name
-        self._valueType = nil
-        self._inferredType = nil as T
-        nextId = nextId + 1
-        if name ~= nil then
-            named[name] = self
-            names[self.id] = name
-        end
-    end
 
     --- The step of [](types.Key.registered).
     ---
@@ -61,29 +43,48 @@ export record Key<T>
     @readonly name: string?
     @readonly _valueType: (function(value: T?): T?)?
     @readonly _inferredType: T?
+end
 
-    --- Finds a registered key by name.
-    ---
-    --- The registry knows the name's id and nothing about its type, so the
-    --- result is `unknown` and the caller casts to the `Key<T>` it claims.
-    --- @param name the registered name
-    --- @return the key, or nil when the name is not registered
-    function find(name: string): unknown
-        return named[name]
+function Key.constructor(self, name: string?)
+    if name ~= nil then
+        if name == "" then
+            error("nupp: a key name must not be empty", 2)
+        elseif named[name] ~= nil then
+            error("nupp: key " .. name .. " is already registered", 2)
+        end
     end
+    self.id = nextId
+    self.name = name
+    self._valueType = nil
+    self._inferredType = nil as T
+    nextId = nextId + 1
+    if name ~= nil then
+        named[name] = self
+        names[self.id] = name
+    end
+end
 
-    --- Walks every registered name, ascending by id.
-    ---
-    --- The walk allocates nothing: the step is one shared function and the
-    --- control variable is the id it last reported. The registry itself is
-    --- never handed out, so nothing the loop is given can be used to reach or
-    --- change it. An anonymous key registers no name and is not walked.
-    --- @return the step the loop calls
-    --- @return nothing to carry, since the ids are the whole state
-    --- @return the id to resume after, 0 to start
-    function registered(): (function(any, integer): (integer, string), any, integer)
-        return nextRegistered as function(any, integer): (integer, string), nil, 0
-    end
+--- Finds a registered key by name.
+---
+--- The registry knows the name's id and nothing about its type, so the
+--- result is `unknown` and the caller casts to the `Key<T>` it claims.
+--- @param name the registered name
+--- @return the key, or nil when the name is not registered
+function Key.find(name: string): unknown
+    return named[name]
+end
+
+--- Walks every registered name, ascending by id.
+---
+--- The walk allocates nothing: the step is one shared function and the
+--- control variable is the id it last reported. The registry itself is
+--- never handed out, so nothing the loop is given can be used to reach or
+--- change it. An anonymous key registers no name and is not walked.
+--- @return the step the loop calls
+--- @return nothing to carry, since the ids are the whole state
+--- @return the id to resume after, 0 to start
+function Key.registered(): (function(any, integer): (integer, string), any, integer)
+    return nextRegistered as function(any, integer): (integer, string), nil, 0
 end
 
 --- Creates a key.
@@ -106,9 +107,7 @@ local createStore: function(): Store
 --- An independent typed bag indexed by keys.
 export interface Store
     --- Creates an empty typed store.
-    function create(): Store
-        return createStore()
-    end
+    create: function(): Store
 
     --- The step of [](types.Store.entries).
     ---
@@ -134,6 +133,11 @@ export interface Store
     entries: function(
         borrows self: Store
     ): (function(Store, integer): (integer, string?, string), Store borrows (self), integer)
+end
+
+@default
+function Store.create(): Store
+    return createStore()
 end
 
 local record Bag is Store

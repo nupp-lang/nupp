@@ -341,10 +341,10 @@ local record Build
 
     --- Print the JSON Schema of JSON output and exit.
     schema: boolean = false
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Build.run(self): integer
+    return run(self)
 end
 
 function Build.reportSchema(): any

@@ -21,41 +21,41 @@ local record HashSet<T> is Set<T>
     @private hash: Hash<T>
     @private buckets: Buckets<T>
     @private count: integer
+end
 
-    function __contains(self, member: T): boolean
-        if not validKey(member) then
-            return false
-        end
-        local bucket = self.buckets[hashCode(self.hash, member)]
-
-        return bucket ~= nil and bucket[member] ~= nil
+function HashSet.__contains(self, member: T): boolean
+    if not validKey(member) then
+        return false
     end
+    local bucket = self.buckets[hashCode(self.hash, member)]
 
-    function __len(self): integer
-        return self.count
-    end
+    return bucket ~= nil and bucket[member] ~= nil
+end
 
-    function __pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
-        local buckets = self.buckets
-        local code, bucket = next(buckets)
-        local cursor: any = nil
+function HashSet.__len(self): integer
+    return self.count
+end
 
-        local function step(_: any, _previous: any): ((T, true) | (nil))
-            while bucket ~= nil do
-                -- A whole float's canonical key may differ from the member we yield.
-                local key, member = next(bucket, cursor)
-                cursor = key
-                if key ~= nil then
-                    return member as T, true
-                end
-                code, bucket = next(buckets, code)
+function HashSet.__pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
+    local buckets = self.buckets
+    local code, bucket = next(buckets)
+    local cursor: any = nil
+
+    local function step(_: any, _previous: any): ((T, true) | (nil))
+        while bucket ~= nil do
+            -- A whole float's canonical key may differ from the member we yield.
+            local key, member = next(bucket, cursor)
+            cursor = key
+            if key ~= nil then
+                return member as T, true
             end
-
-            return nil
+            code, bucket = next(buckets, code)
         end
 
-        return step, nil, nil
+        return nil
     end
+
+    return step, nil, nil
 end
 
 -- The pinned compiler can check a Set record but cannot install its operators.

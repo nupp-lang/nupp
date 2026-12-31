@@ -254,91 +254,91 @@ export record State is own.Closeable
     @private failed: boolean = false
     @private finishing: boolean = false
     @private ended: boolean = false
+end
 
-    function close(takes self): nil
-        if not self.closed then
-            if self.llp64 then
-                local _ = closeNarrow(self.narrow, self.encoding)
-            else
-                local _ = closeWide(self.wide, self.encoding)
-            end
-            self.closed = true
-        end
-    end
-
-    --- Starts the next stream with the same settings, as a concatenated gzip
-    --- member does, keeping the allocated decoder state.
-    function reset(exclusive self): nil
-        assert(not self.closed and not self.failed, "compression stream is closed or failed")
-        assert(not self.encoding, "only a decoder starts another stream")
-        local status: int32 = 0
+function State.close(takes self): nil
+    if not self.closed then
         if self.llp64 then
-            status = inflateReset(self.narrow)
+            local _ = closeNarrow(self.narrow, self.encoding)
         else
-            status = inflateReset(self.wide)
+            local _ = closeWide(self.wide, self.encoding)
         end
-        assert(status == 0, "compression reset failed: " .. status)
-        self.finishing, self.ended = false, false
+        self.closed = true
+    end
+end
+
+--- Starts the next stream with the same settings, as a concatenated gzip
+--- member does, keeping the allocated decoder state.
+function State.reset(exclusive self): nil
+    assert(not self.closed and not self.failed, "compression stream is closed or failed")
+    assert(not self.encoding, "only a decoder starts another stream")
+    local status: int32 = 0
+    if self.llp64 then
+        status = inflateReset(self.narrow)
+    else
+        status = inflateReset(self.wide)
+    end
+    assert(status == 0, "compression reset failed: " .. status)
+    self.finishing, self.ended = false, false
+end
+
+function State.advance(
+    exclusive self,
+    borrows input: const uint8*?,
+    count: uint32,
+    exclusive output: voidptr?,
+    room: uint32,
+    flush: int32
+): (integer, integer, integer, int32)
+    assert(not self.closed and not self.failed, "compression stream is closed or failed")
+    assert(not self.ended, "compression stream has finished")
+    assert(not self.finishing or flush == finishflush, "compression finish has started")
+    -- zlib needs more than six bytes when starting a sync-flush marker.
+    -- A smaller nonempty window can keep producing fresh empty markers.
+    assert(
+        not self.encoding or flush ~= syncflush or room == 0 or room >= 7,
+        "compression sync flush needs at least seven output bytes"
+    )
+    -- Callers slice their rooted ranges before entering this bounded step.
+    assert(count <= 65536 and room <= 65536, "compression step exceeds workspace limit")
+    assert(count == 0 or input ~= nil, "compression input is missing")
+    assert(room == 0 or output ~= nil, "compression output is missing")
+    assert(flush == noflush or flush == syncflush or flush == finishflush, "invalid compression flush")
+    if flush == finishflush then
+        self.finishing = true
+    end
+    if room == 0 then
+        return 0, 0, needoutput, 0
+    end
+    local consumed: integer = 0
+    local written: integer = 0
+    local status: int32 = 0
+    if self.llp64 then
+        consumed, written, status = stepNarrow(self.narrow, self.encoding, input, count, output, room, flush)
+    else
+        consumed, written, status = stepWide(self.wide, self.encoding, input, count, output, room, flush)
+    end
+    local progress, outcome = progressOf(written, room, status)
+    if outcome ~= 0 then
+        self.failed = true
+    elseif progress == finished then
+        self.ended = true
     end
 
-    function advance(
-        exclusive self,
-        borrows input: const uint8*?,
-        count: uint32,
-        exclusive output: voidptr?,
-        room: uint32,
-        flush: int32
-    ): (integer, integer, integer, int32)
-        assert(not self.closed and not self.failed, "compression stream is closed or failed")
-        assert(not self.ended, "compression stream has finished")
-        assert(not self.finishing or flush == finishflush, "compression finish has started")
-        -- zlib needs more than six bytes when starting a sync-flush marker.
-        -- A smaller nonempty window can keep producing fresh empty markers.
-        assert(
-            not self.encoding or flush ~= syncflush or room == 0 or room >= 7,
-            "compression sync flush needs at least seven output bytes"
-        )
-        -- Callers slice their rooted ranges before entering this bounded step.
-        assert(count <= 65536 and room <= 65536, "compression step exceeds workspace limit")
-        assert(count == 0 or input ~= nil, "compression input is missing")
-        assert(room == 0 or output ~= nil, "compression output is missing")
-        assert(flush == noflush or flush == syncflush or flush == finishflush, "invalid compression flush")
-        if flush == finishflush then
-            self.finishing = true
-        end
-        if room == 0 then
-            return 0, 0, needoutput, 0
-        end
-        local consumed: integer = 0
-        local written: integer = 0
-        local status: int32 = 0
-        if self.llp64 then
-            consumed, written, status = stepNarrow(self.narrow, self.encoding, input, count, output, room, flush)
-        else
-            consumed, written, status = stepWide(self.wide, self.encoding, input, count, output, room, flush)
-        end
-        local progress, outcome = progressOf(written, room, status)
-        if outcome ~= 0 then
-            self.failed = true
-        elseif progress == finished then
-            self.ended = true
-        end
+    return consumed, written, progress, outcome
+end
 
-        return consumed, written, progress, outcome
-    end
-
-    function spans(
-        exclusive self,
-        borrows input: span.Span<uint8>,
-        exclusive output: span.ByteWriteSpan,
-        flush: int32
-    ): (integer, integer, integer, int32)
-        local source, count = input:ref()
-        local target, room = output:ref()
-        assert(count <= 65536 and room <= 65536, "compression step exceeds workspace limit")
-        @unsafe do
-            return self:advance(source, math.u32.wrap(count), target as voidptr, math.u32.wrap(room), flush)
-        end
+function State.spans(
+    exclusive self,
+    borrows input: span.Span<uint8>,
+    exclusive output: span.ByteWriteSpan,
+    flush: int32
+): (integer, integer, integer, int32)
+    local source, count = input:ref()
+    local target, room = output:ref()
+    assert(count <= 65536 and room <= 65536, "compression step exceeds workspace limit")
+    @unsafe do
+        return self:advance(source, math.u32.wrap(count), target as voidptr, math.u32.wrap(room), flush)
     end
 end
 

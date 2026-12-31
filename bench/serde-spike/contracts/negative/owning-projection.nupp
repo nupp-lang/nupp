@@ -1,8 +1,9 @@
 import serde.adapters
 
 local record Resource is own.Closeable
-    function close(takes self): nil
-    end
+end
+
+function Resource.close(takes self): nil
 end
 
 local function invalid(value: adapters.Conversion<string, Resource>): nil

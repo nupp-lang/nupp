@@ -19,53 +19,53 @@ record M.ChunkedArray
     nextId: integer
     freeIds: {integer}
     alive: {[integer]: boolean}
+end
 
-    --- Allocate a new slot and return its 1-based id.
-    function alloc(self): integer
-        local id: integer
-        const freeIds = self.freeIds
-        const n = #freeIds
-        if n > 0 then
-            id = freeIds[n]
-            freeIds[n] = nil
-        else
-            id = self.nextId
-            self.nextId = id + 1
-            const zero = id - 1
-            const chunkIndex = floor(zero / self.chunkSize) + 1
-            if not self.chunks[chunkIndex] then
-                self.chunks[chunkIndex] = ffi.new(self.ffiType, self.chunkSize)
-            end
-        end
-        self.alive[id] = true
-
-        return id
-    end
-
-    --- Free a slot for reuse. No-op if id is invalid or already freed.
-    function free(self, id: integer): nil
-        if id < 1 or id >= self.nextId or not self.alive[id] then
-            return
-        end
-        self.alive[id] = nil
-        self.freeIds[#self.freeIds + 1] = id
-    end
-
-    --- Get the live element stored at an id.
-    --- Returns nil for dead or never-allocated ids.
-    function get(self, id: integer): any
-        if not self.alive[id] then
-            return nil
-        end
+--- Allocate a new slot and return its 1-based id.
+function M.ChunkedArray.alloc(self): integer
+    local id: integer
+    const freeIds = self.freeIds
+    const n = #freeIds
+    if n > 0 then
+        id = freeIds[n]
+        freeIds[n] = nil
+    else
+        id = self.nextId
+        self.nextId = id + 1
         const zero = id - 1
         const chunkIndex = floor(zero / self.chunkSize) + 1
-        const chunk = self.chunks[chunkIndex]
-        -- `%` on two integers widens to number, and a `{[integer]: _}` key is
-        -- checked, so the cast says what the arithmetic already guarantees.
-        const slot = (zero % self.chunkSize) as integer
-
-        return (chunk as {[integer]: any})[slot]
+        if not self.chunks[chunkIndex] then
+            self.chunks[chunkIndex] = ffi.new(self.ffiType, self.chunkSize)
+        end
     end
+    self.alive[id] = true
+
+    return id
+end
+
+--- Free a slot for reuse. No-op if id is invalid or already freed.
+function M.ChunkedArray.free(self, id: integer): nil
+    if id < 1 or id >= self.nextId or not self.alive[id] then
+        return
+    end
+    self.alive[id] = nil
+    self.freeIds[#self.freeIds + 1] = id
+end
+
+--- Get the live element stored at an id.
+--- Returns nil for dead or never-allocated ids.
+function M.ChunkedArray.get(self, id: integer): any
+    if not self.alive[id] then
+        return nil
+    end
+    const zero = id - 1
+    const chunkIndex = floor(zero / self.chunkSize) + 1
+    const chunk = self.chunks[chunkIndex]
+    -- `%` on two integers widens to number, and a `{[integer]: _}` key is
+    -- checked, so the cast says what the arithmetic already guarantees.
+    const slot = (zero % self.chunkSize) as integer
+
+    return (chunk as {[integer]: any})[slot]
 end
 
 --- Create a new chunked array for the given base FFI type name.

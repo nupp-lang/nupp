@@ -1127,7 +1127,7 @@ end
 
 --- Whether more frames are wanted. False once `count` frames have been recorded, and
 --- always true when the session was opened without one.
-function FrameSession:more(): boolean
+function FrameSession.more(self): boolean
     if self.done then
         return false
     end
@@ -1139,7 +1139,7 @@ function FrameSession:more(): boolean
 end
 
 --- Marks the start of a frame.
-function FrameSession:begin(): nil
+function FrameSession.begin(self): nil
     self.started = os.monotonic()
 end
 
@@ -1148,7 +1148,7 @@ end
 --- Elapsed on the monotonic clock, not `os.clock`, which counts processor time. A frame
 --- that waited on presentation, on I/O, or on a sleep spends very little of either and
 --- blows its budget anyway, and missing the budget is the whole measurement.
-function FrameSession:finish(): nil
+function FrameSession.finish(self): nil
     local finished = os.monotonic()
     self.samples[#self.samples + 1] = finished - self.started
 end
@@ -1163,7 +1163,7 @@ end
 --- frames may still call it itself.
 ---
 --- @raises string when a gated counter moved, or the record cannot be written
-function FrameSession:report(): nil
+function FrameSession.report(self): nil
     if self.done then
         return
     end

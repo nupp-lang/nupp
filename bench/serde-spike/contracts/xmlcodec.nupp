@@ -39,47 +39,55 @@ local record Builder is own.Closeable
     items: {string} = {}
     empty: string = ""
     unknown: {smithy.UnknownField} = {}
-    function close(takes self): nil
-    end
 end
+
+function Builder.close(takes self): nil
+end
+
 local record Construction is adapters.Construction<Request, Builder>
-    function begin(self): Builder
-        return Builder()
-    end
-
-    function finish(self, takes value: Builder): Request
-        local owned: Builder = value
-        local result = Request(
-            attributeId = assert(owned.attributeId),
-            elementId = assert(owned.elementId),
-            items = owned.items,
-            empty = owned.empty,
-            unknown = owned.unknown
-        )
-        owned:close()
-
-        return result
-    end
 end
+
+function Construction.begin(self): Builder
+    return Builder()
+end
+
+function Construction.finish(self, takes value: Builder): Request
+    local owned: Builder = value
+    local result = Request(
+        attributeId = assert(owned.attributeId),
+        elementId = assert(owned.elementId),
+        items = owned.items,
+        empty = owned.empty,
+        unknown = owned.unknown
+    )
+    owned:close()
+
+    return result
+end
+
 local record Capture is serde.UnknownConsumer<Builder>
-    function apply<F is serde.WireField>(
-        self,
-        exclusive state: Builder,
-        field: F,
-        exclusive reader: serde.UnknownReader
-    ): nil
-        state.unknown[
-            #state.unknown + 1
-        ] = smithy.UnknownField(field = field, value = reader:capturevalue(serde.document.adapter()))
-    end
 end
+
+function Capture.apply<F is serde.WireField>(
+    self,
+    exclusive state: Builder,
+    field: F,
+    exclusive reader: serde.UnknownReader
+): nil
+    state.unknown[
+        #state.unknown + 1
+    ] = smithy.UnknownField(field = field, value = reader:capturevalue(serde.document.adapter()))
+end
+
 local record Additional is serde.Members<smithy.Member, Request>
-    function apply(self, borrows value: Request, exclusive writer: serde.Writer<smithy.Member>): nil
-        for _, entry in ipairs(value.unknown) do
-            writer:writeunknown(entry.field, entry.value, serde.document.adapter())
-        end
+end
+
+function Additional.apply(self, borrows value: Request, exclusive writer: serde.Writer<smithy.Member>): nil
+    for _, entry in ipairs(value.unknown) do
+        writer:writeunknown(entry.field, entry.value, serde.document.adapter())
     end
 end
+
 local fields: {adapters.Field<Request, Builder, smithy.Member>} = {
     adapters.field<Request, Builder, string, smithy.Member>(
         attributeId,

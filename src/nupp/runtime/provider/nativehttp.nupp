@@ -49,12 +49,12 @@ const BODY_FILE = transport.BODY_FILE
 
 local record FileUploadOwner is own.Closeable
     upload: transport.UploadFile?
+end
 
-    function close(takes self): nil
-        local file = self.upload
-        if file ~= nil then
-            file.close()
-        end
+function FileUploadOwner.close(takes self): nil
+    local file = self.upload
+    if file ~= nil then
+        file.close()
     end
 end
 
@@ -379,140 +379,128 @@ end
 --- local total = assert(response.body:transferto(destination))
 --- ```
 record http.Body is io.Reader
-    --- Releases the body and cancels whatever is still being produced for it.
-    --- @param self this body, spent by the call
-    drop: @nosuspend function(takes self: http.Body): nil
 
     @private _client: BodyClient
     @private _transfer: NativeTransfer
     @private _closed: boolean
     @private _reading: boolean
 
-    @private _next: function(self: http.Body, count: integer): (string?, string?)
-
-    --- Reads up to `count` bytes, suspending until some arrive.
-    ---
-    --- An empty answer is the end of the body.
-    --- @param self this body
-    --- @param count the most bytes to read
-    --- @return the bytes, or nil when the body is closed or failed
-    --- @return why it could not read, when unsuccessful
-    --- @raises string when count is not a positive integer, or a second reader is on
-    ---     the body
-    function read(exclusive self, count: integer): (string?, string?)
-        local wanted = whole(count, "body read count", 1)
-        return self:_next(wanted)
-    end
-
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        local wanted = whole(#destination, "body destination length", 1)
-        local chunk, reason = self:_next(wanted)
-        if chunk == nil then
-            return nil, reason
-        end
-        byteapi.copyStringToSpan(destination, chunk)
-
-        return #chunk
-    end
-
-    --- Reads into a buffer, suspending until some bytes arrive.
-    ---
-    --- A zero answer is the end of the body. The destination is extended only after
-    --- a successful chunk arrives.
-    --- @param self this body
-    --- @param destination the buffer to write into
-    --- @param offset where in the destination to start, or the beginning
-    --- @param count the most bytes to read
-    --- @return how many bytes were read, or nil when the body is closed or failed
-    --- @return why it could not read, when unsuccessful
-    --- @raises string when an argument is not a whole number, or a second reader is on
-    ---     the
-    ---     body
-    function readinto(
-        exclusive self,
-        exclusive destination: byteapi.Buffer,
-        offset: integer?,
-        count: integer?
-    ): (integer?, string?)
-        local at = whole(offset or 0, "body destination offset", 0)
-        local wanted = whole(count or READ_SIZE, "body read count", 1)
-        local chunk, reason = self:_next(wanted)
-        if chunk == nil then
-            return nil, reason
-        end
-        if #chunk == 0 then
-            return 0
-        end
-        local lease = require("nupp.io.internal.bytes").reserveAt(destination, at, #chunk)
-        do
-            local output = lease:span()
-            byteapi.copyStringToSpan(output, chunk)
-            own.drop(output)
-        end
-        lease:commit(#chunk)
-
-        return #chunk
-    end
-
-    --- Writes the whole body to a writer, suspending as often as it has to.
-    ---
-    --- Each chunk crosses the writer boundary as a checked span.
-    --- @param self this body
-    --- @param destination the writer to fill
-    --- @return how many bytes moved, or nil on failure
-    --- @return why it could not, when unsuccessful
-    --- @raises string when a second reader is on the body
-    function transferto(exclusive self, exclusive destination: io.Writer): (integer?, string?)
-        local total: integer = 0
-        local turn: integer = 0
-        while true do
-            local chunk, failure = self:read(READ_SIZE)
-            if chunk == nil then
-                return nil, failure
-            elseif chunk == "" then
-                return total
-            end
-            local source = span.fromstring(chunk)
-            local at: integer = 1
-            while at <= #source do
-                local remaining = source:slice(at)
-                local wrote, reason = destination:writespan(remaining)
-                if wrote == nil then
-                    return nil, reason
-                elseif wrote < 1 then
-                    return nil, "the destination writer made no progress"
-                end
-                at = at + wrote
-                total = total + wrote
-                turn = turn + wrote
-            end
-            if turn >= COPY_TURN then
-                fairnessYield()
-                turn = 0
-            end
-        end
-    end
-
-    --- Cancels whatever is still being produced and marks the body closed.
-    ---
-    --- The half of `close` that does not consume the owner, which is what the
-    --- response's own teardown runs.
-    --- @param self this body
-    @private release: function(self: http.Body): nil
-
-    --- Closes the body as an ownership terminal.
-    ---
-    --- Repeated calls are safe.
-    --- @param self this body, spent by the call
-    --- @return true
-    --- @return nothing
-    function close(takes self): nil
-        self:release()
-    end
-
 end
 
-function http.Body._next(self: http.Body, count: integer): (string?, string?)
+--- Reads up to `count` bytes, suspending until some arrive.
+---
+--- An empty answer is the end of the body.
+--- @param self this body
+--- @param count the most bytes to read
+--- @return the bytes, or nil when the body is closed or failed
+--- @return why it could not read, when unsuccessful
+--- @raises string when count is not a positive integer, or a second reader is on
+---     the body
+function http.Body.read(exclusive self, count: integer): (string?, string?)
+    local wanted = whole(count, "body read count", 1)
+    return self:_next(wanted)
+end
+
+function http.Body.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    local wanted = whole(#destination, "body destination length", 1)
+    local chunk, reason = self:_next(wanted)
+    if chunk == nil then
+        return nil, reason
+    end
+    byteapi.copyStringToSpan(destination, chunk)
+
+    return #chunk
+end
+
+--- Reads into a buffer, suspending until some bytes arrive.
+---
+--- A zero answer is the end of the body. The destination is extended only after
+--- a successful chunk arrives.
+--- @param self this body
+--- @param destination the buffer to write into
+--- @param offset where in the destination to start, or the beginning
+--- @param count the most bytes to read
+--- @return how many bytes were read, or nil when the body is closed or failed
+--- @return why it could not read, when unsuccessful
+--- @raises string when an argument is not a whole number, or a second reader is on
+---     the
+---     body
+function http.Body.readinto(
+    exclusive self,
+    exclusive destination: byteapi.Buffer,
+    offset: integer?,
+    count: integer?
+): (integer?, string?)
+    local at = whole(offset or 0, "body destination offset", 0)
+    local wanted = whole(count or READ_SIZE, "body read count", 1)
+    local chunk, reason = self:_next(wanted)
+    if chunk == nil then
+        return nil, reason
+    end
+    if #chunk == 0 then
+        return 0
+    end
+    local lease = require("nupp.io.internal.bytes").reserveAt(destination, at, #chunk)
+    do
+        local output = lease:span()
+        byteapi.copyStringToSpan(output, chunk)
+        own.drop(output)
+    end
+    lease:commit(#chunk)
+
+    return #chunk
+end
+
+--- Writes the whole body to a writer, suspending as often as it has to.
+---
+--- Each chunk crosses the writer boundary as a checked span.
+--- @param self this body
+--- @param destination the writer to fill
+--- @return how many bytes moved, or nil on failure
+--- @return why it could not, when unsuccessful
+--- @raises string when a second reader is on the body
+function http.Body.transferto(exclusive self, exclusive destination: io.Writer): (integer?, string?)
+    local total: integer = 0
+    local turn: integer = 0
+    while true do
+        local chunk, failure = self:read(READ_SIZE)
+        if chunk == nil then
+            return nil, failure
+        elseif chunk == "" then
+            return total
+        end
+        local source = span.fromstring(chunk)
+        local at: integer = 1
+        while at <= #source do
+            local remaining = source:slice(at)
+            local wrote, reason = destination:writespan(remaining)
+            if wrote == nil then
+                return nil, reason
+            elseif wrote < 1 then
+                return nil, "the destination writer made no progress"
+            end
+            at = at + wrote
+            total = total + wrote
+            turn = turn + wrote
+        end
+        if turn >= COPY_TURN then
+            fairnessYield()
+            turn = 0
+        end
+    end
+end
+
+--- Closes the body as an ownership terminal.
+---
+--- Repeated calls are safe.
+--- @param self this body, spent by the call
+--- @return true
+--- @return nothing
+function http.Body.close(takes self): nil
+    self:release()
+end
+
+function http.Body._next(self, count: integer): (string?, string?)
     if self._closed then
         return nil, "the body is closed"
     end
@@ -540,7 +528,7 @@ function http.Body._next(self: http.Body, count: integer): (string?, string?)
     end
 end
 
-function http.Body.release(self: http.Body): nil
+function http.Body.release(self): nil
     if self._closed then
         return
     end
@@ -548,7 +536,7 @@ function http.Body.release(self: http.Body): nil
     self._transfer:close()
 end
 
-function http.Body.drop(takes self: http.Body): nil
+function http.Body.drop(takes self): nil
     -- The transfer holds the resource, and closing it is what `close` does too;
     -- done directly so this stays non-suspending, which the terminal is not
     -- declared to be.
@@ -639,98 +627,92 @@ record http.Response is contracts.Response
     @private _values: {[string]: {string}}?
     @private _headers: {[string]: string}?
     @private _closed: boolean
-
-    --- Releases the response and the body with it.
-    --- @param self this response, spent by the call
-    drop: @nosuspend function(takes self: http.Response): nil
-
-    @private _decode: function(self: http.Response): nil
-
-    --- Whether the status is in the 2xx range.
-    --- @param self this response
-    --- @return whether the request succeeded
-    function ok(self): boolean
-        return self.status >= 200 and self.status < 300
-    end
-
-    --- Reads a header, matched without regard to case.
-    ---
-    --- Repeats are joined with `, `, which is what HTTP says they mean. The one
-    --- exception is `set-cookie`, where joining would corrupt the values, so the
-    --- first is answered and `headervalues` reads the rest.
-    --- @param self this response
-    --- @param name the header to read
-    --- @return the header's value, or nil when the response carries none
-    --- @raises string when name is not a string
-    function header(self, name: string): string?
-        if type(name) ~= "string" then
-            error("nupp: HTTP header name must be a string", 2)
-        end
-        self:_decode()
-        local values = (self._values as {[string]: {string}})[name:lower()]
-        if values == nil then
-            return nil
-        end
-
-        return name:lower() == "set-cookie" and values[1] or table.concat(values, ", ")
-    end
-
-    --- Reads every value one header was sent with, in the order they arrived.
-    --- @param self this response
-    --- @param name the header to read
-    --- @return the values, empty when the response carries none
-    --- @raises string when name is not a string
-    function headervalues(self, name: string): {string}
-        if type(name) ~= "string" then
-            error("nupp: HTTP header name must be a string", 2)
-        end
-        self:_decode()
-        local found = (self._values as {[string]: {string}})[name:lower()] or {}
-        local out = {}
-        for index = 1, #found do
-            out[index] = found[index]
-        end
-
-        return out
-    end
-
-    --- Copies every header into a fresh table, keyed by lowercase name.
-    ---
-    --- A copy per call, so a caller may keep or change it. Use `header` to read one
-    --- rather than building the whole table for it.
-    --- @param self this response
-    --- @return the headers
-    function headers(self): {[string]: string}
-        if self._headers == nil then
-            self:_decode()
-            local out = {}
-            for name, values in pairs(self._values as {[string]: {string}}) do
-                out[name] = name == "set-cookie" and values[1] or table.concat(values, ", ")
-            end
-            self._headers = out
-        end
-        local copy = {}
-        for name, value in pairs(self._headers as {[string]: string}) do
-            copy[name] = value
-        end
-
-        return copy
-    end
-
-    --- Closes the response and its body.
-    ---
-    --- Repeated calls are safe.
-    --- @param self this response, spent by the call
-    --- @return true
-    --- @return nothing
-    function close(takes self): nil
-        self._closed = true
-        local body = self.body
-        body:close()
-    end
 end
 
-function http.Response._decode(self: http.Response): nil
+--- Whether the status is in the 2xx range.
+--- @param self this response
+--- @return whether the request succeeded
+function http.Response.ok(self): boolean
+    return self.status >= 200 and self.status < 300
+end
+
+--- Reads a header, matched without regard to case.
+---
+--- Repeats are joined with `, `, which is what HTTP says they mean. The one
+--- exception is `set-cookie`, where joining would corrupt the values, so the
+--- first is answered and `headervalues` reads the rest.
+--- @param self this response
+--- @param name the header to read
+--- @return the header's value, or nil when the response carries none
+--- @raises string when name is not a string
+function http.Response.header(self, name: string): string?
+    if type(name) ~= "string" then
+        error("nupp: HTTP header name must be a string", 2)
+    end
+    self:_decode()
+    local values = (self._values as {[string]: {string}})[name:lower()]
+    if values == nil then
+        return nil
+    end
+
+    return name:lower() == "set-cookie" and values[1] or table.concat(values, ", ")
+end
+
+--- Reads every value one header was sent with, in the order they arrived.
+--- @param self this response
+--- @param name the header to read
+--- @return the values, empty when the response carries none
+--- @raises string when name is not a string
+function http.Response.headervalues(self, name: string): {string}
+    if type(name) ~= "string" then
+        error("nupp: HTTP header name must be a string", 2)
+    end
+    self:_decode()
+    local found = (self._values as {[string]: {string}})[name:lower()] or {}
+    local out = {}
+    for index = 1, #found do
+        out[index] = found[index]
+    end
+
+    return out
+end
+
+--- Copies every header into a fresh table, keyed by lowercase name.
+---
+--- A copy per call, so a caller may keep or change it. Use `header` to read one
+--- rather than building the whole table for it.
+--- @param self this response
+--- @return the headers
+function http.Response.headers(self): {[string]: string}
+    if self._headers == nil then
+        self:_decode()
+        local out = {}
+        for name, values in pairs(self._values as {[string]: {string}}) do
+            out[name] = name == "set-cookie" and values[1] or table.concat(values, ", ")
+        end
+        self._headers = out
+    end
+    local copy = {}
+    for name, value in pairs(self._headers as {[string]: string}) do
+        copy[name] = value
+    end
+
+    return copy
+end
+
+--- Closes the response and its body.
+---
+--- Repeated calls are safe.
+--- @param self this response, spent by the call
+--- @return true
+--- @return nothing
+function http.Response.close(takes self): nil
+    self._closed = true
+    local body = self.body
+    body:close()
+end
+
+function http.Response._decode(self): nil
     if self._values ~= nil then
         return
     end
@@ -763,7 +745,7 @@ function http.Response._decode(self: http.Response): nil
     self._values = values
 end
 
-function http.Response.drop(takes self: http.Response): nil
+function http.Response.drop(takes self): nil
     -- The body's own drop is what guards a repeated call, so it runs on every
     -- path and the field is discharged on each.
     @nosuspend do
@@ -805,67 +787,63 @@ record http.Client is BodyClient, contracts.Client
     @private _source: suspension.Source?
     @private _sourceUsers: integer
     @private _closed: boolean
-
-    --- Opens a connection pool.
-    ---
-    --- The client is an owner, and closing it closes every transfer still in flight.
-    --- Keep one for the program rather than one per request.
-    ---
-    --- ```nupp:fragment
-    --- local client = http.Client.create({
-    ---     useragent = "nupp/1",
-    ---     timeoutms = 5000,
-    --- })
-    --- ```
-    ---
-    --- @param self the client being initialized
-    --- @param options connection, redirect, timeout and concurrency options
-    --- @raises string when the native client cannot be initialized
-    constructor(self, options: http.Options?): http.Client
-        local copied = copiedOptions(options)
-        local backend, reason = newClient(copied)
-        if backend == nil then
-            error(reason or "the HTTP client could not be initialized", 2)
-        end
-        self._native = backend
-        self._options = copied
-        self._source = nil
-        self._sourceUsers = 0
-        self._closed = false
-    end
-
-    --- Drives the transfers in flight once, waiting up to `timeoutms` for one of
-    --- them to move.
-    ---
-    --- A wait inside `send` or a body read already does this, so a program that
-    --- only ever waits there never calls it. A host that runs its own loop, and
-    --- wants responses to make progress between its frames, calls it once a frame.
-    --- @param self this client
-    --- @param timeoutms how long to wait for progress, 0 by default
-    --- @raises string when timeoutms is negative or not an integer
-    function pump(exclusive self, timeoutms: integer?): nil
-        local waitMs = timeoutms or 0
-        if waitMs < 0 or math.floor(waitMs) ~= waitMs then
-            error("nupp: HTTP pump timeoutms must be a non-negative integer", 2)
-        end
-        if not self._closed then
-            -- Snapshot, drain, and sleep on the shared readiness generation only when
-            -- nothing settled, so an event between the drain and the sleep still wakes
-            -- it.
-            transport.snapshot()
-            if self._native:poll() == 0 and waitMs > 0 then
-                transport.sleep(waitMs)
-                self._native:poll()
-            end
-        end
-    end
-
-    @private _retainSource: function(self: http.Client, context: suspension.Context): nil
-
-    @private _releaseSource: function(self: http.Client): nil
 end
 
-function http.Client._retainSource(self: http.Client, context: suspension.Context): nil
+--- Opens a connection pool.
+---
+--- The client is an owner, and closing it closes every transfer still in flight.
+--- Keep one for the program rather than one per request.
+---
+--- ```nupp:fragment
+--- local client = http.Client.create({
+---     useragent = "nupp/1",
+---     timeoutms = 5000,
+--- })
+--- ```
+---
+--- @param self the client being initialized
+--- @param options connection, redirect, timeout and concurrency options
+--- @raises string when the native client cannot be initialized
+function http.Client.constructor(self, options: http.Options?): http.Client
+    local copied = copiedOptions(options)
+    local backend, reason = newClient(copied)
+    if backend == nil then
+        error(reason or "the HTTP client could not be initialized", 2)
+    end
+    self._native = backend
+    self._options = copied
+    self._source = nil
+    self._sourceUsers = 0
+    self._closed = false
+end
+
+--- Drives the transfers in flight once, waiting up to `timeoutms` for one of
+--- them to move.
+---
+--- A wait inside `send` or a body read already does this, so a program that
+--- only ever waits there never calls it. A host that runs its own loop, and
+--- wants responses to make progress between its frames, calls it once a frame.
+--- @param self this client
+--- @param timeoutms how long to wait for progress, 0 by default
+--- @raises string when timeoutms is negative or not an integer
+function http.Client.pump(exclusive self, timeoutms: integer?): nil
+    local waitMs = timeoutms or 0
+    if waitMs < 0 or math.floor(waitMs) ~= waitMs then
+        error("nupp: HTTP pump timeoutms must be a non-negative integer", 2)
+    end
+    if not self._closed then
+        -- Snapshot, drain, and sleep on the shared readiness generation only when
+        -- nothing settled, so an event between the drain and the sleep still wakes
+        -- it.
+        transport.snapshot()
+        if self._native:poll() == 0 and waitMs > 0 then
+            transport.sleep(waitMs)
+            self._native:poll()
+        end
+    end
+end
+
+function http.Client._retainSource(self, context: suspension.Context): nil
     if self._source == nil then
         local backend = self._native
         -- The client's events advance the readiness generation every native family
@@ -883,7 +861,7 @@ function http.Client._retainSource(self: http.Client, context: suspension.Contex
     context:uses(self._source as suspension.Source)
 end
 
-function http.Client._releaseSource(self: http.Client): nil
+function http.Client._releaseSource(self): nil
     self._sourceUsers = self._sourceUsers - 1
     if self._sourceUsers == 0 and self._source ~= nil then
         self._native:watch(false)
@@ -946,7 +924,7 @@ end
 --- @return the response, owned by the caller, or nil on failure
 --- @return a failure reason, when unsuccessful
 --- @raises string when the request names no `http` or `https` URL
-function http.Client:send(borrows request: http.Request): (http.Response?, io.Error?)
+function http.Client.send(self, borrows request: http.Request): (http.Response?, io.Error?)
     operations.hold()
     local given = request
     local state = redirectState[request] or {}
@@ -1281,7 +1259,7 @@ end
 ---
 --- A closed client returns zero.
 --- @return the number of transfers in flight
-function http.Client:pending(): integer
+function http.Client.pending(self): integer
     return self._closed and 0 or self._native:pending()
 end
 
@@ -1289,7 +1267,7 @@ end
 ---
 --- Repeated calls are safe.
 --- @param self this client, spent by the call
-function http.Client.close(takes self: http.Client): nil
+function http.Client.close(takes self): nil
     @nosuspend do
         if not self._closed then
             self._closed = true

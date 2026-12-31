@@ -14,53 +14,59 @@ local record Selected<T is own.Copyable> is Value
     @readonly id: string
     @readonly binding: serde.Binding<T>
     @readonly value: T
-    function identity(self): string
-        return self.id
-    end
-
-    function accept<R>(self, consumer: Consumer<R>): R
-        return consumer:apply<T>(self.id, self.binding, self.value)
-    end
 end
+
+function Selected.identity(self): string
+    return self.id
+end
+
+function Selected.accept<R>(self, consumer: Consumer<R>): R
+    return consumer:apply<T>(self.id, self.binding, self.value)
+end
+
 local interface Entry
     read: function(self, value: document.Document): Value
 end
 local record Bound<T is own.Copyable> is Entry
     @readonly id: string
     @readonly binding: serde.Binding<T>
-    function read(self, value: document.Document): Value
-        return Selected<T>(id = self.id, binding = self.binding, value = document.into(self.binding, value))
-    end
+end
+
+function Bound.read(self, value: document.Document): Value
+    return Selected<T>(id = self.id, binding = self.binding, value = document.into(self.binding, value))
 end
 
 -- The discriminator belongs to this registry. It is never a module name or a
 -- request to load executable code, and resolution does not use global state.
 export record Registry
     @private @readonly entries: {[string]: Entry} = {}
-    function register<T is own.Copyable>(self, identity: string, binding: serde.Binding<T>): nil
-        assert(identity ~= "" and self.entries[identity] == nil, "duplicate or empty type identity")
-        self.entries[identity] = Bound<T>(id = identity, binding = binding)
-    end
+end
 
-    function contains(self, identity: string): boolean
-        return self.entries[identity] ~= nil
-    end
+function Registry.register<T is own.Copyable>(self, identity: string, binding: serde.Binding<T>): nil
+    assert(identity ~= "" and self.entries[identity] == nil, "duplicate or empty type identity")
+    self.entries[identity] = Bound<T>(id = identity, binding = binding)
+end
 
-    function reconstruct(self, identity: string, value: document.Document): Value
-        return assert(self.entries[identity], "unknown type discriminator: " .. identity):read(value)
-    end
+function Registry.contains(self, identity: string): boolean
+    return self.entries[identity] ~= nil
+end
+
+function Registry.reconstruct(self, identity: string, value: document.Document): Value
+    return assert(self.entries[identity], "unknown type discriminator: " .. identity):read(value)
 end
 
 local record Project is Consumer<document.Document>
-    function apply<T is own.Copyable>(
-        self,
-        identity: string,
-        binding: serde.Binding<T>,
-        borrows value: T
-    ): document.Document
-        return document.from(binding, value)
-    end
 end
+
+function Project.apply<T is own.Copyable>(
+    self,
+    identity: string,
+    binding: serde.Binding<T>,
+    borrows value: T
+): document.Document
+    return document.from(binding, value)
+end
+
 export function project(value: Value): document.Document
     return value:accept(Project())
 end

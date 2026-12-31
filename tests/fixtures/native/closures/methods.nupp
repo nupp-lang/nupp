@@ -12,20 +12,20 @@ end
 
 local record Counter
     n: number
+end
 
-    function bump(self, by: number): number
-        self.n = self.n + by
-        return self.n
+function Counter.bump(self, by: number): number
+    self.n = self.n + by
+    return self.n
+end
+
+function Counter.sum(self, ...: number): number
+    local total = self.n
+    for _, v in ipairs({...}) do
+        total = total + v
     end
 
-    function sum(self, ...: number): number
-        local total = self.n
-        for _, v in ipairs({...}) do
-            total = total + v
-        end
-
-        return total
-    end
+    return total
 end
 
 local c = Counter(n = 0)
@@ -37,14 +37,14 @@ show("varargMethod", c:sum(1, 2, 3), 500506)
 
 local record Class
     v: number
+end
 
-    function get(self): number
-        return self.v
-    end
+function Class.get(self): number
+    return self.v
+end
 
-    function pair(self): (number, number)
-        return self.v, self.v * 2
-    end
+function Class.pair(self): (number, number)
+    return self.v, self.v * 2
 end
 
 local obj: any = Class(v = 21)
@@ -65,14 +65,16 @@ show("stringLoop", total, 3000 + 9 + 180 + 2700 + 8004)
 
 local resolved = 0
 local record Resolver
-    function __index(self, key: string): any
-        resolved = resolved + 1
+end
 
-        return function(self: any, x: number): number
-            return x * 3
-        end
+function Resolver.__index(self, key: string): any
+    resolved = resolved + 1
+
+    return function(self: any, x: number): number
+        return x * 3
     end
 end
+
 local Dynamic: any = Resolver()
 show("indexFunction", Dynamic:triple(5), 15)
 show("resolvedOnce", resolved, 1)

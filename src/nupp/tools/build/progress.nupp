@@ -225,231 +225,229 @@ export record Reporter
     onScreen: boolean
 
     columns: number
+end
 
-    --- Charges everything since the last switch to the activity that was current, and
-    --- makes `activity` current from now on. Switching to the activity already current
-    --- is not a no-op and does not need to be: it charges the elapsed time to the same
-    --- bucket.
-    function at(self, activity: string): nil
-        local moment = wallclock.now()
-        self.spans[self.activity] = (self.spans[self.activity] or 0) + (moment - self.since)
-        if self.spans[activity] == nil then
-            self.spans[activity] = 0
-            self.order[#self.order + 1] = activity
-        end
-        self.activity, self.since = activity, moment
+--- Charges everything since the last switch to the activity that was current, and
+--- makes `activity` current from now on. Switching to the activity already current
+--- is not a no-op and does not need to be: it charges the elapsed time to the same
+--- bucket.
+function Reporter.at(self, activity: string): nil
+    local moment = wallclock.now()
+    self.spans[self.activity] = (self.spans[self.activity] or 0) + (moment - self.since)
+    if self.spans[activity] == nil then
+        self.spans[activity] = 0
+        self.order[#self.order + 1] = activity
     end
+    self.activity, self.since = activity, moment
+end
 
-    --- How many modules the build expects to visit, for the counter on the step line.
-    function expect(self, total: number): nil
-        self.total = total
+--- How many modules the build expects to visit, for the counter on the step line.
+function Reporter.expect(self, total: number): nil
+    self.total = total
+end
+
+--- Says what is being worked on now, and is throttled, because a build resolves
+--- modules faster than a terminal can usefully repaint and the writes are not free.
+--- Where each step is a line of its own the interval is much longer, since those
+--- lines stay: what a reader wants from a log is evidence of movement and where the
+--- time is going, not a transcript of every module.
+function Reporter.step(self, label: string): nil
+    if not self.showing then
+        return
     end
-
-    --- Says what is being worked on now, and is throttled, because a build resolves
-    --- modules faster than a terminal can usefully repaint and the writes are not free.
-    --- Where each step is a line of its own the interval is much longer, since those
-    --- lines stay: what a reader wants from a log is evidence of movement and where the
-    --- time is going, not a transcript of every module.
-    function step(self, label: string): nil
-        if not self.showing then
-            return
-        end
-        local moment = wallclock.now()
-        if moment - self.paintedAt < (self.rewriting and 40 or 500) then
-            return
-        end
-        self.paintedAt = moment
-        -- A count answers "how much is left" only to a reader who knows how big the
-        -- project is; a percentage answers it to everybody. Both, because the two say
-        -- different things and together they cost one field: the count is what a reader
-        -- compares between runs, and the percentage is what tells them at a glance
-        -- whether waiting is worth it. Never past the total, since the queue can grow.
-        local counted = ""
-        if self.total > 0 then
-            local at = math.min(self.done + 1, self.total)
-            counted = ("[%3d%%] [%d/%d] "):format(math.floor(at / self.total * 100), at, self.total)
-        end
-        local text = "  " .. counted .. label
-        if #text > self.columns then
-            text = text:sub(1, self.columns)
-        end
-        if self.rewriting then
-            self.stream:write("\r\27[2K" .. self.style.faint(text))
-            self.onScreen = true
-        else
-            self.stream:write(text .. "\n")
-        end
+    local moment = wallclock.now()
+    if moment - self.paintedAt < (self.rewriting and 40 or 500) then
+        return
     end
-
-    --- Takes the step line off the screen, for a caller about to write something that
-    --- should stay there. Costs nothing when there is no line to take off.
-    function clear(self): nil
-        if self.onScreen then
-            self.stream:write("\r\27[2K")
-            self.onScreen = false
-        end
+    self.paintedAt = moment
+    -- A count answers "how much is left" only to a reader who knows how big the
+    -- project is; a percentage answers it to everybody. Both, because the two say
+    -- different things and together they cost one field: the count is what a reader
+    -- compares between runs, and the percentage is what tells them at a glance
+    -- whether waiting is worth it. Never past the total, since the queue can grow.
+    local counted = ""
+    if self.total > 0 then
+        local at = math.min(self.done + 1, self.total)
+        counted = ("[%3d%%] [%d/%d] "):format(math.floor(at / self.total * 100), at, self.total)
     end
-
-    --- Charges `milliseconds` to one module. Called more than once for the same module
-    --- -- checking and generating are separate -- and the charges add up.
-    function spent(self, module: string, milliseconds: number): nil
-        if self.moduleMs[module] == nil then
-            self.moduleOrder[#self.moduleOrder + 1] = module
-        end
-        self.moduleMs[module] = (self.moduleMs[module] or 0) + milliseconds
+    local text = "  " .. counted .. label
+    if #text > self.columns then
+        text = text:sub(1, self.columns)
     end
-
-    --- One more module dealt with, however it was dealt with. This drives the counter
-    --- on the step line and nothing else, because whether a module ended up compiled is
-    --- not settled here: one reused early can be invalidated by a dependency later.
-    function resolved(self): nil
-        self.done = self.done + 1
+    if self.rewriting then
+        self.stream:write("\r\27[2K" .. self.style.faint(text))
+        self.onScreen = true
+    else
+        self.stream:write(text .. "\n")
     end
+end
 
-    --- What the run turned out to have done, once the build knows. Set rather than
-    --- accumulated, for the reason `resolved` gives.
-    function counted(self, compiled: number, reused: number): nil
-        self.compiled, self.reused = compiled, reused
+--- Takes the step line off the screen, for a caller about to write something that
+--- should stay there. Costs nothing when there is no line to take off.
+function Reporter.clear(self): nil
+    if self.onScreen then
+        self.stream:write("\r\27[2K")
+        self.onScreen = false
     end
+end
 
-    --- What each query kind did, once the run has settled it. Set rather than
-    --- accumulated, like `counted`.
-    function queried(self, counts: {QueryCount}): nil
-        self.queries = counts
+--- Charges `milliseconds` to one module. Called more than once for the same module
+--- -- checking and generating are separate -- and the charges add up.
+function Reporter.spent(self, module: string, milliseconds: number): nil
+    if self.moduleMs[module] == nil then
+        self.moduleOrder[#self.moduleOrder + 1] = module
     end
+    self.moduleMs[module] = (self.moduleMs[module] or 0) + milliseconds
+end
 
-    --- What the ahead-of-time policy did, once it has finished doing it.
-    function aotCounted(self, facts: AotFacts?): nil
-        self.aotFacts = facts
-    end
+--- One more module dealt with, however it was dealt with. This drives the counter
+--- on the step line and nothing else, because whether a module ended up compiled is
+--- not settled here: one reused early can be invalidated by a dependency later.
+function Reporter.resolved(self): nil
+    self.done = self.done + 1
+end
 
-    --- Writes a warning that stays, whether or not steps are shown.
-    function warn(self, text: string): nil
-        if not self.quiet then
-            self:clear()
-            self.stream:write("nupp: warning: " .. text .. "\n")
-        end
-    end
+--- What the run turned out to have done, once the build knows. Set rather than
+--- accumulated, for the reason `resolved` gives.
+function Reporter.counted(self, compiled: number, reused: number): nil
+    self.compiled, self.reused = compiled, reused
+end
 
-    --- Records how a cold check or build used or declined workers.
-    function parallelCounted(self, facts: ParallelFacts): nil
-        self.parallelFacts = facts
-    end
+--- What each query kind did, once the run has settled it. Set rather than
+--- accumulated, like `counted`.
+function Reporter.queried(self, counts: {QueryCount}): nil
+    self.queries = counts
+end
 
-    --- Charges checking to `name` until told otherwise, and returns what it was
-    --- charged to before, for the caller to put back.
-    function charging(self, name: string): string
-        local previous = self.checking
-        self.checking = name
+--- What the ahead-of-time policy did, once it has finished doing it.
+function Reporter.aotCounted(self, facts: AotFacts?): nil
+    self.aotFacts = facts
+end
 
-        return previous
-    end
-
-    --- What the run cost, in the shape `build --json` publishes.
-    function timing(self): Timing
-        local phases: {Span} = {}
-        for _, name in ipairs(self.order) do
-            local milliseconds = self.spans[name] or 0
-            if milliseconds >= 1 then
-                phases[#phases + 1] = {name = name, durationMs = milliseconds}
-            end
-        end
-        table.sort(phases, function(a: Span, b: Span): boolean
-            return a.durationMs > b.durationMs
-        end)
-        local modules: {ModuleSpan} = {}
-        for _, name in ipairs(self.moduleOrder) do
-            modules[#modules + 1] = {module = name, kind = "module", key = name, durationMs = self.moduleMs[name] or 0}
-        end
-        table.sort(modules, function(a: ModuleSpan, b: ModuleSpan): boolean
-            return a.durationMs > b.durationMs
-        end)
-        local slowest: {ModuleSpan} = {}
-        for index = 1, math.min(SLOWEST, #modules) do
-            -- A module measured at well under a millisecond is one the clock could not
-            -- see, and listing it as among the slowest says nothing true.
-            if modules[index].durationMs >= 1 then
-                slowest[#slowest + 1] = modules[index]
-            end
-        end
-
-        return {
-            totalMs = wallclock.now() - self.startedAt,
-            compiledModules = self.compiled,
-            reusedModules = self.reused,
-            queries = self.queries,
-            optimizerFacts = self.optimizerFacts,
-            phases = phases,
-            slowest = slowest,
-            aot = self.aotFacts,
-            parallel = self.parallelFacts,
-        }
-    end
-
-    --- Closes the timeline and says how the run went. `what` names the thing that was
-    --- produced, and `verb` is what happened to it, so a check and a build read as
-    --- themselves rather than as one phrasing bent to cover both.
-    function finish(self, verb: string, what: string?): nil
-        self:at("other")
-        if trace.enabled then
-            trace.event("build", {operation = verb, target = what, timing = self:timing()})
-        end
-        if not self.showing then
-            return
-        end
+--- Writes a warning that stays, whether or not steps are shown.
+function Reporter.warn(self, text: string): nil
+    if not self.quiet then
         self:clear()
-        local measured = self:timing()
-        local style = self.style
-        local subject = what and (" " .. what) or ""
-        local counts: string
-        if measured.compiledModules == 0 then
-            counts = ("%d module%s reused"):format(measured.reusedModules, measured.reusedModules == 1 and "" or "s")
-        else
-            counts = ("%d compiled, %d reused"):format(measured.compiledModules, measured.reusedModules)
-        end
-        if measured.parallel ~= nil then
-            if measured.parallel.mode == "parallel" then
-                counts = counts .. (", %d workers"):format(measured.parallel.workers)
-            elseif measured.parallel.mode == "serial-fallback" then
-                counts = counts .. ", serial fallback"
-            end
-        end
-        local success = cli.severity(style, "help")
-        local detail = cli.severity(style, "note")
-        self.stream:write(
-            (
-                "%s in %s: %s\n"
-            ):format(success(verb .. subject), style.strong(duration(measured.totalMs)), detail(counts))
-        )
-        -- An activity worth naming is one a reader could act on. Everything under a
-        -- fiftieth of the run is noise beside the rest, and a run too short to have
-        -- spent time anywhere has nothing to break down at all.
-        local parts: {string} = {}
-        for _, span in ipairs(measured.phases) do
-            if span.durationMs >= 5 and span.durationMs >= measured.totalMs / 50 then
-                parts[#parts + 1] = span.name .. " " .. duration(span.durationMs)
-            end
-        end
-        if #parts > 0 then
-            self.stream:write(style.faint("  " .. table.concat(parts, "  ")) .. "\n")
-        end
-        -- Naming the costliest modules is the point of the report, but only once the
-        -- run took long enough that they add up to something. Under a second, the whole
-        -- build is the answer and the breakdown is noise.
-        if #measured.slowest == 0 or measured.totalMs < 1000 then
-            return
-        end
-        self.stream:write(style.faint("  slowest") .. "\n")
-        local output = cli.table(self.stream)
-            :headings(false)
-            :indent("    ")
-            :column("module", nil, style.faint)
-            :column("took", "right", style.faint)
-        for _, span in ipairs(measured.slowest) do
-            output:row():cell(span.module):cell(duration(span.durationMs))
-        end
-        output:write()
+        self.stream:write("nupp: warning: " .. text .. "\n")
     end
+end
+
+--- Records how a cold check or build used or declined workers.
+function Reporter.parallelCounted(self, facts: ParallelFacts): nil
+    self.parallelFacts = facts
+end
+
+--- Charges checking to `name` until told otherwise, and returns what it was
+--- charged to before, for the caller to put back.
+function Reporter.charging(self, name: string): string
+    local previous = self.checking
+    self.checking = name
+
+    return previous
+end
+
+--- What the run cost, in the shape `build --json` publishes.
+function Reporter.timing(self): Timing
+    local phases: {Span} = {}
+    for _, name in ipairs(self.order) do
+        local milliseconds = self.spans[name] or 0
+        if milliseconds >= 1 then
+            phases[#phases + 1] = {name = name, durationMs = milliseconds}
+        end
+    end
+    table.sort(phases, function(a: Span, b: Span): boolean
+        return a.durationMs > b.durationMs
+    end)
+    local modules: {ModuleSpan} = {}
+    for _, name in ipairs(self.moduleOrder) do
+        modules[#modules + 1] = {module = name, kind = "module", key = name, durationMs = self.moduleMs[name] or 0}
+    end
+    table.sort(modules, function(a: ModuleSpan, b: ModuleSpan): boolean
+        return a.durationMs > b.durationMs
+    end)
+    local slowest: {ModuleSpan} = {}
+    for index = 1, math.min(SLOWEST, #modules) do
+        -- A module measured at well under a millisecond is one the clock could not
+        -- see, and listing it as among the slowest says nothing true.
+        if modules[index].durationMs >= 1 then
+            slowest[#slowest + 1] = modules[index]
+        end
+    end
+
+    return {
+        totalMs = wallclock.now() - self.startedAt,
+        compiledModules = self.compiled,
+        reusedModules = self.reused,
+        queries = self.queries,
+        optimizerFacts = self.optimizerFacts,
+        phases = phases,
+        slowest = slowest,
+        aot = self.aotFacts,
+        parallel = self.parallelFacts,
+    }
+end
+
+--- Closes the timeline and says how the run went. `what` names the thing that was
+--- produced, and `verb` is what happened to it, so a check and a build read as
+--- themselves rather than as one phrasing bent to cover both.
+function Reporter.finish(self, verb: string, what: string?): nil
+    self:at("other")
+    if trace.enabled then
+        trace.event("build", {operation = verb, target = what, timing = self:timing()})
+    end
+    if not self.showing then
+        return
+    end
+    self:clear()
+    local measured = self:timing()
+    local style = self.style
+    local subject = what and (" " .. what) or ""
+    local counts: string
+    if measured.compiledModules == 0 then
+        counts = ("%d module%s reused"):format(measured.reusedModules, measured.reusedModules == 1 and "" or "s")
+    else
+        counts = ("%d compiled, %d reused"):format(measured.compiledModules, measured.reusedModules)
+    end
+    if measured.parallel ~= nil then
+        if measured.parallel.mode == "parallel" then
+            counts = counts .. (", %d workers"):format(measured.parallel.workers)
+        elseif measured.parallel.mode == "serial-fallback" then
+            counts = counts .. ", serial fallback"
+        end
+    end
+    local success = cli.severity(style, "help")
+    local detail = cli.severity(style, "note")
+    self.stream:write(
+        ("%s in %s: %s\n"):format(success(verb .. subject), style.strong(duration(measured.totalMs)), detail(counts))
+    )
+    -- An activity worth naming is one a reader could act on. Everything under a
+    -- fiftieth of the run is noise beside the rest, and a run too short to have
+    -- spent time anywhere has nothing to break down at all.
+    local parts: {string} = {}
+    for _, span in ipairs(measured.phases) do
+        if span.durationMs >= 5 and span.durationMs >= measured.totalMs / 50 then
+            parts[#parts + 1] = span.name .. " " .. duration(span.durationMs)
+        end
+    end
+    if #parts > 0 then
+        self.stream:write(style.faint("  " .. table.concat(parts, "  ")) .. "\n")
+    end
+    -- Naming the costliest modules is the point of the report, but only once the
+    -- run took long enough that they add up to something. Under a second, the whole
+    -- build is the answer and the breakdown is noise.
+    if #measured.slowest == 0 or measured.totalMs < 1000 then
+        return
+    end
+    self.stream:write(style.faint("  slowest") .. "\n")
+    local output = cli.table(self.stream)
+        :headings(false)
+        :indent("    ")
+        :column("module", nil, style.faint)
+        :column("took", "right", style.faint)
+    for _, span in ipairs(measured.slowest) do
+        output:row():cell(span.module):cell(duration(span.durationMs))
+    end
+    output:write()
 end
 
 --- A reporter writing to `stream`, showing what `mode` asks for: "always", "never", or

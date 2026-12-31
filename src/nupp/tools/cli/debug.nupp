@@ -126,21 +126,21 @@ local record DebugRun
     --- Arguments passed to the program.
     @cli(remainder = true, value = "ARG")
     args: {string} = {}
+end
 
-    function run(self): integer
-        local host, refused = hostFor(self, "debug run")
-        if host == nil then
-            return refused
-        end
-        local job, refusal = startRun(host, self)
-        if job == nil then
-            return give(host, self, refusal)
-        end
-        while not job:poll(POLL_MS) do
-        end
-
-        return give(host, self, operations.overview(host, job.run.name))
+function DebugRun.run(self): integer
+    local host, refused = hostFor(self, "debug run")
+    if host == nil then
+        return refused
     end
+    local job, refusal = startRun(host, self)
+    if job == nil then
+        return give(host, self, refusal)
+    end
+    while not job:poll(POLL_MS) do
+    end
+
+    return give(host, self, operations.overview(host, job.run.name))
 end
 
 --- Say what a saved run did and where it failed.
@@ -172,15 +172,15 @@ local record Overview
     --- The run's name, as `run` gave it.
     @cli(positional = "RUN")
     run_: string
+end
 
-    function run(self): integer
-        local host, refused = hostFor(self, "debug overview")
-        if host == nil then
-            return refused
-        end
-
-        return give(host, self, operations.overview(host, self.run_))
+function Overview.run(self): integer
+    local host, refused = hostFor(self, "debug overview")
+    if host == nil then
+        return refused
     end
+
+    return give(host, self, operations.overview(host, self.run_))
 end
 
 --- Show the stack, variables and objects of a failure.
@@ -231,15 +231,15 @@ local record State
     --- What to show: a variable, then its fields, indexes and keys.
     @cli(positional = "PATH")
     path: string?
+end
 
-    function run(self): integer
-        local host, refused = hostFor(self, "debug state")
-        if host == nil then
-            return refused
-        end
-
-        return give(host, self, operations.state(host, self as any))
+function State.run(self): integer
+    local host, refused = hostFor(self, "debug state")
+    if host == nil then
+        return refused
     end
+
+    return give(host, self, operations.state(host, self as any))
 end
 
 --- List the project's saved runs, newest first.
@@ -263,41 +263,41 @@ local record List
 
     --- Print the JSON Schema of JSON output and exit.
     schema: boolean = false
+end
 
-    function run(self): integer
-        local host, refused = hostFor(self, "debug list")
-        if host == nil then
-            return refused
-        end
-        local store = host.store
-        local rows: {any} = {}
-        for index, item in ipairs(store:list()) do
-            rows[
-                index
-            ] = {
-                run = item.name,
-                what = item.test ~= nil and "test " .. item.test or tostring(item.program),
-                status = store:status(item),
-                startedBy = item.startedBy,
-                startedAt = operations.startedAt(item),
-                failures = #store:reports(item.name),
-                keep = item.keep == true
-            }
-        end
-        if self.format == "json" then
-            report.write({ok = true, runs = rows})
-        else
-            for _, row in ipairs(rows) do
-                io.write(
-                    (
-                        "%s  %s  %-11s  %d failures  %s%s\n"
-                    ):format(row.run, row.startedAt, row.status, row.failures, row.what, row.keep and "  (kept)" or "")
-                )
-            end
-        end
-
-        return 0
+function List.run(self): integer
+    local host, refused = hostFor(self, "debug list")
+    if host == nil then
+        return refused
     end
+    local store = host.store
+    local rows: {any} = {}
+    for index, item in ipairs(store:list()) do
+        rows[
+            index
+        ] = {
+            run = item.name,
+            what = item.test ~= nil and "test " .. item.test or tostring(item.program),
+            status = store:status(item),
+            startedBy = item.startedBy,
+            startedAt = operations.startedAt(item),
+            failures = #store:reports(item.name),
+            keep = item.keep == true
+        }
+    end
+    if self.format == "json" then
+        report.write({ok = true, runs = rows})
+    else
+        for _, row in ipairs(rows) do
+            io.write(
+                (
+                    "%s  %s  %-11s  %d failures  %s%s\n"
+                ):format(row.run, row.startedAt, row.status, row.failures, row.what, row.keep and "  (kept)" or "")
+            )
+        end
+    end
+
+    return 0
 end
 
 -- What a change to a saved run came to.
@@ -333,16 +333,16 @@ local record Keep
     --- The run's name.
     @cli(positional = "RUN")
     name: string
+end
 
-    function run(self): integer
-        local host, refused = hostFor(self, "debug keep")
-        if host == nil then
-            return refused
-        end
-        local done, problem = host.store:keep(self.name, not self.off)
-
-        return changed(self.name, done, problem)
+function Keep.run(self): integer
+    local host, refused = hostFor(self, "debug keep")
+    if host == nil then
+        return refused
     end
+    local done, problem = host.store:keep(self.name, not self.off)
+
+    return changed(self.name, done, problem)
 end
 
 --- Delete a saved run, with its reports and output.
@@ -360,16 +360,16 @@ local record Delete
     --- The run's name.
     @cli(positional = "RUN")
     name: string
+end
 
-    function run(self): integer
-        local host, refused = hostFor(self, "debug delete")
-        if host == nil then
-            return refused
-        end
-        local done, problem = host.store:delete(self.name)
-
-        return changed(self.name, done, problem)
+function Delete.run(self): integer
+    local host, refused = hostFor(self, "debug delete")
+    if host == nil then
+        return refused
     end
+    local done, problem = host.store:delete(self.name)
+
+    return changed(self.name, done, problem)
 end
 
 function DebugRun.reportSchema(): any

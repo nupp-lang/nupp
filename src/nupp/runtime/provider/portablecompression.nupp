@@ -24,98 +24,98 @@ local record Decoder is contracts.Decoder
     @private ended: boolean = false
     @private closed: boolean = false
     @private failure: string? = nil
+end
 
-    function close(takes self): nil
-        self.closed = true
-        self.stream = inflate.create()
+function Decoder.close(takes self): nil
+    self.closed = true
+    self.stream = inflate.create()
+end
+
+function Decoder.read(
+    exclusive self,
+    borrows input: Span<uint8>,
+    exclusive output: ByteWriteSpan
+): (integer?, integer?, integer?, string?)
+    if self.closed then
+        error("compression decoder is closed", 2)
     end
-
-    function read(
-        exclusive self,
-        borrows input: Span<uint8>,
-        exclusive output: ByteWriteSpan
-    ): (integer?, integer?, integer?, string?)
-        if self.closed then
-            error("compression decoder is closed", 2)
-        end
-        local failure = self.failure
-        if failure ~= nil then
-            return nil, nil, nil, failure
-        elseif self.ended then
-            return 0, 0, contracts.finished
-        end
-        local at: integer = 1
-        local out: integer = 1
-        while out <= #output do
-            if self.memberEnded then
-                if at > #input then
-                    break
-                end
-                self.frame = wrapper.create(self.format)
-                self.stream = inflate.create()
-                self.memberEnded, self.bodyDone = false, false
-            end
-            local frame = self.frame
-            while not frame.headerDone and at <= #input do
-                if not frame:header(input[at] as integer) then
-                    self.failure = CORRUPT
-                    return nil, nil, nil, CORRUPT
-                end
-                at = at + 1
-            end
-            if not frame.headerDone then
-                break
-            end
-            if not self.bodyDone then
-                self.stream.window = frame.window
-                local nextInput, nextOutput, status, reason = self.stream:read(input, at, output, out)
-                if reason ~= nil then
-                    self.failure = reason
-                    return nil, nil, nil, reason
-                end
-                for index = out, nextOutput - 1 do
-                    frame:output(output[index] as integer)
-                end
-                at, out = nextInput, nextOutput
-                self.bodyDone = status == contracts.finished
-                if not self.bodyDone then
-                    break
-                end
-            end
-            while not frame.trailerDone and at <= #input do
-                if not frame:trailer(input[at] as integer) then
-                    self.failure = CORRUPT
-                    return nil, nil, nil, CORRUPT
-                end
-                at = at + 1
-            end
-            if not frame.trailerDone then
-                break
-            end
-            self.completedMember = true
-            if not self.concatenated then
-                self.ended = true
-                return at - 1, out - 1, contracts.finished
-            end
-            self.memberEnded = true
-        end
-
-        return at - 1, out - 1, out > #output and contracts.needoutput or contracts.needinput
+    local failure = self.failure
+    if failure ~= nil then
+        return nil, nil, nil, failure
+    elseif self.ended then
+        return 0, 0, contracts.finished
     end
-
-    function finishinput(exclusive self, exclusive output: ByteWriteSpan): (integer?, integer?, string?)
+    local at: integer = 1
+    local out: integer = 1
+    while out <= #output do
         if self.memberEnded then
+            if at > #input then
+                break
+            end
+            self.frame = wrapper.create(self.format)
+            self.stream = inflate.create()
+            self.memberEnded, self.bodyDone = false, false
+        end
+        local frame = self.frame
+        while not frame.headerDone and at <= #input do
+            if not frame:header(input[at] as integer) then
+                self.failure = CORRUPT
+                return nil, nil, nil, CORRUPT
+            end
+            at = at + 1
+        end
+        if not frame.headerDone then
+            break
+        end
+        if not self.bodyDone then
+            self.stream.window = frame.window
+            local nextInput, nextOutput, status, reason = self.stream:read(input, at, output, out)
+            if reason ~= nil then
+                self.failure = reason
+                return nil, nil, nil, reason
+            end
+            for index = out, nextOutput - 1 do
+                frame:output(output[index] as integer)
+            end
+            at, out = nextInput, nextOutput
+            self.bodyDone = status == contracts.finished
+            if not self.bodyDone then
+                break
+            end
+        end
+        while not frame.trailerDone and at <= #input do
+            if not frame:trailer(input[at] as integer) then
+                self.failure = CORRUPT
+                return nil, nil, nil, CORRUPT
+            end
+            at = at + 1
+        end
+        if not frame.trailerDone then
+            break
+        end
+        self.completedMember = true
+        if not self.concatenated then
             self.ended = true
+            return at - 1, out - 1, contracts.finished
         end
-        const empty = EMPTY
-        local _, written, status, why = self:read(span.fromstring(empty), output)
-        if status == contracts.needinput and self.completedMember and written == 0 then
-            self.failure = TRAILING
-            return nil, nil, TRAILING
-        end
-
-        return written, status, why
+        self.memberEnded = true
     end
+
+    return at - 1, out - 1, out > #output and contracts.needoutput or contracts.needinput
+end
+
+function Decoder.finishinput(exclusive self, exclusive output: ByteWriteSpan): (integer?, integer?, string?)
+    if self.memberEnded then
+        self.ended = true
+    end
+    const empty = EMPTY
+    local _, written, status, why = self:read(span.fromstring(empty), output)
+    if status == contracts.needinput and self.completedMember and written == 0 then
+        self.failure = TRAILING
+        return nil, nil, TRAILING
+    end
+
+    return written, status, why
 end
 
 --- Creates portable decoder state for a known compression format.
@@ -131,14 +131,14 @@ end
 local record Format is contracts.Format
     @readonly name: string
     @private encoding: contracts.Format
+end
 
-    function createencoder(self, options: contracts.FormatOptions?): contracts.Encoder
-        return self.encoding:createencoder(options)
-    end
+function Format.createencoder(self, options: contracts.FormatOptions?): contracts.Encoder
+    return self.encoding:createencoder(options)
+end
 
-    function createdecoder(self, options: contracts.FormatOptions?): contracts.Decoder
-        return decoder(self.name, options)
-    end
+function Format.createdecoder(self, options: contracts.FormatOptions?): contracts.Decoder
+    return decoder(self.name, options)
 end
 
 --- Pairs the portable decoder with the supplied catalog's encoders.

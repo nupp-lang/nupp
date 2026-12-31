@@ -249,26 +249,26 @@ local record Task
     --- Arguments appended to the configured command.
     @cli(remainder = true, value = "ARG")
     arguments: {string} = {}
+end
 
-    function run(self): integer
-        local directory, rootProblem = projectroot.choose(self.root, self.format == "json")
-        if directory == nil then
-            return usageError(tostring(rootProblem))
-        end
-        if self.list then
-            if #self.arguments > 0 then
-                return usageError("only one task name may be queried")
-            end
-
-            return list(directory, self.name, self.format)
-        elseif self.format ~= nil then
-            return usageError("--format, --json, and --text require --list")
-        elseif self.name == nil then
-            return usageError("a task name or --list is required")
-        end
-
-        return project.runTask(directory, self.name, self.arguments)
+function Task.run(self): integer
+    local directory, rootProblem = projectroot.choose(self.root, self.format == "json")
+    if directory == nil then
+        return usageError(tostring(rootProblem))
     end
+    if self.list then
+        if #self.arguments > 0 then
+            return usageError("only one task name may be queried")
+        end
+
+        return list(directory, self.name, self.format)
+    elseif self.format ~= nil then
+        return usageError("--format, --json, and --text require --list")
+    elseif self.name == nil then
+        return usageError("a task name or --list is required")
+    end
+
+    return project.runTask(directory, self.name, self.arguments)
 end
 
 function Task.reportSchema(): any

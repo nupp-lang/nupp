@@ -522,10 +522,10 @@ local record Migrate
     --- Files to migrate, or with --edition the package directory.
     @cli(positional = "FILE")
     files: {string} = {}
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Migrate.run(self): integer
+    return run(self)
 end
 
 function Migrate.reportSchema(): any

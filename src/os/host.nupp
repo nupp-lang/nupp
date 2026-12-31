@@ -159,16 +159,16 @@ local provider: contracts.HostProvider = require("nupp.runtime.bindings.host")
 export record Route
     @private stop: function(): nil
     @private droppedCount: function(): integer
+end
 
-    --- Stops delivering; messages already on their way are discarded.
-    function close(self: Route): nil
-        self.stop()
-    end
+--- Stops delivering; messages already on their way are discarded.
+function Route.close(self): nil
+    self.stop()
+end
 
-    --- How many inbound messages this route has dropped under its policy.
-    function dropped(self: Route): integer
-        return self.droppedCount()
-    end
+--- How many inbound messages this route has dropped under its policy.
+function Route.dropped(self): integer
+    return self.droppedCount()
 end
 
 const DEFAULT_LIMIT = 1024
@@ -368,43 +368,6 @@ end
 
 --- Runs one parked operation at a time for a host-owned loop.
 export record Pump
-    constructor(self)
-        self.active = nil
-        self.result = nil
-        self.failure = nil
-        local pump = self
-        self.handler = suspension.contracts.Handler(
-            park = function(
-                _: suspension.contracts.Handler,
-                waiting: suspension.contracts.Waiting,
-                _: function(): nil
-            ): nil
-                local task = assert(coroutine.running())
-
-                local function wake(): nil
-                    -- Another driver may poll the same sources. Resume now, inside
-                    -- the pass that settled the wait, so a one-shot source is
-                    -- released before anything can poll it a second time.
-                    resumeTask(pump, task)
-                end
-
-                while not waiting:ready() do
-                    waiting:onresume(wake)
-                    if not waiting:ready() then
-                        local keepRunning = coroutine.yield()
-                        if keepRunning == false then
-                            error(cancellation.create("os.host.Pump", "the host stopped while it was parked"), 0)
-                        end
-                    end
-                end
-            end,
-            canpark = function(_: suspension.contracts.Handler): boolean
-                return true
-            end,
-            shutdown = function(_: suspension.contracts.Handler): nil
-            end
-        )
-    end
 
     --- What a `start` or `poll` left the operation doing.
     type State = "parked" | "continue" | "stopped"
@@ -413,65 +376,99 @@ export record Pump
     @private active: thread?
     @private result: boolean?
     @private failure: any?
+end
 
-    --- Runs `body` until it finishes or parks.
-    --- @raises string when another operation is still parked, or what `body` raised
-    function start(self: Pump, body: function(): boolean?): "parked" | "continue" | "stopped"
-        if self.active ~= nil then
-            error("os.host.Pump: an operation is already parked", 2)
-        end
-        self.result = nil
-        self.failure = nil
-        local pump = self
-        local task = coroutines.create(function(): nil
-            local succeeded, result = pcall(function(): boolean?
-                do
-                    local installation = host.install(pump.handler)
-                    return body()
+function Pump.constructor(self)
+    self.active = nil
+    self.result = nil
+    self.failure = nil
+    local pump = self
+    self.handler = suspension.contracts.Handler(
+        park = function(_: suspension.contracts.Handler, waiting: suspension.contracts.Waiting, _: function(): nil): nil
+            local task = assert(coroutine.running())
+
+            local function wake(): nil
+                -- Another driver may poll the same sources. Resume now, inside
+                -- the pass that settled the wait, so a one-shot source is
+                -- released before anything can poll it a second time.
+                resumeTask(pump, task)
+            end
+
+            while not waiting:ready() do
+                waiting:onresume(wake)
+                if not waiting:ready() then
+                    local keepRunning = coroutine.yield()
+                    if keepRunning == false then
+                        error(cancellation.create("os.host.Pump", "the host stopped while it was parked"), 0)
+                    end
                 end
-            end)
-            if succeeded then
-                pump.result = result
-            else
-                pump.failure = result
+            end
+        end,
+        canpark = function(_: suspension.contracts.Handler): boolean
+            return true
+        end,
+        shutdown = function(_: suspension.contracts.Handler): nil
+        end
+    )
+end
+
+--- Runs `body` until it finishes or parks.
+--- @raises string when another operation is still parked, or what `body` raised
+function Pump.start(self, body: function(): boolean?): "parked" | "continue" | "stopped"
+    if self.active ~= nil then
+        error("os.host.Pump: an operation is already parked", 2)
+    end
+    self.result = nil
+    self.failure = nil
+    local pump = self
+    local task = coroutines.create(function(): nil
+        local succeeded, result = pcall(function(): boolean?
+            do
+                local installation = host.install(pump.handler)
+                return body()
             end
         end)
-        self.active = task
-        resumeTask(self, task)
-
-        return settled(self)
-    end
-
-    --- Makes one non-blocking pass over the readiness sources, resuming the
-    --- parked operation if they make it ready.
-    --- @raises string when nothing is parked, or what the operation raised
-    function poll(self: Pump): "parked" | "continue" | "stopped"
-        if self.active == nil then
-            error("os.host.Pump: no operation is parked", 2)
+        if succeeded then
+            pump.result = result
+        else
+            pump.failure = result
         end
-        host.poll()
+    end)
+    self.active = task
+    resumeTask(self, task)
 
-        return settled(self)
-    end
+    return settled(self)
+end
 
-    --- Whether an operation is parked between the host's turns.
-    function parked(self: Pump): boolean
-        return self.active ~= nil
+--- Makes one non-blocking pass over the readiness sources, resuming the
+--- parked operation if they make it ready.
+--- @raises string when nothing is parked, or what the operation raised
+function Pump.poll(self): "parked" | "continue" | "stopped"
+    if self.active == nil then
+        error("os.host.Pump: no operation is parked", 2)
     end
+    host.poll()
 
-    --- Unwinds a parked operation, raising a cancellation inside it.
-    --- @raises string when the operation does not unwind
-    function cancel(self: Pump): nil
-        local task = self.active
-        if task == nil then
-            return
-        end
-        resumeTask(self, task, false)
-        if coroutine.status(task) ~= "dead" then
-            error("os.host.Pump: the parked operation did not unwind", 2)
-        end
-        self.active = nil
-        self.result = nil
-        self.failure = nil
+    return settled(self)
+end
+
+--- Whether an operation is parked between the host's turns.
+function Pump.parked(self): boolean
+    return self.active ~= nil
+end
+
+--- Unwinds a parked operation, raising a cancellation inside it.
+--- @raises string when the operation does not unwind
+function Pump.cancel(self): nil
+    local task = self.active
+    if task == nil then
+        return
     end
+    resumeTask(self, task, false)
+    if coroutine.status(task) ~= "dead" then
+        error("os.host.Pump: the parked operation did not unwind", 2)
+    end
+    self.active = nil
+    self.result = nil
+    self.failure = nil
 end

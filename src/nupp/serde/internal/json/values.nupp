@@ -173,63 +173,66 @@ local record WriterImpl is Writer
     -- The caller's buffer, when the writer appends to one; held so the borrow is
     -- visible.
     @private @readonly anchor: any
+end
 
-    function startarray(exclusive self): Writer borrows (self)
-        self.raw:startarray()
-        return self
-    end
+function WriterImpl.startarray(exclusive self): Writer borrows (self)
+    self.raw:startarray()
+    return self
+end
 
-    function startobject(exclusive self): Writer borrows (self)
-        self.raw:startobject()
-        return self
-    end
+function WriterImpl.startobject(exclusive self): Writer borrows (self)
+    self.raw:startobject()
+    return self
+end
 
-    function key(exclusive self, name: string): Writer borrows (self)
-        self.raw:key(name)
-        return self
-    end
+function WriterImpl.key(exclusive self, name: string): Writer borrows (self)
+    self.raw:key(name)
+    return self
+end
 
-    function key(exclusive self, name: EncodedString): Writer borrows (self)
-        self.raw:key(name)
-        return self
-    end
+function WriterImpl.key(exclusive self, name: EncodedString): Writer borrows (self)
+    self.raw:key(name)
+    return self
+end
 
-    function write(exclusive self, value: string | number | boolean | {any} | {[string]: any}): Writer borrows (self)
-        self.raw:write(value)
-        return self
-    end
+function WriterImpl.write(
+    exclusive self,
+    value: string | number | boolean | {any} | {[string]: any}
+): Writer borrows (self)
+    self.raw:write(value)
+    return self
+end
 
-    function write(exclusive self, value: EncodedValue | EncodedString): Writer borrows (self)
-        self.raw:write(value)
-        return self
-    end
+function WriterImpl.write(exclusive self, value: EncodedValue | EncodedString): Writer borrows (self)
+    self.raw:write(value)
+    return self
+end
 
-    function null(exclusive self): Writer borrows (self)
-        self.raw:null()
-        return self
-    end
+function WriterImpl.null(exclusive self): Writer borrows (self)
+    self.raw:null()
+    return self
+end
 
-    function endarray(exclusive self): Writer borrows (self)
-        self.raw:endarray()
-        return self
-    end
+function WriterImpl.endarray(exclusive self): Writer borrows (self)
+    self.raw:endarray()
+    return self
+end
 
-    function endobject(exclusive self): Writer borrows (self)
-        self.raw:endobject()
-        return self
-    end
+function WriterImpl.endobject(exclusive self): Writer borrows (self)
+    self.raw:endobject()
+    return self
+end
 
-    function flush(exclusive self): nil
-        self.raw:flush()
-    end
+function WriterImpl.flush(exclusive self): nil
+    self.raw:flush()
+end
 
-    function abort(exclusive self): nil
-        self.raw:abort()
-    end
+function WriterImpl.abort(exclusive self): nil
+    self.raw:abort()
+end
 
-    function close(takes self): nil
-        self.raw:close()
-    end
+function WriterImpl.close(takes self): nil
+    self.raw:close()
 end
 
 -- Overloaded methods occupy signature-specific slots in checked code. The ordinary

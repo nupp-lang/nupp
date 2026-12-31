@@ -56,13 +56,13 @@ local record GeneratedBinding is own.Closeable
     @private _binding: api.Binding
     @private _uniforms: {any}
     @private _scalarWords: integer
-
-    function close(takes self): nil
-        self._binding:close()
-    end
 end
 
-function GeneratedBinding.dispatch(borrows self: GeneratedBinding, ...: any): nil
+function GeneratedBinding.close(takes self): nil
+    self._binding:close()
+end
+
+function GeneratedBinding.dispatch(borrows self, ...: any): nil
     self._binding:dispatchwords(pack(self._uniforms, self._scalarWords, table.pack(...)))
 end
 
@@ -73,13 +73,13 @@ local record GeneratedKernel is own.Closeable
     @private _countSource: integer
     @private _uniforms: {any}
     @private _scalarWords: integer
-
-    function close(takes self): nil
-        self._kernel:close()
-    end
 end
 
-function GeneratedKernel.bind(borrows self: GeneratedKernel, ...: any): affine(GeneratedBinding) borrows (self)
+function GeneratedKernel.close(takes self): nil
+    self._kernel:close()
+end
+
+function GeneratedKernel.bind(borrows self, ...: any): affine(GeneratedBinding) borrows (self)
     local buffers = table.pack(...)
     local binding = GeneratedBinding(
         _binding = bindKernel(self._kernel, buffers[self._countSource].count),

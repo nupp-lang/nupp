@@ -62,10 +62,12 @@ show(
     false
 )
 local record Joined
-    function __concat(self, other: any): string
-        return "joined"
-    end
 end
+
+function Joined.__concat(self, other: any): string
+    return "joined"
+end
+
 local withMeta: any = Joined()
 show("concatMeta", withMeta .. a, "joined")
 print(table.concat(out, "\n"))

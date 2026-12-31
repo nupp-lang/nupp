@@ -199,10 +199,10 @@ local record Duplicates
     --- Files to compare; defaults to project include roots.
     @cli(positional = "FILE")
     files: {string} = {}
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Duplicates.run(self): integer
+    return run(self)
 end
 
 function Duplicates.reportSchema(): any

@@ -51,32 +51,32 @@ end
 --- One connection's bytes that no reply has answered yet.
 export record Connection
     buffer: string = ""
+end
 
-    --- Adds `bytes` read from the peer.
-    function receive(self, bytes: string): nil
-        self.buffer = self.buffer .. bytes
+--- Adds `bytes` read from the peer.
+function Connection.receive(self, bytes: string): nil
+    self.buffer = self.buffer .. bytes
+end
+
+--- The reply to the next whole request, and whether the peer asked to close
+--- after it. Nothing until more bytes arrive.
+function Connection.reply(self): (string?, boolean)
+    local buffer = self.buffer
+    local headEnd = buffer:find("\r\n\r\n", 1, true)
+    if headEnd == nil then
+        return nil, false
     end
-
-    --- The reply to the next whole request, and whether the peer asked to close
-    --- after it. Nothing until more bytes arrive.
-    function reply(self): (string?, boolean)
-        local buffer = self.buffer
-        local headEnd = buffer:find("\r\n\r\n", 1, true)
-        if headEnd == nil then
-            return nil, false
-        end
-        local head = buffer:sub(1, headEnd + 1)
-        local lower = head:lower()
-        local length = math.tointeger(tonumber(lower:match("\r\ncontent%-length:%s*(%d+)\r\n") or "0")) or 0
-        local bodyStart = headEnd + 4
-        if #buffer < bodyStart + length - 1 then
-            return nil, false
-        end
-        local method, target = head:match("^(%u+) (%S+) HTTP/1%.1\r\n")
-        local body = buffer:sub(bodyStart, bodyStart + length - 1)
-        self.buffer = buffer:sub(bodyStart + length)
-        local reply = method == nil and BAD_REQUEST or answer(method as string, target as string, body)
-
-        return reply, lower:find("\r\nconnection:%s*close\r\n") ~= nil
+    local head = buffer:sub(1, headEnd + 1)
+    local lower = head:lower()
+    local length = math.tointeger(tonumber(lower:match("\r\ncontent%-length:%s*(%d+)\r\n") or "0")) or 0
+    local bodyStart = headEnd + 4
+    if #buffer < bodyStart + length - 1 then
+        return nil, false
     end
+    local method, target = head:match("^(%u+) (%S+) HTTP/1%.1\r\n")
+    local body = buffer:sub(bodyStart, bodyStart + length - 1)
+    self.buffer = buffer:sub(bodyStart + length)
+    local reply = method == nil and BAD_REQUEST or answer(method as string, target as string, body)
+
+    return reply, lower:find("\r\nconnection:%s*close\r\n") ~= nil
 end

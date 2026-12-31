@@ -592,23 +592,23 @@ export record Bound<T is own.Copyable, M is Member> is Binding<T>
     --- The adapter the binding erases.
     @readonly adapter: Adapter<T, M>
 
-    --- Discards a value. A Copyable value carries no cleanup obligation, so
-    --- only its transfer ends here.
-    function discard(self, takes value: T): nil
-        -- Copyable excludes a cleanup obligation; discharge only the transfer.
-        local _copy = @unsafe own.release(value)
-    end
+end
 
-    --- Passes `adapter` and `state` to `consumer`.
-    function accept<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
-        return consumer:apply<M>(self.adapter, state)
-    end
+--- Discards a value. A Copyable value carries no cleanup obligation, so
+--- only its transfer ends here.
+function Bound.discard(self, takes value: T): nil
+    -- Copyable excludes a cleanup obligation; discharge only the transfer.
+    local _copy = @unsafe own.release(value)
+end
 
-    --- Passes `adapter`, `state`, and `output` to `consumer`.
-    function acceptinto<S, O, R>(self, consumer: IntoConsumer<T, S, O, R>, borrows state: S, exclusive output: O): R
-        return consumer:apply<M>(self.adapter, state, output)
-    end
+--- Passes `adapter` and `state` to `consumer`.
+function Bound.accept<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
+    return consumer:apply<M>(self.adapter, state)
+end
 
+--- Passes `adapter`, `state`, and `output` to `consumer`.
+function Bound.acceptinto<S, O, R>(self, consumer: IntoConsumer<T, S, O, R>, borrows state: S, exclusive output: O): R
+    return consumer:apply<M>(self.adapter, state, output)
 end
 
 --- Erases an [](Adapter) for a value that owns resources.
@@ -625,19 +625,24 @@ export record OwnedBound<T, M is Member> is Binding<T>
 
     --- Drops a value the codec has to discard.
     @readonly drop: function(takes value: T): nil
+end
 
-    --- Discards a value by passing it to `drop`.
-    function discard(self, takes value: T): nil
-        self.drop(value)
-    end
+--- Discards a value by passing it to `drop`.
+function OwnedBound.discard(self, takes value: T): nil
+    self.drop(value)
+end
 
-    --- Passes `adapter` and `state` to `consumer`.
-    function accept<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
-        return consumer:apply<M>(self.adapter, state)
-    end
+--- Passes `adapter` and `state` to `consumer`.
+function OwnedBound.accept<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
+    return consumer:apply<M>(self.adapter, state)
+end
 
-    --- Passes `adapter`, `state`, and `output` to `consumer`.
-    function acceptinto<S, O, R>(self, consumer: IntoConsumer<T, S, O, R>, borrows state: S, exclusive output: O): R
-        return consumer:apply<M>(self.adapter, state, output)
-    end
+--- Passes `adapter`, `state`, and `output` to `consumer`.
+function OwnedBound.acceptinto<S, O, R>(
+    self,
+    consumer: IntoConsumer<T, S, O, R>,
+    borrows state: S,
+    exclusive output: O
+): R
+    return consumer:apply<M>(self.adapter, state, output)
 end

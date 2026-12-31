@@ -39,15 +39,15 @@ end
 local record Account
     balance: integer
 
-    function deposit(exclusive self, amount: integer): integer
-        self.balance = self.balance + amount
-        return self.balance
-    end
+end
 
-    function peek(borrows self): integer
-        return self.balance
-    end
+function Account.deposit(exclusive self, amount: integer): integer
+    self.balance = self.balance + amount
+    return self.balance
+end
 
+function Account.peek(borrows self): integer
+    return self.balance
 end
 
 -- A method defined outside its record, whose receiver is the implicit
@@ -56,7 +56,7 @@ local record Tally
     total: integer
 end
 
-function Tally:add(n: integer): integer
+function Tally.add(self, n: integer): integer
     self.total = self.total + n
     return self.total
 end

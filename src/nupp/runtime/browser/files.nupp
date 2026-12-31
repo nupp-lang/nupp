@@ -253,196 +253,191 @@ export function glob(pattern: string): (nil, string?)
 end
 
 local record File is io.Reader, io.Writer
-    function scalar(takes self): affine(nupp.io.ScalarStream)
-        return scalars.duplex(self)
-    end
 
     @private _handle: integer
     @private _closed: boolean
+end
 
-    function read(exclusive self, count: integer): (string?, string?)
-        if self._closed then
-            return nil, "the file is closed"
-        end
-        local wanted = math.min(positive(count, "File:read count", 2), READ_SIZE)
-        local destination = internal.bytes.Buffer.create(wanted)
-        local lease = internal.bytes.reserveAt(destination, 0, wanted)
-        local got: integer?
-        local reason: string?
-        do
-            local output = lease:span()
-            got, reason = self:readspan(output)
-            own.drop(output)
-        end
-        lease:commit(got or 0)
-        if got == nil then
-            return nil, reason
-        end
+function File.scalar(takes self): affine(nupp.io.ScalarStream)
+    return scalars.duplex(self)
+end
 
-        return destination:tostring(), nil
+function File.read(exclusive self, count: integer): (string?, string?)
+    if self._closed then
+        return nil, "the file is closed"
+    end
+    local wanted = math.min(positive(count, "File:read count", 2), READ_SIZE)
+    local destination = internal.bytes.Buffer.create(wanted)
+    local lease = internal.bytes.reserveAt(destination, 0, wanted)
+    local got: integer?
+    local reason: string?
+    do
+        local output = lease:span()
+        got, reason = self:readspan(output)
+        own.drop(output)
+    end
+    lease:commit(got or 0)
+    if got == nil then
+        return nil, reason
     end
 
-    function readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
-        if self._closed then
-            return nil, "the file is closed"
-        end
-        local pointer, capacity = destination:ref()
-        local count = positive(math.min(capacity, READ_SIZE), "File:readspan destination length", 2)
-        local leaseRead = memory.lease as function(
-            exclusive pointer: uint8[?],
+    return destination:tostring(), nil
+end
+
+function File.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
+    if self._closed then
+        return nil, "the file is closed"
+    end
+    local pointer, capacity = destination:ref()
+    local count = positive(math.min(capacity, READ_SIZE), "File:readspan destination length", 2)
+    local leaseRead = memory.lease as function(exclusive pointer: uint8[?], count: integer, writable: boolean?): integer
+    local lease = leaseRead(pointer, count, true)
+    local value, reason = effect("file-read", nil, {handle = self._handle, lease = lease, count = count,})
+    memory.releaseLease(lease)
+    if value == nil then
+        return nil, reason
+    end
+    local got, invalid = protocol(value, "bytes", 0)
+    if got ~= nil and got > count then
+        return nil, "browser file host returned an invalid byte count"
+    end
+
+    return got, invalid
+end
+
+function File.readinto(
+    exclusive self,
+    exclusive destination: internal.bytes.Buffer,
+    offset: integer?,
+    count: integer?
+): (integer?, string?)
+    local from = counted(offset or 0, "File:readinto offset", 2)
+    local wanted = math.min(positive(count or READ_SIZE, "File:readinto count", 2), READ_SIZE)
+    local lease = internal.bytes.reserveAt(destination, from, wanted)
+    local got: integer?
+    local reason: string?
+    do
+        local output = lease:span()
+        got, reason = self:readspan(output)
+        own.drop(output)
+    end
+    if got == nil then
+        lease:commit(0)
+        return nil, reason
+    end
+    lease:commit(got)
+
+    return got, nil
+end
+
+function File.write(exclusive self, bytes: string): (boolean, string?)
+    if self._closed then
+        return false, "the file is closed"
+    end
+    local source = span.fromstring(bytes)
+    local wrote, reason = self:writespan(source)
+    if wrote == nil then
+        return false, reason
+    end
+    if wrote ~= #bytes then
+        return false, "browser file host performed a short write"
+    end
+
+    return true, nil
+end
+
+function File.writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
+    if self._closed then
+        return nil, "the file is closed"
+    end
+    local total: integer = 0
+    while total < #source do
+        local count = math.min(READ_SIZE, #source - total)
+        local chunk = source:slice(total + 1, total + count)
+        local pointer = chunk:ref()
+        local leaseWrite = memory.lease as function(
+            borrows pointer: const uint8[?],
             count: integer,
             writable: boolean?
         ): integer
-        local lease = leaseRead(pointer, count, true)
-        local value, reason = effect("file-read", nil, {handle = self._handle, lease = lease, count = count,})
+        local lease = leaseWrite(pointer, count, false)
+        local value, reason = effect("file-write", nil, {handle = self._handle, lease = lease, count = count,})
         memory.releaseLease(lease)
         if value == nil then
             return nil, reason
         end
-        local got, invalid = protocol(value, "bytes", 0)
-        if got ~= nil and got > count then
-            return nil, "browser file host returned an invalid byte count"
-        end
-
-        return got, invalid
-    end
-
-    function readinto(
-        exclusive self,
-        exclusive destination: internal.bytes.Buffer,
-        offset: integer?,
-        count: integer?
-    ): (integer?, string?)
-        local from = counted(offset or 0, "File:readinto offset", 2)
-        local wanted = math.min(positive(count or READ_SIZE, "File:readinto count", 2), READ_SIZE)
-        local lease = internal.bytes.reserveAt(destination, from, wanted)
-        local got: integer?
-        local reason: string?
-        do
-            local output = lease:span()
-            got, reason = self:readspan(output)
-            own.drop(output)
-        end
-        if got == nil then
-            lease:commit(0)
-            return nil, reason
-        end
-        lease:commit(got)
-
-        return got, nil
-    end
-
-    function write(exclusive self, bytes: string): (boolean, string?)
-        if self._closed then
-            return false, "the file is closed"
-        end
-        local source = span.fromstring(bytes)
-        local wrote, reason = self:writespan(source)
+        local wrote, invalid = protocol(value, "bytes", 0)
         if wrote == nil then
-            return false, reason
+            return nil, invalid
         end
-        if wrote ~= #bytes then
-            return false, "browser file host performed a short write"
+        if wrote ~= count then
+            return nil, "browser file host performed a short write"
         end
-
-        return true, nil
+        total = total + wrote
     end
 
-    function writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
-        if self._closed then
-            return nil, "the file is closed"
-        end
-        local total: integer = 0
-        while total < #source do
-            local count = math.min(READ_SIZE, #source - total)
-            local chunk = source:slice(total + 1, total + count)
-            local pointer = chunk:ref()
-            local leaseWrite = memory.lease as function(
-                borrows pointer: const uint8[?],
-                count: integer,
-                writable: boolean?
-            ): integer
-            local lease = leaseWrite(pointer, count, false)
-            local value, reason = effect("file-write", nil, {handle = self._handle, lease = lease, count = count,})
-            memory.releaseLease(lease)
-            if value == nil then
-                return nil, reason
-            end
-            local wrote, invalid = protocol(value, "bytes", 0)
-            if wrote == nil then
-                return nil, invalid
-            end
-            if wrote ~= count then
-                return nil, "browser file host performed a short write"
-            end
-            total = total + wrote
-        end
-
-        return total, nil
-    end
-
-    function size(borrows self): (integer?, io.Error?)
-        if self._closed then
-            error("nupp: io File is closed", 2)
-        end
-        local value, reason = effect("file-size", nil, {handle = self._handle,})
-        if value == nil then
-            return nil, nupp.io.toError(reason)
-        end
-        local size, invalid = protocol(value, "size", 0)
-
-        return size, nupp.io.toError(invalid, "invalid")
-    end
-
-    function seek(exclusive self, offset: integer?, origin: messages.Origin?): (integer?, io.Error?)
-        if self._closed then
-            error("nupp: io File is closed", 2)
-        end
-        local whence = ORIGINS[origin or "set"]
-        if whence == nil then
-            error("nupp: io has no seek origin named " .. tostring(origin), 2)
-        end
-
-        local value, reason = effect("file-seek", nil, {
-            handle = self._handle,
-            offset = whole(offset or 0, "seek offset", 2),
-            origin = whence,
-        })
-        if value == nil then
-            return nil, nupp.io.toError(reason)
-        end
-        local position, invalid = protocol(value, "position", 0)
-
-        return position, nupp.io.toError(invalid, "invalid")
-    end
-
-    function position(exclusive self): (integer?, io.Error?)
-        return self:seek(0, "current")
-    end
-
-    function flush(borrows self): (boolean, string?)
-        if self._closed then
-            return false, "the file is closed"
-        end
-        local value, reason = effect("file-flush", nil, {handle = self._handle,})
-        if value == nil then
-            return false, reason
-        end
-        if type(value) ~= "table" or value.flushed ~= true then
-            return false, "browser file host returned an invalid flush result"
-        end
-
-        return true, nil
-    end
-
-    function isreleased(borrows self): boolean
-        return self._closed
-    end
-
-    close: @nosuspend function(takes self: File): nil
+    return total, nil
 end
 
-function File.close(takes self: File): nil
+function File.size(borrows self): (integer?, io.Error?)
+    if self._closed then
+        error("nupp: io File is closed", 2)
+    end
+    local value, reason = effect("file-size", nil, {handle = self._handle,})
+    if value == nil then
+        return nil, nupp.io.toError(reason)
+    end
+    local size, invalid = protocol(value, "size", 0)
+
+    return size, nupp.io.toError(invalid, "invalid")
+end
+
+function File.seek(exclusive self, offset: integer?, origin: messages.Origin?): (integer?, io.Error?)
+    if self._closed then
+        error("nupp: io File is closed", 2)
+    end
+    local whence = ORIGINS[origin or "set"]
+    if whence == nil then
+        error("nupp: io has no seek origin named " .. tostring(origin), 2)
+    end
+
+    local value, reason = effect("file-seek", nil, {
+        handle = self._handle,
+        offset = whole(offset or 0, "seek offset", 2),
+        origin = whence,
+    })
+    if value == nil then
+        return nil, nupp.io.toError(reason)
+    end
+    local position, invalid = protocol(value, "position", 0)
+
+    return position, nupp.io.toError(invalid, "invalid")
+end
+
+function File.position(exclusive self): (integer?, io.Error?)
+    return self:seek(0, "current")
+end
+
+function File.flush(borrows self): (boolean, string?)
+    if self._closed then
+        return false, "the file is closed"
+    end
+    local value, reason = effect("file-flush", nil, {handle = self._handle,})
+    if value == nil then
+        return false, reason
+    end
+    if type(value) ~= "table" or value.flushed ~= true then
+        return false, "browser file host returned an invalid flush result"
+    end
+
+    return true, nil
+end
+
+function File.isreleased(borrows self): boolean
+    return self._closed
+end
+
+function File.close(takes self): nil
     local state = @unsafe own.release(self)
     if state._closed then
         return

@@ -119,39 +119,40 @@ local record Projected<T, S is own.Closeable, V is own.Copyable, M is value.Memb
     @readonly present: Has<T>?
     @readonly set: Set<S, V>
     @readonly adapter: value.Adapter<V, M>
-    function describe(self, direction: value.Direction): value.Description<M>
-        return self.adapter:describe(direction)
-    end
+end
 
-    function write(self, borrows source: T, exclusive writer: value.Writer<M>): nil
-        local present = self.present
-        if present ~= nil and not present(source) then
-            return
-        end
-        local get = self.get
-        if get.kind == "borrowed" then
-            self.adapter:write(get.read(source), writer)
-        else
-            self.adapter:write(get.read(source), writer)
-        end
-    end
+function Projected.describe(self, direction: value.Direction): value.Description<M>
+    return self.adapter:describe(direction)
+end
 
-    function read(self, exclusive state: S, exclusive reader: value.Reader<M>): nil
-        self.set(state, self.adapter:read(reader))
+function Projected.write(self, borrows source: T, exclusive writer: value.Writer<M>): nil
+    local present = self.present
+    if present ~= nil and not present(source) then
+        return
     end
+    local get = self.get
+    if get.kind == "borrowed" then
+        self.adapter:write(get.read(source), writer)
+    else
+        self.adapter:write(get.read(source), writer)
+    end
+end
 
-    function accept<R>(self, consumer: FieldConsumer<T, S, M, R>): R
-        return consumer:apply<V>(
-            self.member,
-            self.present or function(borrows source: T): boolean
-                return true
-            end,
-            self.get,
-            self.set,
-            self.adapter,
-            nil
-        )
-    end
+function Projected.read(self, exclusive state: S, exclusive reader: value.Reader<M>): nil
+    self.set(state, self.adapter:read(reader))
+end
+
+function Projected.accept<R>(self, consumer: FieldConsumer<T, S, M, R>): R
+    return consumer:apply<V>(
+        self.member,
+        self.present or function(borrows source: T): boolean
+            return true
+        end,
+        self.get,
+        self.set,
+        self.adapter,
+        nil
+    )
 end
 
 --- One field of a [](structure).
@@ -228,35 +229,38 @@ end
 local record Emit<T, S is own.Closeable, M is value.Member> is value.Members<M, T>
     @readonly fields: const{Field<T, S, M>}
     @readonly additional: value.Members<M, T>?
-    function apply(self, borrows source: T, exclusive writer: value.Writer<M>): nil
-        for _, item in ipairs(self.fields) do
-            if writer:include(item.member) then
-                item:write(source, writer)
-            end
+end
+
+function Emit.apply(self, borrows source: T, exclusive writer: value.Writer<M>): nil
+    for _, item in ipairs(self.fields) do
+        if writer:include(item.member) then
+            item:write(source, writer)
         end
-        local additional = self.additional
-        if additional ~= nil then
-            additional:apply(source, writer)
-        end
+    end
+    local additional = self.additional
+    if additional ~= nil then
+        additional:apply(source, writer)
     end
 end
 
 local record Read<T, S is own.Closeable, M is value.Member> is value.MemberConsumer<M, S>
     @readonly byMember: {[M]: Field<T, S, M>}
-    function apply(self, exclusive state: S, member: M, exclusive reader: value.Reader<M>): nil
-        assert(self.byMember[member], "foreign structure member"):read(state, reader)
-    end
+end
+
+function Read.apply(self, exclusive state: S, member: M, exclusive reader: value.Reader<M>): nil
+    assert(self.byMember[member], "foreign structure member"):read(state, reader)
 end
 
 local record Reject<S is own.Closeable> is value.UnknownConsumer<S>
-    function apply<F is value.WireField>(
-        self,
-        exclusive state: S,
-        identity: F,
-        exclusive reader: value.UnknownReader
-    ): nil
-        error("unknown member: " .. identity:diagnosticlabel(), 2)
-    end
+end
+
+function Reject.apply<F is value.WireField>(
+    self,
+    exclusive state: S,
+    identity: F,
+    exclusive reader: value.UnknownReader
+): nil
+    error("unknown member: " .. identity:diagnosticlabel(), 2)
 end
 
 local record Adapter<T, S is own.Closeable, M is value.Member> is value.Adapter<T, M>, Operations<T, M>
@@ -267,29 +271,24 @@ local record Adapter<T, S is own.Closeable, M is value.Member> is value.Adapter<
     @readonly emit: Emit<T, S, M>
     @readonly consume: Read<T, S, M>
     @readonly unknown: value.UnknownConsumer<S>
-    function describe(self, direction: value.Direction): value.Description<M>
-        return self.description
-    end
+end
 
-    function write(self, borrows source: T, exclusive writer: value.Writer<M>): nil
-        writer:writestruct(self.description.member, source, self.emit)
-    end
+function Adapter.describe(self, direction: value.Direction): value.Description<M>
+    return self.description
+end
 
-    function read(self, exclusive reader: value.Reader<M>): T
-        local state = self.construction:begin()
-        reader:readstruct(self.description.member, state, self.consume, self.unknown)
-        return self.construction:finish(state)
-    end
+function Adapter.write(self, borrows source: T, exclusive writer: value.Writer<M>): nil
+    writer:writestruct(self.description.member, source, self.emit)
+end
 
-    function inspect<R>(self, consumer: StructureConsumer<T, M, R>): R
-        return consumer:apply(
-            self.description.member,
-            self.fields,
-            self.construction,
-            self.unknown,
-            self.emit.additional
-        )
-    end
+function Adapter.read(self, exclusive reader: value.Reader<M>): T
+    local state = self.construction:begin()
+    reader:readstruct(self.description.member, state, self.consume, self.unknown)
+    return self.construction:finish(state)
+end
+
+function Adapter.inspect<R>(self, consumer: StructureConsumer<T, M, R>): R
+    return consumer:apply(self.description.member, self.fields, self.construction, self.unknown, self.emit.additional)
 end
 
 --- A structure: named fields written in order, read in any order, and

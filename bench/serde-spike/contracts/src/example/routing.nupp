@@ -27,120 +27,138 @@ local record Output<M is serde.Member> is serde.Writer<M>
     @readonly parameters: {Parameter}
     @readonly selected: {[M]: Route}
     depth: integer = 0
+end
 
-    function include(exclusive self, member: M): boolean
-        return self.selected[member] ~= nil
-    end
+function Output.include(exclusive self, member: M): boolean
+    return self.selected[member] ~= nil
+end
 
-    function token(exclusive self, member: M, value: string): nil
-        assert(self.depth == 1 and self.selected[member] ~= nil, "parameter outside the selected structure")
-        local route = assert(self.selected[member])
-        assert(route.location == "header" or route.location == "query", "parameter has another location")
-        if route.location == "header" then
-            assert(not value:find("[\r\n]"), "invalid header value")
-        end
-        self.parameters[
-            #self.parameters + 1
-        ] = Parameter(
-            location = route.location,
-            name = route.name,
-            value = route.location == "query" and escape(value) or value
-        )
+function Output.token(exclusive self, member: M, value: string): nil
+    assert(self.depth == 1 and self.selected[member] ~= nil, "parameter outside the selected structure")
+    local route = assert(self.selected[member])
+    assert(route.location == "header" or route.location == "query", "parameter has another location")
+    if route.location == "header" then
+        assert(not value:find("[\r\n]"), "invalid header value")
     end
+    self.parameters[
+        #self.parameters + 1
+    ] = Parameter(
+        location = route.location,
+        name = route.name,
+        value = route.location == "query" and escape(value) or value
+    )
+end
 
-    function writenull(exclusive self, member: M): nil
-        error("null has no parameter representation in this protocol", 2)
-    end
+function Output.writenull(exclusive self, member: M): nil
+    error("null has no parameter representation in this protocol", 2)
+end
 
-    function writestring(exclusive self, member: M, value: string): nil
-        self:token(member, value)
-    end
+function Output.writestring(exclusive self, member: M, value: string): nil
+    self:token(member, value)
+end
 
-    function writebool(exclusive self, member: M, value: boolean): nil
-        self:token(member, value and "true" or "false")
-    end
+function Output.writebool(exclusive self, member: M, value: boolean): nil
+    self:token(member, value and "true" or "false")
+end
 
-    function writeinteger(exclusive self, member: M, borrows value: serde.Integer): nil
-        self:token(member, value.decimal)
-    end
+function Output.writeinteger(exclusive self, member: M, borrows value: serde.Integer): nil
+    self:token(member, value.decimal)
+end
 
-    function writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
-        assert(value == value and value ~= math.huge and value ~= -math.huge, "nonfinite parameter")
-        self:token(member, ("%.17g"):format(value))
-    end
+function Output.writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
+    assert(value == value and value ~= math.huge and value ~= -math.huge, "nonfinite parameter")
+    self:token(member, ("%.17g"):format(value))
+end
 
-    function writenumbertoken(exclusive self, member: M, value: string): nil
-        self:token(member, value)
-    end
+function Output.writenumbertoken(exclusive self, member: M, value: string): nil
+    self:token(member, value)
+end
 
-    function writebiginteger(exclusive self, member: M, value: string): nil
-        self:token(member, value)
-    end
+function Output.writebiginteger(exclusive self, member: M, value: string): nil
+    self:token(member, value)
+end
 
-    function writedecimal(exclusive self, member: M, borrows value: serde.Decimal): nil
-        self:token(member, value.coefficient .. "e" .. tostring(value.exponent))
-    end
+function Output.writedecimal(exclusive self, member: M, borrows value: serde.Decimal): nil
+    self:token(member, value.coefficient .. "e" .. tostring(value.exponent))
+end
 
-    function writetimestamp(exclusive self, member: M, borrows value: serde.Timestamp): nil
-        error("timestamp parameters require an explicit protocol conversion", 2)
-    end
+function Output.writetimestamp(exclusive self, member: M, borrows value: serde.Timestamp): nil
+    error("timestamp parameters require an explicit protocol conversion", 2)
+end
 
-    function writebytes(exclusive self, member: M, value: string): nil
-        error("blob parameters require an explicit protocol conversion", 2)
-    end
+function Output.writebytes(exclusive self, member: M, value: string): nil
+    error("blob parameters require an explicit protocol conversion", 2)
+end
 
-    function writeatom<A is serde.Atom>(exclusive self, member: M, borrows value: A): nil
-        error("atom parameters require an explicit protocol conversion", 2)
-    end
+function Output.writeatom<A is serde.Atom>(exclusive self, member: M, borrows value: A): nil
+    error("atom parameters require an explicit protocol conversion", 2)
+end
 
-    function writedocument<D>(exclusive self, member: M, borrows value: D, adapter: serde.DocumentAdapter<D>): nil
-        error("documents have no parameter representation in this protocol", 2)
-    end
+function Output.writedocument<D>(exclusive self, member: M, borrows value: D, adapter: serde.DocumentAdapter<D>): nil
+    error("documents have no parameter representation in this protocol", 2)
+end
 
-    function writestruct<S>(exclusive self, member: M, borrows source: S, emit: serde.Members<M, S>): nil
-        assert(self.depth == 0, "nested parameter structure")
-        self.depth = 1
-        emit:apply(source, self)
-        self.depth = 0
-    end
+function Output.writestruct<S>(exclusive self, member: M, borrows source: S, emit: serde.Members<M, S>): nil
+    assert(self.depth == 0, "nested parameter structure")
+    self.depth = 1
+    emit:apply(source, self)
+    self.depth = 0
+end
 
-    function writeunion<S>(exclusive self, member: M, borrows source: S, emit: serde.Members<M, S>): nil
-        error("unions have no parameter representation in this protocol", 2)
-    end
+function Output.writeunion<S>(exclusive self, member: M, borrows source: S, emit: serde.Members<M, S>): nil
+    error("unions have no parameter representation in this protocol", 2)
+end
 
-    function writelist<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: serde.Members<M, S>): nil
-        error("lists require an explicit protocol parameter style", 2)
-    end
+function Output.writelist<S>(
+    exclusive self,
+    member: M,
+    size: integer?,
+    borrows source: S,
+    emit: serde.Members<M, S>
+): nil
+    error("lists require an explicit protocol parameter style", 2)
+end
 
-    function writetuple<S>(exclusive self, member: M, size: integer, borrows source: S, emit: serde.Members<M, S>): nil
-        error("tuples have no parameter representation in this protocol", 2)
-    end
+function Output.writetuple<S>(
+    exclusive self,
+    member: M,
+    size: integer,
+    borrows source: S,
+    emit: serde.Members<M, S>
+): nil
+    error("tuples have no parameter representation in this protocol", 2)
+end
 
-    function writemap<S>(exclusive self, member: M, size: integer?, borrows source: S, emit: serde.Members<M, S>): nil
-        error("maps require an explicit protocol parameter style", 2)
-    end
+function Output.writemap<S>(
+    exclusive self,
+    member: M,
+    size: integer?,
+    borrows source: S,
+    emit: serde.Members<M, S>
+): nil
+    error("maps require an explicit protocol parameter style", 2)
+end
 
-    function writeentry<K, V>(
-        exclusive self,
-        borrows key: K,
-        keyemit: serde.Members<M, K>,
-        borrows value: V,
-        valueemit: serde.Members<M, V>
-    ): nil
-        error("map entry outside a parameter map", 2)
-    end
+function Output.writeentry<K, V>(
+    exclusive self,
+    borrows key: K,
+    keyemit: serde.Members<M, K>,
+    borrows value: V,
+    valueemit: serde.Members<M, V>
+): nil
+    error("map entry outside a parameter map", 2)
+end
 
-    function writeunknown<F is serde.WireField, D>(
-        exclusive self,
-        field: F,
-        borrows value: D,
-        adapter: serde.DocumentAdapter<D>
-    ): nil
-        error("unknown members have no parameter routing", 2)
-    end
+function Output.writeunknown<F is serde.WireField, D>(
+    exclusive self,
+    field: F,
+    borrows value: D,
+    adapter: serde.DocumentAdapter<D>
+): nil
+    error("unknown members have no parameter routing", 2)
+end
 
-    function close(takes self): nil
-    end
+function Output.close(takes self): nil
 end
 
 local record Selection<M is serde.Member>
@@ -154,77 +172,77 @@ local record Scope
     @private entries: {[unknown]: Entry} = {}
     @private count: integer = 0
     @private active: integer = 0
+end
 
-    function clear(self): nil
-        assert(self.active == 0, "parameter extensions are initializing")
-        self.entries = {}
-        self.count = 0
-    end
+function Scope.clear(self): nil
+    assert(self.active == 0, "parameter extensions are initializing")
+    self.entries = {}
+    self.count = 0
+end
 
-    function resolve<T, M is serde.Member>(self, adapter: serde.Adapter<T, M>, factory: Factory): Selection<M>
-        local entry = self.entries[adapter]
-        if entry ~= nil then
-            assert(entry.state ~= "initializing", "recursive parameter extension")
-            if entry.state == "failed" then
-                error(entry.value, 0)
-            elseif entry.state ~= "ready" then
-                error("invalid parameter extension state", 0)
-            end
-            return entry.value as Selection<M>
+function Scope.resolve<T, M is serde.Member>(self, adapter: serde.Adapter<T, M>, factory: Factory): Selection<M>
+    local entry = self.entries[adapter]
+    if entry ~= nil then
+        assert(entry.state ~= "initializing", "recursive parameter extension")
+        if entry.state == "failed" then
+            error(entry.value, 0)
+        elseif entry.state ~= "ready" then
+            error("invalid parameter extension state", 0)
         end
-        assert(self.count < 256, "parameter extension cache is full")
-        entry = Entry()
-        self.entries[adapter] = entry
-        self.count += 1
-        self.active += 1
-        local ok, value = pcall(function(): Selection<M>
-            local description = adapter:describe("write")
-            assert(description.kind == "structure", "parameters require a structure")
-            local policy = factory:policy(description.member)
-            local routes: {[M]: Route} = {}
-            local names: {[string]: boolean} = {}
-            for _, child in ipairs(description.children) do
-                local route = policy:route(child.member)
-                if route.location == "header" or route.location == "query" then
-                    local field = child:describe("write")
-                    assert(
-                        field.kind == "string"
-                        or field.kind == "bool"
-                        or field.kind == "integer"
-                        or field.kind == "float"
-                        or field.kind == "numbertoken"
-                        or field.kind == "biginteger"
-                        or field.kind == "decimal",
-                        "unsupported parameter representation"
-                    )
-                    local identity = route.location .. ":" .. (
-                        route.location == "header" and route.name:lower() or route.name
-                    )
-                    assert(not names[identity], "colliding parameter name")
-                    names[identity] = true
-                    if route.location == "header" then
-                        assert(route.name:match("^[!#$%%&'*+.^_`|~%w-]+$"), "invalid header name")
-                    end
-                    routes[
-                        child.member
-                    ] = Route(
-                        location = route.location,
-                        name = route.location == "query" and escape(route.name) or route.name
-                    )
+        return entry.value as Selection<M>
+    end
+    assert(self.count < 256, "parameter extension cache is full")
+    entry = Entry()
+    self.entries[adapter] = entry
+    self.count += 1
+    self.active += 1
+    local ok, value = pcall(function(): Selection<M>
+        local description = adapter:describe("write")
+        assert(description.kind == "structure", "parameters require a structure")
+        local policy = factory:policy(description.member)
+        local routes: {[M]: Route} = {}
+        local names: {[string]: boolean} = {}
+        for _, child in ipairs(description.children) do
+            local route = policy:route(child.member)
+            if route.location == "header" or route.location == "query" then
+                local field = child:describe("write")
+                assert(
+                    field.kind == "string"
+                    or field.kind == "bool"
+                    or field.kind == "integer"
+                    or field.kind == "float"
+                    or field.kind == "numbertoken"
+                    or field.kind == "biginteger"
+                    or field.kind == "decimal",
+                    "unsupported parameter representation"
+                )
+                local identity = route.location .. ":" .. (
+                    route.location == "header" and route.name:lower() or route.name
+                )
+                assert(not names[identity], "colliding parameter name")
+                names[identity] = true
+                if route.location == "header" then
+                    assert(route.name:match("^[!#$%%&'*+.^_`|~%w-]+$"), "invalid header name")
                 end
+                routes[
+                    child.member
+                ] = Route(
+                    location = route.location,
+                    name = route.location == "query" and escape(route.name) or route.name
+                )
             end
-
-            return Selection<M>(routes = routes)
-        end)
-        self.active -= 1
-        entry.state = ok and "ready" or "failed"
-        entry.value = value
-        if not ok then
-            error(value, 0)
         end
 
-        return value as Selection<M>
+        return Selection<M>(routes = routes)
+    end)
+    self.active -= 1
+    entry.state = ok and "ready" or "failed"
+    entry.value = value
+    if not ok then
+        error(value, 0)
     end
+
+    return value as Selection<M>
 end
 
 local function output<M is serde.Member>(parameters: {Parameter}, selected: {[M]: Route}): affine(Output<M>)
@@ -234,15 +252,16 @@ end
 local record Encode<T> is serde.Consumer<T, T, {Parameter}>
     @readonly factory: Factory
     @readonly scope: Scope
-    function apply<M is serde.Member>(self, adapter: serde.Adapter<T, M>, borrows value: T): {Parameter}
-        local selected = self.scope:resolve(adapter, self.factory)
-        local parameters: {Parameter} = {}
-        local writer = output(parameters, selected.routes)
-        adapter:write(value, writer)
-        writer:close()
+end
 
-        return parameters
-    end
+function Encode.apply<M is serde.Member>(self, adapter: serde.Adapter<T, M>, borrows value: T): {Parameter}
+    local selected = self.scope:resolve(adapter, self.factory)
+    local parameters: {Parameter} = {}
+    local writer = output(parameters, selected.routes)
+    adapter:write(value, writer)
+    writer:close()
+
+    return parameters
 end
 
 export interface Codec
@@ -252,14 +271,16 @@ end
 local record Cached is Codec
     @readonly factory: Factory
     @readonly scope: Scope
-    function encode<T>(self, binding: serde.Binding<T>, borrows value: T): {Parameter}
-        return binding:accept(Encode<T>(factory = self.factory, scope = self.scope), value)
-    end
-
-    function clear(self): nil
-        self.scope:clear()
-    end
 end
+
+function Cached.encode<T>(self, binding: serde.Binding<T>, borrows value: T): {Parameter}
+    return binding:accept(Encode<T>(factory = self.factory, scope = self.scope), value)
+end
+
+function Cached.clear(self): nil
+    self.scope:clear()
+end
+
 export function codec(factory: Factory): Codec
     return Cached(factory = factory, scope = Scope())
 end

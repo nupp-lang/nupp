@@ -29,166 +29,168 @@ local record Output<M is internal.value.Member> is aggregate.Writer<M>
     @readonly budget: Budget
     result: Value?
     closed: boolean = false
-    function live(self): nil
-        assert(not self.closed, "native writer has expired")
-    end
+end
 
-    function close(takes self): nil
-        self.closed = true
-    end
+function Output.live(self): nil
+    assert(not self.closed, "native writer has expired")
+end
 
-    function include(exclusive self, member: M): boolean
-        self:live()
-        return true
-    end
+function Output.close(takes self): nil
+    self.closed = true
+end
 
-    function put(exclusive self, member: M, value: Value): nil
-        self:live()
-        self.budget.nodes += 1
-        assert(self.budget.nodes <= 1000000, "native persistence tree limit exceeded")
-        local frame = self.frames[#self.frames]
-        if frame == nil then
-            assert(self.result == nil, "native root was written twice")
-            self.result = value
-        elseif frame.kind == "structure" or frame.kind == "union" then
-            assert(not frame.names[member.name], "duplicate native member")
-            frame.names[member.name] = true
-            frame.value[#frame.value + 1] = member.name
-            frame.value[#frame.value + 1] = value
-            frame.count += 1
-        elseif frame.kind == "map" then
-            assert(frame.inEntry, "native value outside a map entry")
-            if frame.readingKey then
-                assert(frame.key == nil, "map key was written twice")
-                frame.key = value
-            else
-                frame.value[#frame.value + 1] = assert(frame.key, "map entry has no key")
-                frame.value[#frame.value + 1] = value
-                frame.key = nil
-                frame.count += 1
-            end
+function Output.include(exclusive self, member: M): boolean
+    self:live()
+    return true
+end
+
+function Output.put(exclusive self, member: M, value: Value): nil
+    self:live()
+    self.budget.nodes += 1
+    assert(self.budget.nodes <= 1000000, "native persistence tree limit exceeded")
+    local frame = self.frames[#self.frames]
+    if frame == nil then
+        assert(self.result == nil, "native root was written twice")
+        self.result = value
+    elseif frame.kind == "structure" or frame.kind == "union" then
+        assert(not frame.names[member.name], "duplicate native member")
+        frame.names[member.name] = true
+        frame.value[#frame.value + 1] = member.name
+        frame.value[#frame.value + 1] = value
+        frame.count += 1
+    elseif frame.kind == "map" then
+        assert(frame.inEntry, "native value outside a map entry")
+        if frame.readingKey then
+            assert(frame.key == nil, "map key was written twice")
+            frame.key = value
         else
+            frame.value[#frame.value + 1] = assert(frame.key, "map entry has no key")
             frame.value[#frame.value + 1] = value
+            frame.key = nil
             frame.count += 1
         end
-    end
-
-    function writenull(exclusive self, member: M): nil
-        self:put(member, {"null"})
-    end
-
-    function writebool(exclusive self, member: M, value: boolean): nil
-        self:put(member, {"boolean", value})
-    end
-
-    function writestring(exclusive self, member: M, value: string): nil
-        self:put(member, {"string", value})
-    end
-
-    function writebytes(exclusive self, member: M, value: string): nil
-        self:put(member, {"bytes", value})
-    end
-
-    function writenumbertoken(exclusive self, member: M, value: string): nil
-        values.numbertoken(value)
-        self:put(member, {"numberToken", value})
-    end
-
-    function writebiginteger(exclusive self, member: M, value: string): nil
-        document.biginteger(value)
-        self:put(member, {"bigInteger", value})
-    end
-
-    function writeinteger(exclusive self, member: M, borrows value: internal.value.Integer): nil
-        numbers.integer(value.decimal, value.width, value.signed)
-        self:put(member, {"integer", value.decimal, value.width, value.signed})
-    end
-
-    function writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
-        self:put(member, {"float", numbers.float(value, width, true), width})
-    end
-
-    function writedecimal(exclusive self, member: M, borrows value: internal.value.Decimal): nil
-        document.biginteger(value.coefficient)
-        assert(value.exponent % 1 == 0 and math.abs(value.exponent) <= 9007199254740991, "invalid decimal exponent")
-        self:put(member, {"decimal", value.coefficient, value.exponent})
-    end
-
-    function writetimestamp(exclusive self, member: M, borrows value: internal.value.Timestamp): nil
-        numbers.integer(value.seconds, 64, true)
-        assert(value.nanos % 1 == 0 and value.nanos >= 0 and value.nanos < 1000000000, "invalid timestamp nanos")
-        self:put(member, {"timestamp", value.seconds, value.nanos})
-    end
-
-    function writeatom<A is internal.value.Atom>(exclusive self, member: M, borrows value: A): nil
-        error("native persistence refuses atoms without an explicit adapter", 2)
-    end
-
-    function writedocument<D>(
-        exclusive self,
-        member: M,
-        borrows value: D,
-        adapter: internal.value.DocumentAdapter<D>
-    ): nil
-        self:put(member, {"document", fromContents(adapter, value, self.depth + #self.frames + 1, self.budget)})
-    end
-
-    function aggregate<S>(
-        exclusive self,
-        member: M,
-        kind: internal.value.Kind,
-        size: integer?,
-        borrows source: S,
-        emit: internal.value.Members<M, S>
-    ): nil
-        self:live()
-        assert(self.depth + #self.frames < 128, "native persistence nesting limit exceeded")
-        local frame = Frame(kind = kind, value = {kind})
-        self.frames[#self.frames + 1] = frame
-        emit:apply(source, self)
-        assert(size == nil or size == frame.count, "wrong native aggregate size")
-        self.frames[#self.frames] = nil
-        self:put(member, frame.value)
-    end
-
-    function writeentry<K, V>(
-        exclusive self,
-        borrows key: K,
-        keyemit: internal.value.Members<M, K>,
-        borrows value: V,
-        valueemit: internal.value.Members<M, V>
-    ): nil
-        self:live()
-        local frame = assert(self.frames[#self.frames], "entry outside map")
-        assert(frame.kind == "map" and not frame.inEntry, "entry outside map")
-        frame.inEntry, frame.readingKey = true, true
-        keyemit:apply(key, self)
-        assert(frame.key ~= nil, "map key was not written")
-        frame.readingKey = false
-        local before = frame.count
-        valueemit:apply(value, self)
-        assert(frame.count == before + 1, "map value was not written")
-        frame.inEntry = false
-    end
-
-    function writeunknown<F is internal.value.WireField, D>(
-        exclusive self,
-        field: F,
-        borrows value: D,
-        adapter: internal.value.DocumentAdapter<D>
-    ): nil
-        self:live()
-        assert(field is document.Name, "wire field needs an explicit logical identity mapping")
-        local frame = assert(self.frames[#self.frames], "unknown field outside structure")
-        assert(frame.kind == "structure" or frame.kind == "union", "unknown field outside structure")
-        local name = (field as document.Name).name
-        assert(not frame.names[name], "unknown field collides with a logical member")
-        frame.names[name] = true
-        frame.value[#frame.value + 1] = name
-        frame.value[#frame.value + 1] = fromContents(adapter, value, self.depth + #self.frames, self.budget)
+    else
+        frame.value[#frame.value + 1] = value
         frame.count += 1
     end
 end
+
+function Output.writenull(exclusive self, member: M): nil
+    self:put(member, {"null"})
+end
+
+function Output.writebool(exclusive self, member: M, value: boolean): nil
+    self:put(member, {"boolean", value})
+end
+
+function Output.writestring(exclusive self, member: M, value: string): nil
+    self:put(member, {"string", value})
+end
+
+function Output.writebytes(exclusive self, member: M, value: string): nil
+    self:put(member, {"bytes", value})
+end
+
+function Output.writenumbertoken(exclusive self, member: M, value: string): nil
+    values.numbertoken(value)
+    self:put(member, {"numberToken", value})
+end
+
+function Output.writebiginteger(exclusive self, member: M, value: string): nil
+    document.biginteger(value)
+    self:put(member, {"bigInteger", value})
+end
+
+function Output.writeinteger(exclusive self, member: M, borrows value: internal.value.Integer): nil
+    numbers.integer(value.decimal, value.width, value.signed)
+    self:put(member, {"integer", value.decimal, value.width, value.signed})
+end
+
+function Output.writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
+    self:put(member, {"float", numbers.float(value, width, true), width})
+end
+
+function Output.writedecimal(exclusive self, member: M, borrows value: internal.value.Decimal): nil
+    document.biginteger(value.coefficient)
+    assert(value.exponent % 1 == 0 and math.abs(value.exponent) <= 9007199254740991, "invalid decimal exponent")
+    self:put(member, {"decimal", value.coefficient, value.exponent})
+end
+
+function Output.writetimestamp(exclusive self, member: M, borrows value: internal.value.Timestamp): nil
+    numbers.integer(value.seconds, 64, true)
+    assert(value.nanos % 1 == 0 and value.nanos >= 0 and value.nanos < 1000000000, "invalid timestamp nanos")
+    self:put(member, {"timestamp", value.seconds, value.nanos})
+end
+
+function Output.writeatom<A is internal.value.Atom>(exclusive self, member: M, borrows value: A): nil
+    error("native persistence refuses atoms without an explicit adapter", 2)
+end
+
+function Output.writedocument<D>(
+    exclusive self,
+    member: M,
+    borrows value: D,
+    adapter: internal.value.DocumentAdapter<D>
+): nil
+    self:put(member, {"document", fromContents(adapter, value, self.depth + #self.frames + 1, self.budget)})
+end
+
+function Output.aggregate<S>(
+    exclusive self,
+    member: M,
+    kind: internal.value.Kind,
+    size: integer?,
+    borrows source: S,
+    emit: internal.value.Members<M, S>
+): nil
+    self:live()
+    assert(self.depth + #self.frames < 128, "native persistence nesting limit exceeded")
+    local frame = Frame(kind = kind, value = {kind})
+    self.frames[#self.frames + 1] = frame
+    emit:apply(source, self)
+    assert(size == nil or size == frame.count, "wrong native aggregate size")
+    self.frames[#self.frames] = nil
+    self:put(member, frame.value)
+end
+
+function Output.writeentry<K, V>(
+    exclusive self,
+    borrows key: K,
+    keyemit: internal.value.Members<M, K>,
+    borrows value: V,
+    valueemit: internal.value.Members<M, V>
+): nil
+    self:live()
+    local frame = assert(self.frames[#self.frames], "entry outside map")
+    assert(frame.kind == "map" and not frame.inEntry, "entry outside map")
+    frame.inEntry, frame.readingKey = true, true
+    keyemit:apply(key, self)
+    assert(frame.key ~= nil, "map key was not written")
+    frame.readingKey = false
+    local before = frame.count
+    valueemit:apply(value, self)
+    assert(frame.count == before + 1, "map value was not written")
+    frame.inEntry = false
+end
+
+function Output.writeunknown<F is internal.value.WireField, D>(
+    exclusive self,
+    field: F,
+    borrows value: D,
+    adapter: internal.value.DocumentAdapter<D>
+): nil
+    self:live()
+    assert(field is document.Name, "wire field needs an explicit logical identity mapping")
+    local frame = assert(self.frames[#self.frames], "unknown field outside structure")
+    assert(frame.kind == "structure" or frame.kind == "union", "unknown field outside structure")
+    local name = (field as document.Name).name
+    assert(not frame.names[name], "unknown field collides with a logical member")
+    frame.names[name] = true
+    frame.value[#frame.value + 1] = name
+    frame.value[#frame.value + 1] = fromContents(adapter, value, self.depth + #self.frames, self.budget)
+    frame.count += 1
+end
+
 Output.writestruct = aggregate.Writer.writestruct
 Output.writeunion = aggregate.Writer.writeunion
 Output.writelist = aggregate.Writer.writelist
@@ -198,15 +200,17 @@ Output.writemap = aggregate.Writer.writemap
 local record Capture<T> is internal.value.Consumer<T, T, Value>
     @readonly depth: integer
     @readonly budget: Budget
-    function apply<M is internal.value.Member>(self, adapter: internal.value.Adapter<T, M>, borrows value: T): Value
-        local writer = Output<M>(depth = self.depth, budget = self.budget)
-        adapter:write(value, writer)
-        assert(#writer.frames == 0, "unfinished native aggregate")
-        local result = assert(writer.result, "binding did not emit a value")
-
-        return result
-    end
 end
+
+function Capture.apply<M is internal.value.Member>(self, adapter: internal.value.Adapter<T, M>, borrows value: T): Value
+    local writer = Output<M>(depth = self.depth, budget = self.budget)
+    adapter:write(value, writer)
+    assert(#writer.frames == 0, "unfinished native aggregate")
+    local result = assert(writer.result, "binding did not emit a value")
+
+    return result
+end
+
 fromContents = function<D>(
     adapter: internal.value.DocumentAdapter<D>,
     borrows value: D,

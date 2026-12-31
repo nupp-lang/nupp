@@ -9,10 +9,10 @@ local record Vec
     metamethod __len: function(self): integer
     metamethod __tostring: function(self): string
     metamethod __call: function(self, k: integer): integer
+end
 
-    function sum(self): integer
-        return self.x + self.y
-    end
+function Vec.sum(self): integer
+    return self.x + self.y
 end
 
 Vec.__add = function(a: Vec, b: Vec): Vec
@@ -55,15 +55,16 @@ end
 -- one the checker selected.
 local record Scale
     factor: integer
-
-    function apply(self, n: integer): integer
-        return n * self.factor
-    end
-
-    function apply(self, s: string): string
-        return string.rep(s, self.factor)
-    end
 end
+
+function Scale.apply(self, n: integer): integer
+    return n * self.factor
+end
+
+function Scale.apply(self, s: string): string
+    return string.rep(s, self.factor)
+end
+
 local twice = Scale(factor = 2)
 if twice:apply(21) == 42 and twice:apply("ab") == "abab" then
     score = score + 40000000

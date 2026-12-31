@@ -19,81 +19,81 @@ local record LegacyParser
     config: cli.OptParserConfig
     index: integer
     literal: boolean
+end
 
-    function next(self): LegacyToken?
-        if self.index > #self.argv then
-            return nil
-        end
+function LegacyParser.next(self): LegacyToken?
+    if self.index > #self.argv then
+        return nil
+    end
 
-        local index = self.index
-        local raw = self.argv[index]
-        self.index = index + 1
+    local index = self.index
+    local raw = self.argv[index]
+    self.index = index + 1
 
-        if self.literal then
-            return LegacyToken(kind = cli.argument, raw = raw, index = index, attached = false)
-        end
-
-        if raw == "--" then
-            self.literal = true
-            if self.config.exposeterminator == false then
-                return self:next()
-            end
-            return LegacyToken(kind = cli.terminator, raw = raw, index = index, attached = false)
-        end
-
-        if raw ~= "-" and raw:sub(1, 1) == "-" then
-            local patterns = self.config.patterns or {}
-            for _, form in ipairs(patterns) do
-                local captured = raw:match(form.pattern)
-                if captured ~= nil then
-                    return LegacyToken(
-                        kind = raw:sub(1, 2) == "--" and cli.longoption or cli.shortoption,
-                        key = form.key,
-                        value = captured,
-                        raw = raw,
-                        index = index,
-                        attached = true,
-                        pattern = true
-                    )
-                end
-            end
-
-            local long = raw:sub(1, 2) == "--"
-            local prefix = long and 3 or 2
-            local body = raw:sub(prefix)
-            local equals = body:find("=", 1, true)
-            local key = equals and body:sub(1, equals - 1) or body
-            local value = equals and body:sub(equals + 1) or nil
-            local attached = equals ~= nil
-            local arity = self.config.arity and self.config.arity[key] or cli.none
-
-            if not attached and arity == cli.required then
-                local following = self.argv[self.index]
-                if following == nil then
-                    error("option " .. raw .. " requires a value")
-                end
-                self.index = self.index + 1
-                value = following
-            elseif not attached and arity == cli.attachedonly then
-                error("option " .. raw .. " requires an attached value")
-            end
-
-            return LegacyToken(
-                kind = long and cli.longoption or cli.shortoption,
-                key = key,
-                value = value,
-                raw = raw,
-                index = index,
-                attached = attached
-            )
-        end
-
-        if self.config.stopatfirstargument then
-            self.literal = true
-        end
-
+    if self.literal then
         return LegacyToken(kind = cli.argument, raw = raw, index = index, attached = false)
     end
+
+    if raw == "--" then
+        self.literal = true
+        if self.config.exposeterminator == false then
+            return self:next()
+        end
+        return LegacyToken(kind = cli.terminator, raw = raw, index = index, attached = false)
+    end
+
+    if raw ~= "-" and raw:sub(1, 1) == "-" then
+        local patterns = self.config.patterns or {}
+        for _, form in ipairs(patterns) do
+            local captured = raw:match(form.pattern)
+            if captured ~= nil then
+                return LegacyToken(
+                    kind = raw:sub(1, 2) == "--" and cli.longoption or cli.shortoption,
+                    key = form.key,
+                    value = captured,
+                    raw = raw,
+                    index = index,
+                    attached = true,
+                    pattern = true
+                )
+            end
+        end
+
+        local long = raw:sub(1, 2) == "--"
+        local prefix = long and 3 or 2
+        local body = raw:sub(prefix)
+        local equals = body:find("=", 1, true)
+        local key = equals and body:sub(1, equals - 1) or body
+        local value = equals and body:sub(equals + 1) or nil
+        local attached = equals ~= nil
+        local arity = self.config.arity and self.config.arity[key] or cli.none
+
+        if not attached and arity == cli.required then
+            local following = self.argv[self.index]
+            if following == nil then
+                error("option " .. raw .. " requires a value")
+            end
+            self.index = self.index + 1
+            value = following
+        elseif not attached and arity == cli.attachedonly then
+            error("option " .. raw .. " requires an attached value")
+        end
+
+        return LegacyToken(
+            kind = long and cli.longoption or cli.shortoption,
+            key = key,
+            value = value,
+            raw = raw,
+            index = index,
+            attached = attached
+        )
+    end
+
+    if self.config.stopatfirstargument then
+        self.literal = true
+    end
+
+    return LegacyToken(kind = cli.argument, raw = raw, index = index, attached = false)
 end
 
 local ARGV = {

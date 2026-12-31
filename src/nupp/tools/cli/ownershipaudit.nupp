@@ -426,10 +426,10 @@ local record OwnershipAudit
     --- Source files to inspect.
     @cli(positional = "FILE")
     files: {string} = {}
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function OwnershipAudit.run(self): integer
+    return run(self)
 end
 
 function OwnershipAudit.reportSchema(): any

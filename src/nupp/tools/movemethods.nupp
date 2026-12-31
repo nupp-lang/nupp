@@ -275,18 +275,18 @@ local function listedSignature(body: any, written: Spelling, annotations: {any})
     return prefix .. "function" .. render(body, listed, 0, false), nil
 end
 
-function Reading:edit(offset: integer, length: integer, text: string): nil
+function Reading.edit(self, offset: integer, length: integer, text: string): nil
     self.edits[#self.edits + 1] = migrate.Edit(offset = offset, length = length, newText = text)
 end
 
-function Reading:leave(token: lexer.Token, name: string, reason: string): nil
+function Reading.leave(self, token: lexer.Token, name: string, reason: string): nil
     self.left[
         #self.left + 1
     ] = Left(name = name, reason = reason, offset = token.offset, line = token.line, col = token.col)
 end
 
 -- Where the text put after the statement `stat` goes: past a comment on its last line.
-function Reading:after(stat: any): integer
+function Reading.after(self, stat: any): integer
     local at = endOf(lastToken(stat))
     local _, comment = self.source:find("^[ \t]*%-%-[^%[\n][^\n]*", at)
 
@@ -350,7 +350,7 @@ end
 
 -- Moves the functions in the block of `owner`, and of each type nested in it, to
 -- `into`.
-function Reading:empty(owner: Owner, base: integer, into: {string}): nil
+function Reading.empty(self, owner: Owner, base: integer, into: {string}): nil
     for _, entry in ipairs(owner.declaration.entries or {}) do
         if entry.kind == "recordDecl" and entry.name then
             self:empty(Owner(declaration = entry, path = owner.path .. "." .. entry.name.text), base, into)
@@ -377,7 +377,7 @@ function Reading:empty(owner: Owner, base: integer, into: {string}): nil
 end
 
 -- Takes the signatures the block of `owner` repeats for its function `name` out of it.
-function Reading:unlist(owner: Owner, name: string): nil
+function Reading.unlist(self, owner: Owner, name: string): nil
     for _, entry in ipairs(outsidemembers.listed(owner.declaration, name)) do
         if entry.type and entry.type.kind == "tfunc" then
             local start = firstToken(annotationsOf(entry)[1] or entry)
@@ -388,7 +388,7 @@ function Reading:unlist(owner: Owner, name: string): nil
 end
 
 -- Lists `signature` in the block of the interface `owner`, after what it has.
-function Reading:list(owner: Owner, signature: string): nil
+function Reading.list(self, owner: Owner, signature: string): nil
     local declaration = owner.declaration
     local close = lastToken(declaration)
     local at = triviaStart(close)
@@ -396,7 +396,7 @@ function Reading:list(owner: Owner, signature: string): nil
 end
 
 -- Respells the function statement `stat`, written outside the block of `owner`.
-function Reading:respell(whole: any, stat: any, owner: Owner, annotations: {any}): nil
+function Reading.respell(self, whole: any, stat: any, owner: Owner, annotations: {any}): nil
     local body, path = stat.body, stat.name
     local token = path.method or path[#path]
     local name = owner.path .. "." .. token.text
@@ -472,7 +472,7 @@ local function older(stat: any, owner: Owner, annotations: {any}): boolean
     return true
 end
 
-function Reading:walk(node: any, outer: {[string]: Owner}): nil
+function Reading.walk(self, node: any, outer: {[string]: Owner}): nil
     if type(node) ~= "table" or cst.isToken(node) then
         return
     elseif node.stats == nil then

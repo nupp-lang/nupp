@@ -38,35 +38,35 @@ local record JsonSerializer is Serializer
     -- This benchmark keeps its pre-own.Closeable callback harness intentionally
     -- untyped; the production prepared path below uses the affine API normally.
     writer: any
+end
 
-    function beginStruct(self, schema: Schema): nil
-        self.writer:startobject()
-    end
+function JsonSerializer.beginStruct(self, schema: Schema): nil
+    self.writer:startobject()
+end
 
-    function writestring(self, member: Member, value: string): nil
-        self.writer:key(member.jsonKey):write(value)
-    end
+function JsonSerializer.writestring(self, member: Member, value: string): nil
+    self.writer:key(member.jsonKey):write(value)
+end
 
-    function writeinteger(self, member: Member, value: integer): nil
-        self.writer:key(member.jsonKey):write(value)
-    end
+function JsonSerializer.writeinteger(self, member: Member, value: integer): nil
+    self.writer:key(member.jsonKey):write(value)
+end
 
-    function writeNumber(self, member: Member, value: number): nil
-        self.writer:key(member.jsonKey):write(value)
-    end
+function JsonSerializer.writeNumber(self, member: Member, value: number): nil
+    self.writer:key(member.jsonKey):write(value)
+end
 
-    function writebool(self, member: Member, value: boolean): nil
-        self.writer:key(member.jsonKey):write(value)
-    end
+function JsonSerializer.writebool(self, member: Member, value: boolean): nil
+    self.writer:key(member.jsonKey):write(value)
+end
 
-    function endStruct(self): nil
-        self.writer:endobject()
-    end
+function JsonSerializer.endStruct(self): nil
+    self.writer:endobject()
+end
 
-    function finish(self): string
-        self.writer:close()
-        return self.out:tostring()
-    end
+function JsonSerializer.finish(self): string
+    self.writer:close()
+    return self.out:tostring()
 end
 
 local function member(index: integer, name: string, kind: FieldKind): Member
@@ -197,14 +197,14 @@ local record Small
     id: integer
     active: boolean
     name: string
+end
 
-    function serializeSerde(self, target: Serializer): nil
-        target:beginStruct(smallSchema)
-        target:writeinteger(smallMembers[1], self.id)
-        target:writebool(smallMembers[2], self.active)
-        target:writestring(smallMembers[3], self.name)
-        target:endStruct()
-    end
+function Small.serializeSerde(self, target: Serializer): nil
+    target:beginStruct(smallSchema)
+    target:writeinteger(smallMembers[1], self.id)
+    target:writebool(smallMembers[2], self.active)
+    target:writestring(smallMembers[3], self.name)
+    target:endStruct()
 end
 
 local mediumMembers = {
@@ -237,23 +237,23 @@ local record Medium
     owner: string
     retries: integer
     cached: boolean
+end
 
-    function serializeSerde(self, target: Serializer): nil
-        target:beginStruct(mediumSchema)
-        target:writeinteger(mediumMembers[1], self.id)
-        target:writebool(mediumMembers[2], self.active)
-        target:writestring(mediumMembers[3], self.name)
-        target:writeinteger(mediumMembers[4], self.count)
-        target:writeNumber(mediumMembers[5], self.score)
-        target:writestring(mediumMembers[6], self.region)
-        target:writebool(mediumMembers[7], self.enabled)
-        target:writeinteger(mediumMembers[8], self.version)
-        target:writeNumber(mediumMembers[9], self.ratio)
-        target:writestring(mediumMembers[10], self.owner)
-        target:writeinteger(mediumMembers[11], self.retries)
-        target:writebool(mediumMembers[12], self.cached)
-        target:endStruct()
-    end
+function Medium.serializeSerde(self, target: Serializer): nil
+    target:beginStruct(mediumSchema)
+    target:writeinteger(mediumMembers[1], self.id)
+    target:writebool(mediumMembers[2], self.active)
+    target:writestring(mediumMembers[3], self.name)
+    target:writeinteger(mediumMembers[4], self.count)
+    target:writeNumber(mediumMembers[5], self.score)
+    target:writestring(mediumMembers[6], self.region)
+    target:writebool(mediumMembers[7], self.enabled)
+    target:writeinteger(mediumMembers[8], self.version)
+    target:writeNumber(mediumMembers[9], self.ratio)
+    target:writestring(mediumMembers[10], self.owner)
+    target:writeinteger(mediumMembers[11], self.retries)
+    target:writebool(mediumMembers[12], self.cached)
+    target:endStruct()
 end
 
 local smallValue = Small(id = 41, active = true, name = "Ada")

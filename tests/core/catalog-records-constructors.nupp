@@ -6,26 +6,26 @@ local made: integer = 0
 local record Counter
     count: integer
     step: integer = 2
+end
 
-    constructor(self, start: integer)
-        self.count = start
-        made = made + 1
-    end
+function Counter.constructor(self, start: integer)
+    self.count = start
+    made = made + 1
+end
 
-    function bump(self): integer
-        self.count = self.count + self.step
-        return self.count
-    end
+function Counter.bump(self): integer
+    self.count = self.count + self.step
+    return self.count
 end
 
 local record Pair
     a: integer
     b: integer
+end
 
-    constructor(self, a: integer, b: integer)
-        self.a = a
-        self.b = b * 10
-    end
+function Pair.constructor(self, a: integer, b: integer)
+    self.a = a
+    self.b = b * 10
 end
 
 local c = Counter(5)

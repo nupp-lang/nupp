@@ -34,19 +34,19 @@ export record Entries<K, V> is Steps<K, V>
 
     -- How many entries there were at the start, gaps included.
     @private used: integer
+end
 
-    function __next(self): (K?, V)
-        local slots = self.slots
-        local at = hashentries.following(slots, self.at, self.used)
-        if at ~= nil then
-            self.at = at
+function Entries.__next(self): (K?, V)
+    local slots = self.slots
+    local at = hashentries.following(slots, self.at, self.used)
+    if at ~= nil then
+        self.at = at
 
-            return slots.keys[at] as K, slots.values[at] as V
-        end
-        self.at = self.used
-
-        return nil, (nil as any) as V
+        return slots.keys[at] as K, slots.values[at] as V
     end
+    self.at = self.used
+
+    return nil, (nil as any) as V
 end
 
 --- Values by key.
@@ -76,50 +76,50 @@ end
 --- A map that keeps its keys in the order they were first added.
 export record HashMap<K, V> is Map<K, V>, Ordered
     @private slots: Slots
+end
 
-    --- An empty map.
-    function __literal(count: integer): HashMap<K, V>
-        return HashMap<K, V>(slots = hashentries.empty())
+--- An empty map.
+function HashMap.__literal(count: integer): HashMap<K, V>
+    return HashMap<K, V>(slots = hashentries.empty())
+end
+
+function HashMap.__index(self, key: K): V?
+    local slots = self.slots
+    local at = hashentries.place(slots, key)
+    if at == nil then
+        return nil
     end
 
-    function __index(self, key: K): V?
-        local slots = self.slots
-        local at = hashentries.place(slots, key)
-        if at == nil then
-            return nil
-        end
+    return slots.values[at] as V
+end
 
-        return slots.values[at] as V
-    end
+function HashMap.__newindex(self, key: K, value: V): nil
+    hashentries.put(self.slots, key, value, "a map key")
+end
 
-    function __newindex(self, key: K, value: V): nil
-        hashentries.put(self.slots, key, value, "a map key")
-    end
+function HashMap.__len(self): integer
+    return self.slots.count
+end
 
-    function __len(self): integer
-        return self.slots.count
-    end
+function HashMap.__iter(self): Steps<K, V>
+    return Entries<K, V>(slots = self.slots, at = 0, used = self.slots.used)
+end
 
-    function __iter(self): Steps<K, V>
-        return Entries<K, V>(slots = self.slots, at = 0, used = self.slots.used)
-    end
+function HashMap.contains(self, key: K): boolean
+    return hashentries.place(self.slots, key) ~= nil
+end
 
-    function contains(self, key: K): boolean
-        return hashentries.place(self.slots, key) ~= nil
-    end
+--- Always `"insertion"`.
+function HashMap.order(self): Order
+    return "insertion"
+end
 
-    --- Always `"insertion"`.
-    function order(self): Order
-        return "insertion"
-    end
+function HashMap.remove(self, key: K): V?
+    return hashentries.take(self.slots, key) as V?
+end
 
-    function remove(self, key: K): V?
-        return hashentries.take(self.slots, key) as V?
-    end
-
-    function clear(self): nil
-        hashentries.clear(self.slots)
-    end
+function HashMap.clear(self): nil
+    hashentries.clear(self.slots)
 end
 
 --- The map of `count` keys and their values, side by side in two lists, which gives a

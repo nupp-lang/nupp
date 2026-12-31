@@ -3,15 +3,15 @@
 export record Box
     width: integer
     height: integer = 1
+end
 
-    constructor(self, width: integer, height: integer)
-        self.width = width
-        self.height = height
-    end
+function Box.constructor(self, width: integer, height: integer)
+    self.width = width
+    self.height = height
+end
 
-    function area(self): integer
-        return self.width * self.height
-    end
+function Box.area(self): integer
+    return self.width * self.height
 end
 
 export function square(n: integer): Box

@@ -340,43 +340,38 @@ local function renderline(
 end
 
 local record StderrSink is Sink
-    function emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
-        local _ = io.stderr:write(renderline(severity, module, line, message, nil))
-    end
-
-    close: @nosuspend function(takes self: StderrSink): nil
 end
 
-function StderrSink.close(takes self: StderrSink): nil
+function StderrSink.emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
+    local _ = io.stderr:write(renderline(severity, module, line, message, nil))
+end
+
+function StderrSink.close(takes self): nil
     local _ = @unsafe own.release(self)
 end
 
 local record CallbackSink is Sink
     @private callback: SinkCallback
-
-    function emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
-        self.callback(severity, module, line, message)
-    end
-
-    close: @nosuspend function(takes self: CallbackSink): nil
 end
 
-function CallbackSink.close(takes self: CallbackSink): nil
+function CallbackSink.emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
+    self.callback(severity, module, line, message)
+end
+
+function CallbackSink.close(takes self): nil
     local _ = @unsafe own.release(self)
 end
 
 local record WriterSink is Sink
     @private destination: affine(io.Writer)
     @private formatter: Formatter?
-
-    function emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
-        local _ = self.destination:write(renderline(severity, module, line, message, self.formatter))
-    end
-
-    close: @nosuspend function(takes self: WriterSink): nil
 end
 
-function WriterSink.close(takes self: WriterSink): nil
+function WriterSink.emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
+    local _ = self.destination:write(renderline(severity, module, line, message, self.formatter))
+end
+
+function WriterSink.close(takes self): nil
     self.destination:close()
 end
 

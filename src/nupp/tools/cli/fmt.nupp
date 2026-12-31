@@ -324,10 +324,10 @@ local record Fmt
     --- Source files to format.
     @cli(positional = "FILE")
     files: {string} = {}
+end
 
-    function run(self): integer
-        return run(self)
-    end
+function Fmt.run(self): integer
+    return run(self)
 end
 
 function Fmt.reportSchema(): any

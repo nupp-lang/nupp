@@ -7,20 +7,20 @@ local record Counter
     step: integer
 end
 
-function Counter:bump(by: integer): integer
+function Counter.bump(self, by: integer): integer
     self.count = self.count + by * self.step
     return self.count
 end
 
-function Counter:twice(): integer
+function Counter.twice(self): integer
     return self:bump(1) + self:bump(1)
 end
 
-function Counter:split(): (integer, integer)
+function Counter.split(self): (integer, integer)
     return self.count // 10, self.count % 10
 end
 
-function Counter:absorb(other: Counter): integer
+function Counter.absorb(self, other: Counter): integer
     self.count = self.count + other.count
     other.count = 0
     return self.count

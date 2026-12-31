@@ -215,19 +215,19 @@ end
 local record Readiness
     descriptor: integer
     child: integer
+end
 
-    constructor(self): affine(Readiness, Readiness.close)
-        self.descriptor = -1
-        self.child = -1
+function Readiness.constructor(self): affine(Readiness, Readiness.close)
+    self.descriptor = -1
+    self.child = -1
+end
+
+function Readiness.close(takes self): nil
+    if self.child >= 0 then
+        processcalls.unwatch(self.descriptor, self.child)
     end
-
-    function close(takes self): nil
-        if self.child >= 0 then
-            processcalls.unwatch(self.descriptor, self.child)
-        end
-        if self.descriptor >= 0 then
-            pollcalls.close(self.descriptor)
-        end
+    if self.descriptor >= 0 then
+        pollcalls.close(self.descriptor)
     end
 end
 

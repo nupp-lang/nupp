@@ -70,39 +70,37 @@ local record Scalars is ScalarReader
     @private _pending: string
     @private _reader: any
     @private _closed: boolean
-    close: @nosuspend function(takes self: Scalars): nil
 
-    function remaining(self): integer?
-        return remaining(self)
-    end
+end
 
-    function atend(self): boolean
-        return atend(self)
-    end
+function Scalars.remaining(self): integer?
+    return remaining(self)
+end
 
-    function readbytes(self, count: integer): string
-        return taken(self, integer_(count, "io.ScalarReader count", 2))
-    end
+function Scalars.atend(self): boolean
+    return atend(self)
+end
 
+function Scalars.readbytes(self, count: integer): string
+    return taken(self, integer_(count, "io.ScalarReader count", 2))
 end
 
 --- The storage behind a scalar writer.
 local record ScalarSink is ScalarWriter
     @private _writer: any
     @private _closed: boolean
-    close: @nosuspend function(takes self: ScalarSink): nil
-
-    function writebytes(borrows self, bytes: string): ScalarWriter borrows (self)
-        return writebytes(self, bytes)
-    end
-
-    function flush(self): (boolean, string?)
-        return flush(self)
-    end
 
 end
 
-function Scalars.close(takes self: Scalars): nil
+function ScalarSink.writebytes(borrows self, bytes: string): ScalarWriter borrows (self)
+    return writebytes(self, bytes)
+end
+
+function ScalarSink.flush(self): (boolean, string?)
+    return flush(self)
+end
+
+function Scalars.close(takes self): nil
     local state = @unsafe own.release(self)
     local reader = state._reader
     state._closed = true
@@ -113,7 +111,7 @@ function Scalars.close(takes self: Scalars): nil
     end
 end
 
-function ScalarSink.close(takes self: ScalarSink): nil
+function ScalarSink.close(takes self): nil
     local state = @unsafe own.release(self)
     local writer = state._writer
     state._closed = true
@@ -196,37 +194,37 @@ local record Duplex is ScalarStream
     @private _reader: any
     @private _writer: any
     @private _closed: boolean
+end
 
-    function remaining(self): integer?
-        return remaining(self)
-    end
+function Duplex.remaining(self): integer?
+    return remaining(self)
+end
 
-    function atend(self): boolean
-        return atend(self)
-    end
+function Duplex.atend(self): boolean
+    return atend(self)
+end
 
-    function readbytes(self, count: integer): string
-        return taken(self, integer_(count, "io.ScalarReader count", 2))
-    end
+function Duplex.readbytes(self, count: integer): string
+    return taken(self, integer_(count, "io.ScalarReader count", 2))
+end
 
-    function writebytes(borrows self, bytes: string): ScalarWriter borrows (self)
-        return writebytes(self, bytes)
-    end
+function Duplex.writebytes(borrows self, bytes: string): ScalarWriter borrows (self)
+    return writebytes(self, bytes)
+end
 
-    function flush(self): (boolean, string?)
-        return flush(self)
-    end
+function Duplex.flush(self): (boolean, string?)
+    return flush(self)
+end
 
-    function close(takes self): nil
-        local state = @unsafe own.release(self)
-        local stream = state._reader
-        state._closed = true
-        state._pending = ""
-        state._reader = nil
-        state._writer = nil
-        if stream then
-            stream:close()
-        end
+function Duplex.close(takes self): nil
+    local state = @unsafe own.release(self)
+    local stream = state._reader
+    state._closed = true
+    state._pending = ""
+    state._reader = nil
+    state._writer = nil
+    if stream then
+        stream:close()
     end
 end
 

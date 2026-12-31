@@ -81,36 +81,36 @@ export record Digest is own.Closeable
     @private algorithm: voidptr?
     @private finalized: boolean = false
     @readonly size: integer
+end
 
-    function close(takes self): nil
-        if self.context ~= nil then
-            EVP_MD_CTX_free(self.context)
-            self.context = nil
-        end
-        if self.algorithm ~= nil then
-            EVP_MD_free(self.algorithm)
-            self.algorithm = nil
-        end
+function Digest.close(takes self): nil
+    if self.context ~= nil then
+        EVP_MD_CTX_free(self.context)
+        self.context = nil
     end
-
-    function update(exclusive self, borrows input: voidptr?, count: uint64): nil
-        assert(self.context ~= nil, "digest is closed")
-        assert(not self.finalized, "digest is finalized")
-        assert(count == 0ULL or input ~= nil, "digest input is missing")
-        assert(EVP_DigestUpdate(self.context, input, count) == 1, "digest update failed")
+    if self.algorithm ~= nil then
+        EVP_MD_free(self.algorithm)
+        self.algorithm = nil
     end
+end
 
-    function finish(exclusive self, exclusive output: voidptr, room: uint64): integer
-        assert(self.context ~= nil, "digest is closed")
-        assert(not self.finalized, "digest is finalized")
-        assert(room >= self.size, "digest output is too small")
-        self.finalized = true
-        local count = OutputLength()
-        assert(EVP_DigestFinal_ex(self.context, output, count) == 1, "digest finish failed")
-        assert(count.value == self.size, "digest output length mismatch")
+function Digest.update(exclusive self, borrows input: voidptr?, count: uint64): nil
+    assert(self.context ~= nil, "digest is closed")
+    assert(not self.finalized, "digest is finalized")
+    assert(count == 0ULL or input ~= nil, "digest input is missing")
+    assert(EVP_DigestUpdate(self.context, input, count) == 1, "digest update failed")
+end
 
-        return self.size
-    end
+function Digest.finish(exclusive self, exclusive output: voidptr, room: uint64): integer
+    assert(self.context ~= nil, "digest is closed")
+    assert(not self.finalized, "digest is finalized")
+    assert(room >= self.size, "digest output is too small")
+    self.finalized = true
+    local count = OutputLength()
+    assert(EVP_DigestFinal_ex(self.context, output, count) == 1, "digest finish failed")
+    assert(count.value == self.size, "digest output length mismatch")
+
+    return self.size
 end
 
 local sizes: {[string]: integer} = {MD5 = 16, SHA1 = 20, SHA256 = 32, SHA384 = 48, SHA512 = 64}
@@ -137,45 +137,46 @@ export record Mac is own.Closeable
     @private algorithm: voidptr?
     @private finalized: boolean = false
     @readonly size: integer
+end
 
-    function close(takes self): nil
-        if self.context ~= nil then
-            EVP_MAC_CTX_free(self.context)
-            self.context = nil
-        end
-        if self.algorithm ~= nil then
-            EVP_MAC_free(self.algorithm)
-            self.algorithm = nil
-        end
+function Mac.close(takes self): nil
+    if self.context ~= nil then
+        EVP_MAC_CTX_free(self.context)
+        self.context = nil
     end
-
-    function update(exclusive self, borrows input: voidptr?, count: uint64): nil
-        assert(self.context ~= nil, "MAC is closed")
-        assert(not self.finalized, "MAC is finalized")
-        assert(count == 0ULL or input ~= nil, "MAC input is missing")
-        assert(EVP_MAC_update(self.context, input, count) == 1, "MAC update failed")
+    if self.algorithm ~= nil then
+        EVP_MAC_free(self.algorithm)
+        self.algorithm = nil
     end
+end
 
-    function finish(exclusive self, exclusive output: voidptr, room: uint64): integer
-        assert(self.context ~= nil, "MAC is closed")
-        assert(not self.finalized, "MAC is finalized")
-        assert(room >= self.size, "MAC output is too small")
-        self.finalized = true
-        local count = MacLength()
-        assert(EVP_MAC_final(self.context, output, count, room) == 1, "MAC finish failed")
-        assert(count.value == self.size, "MAC output length mismatch")
+function Mac.update(exclusive self, borrows input: voidptr?, count: uint64): nil
+    assert(self.context ~= nil, "MAC is closed")
+    assert(not self.finalized, "MAC is finalized")
+    assert(count == 0ULL or input ~= nil, "MAC input is missing")
+    assert(EVP_MAC_update(self.context, input, count) == 1, "MAC update failed")
+end
 
-        return self.size
-    end
+function Mac.finish(exclusive self, exclusive output: voidptr, room: uint64): integer
+    assert(self.context ~= nil, "MAC is closed")
+    assert(not self.finalized, "MAC is finalized")
+    assert(room >= self.size, "MAC output is too small")
+    self.finalized = true
+    local count = MacLength()
+    assert(EVP_MAC_final(self.context, output, count, room) == 1, "MAC finish failed")
+    assert(count.value == self.size, "MAC output length mismatch")
+
+    return self.size
 end
 
 local record CString is own.Closeable
     @private value: voidptr?
-    function close(takes self): nil
-        if self.value ~= nil then
-            free(self.value)
-            self.value = nil
-        end
+end
+
+function CString.close(takes self): nil
+    if self.value ~= nil then
+        free(self.value)
+        self.value = nil
     end
 end
 

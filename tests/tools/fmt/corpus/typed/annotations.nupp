@@ -3,7 +3,10 @@ local m = {}
 local type Id = uint32
 local type Maybe = string?
 local type Counts = {[string]: integer}
-local type Pair = {first: string, second: number}
+local type Pair = {
+    first: string,
+    second: number
+}
 local type Handler = function(event: string): boolean
 local type Results = function(): (integer, string)
 local type Tuple = {string, integer}
@@ -22,14 +25,14 @@ record m.User is m.Named where true
     close: @nosuspend function(takes self: m.User): nil
 
     read: function(borrows self: m.User): string borrows (self)
+end
 
-    function label(self, prefix: string): string
-        return prefix .. self.name
-    end
+function m.User.label(self, prefix: string): string
+    return prefix .. self.name
+end
 
-    function __tostring(self): string
-        return self.name
-    end
+function m.User.__tostring(self): string
+    return self.name
 end
 
 function m.first<T>(xs: {T}): T?
