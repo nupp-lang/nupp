@@ -1,4 +1,4 @@
--- Locations 0..32 name private stack words. Higher IDs name registers. A and B are the
+-- Locations 0..62 name private stack words. Higher IDs name registers. A and B are the
 -- two allocatable registers. Smaller negative numbers name rematerializations.
 import compiler.edit.arrayabi
 import compiler.edit.coloring

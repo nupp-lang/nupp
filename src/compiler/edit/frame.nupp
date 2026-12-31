@@ -1,9 +1,11 @@
 -- For a framed call the third argument points to caller-owned storage.
 -- The fourth is nonzero only when dropping a suspended task. A terminal
 -- call returns its result again without re-entering the cleanup path.
+import compiler.edit.armfields
 import compiler.edit.binary
 import compiler.edit.cleanup
 import compiler.edit.capacity
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.native
 import compiler.edit.rows
@@ -11,9 +13,10 @@ import compiler.edit.task
 
 const word = binary.word
 const byte = string.char
--- Result metadata, overflow site and one alignment word.
+-- Result metadata, failure site and optional payload presence.
+export const PRESENCE: integer = 5
 const HEADER = 6
-export const BYTES = 8 * (HEADER + flow.MAX_VALUES + flow.MAX_FIELDS)
+export const BYTES: integer = 8 * (HEADER + flow.MAX_VALUES + flow.MAX_FIELDS)
 local type Patch = {
     at: integer,
     label: string,
@@ -52,7 +55,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
         local index = localSlot and slot - HEADER or slot
         if arm then
             local base = localSlot and 31 or 2
-            put(word((reading and 0xf9400000 or 0xf9000000) | (index << 10) | (base << 5) | reg))
+            put(word((reading and 0xf9400000 or 0xf9000000) | (base << 5) | armfields.scaled(index, reg)))
         else
             local op = reading and 0x8b or 0x89
             local address = localSlot and byte(0x84 + reg * 8, 0x24) or byte(0x82 + reg * 8)
@@ -154,14 +157,14 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
         -- store and every failure can still use the same cleanup tail.
         put(native.load(target, arm and 10 or 1, flow.site(b, i)))
         local label = edge(i, task.OVERFLOW)
-        if arm and op.kind == flow.MUL then
+        if arm and op.kind == arithmetic.MUL then
             -- smulh x9,x0,x1; mul x0,x0,x1; cmp x9,x0,asr #63
             put(binary.words({0x9b417c09, 0x9b017c00, 0xeb80fd3f}))
             jump(label, 1, 0x85)
         else
-            if op.kind == flow.ADD then
+            if op.kind == arithmetic.ADD then
                 put(arm and word(0xab010000) or byte(0x48, 0x01, 0xf0))
-            elseif op.kind == flow.SUB then
+            elseif op.kind == arithmetic.SUB then
                 put(arm and word(0xeb010000) or byte(0x48, 0x29, 0xf0))
             else
                 put(byte(0x48, 0x0f, 0xaf, 0xc6))
@@ -198,7 +201,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
         if k == 1 then
             put(native.load(target, 0, b.numbers[i]))
             store(HEADER + op.result, 0)
-        elseif k >= flow.ADD and k <= flow.MUL then
+        elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
             checked(i, op)
         elseif k == flow.BOUNDS then
             put(native.load(target, arm and 10 or 1, flow.site(b, i)))

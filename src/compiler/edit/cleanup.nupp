@@ -2,6 +2,7 @@
 -- escape through a call, store or return, and there are no user destructors.
 -- A load snapshots the field's current SSA value even through an alias.
 import compiler.edit.cons
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.limits
 import compiler.edit.rows
@@ -86,7 +87,7 @@ local function build(b: rows.Body, collide: boolean, limit: integer): Plan
             plan.values[op.result] = assert(assert(fields[x])[y])
         elseif k == flow.RELEASE then
             ended += 1
-        elseif k >= flow.ADD and k <= flow.MUL then
+        elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
             exit(i, task.OVERFLOW)
         elseif k == flow.BOUNDS then
             exit(i, task.BOUNDS)

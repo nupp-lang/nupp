@@ -1,0 +1,141 @@
+-- Execute the migrated compiler predicates through each native leaf ABI.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.workspace
+
+const RANGE = "compiler.edit.refinement"
+const BITS = "compiler.edit.bitwise"
+const IN_RANGE = RANGE .. ".inRange"
+const CONTAINS = BITS .. ".contains"
+const MAX = math.maxinteger
+const MIN = math.mininteger
+
+local function rejects(path: string, r: session.Revision, probe: macho.Probe, message: string): nil
+    local ok, err = pcall(link.update, path, r, {probe}, nil)
+    assert(not ok and tostring(err):find(message, 1, true), tostring(err))
+end
+
+local function checkRange(target: native.Target): nil
+    local path = ".nupp/predicate_range_" .. target
+    local files = realmodules.capture(RANGE)
+    local work = workspace.open(RANGE, target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    local probes: {
+        macho.Probe
+    } = {
+        {name = IN_RANGE, x = MIN, y = MIN, z = MAX, w = 1},
+        {name = IN_RANGE, x = -1, y = 3, z = 4, w = 0},
+        {name = IN_RANGE, x = 0, y = MAX - 1, z = MAX, w = 0},
+        {name = IN_RANGE, x = 0, y = MAX, z = MAX, w = 0},
+        {name = IN_RANGE, x = MAX, y = MAX, z = MIN, w = 1},
+        {name = IN_RANGE, x = 0, y = 4, z = 5, w = 0},
+        {name = IN_RANGE, x = 0, y = 4, z = 3, w = 0},
+        {name = IN_RANGE, x = 0, y = 4, z = 3, w = 1}
+    }
+    local expected = ""
+    for _, value in ipairs({false, false, true, false, true, true, false, true}) do
+        expected ..= binary.wide(value and 1 or 0)
+    end
+    local exe = link.update(path, revision, probes, nil)
+    link.verify(exe)
+    arrayprobes.launch(path, expected)
+
+    rejects(path, revision, {name = IN_RANGE, x = 0, y = 0}, "wrong scalar arity")
+    rejects(path, revision, {name = IN_RANGE, x = 0, y = 0, w = 1}, "wrong scalar arity")
+    rejects(path, revision, {name = IN_RANGE, x = 0, y = 0, z = 1}, "wrong scalar arity")
+    rejects(path, revision, {name = IN_RANGE, x = 0, y = 0, z = 1, w = 2}, "expected a boolean argument")
+    rejects(path, revision, {name = IN_RANGE, x = 0, y = 0, z = 1, w = 1, mode = "finish"}, "wrong frame ABI")
+
+    local repeated = assert(workspace.refresh(work, files))
+    probes[1].z = MAX - 1
+    local newThird = link.update(path, repeated, probes, exe)
+    assert(newThird.probes ~= exe.probes)
+    arrayprobes.launch(path, expected)
+    repeated = assert(workspace.refresh(work, files))
+    probes[8].w = 0
+    local newFourth = link.update(path, repeated, probes, newThird)
+    assert(newFourth.probes ~= newThird.probes)
+    arrayprobes.launch(path, expected:sub(1, -9) .. binary.wide(0))
+    workspace.close(work)
+end
+
+local function checkBits(target: native.Target): nil
+    local path = ".nupp/predicate_bits_" .. target
+    local work = workspace.open(BITS, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(BITS)))
+    local probes: {macho.Probe} = {}
+    for _, value in ipairs({MIN, 9, 10, 11, 12, 13, 14, 15, MAX}) do
+        probes[#probes + 1] = {name = CONTAINS, x = value, y = 0}
+    end
+    local expected = string.rep(binary.wide(0), 2) .. string.rep(binary.wide(1), 5) .. string.rep(binary.wide(0), 2)
+    link.verify(link.update(path, revision, probes, nil))
+    arrayprobes.launch(path, expected)
+    rejects(path, revision, {name = CONTAINS, x = 0, y = 0, z = 0}, "wrong scalar arity")
+    workspace.close(work)
+end
+
+local function checkRegisters(target: native.Target): nil
+    local path = ".nupp/predicate_registers_" .. target
+    local files: modules.Sources = {
+        abi = [[export function third(x: i64, y: i64, z: i64): i64 return z end
+export function fourth(x: i64, y: i64, z: i64, w: i64): i64
+    if z < 4294967296 then return w end
+    return z
+end]]
+    }
+    local work = workspace.open("abi", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    local probes: {
+        macho.Probe
+    } = {
+        {name = "abi.third", x = -1, y = -2, z = 87},
+        {name = "abi.fourth", x = -1, y = -2, z = 0, w = 91},
+        {name = "abi.fourth", x = -1, y = -2, z = MAX, w = 92}
+    }
+    link.verify(link.update(path, revision, probes, nil))
+    arrayprobes.launch(path, binary.wide(87) .. binary.wide(91) .. binary.wide(MAX))
+    workspace.close(work)
+end
+
+-- Keep the native calls out of the test suite. Launch through exit
+-- includes process startup, the caller loop and writing the final result.
+local function measure(target: native.Target): nil
+    local files = realmodules.capture(RANGE)
+    local path = ".nupp/predicate_time_" .. target
+    local probe: macho.Probe = {name = IN_RANGE, x = 0, y = 7, z = 8, w = 0, iterations = 250000}
+    local expected = binary.wide(1)
+    for round = 0, 5 do
+        local w = workspace.open(RANGE, target, 1)
+        local start = os.monotonic()
+        local revision = assert(workspace.refresh(w, files))
+        local elapsed = os.monotonic() - start
+        local entry = revision.entries[1]
+        assert(#revision.entries == 1 and entry.name == IN_RANGE)
+        if round == 0 then
+            link.verify(link.update(path, revision, {probe}, nil))
+            arrayprobes.launch(path, expected)
+        else
+            print("predicate_ms", target, round, #entry.code, elapsed, arrayprobes.launch(path, expected))
+        end
+        workspace.close(w)
+    end
+end
+
+local function run(target: native.Target): nil
+    checkRange(target)
+    checkBits(target)
+    checkRegisters(target)
+    print("predicate native probes", target)
+    if os.getenv("PREDICATE_TIMINGS") == "1" then
+        measure(target)
+    end
+end
+
+run("arm64")
+run("x86_64")

@@ -1,0 +1,12 @@
+-- Branch encodings in decimal so both compilers can read this module.
+-- ARM64 B and B.cond have signed word displacements of 26 and 19 bits.
+export const B: integer = 335544320
+export const B_COND: integer = 1409286144
+export const IMM26: integer = 67108863
+export const IMM19: integer = 524287
+
+-- x64 JMP rel32 and CALL rel32 have consecutive opcodes E9 and E8.
+-- The two opcode bytes of Jcc rel32 are 0F 8x in instruction order.
+export const JMP: integer = 233
+export const JCC: integer = 32783
+export const REL32: integer = 4294967295

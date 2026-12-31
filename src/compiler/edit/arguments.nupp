@@ -1,0 +1,75 @@
+-- Bind named types before ABI lowering. Only flat value structs may be
+-- passed as independent words. Records require an identity-preserving ABI.
+import compiler.edit.layouts
+import compiler.edit.source
+import compiler.edit.tokens
+
+local function resolve(text: string, names: layouts.Scope, t: tokens.Token): layouts.Layout
+    local layout = names[t.text]
+    if not layout or layout.generic then
+        tokens.reject(text, t.at, "expected a concrete signature type, got " .. t.text)
+    end
+
+    return layout
+end
+
+-- Work on the bound declaration, leaving the cached source parameters
+-- unchanged. Field names become qualified scalar parameters, so the
+-- existing decision evaluator and native encoders share one word order.
+export function expand(d: source.Declaration, names: layouts.Scope): {[string]: boolean}?
+    local result = d.resultType
+    if result then
+        local target = resolve(d.source, names, result).name
+        if target == "i64?" then
+            d.optionalResult = true
+            source.requireDecision(d)
+        elseif target ~= "i64" then
+            tokens.reject(d.source, result.at, "expected an i64 or i64? result type")
+        end
+        -- An imported alias can change the result ABI without changing
+        -- this declaration's text or any of its return expressions.
+        if d.optionalResult then
+            d.inputs[#d.inputs + 1] = "result:i64?"
+        end
+    end
+    local types = d.parameterTypes
+    if not types then
+        return nil
+    end
+    local roots: {[string]: boolean} = {}
+    local words: {string} = {}
+    local mask: integer = 0
+    for i, param in ipairs(d.parameters) do
+        local t = types[i]
+        local layout = t and resolve(d.source, names, t)
+        if t and layout and layout.name ~= "i64" then
+            if d.optionalResult then
+                tokens.reject(d.source, t.at, "optional results require integer or string inputs")
+            end
+            if layout.kind ~= "struct" then
+                tokens.reject(d.source, t.at, "expected an i64 alias or a value struct")
+            end
+            source.requireDecision(d)
+            roots[param] = true
+            d.structInputs = true
+            d.inputs[#d.inputs + 1] = "struct:" .. tostring(i) .. ":" .. layout.key
+            for j, field in ipairs(layout.fields) do
+                if layout.types[j] ~= "i64" then
+                    tokens.reject(d.source, t.at, "expected a flat struct of i64 fields")
+                end
+                words[#words + 1] = param .. "." .. field
+            end
+        else
+            if (d.boolMask or 0) & (1 << (i - 1)) ~= 0 then
+                mask = mask | (1 << #words)
+            end
+            words[#words + 1] = param
+        end
+        if #words > 4 then
+            tokens.reject(d.source, t and t.at or d.first, "expected at most four argument words")
+        end
+    end
+    d.parameters, d.boolMask = words, mask ~= 0 and mask or nil
+
+    return roots
+end

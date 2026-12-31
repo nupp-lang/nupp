@@ -1,0 +1,211 @@
+-- Syntax for the first executable subset. All locations are byte offsets
+-- into the revision, including the minus sign on a signed literal.
+import compiler.edit.literals
+import compiler.edit.textliteral
+
+export type IndexOperand = {
+    text: string,
+    at: integer
+}
+export type Index = {
+    left: IndexOperand,
+    right: IndexOperand?,
+    op: string?,
+    operatorAt: integer?
+}
+export type Token = {
+    widenByte: boolean?,
+    literal: string?,
+    text: string,
+    at: integer,
+    bracket: integer?,
+    index: Index?
+}
+export type Statement = {
+    left: Token,
+    op: string,
+    operatorAt: integer?,
+    right: Token,
+    yes: integer,
+    no: integer,
+    arguments: {Token}
+}
+export type Cursor = {
+    byteSpan: string?,
+    source: string,
+    next: integer,
+    token: Token
+}
+
+export function diagnostic(source: string, at: integer, message: string): string
+    local line, first = 1, 1
+    for index = 1, at - 1 do
+        if source:byte(index) == 10 then
+            line, first = line + 1, index + 1
+        end
+    end
+
+    return ("%d:%d: %s"):format(line, at - first + 1, message)
+end
+
+export function reject(source: string, at: integer, message: string): never
+    error(diagnostic(source, at, message), 0)
+end
+
+export function advance(c: Cursor): Token
+    local old = c.token
+    local text = c.source
+    local at = c.next
+    while at <= #text do
+        if text:sub(at, at):match("%s") then
+            at += 1
+        elseif text:sub(at, at + 3) == "--[[" then
+            local last = text:find("]]", at + 4, true)
+            if last == nil then
+                reject(text, at, "unterminated block comment")
+            end
+            at = last + 2
+        elseif text:sub(at, at + 1) == "--" then
+            at = text:find("\n", at + 2, true) or #text + 1
+        else
+            break
+        end
+    end
+    if text:sub(at, at) == "\"" then
+        local value, nextAt = textliteral.scan(text, at)
+        if value == nil then
+            reject(text, nextAt, "invalid string literal")
+        end
+        c.token = {text = text:sub(at, nextAt - 1), at = at, literal = value}
+        c.next = nextAt
+        return old
+    end
+    local word = text:match("^[%a_][%w_]*", at)
+        or text:match("^0[xX][%w_]*", at)
+        or text:match("^%d+", at)
+        or text:match("^<<", at)
+        or text:match("^>>", at)
+        or text:match("^[<>=~+%-]=", at)
+        or text:sub(at, at)
+    c.token = {text = word as string, at = at}
+    c.next = at + #c.token.text
+
+    return old
+end
+
+export function take(c: Cursor, text: string): boolean
+    if c.token.text ~= text then
+        return false
+    end
+    advance(c)
+
+    return true
+end
+
+export function expect(c: Cursor, text: string): nil
+    if not take(c, text) then
+        reject(c.source, c.token.at, "expected '" .. text .. "', got '" .. c.token.text .. "'")
+    end
+end
+
+const RESERVED = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while export const global continue "
+
+export function name(c: Cursor): Token
+    local t = c.token
+    if not t.text:match("^[%a_]") or RESERVED:find(" " .. t.text .. " ", 1, true) then
+        reject(c.source, t.at, "expected an identifier")
+    end
+
+    return advance(c)
+end
+
+local function scalarOperand(c: Cursor): Token
+    local t = c.token
+    if take(c, "#") then
+        local key = name(c).text
+        if take(c, ".") then
+            key ..= "." .. name(c).text
+        end
+        return {text = "#" .. key, at = t.at}
+    end
+    local negative = take(c, "-")
+    if c.token.text:match("^%d") then
+        local digits = advance(c).text
+        local value = (negative and "-" or "") .. digits
+        if digits:match("^0[xX]") then
+            local n = literals.integer(value)
+            if n == nil then
+                reject(c.source, t.at, "invalid hexadecimal integer or outside signed 64-bit range")
+            end
+            value = tostring(n)
+        end
+        return {text = value, at = t.at}
+    elseif negative then
+        reject(c.source, c.token.at, "expected an integer")
+    end
+
+    return name(c)
+end
+
+local function indexOperand(c: Cursor): IndexOperand
+    local index = scalarOperand(c)
+    if index.text:match("^[%a_]") and take(c, ".") then
+        index.text ..= "." .. name(c).text
+    end
+    local sign, digits = index.text:match("^(%-?)(%d+)$")
+    if sign and digits then
+        local value = digits:gsub("^0+", "")
+        index.text = value == "" and "0" or sign .. value
+    end
+
+    return {text = index.text, at = index.at}
+end
+
+local function access(c: Cursor, first: Token): Token
+    if not first.text:match("^[%a_]") then
+        return first
+    end
+    if take(c, ".") then
+        return {text = first.text .. "." .. name(c).text, at = first.at}
+    end
+    if c.token.text == "[" then
+        local bracket = advance(c)
+        local left = indexOperand(c)
+        local index: Index = {left = left}
+        local display = left.text
+        if c.token.text == "+" or c.token.text == "-" then
+            local op = advance(c)
+            local right = indexOperand(c)
+            index.op, index.operatorAt, index.right = op.text, op.at, right
+            display ..= op.text .. right.text
+        end
+        expect(c, "]")
+
+        return {text = first.text .. "[" .. display .. "]", at = first.at, bracket = bracket.at, index = index}
+    end
+
+    return first
+end
+
+export function operand(c: Cursor): Token
+    local first = scalarOperand(c)
+    if first.text ~= "i64" or not take(c, "(") then
+        return access(c, first)
+    end
+    local span = c.byteSpan
+    if span == nil then
+        reject(c.source, first.at, "byte conversion requires a Span<u8> parameter")
+    end
+    local root = name(c)
+    if root.text ~= span then
+        reject(c.source, root.at, "expected an indexed access to " .. span)
+    end
+    local item = access(c, root)
+    if not item.index then
+        reject(c.source, root.at, "expected an indexed byte")
+    end
+    expect(c, ")")
+    item.widenByte = true
+
+    return item
+end

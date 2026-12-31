@@ -1,7 +1,7 @@
 -- Hand-built portable rows shared by the executable and in-process
 -- backend checks while the new frontend grows loop support.
 import compiler.edit.control
-import compiler.edit.flow
+import compiler.edit.arithmetic
 import compiler.edit.ir
 import compiler.edit.rows
 
@@ -95,7 +95,7 @@ export function total(rotate: boolean?, straight: boolean?): control.Graph
     local function special(): nil
         block(g, {})
         emit(g, ir.CALL, 7, 4, 1, "weight", 0)
-        emit(g, flow.ADD, 8, 3, 7, "+", 1)
+        emit(g, arithmetic.ADD, 8, 3, 7, "+", 1)
         jump(g, join, {8})
     end
 
@@ -105,11 +105,11 @@ export function total(rotate: boolean?, straight: boolean?): control.Graph
         special()
     end
     block(g, {})
-    emit(g, flow.ADD, 9, 3, 4, "+", 2)
+    emit(g, arithmetic.ADD, 9, 3, 4, "+", 2)
     jump(g, join, {9})
     block(g, {10})
     emit(g, ir.CONSTANT, 11, 0, 0, "", 1)
-    emit(g, flow.ADD, 12, 4, 11, "+", 3)
+    emit(g, arithmetic.ADD, 12, 4, 11, "+", 3)
     if rotate then
         test(g, 13, 12, 0, "lt", 1, join + 1, {10, 12})
         block(g, {})
@@ -138,11 +138,11 @@ export function frequent(): control.Graph
     block(g, {3, 4})
     test(g, 5, 4, 0, "lt", 2, 3, {})
     block(g, {})
-    emit(g, flow.ADD, 6, 3, 1, "+", 1)
+    emit(g, arithmetic.ADD, 6, 3, 1, "+", 1)
     emit(g, ir.CALL, 7, 4, 1, "weight", 0)
-    emit(g, flow.ADD, 8, 6, 7, "+", 2)
+    emit(g, arithmetic.ADD, 8, 6, 7, "+", 2)
     emit(g, ir.CONSTANT, 9, 0, 0, "", 1)
-    emit(g, flow.ADD, 10, 4, 9, "+", 3)
+    emit(g, arithmetic.ADD, 10, 4, 9, "+", 3)
     jump(g, 1, {8, 10})
     block(g, {})
     emit(g, ir.RETURN, 0, 3, 0, "", 0)
@@ -161,7 +161,7 @@ export function swap(): control.Graph
     test(g, 7, 6, 0, "lt", 2, 3, {})
     block(g, {})
     emit(g, ir.CONSTANT, 8, 0, 0, "", 1)
-    emit(g, flow.ADD, 9, 6, 8, "+", 1)
+    emit(g, arithmetic.ADD, 9, 6, 8, "+", 1)
     test(g, 10, 9, 0, "lt", 1, 4, {5, 4, 9})
     block(g, {})
     emit(g, ir.RETURN, 0, 4, 0, "", 0)
@@ -182,14 +182,14 @@ export function suspended(): control.Graph
     test(g, 5, 4, 0, "lt", 2, 5, {})
     block(g, {})
     emit(g, ir.CONSTANT, 6, 0, 0, "", 42)
-    emit(g, flow.ADD, 7, 4, 6, "+", 1)
+    emit(g, arithmetic.ADD, 7, 4, 6, "+", 1)
     jump(g, 3, {})
     block(g, {})
     jump(g, 4, {3})
     block(g, {8})
-    emit(g, flow.ADD, 9, 8, 4, "+", 2)
+    emit(g, arithmetic.ADD, 9, 8, 4, "+", 2)
     emit(g, ir.CONSTANT, 10, 0, 0, "", 1)
-    emit(g, flow.ADD, 11, 4, 10, "+", 3)
+    emit(g, arithmetic.ADD, 11, 4, 10, "+", 3)
     jump(g, 1, {9, 11})
     block(g, {})
     emit(g, ir.RETURN, 0, 3, 0, "", 0)
@@ -209,7 +209,7 @@ export function step(): control.Graph
     jump(g, 1, {})
     block(g, {})
     emit(g, ir.CONSTANT, 1, 0, 0, "", 1)
-    emit(g, flow.ADD, 2, 0, 1, "+", 41)
+    emit(g, arithmetic.ADD, 2, 0, 1, "+", 41)
     emit(g, ir.RETURN, 0, 2, 0, "", 0)
     g.waits = {[1] = {point = 21, callee = "", pending = -1, owner = -1, field = -1}}
 

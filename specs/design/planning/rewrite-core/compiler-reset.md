@@ -105,8 +105,8 @@ the IR interpreter and both native encoders.
 | --- | --- | --- |
 | Numbers and values | Checked signed 64-bit arithmetic, bitwise operations with constant shifts, named struct copies and record aliases | All widths, conversions, mixed-width diagnostics and copies across calls |
 | Collections | Local and borrowed arrays, growth, bounds proofs, a generic span length helper and cleanup across calls | Element access through spans, more element types, array results, maps and sets |
-| Incremental compilation | Migrated compiler modules and their imports, unchanged binding reuse, layout and suspension changes, mapped reopen | Skip unchanged declarations during dependency traversal and relinking |
-| Execution | Native ARM64 and x64 fragments, one yield, cancellation and partial construction | Ownership across calls, managed fields, portable suspension, FFI and cross-target replay |
+| Incremental compilation | Migrated compiler modules and their imports, unchanged binding reuse, layout and suspension changes, mapped reopen | Invalidate only dependent callers when public contracts change |
+| Execution | Native ARM64 and x64 fragments, one yield, cancellation and partial construction | General managed fields, portable suspension, user FFI and durable replay |
 | Bootstrap | The pinned host builds and tests the experimental modules | The replacement compiles itself and reproduces its own output |
 
 Score progress by supported language rules and whole modules written for
@@ -561,11 +561,62 @@ of a generic span helper. A separate caller grows its own array and
 releases it once on success and on failure. The bootstrap host still
 runs the compiler and linker.
 
-Next, measure the work to relink one changed declaration as unrelated
-modules grow in number. Track bindings visited, declaration keys rebuilt,
-fragments checked and bytes read and written. Keep the clean build as an
-oracle. In the current implementation, reusing a fragment can still
-require walking every declaration and verifying a whole executable.
+[Milestone 11](unified-backend.md#milestone-11-one-buffer-edits)
+indexes signatures, slots and growth requirements. With 128 unrelated
+modules, a private body edit visits one module, builds one key and
+patches one fragment. Rebuilding from scratch gives identical code.
+The editor still copies an array of slot references. The Darwin linker
+reads two images and spends most of the elapsed time signing and
+verifying the result.
+
+[Milestone 12](unified-backend.md#milestone-12-selection-batches)
+measures the edit through first launch. It also batches native selection
+and avoids background tasks for simple returns and tail transfers.
+
+[Milestones 13 through 16](unified-backend.md#milestone-13-signed-page-updates)
+cover signed page updates, clean edit comparisons, editor lifetimes,
+patched replay and native branch encoding. The editor verifies the old
+image once and reuses the signed pages outside the edit. First launch
+still dominates the measured edit to a runnable program.
+
+### Independent bootstrap and removal gates
+
+Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
+as a prerequisite to milestone 17. The editor and linker reach 57
+modules. Seventeen compile as roots after the measurement harness migrates
+supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
+compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
+run two compiler predicates and clients of the compiler's IR rows.
+The [arithmetic classifier](unified-backend.md#borrowed-string-input)
+also runs natively with a borrowed UTF-8 string and an
+[optional integer result](unified-backend.md#optional-integer-results).
+The [integer literal parser](unified-backend.md#integer-literal-parser) and
+[UTF-8 scanner](unified-backend.md#utf-8-scanner) run on both targets. The seed still drives compilation and linking.
+
+- [ ] **16. Migrate the complete compiler.** The resolver now handles
+  imported layouts and aliases, callback fields, flat integer struct
+  arguments on leaf functions, exact integer expressions, UTF-8 string
+  constants and [constant map lookups](unified-backend.md#constant-map-lookups)
+  in the bitwise classifier. The integer parser exercises early returns,
+  borrowed byte spans and checked multiplication. Next, compile the
+  string literal decoder, the hash-consing index and the binary writer.
+  Implement general argument and result types, record parameters,
+  calls with struct values, function
+  values, optional narrowing and operations on strings, bytes and maps. Extend
+  exact constants to the remaining numeric operators and types.
+  Move one-based storage and pattern uses to the adopted collection
+  and text APIs. Make the file, hash and signing boundaries available
+  through the replacement runtime.
+- [ ] **17. Prove independence before changing defaults.** Build the
+  compiler driver, editor and linker from the intended sources. Use the
+  pinned release only for the first build. Compare the next two native
+  generations on each target and reproduce a clean build from a verified
+  published seed. Exercise compiler clients with the candidate, including
+  the public compiler library and editor.
+- [ ] **18. Remove the old path with its last users.** Move remaining
+  consumers and verify conformance, projects, plugins, FFI, release
+  artifacts and snapshot commitments. Confirm no live import into the
+  retired implementation and retain the last working release for rollback.
 
 Switch the default compiler after step 6 proves an independent bootstrap.
 Delete the old path at step 7 once its remaining consumers have moved.

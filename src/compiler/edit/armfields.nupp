@@ -1,0 +1,21 @@
+-- ARM64 unsigned immediate and register offsets use different fields.
+-- The caller supplies the opcode and base register.
+export function scaled(slot: integer, reg: integer): integer
+    assert(slot >= 0)
+    assert(slot < 4096)
+    assert(reg >= 0)
+    assert(reg < 32)
+    local offset = slot << 10
+
+    return offset | reg
+end
+
+export function indexed(index: integer, reg: integer): integer
+    assert(index >= 0)
+    assert(index < 31)
+    assert(reg >= 0)
+    assert(reg < 32)
+    local offset = index << 16
+
+    return offset | reg
+end

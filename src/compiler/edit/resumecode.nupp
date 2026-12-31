@@ -1,5 +1,6 @@
 -- Lower suspension at a checked edge. Only the encoder knows about SP,
 -- the x2/rdx frame argument and the x3/rcx cancellation input.
+import compiler.edit.armfields
 import compiler.edit.binary
 import compiler.edit.native
 import compiler.edit.recovery
@@ -28,7 +29,7 @@ export type Writer = {
 
 export function stack(arm: boolean, slot: integer, reg: integer, load: boolean): string
     if arm then
-        return word((load and 0xf94003e0 or 0xf90003e0) | (slot << 10) | reg)
+        return word((load and 0xf94003e0 or 0xf90003e0) | armfields.scaled(slot, reg))
     end
     local op = load and 0x8b or 0x89
     local prefix = reg >= 8 and 0x4c or 0x48
@@ -42,7 +43,7 @@ end
 
 local function access(w: Writer, slot: integer, reg: integer, load: boolean): nil
     if w.arm then
-        w.put(word((load and 0xf9400040 or 0xf9000040) | (slot << 10) | reg))
+        w.put(word((load and 0xf9400040 or 0xf9000040) | armfields.scaled(slot, reg)))
     else
         local op = load and 0x8b or 0x89
         w.put(

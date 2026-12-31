@@ -1,17 +1,32 @@
 -- Development linking on Darwin. Never modify a live executable. Clone its
 -- inode, replace the changed ranges, sign and verify, then publish by rename.
+import compiler.edit.adhoc
 import compiler.edit.binary
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.session
+import compiler.edit.utf8scan
+
+cdef function clonefile(source: string, target: string, flags: uint32): int32
+
+local type Costs = {
+    cloneMs: number,
+    checkMs: number,
+    writeMs: number,
+    sealMs: number,
+    hashBytes: integer
+}
 
 export type Executable = {
+    costs: Costs,
     path: string,
     contents: string,
     start: integer,
     probes: string,
     revision: session.Revision,
     written: integer,
+    -- Bytes read by update, excluding external tools and later verify calls.
+    bytesRead: integer,
     linkMs: number,
     signMs: number
 }
@@ -38,23 +53,35 @@ export function verify(exe: Executable): nil
     assert(read(exe.path) == exe.contents, "executable changed since linking")
 end
 
-local function needsGrowth(r: session.Revision): boolean
-    for _, entry in ipairs(r.entries) do
-        if entry.growth then
-            return true
-        end
+local function probeIndex(r: session.Revision): ({[string]: integer}, boolean)
+    local index = r.index
+    if index then
+        return index.byName, index.growthCount > 0
     end
 
-    return false
+    -- Synthetic revisions can supply just the entries.
+    local byName: {[string]: integer} = {}
+    local growth = false
+    for i, entry in ipairs(r.entries) do
+        byName[entry.name] = i
+        growth = growth or entry.growth == true
+    end
+
+    return byName, growth
 end
 
-local function cold(r: session.Revision, probes: {macho.Probe}, path: string): (integer, integer)
+local function cold(
+    r: session.Revision,
+    probes: {macho.Probe},
+    path: string,
+    growth: boolean
+): (integer, integer, integer)
     local slots: native.Slots, fragments: {string} = {}, {}
     for i, entry in ipairs(r.entries) do
         slots[entry.name] = i * macho.SLOT
         fragments[i] = binary.pad(entry.code, macho.SLOT)
     end
-    local object = macho.object(r.target, slots, probes, fragments, needsGrowth(r))
+    local object = macho.object(r.target, slots, probes, fragments, growth)
     publish(path .. ".o", object)
     shell(
         "/usr/bin/ld -arch "
@@ -69,23 +96,48 @@ local function cold(r: session.Revision, probes: {macho.Probe}, path: string): (
     local first = assert(text:find(table.concat(fragments), 1, true))
     assert(first > macho.SLOT)
 
-    return first - 1 - macho.SLOT, #fragments * macho.SLOT
+    return first - 1 - macho.SLOT, #fragments * macho.SLOT, #text
 end
 
-local function patch(r: session.Revision, base: Executable, path: string): integer
-    shell("/bin/cp -c " .. base.path .. " " .. path)
-    local file = assert(io.open(path, "r+b"))
+local function patch(r: session.Revision, base: Executable, path: string, costs: Costs): (integer, string?)
+    local changes: {adhoc.Range} = {}
     local written: integer = 0
     for _, i in ipairs(r.changed) do
         local bytes_ = r.entries[i].code
         local extent = math.max(#base.revision.entries[i].code, #bytes_)
-        assert(file:seek("set", base.start + i * macho.SLOT))
-        assert(file:write(binary.pad(bytes_, extent)))
+        changes[#changes + 1] = {at = base.start + i * macho.SLOT, data = binary.pad(bytes_, extent)}
         written += extent
     end
-    assert(file:close())
+    table.sort(changes, function(a: adhoc.Range, b: adhoc.Range): boolean
+        return a.at < b.at
+    end)
+    local sealing = os.monotonic()
+    local contents = adhoc.sign(base.contents, changes)
+    local cloning = os.monotonic()
+    costs.sealMs = cloning - sealing
+    costs.hashBytes = (#changes - #r.changed) * 32
 
-    return written
+    -- APFS gives us a private inode and fails if the destination exists.
+    -- Never truncate a leftover or a symlink at the staging path.
+    assert(clonefile(base.path, path, 0) == 0, "cannot clone development image")
+    local checking = os.monotonic()
+    costs.cloneMs = checking - cloning
+    local file = assert(io.open(path, "r+b"))
+    if file:read("*a") ~= base.contents then
+        file:close()
+        os.remove(path)
+        error("executable changed since linking")
+    end
+    local writing = os.monotonic()
+    costs.checkMs = writing - checking
+    for _, change in ipairs(changes) do
+        assert(file:seek("set", change.at))
+        assert(file:write(change.data))
+    end
+    assert(file:close())
+    costs.writeMs = os.monotonic() - writing
+
+    return written, contents
 end
 
 local function argumentKey(items: {integer}?): string
@@ -100,18 +152,81 @@ local function argumentKey(items: {integer}?): string
     return data
 end
 
-local function probeKey(probes: {macho.Probe}, r: session.Revision): string
-    local masks: {[string]: integer} = {}
-    for _, entry in ipairs(r.entries) do
-        masks[entry.name] = entry.arrayMask or 0
+local function scalarKey(p: macho.Probe, entry: session.Entry): string
+    local arity, bools = entry.arity or 2, entry.boolMask or 0
+    local z, w = p.z, p.w
+    local text = p.text
+    local span = p.byteSpan
+    if entry.byteSpan then
+        assert(span ~= nil, "expected byte span argument for " .. p.name)
+        assert(
+            arity == 1
+            and bools == 0
+            and p.x == 0
+            and p.y == 0
+            and z == nil
+            and w == nil
+            and text == nil
+            and p.mode == "finish"
+            and not p.transfer
+            and not p.xs
+            and not p.ys
+            and not p.alias,
+            "wrong byte span arguments for " .. p.name
+        )
+        return "byte span" .. binary.word(#span) .. span
     end
+    assert(span == nil, "unexpected byte span argument for " .. p.name)
+    if entry.textInput then
+        assert(text ~= nil, "expected text argument for " .. p.name)
+        assert(
+            arity == 1
+            and bools == 0
+            and p.x == 0
+            and p.y == 0
+            and z == nil
+            and w == nil
+            and not p.mode
+            and not p.transfer
+            and not p.xs
+            and not p.ys
+            and not p.alias,
+            "wrong text arguments for " .. p.name
+        )
+        assert(utf8scan.invalidOffset(text) == #text, "invalid UTF-8 argument for " .. p.name)
+        return "text" .. binary.word(#text) .. text
+    end
+    assert(text == nil, "unexpected text argument for " .. p.name)
+    assert((z ~= nil) == (arity >= 3) and (w ~= nil) == (arity == 4), "wrong scalar arity for " .. p.name)
+    assert(not p.mode or (z == nil and bools == 0), "expected an integer frame ABI for " .. p.name)
+    if bools ~= 0 then
+        local values: {integer} = {p.x, p.y, z or 0, w or 0}
+        for i = 1, arity do
+            if bools & (1 << (i - 1)) ~= 0 then
+                assert(values[i] == 0 or values[i] == 1, "expected a boolean argument for " .. p.name)
+            end
+        end
+    end
+    if z == nil then
+        return ""
+    elseif w == nil then
+        return "3" .. binary.wide(z)
+    end
+
+    return "4" .. binary.wide(z) .. binary.wide(w)
+end
+
+local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean)
+    local byName, growth = probeIndex(r)
     local count = probes[1] and probes[1].countFrees == true
-    local growth = needsGrowth(r)
     local parts: {string} = {count and "count" or growth and "grow" or "fixed"}
+    local extended = false
     for i, p in ipairs(probes) do
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
-        local mask = (p.xs and 1 or 0) | ((p.ys or p.alias) and 2 or 0)
-        assert(mask == masks[p.name], "wrong array arguments for " .. p.name)
+        local mask = ((p.xs or p.byteSpan) and 1 or 0) | ((p.ys or p.alias) and 2 or 0)
+        local entry = r.entries[assert(byName[p.name], "unknown entry point")]
+        assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
+        assert(entry.name == p.name and mask == (entry.arrayMask or 0), "wrong array arguments for " .. p.name)
         assert(not p.alias or (p.xs and not p.ys), "invalid argument alias")
         assert(mask == 0 or (p.mode == "finish" and not p.transfer))
         local flags = assert(r.effects[p.name], "unknown entry point")
@@ -119,6 +234,18 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): string
         assert(not p.report or p.mode, "report requires a frame")
         if p.mode then
             assert(p.mode ~= "finish" or flags & session.SUSPENDS == 0, "expected a synchronous call")
+        end
+        local extra = scalarKey(p, entry)
+        assert(extra == "" or ((mask == 0 or entry.byteSpan) and not p.transfer), "invalid extra arguments")
+        if p.optionalResult then
+            assert(
+                not p.transfer and (not p.mode or p.mode == "finish"),
+                "optional result requires synchronous completion"
+            )
+            extra = "optional" .. extra
+        end
+        if extra ~= "" then
+            extended = true
         end
         parts[
             i + 1
@@ -134,51 +261,76 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): string
             p.mode or ""
         ) .. "\0" .. binary.word(
             #p.name
-        ) .. p.name .. binary.wide(p.x) .. binary.wide(p.y) .. binary.wide(p.iterations or 0) .. (p.transfer or "")
+        ) .. p.name .. binary.wide(
+            p.x
+        ) .. binary.wide(p.y) .. binary.wide(p.iterations or 0) .. (p.transfer or "") .. extra
     end
 
-    return binary.digest(table.concat(parts))
+    if extended then
+        parts[1] = "extended " .. parts[1]
+        for i = 2, #parts do
+            parts[i] = binary.word(#parts[i]) .. parts[i]
+        end
+    end
+
+    return binary.digest(table.concat(parts)), growth
 end
 
 export function update(path: string, r: session.Revision, probes: {macho.Probe}, base: Executable?): Executable
     assert(path:match("^[%w_./]+$"), "expected a simple development path")
-    local key = probeKey(probes, r)
-    local start: integer, written: integer = 0, 0
+    local costs: Costs = {cloneMs = 0, checkMs = 0, writeMs = 0, sealMs = 0, hashBytes = 0}
+    local contents: string? = nil
     local began = os.monotonic()
+    local key, growth = probeKey(probes, r)
+    local start: integer, written: integer, bytesRead: integer = 0, 0, 0
     local pending = path .. ".next"
     assert(not base or r.layoutChanged or base.revision.entries == r.parent, "stale link base")
     if base == nil or r.layoutChanged or key ~= base.probes or path ~= base.path then
-        start, written = cold(r, probes, pending)
+        start, written, bytesRead = cold(r, probes, pending, growth)
     else
-        verify(base)
-        start = base.start
+        start, bytesRead = base.start, #base.contents
         if #r.changed == 0 then
+            verify(base)
             return {
+                costs = costs,
                 path = path,
                 contents = base.contents,
                 start = start,
                 probes = key,
                 revision = r,
                 written = 0,
+                bytesRead = bytesRead,
                 linkMs = os.monotonic() - began,
                 signMs = 0
             }
         end
-        written = patch(r, base, pending)
+        written, contents = patch(r, base, pending, costs)
     end
     local signing = os.monotonic()
-    shell("/usr/bin/codesign -f -s - -i nupp.edit " .. pending .. " && /usr/bin/codesign --verify " .. pending)
-    local contents = read(pending)
+    local command = "/usr/bin/codesign --verify " .. pending
+    if not contents then
+        command = "/usr/bin/codesign -f -s - -i nupp.edit " .. pending .. " && " .. command
+    end
+    if os.execute(command) ~= 0 then
+        os.remove(pending)
+        error("could not sign or verify development image")
+    end
+    if not contents then
+        contents = read(pending)
+        bytesRead += #contents
+    end
     assert(os.rename(pending, path))
 
     return {
+        costs = costs,
         path = path,
         contents = contents,
         start = start,
         probes = key,
         revision = r,
         written = written,
-        linkMs = signing - began,
-        signMs = os.monotonic() - signing
+        bytesRead = bytesRead,
+        linkMs = signing - began - costs.sealMs,
+        signMs = os.monotonic() - signing + costs.sealMs
     }
 end

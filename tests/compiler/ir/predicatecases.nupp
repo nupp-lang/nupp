@@ -1,0 +1,123 @@
+import bench.realmodules
+import compiler.edit.bitwise
+import compiler.edit.decisions
+import compiler.edit.image
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.refinement
+import compiler.edit.rows
+import compiler.edit.session
+import compiler.edit.store
+
+local function checked(root: string, files: modules.Sources, entry: string?): rows.Body
+    local declarations = modules.resolve(root, files)
+    for _, d in ipairs(declarations) do
+        if entry and d.name == entry or not entry and #declarations == 1 then
+            local b = ir.check(d.source, d, {})
+            ir.verify(b, {})
+            return b
+        end
+    end
+    error("expected a decision function in " .. root)
+end
+
+local function single(text: string): rows.Body
+    return checked("app", {app = text})
+end
+
+export function predicates(): nil
+    local root = "compiler.edit.refinement"
+    local range = checked(root, realmodules.capture(root))
+    assert(range.arity == 4 and range.types[4] == ir.BOOL)
+    root = "compiler.edit.bitwise"
+    local contains = checked(root, realmodules.capture(root), root .. ".contains")
+    local program: {[string]: rows.Body} = {range = range, contains = contains}
+    local limits = {math.mininteger, -1, 0, 1, math.maxinteger}
+    for _, low in ipairs(limits) do
+        for _, high in ipairs(limits) do
+            for _, minimum in ipairs(limits) do
+                for relation = 0, 1 do
+                    local expected = refinement.inRange(low, high, minimum, relation == 1)
+                    assert(ir.evaluate(program, "range", low, high, minimum, relation) == (expected and 1 or 0))
+                end
+            end
+        end
+    end
+    for kind = bitwise.BAND - 1, bitwise.SHR + 1 do
+        assert(ir.evaluate(program, "contains", kind, 0) == (bitwise.contains(kind) and 1 or 0))
+    end
+    assert(not pcall(ir.evaluate, program, "range", -1, 2, 3, 2))
+    assert(not pcall(ir.evaluate, program, "range", 0, 1, 2))
+    assert(not pcall(ir.evaluate, program, "contains", 12, 0, 1))
+    assert(not pcall(image.write, {contains = contains}))
+    local pick = single(
+        [[export function pick(a: i64, b: i64, c: i64, d: i64): i64
+        if a < b then return c end
+        return d
+    end]]
+    )
+    assert(ir.evaluate({pick = pick}, "pick", 2, 3, 4, 5) == 4)
+    assert(ir.evaluate({pick = pick}, "pick", 3, 2, 4, 5) == 5)
+    assert(not pcall(image.write, {pick = pick}))
+end
+
+export function sharing(): nil
+    local header = "export function test(a: i64, b: i64, c: i64, d: i64): boolean return "
+    local repeated = single(header .. "a < b and (c < d or c < d) end")
+    local simple = single(header .. "c < d and a < b end")
+    local shared = decisions.reduce(repeated, true, true, 8192)
+    local ordered = decisions.reduce(simple, true, false, 8192)
+    assert(not shared.exhausted and #shared.nodes == 4)
+    assert(#decisions.reduce(repeated, false, false, 0).nodes > #shared.nodes)
+    assert(native.encode("arm64", shared, 0, {}).code == native.encode("arm64", ordered, 0, {}).code)
+    assert(native.encode("x86_64", shared, 0, {}).code == native.encode("x86_64", ordered, 0, {}).code)
+end
+
+export function rejections(): nil
+    for _, text in ipairs({
+        "export function f(x: i64): boolean return x end",
+        "export function f(x: i64): boolean return 1 end",
+        "export function f(x: boolean): i64 return x end",
+        "export function f(x: boolean): boolean return x < 1 end",
+        "export function f(x: i64): boolean return x and true end",
+        "export function f(x: boolean, y: i64): boolean return x == y end",
+        "export function f(a: i64, b: i64, c: i64, d: i64, e: i64): i64 return e end",
+        "export function f(a: i64, b: i64, c: i64): i64 return a + b end",
+        "local function f(x: i64): boolean return x < 0 end export function g(x: i64): i64 return f(x) end",
+        "local function f(x: i64): i64 return x end export function g(a: i64, b: i64, c: i64): i64 return f(a) end"
+    }) do
+        assert(not pcall(session.compile, text, "arm64", store.new(), nil, true, 1), text)
+    end
+    local b = single("export function f(x: i64): boolean return x < 0 end")
+    local found = false
+    for i, op in ipairs(b.operations) do
+        if op.kind == ir.CONSTANT and b.types[op.result + 1] == ir.BOOL then
+            b.numbers[i] = 2
+            found = true
+            break
+        end
+    end
+    assert(found and not pcall(ir.verify, b, {}))
+end
+
+export function operatorMap(): nil
+    local root = "compiler.edit.bitwise"
+    local files = realmodules.capture(root)
+    local stage = modules.stage(root, files, {})
+    local api = assert(stage.units[root]).public
+    local operators = assert(api.maps.operators)
+    assert(table.concat(operators.keys, ",") == "&,|,~,<<,>>")
+    for name, value in pairs(bitwise.operators) do
+        assert(operators.values[name] == tostring(value))
+    end
+    local text = assert(files[root])
+    files[root] = "-- moved\n" .. text
+    assert(assert(modules.stage(root, files, stage.units).units[root]).public == api)
+    files[root] = text:gsub("%[\"&\"%] = BAND, %[\"|\"%] = BOR", "[\"|\"] = BOR, [\"&\"] = BAND")
+    assert(assert(modules.stage(root, files, stage.units).units[root]).public ~= api)
+    files[root] = text:gsub(" = BAND,", " = MISSING,")
+    assert(not pcall(modules.resolve, root, files))
+    files[root] = text:gsub("%[\"&\"%]", "[\"|\"]")
+    assert(not pcall(modules.resolve, root, files))
+end

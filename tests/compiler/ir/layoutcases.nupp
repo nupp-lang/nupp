@@ -1,0 +1,312 @@
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.layouts
+import compiler.edit.source
+import compiler.edit.workspace
+
+local function resolve(path: string, text: string, names: layouts.Scope): layouts.Scope
+    local public: layouts.Scope = {}
+    layouts.resolve(path, text, source.parseModule(text).layouts, names, public)
+    return public
+end
+
+export function resolution(): nil
+    local names: layouts.Scope = {}
+    local public = resolve(
+        "tree",
+        [[
+export record Node
+    value: Item
+    parent: Node?
+    children: Array<Node>
+    lookup: Map<string, Array<Item?>>
+    extra: Item?
+end
+local struct Item
+    owner: Node
+    active: boolean?
+    id: i64?
+    label: string?
+end
+local struct Branch
+    branches: Array<Branch>
+end
+local struct Pair<T>
+    a: T
+    b: T
+end]],
+        names
+    )
+    local node = assert(public.Node)
+    assert(node == names.Node and not public.Item)
+    assert(node.name == "tree.Node" and node.words == 14)
+    assert(
+        table.concat(
+            node.types,
+            " "
+        ) == "tree.Item tree.Node? Array<tree.Node> Map<string,Array<tree.Item?>> tree.Item?"
+    )
+    assert(table.concat(node.offsets, ",") == "0,5,6,7,8")
+    local item = assert(names.Item)
+    assert(item.words == 5 and table.concat(item.offsets, ",") == "0,1,2,4")
+    assert(assert(names.Branch).words == 1)
+    assert(table.concat(assert(names.Pair).types, ",") == "i64,i64")
+end
+
+local function consumer(path: string, text: string, alias: string): layouts.Scope
+    local imported = resolve(path, text, {})
+    local names: layouts.Scope = {}
+    names[alias .. ".Box"] = assert(imported.Box)
+    return resolve("app", "export struct View data: Map<i64,Array<" .. alias .. ".Box?>> end", names)
+end
+
+export function invalidation(): nil
+    local box = "export record Box item: Item end"
+    local item = "local struct Item box: Box flag: boolean end"
+    local original = consumer("lib", box .. "\n" .. item, "lib")
+    local moved = consumer("lib", item .. "\nlocal record Unused x: string end\n" .. box, "other")
+    assert(layouts.equal(original, moved))
+    assert(not layouts.equal(original, {}))
+    assert(not layouts.equal({}, original))
+    assert(not layouts.equal(original, consumer("other", box .. "\n" .. item, "lib")))
+    for _, change in ipairs({
+        "local struct Item box: Box flag: string end",
+        "local struct Item box: Box flag: boolean? end",
+        "local struct Item box: Box enabled: boolean end",
+        "local struct Item flag: boolean box: Box end",
+        "local record Item box: Box flag: boolean end"
+    }) do
+        assert(not layouts.equal(original, consumer("lib", box .. "\n" .. change, "lib")))
+    end
+end
+
+local function rejected(text: string, message: string): nil
+    local ok, err = pcall(resolve, "bad", text, {})
+    assert(not ok and tostring(err):find(message, 1, true), tostring(err))
+end
+
+export function diagnostics(): nil
+    rejected("local type i64 = boolean", "reserved type i64")
+    rejected("local struct Box<boolean> value: boolean end", "expected a type parameter")
+    rejected("local type Writer = function(Unknown): nil", "unknown type Unknown")
+    rejected("local struct A self: A end", "recursive inline struct bad.A")
+    rejected("local struct A b: B end\nlocal struct B a: A? end", "2:19: recursive inline struct bad.A")
+    rejected("local record A\n    data: Map<string, Array<Missing?>>\nend", "2:11: unknown type Missing")
+    local lines: {string} = {"local struct S0 x: i64 end"}
+    for i = 1, 60 do
+        lines[i + 1] = ("local struct S%d x: S%d y: S%d end"):format(i, i - 1, i - 1)
+    end
+    rejected(table.concat(lines, "\n"), "layout too large for bad.S60")
+end
+
+export function edits(): nil
+    local recordText = "export record Entry value: i64 end"
+    local app = [[import model
+export function run(x: i64): i64
+    local row = model.Entry(value = x)
+    local alias = row
+    alias.value = 3
+    return row.value
+end
+export function other(x: i64): i64 return x end]]
+    local w = workspace.open("app", "arm64", 1)
+    local original = assert(workspace.refresh(w, {app = app, model = recordText}))
+    local before = assert(w.units.app)
+    local same = assert(workspace.edit(w, "model", "-- moved\n" .. recordText))
+    assert(before == w.units.app and #same.checked == 0)
+    local unused = assert(workspace.edit(w, "model", recordText .. "\nexport struct Extra x: i64 end"))
+    assert(#unused.selected == 0)
+    local changed = assert(workspace.edit(w, "model", "export struct Entry value: i64 end"))
+    assert(table.concat(changed.selected) == "app.run")
+    assert(changed.entries[1].key ~= original.entries[1].key)
+    assert(changed.entries[1].code ~= original.entries[1].code)
+    local units = w.units
+    for _, bad in ipairs({
+        "local record Entry value: i64 end",
+        "export record Entry value: string end",
+        "export record Entry value: Entry end",
+        "export record Entry other: i64 end",
+        "export record Entry value: i64 extra: i64 end",
+        "export struct Entry value: Entry end",
+        "export struct Entry value: Unknown end"
+    }) do
+        assert(not pcall(workspace.edit, w, "model", bad), bad)
+        assert(w.current == changed and units == w.units)
+    end
+    local restored = assert(workspace.edit(w, "model", recordText))
+    assert(#restored.selected == 0 and restored.entries[1].code == original.entries[1].code)
+end
+
+export function aliases(): nil
+    local callbacks = resolve(
+        "callbacks",
+        [[
+local type Sink = function(bytes): nil
+local type Read = function(i64): string
+export record Writer
+    put: Sink
+    patch: function(i64, string, boolean, string): nil
+    onRead: Read?
+    find: function(i64): string?
+    update: function(Writer): Writer
+end
+]],
+        {}
+    )
+    local writer = assert(callbacks.Writer)
+    assert(writer.words == 5 and writer.types[1] == "function(bytes):nil")
+    assert(writer.types[2] == "function(i64,string,boolean,string):nil")
+    assert(writer.types[3] == "(function(i64):string)?" and writer.types[4] == "function(i64):string?")
+    assert(writer.types[5] == "function(callbacks.Writer):callbacks.Writer")
+    local names: layouts.Scope = {}
+    local public = resolve(
+        "data",
+        [[
+export type Entries = Map<string, List>
+local type List = Array<Maybe>
+export type Maybe = Row?
+export type Row = Item
+local struct Item x: Index y: Index end
+local type Index = i64
+export type Bound = Index?
+export struct Page current: Row extra: Maybe? limit: Bound rows: Entries end
+]],
+        names
+    )
+    local row = assert(public.Row)
+    assert(row == names.Item and row.kind == "struct" and row.name == "data.Item")
+    assert(assert(public.Maybe).words == 3 and assert(public.Bound).words == 2)
+    local page = assert(public.Page)
+    assert(page.words == 8 and table.concat(page.offsets, ",") == "0,2,5,7")
+    assert(table.concat(page.types, " ") == "data.Item data.Item? i64? Map<string,Array<data.Item?>>")
+    local direct = resolve(
+        "data",
+        [[
+local struct Item x: i64 y: i64 end
+export struct Page current: Item extra: Item? limit: i64? rows: Map<string,Array<Item?>> end
+]],
+        {}
+    )
+    assert(page.key == assert(direct.Page).key)
+    local imported: layouts.Scope = {
+        ["data.Entries"] = assert(public.Entries),
+        ["data.Row"] = row,
+        ["data.Maybe"] = assert(public.Maybe)
+    }
+    local aliased = resolve("client", "export struct View items: data.Entries value: data.Maybe end", imported)
+    local expanded = resolve(
+        "client",
+        "export struct View items: Map<string,Array<data.Row?>> value: data.Row? end",
+        imported
+    )
+    assert(layouts.equal(aliased, expanded) and assert(aliased.View).words == 4)
+
+    rejected("local type Bad = Map<string,Unknown>", "unknown type Unknown")
+    rejected("local type A = A?", "cyclic type alias A")
+    rejected("local type A = Array<B> local type B = Map<i64,A>", "cyclic type alias A")
+    rejected("local type A = S? local struct S next: A end", "recursive inline struct bad.S")
+    rejected("local struct Pair<T> value: T end local type Bad = Pair", "expected type arguments for Pair")
+    local legal = resolve("ok", "local type Kids = Array<Node> export struct Node children: Kids end", {})
+    assert(assert(legal.Node).words == 1)
+
+    local model = "local record Item value: i64 end export type Entry = Item"
+    local app = [[import api
+local type Row = api.Row
+export function run(x: i64): i64
+    local row = Row(value = x)
+    local other = row
+    other.value = 7
+    return row.value
+end]]
+    local w = workspace.open("app", "arm64", 1)
+    local initial = assert(
+        workspace.refresh(w, {
+            app = app,
+            api = "import model export type Row = model.Entry",
+            model = model
+        })
+    )
+    local same = assert(workspace.edit(w, "model", "export record Item value: i64 end export type Entry = Item"))
+    assert(#same.checked == 0)
+    local changed = assert(workspace.edit(w, "model", "local struct Item value: i64 end export type Entry = Item"))
+    assert(table.concat(changed.checked) == "app.run" and changed.entries[1].code ~= initial.entries[1].code)
+    assert(not pcall(workspace.edit, w, "model", "export type Entry = Array<i64>"))
+    assert(w.current == changed)
+    workspace.close(w)
+end
+
+export function structArguments(): nil
+    local pair = "export struct Pair x: i64 y: i64 end"
+    local model = pair .. "\nexport type Point = Pair\nexport type Index = i64"
+    local app = [[import model
+local type Position = model.Point
+export function pick(p: Position, b: model.Index, c: i64): model.Index
+    if p.x < b then return p.y end
+    return c
+end
+export function before(p: model.Pair, flag: boolean): boolean return flag and p.x < p.y end
+export function same(x: model.Index): model.Index return x end]]
+    local files: modules.Sources = {model = model, app = app}
+    local declarations = modules.resolve("app", files)
+    local pick, before = declarations[1], declarations[2]
+    assert(table.concat(pick.parameters, ",") == "p.x,p.y,b,c" and before.boolMask == 4)
+    local body = ir.check(app, pick, {})
+    local predicate = ir.check(app, before, {})
+    ir.verify(body, {})
+    ir.verify(predicate, {})
+    assert(ir.evaluate({pick = body}, "pick", 2, 11, 3, 7) == 11)
+    assert(ir.evaluate({pick = body}, "pick", 3, 11, 3, 7) == 7)
+    assert(ir.evaluate({before = predicate}, "before", 2, 11, 1) == 1)
+    assert(ir.evaluate({before = predicate}, "before", 2, 11, 0) == 0)
+
+    local w = workspace.open("app", "arm64", 1)
+    local initial = assert(workspace.refresh(w, files))
+    local swapped = model:gsub("x: i64 y: i64", "y: i64 x: i64")
+    local changed = assert(workspace.edit(w, "model", swapped))
+    assert(table.concat(changed.checked, ",") == "app.pick,app.before")
+    assert(changed.entries[1].key ~= initial.entries[1].key)
+    local reordered = assert(w.units.app).declarations[1]
+    assert(table.concat(reordered.parameters, ",") == "p.y,p.x,b,c")
+    local other = pair .. "\nexport struct Other x: i64 y: i64 end\nexport type Point = Other\nexport type Index = i64"
+    local retargeted = assert(workspace.edit(w, "model", other))
+    assert(
+        retargeted.entries[1].key ~= initial.entries[1].key and retargeted.entries[1].code == initial.entries[1].code
+    )
+    local wrong = other:gsub("Index = i64", "Index = string")
+    local valid, reason = pcall(workspace.edit, w, "model", wrong)
+    assert(not valid and tostring(reason):find("expected an i64 or i64? result type", 1, true), tostring(reason))
+    assert(w.current == retargeted)
+    workspace.close(w)
+
+    for _, bad in ipairs({
+        "local record P x: i64 end local function f(p: P): i64 return p.x end",
+        "local struct P x: boolean end local function f(p: P): i64 return p.x end",
+        "local struct P x: i64 end local function f(p: P): i64 return p end",
+        "local struct P x: i64 end local function f(p: P): i64 return p.y end",
+        "local struct P x: i64 end local function f(p: P): i64 return p.x + 1 end",
+        "local struct P x: i64 end local function f(p: P): P return p end",
+        "local type P = i64? local function f(p: P): i64 return p end",
+        "local function f(a: model.Pair, b: model.Pair, c: i64): i64 return a.x end",
+        "local function f(model: model.Pair): i64 return model.VALUE end"
+    }) do
+        assert(
+            not pcall(modules.resolve, "bad", {
+                model = model .. "\nexport const VALUE: i64 = 7",
+                bad = "import model\n" .. bad
+            }),
+            bad
+        )
+    end
+
+    -- Changing a callee's sole parameter from i64 to a one-word struct
+    -- preserves its ABI arity, but invalidates the cached scalar call.
+    local caller = "import fn\nconst read = fn.read\nexport function run(x: i64): i64 return read(x) end"
+    local scalar = "export function read(x: i64): i64 return x end"
+    local aggregate = "local struct Box x: i64 end export function read(b: Box): i64 return b.x end"
+    local calls = workspace.open("caller", "x86_64", 1)
+    local cold = assert(workspace.refresh(calls, {fn = scalar, caller = caller}))
+    local ok, problem = pcall(workspace.edit, calls, "fn", aggregate)
+    assert(not ok and tostring(problem):find("cannot pass scalar arguments", 1, true), tostring(problem))
+    assert(calls.current == cold)
+    workspace.close(calls)
+end

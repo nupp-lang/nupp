@@ -3,6 +3,7 @@
 -- whose result is unused. A prior successful check may supply its value.
 import compiler.edit.cons
 import compiler.edit.egraph
+import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.limits
@@ -12,7 +13,7 @@ local type Values = {[integer]: integer}
 local type Choices = {[integer]: egraph.Node}
 
 local function scalar(kind: integer): boolean
-    return kind == ir.CONSTANT or kind >= flow.ADD and kind <= flow.MUL
+    return kind == ir.CONSTANT or kind >= arithmetic.ADD and kind <= arithmetic.MUL
 end
 
 -- Children must already be available. Reuse costs nothing. A literal
@@ -32,7 +33,7 @@ local function best(g: egraph.Graph, id: integer, available: Values): egraph.Nod
         cons.charge(g.unique.budget)
         if n.kind > egraph.LITERAL and egraph.root(g, node) == id then
             local left, right = available[n.x], available[n.y]
-            local price = n.kind == flow.MUL and 3 or 1
+            local price = n.kind == arithmetic.MUL and 3 or 1
             if left ~= nil and right ~= nil and price < cost then
                 chosen, cost = {kind = n.kind, x = left, y = right}, price
             end
@@ -122,7 +123,7 @@ local function compact(b: rows.Body, choices: Choices): rows.Body
         end
         out.operations[index] = {kind = kind, result = result, x = x, y = y}
         out.positions[index] = b.positions[i]
-        if kind >= flow.ADD and kind <= flow.MUL then
+        if kind >= arithmetic.ADD and kind <= arithmetic.MUL then
             out.names[index] = b.names[i]
         elseif kind == ir.CONSTANT then
             out.numbers[index] = assert(choices[i]).x

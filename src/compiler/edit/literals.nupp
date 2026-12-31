@@ -1,0 +1,81 @@
+-- Outside both alphabets, return a value invalid in either radix.
+local function digit(byte: integer): integer
+    local result: integer = 16
+    if byte >= 48 then
+        if byte <= 57 then
+            result = byte - 48
+        end
+    end
+    local folded = byte | 32
+    if folded >= 97 then
+        if folded <= 102 then
+            result = folded - 87
+        end
+    end
+
+    return result
+end
+
+export function integer(text: string): integer?
+    local size = #text
+    if size == 0 then
+        return nil
+    end
+    local negative: integer = 0
+    if assert(text:byte(1)) == 45 then
+        negative = 1
+    end
+    local at: integer = negative
+    local radix: integer = 10
+    if at == size then
+        return nil
+    end
+    local nextAt = at + 1
+    if nextAt < size then
+        if assert(text:byte(at + 1)) == 48 then
+            local marker = assert(text:byte(nextAt + 1)) | 32
+            if marker == 120 then
+                radix = 16
+            end
+        end
+    end
+
+    -- Accumulate negatively. These are the quotient toward zero and
+    -- the magnitude of the remainder of the minimum i64 in each radix.
+    local cutoff: integer = -922337203685477580
+    local last: integer = 8
+    if radix == 16 then
+        at = nextAt + 1
+        if at == size then
+            return nil
+        end
+        cutoff = -576460752303423488
+        last = 0
+    end
+    local value: integer = 0
+    while at < size do
+        local part = digit(assert(text:byte(at + 1)))
+        if part >= radix then
+            return nil
+        end
+        if value < cutoff then
+            return nil
+        end
+        if value == cutoff then
+            if part > last then
+                return nil
+            end
+        end
+        value = value * radix
+        value -= part
+        at += 1
+    end
+    if negative == 1 then
+        return value
+    end
+    if value < -9223372036854775807 then
+        return nil
+    end
+
+    return 0 - value
+end

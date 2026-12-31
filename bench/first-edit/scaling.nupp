@@ -1,0 +1,276 @@
+-- SCALE_TIMINGS=1 samples the same first private edit in fresh workspaces.
+-- Capture, cold compilation, verification and linking stay outside edit time.
+-- SCALE_WORKERS=1 instead compares compiler worker limits without linking.
+import bench.arrayprobes
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.store
+import compiler.edit.workspace
+
+const BEFORE = [[local function leaf(x: i64): i64 return 11 end
+export function publicValue(x: i64): i64 return leaf(x) end]]
+local after = BEFORE:gsub("return 11", "return 12")
+local rounds = os.getenv("SCALE_TIMINGS") == "1" and 5 or 0
+local iterations = rounds > 0 and 1000000 or 1
+local probes: {macho.Probe} = {{name = "root.main", x = 0, y = 0, iterations = iterations}}
+
+local function project(count: integer, text: string): modules.Sources
+    local files: modules.Sources = {subject = text}
+    local lines = {"import subject"}
+    for i = 1, count do
+        local name = "other" .. tostring(i)
+        lines[#lines + 1] = "import " .. name
+        files[name] = "export function value(x: i64): i64 return " .. tostring(i) .. " end"
+    end
+    lines[#lines + 1] = "export function main(x: i64): i64 return subject.publicValue(x) end"
+    files.root = table.concat(lines, "\n")
+
+    return files
+end
+
+local function compare(r: session.Revision, clean: session.Revision): integer
+    assert(#r.entries == #clean.entries)
+    local bytes: integer = 0
+    for i, entry in ipairs(r.entries) do
+        local other = clean.entries[i]
+        assert(entry.name == other.name and entry.key == other.key and entry.code == other.code, entry.name)
+        bytes += #entry.code
+    end
+
+    return bytes
+end
+
+-- Edit three slots, including two adjacent ones. Compare all bytes
+-- against a separately linked and signed executable, including padding.
+local function grouped(base: link.Executable, count: integer): nil
+    local target = base.revision.target
+    local files = project(count, after)
+    files.other1 = "export function value(x: i64): i64 return 71 end"
+    files.other32 = "export function value(x: i64): i64 return 72 end"
+    local r = session.compileDeclarations(modules.resolve("root", files), target, store.new(), base.revision, true)
+    assert(#r.changed == 3)
+    local patch = link.update(base.path, r, probes, base)
+    link.verify(patch)
+    local full = link.update(base.path .. "_group", r, probes, nil)
+    link.verify(full)
+    assert(patch.contents == full.contents)
+    if patch.costs.hashBytes > 0 then
+        assert(patch.costs.hashBytes >= 64)
+    end
+end
+
+local function validate(
+    path: string,
+    count: integer,
+    cold: session.Revision,
+    change: session.Revision,
+    undo: session.Revision,
+    clean: session.Revision
+): nil
+    local original = link.update(path, cold, probes, nil)
+    link.verify(original)
+    arrayprobes.launch(path, binary.wide(11))
+    local patch = link.update(path, change, probes, original)
+    if patch.costs.hashBytes > 0 then
+        assert(patch.bytesRead == #original.contents)
+    else
+        assert(patch.bytesRead == #original.contents + #patch.contents)
+    end
+    link.verify(patch)
+    local full = link.update(path .. "_clean", clean, probes, nil)
+    link.verify(full)
+    assert(patch.contents == full.contents)
+    local expected = binary.wide(12)
+    arrayprobes.launch(full.path, expected)
+    for round = 0, rounds do
+        local elapsed = arrayprobes.launch(path, expected)
+        if round > 0 then
+            print("launch_ms", cold.target, count, iterations, round, elapsed)
+        end
+    end
+    local restored = link.update(path, undo, probes, patch)
+    link.verify(restored)
+    assert(restored.contents == original.contents)
+    arrayprobes.launch(path, binary.wide(11))
+    for i, exe in ipairs({patch, restored}) do
+        assert(exe.written > 0 and exe.written <= macho.SLOT)
+        print(
+            "link",
+            cold.target,
+            count,
+            i == 1 and "edit" or "undo",
+            #exe.contents,
+            exe.bytesRead,
+            exe.written,
+            exe.linkMs,
+            exe.signMs
+        )
+    end
+    if count == 32 then
+        grouped(restored, count)
+    elseif count == 1 then
+        -- Damage precisely the bytes the next patch would overwrite.
+        local at = restored.start + change.changed[1] * macho.SLOT + 1
+        local broken = restored.contents:sub(
+            1,
+            at - 1
+        ) .. string.char(assert(restored.contents:byte(at)) ~ 1) .. restored.contents:sub(at + 1)
+        link.publish(path, broken)
+        local ok, message = pcall(link.update, path, change, probes, original)
+        assert(not ok and tostring(message):find("executable changed since linking", 1, true))
+        assert(link.read(path) == broken)
+        assert(os.remove(path))
+    end
+end
+
+local function run(target: native.Target, count: integer): nil
+    local initial, edited = project(count, BEFORE), project(count, after)
+    local clean = assert(workspace.refresh(workspace.open("root", target, 1), edited))
+    assert(#clean.entries == count + 3)
+    for round = 0, rounds do
+        for pass = 1, 2 do
+            local localEdit = (pass + round) % 2 == 1
+            local method = localEdit and "edit" or "refresh"
+            local w = workspace.open("root", target, 1)
+            local cold = assert(workspace.refresh(w, initial))
+            local start = os.monotonic()
+            local r = localEdit and assert(workspace.edit(w, "subject", after)) or assert(workspace.refresh(w, edited))
+            local elapsed = os.monotonic() - start
+            assert(table.concat(r.checked) == "subject.leaf" and table.concat(r.selected) == "subject.leaf")
+            assert(#r.changed == 1 and r.entries[r.changed[1]].name == "subject.leaf")
+            for i, entry in ipairs(cold.entries) do
+                if entry.name ~= "subject.leaf" then
+                    assert(entry.key == r.entries[i].key and entry.code == r.entries[i].code, entry.name)
+                end
+            end
+            local bytes = compare(r, clean)
+            if round == 0 then
+                print(
+                    "counts",
+                    target,
+                    count,
+                    method,
+                    w.visited,
+                    #w.parsed,
+                    #w.bound,
+                    r.keyCount,
+                    #r.checked,
+                    #r.selected,
+                    bytes
+                )
+            end
+            local undoStart = os.monotonic()
+            local undo = localEdit and assert(workspace.edit(w, "subject", BEFORE))
+                or assert(workspace.refresh(w, initial))
+            local undoElapsed = os.monotonic() - undoStart
+            assert(#undo.checked == 0 and #undo.selected == 0 and #undo.changed == 1)
+            compare(undo, cold)
+            if round > 0 then
+                print("compile_ms", target, count, method, round, elapsed, undoElapsed)
+            elseif localEdit then
+                validate(".nupp/scale_" .. target .. "_" .. tostring(count), count, cold, r, undo, clean)
+            end
+        end
+    end
+end
+
+local function workers(target: native.Target, count: integer): nil
+    local initial = project(count, BEFORE)
+    local original = assert(workspace.refresh(workspace.open("root", target, 1), initial))
+    local edited = assert(workspace.refresh(workspace.open("root", target, 1), project(count, after)))
+    assert(#original.entries == count + 3)
+    for round = 0, 5 do
+        for pass = 1, 2 do
+            local limit = (round + pass) % 2 == 1 and 1 or 4
+            local w = workspace.open("root", target, limit)
+            local start = os.monotonic()
+            local cold = assert(workspace.refresh(w, initial))
+            local built = os.monotonic()
+            local change = assert(workspace.edit(w, "subject", after))
+            local patched = os.monotonic()
+            local undo = assert(workspace.edit(w, "subject", BEFORE))
+            local stop = os.monotonic()
+            compare(cold, original)
+            compare(change, edited)
+            compare(undo, original)
+            assert(table.concat(change.selected) == "subject.leaf" and #undo.selected == 0)
+            if round > 0 then
+                print(
+                    "workers_ms",
+                    target,
+                    count,
+                    limit,
+                    round,
+                    built - start,
+                    patched - built,
+                    stop - patched,
+                    cold.tasks or 0,
+                    change.tasks or 0,
+                    undo.tasks or 0
+                )
+            end
+        end
+    end
+end
+
+-- The first launch of a newly signed image and its immediate repeat
+-- execute the same one-call probe. Keep the clean oracle outside timing.
+local function launchPair(target: native.Target): nil
+    local w = workspace.open("root", target, 1)
+    local path = ".nupp/launch_" .. target
+    local initial = assert(workspace.refresh(w, project(128, BEFORE)))
+    local once: {macho.Probe} = {{name = "root.main", x = 0, y = 0}}
+    local base = link.update(path, initial, once, nil)
+    for round = 0, 5 do
+        local value = 50 + round
+        local text = BEFORE:gsub("return 11", "return " .. tostring(value))
+        local expected = binary.wide(value)
+        local began = os.monotonic()
+        local r = assert(workspace.edit(w, "subject", text))
+        local compiled = os.monotonic()
+        local patch = link.update(path, r, once, base)
+        local first = arrayprobes.launch(path, expected)
+        local done = os.monotonic()
+        local second = arrayprobes.launch(path, expected)
+        local costs = patch.costs
+        if round > 0 then
+            print("launch", target, round, compiled - began, patch.linkMs, patch.signMs, first, second, done - began)
+            print(
+                "parts",
+                target,
+                round,
+                r.slotCopyMs,
+                costs.cloneMs,
+                costs.checkMs,
+                costs.writeMs,
+                costs.sealMs,
+                patch.bytesRead,
+                patch.written,
+                costs.hashBytes
+            )
+        end
+        assert(w.visited == 1 and r.keyCount == 1 and #r.changed == 1)
+        compare(r, assert(workspace.refresh(workspace.open("root", target, 1), project(128, text))))
+        link.verify(patch)
+        base = patch
+    end
+end
+
+if os.getenv("SCALE_LAUNCH") == "1" then
+    launchPair("arm64")
+    launchPair("x86_64")
+elseif os.getenv("SCALE_WORKERS") == "1" then
+    for _, count in ipairs({128, 260}) do
+        workers("arm64", count)
+        workers("x86_64", count)
+    end
+else
+    for _, count in ipairs({1, 32, 128}) do
+        run("arm64", count)
+        run("x86_64", count)
+    end
+end

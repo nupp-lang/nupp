@@ -2,11 +2,11 @@
 -- An e-node names child classes. A union can make two parents congruent,
 -- so rebuild the hash-cons index before declaring a fixed point.
 import compiler.edit.cons
-import compiler.edit.flow
+import compiler.edit.arithmetic
 import compiler.edit.task
 
-export const INPUT = 0
-export const LITERAL = 1
+export const INPUT: integer = 0
+export const LITERAL: integer = 1
 const MAX_NODES = 256
 const MAX_ROUNDS = 8
 
@@ -87,7 +87,7 @@ export function literal(g: Graph, value: integer): integer
 end
 
 export function apply(g: Graph, kind: integer, x: integer, y: integer): integer
-    assert(kind >= flow.ADD and kind <= flow.MUL)
+    assert(kind >= arithmetic.ADD and kind <= arithmetic.MUL)
     return add(g, kind, root(g, x), root(g, y))
 end
 
@@ -102,21 +102,21 @@ local function rewrite(g: Graph, id: integer, n: Node, high: integer): nil
         end
         return
     end
-    if kind ~= flow.SUB then
+    if kind ~= arithmetic.SUB then
         merge(g, id, apply(g, kind, y, x))
     end
-    if kind == flow.MUL then
+    if kind == arithmetic.MUL then
         if b == 0 or a == 0 then
             merge(g, id, literal(g, 0))
         elseif b == 1 then
             merge(g, id, x)
         elseif b == 2 then
             -- Checked doubling and addition have exactly the same domain.
-            merge(g, id, apply(g, flow.ADD, x, x))
+            merge(g, id, apply(g, arithmetic.ADD, x, x))
         end
     elseif b == 0 then
         merge(g, id, x)
-    elseif kind == flow.SUB and x == y then
+    elseif kind == arithmetic.SUB and x == y then
         merge(g, id, literal(g, 0))
     end
 end

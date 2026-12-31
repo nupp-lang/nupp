@@ -1,4 +1,5 @@
 -- Native array storage. Scratch x9/rcx is excluded from the allocator.
+import compiler.edit.armfields
 import compiler.edit.arrayabi
 import compiler.edit.binary
 import compiler.edit.native
@@ -17,7 +18,7 @@ end
 local function address(arm: boolean, slot: integer, reg: integer): string
     local offset = slot * 8
     if arm then
-        return word(0x910003e0 | (offset << 10) | reg)
+        return word(0x910003e0 | armfields.scaled(offset, reg))
     end
     if offset < 128 then
         return byte(0x48, 0x8d, 0x40 | modrm(reg, 4), 0x24, offset)
@@ -90,6 +91,18 @@ export function clear(target: native.Target, slot: integer, borrowed: boolean): 
     return pointer .. byte(0x48, 0xc7, 0x01) .. word(0)
 end
 
+-- The slot holds the borrowed data pointer directly. Use an unscaled
+-- byte index and zero-extend the result to a full integer.
+export function loadByte(arm: boolean, slot: integer, index: integer, dst: integer): string
+    local temp = scratch(arm)
+    local pointer = stack(arm, slot, temp, true)
+    if arm then
+        return pointer .. word(0x38606800 | (temp << 5) | armfields.indexed(index, dst))
+    end
+
+    return pointer .. byte(x64fields.indexedRex(dst, index), 0x0f, 0xb6, modrm(dst, 4), modrm(index, temp))
+end
+
 export function cell(
     arm: boolean,
     slot: integer,
@@ -115,7 +128,7 @@ export function cell(
         if base ~= temp then
             code ..= address(true, slot + 1, temp)
         end
-        return code .. word((load and 0xf8607800 or 0xf8207800) | (index << 16) | (temp << 5) | value)
+        return code .. word((load and 0xf8607800 or 0xf8207800) | (temp << 5) | armfields.indexed(index, value))
     end
     local prefix = x64fields.indexedRex(value, index)
     local sib = 0xc0 | modrm(index, base)

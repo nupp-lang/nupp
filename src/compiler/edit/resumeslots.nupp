@@ -1,14 +1,16 @@
 import compiler.edit.live
 import compiler.edit.slots
 
+const position = live.position
+
 export function forward(values: {integer}): integer
-    local n = live.position(values)
+    local n = position(values)
 
     return slots.FIRST + n
 end
 
 export function reverse(values: {integer}): integer
-    local n = live.position(values)
+    local n = position(values)
 
     return slots.LAST - n
 end

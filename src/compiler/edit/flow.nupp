@@ -1,31 +1,30 @@
 -- Straight-line ownership and failure edges in the same typed IR. Struct
 -- fields are scalar SSA values. Records and lists own frame storage.
+import compiler.edit.arithmetic
 import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.tokens
 
-export const ADD = 7
-export const SUB = 8
-export const MUL = 9
-export const NEW = 66
-export const LIST = 67
-export const INIT = 68
-export const SEAL = 69
-export const LOAD = 72
-export const STORE = 73
-export const BOUNDS = 74
-export const LENGTH = 75
-export const CLEAR = 76
-export const ASSERT = 77
-export const ARGARRAY = 78
-export const PUSH = 79
-export const BORROW = 80
+export const NEW: integer = 66
+export const LIST: integer = 67
+export const INIT: integer = 68
+export const SEAL: integer = 69
+export const LOAD: integer = 72
+export const STORE: integer = 73
+export const BOUNDS: integer = 74
+export const LENGTH: integer = 75
+export const CLEAR: integer = 76
+export const ASSERT: integer = 77
+export const ARGARRAY: integer = 78
+export const PUSH: integer = 79
+export const BORROW: integer = 80
 -- Eight bytes per element, keeping the byte count within signed i64.
 export const MAX_LENGTH: integer = 0xfffffffffffffff
-export const RELEASE = 84
-export const YIELD = 99
-export const MAX_VALUES = 32
-export const MAX_FIELDS = 24
+export const RELEASE: integer = 84
+export const YIELD: integer = 99
+export const MAX_VALUES: integer = 32
+export const MAX_FIELDS: integer = 24
 
 local type Binding = {
     kind: string,
@@ -33,18 +32,6 @@ local type Binding = {
     fields: {[string]: integer},
     dead: boolean
 }
-
-export function arithmetic(op: string): integer
-    if op == "+" then
-        return ADD
-    elseif op == "-" then
-        return SUB
-    elseif op == "*" then
-        return MUL
-    end
-
-    return 0
-end
 
 local function copy(binding: Binding): Binding
     if binding.kind ~= "struct" then
@@ -58,7 +45,7 @@ local function copy(binding: Binding): Binding
     return {kind = "struct", id = -1, fields = fields, dead = false}
 end
 
-local function path(token: source.Token): (string, string)
+local function path(token: tokens.Token): (string, string)
     local root, part = token.text:match("^([%a_][%w_]*)(.*)$")
     return root or token.text, part or ""
 end
@@ -91,11 +78,11 @@ export function lower(d: source.Declaration): rows.Body
         names[name] = scalar(i - 1)
     end
 
-    local function emit(t: source.Token, kind: integer, x: integer, y: integer, ty: integer): integer
+    local function emit(t: tokens.Token, kind: integer, x: integer, y: integer, ty: integer): integer
         local i, result = #b.operations + 1, #b.types
         if ty >= 0 then
             if result >= MAX_VALUES then
-                source.reject(d.source, t.at, "too many frame values")
+                tokens.reject(d.source, t.at, "too many frame values")
             end
             b.types[result + 1] = ty
         else
@@ -103,7 +90,7 @@ export function lower(d: source.Declaration): rows.Body
         end
         b.operations[i] = {kind = kind, result = result, x = x, y = y}
         b.positions[i] = t.at
-        if kind == YIELD or kind == BOUNDS or kind >= ADD and kind <= MUL then
+        if kind == YIELD or kind == BOUNDS or kind >= arithmetic.ADD and kind <= arithmetic.MUL then
             local drops: {integer} = {}
             for j = #owners, 1, -1 do
                 local owner = owners[j]
@@ -117,28 +104,28 @@ export function lower(d: source.Declaration): rows.Body
         return result
     end
 
-    local function lookup(t: source.Token): (Binding, string)
+    local function lookup(t: tokens.Token): (Binding, string)
         local root, part = path(t)
         local binding = names[root]
         if binding == nil then
-            source.reject(d.source, t.at, "unknown local " .. root)
+            tokens.reject(d.source, t.at, "unknown local " .. root)
         end
         if binding.dead then
-            source.reject(d.source, t.at, "use after drop of " .. root)
+            tokens.reject(d.source, t.at, "use after drop of " .. root)
         end
         if t.bracket and binding.kind == "list" then
             local array = part:match("^%[#([%a_][%w_]*)%]$")
             if array then
                 local other = names[array]
                 if not other or other.dead or other.kind ~= "list" then
-                    source.reject(d.source, t.at, "expected a live array for length")
+                    tokens.reject(d.source, t.at, "expected a live array for length")
                 end
                 part = "[" .. tostring(assert(widths[other.id])) .. "]"
             end
             return binding, part
         end
         if part ~= "" and binding.fields[part] == nil then
-            source.reject(d.source, t.at, "invalid field or index " .. t.text)
+            tokens.reject(d.source, t.at, "invalid field or index " .. t.text)
         end
 
         return binding, part
@@ -146,7 +133,7 @@ export function lower(d: source.Declaration): rows.Body
 
     -- A failing access still supplies a value to the unreachable suffix
     -- of the straight-line body. A guard followed by an access has no result.
-    local function guard(t: source.Token, binding: Binding, part: string): (integer, integer?)
+    local function guard(t: tokens.Token, binding: Binding, part: string): (integer, integer?)
         local bracket = assert(t.bracket)
         local index = source.integerValue(d.source, {text = part:sub(2, -2), at = bracket + 1})
         local field = binding.fields["[" .. tostring(index) .. "]"]
@@ -155,7 +142,7 @@ export function lower(d: source.Declaration): rows.Body
         return result, field
     end
 
-    local function read(t: source.Token): integer
+    local function read(t: tokens.Token): integer
         if t.text:match("^%-?%d+$") then
             b.numbers[#b.operations + 1] = source.integerValue(d.source, t)
             return emit(t, 1, 0, 0, 0)
@@ -165,7 +152,7 @@ export function lower(d: source.Declaration): rows.Body
             return binding.id
         end
         if part == "" then
-            source.reject(d.source, t.at, "expected an integer field")
+            tokens.reject(d.source, t.at, "expected an integer field")
         end
         if binding.kind == "struct" then
             return assert(binding.fields[part])
@@ -188,16 +175,16 @@ export function lower(d: source.Declaration): rows.Body
             return x
         end
 
-        local operator: source.Token = {text = expr.op, at = assert(expr.operatorAt)}
-        local result = emit(operator, arithmetic(expr.op), x, read(expr.right), 0)
+        local operator: tokens.Token = {text = expr.op, at = assert(expr.operatorAt)}
+        local result = emit(operator, assert(arithmetic.classify(expr.op)), x, read(expr.right), 0)
         b.names[#b.operations] = expr.op
 
         return result
     end
 
-    local function release(t: source.Token, binding: Binding): nil
+    local function release(t: tokens.Token, binding: Binding): nil
         if binding.kind ~= "record" and binding.kind ~= "list" then
-            source.reject(d.source, t.at, "expected an owned record or list")
+            tokens.reject(d.source, t.at, "expected an owned record or list")
         end
         emit(t, RELEASE, binding.id, 0, -1)
         binding.dead = true
@@ -207,14 +194,14 @@ export function lower(d: source.Declaration): rows.Body
         local t, kind = a.key, a.kind
         if kind == "yield" then
             if yielded then
-                source.reject(d.source, t.at, "only one suspension point per function")
+                tokens.reject(d.source, t.at, "only one suspension point per function")
             end
             yielded = true
             emit(t, YIELD, 0, 0, -1)
         elseif kind == "drop" then
             local binding, part = lookup(t)
             if part ~= "" then
-                source.reject(d.source, t.at, "expected an owner, got a field")
+                tokens.reject(d.source, t.at, "expected an owner, got a field")
             end
             release(t, binding)
         elseif kind == "write" then
@@ -222,7 +209,7 @@ export function lower(d: source.Declaration): rows.Body
             local value = evaluate(a.args[1])
             if part == "" then
                 if binding.kind ~= "integer" then
-                    source.reject(d.source, t.at, "expected a field to update")
+                    tokens.reject(d.source, t.at, "expected a field to update")
                 end
                 names[t.text] = scalar(value)
             elseif binding.kind == "struct" then
@@ -239,7 +226,7 @@ export function lower(d: source.Declaration): rows.Body
                 end
             end
         elseif names[t.text] then
-            source.reject(d.source, t.at, "duplicate local " .. t.text)
+            tokens.reject(d.source, t.at, "duplicate local " .. t.text)
         elseif kind == "bind" then
             local expr = a.args[1]
             if expr.op == "" and names[expr.left.text] then
@@ -253,7 +240,7 @@ export function lower(d: source.Declaration): rows.Body
             if kind ~= "struct" then
                 fields += #a.args
                 if fields > MAX_FIELDS then
-                    source.reject(d.source, t.at, "too many frame fields")
+                    tokens.reject(d.source, t.at, "too many frame fields")
                 end
                 local list = kind == "list"
                 binding.id = emit(t, list and LIST or NEW, 0, 0, list and 3 or 2)
@@ -307,7 +294,7 @@ export function site(b: rows.Body, i: integer): integer
             b.operations[i].kind == BOUNDS
             or b.operations[i].kind == ASSERT
             or b.operations[i].kind == PUSH
-            or arithmetic(b.names[i]) ~= 0
+            or arithmetic.classify(b.names[i]) ~= nil
         )
     )
 
@@ -335,7 +322,7 @@ export function verify(b: rows.Body, raw: boolean?): nil
         local k, x, y = op.kind, op.x, op.y
         assert((i == #b.operations) == (k == 127))
         local ty = -1
-        if k == YIELD or k == BOUNDS or k >= ADD and k <= MUL then
+        if k == YIELD or k == BOUNDS or k >= arithmetic.ADD and k <= arithmetic.MUL then
             local drops = assert(cleanup[i])
             assert(#drops == #live)
             for j, id in ipairs(live) do
@@ -347,7 +334,7 @@ export function verify(b: rows.Body, raw: boolean?): nil
         if k == 1 then
             assert(math.type(b.numbers[i]) == "integer" and x == 0 and y == 0)
             ty = 0
-        elseif k >= ADD and k <= MUL then
+        elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
             assert(scalar(x) and scalar(y))
             site(b, i)
             ty = 0
@@ -480,13 +467,13 @@ export function liveAcrossYield(b: rows.Body, forwarded: {[integer]: integer}?):
         if k == YIELD then
             return needed
         end
-        if k == 1 or k == LOAD or k == BOUNDS or k >= ADD and k <= MUL then
+        if k == 1 or k == LOAD or k == BOUNDS or k >= arithmetic.ADD and k <= arithmetic.MUL then
             needed[op.result] = nil
         end
-        if k == 127 or k >= ADD and k <= MUL then
+        if k == 127 or k >= arithmetic.ADD and k <= arithmetic.MUL then
             needed[forwarded and forwarded[op.x] or op.x] = true
         end
-        if not forwarded and (k == INIT or k == STORE) or k >= ADD and k <= MUL then
+        if not forwarded and (k == INIT or k == STORE) or k >= arithmetic.ADD and k <= arithmetic.MUL then
             needed[forwarded and forwarded[op.y] or op.y] = true
         end
     end

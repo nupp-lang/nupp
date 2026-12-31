@@ -1,0 +1,58 @@
+-- Return the first ill-formed scalar's byte offset, or the length.
+export function invalidOffset(text: string): integer
+    local at: integer = 0
+    local size = #text
+    while at < size do
+        local start = at
+        local lead = assert(text:byte(at + 1))
+        at += 1
+        if lead >= 128 then
+            if lead < 194 then
+                return start
+            end
+            if lead > 244 then
+                return start
+            end
+
+            -- The first continuation range excludes overlong forms,
+            -- surrogates and values beyond Unicode's last scalar.
+            local low: integer = 128
+            local high: integer = 191
+            if lead == 224 then
+                low = 160
+            elseif lead == 240 then
+                low = 144
+            elseif lead == 237 then
+                high = 159
+            elseif lead == 244 then
+                high = 143
+            end
+
+            local remaining: integer = 1
+            if lead >= 224 then
+                remaining += 1
+            end
+            if lead >= 240 then
+                remaining += 1
+            end
+            while remaining > 0 do
+                if at >= size then
+                    return start
+                end
+                local part = assert(text:byte(at + 1))
+                if part < low then
+                    return start
+                end
+                if part > high then
+                    return start
+                end
+                low = 128
+                high = 191
+                at += 1
+                remaining -= 1
+            end
+        end
+    end
+
+    return at
+end

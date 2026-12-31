@@ -1,0 +1,105 @@
+-- Darwin native probe for the compiler's migrated IR rows. Editing only
+-- Block's declaration changes what the caller observes through its alias.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+
+const ROWS = "compiler.edit.rows"
+const CLIENT = [[import compiler.edit.rows
+export function limit(first: i64, count: i64): i64
+    local block = rows.Block(first = first, count = 0)
+    local alias = block
+    alias.count = count
+    return block.first + block.count
+end
+export function operand(x: i64, y: i64): i64
+    local op = rows.Operation(kind = 7, result = 2, x = x, y = y)
+    local alias = op
+    alias.x = op.y
+    return op.x
+end]]
+
+local probes: {
+    macho.Probe
+} = {
+    {name = "client.limit", x = 37, y = 5, mode = "finish", report = true},
+    {name = "client.operand", x = 2, y = 9, mode = "finish", report = true}
+}
+
+local function result(value: integer, drops: integer): string
+    return binary.wide(value) .. binary.wide(task.DONE) .. binary.wide(drops) .. binary.wide(0) .. binary.wide(0)
+end
+
+local function checkArgument(target: native.Target, rows: string): nil
+    local files = {
+        ["compiler.edit.rows"] = rows,
+        caller = [[import compiler.edit.rows
+export function matches(block: rows.Block, value: i64, compareCount: boolean): boolean
+    return compareCount and block.count == value or block.first < value
+end]]
+    }
+    local path = ".nupp/rows_argument_" .. target
+    local w = workspace.open("caller", target, 1)
+    local revision = assert(workspace.refresh(w, files))
+    local probes: {
+        macho.Probe
+    } = {
+        {name = "caller.matches", x = 9, y = 2, z = 2, w = 0},
+        {name = "caller.matches", x = 9, y = 2, z = 2, w = 1},
+        {name = "caller.matches", x = 1, y = 7, z = 2, w = 0}
+    }
+    link.verify(link.update(path, revision, probes, nil))
+    arrayprobes.launch(path, binary.wide(0) .. binary.wide(1) .. binary.wide(1))
+    workspace.close(w)
+end
+
+local function run(target: native.Target): nil
+    local path = ".nupp/rows_" .. target
+    local files = realmodules.capture(ROWS)
+    files.client = CLIENT
+    local original = assert(files[ROWS])
+    local edited, count = original:gsub("export record Block%f[^%w_]", "export struct Block")
+    assert(count == 1)
+    local w = workspace.open("client", target, 1)
+    local cold = assert(workspace.refresh(w, files))
+    local first = link.update(path, cold, probes, nil)
+    link.verify(first)
+    local expected = result(42, 1) .. result(9, 1)
+    arrayprobes.launch(path, expected)
+
+    local change = assert(workspace.edit(w, ROWS, edited))
+    assert(table.concat(w.parsed) == ROWS and table.concat(change.checked) == "client.limit")
+    assert(#change.changed == 1 and change.changed[1] == 1)
+    assert(change.entries[2].key == cold.entries[2].key)
+    local patch = link.update(path, change, probes, first)
+    link.verify(patch)
+    local fresh = workspace.open("client", target, 1)
+    files[ROWS] = edited
+    local clean = assert(workspace.refresh(fresh, files))
+    for i, entry in ipairs(clean.entries) do
+        assert(change.entries[i].key == entry.key, entry.name)
+    end
+    local full = link.update(path .. "_clean", clean, probes, nil)
+    link.verify(full)
+    assert(patch.contents == full.contents)
+    arrayprobes.launch(path, result(37, 0) .. result(9, 1))
+
+    local undo = assert(workspace.edit(w, ROWS, original))
+    assert(#undo.selected == 0 and #undo.changed == 1)
+    local restored = link.update(path, undo, probes, patch)
+    link.verify(restored)
+    assert(restored.contents == first.contents)
+    arrayprobes.launch(path, expected)
+    print("rowcode", target, #change.checked, patch.written, restored.written)
+    checkArgument(target, edited)
+    workspace.close(fresh)
+    workspace.close(w)
+end
+
+run("arm64")
+run("x86_64")

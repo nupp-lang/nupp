@@ -48,10 +48,12 @@ with the rewrite. Changes outside these paths keep the usual selection.
 
 [The module driver](realmodule.nupp) reads the production worker limits
 and x64 register encoders and follows their imports. The bootstrap host
-still needs `integer`. The [reader](../realmodules.nupp) converts only
-the `integer` annotations on exported functions and constants to `i64`
-before the timer.
-The replacement parser rejects the old annotation.
+still needs `integer`. Before the timer, the [reader](../realmodules.nupp)
+maps supported numeric and collection annotations to `i64`, `Array` and
+`Map`. It turns field tables into nominal records and migrates simple
+aliases and callback signatures. It preserves the source files, function
+bodies, comments and line numbers. The replacement parser rejects the
+retired numeric annotation.
 
 ```sh
 ./bin/nupp run bench/first-edit/realmodule.nupp
@@ -64,6 +66,113 @@ and selected, changed fragments and total code bytes for the module. The linker 
 five samples per compile and seven launches per target and entry point.
 Each timed launch makes one million calls. See the
 [measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-9-compiler-modules).
+
+## One-buffer edits
+
+[The scaling driver](scaling.nupp) changes one private function with 1,
+32 or 128 unrelated modules reachable from the root. It compares
+`workspace.edit` and a full `workspace.refresh` against a clean build on
+both targets. It checks the patched native code, undo and rejection of
+a modified executable.
+
+```sh
+./bin/nupp run bench/first-edit/scaling.nupp
+SCALE_TIMINGS=1 ./bin/nupp run bench/first-edit/scaling.nupp
+```
+
+The `counts` rows give the target, unrelated module count, method,
+modules visited, parsed and bound, declaration keys built, functions
+checked and selected, and unpadded code bytes. The `link` rows give
+image size, bytes read, slot bytes written, patch time and signing time.
+Times are in milliseconds. See the
+[measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-11-one-buffer-edits).
+
+Use `SCALE_WORKERS=1 ./bin/nupp run bench/first-edit/scaling.nupp` to
+compare worker limits without launching native programs. The
+`workers_ms` rows give the target, unrelated module count, worker limit,
+sample number, fresh build, local edit and undo times, then background
+task counts for those three operations. This mode checks all fragments
+against one-worker builds. See the
+[worker measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-12-selection-batches).
+
+## Signed edits, replay and bootstrap coverage
+
+Run the following from the repository root on the MBP. Run the two
+closure commands in order. The second starts with an empty in-memory
+cache and opens the first process's mapped file.
+
+```sh
+SCALE_LAUNCH=1 ./bin/nupp run bench/first-edit/scaling.nupp
+./bin/nupp run bench/first-edit/closure.nupp
+REOPEN=1 ./bin/nupp run bench/first-edit/closure.nupp
+./bin/nupp run bench/first-edit/lifetime.nupp
+PATCH_ONLY=1 ./bin/nupp run bench/first-edit/resume.nupp
+./bin/nupp run bench/first-edit/selfhost.nupp
+./bin/nupp run bench/first-edit/rowcode.nupp
+./bin/nupp run bench/first-edit/predicates.nupp
+./bin/nupp run bench/first-edit/stringabi.nupp
+./bin/nupp run bench/first-edit/bootstrap.nupp
+```
+
+The [scaling driver](scaling.nupp) reports two launches of the same
+newly patched program per sample. In `launch` rows, the target and round
+precede times for compilation, patching, signing and verification,
+first launch, second launch and total time through the first output
+check. The `parts` rows give slot copy, clone, base comparison, write and
+page signing times, followed by bytes read, function bytes written and
+signature bytes written. Times are in milliseconds. Run without flags
+for the separate cold-image, undo, grouped patch and tamper checks.
+
+The [lifetime driver](lifetime.nupp) tracks explicitly released leases,
+task cleanup and the bootstrap host's heap. On macOS, `memory` rows report
+open or closed state, edit count, cache bytes, collected guest heap bytes,
+resident bytes and physical footprint bytes for the host process. The
+[replay driver](resume.nupp) checks a compatible patch, a refused migration
+and replay from an earlier checkpoint in each direction. It records effects in a single-writer file.
+
+The [encoder driver](selfhost.nupp) runs the production branch and
+ARM64 memory operand encoders and builds a second executable from the
+emitted jump. The [row driver](rowcode.nupp) changes the imported
+`Block` declaration, compares the signed patch with a clean build and
+checks both clients again after undo. The [predicate driver](predicates.nupp)
+runs the compiler's own range and bitwise tests on each architecture.
+Set `PREDICATE_TIMINGS=1` to collect five samples after warmup. Each
+`predicate_ms` row reports target, round, native function bytes, fresh
+workspace refresh time and launch through exit for 250,000 calls to
+`inRange`. Both times are in milliseconds. Capture and linking are
+outside the timers.
+
+The [string driver](stringabi.nupp) passes borrowed UTF-8 inputs to the
+production arithmetic and bitwise classifiers. It checks edits to both
+a comparison and a constant map entry, verifies undo, then
+exercises embedded zeros, a changed input of the same length and jumps
+over a long literal. A separate leaf returns an absent integer, zero,
+the signed minimum or another input. Each optional result writes its
+payload followed by the presence flag. See the [calling convention](../../specs/design/planning/rewrite-core/unified-backend.md#borrowed-string-input).
+
+The [loop driver](sourceloops.nupp) checks the production integer literal
+parser, the UTF-8 scanner, multiplication overflow and read-only byte
+spans. Use a small
+run on the MacBook Pro to include timing of the decimal limits group.
+
+```sh
+PILOT=1 LITERAL_TIMINGS=1 ./bin/nupp run bench/first-edit/sourceloops.nupp
+```
+
+`literal-compile` times one fresh workspace refresh after capture.
+`literal-size` gives bytes before padding. In group 2, `literal-launch`
+reports the median of three warm launches with 25,000 calls on each of
+four inputs. The total includes launching the program, resetting the
+task frame and writing the final results. Other groups run once.
+
+The [bootstrap census](bootstrap.nupp) tries every replacement module
+as a root, first verbatim and then after capture-time migration. The
+`annotations` label includes declaration migration and conversion of
+asserted one-based byte reads to zero-based span accesses. The `frontier` rows
+give each blocked module's first parse error, even when its importer
+fails earlier. The summary separates roots with no emitted functions
+and counts a shared function variant only once. A successful encoder
+run alone cannot establish self-hosting.
 
 ## Borrowed calls and resume slots
 

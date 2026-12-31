@@ -1,0 +1,133 @@
+-- Decode the adopted double-quoted literal and validate the resulting bytes.
+import compiler.edit.utf8scan
+
+const SIMPLE: {
+    [string]: string
+} = {a = "\a", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", v = "\v", ["\\"] = "\\", ["\""] = "\"", ["'"] = "'"}
+
+local function hex(source: string, at: integer): integer?
+    return math.tointeger(tonumber(source:sub(at, at), 16))
+end
+
+local function encode(code: integer): string
+    local last = 0x80 | (code & 0x3f)
+    if code < 0x80 then
+        return string.char(code)
+    elseif code < 0x800 then
+        return string.char(0xc0 | (code >> 6), last)
+    end
+    local middle = 0x80 | ((code >> 6) & 0x3f)
+    if code < 0x10000 then
+        return string.char(0xe0 | (code >> 12), middle, last)
+    end
+
+    return string.char(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), middle, last)
+end
+
+local function unicode(source: string, at: integer): (string?, integer)
+    if source:sub(at, at) ~= "{" then
+        return nil, at
+    end
+    at += 1
+    local digit = hex(source, at)
+    if digit == nil then
+        return nil, at
+    end
+    local code: integer = 0
+    while digit ~= nil do
+        code = code * 16 + digit
+        if code > 0x10ffff then
+            return nil, at
+        end
+        at += 1
+        digit = hex(source, at)
+    end
+    if source:sub(at, at) ~= "}" or (code >= 0xd800 and code <= 0xdfff) then
+        return nil, at
+    end
+
+    return encode(code), at + 1
+end
+
+local function escape(source: string, at: integer): (string?, integer)
+    local kind = source:sub(at, at)
+    local simple = SIMPLE[kind]
+    if simple then
+        return simple, at + 1
+    elseif kind == "\n" or kind == "\r" then
+        local following = source:sub(at + 1, at + 1)
+        local pair = following ~= kind and (following == "\n" or following == "\r")
+        return "\n", at + (pair and 2 or 1)
+    elseif kind == "z" then
+        local _, last = source:find("^[ \t\n\v\f\r]*", at + 1)
+        return "", assert(last) + 1
+    elseif kind == "x" then
+        local high = hex(source, at + 1)
+        if high == nil then
+            return nil, at + 1
+        end
+        local low = hex(source, at + 2)
+        if low == nil then
+            return nil, at + 2
+        end
+        return string.char(high * 16 + low), at + 3
+    elseif kind == "u" then
+        return unicode(source, at + 1)
+    end
+    local digits = source:match("^[0-9][0-9]?[0-9]?", at)
+    local value = digits and math.tointeger(tonumber(digits))
+    if not digits or value == nil then
+        return nil, at
+    end
+    if value > 255 then
+        return nil, at + #digits - 1
+    end
+
+    return string.char(value), at + #digits
+end
+
+-- Offsets refer to the source, including when several escapes make one scalar.
+export function scan(source: string, at: integer): (string?, integer)
+    if source:sub(at, at) ~= "\"" then
+        return nil, at
+    end
+    local chunks: {string}, starts: {integer} = {}, {}
+    local closed = false
+    at += 1
+    while at <= #source do
+        local stop: integer = source:find("[\"\\\n]", at) or #source + 1
+        if stop > at then
+            starts[#chunks + 1] = at
+            chunks[#chunks + 1] = source:sub(at, stop - 1)
+        end
+        local ch = source:sub(stop, stop)
+        if ch == "\\" then
+            local bytes, nextAt = escape(source, stop + 1)
+            at = nextAt
+            if bytes == nil then
+                break
+            end
+            starts[#chunks + 1] = stop
+            chunks[#chunks + 1] = bytes
+        else
+            closed = ch == "\""
+            at = closed and stop + 1 or stop
+            break
+        end
+    end
+    local decoded = table.concat(chunks)
+    local offset: integer = utf8scan.invalidOffset(decoded)
+    if offset < #decoded then
+        for i, chunk in ipairs(chunks) do
+            if offset < #chunk then
+                return nil, starts[i] + offset
+            end
+            offset -= #chunk
+        end
+    end
+    if closed then
+        return decoded, at
+    end
+
+    return nil, at
+end
