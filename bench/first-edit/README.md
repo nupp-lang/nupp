@@ -34,9 +34,10 @@ Run [the focused check](verify) from the repository root on the MBP.
 ```
 
 For a rewrite-only edit the command checks the rewrite modules, runs
-the first-edit and heap inventory tests with fresh results, then runs
-the source loops and cross-architecture restore drivers with short inputs.
-Use the full drivers for timing. The check includes staged, unstaged and
+the first-edit and heap inventory tests in process with fresh results,
+and stops before native benchmarks. Keep repeated timing, linked program
+launches and cross-architecture file transfers in the nightly run or an
+explicit measurement. The check includes staged, unstaged and
 untracked paths. It compares commits since the common ancestor with
 `origin/main` by default. Pass a different base as the last argument.
 

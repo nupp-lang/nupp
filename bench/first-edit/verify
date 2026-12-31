@@ -29,12 +29,10 @@ while IFS= read -r path; do
             exit 0 ;;
     esac
 done <"$paths"
-echo "Checking the rewrite, heap inventory, source loops and cross-target restore"
+echo "Checking rewrite source and running in-process compiler and heap inventory tests"
 if [ "$plan" = yes ]; then exit 0; fi
 export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=1
 ./bin/nupp --version
 ./bin/nupp check src/compiler/edit/*.nupp tests/compiler/ir/firstedittest.nupp \
     tests/compiler/ir/sourceloops.nupp bench/first-edit/sourceloops.nupp
 ./bin/nupp test --fresh --jobs=2 firstedittest nogclibrarytest
-PILOT=1 ./bin/nupp run bench/first-edit/sourceloops.nupp
-PILOT=1 ./bin/nupp run bench/first-edit/resume.nupp
