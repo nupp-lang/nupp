@@ -5,7 +5,7 @@ Every tracked `.nupp` module in the repository, 1980 of them, planned by
 the flip; a rewritten one is the tool's. Produced by:
 
 ```sh
-./bin/nupp run bench/edition-migration/dry-run.lua
+./bin/nupp run bench/edition-migration/dry-run.nupp
 ```
 
 ## By rule
