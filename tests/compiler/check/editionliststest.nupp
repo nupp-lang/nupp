@@ -144,7 +144,7 @@ function M.aDefaultIsBuiltForEachRecord(): nil
         .. "return #one.names * 10 + #two.names + #one.counts + #two.counts\n",
         35
     )
-    local built = record:gsub("end\n$", "    constructor(self)\n    end\nend\n")
+    local built = record .. "function Bag.constructor(self)\nend\n"
     assert.eq(codes(built .. "return Bag()\n", 2), "NUPP2202 NUPP2202", "a constructor assigns it")
 end
 
