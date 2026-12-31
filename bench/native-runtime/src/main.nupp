@@ -1,7 +1,7 @@
 import io.http
 import io.net
-import coroutine
 
+const coroutine = require("coroutine")
 const uri = io
 
 const SAMPLES = 9

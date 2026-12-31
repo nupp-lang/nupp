@@ -1,6 +1,5 @@
 import nupp.internal.taskqueuejobs
 import nupp.runtime.provider.corewakes
-import nupp.runtime
 
 local type WakeSource = {
     descriptor: function(): integer,
@@ -8,7 +7,7 @@ local type WakeSource = {
     rearm: function(): nil
 }
 const wakes = corewakes as WakeSource
-const reactor = runtime.reactor as {wait: function(number): integer}
+const reactor = require("nupp.runtime.reactor") as {wait: function(number): integer}
 
 local type Observation = {
     tenant: integer,

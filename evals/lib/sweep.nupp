@@ -1,7 +1,8 @@
 -- Running many evaluation tasks at once, and counting what came of them.
 import harness
 import serde.json
-import coroutine
+
+const coroutine = require("coroutine")
 
 --- What `body` answers for each of `values`, in their order, with `jobs` at once.
 --- `completed` is told of each as it ends.
