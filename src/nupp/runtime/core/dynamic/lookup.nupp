@@ -6,21 +6,22 @@ The base is a table, an object of native code, a userdata or a string, and `__in
 error: it says which one the caller has to.
 ]]
 
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const claims = require("nupp.runtime.vm.claims")
-const claimtables = require("nupp.runtime.core.claimtables")
-const classes = require("nupp.runtime.core.classes")
-const dynamicvalues = require("nupp.runtime.core.dynamic")
-const tables = require("nupp.runtime.core.coretables")
-const strings = require("nupp.runtime.core.corestrings")
-const corestorage = require("nupp.runtime.core.corestorage")
-const coreuserdata = require("nupp.runtime.core.coreuserdata")
-const gueststorage = require("nupp.runtime.core.gueststorage")
-const members = require("nupp.runtime.core.members")
-const nativeclaims = require("nupp.runtime.core.claims")
-const nativestate = require("nupp.runtime.core.nativestate")
+import nupp.runtime.vm.claims.{Queue}
+import nupp.runtime.core.claims
+
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.claimtables
+import nupp.runtime.core.classes
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.coreuserdata
+import nupp.runtime.core.gueststorage
+import nupp.runtime.core.members
+import nupp.runtime.core.nativestate
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.dynamic
+import nupp.runtime.core.coretables
+import nupp.runtime.core.corestrings
 
 --- What `find` and `place` answer: that it's done, that a function has to be called, or
 --- why it can't be, for `failure.access`. The rest are what `claimtables.store`
@@ -60,12 +61,12 @@ end
 -- code runs.
 local function name(ctx: voidptr, first: uint64, rest: uint64, count: uint64): uint64
     @unsafe do
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local results = native.address(ctx) + native.word(nativestate.resultAt(0ULL))
-        native.store64(native.pointer(results), 0, first)
-        native.store64(native.pointer(results), 8, rest)
-        local made = values.TAG_OBJ | strings.make(h, results, count)
-        claimtables.adopt(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, made)
+        local h = intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*
+        local results = intrinsics.address(ctx) + intrinsics.word(nativestate.resultAt(0ULL))
+        intrinsics.store64(intrinsics.pointer(results), 0, first)
+        intrinsics.store64(intrinsics.pointer(results), 8, rest)
+        local made = values.TAG_OBJ | corestrings.make(h, results, count)
+        claimtables.adopt(intrinsics.pointer(claims.queueOf(ctx)) as Queue*, made)
 
         return made
     end
@@ -75,13 +76,13 @@ end
 --- it takes, or from none for nil.
 export function setStrings(ctx: voidptr, library: uint64): nil
     @unsafe do
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local q = intrinsics.pointer(claims.queueOf(ctx)) as Queue*
         local before = q.strings
         q.strings = 0ULL
         if library ~= values.NIL then
             q.strings = library & values.PAYLOAD
         end
-        nativeclaims.release(ctx, before)
+        claims.release(ctx, before)
     end
 end
 
@@ -89,9 +90,9 @@ end
 export function stop(ctx: voidptr): nil
     setStrings(ctx, values.NIL)
     @unsafe do
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
-        nativeclaims.releaseAny(ctx, q.index)
-        nativeclaims.releaseAny(ctx, q.newindex)
+        local q = intrinsics.pointer(claims.queueOf(ctx)) as Queue*
+        claims.releaseAny(ctx, q.index)
+        claims.releaseAny(ctx, q.newindex)
         q.index = 0ULL
         q.newindex = 0ULL
     end
@@ -102,12 +103,12 @@ end
 local function metamethod(ctx: voidptr, value: uint64, storing: boolean): uint64
     local kind = kindOf(value)
     @unsafe do
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local h = intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*
+        local q = intrinsics.pointer(claims.queueOf(ctx)) as Queue*
         local meta: uint64 = 0ULL
         if kind == heap.KIND_TABLE then
-            if tables.meta(value & values.PAYLOAD) ~= values.NIL then
-                meta = tables.meta(value & values.PAYLOAD) & values.PAYLOAD
+            if coretables.meta(value & values.PAYLOAD) ~= values.NIL then
+                meta = coretables.meta(value & values.PAYLOAD) & values.PAYLOAD
             end
         elseif kind == heap.KIND_NATIVE then
             meta = classes.classOf(q, value & values.PAYLOAD)
@@ -135,8 +136,8 @@ end
 
 -- Answers `status` about `subject`.
 local function outcome(ctx: voidptr, status: uint64, subject: uint64, method: uint64): uint64
-    native.store64(ctx, nativestate.resultAt(0ULL), subject)
-    native.store64(ctx, nativestate.resultAt(1ULL), method)
+    intrinsics.store64(ctx, nativestate.resultAt(0ULL), subject)
+    intrinsics.store64(ctx, nativestate.resultAt(1ULL), method)
 
     return status
 end
@@ -148,11 +149,11 @@ end
 
 -- Reads element `key` of the storage `base`, as `find` does.
 local function element(ctx: voidptr, base: uint64, key: uint64): uint64
-    local value = gueststorage.storageget(ctx, base, dynamicvalues.plain(key))
+    local value = gueststorage.storageget(ctx, base, dynamic.plain(key))
     if value == corestorage.READ_ERROR then
         error("library error")
     end
-    native.store64(ctx, nativestate.resultAt(0ULL), nativestate.taken(ctx, value))
+    intrinsics.store64(ctx, nativestate.resultAt(0ULL), nativestate.taken(ctx, value))
 
     return DONE
 end
@@ -160,11 +161,11 @@ end
 -- Stores into element `key` of the storage `base`, as `place` does. The bytes of
 -- storage claim nothing, so what a pointer in it leads to keeps the claim it came with.
 local function fill(ctx: voidptr, base: uint64, key: uint64, value: uint64): uint64
-    if gueststorage.storageset(ctx, base, dynamicvalues.plain(key), dynamicvalues.plain(value)) ~= 0ULL then
+    if gueststorage.storageset(ctx, base, dynamic.plain(key), dynamic.plain(value)) ~= 0ULL then
         error("library error")
     end
     if corestorage.elementkind(base & values.PAYLOAD) ~= corestorage.POINTER then
-        nativeclaims.releaseAny(ctx, value)
+        claims.releaseAny(ctx, value)
     end
 
     return DONE
@@ -181,8 +182,8 @@ export function find(ctx: voidptr, base: uint64, key: uint64): uint64
         if kind == heap.KIND_TABLE then
             @unsafe do
                 value = claimtables.read(
-                    native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
-                    native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
+                    intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*,
+                    intrinsics.pointer(claims.queueOf(ctx)) as Queue*,
                     held & values.PAYLOAD,
                     key
                 )
@@ -193,20 +194,20 @@ export function find(ctx: voidptr, base: uint64, key: uint64): uint64
             return element(ctx, held, key)
         end
         if value ~= values.NIL then
-            native.store64(ctx, nativestate.resultAt(0ULL), value)
+            intrinsics.store64(ctx, nativestate.resultAt(0ULL), value)
 
             return DONE
         end
         local method = metamethod(ctx, held, false)
         if method == values.NIL then
-            if kind == heap.KIND_TABLE or kind == heap.KIND_NATIVE and not dynamicvalues.callable(held) then
-                native.store64(ctx, nativestate.resultAt(0ULL), values.NIL)
+            if kind == heap.KIND_TABLE or kind == heap.KIND_NATIVE and not dynamic.callable(held) then
+                intrinsics.store64(ctx, nativestate.resultAt(0ULL), values.NIL)
 
                 return DONE
             end
 
             return outcome(ctx, NOT_INDEXED, held, values.NIL)
-        elseif dynamicvalues.callable(method) then
+        elseif dynamic.callable(method) then
             return outcome(ctx, CALL, held, method)
         end
         held = method
@@ -219,8 +220,8 @@ end
 -- Stores into a table or a field, and answers `DONE` or why it can't.
 local function put(ctx: voidptr, kind: uint64, base: uint64, key: uint64, value: uint64): uint64
     @unsafe do
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local h = intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*
+        local q = intrinsics.pointer(claims.queueOf(ctx)) as Queue*
         local status = NO_FIELD
         if kind == heap.KIND_TABLE then
             status = claimtables.store(h, q, base & values.PAYLOAD, key, value)
@@ -228,7 +229,7 @@ local function put(ctx: voidptr, kind: uint64, base: uint64, key: uint64, value:
             status = members.write(ctx, base & values.PAYLOAD, key, value)
         end
         if status == DONE then
-            nativeclaims.settle(h, q, STORE_STEPS)
+            claims.settle(h, q, STORE_STEPS)
         end
 
         return status
@@ -238,10 +239,10 @@ end
 -- Whether a store under `key` goes into table `base` whatever its metatable says.
 local function present(ctx: voidptr, base: uint64, key: uint64): boolean
     @unsafe do
-        return tables.meta(base & values.PAYLOAD) == values.NIL
+        return coretables.meta(base & values.PAYLOAD) == values.NIL
             or claimtables.has(
-                native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
-                native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
+                intrinsics.pointer(claims.heapOf(ctx)) as heap.Heap*,
+                intrinsics.pointer(claims.queueOf(ctx)) as Queue*,
                 base & values.PAYLOAD,
                 key
             )
@@ -271,12 +272,12 @@ export function place(ctx: voidptr, base: uint64, key: uint64, value: uint64): u
         if method == values.NIL then
             if kind == heap.KIND_TABLE then
                 status = put(ctx, kind, held, key, value)
-            elseif kind ~= heap.KIND_NATIVE or dynamicvalues.callable(held) then
+            elseif kind ~= heap.KIND_NATIVE or dynamic.callable(held) then
                 status = NOT_INDEXED
             end
 
             return outcome(ctx, status, held, values.NIL)
-        elseif dynamicvalues.callable(method) then
+        elseif dynamic.callable(method) then
             return outcome(ctx, CALL, held, method)
         end
         held = method
