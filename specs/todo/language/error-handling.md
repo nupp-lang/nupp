@@ -131,14 +131,16 @@ bodies with `self` rebound to the record, so an error needs no members of
 its own:
 
 ```nupp
-export record Timeout is Error end
+export record Timeout is Error
+end
 
 export record NotFound is Error
     path: string
+end
 
-    @override function message(self): string
-        return "NotFound: " .. self.path
-    end
+@override
+function NotFound.message(self): string
+    return "NotFound: " .. self.path
 end
 ```
 
@@ -318,10 +320,11 @@ export record Panic is Error
     kind: "assert" | "bounds" | "overflow" | "conversion" | "admission" | "error" | "cancelled"
     text: string
     traceback: string
+end
 
-    @override function message(self): string
-        return "panic: " .. self.kind .. ": " .. self.text
-    end
+@override
+function Panic.message(self): string
+    return "panic: " .. self.kind .. ": " .. self.text
 end
 ```
 
@@ -388,10 +391,11 @@ stock error holding a string:
 ```nupp
 export record Text is Error
     text: string
+end
 
-    @override function message(self): string
-        return self.text
-    end
+@override
+function Text.message(self): string
+    return self.text
 end
 ```
 

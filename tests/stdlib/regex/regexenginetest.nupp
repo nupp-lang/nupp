@@ -3,7 +3,8 @@
 -- prefilters, literal fast paths and engines as it sees fit, and through the
 -- program run alone at every position. Both must report the same matches with
 -- the same groups.
-local check = require("assert")
+import assert
+
 local loader: any = require
 local regex: any = loader("regex")
 local parser: any = loader("regex.internal.parser")
@@ -184,7 +185,7 @@ local function compare(source: any, subjects: any): ...any
             error(string.format("%q on %q: a prefilter reports %s, the Pike VM %s", source, s, filtered, want), 0)
         end
         anchored(source, program, s)
-        check(re:test(s) == (want ~= ""), string.format("%q on %q: test disagrees", source, s))
+        assert(re:test(s) == (want ~= ""), string.format("%q on %q: test disagrees", source, s))
     end
 
     return 1
@@ -201,7 +202,7 @@ function M.randomPatternsAgreeWithThePikeVM(): nil
         end
         compared = compared + compare(source, subjects)
     end
-    check(compared > 400, "too few patterns compiled: " .. compared)
+    assert(compared > 400, "too few patterns compiled: " .. compared)
 end
 
 function M.literalPatternsAgreeWithThePikeVM(): nil
@@ -277,29 +278,29 @@ end
 
 function M.exactLiteralsKeepPreferenceOrder(): nil
     local list = literals.exact(program("samwise|sam"), 8)
-    check(list and table.concat(list, ",") == "samwise,sam")
+    assert(list and table.concat(list, ",") == "samwise,sam")
     list = literals.exact(program("(?:a|ab)(?:c|bcd)"), 8)
-    check(list and table.concat(list, ",") == "ac,abcd,abc,abbcd")
+    assert(list and table.concat(list, ",") == "ac,abcd,abc,abbcd")
     list = literals.exact(program("ab??"), 8)
-    check(list and table.concat(list, ",") == "a,ab")
-    check(literals.exact(program("a*"), 8) == nil)
-    check(literals.exact(program("\\ba"), 8) == nil)
-    check(literals.exact(program("(a)"), 8) == nil)
+    assert(list and table.concat(list, ",") == "a,ab")
+    assert(literals.exact(program("a*"), 8) == nil)
+    assert(literals.exact(program("\\ba"), 8) == nil)
+    assert(literals.exact(program("(a)"), 8) == nil)
     list = literals.exact(program("[^\\s\\S]"), 8)
-    check(list and #list == 0)
+    assert(list and #list == 0)
 end
 
 function M.prefixesCoverEveryMatch(): nil
     local list = literals.prefixes(program("(?i)sherlock"))
-    check(list and #list > prefilter.MAXFEW and #list <= literals.MAXPREFIXES, "(?i)sherlock")
+    assert(list and #list > prefilter.MAXFEW and #list <= literals.MAXPREFIXES, "(?i)sherlock")
     list = literals.prefixes(program("foo\\w+|bar"))
-    check(list and table.concat(list, ",") == "bar,foo", "foo\\w+|bar")
-    check(literals.prefixes(program("a*")) == nil, "a*")
-    check(literals.prefixes(program("\\w")) == nil, "\\w")
+    assert(list and table.concat(list, ",") == "bar,foo", "foo\\w+|bar")
+    assert(literals.prefixes(program("a*")) == nil, "a*")
+    assert(literals.prefixes(program("\\w")) == nil, "\\w")
     local first = literals.firstbytes(program("\\d+"))
-    check(first and first[0x31 + 1] and not first[0x61 + 1], "\\d+")
+    assert(first and first[0x31 + 1] and not first[0x61 + 1], "\\d+")
     first = literals.firstbytes(program("(?s:.)"))
-    check(first and first[0xe2 + 1] and not first[0x80 + 1], "(?s:.)")
+    assert(first and first[0xe2 + 1] and not first[0x80 + 1], "(?s:.)")
 end
 
 return M

@@ -374,7 +374,8 @@ the methods on its exported types.
 | `io.gamepad.Disconnected` | Keep |  | `slot` |
 | `io.gamepad.Pad` | Keep | `axis`, `button` | `name`, `slot` |
 | `io.gamepad.Pads` | Keep | `close`, `get`, `slots` | `events` |
-| `io.gpu` | Keep | `available`, `open`, `workgroups` | `Buffer`, `Context`, `Layout`, `Phases`, `portablescratchbytes`, `portableworkgroupthreads`, `Shared` |
+| `io.gpu` | Keep | `workgroups` | `Buffer`, `Context`, `Layout`, `Phases`, `portablescratchbytes`, `portableworkgroupthreads`, `Shared` |
+| `io.gpu.device` | Keep | `available`, `open` |  |
 | `io.gpu.Buffer` | Keep | `close`, `dimensions`, `isdense`, `isinjective`, `layout`, `strides`, `subview`, `view` | `count` |
 | `io.gpu.Context` | Keep | `buffer`, `close`, `download`, `driver`, `enqueuedownload`, `readdownloaded`, `synchronize`, `tensor`, `upload` |  |
 | `io.gpu.Layout` | Keep | `asstrided`, `broadcast`, `constructor`, `dimensions`, `extent`, `isdense`, `isinjective`, `offset`, `strides`, `subview`, `transpose` | `count` |
@@ -390,7 +391,8 @@ the methods on its exported types.
 | `io.http.Request` | Keep | `close` | `body`, `headers`, `maxbytes`, `method`, `stalltimeoutms`, `timeoutms`, `url` |
 | `io.http.Response` | Keep | `header`, `headers`, `headervalues`, `ok` | `body`, `status`, `url`, `version` |
 | `io.Lines` | Keep | `close`, `isreleased`, `read` |  |
-| `io.net` | Keep | `bind`, `connect`, `listen`, `pump`, `tlsclient`, `tlsserver` | `Address`, `ConnectOptions`, `Datagram`, `DatagramOptions`, `DirectionView`, `Listener`, `ListenOptions`, `Message`, `Stream`, `TlsClientOptions`, `TlsServerOptions`, `TlsSession` |
+| `io.net` | Keep | `bind`, `connect`, `listen`, `pump` | `Address`, `ConnectOptions`, `Datagram`, `DatagramOptions`, `DirectionView`, `Listener`, `ListenOptions`, `Message`, `Stream` |
+| `io.net.tls` | Keep | `tlsclient`, `tlsserver` | `TlsClientOptions`, `TlsServerOptions`, `TlsSession` |
 | `io.net.Address` | Keep |  | `host`, `port` |
 | `io.net.ConnectOptions` | Keep |  | `host`, `path`, `port`, `sendhighwater`, `timeoutms` |
 | `io.net.Datagram` | Keep | `close`, `isreleased`, `joinmulticast`, `leavemulticast`, `port`, `receivefrom`, `sendto`, `setbroadcast`, `setmulticastloop`, `setmulticastttl` |  |
@@ -401,10 +403,10 @@ the methods on its exported types.
 | `io.net.Message` | Keep |  | `address`, `len`, `truncated` |
 | `io.net.Stream` | Keep | `asreader`, `aswriter`, `close`, `flush`, `isended`, `isreleased`, `localaddress`, `peeraddress`, `pending`, `read`, `readspan`, `scalar`, `setkeepalive`, `setnodelay` |  |
 | `io.net.Stream` | Keep | `shutdownwrite`, `write`, `writespan` |  |
-| `io.net.TlsClientOptions` | Keep |  | `authority`, `hostname`, `protocols`, `verify` |
-| `io.net.TlsServerOptions` | Keep |  | `certificate`, `privatekey`, `protocols` |
-| `io.net.TlsSession` | Keep | `close`, `flush`, `handshake`, `isconnected`, `isended`, `isready`, `isreleased`, `isresumed`, `isverified`, `protocol`, `read`, `readspan`, `scalar`, `step` |  |
-| `io.net.TlsSession` | Keep | `write`, `writespan` |  |
+| `io.net.tls.TlsClientOptions` | Keep |  | `authority`, `hostname`, `protocols`, `verify` |
+| `io.net.tls.TlsServerOptions` | Keep |  | `certificate`, `privatekey`, `protocols` |
+| `io.net.tls.TlsSession` | Keep | `close`, `flush`, `handshake`, `isconnected`, `isended`, `isready`, `isreleased`, `isresumed`, `isverified`, `protocol`, `read`, `readspan`, `scalar`, `step` |  |
+| `io.net.tls.TlsSession` | Keep | `write`, `writespan` |  |
 | `io.Path` | Keep | `__eq`, `__tostring`, `absolute`, `canonicalize`, `extension`, `filename`, `isabsolute`, `isrelative`, `join`, `normalize`, `of`, `parent`, `relativeto`, `resolve` |  |
 | `io.Path` | Keep | `stem`, `tostring`, `withextension`, `withfilename` |  |
 | `io.Process` | Keep | `close`, `communicate`, `flush`, `isrunning`, `kill`, `lines`, `read`, `reader`, `seek`, `setvbuf`, `wait`, `write`, `writer` | `CommunicateOptions`, `Exit`, `Interest`, `Options`, `pid`, `Provider`, `Reader`, `Result`, `stderr`, `stdin`, `stdout`, `StreamMode`, `Writer` |

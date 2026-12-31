@@ -1,7 +1,8 @@
 -- Functions that promise to stay off the collected heap, by an annotation of their own
 -- or the type a body is checked against (nupp.compiler.check.nogc).
+import assert
+
 local loader: any = require
-local test = require("assert")
 local nogc: any = loader("nupp.compiler.check.nogc")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -34,7 +35,7 @@ const FIRST = 3
 local function reports(source: string): string
     local text = PRELUDE .. source
     local parsed = parser.parse(text, "nogc.nupp")
-    test.eq(#parsed.errors, 0, "syntax errors")
+    assert.eq(#parsed.errors, 0, "syntax errors")
 
     local function lineOf(place: any): integer
         local line: integer = lineAndColumn(text, place.span.offset)
@@ -61,7 +62,7 @@ local function reports(source: string): string
 end
 
 local function says(source: string, expected: string): nil
-    test.eq(reports(source), expected)
+    assert.eq(reports(source), expected)
 end
 
 -- `source` is checked clean.
@@ -178,9 +179,10 @@ end
         .. [[
 local record Square is Shape
     side: integer
-    function area(borrows self): integer
-        return self.side * self.side
-    end
+end
+
+function Square.area(borrows self): integer
+    return self.side * self.side
 end
 ]]
     )
@@ -190,10 +192,11 @@ end
 local kept: {Cell} = {}
 local record Hoard is Shape
     side: integer
-    function area(borrows self): integer
-        kept[1] = Cell(n = self.side)
-        return self.side
-    end
+end
+
+function Hoard.area(borrows self): integer
+    kept[1] = Cell(n = self.side)
+    return self.side
 end
 ]]
     )
@@ -261,17 +264,17 @@ return square(3)
     end
 
     local promised = body:gsub("%-%-\n", "@nogc\n", 1)
-    test(promised ~= body, "nothing promised")
+    assert(promised ~= body, "nothing promised")
     for _, typed in ipairs({false, true}) do
-        test(compiled(body, typed) == compiled(promised, typed), "the code differs")
+        assert(compiled(body, typed) == compiled(promised, typed), "the code differs")
     end
 end
 
 function M.programsCannotWriteItYet(): nil
     local parsed = parser.parse("@nogc\nlocal function f(): nil\nend\nf()\n", "nogc.nupp")
     local diagnostics = check.check(parsed, "nogc.nupp", env())
-    test.eq(diagnostics[1] and diagnostics[1].code, "NUPP2112")
-    test.eq(diagnostics[1].message, "@nogc isn't available yet")
+    assert.eq(diagnostics[1] and diagnostics[1].code, "NUPP2112")
+    assert.eq(diagnostics[1].message, "@nogc isn't available yet")
 end
 
 return M

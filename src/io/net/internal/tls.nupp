@@ -1,6 +1,6 @@
 @!internal
 
---[[Private TLS transport implementation for `io.net`.]]
+--[[Private TLS transport implementation for `io.net.tls`.]]
 import nupp.runtime.target
 import nupp.io
 import nupp.io.net
@@ -13,6 +13,8 @@ import io.net.internal.contracts
 import io.net.internal.tlstypes
 import nupp.io.{Reader, Writer}
 import nupp.io.internal.bytes.{Buffer}
+
+import nupp.io.internal
 
 local takeStreamHandle: function(takes source: net.Stream): any = require("nupp.io.net.internal").takeStreamHandle
 local spanStringValue: function(borrows source: const uint8[?], count: integer): string = storage.string as any
@@ -72,7 +74,7 @@ local function await(operation: string, borrows ready: function(): boolean): nil
     -- The suspension contract unregisters its sources before returning or raising.
     -- Keep the actual closure and its captured span roots; only the scheduler's
     -- temporary callback registration lies outside lexical borrow tracking.
-    local held = require("nupp.io.internal.bytes").waitCallback(ready)
+    local held = internal.bytes.waitCallback(ready)
     local state = @unsafe own.release(held)
     local pollReady = state.callback
     if pollReady() then
@@ -279,7 +281,7 @@ function TlsSession.read(exclusive self, count: integer): (string?, string?)
     if not self._ready then
         return nil, "the handshake has not finished"
     end
-    const wanted = positive(count, "io.net.TlsSession read count", 2)
+    const wanted = positive(count, "io.net.tls.TlsSession read count", 2)
     local chunk: string? = nil
     local failure: string? = nil
     local ended = false
@@ -338,7 +340,7 @@ function TlsSession.readspan(exclusive self, exclusive destination: span.ByteWri
         end
         return #chunk
     end
-    const wanted = positive(#destination, "io.net.TlsSession readspan destination length", 2)
+    const wanted = positive(#destination, "io.net.tls.TlsSession readspan destination length", 2)
     local chunk: integer? = nil
     local failure: string? = nil
     local ended = false
@@ -545,7 +547,7 @@ function TlsSession.close(takes self): nil
     self._provider:destroy(self._session)
 end
 
-require("nupp.io.internal.bytes").readercompat(TlsSession as table)
+internal.bytes.readercompat(TlsSession as table)
 
 --- Encrypts a connection as the client.
 ---
@@ -564,7 +566,7 @@ export function tlsclient(takes stream: net.Stream, options: TlsClientOptions?):
     const given: TlsClientOptions = options or {}
     const verify = given.verify ~= false
     if verify and (given.hostname == nil or given.hostname == "") then
-        error("nupp: io.net.tlsclient needs a hostname to verify the peer against", 2)
+        error("nupp: io.net.tls.tlsclient needs a hostname to verify the peer against", 2)
     end
     const protocols = packProtocols(given.protocols, 2)
     const session, why = chosen:wrap(

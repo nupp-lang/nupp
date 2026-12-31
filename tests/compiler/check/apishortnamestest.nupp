@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local test = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -11,9 +12,9 @@ local M = {}
 
 local function checked(source: any, env: any): any
     local parsed = parser.parse(source, "short-names.nupp")
-    test.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "short-names.nupp", env)
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
 
     return parsed
 end
@@ -21,15 +22,15 @@ end
 function M.shortMathNamesKeepTheExistingFunctionsAndContracts(): nil
     local namespace = {}
     mathRuntime.install(namespace)
-    test.eq(namespace.vec2.length, nil)
-    test.eq(namespace.vec2.distance, nil)
-    test.eq(namespace.quat.length, nil)
-    test.eq(namespace.quat.multiply, nil)
-    test.eq(namespace.vec2.len(3, 4), 5)
-    test.eq(namespace.vec2.dist(1, 2, 4, 6), 5)
-    test.eq(namespace.quat.len(0, 0, 0, 1), 1)
+    assert.eq(namespace.vec2.length, nil)
+    assert.eq(namespace.vec2.distance, nil)
+    assert.eq(namespace.quat.length, nil)
+    assert.eq(namespace.quat.multiply, nil)
+    assert.eq(namespace.vec2.len(3, 4), 5)
+    assert.eq(namespace.vec2.dist(1, 2, 4, 6), 5)
+    assert.eq(namespace.quat.len(0, 0, 0, 1), 1)
     local a = {namespace.quat.mul(1, 0, 0, 0, 0, 1, 0, 0)}
-    test.deepeq(a, {0, 0, 1, 0})
+    assert.deepeq(a, {0, 0, 1, 0})
     checked(
         [[
 local length: number = math.vec2.len(3, 4)
@@ -60,7 +61,7 @@ return rows[1].x
     local parsed = checked(source, env)
     -- The columnar form lowers to the layout allocation, not the library
     -- function that only raises without that lowering.
-    test.eq(program.run(parsed, "short-names", "short-names.nupp"), 17)
+    assert.eq(program.run(parsed, "short-names", "short-names.nupp"), 17)
 end
 
 function M.shortNamesOnOrdinaryLocalTablesRemainOrdinaryCalls(): nil
@@ -71,7 +72,7 @@ local math = {quat = {mul = function(): number return 5 end}}
 return soa.alloc() + builder.len() + math.quat.mul()
 ]]
     local parsed = checked(source, envMod.new(ROOT))
-    test.eq(program.run(parsed, "short-names", "short-names.nupp"), 10)
+    assert.eq(program.run(parsed, "short-names", "short-names.nupp"), 10)
 end
 
 return M

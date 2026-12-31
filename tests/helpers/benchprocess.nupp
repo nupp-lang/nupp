@@ -1,8 +1,10 @@
+import assert
+
 local loader: any = require
 local globals: any = _G
 -- Files as Lua handles them, which this module opens and swaps freely.
 local io: any = io
-export const testAssert: any = require("assert")
+export const testAssert: any = assert
 -- The `nupp bench` runner, exercised by starting real processes.
 --
 -- Split out from `benchtest.lua` because of what it costs. Every case here spawns

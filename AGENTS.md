@@ -280,8 +280,8 @@ on `PATH` or uses the executable named by `CBMC`. See
   code is changed for it.
 - `./bin/nupp fixpoint` verifies that the compiler image rebuilds itself
   byte-identically, starting from the pinned stage-zero image. CI runs it
-  only in the nightly run, so run it locally before pushing a change to
-  compiler sources.
+  only in the nightly run, so run it locally once before a pull request
+  that changes compiler sources lands, on its final commit.
 - A pull request and the merge queue run only `.github/workflows/checks.yml`:
   the author checks, the CI coverage map and C formatting. It takes seconds,
   builds nothing, and is the `required-ci` status. The local run is what shows
@@ -434,5 +434,9 @@ rather than leaving that to be inferred from how long it took, and
 
 The first full test run in a helper-created worktree also starts with the
 originating checkout's suite timings, so its parallel shards are balanced from
-the outset. Run `fixpoint` near completion when compiler sources changed; it is
-a self-hosting verification, not part of the inner edit/check loop.
+the outset. Run `fixpoint` once per pull request that changes compiler sources: on the
+final commit, on one machine. For the commits in between, a normal build and
+the affected suites are enough, since nothing in between ships. Building a
+pinned compiler (`--package-seed`) already includes a fixpoint, so do not run
+another beside it. It is a self-hosting verification, not part of the inner
+edit/check loop.

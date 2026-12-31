@@ -3,6 +3,7 @@
 -- Runtime witnesses resolve application declarations. These are dependencies
 -- of the compiled application, not of the compiler implementation.
 import nupp.compiler.runtime.extensions
+import nupp.compiler.runtime.typewitness
 import nupp.runtime.reflectionshape
 import nupp.internal.metatable
 
@@ -96,11 +97,17 @@ export function installFieldCodec(namespace: any): nil
     fieldcodec.keyed = keyedFieldCodec
 end
 
+--- Installs the witnesses of declared types, whose `reflect` members install the
+--- registry the first time one is asked.
+--- @export
+export function witnesses(namespace: any): nil
+    typewitness.install(namespace, install)
+end
+
 --- Installs the reflection registry and the descriptor protocol.
 --- @export
 export function install(namespace: any): any
-    -- Checking `typewitness` leads back here, so an import would be read half checked.
-    require("nupp.compiler.runtime.typewitness").install(namespace)
+    typewitness.install(namespace, install)
     local api = claim(namespace, "__reflectionApi", {})
     api.extensionKey = extensions.key
     local reflect = claim(namespace, "__reflect", {})

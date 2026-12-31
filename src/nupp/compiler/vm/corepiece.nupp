@@ -25,23 +25,23 @@
 -- A piece keeps none of its semantic graphs: what a link reads of them, their
 -- size against the program's budget, is measured as the piece finishes, and
 -- the graphs are let go with the rest of its lowering.
-local programgraph = require("nupp.compiler.vm.programgraph")
-local semantic = require("nupp.compiler.vm.coregraphverify")
-local contracts = require("nupp.compiler.vm.coregraphcontracts")
-local executable = require("nupp.compiler.vm.coregraphexecutable")
-local executablerows = require("nupp.compiler.vm.executablerows")
-local coretarget = require("nupp.compiler.vm.coretarget")
-local bytecode = require("nupp.compiler.vm.corebytecode")
-local route = require("nupp.compiler.pe.route")
-local definitionkeys = require("nupp.compiler.vm.definitionkeys")
-const {type Facts} = require("nupp.compiler.vm.functiontyping")
-local functiontyping = require("nupp.compiler.vm.functiontyping")
-const genericversions = require("nupp.compiler.vm.genericversions")
-const typedentries = require("nupp.compiler.vm.typedentries")
-const constructionsites = require("nupp.compiler.vm.constructionsites")
-const checkedkinds = require("nupp.compiler.vm.checkedkinds")
-const functionqueries = require("nupp.compiler.queries.functions")
-const {type Before, type Inputs, type Run, type Wanted} = require("nupp.compiler.queries.functions")
+import nupp.compiler.vm.programgraph
+import nupp.compiler.vm.executablerows
+import nupp.compiler.vm.coretarget
+import nupp.compiler.pe.route
+import nupp.compiler.vm.definitionkeys
+import nupp.compiler.vm.functiontyping
+import nupp.compiler.vm.genericversions
+import nupp.compiler.vm.typedentries
+import nupp.compiler.vm.constructionsites
+import nupp.compiler.vm.checkedkinds
+import nupp.compiler.vm.coregraphverify
+import nupp.compiler.vm.coregraphcontracts
+import nupp.compiler.vm.coregraphexecutable
+import nupp.compiler.vm.corebytecode
+import nupp.compiler.queries
+import nupp.compiler.vm.functiontyping.{Facts}
+import nupp.compiler.queries.functions.{Before, Inputs, Run, Wanted}
 
 -- Bumped when a piece's shape or meaning changes. From 4 each owner records how many
 -- values its closures capture, which loading a kept piece checks
@@ -118,8 +118,8 @@ export function program(p: any): any
         runtimeTarget = target,
         profile = route.profile(),
         -- Whether its functions are lowered for the typed interpreter.
-        typed = executable.typedFor(target),
-        admission = contracts.admit(p, VERSION, #p.modules),
+        typed = coregraphexecutable.typedFor(target),
+        admission = coregraphcontracts.admit(p, VERSION, #p.modules),
         owners = owners,
         keys = definitionKeys(p),
         -- By module name, what it publishes once known.
@@ -219,7 +219,7 @@ local function view(
             if known ~= nil then
                 local kind = initializerKind(known)
                 observed[symbol.module] = kind
-                stub.signature = contracts.sign(unit, {kind = "initializer", params = {}, result = kind})
+                stub.signature = coregraphcontracts.sign(unit, {kind = "initializer", params = {}, result = kind})
             end
             catalog[id + 1] = stub
         end
@@ -249,15 +249,15 @@ end
 -- (`corebytecode.functionOperands`).
 local function relocatedOperands(): {[string]: integer}
     local names: {[integer]: string} = {}
-    for _, ids in ipairs({bytecode.opcodeIds(), bytecode.typedIds()}) do
+    for _, ids in ipairs({corebytecode.opcodeIds(), corebytecode.typedIds()}) do
         for name, id in pairs(ids) do
             names[id] = name
         end
     end
     local result: {[string]: integer} = {}
-    for id, operand in pairs(bytecode.functionOperands()) do
+    for id, operand in pairs(corebytecode.functionOperands()) do
         local name = need(names[id], "unnamed relocated opcode")
-        for index, field in ipairs(bytecode.describe(name).fields) do
+        for index, field in ipairs(corebytecode.describe(name).fields) do
             if field.offset == operand.offset and field.bytes == operand.bytes then
                 result[name] = index + 1
             end
@@ -481,14 +481,14 @@ export function prepare(state: any, index: integer): nil
     local module = p.modules[index]
     local owners = state.owners[index]
     local relocated, symbols, byModule, named = frame(state, module, owners)
-    local unit = contracts.open(state.admission, relocated)
+    local unit = coregraphcontracts.open(state.admission, relocated)
     local own = {name = module.name, path = module.path, chunk = 0}
     unit.output.modules[1], unit.modulesByOwner[module.chunk] = own, own
     unit.output.entry = 0
     local graphs: {any} = {}
     for at, owner in ipairs(owners) do
         graphs[at] = programgraph.ownerGraph(p, owner, state.profile)
-        contracts.enter(unit, owner, graphs[at])
+        coregraphcontracts.enter(unit, owner, graphs[at])
     end
     -- This is the authoritative source-side gate, as `normalize` holds it.
     local expected = 0
@@ -497,7 +497,7 @@ export function prepare(state: any, index: integer): nil
         expected += #(state.admission.sitesByOwner[owner.id] or {})
     end
     for at, owner in ipairs(owners) do
-        contracts.contract(unit, at, owner, graphs[at])
+        coregraphcontracts.contract(unit, at, owner, graphs[at])
     end
     need(unit.foundRequires == expected, "checked require graph is incomplete")
     local typing: Typed? = nil
@@ -564,7 +564,7 @@ end
 export function initialize(state: any, index: integer, results: {[string]: string}?): string
     local prepared = need(state.started[index], "module piece has not been prepared")
     local early = view(state, prepared.unit, prepared.symbols, prepared.byModule, results)
-    local published = contracts.settle(
+    local published = coregraphcontracts.settle(
         prepared.unit,
         1,
         early
@@ -633,7 +633,7 @@ local function typingsOf(state: any, started: any, checked: any): {functiontypin
             entries[count + index - 1] = entry
         end
         if symbol.offer ~= nil then
-            symbol.signature = contracts.sign(started.unit, {
+            symbol.signature = coregraphcontracts.sign(started.unit, {
                 kind = "callable",
                 params = symbol.offer.params,
                 result = symbol.offer.result
@@ -814,9 +814,11 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
     state.started[index] = nil
     local unit, symbols, definitions = started.unit, started.symbols, started.definitions
     local checked, observed = view(state, unit, symbols, started.byModule)
-    local kinds: {string} = {semantic.resultKind(unit.output.graphs[1], {kind = "initializer", params = {}}, checked)}
+    local kinds: {
+        string
+    } = {coregraphverify.resultKind(unit.output.graphs[1], {kind = "initializer", params = {}}, checked)}
     for at = 2, #definitions do
-        local settled, kind = pcall(contracts.settle, unit, at, checked)
+        local settled, kind = pcall(coregraphcontracts.settle, unit, at, checked)
         if not settled then
             -- Which function it is says where to look.
             error(
@@ -826,7 +828,7 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
         end
         kinds[at] = kind
     end
-    local measured = semantic.piece(checked, #definitions, kinds)
+    local measured = coregraphverify.piece(checked, #definitions, kinds)
     local typings: {functiontyping.Typing} = started.typed ~= nil and typingsOf(state, started, checked) or {}
     local functions: {any}, placed: {{{integer}}}, run: {{integer}} = {}, {}, {}
     local output = unit.output
@@ -834,7 +836,7 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
 
     local function lower(at: integer): any
         local generic = at > #output.graphs and versions[at - #output.graphs].generic or at
-        local fn = executable.derive(output.graphs[generic], checked, state.runtimeTarget, typings[at])
+        local fn = coregraphexecutable.derive(output.graphs[generic], checked, state.runtimeTarget, typings[at])
 
         return {fn = fn, placed = relocations(fn), runs = runs(typings[at])}
     end
@@ -854,7 +856,7 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
         if reuse.piece ~= nil and reuse.before ~= nil then
             before = {inputs = reuse.before, code = codeOf(reuse.piece, retainInstructionDetails ~= false)}
         end
-        reuse.run = functionqueries.run(started.module.name, wanted, inputs, before, function(name: string): any
+        reuse.run = queries.functions.run(started.module.name, wanted, inputs, before, function(name: string): any
             return lower(assert(places[name]))
         end)
         code = reuse.run.code

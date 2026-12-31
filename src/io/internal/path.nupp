@@ -1,15 +1,13 @@
 @!internal
+import nupp.internal.metatable
+import nupp.io.path.pathtext
+import utf8
+import io.internal.pathtypes
+import io.internal.boundedcache
+import nupp.io.path
 
-local pathTypes = require("io.internal.pathtypes")
-local bounded = require("io.internal.boundedcache")
-local metatable = require("nupp.internal.metatable")
-
-export type Path = pathTypes.Path
-export const Path = pathTypes.Path
-
-const environment = require("nupp.io.path.provider")
-const pathtext = require("nupp.io.path.pathtext")
-const utf8 = require("utf8")
+export type Path = pathtypes.Path
+export const Path = pathtypes.Path
 
 local descriptors: {[any]: any} = metatable.weak("k")
 
@@ -94,7 +92,7 @@ end
 -- it as an argument rather than choosing at compile time, so a machine of either
 -- kind can test both; here it is a constant, which is what lets LuaJIT fold the
 -- branch away.
-local SEPARATOR = environment.sep()
+local SEPARATOR = path.provider.sep()
 local WINDOWS = SEPARATOR == "\\"
 
 -- Shared by the public methods and the interning factory below.
@@ -103,7 +101,7 @@ local joined: function(first: string | Path, count: integer, ...: string | Path)
 local raw: function(text: string): Path
 
 const PATH_CACHE_CAPACITY = 1024
-local pathCache = bounded.create<Path>(PATH_CACHE_CAPACITY)
+local pathCache = boundedcache.create<Path>(PATH_CACHE_CAPACITY)
 
 local application: function(provider: string, root: string, parts: {string}, floor: integer): Path
 
@@ -143,7 +141,7 @@ export function absolute(self: Path): (Path?, string?)
     end
     local text = self:tostring()
     if not pathtext.isAbsolute(text, WINDOWS) then
-        local current, reason = environment.cwd()
+        local current, reason = path.provider.cwd()
         if current == nil then
             return nil, reason
         end
@@ -177,7 +175,7 @@ export function canonicalize(self: Path): (Path?, string?)
     if stored ~= nil and stored.provider == "browser" then
         return nil, "browser storage paths do not support canonicalize"
     end
-    local text, reason = environment.canonicalize(self:tostring())
+    local text, reason = path.provider.canonicalize(self:tostring())
     if text == nil then
         return nil, reason
     end
@@ -271,7 +269,7 @@ raw = function(text: string): Path
         return found
     end
 
-    local value = pathTypes.fromvalidatedtext(text)
+    local value = pathtypes.fromvalidatedtext(text)
     pathCache:put(text, value)
 
     return value
@@ -322,7 +320,7 @@ end
 --- @return a failure reason, when unsuccessful
 --- @export
 export function cwd(): (Path?, string?)
-    local text, reason = environment.cwd()
+    local text, reason = path.provider.cwd()
     if text == nil then
         return nil, reason
     end
@@ -350,7 +348,7 @@ application = function(provider: string, root: string, parts: {string}, floor: i
     else
         text = "opfs:/" .. table.concat(parts, "/")
     end
-    local value = pathTypes.fromvalidatedtext(text)
+    local value = pathtypes.fromvalidatedtext(text)
     descriptors[value] = {provider = provider, root = root, parts = parts, floor = floor,}
 
     return value

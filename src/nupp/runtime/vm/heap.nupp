@@ -22,16 +22,17 @@ The collector (`nupp.runtime.vm.collector`) decides what is freed; this module
 only hands out and takes back. The allocation color is decided here, because
 it depends on where the sweep stands (4.3).
 ]]
+import nupp.runtime.vm.wordset
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.values
+import nupp.runtime.vm.regionpages
+import nupp.runtime.vm.chunkmap
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.allocationsites
+import nupp.runtime.vm.heappages
 
-const native = require("nupp.runtime.vm.intrinsics")
-const sites = require("nupp.runtime.vm.allocationsites")
-const pages = require("nupp.runtime.vm.heappages")
-const wordset = require("nupp.runtime.vm.wordset")
-const arena = require("nupp.runtime.vm.arena")
-const values = require("nupp.runtime.vm.values")
-const objecthash = require("nupp.runtime.vm.objecthash")
-const regionpages = require("nupp.runtime.vm.regionpages")
-const chunkmap = require("nupp.runtime.vm.chunkmap")
+-- Loaded for what it installs.
+local _ = require("nupp.runtime.vm.objecthash")
 
 -- Object kinds, as the header byte compiled code reads.
 export const KIND_FREED: uint64 = 0
@@ -190,7 +191,9 @@ export struct CoreStringTail
 end
 
 export function corestringextent(): uint64
-    local requested = native.sizeOf<Header>() + native.sizeOf<StringBody>() + native.sizeOf<CoreStringTail>()
+    local requested = intrinsics.sizeOf<
+        Header
+    >() + intrinsics.sizeOf<StringBody>() + intrinsics.sizeOf<CoreStringTail>()
     return requested
 end
 
@@ -209,8 +212,8 @@ end
 export function corestringtail(borrows o: Header*): CoreStringTail* borrows (o)
     @unsafe do
         return borrowFrom(
-            native.pointer(
-                native.address(o as voidptr) + native.sizeOf<Header>() + native.sizeOf<StringBody>()
+            intrinsics.pointer(
+                intrinsics.address(o as voidptr) + intrinsics.sizeOf<Header>() + intrinsics.sizeOf<StringBody>()
             ) as CoreStringTail*,
             o
         )
@@ -434,7 +437,7 @@ export const TABLE_FINALIZE: uint64 = 0x80ULL
 
 -- A set table appends its count after the standard table body.
 export function tableSetCount(o: Header*): voidptr
-    return native.pointer(native.address(o as voidptr) + HEADER_BYTES + native.sizeOf<TableBody>())
+    return intrinsics.pointer(intrinsics.address(o as voidptr) + HEADER_BYTES + intrinsics.sizeOf<TableBody>())
 end
 
 --- A record's owned array descriptor and nullable overflow pointer.
@@ -518,7 +521,7 @@ export struct AllocationMetrics
 
     untraced: uint64
     gcNanos: uint64
-    sites: sites.Sites*?
+    sites: allocationsites.Sites*?
 end
 
 --- Snapshot identity (snapshot plan section 4). Objects never move, so an
@@ -752,13 +755,13 @@ const MAX_WORDS: uint64 = 0x1fffffffffffffffULL
 --- The word at index `i` of a vector.
 export function wordAt(v: Words*, i: uint64): uint64
     @unsafe do
-        return native.load64(native.pointer(v.base), native.index(i * 8))
+        return intrinsics.load64(intrinsics.pointer(v.base), intrinsics.index(i * 8))
     end
 end
 
 export function setWordAt(v: Words*, i: uint64, word: uint64): nil
     @unsafe do
-        native.store64(native.pointer(v.base), native.index(i * 8), word)
+        intrinsics.store64(intrinsics.pointer(v.base), intrinsics.index(i * 8), word)
     end
 end
 
@@ -782,13 +785,13 @@ local function wordsGrow(v: Words*, least: uint64): nil
                 capacity = capacity * 2ULL
             end
         end
-        local fresh = pages.mapOrFail(capacity * 8)
+        local fresh = heappages.mapOrFail(capacity * 8)
         local i: uint64 = 0
         while i < v.count do
-            native.store64(native.pointer(fresh), native.index(i * 8), wordAt(v, i))
+            intrinsics.store64(intrinsics.pointer(fresh), intrinsics.index(i * 8), wordAt(v, i))
             i = i + 1
         end
-        pages.unmapAt(v.base, v.capacity * 8)
+        heappages.unmapAt(v.base, v.capacity * 8)
         v.base = fresh
         v.capacity = capacity
     end
@@ -830,7 +833,7 @@ end
 
 export function wordsRelease(v: Words*): nil
     @unsafe do
-        pages.unmapAt(v.base, v.capacity * 8)
+        heappages.unmapAt(v.base, v.capacity * 8)
         v.base = 0
         v.count = 0
         v.capacity = 0
@@ -883,7 +886,7 @@ end
 
 export function classAt(borrows h: Heap*, i: uint64): SizeClass* borrows (h)
     @unsafe do
-        return borrowFrom(native.pointer(h.classes + i * native.sizeOf<SizeClass>()) as SizeClass*, h)
+        return borrowFrom(intrinsics.pointer(h.classes + i * intrinsics.sizeOf<SizeClass>()) as SizeClass*, h)
     end
 end
 
@@ -893,7 +896,9 @@ export function classFor(h: Heap*, bytes: uint64, kind: uint64): uint64
         if bytes > LARGEST_SLOT then
             return CLASS_LARGE
         end
-        local class = native.word(native.load8(native.pointer(h.classOf), native.index((bytes + 15) >> 4)))
+        local class = intrinsics.word(
+            intrinsics.load8(intrinsics.pointer(h.classOf), intrinsics.index((bytes + 15) >> 4))
+        )
         if (UNTRACED_KINDS >> kind) & 1ULL ~= 0ULL then
             return class + CLASS_COUNT
         end
@@ -909,7 +914,7 @@ end
 --- comes to hold.
 export function zeroWords(borrows a: arena.Arena*): Words* borrows (a)
     @unsafe do
-        local raw = arena.alloc(a, native.sizeOf<Words>(), native.alignmentOf<Words>())
+        local raw = arena.alloc(a, intrinsics.sizeOf<Words>(), intrinsics.alignmentOf<Words>())
         if raw == nil then
             error("heap: the arena is full")
         end
@@ -919,7 +924,7 @@ end
 
 local function zeroSet(borrows a: arena.Arena*): wordset.WordSet* borrows (a)
     @unsafe do
-        local raw = arena.alloc(a, native.sizeOf<wordset.WordSet>(), native.alignmentOf<wordset.WordSet>())
+        local raw = arena.alloc(a, intrinsics.sizeOf<wordset.WordSet>(), intrinsics.alignmentOf<wordset.WordSet>())
         if raw == nil then
             error("heap: the arena is full")
         end
@@ -929,7 +934,7 @@ end
 
 local function zeroIndex(borrows a: arena.Arena*, kind: uint64): WeakIndex* borrows (a)
     @unsafe do
-        local raw = arena.alloc(a, native.sizeOf<WeakIndex>(), native.alignmentOf<WeakIndex>())
+        local raw = arena.alloc(a, intrinsics.sizeOf<WeakIndex>(), intrinsics.alignmentOf<WeakIndex>())
         if raw == nil then
             error("heap: the arena is full")
         end
@@ -944,24 +949,28 @@ end
 --- heap mapped; the arena takes back the rest when it closes.
 export function create(borrows a: arena.Arena*): Heap* borrows (a)
     @unsafe do
-        local raw = arena.alloc(a, native.sizeOf<Heap>(), native.alignmentOf<Heap>())
-        local classes = arena.alloc(a, ALL_CLASSES * native.sizeOf<SizeClass>(), native.alignmentOf<SizeClass>())
+        local raw = arena.alloc(a, intrinsics.sizeOf<Heap>(), intrinsics.alignmentOf<Heap>())
+        local classes = arena.alloc(
+            a,
+            ALL_CLASSES * intrinsics.sizeOf<SizeClass>(),
+            intrinsics.alignmentOf<SizeClass>()
+        )
         local lookup = arena.alloc(
             a,
-            ((LARGEST_SLOT >> 4) + 1) * native.sizeOf<ClassByte>(),
-            native.alignmentOf<ClassByte>()
+            ((LARGEST_SLOT >> 4) + 1) * intrinsics.sizeOf<ClassByte>(),
+            intrinsics.alignmentOf<ClassByte>()
         )
         local arrayPools = arena.alloc(
             a,
-            ARRAY_POOL_CLASSES * native.sizeOf<ArrayPoolSlot>(),
-            native.alignmentOf<ArrayPoolSlot>()
+            ARRAY_POOL_CLASSES * intrinsics.sizeOf<ArrayPoolSlot>(),
+            intrinsics.alignmentOf<ArrayPoolSlot>()
         )
         local listedPools = arena.alloc(
             a,
-            LISTED_POOL_CLASSES * native.sizeOf<ArrayPoolSlot>(),
-            native.alignmentOf<ArrayPoolSlot>()
+            LISTED_POOL_CLASSES * intrinsics.sizeOf<ArrayPoolSlot>(),
+            intrinsics.alignmentOf<ArrayPoolSlot>()
         )
-        local stats = arena.alloc(a, native.sizeOf<Stats>(), native.alignmentOf<Stats>())
+        local stats = arena.alloc(a, intrinsics.sizeOf<Stats>(), intrinsics.alignmentOf<Stats>())
         if raw == nil or classes == nil or lookup == nil or stats == nil or arrayPools == nil or listedPools == nil then
             error("heap: the arena is full")
         end
@@ -972,12 +981,12 @@ export function create(borrows a: arena.Arena*): Heap* borrows (a)
         end
         h.stringIndex = zeroIndex(a, KIND_STR)
         h.integerIndex = zeroIndex(a, KIND_INTEGER)
-        h.classes = native.address(classes)
-        h.classOf = native.address(lookup)
+        h.classes = intrinsics.address(classes)
+        h.classOf = intrinsics.address(lookup)
         h.stats = stats as Stats*
         h.grayPool = pool
-        h.arrayPools = native.address(arrayPools)
-        h.listedPools = native.address(listedPools)
+        h.arrayPools = intrinsics.address(arrayPools)
+        h.listedPools = intrinsics.address(listedPools)
         h.recordExtraPool = 0ULL
         h.chunks = zeroWords(a)
         h.chunkMap = 0ULL
@@ -1029,7 +1038,7 @@ export function create(borrows a: arena.Arena*): Heap* borrows (a)
             while classBytes(class) < k * 16 do
                 class = class + 1
             end
-            (native.offset(native.pointer(h.classOf), native.index(k)) as ClassByte*).value = class
+            (intrinsics.offset(intrinsics.pointer(h.classOf), intrinsics.index(k)) as ClassByte*).value = class
             k = k + 1
         end
 
@@ -1039,8 +1048,8 @@ end
 
 export function enableAllocationMetrics(h: Heap*, a: arena.Arena*): nil
     @unsafe do
-        local bytes = native.sizeOf<AllocationMetrics>() + OBJECT_KIND_COUNT * native.sizeOf<AllocationKind>()
-        local block = arena.alloc(a, bytes, native.alignmentOf<AllocationMetrics>())
+        local bytes = intrinsics.sizeOf<AllocationMetrics>() + OBJECT_KIND_COUNT * intrinsics.sizeOf<AllocationKind>()
+        local block = arena.alloc(a, bytes, intrinsics.alignmentOf<AllocationMetrics>())
         if block == nil then
             error("heap: the arena is full")
         end
@@ -1053,9 +1062,9 @@ export function allocationKind(metrics: AllocationMetrics*, kind: uint64): Alloc
         if kind >= OBJECT_KIND_COUNT then
             kind = 0ULL
         end
-        local offset = native.sizeOf<AllocationMetrics>() + kind * native.sizeOf<AllocationKind>()
-        local address = native.address(metrics as voidptr)
-        return native.pointer(address + offset) as AllocationKind*
+        local offset = intrinsics.sizeOf<AllocationMetrics>() + kind * intrinsics.sizeOf<AllocationKind>()
+        local address = intrinsics.address(metrics as voidptr)
+        return intrinsics.pointer(address + offset) as AllocationKind*
     end
 end
 
@@ -1066,7 +1075,7 @@ local function releaseLarge(h: Heap*): nil
             local header = wordAt(h.large, i)
             if header ~= 0 then
                 local base = header - LARGE_PREFIX
-                pages.unmapAt(base, native.load64(native.pointer(base), 8))
+                heappages.unmapAt(base, intrinsics.load64(intrinsics.pointer(base), 8))
             end
             i = i + 1
         end
@@ -1077,7 +1086,7 @@ local function releaseTracking(tracking: Tracking*): nil
     @unsafe do
         local i: uint64 = 0ULL
         while i < tracking.blocks.count do
-            pages.unmapAt(wordAt(tracking.blocks, i), CARD_BLOCK_BYTES)
+            heappages.unmapAt(wordAt(tracking.blocks, i), CARD_BLOCK_BYTES)
             i = i + 1ULL
         end
         wordsRelease(tracking.blocks)
@@ -1100,8 +1109,8 @@ export function destroy(h: Heap*): nil
         -- Counts a failed `enableIdentity` mapped are released here too.
         local i: uint64 = 0
         while i < h.chunks.count do
-            local chunk = native.pointer(wordAt(h.chunks, i)) as ChunkHeader*
-            pages.unmapAt(chunk.counts, (chunk.slotCount as uint64) * 4ULL)
+            local chunk = intrinsics.pointer(wordAt(h.chunks, i)) as ChunkHeader*
+            heappages.unmapAt(chunk.counts, (chunk.slotCount as uint64) * 4ULL)
             i = i + 1
         end
         i = 0
@@ -1114,7 +1123,7 @@ export function destroy(h: Heap*): nil
             releaseTracking(tracking)
         end
         while i < h.regions.count do
-            pages.unmapAt(wordAt(h.regions, i), wordAt(h.regions, i + 1))
+            heappages.unmapAt(wordAt(h.regions, i), wordAt(h.regions, i + 1))
             i = i + 2
         end
         wordsRelease(h.chunks)
@@ -1139,12 +1148,12 @@ export function destroy(h: Heap*): nil
         end
         i = 0
         while i < ARRAY_POOL_CLASSES do
-            local address = native.load64(
-                native.pointer(h.arrayPools),
-                native.index(i * native.sizeOf<ArrayPoolSlot>())
+            local address = intrinsics.load64(
+                intrinsics.pointer(h.arrayPools),
+                intrinsics.index(i * intrinsics.sizeOf<ArrayPoolSlot>())
             )
             if address ~= 0ULL then
-                arena.destroyWordPool(native.pointer(address) as arena.WordPool*)
+                arena.destroyWordPool(intrinsics.pointer(address) as arena.WordPool*)
             end
             i = i + 1ULL
         end
@@ -1166,7 +1175,7 @@ end
 --- Maps `bytes` that the heap keeps until `destroy`, a multiple of any page.
 local function mapKept(h: Heap*, bytes: uint64): uint64
     @unsafe do
-        local base = pages.mapOrFail(bytes)
+        local base = heappages.mapOrFail(bytes)
         wordsPush(h.regions, base)
         wordsPush(h.regions, bytes)
 
@@ -1195,7 +1204,7 @@ end
 export function mapCounts(chunk: ChunkHeader*): nil
     @unsafe do
         if chunk.counts == 0ULL then
-            chunk.counts = pages.mapOrFail((chunk.slotCount as uint64) * 4ULL)
+            chunk.counts = heappages.mapOrFail((chunk.slotCount as uint64) * 4ULL)
         end
     end
 end
@@ -1204,7 +1213,7 @@ end
 local function countAt(address: uint64): uint64
     @unsafe do
         local base = address & ~CHUNK_MASK
-        local chunk = native.pointer(base) as ChunkHeader*
+        local chunk = intrinsics.pointer(base) as ChunkHeader*
         local slot = (address - base - CHUNK_HEADER_BYTES) // (chunk.slotSize as uint64)
 
         return chunk.counts + slot * 4ULL
@@ -1218,13 +1227,13 @@ end
 
 local function loadCount(at: uint64): uint64
     @unsafe do
-        return (native.pointer(at) as ReuseCount*).value as uint64
+        return (intrinsics.pointer(at) as ReuseCount*).value as uint64
     end
 end
 
 local function storeCount(at: uint64, count: uint64): nil
     @unsafe do
-        (native.pointer(at) as ReuseCount*).value = count
+        (intrinsics.pointer(at) as ReuseCount*).value = count
     end
 end
 
@@ -1250,7 +1259,7 @@ export function mapCards(tracking: Tracking*, chunk: ChunkHeader*): nil
             return
         end
         if tracking.limit - tracking.cursor < SNAPSHOT_CARD_BYTES then
-            local block = pages.mapOrFail(CARD_BLOCK_BYTES)
+            local block = heappages.mapOrFail(CARD_BLOCK_BYTES)
             wordsPush(tracking.blocks, block)
             tracking.cursor = block
             tracking.limit = block + CARD_BLOCK_BYTES
@@ -1261,13 +1270,17 @@ export function mapCards(tracking: Tracking*, chunk: ChunkHeader*): nil
 end
 
 local function markLarge(address: uint64): nil
-    @unsafe native.store8(native.pointer(address - LARGE_PREFIX + LARGE_CARD), 0, 1ULL)
+    @unsafe intrinsics.store8(intrinsics.pointer(address - LARGE_PREFIX + LARGE_CARD), 0, 1ULL)
 end
 
 local function markSlot(address: uint64): nil
     @unsafe do
-        local chunk = native.pointer(address & ~CHUNK_MASK) as ChunkHeader*
-        native.store8(native.pointer(chunk.cards), native.index((address & CHUNK_MASK) >> SNAPSHOT_CARD_SHIFT), 1ULL)
+        local chunk = intrinsics.pointer(address & ~CHUNK_MASK) as ChunkHeader*
+        intrinsics.store8(
+            intrinsics.pointer(chunk.cards),
+            intrinsics.index((address & CHUNK_MASK) >> SNAPSHOT_CARD_SHIFT),
+            1ULL
+        )
     end
 end
 
@@ -1279,7 +1292,7 @@ export function markCard(o: Header*): nil
         if class == CLASS_STACKED then
             return
         end
-        local address = native.address(o as voidptr)
+        local address = intrinsics.address(o as voidptr)
         if class == CLASS_LARGE then
             markLarge(address)
         else
@@ -1308,15 +1321,15 @@ local function mapChunk(h: Heap*, base: uint64, class: uint64): nil
         if h.chunkMap == 0ULL then
             h.chunkMap = mapKept(h, chunkmap.LEVEL_BYTES)
         end
-        local place = native.pointer(chunkmap.leafAt(h.chunkMap, base))
-        if native.load64(place, 0) == 0ULL then
-            native.store64(place, 0, mapKept(h, chunkmap.LEVEL_BYTES))
+        local place = intrinsics.pointer(chunkmap.leafAt(h.chunkMap, base))
+        if intrinsics.load64(place, 0) == 0ULL then
+            intrinsics.store64(place, 0, mapKept(h, chunkmap.LEVEL_BYTES))
         end
         local word = chunkmap.TRACED
         if class >= CLASS_COUNT then
             word = takeStates(h)
         end
-        native.store64(native.pointer(chunkmap.wordAt(native.load64(place, 0), base)), 0, word)
+        intrinsics.store64(intrinsics.pointer(chunkmap.wordAt(intrinsics.load64(place, 0), base)), 0, word)
     end
 end
 
@@ -1325,13 +1338,13 @@ local function newChunk(h: Heap*, class: uint64): nil
     @unsafe do
         local c = classAt(h, class)
         if c.chunk ~= 0 then
-            local old = native.pointer(c.chunk) as ChunkHeader*
+            local old = intrinsics.pointer(c.chunk) as ChunkHeader*
             old.used = old.slotCount
         end
         local base = carveChunk(h)
         mapChunk(h, base, class)
         local slot = c.slotBytes
-        local chunk = native.pointer(base) as ChunkHeader*
+        local chunk = intrinsics.pointer(base) as ChunkHeader*
         chunk.sizeClass = class
         chunk.slotSize = slot
         chunk.slotCount = (CHUNK_BYTES - CHUNK_HEADER_BYTES) // slot
@@ -1359,7 +1372,7 @@ end
 --- look no further, so a chunk's untouched tail stays untouched.
 export function chunkUsed(h: Heap*, base: uint64): uint64
     @unsafe do
-        local chunk = native.pointer(base) as ChunkHeader*
+        local chunk = intrinsics.pointer(base) as ChunkHeader*
         local c = classAt(h, chunk.sizeClass as uint64)
         if c.chunk == base then
             return (c.cursor - base - CHUNK_HEADER_BYTES) // c.slotBytes
@@ -1379,9 +1392,9 @@ export function identityOf(h: Heap*, o: Header*): uint64
         if identity == nil then
             error("heap: snapshot identity is off")
         end
-        local address = native.address(o as voidptr)
+        local address = intrinsics.address(o as voidptr)
         if (o.sizeClass as uint64) == CLASS_LARGE then
-            return wordAt(identity.largeSerials, native.load64(native.pointer(address - LARGE_PREFIX), 0))
+            return wordAt(identity.largeSerials, intrinsics.load64(intrinsics.pointer(address - LARGE_PREFIX), 0))
         end
 
         return loadCount(countAt(address))
@@ -1395,7 +1408,7 @@ export function setIdentityCount(h: Heap*, o: Header*, count: uint64): nil
         if identity == nil or (o.sizeClass as uint64) == CLASS_LARGE or count > COUNT_LIMIT then
             error("heap: no reuse count to set")
         end
-        storeCount(countAt(native.address(o as voidptr)), count)
+        storeCount(countAt(intrinsics.address(o as voidptr)), count)
     end
 end
 
@@ -1412,7 +1425,7 @@ local function colorAt(h: Heap*, header: uint64, class: uint64): uint64
             return COLOR_BLACK
         end
         local base = header & ~CHUNK_MASK
-        local chunk = native.pointer(base) as ChunkHeader*
+        local chunk = intrinsics.pointer(base) as ChunkHeader*
         local index = chunk.index as uint64
         if index < h.sweepChunk then
             return COLOR_WHITE
@@ -1432,10 +1445,10 @@ local function allocLarge(h: Heap*, size: uint64): uint64
         if size > MAXIMUM - LARGE_PREFIX then
             error("heap: large object extent overflows")
         end
-        local bytes = pages.pageRound(size + LARGE_PREFIX)
-        local base = pages.mapOrFail(bytes)
-        native.store64(native.pointer(base), 0, h.large.count)
-        native.store64(native.pointer(base), 8, bytes)
+        local bytes = heappages.pageRound(size + LARGE_PREFIX)
+        local base = heappages.mapOrFail(bytes)
+        intrinsics.store64(intrinsics.pointer(base), 0, h.large.count)
+        intrinsics.store64(intrinsics.pointer(base), 8, bytes)
         local header = base + LARGE_PREFIX
         local identity = h.identity
         if identity ~= nil then
@@ -1466,7 +1479,7 @@ end
 
 --- Whether a sweep in progress has yet to reach the object `o`.
 export function awaitsSweep(h: Heap*, o: Header*): boolean
-    return @unsafe colorAt(h, native.address(o as voidptr), o.sizeClass as uint64) == COLOR_BLACK
+    return @unsafe colorAt(h, intrinsics.address(o as voidptr), o.sizeClass as uint64) == COLOR_BLACK
 end
 
 --- The age of the object at `address`: its header's flags, or its state, whose bits
@@ -1478,7 +1491,7 @@ export function ageAt(h: Heap*, address: uint64): uint64
             return chunkmap.load(state)
         end
 
-        return (native.pointer(address) as Header*).flags as uint64
+        return (intrinsics.pointer(address) as Header*).flags as uint64
     end
 end
 
@@ -1489,7 +1502,7 @@ export function setAgeAt(h: Heap*, address: uint64, bits: uint64): nil
         if state ~= 0ULL then
             chunkmap.store(state, bits)
         else
-            (native.pointer(address) as Header*).flags = bits
+            (intrinsics.pointer(address) as Header*).flags = bits
         end
     end
 end
@@ -1497,7 +1510,7 @@ end
 --- The color of `o`. An untraced object is never gray.
 export function colorOf(h: Heap*, o: Header*): uint64
     @unsafe do
-        local state = chunkmap.stateAt(h.chunkMap, native.address(o as voidptr))
+        local state = chunkmap.stateAt(h.chunkMap, intrinsics.address(o as voidptr))
         if state == 0ULL then
             return o.color as uint64
         end
@@ -1516,7 +1529,7 @@ local function takeSlot(h: Heap*, class: uint64): uint64
         local c = classAt(h, class)
         local free = c.free
         if free ~= 0 then
-            c.free = (native.pointer(free) as Header*).auxPtr
+            c.free = (intrinsics.pointer(free) as Header*).auxPtr
             local identity = h.identity
             if identity ~= nil then
                 bumpCount(identity, free)
@@ -1567,7 +1580,7 @@ end
 local function roundedSlotBytes(h: Heap*, address: uint64, class: uint64): uint64
     @unsafe do
         if class == CLASS_LARGE then
-            return native.load64(native.pointer(address - LARGE_PREFIX), 8)
+            return intrinsics.load64(intrinsics.pointer(address - LARGE_PREFIX), 8)
         end
         return classAt(h, class).slotBytes
     end
@@ -1605,13 +1618,13 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         local rounded: uint64 = 0ULL
         local metrics = h.allocationMetrics
         if metrics ~= nil then
-            kindAddress = native.address(allocationKind(metrics, kind) as voidptr)
+            kindAddress = intrinsics.address(allocationKind(metrics, kind) as voidptr)
             if class ~= CLASS_LARGE then
                 rounded = classAt(h, class).slotBytes
             end
             local profile = metrics.sites
             if profile ~= nil then
-                siteAddress = sites.reserve(profile, kind)
+                siteAddress = allocationsites.reserve(profile, kind)
             end
         end
         local header: uint64 = 0
@@ -1620,7 +1633,7 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         else
             header = takeSlot(h, class)
         end
-        local o = native.pointer(header) as Header*
+        local o = intrinsics.pointer(header) as Header*
         o.kind = kind
         o.color = colorAt(h, header, class)
         o.sizeClass = class
@@ -1636,14 +1649,14 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         h.stats.allocated = h.stats.allocated + 1
         if kindAddress ~= 0ULL then
             if class == CLASS_LARGE then
-                rounded = native.load64(native.pointer(header - LARGE_PREFIX), 8)
+                rounded = intrinsics.load64(intrinsics.pointer(header - LARGE_PREFIX), 8)
             end
-            local row = native.pointer(kindAddress) as AllocationKind*
+            local row = intrinsics.pointer(kindAddress) as AllocationKind*
             row.objects = row.objects + 1ULL
             row.requestedBytes = row.requestedBytes + size
             row.slotBytes = row.slotBytes + rounded
             if siteAddress ~= 0ULL then
-                local site = native.pointer(siteAddress) as sites.Site*
+                local site = intrinsics.pointer(siteAddress) as allocationsites.Site*
                 site.objects = site.objects + 1ULL
                 site.requested = site.requested + size
                 site.rounded = site.rounded + rounded
@@ -1652,13 +1665,13 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         -- Young until two minor collections pass it (Decision 20).
         if listed then
             local list = h.young
-            native.store64(native.pointer(list.base), native.index(list.count * 8ULL), header)
+            intrinsics.store64(intrinsics.pointer(list.base), intrinsics.index(list.count * 8ULL), header)
             list.count = list.count + 1ULL
         end
         -- The library call that runs has the first claim.
         if lent then
             local list = h.lent
-            native.store64(native.pointer(list.base), native.index(list.count * 8ULL), header)
+            intrinsics.store64(intrinsics.pointer(list.base), intrinsics.index(list.count * 8ULL), header)
             list.count = list.count + 1ULL
         end
 
@@ -1670,7 +1683,7 @@ end
 --- `Heap::account_resize` does: growth is allocation debt. An owner that is no heap,
 --- a table on a data stack (nupp.runtime.core.framedbacking), counts nothing.
 export function accountResize(h: Heap*, before: uint64, after: uint64): nil
-    if native.address(h as voidptr) & 1ULL ~= 0ULL then
+    if intrinsics.address(h as voidptr) & 1ULL ~= 0ULL then
         return
     end
     @unsafe do
@@ -1713,10 +1726,10 @@ export function retire(h: Heap*, o: Header*): nil
         local tracking = h.tracking
         if tracking ~= nil and (h.marking as uint64) & MARKING_CARDS ~= 0ULL then
             -- `reservereleased` made the room, so this maps nothing.
-            wordsPush(tracking.freed, native.address(o as voidptr))
+            wordsPush(tracking.freed, intrinsics.address(o as voidptr))
             wordsPush(tracking.freed, identityOf(h, o))
         end
-        local state = chunkmap.stateAt(h.chunkMap, native.address(o as voidptr))
+        local state = chunkmap.stateAt(h.chunkMap, intrinsics.address(o as voidptr))
         if state ~= 0ULL then
             chunkmap.store(state, 0ULL)
         end
@@ -1731,7 +1744,7 @@ end
 --- tombstone that is never reused.
 export function recycle(h: Heap*, o: Header*): nil
     @unsafe do
-        local address = native.address(o as voidptr)
+        local address = intrinsics.address(o as voidptr)
         o.auxLen = 0
         if h.stress or h.quarantine then
             o.flags = F_TOMBSTONE
@@ -1751,9 +1764,9 @@ export function recycle(h: Heap*, o: Header*): nil
         end
         if class == CLASS_LARGE then
             local base = address - LARGE_PREFIX
-            setWordAt(h.large, native.load64(native.pointer(base), 0), 0)
+            setWordAt(h.large, intrinsics.load64(intrinsics.pointer(base), 0), 0)
             wordset.remove(h.largeSet, address)
-            pages.unmapAt(base, native.load64(native.pointer(base), 8))
+            heappages.unmapAt(base, intrinsics.load64(intrinsics.pointer(base), 8))
             return
         end
         local c = classAt(h, class)
@@ -1778,7 +1791,7 @@ export function compactLarge(h: Heap*): nil
             local header = wordAt(h.large, i)
             if header ~= 0 then
                 setWordAt(h.large, kept, header)
-                native.store64(native.pointer(header - LARGE_PREFIX), 0, kept)
+                intrinsics.store64(intrinsics.pointer(header - LARGE_PREFIX), 0, kept)
                 local identity = h.identity
                 if identity ~= nil then
                     setWordAt(identity.largeSerials, kept, wordAt(identity.largeSerials, i))
@@ -1806,13 +1819,13 @@ export function isLiveSlot(h: Heap*, address: uint64): boolean
         local word = chunkmap.chunkWord(h.chunkMap, address)
         if word == 0ULL then
             return wordset.has(h.largeSet, address)
-                and (native.pointer(address) as Header*).kind as uint64 ~= KIND_FREED
+                and (intrinsics.pointer(address) as Header*).kind as uint64 ~= KIND_FREED
         end
         local base = address & ~CHUNK_MASK
         if address < base + CHUNK_HEADER_BYTES then
             return false
         end
-        local chunk = native.pointer(base) as ChunkHeader*
+        local chunk = intrinsics.pointer(base) as ChunkHeader*
         local offset = address - base - CHUNK_HEADER_BYTES
         local slot = chunk.slotSize as uint64
         if offset % slot ~= 0 or offset // slot >= chunkUsed(h, base) then
@@ -1822,14 +1835,14 @@ export function isLiveSlot(h: Heap*, address: uint64): boolean
             return chunkmap.load(chunkmap.stateIn(word, address)) & chunkmap.LIVE ~= 0ULL
         end
 
-        return (native.pointer(address) as Header*).kind as uint64 ~= KIND_FREED
+        return (intrinsics.pointer(address) as Header*).kind as uint64 ~= KIND_FREED
     end
 end
 
 --- The header behind an object value.
 export function objectHeader(value: uint64): Header*
     @unsafe do
-        return native.pointer(value & values.PAYLOAD) as Header*
+        return intrinsics.pointer(value & values.PAYLOAD) as Header*
     end
 end
 
@@ -1843,7 +1856,7 @@ end
 --- The value of an object.
 export function objectValue(o: Header*): uint64
     @unsafe do
-        return values.TAG_OBJ | native.address(o as voidptr)
+        return values.TAG_OBJ | intrinsics.address(o as voidptr)
     end
 end
 
@@ -1853,20 +1866,24 @@ end
 export function grayPush(h: Heap*, o: Header*): nil
     @unsafe do
         local top = h.gray
-        if top == 0 or (native.pointer(top) as Segment*).count == SEGMENT_WORDS then
+        if top == 0 or (intrinsics.pointer(top) as Segment*).count == SEGMENT_WORDS then
             local raw = arena.take(h.grayPool)
             if raw == nil then
                 error("heap: no room for the gray stack")
             end
-            local fresh = native.address(raw)
-            local segment = native.pointer(fresh) as Segment*
+            local fresh = intrinsics.address(raw)
+            local segment = intrinsics.pointer(fresh) as Segment*
             segment.previous = top
             segment.count = 0
             h.gray = fresh
             top = fresh
         end
-        local segment = native.pointer(top) as Segment*
-        native.store64(native.pointer(top), native.index(16 + segment.count * 8), native.address(o as voidptr))
+        local segment = intrinsics.pointer(top) as Segment*
+        intrinsics.store64(
+            intrinsics.pointer(top),
+            intrinsics.index(16 + segment.count * 8),
+            intrinsics.address(o as voidptr)
+        )
         segment.count = segment.count + 1
     end
 end
@@ -1876,13 +1893,13 @@ export function grayPop(h: Heap*): uint64
     @unsafe do
         while h.gray ~= 0 do
             local top = h.gray
-            local segment = native.pointer(top) as Segment*
+            local segment = intrinsics.pointer(top) as Segment*
             if segment.count > 0 then
                 segment.count = segment.count - 1
-                return native.load64(native.pointer(top), native.index(16 + segment.count * 8))
+                return intrinsics.load64(intrinsics.pointer(top), intrinsics.index(16 + segment.count * 8))
             end
             h.gray = segment.previous
-            arena.give(h.grayPool, native.pointer(top))
+            arena.give(h.grayPool, intrinsics.pointer(top))
         end
         return 0
     end
@@ -1892,7 +1909,7 @@ export function grayEmpty(h: Heap*): boolean
     @unsafe do
         local top = h.gray
         while top ~= 0 do
-            local segment = native.pointer(top) as Segment*
+            local segment = intrinsics.pointer(top) as Segment*
             if segment.count > 0 then
                 return false
             end

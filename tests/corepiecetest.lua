@@ -16,13 +16,15 @@ export function double(value: integer): integer return value * 2 end
 export function triple(value: integer): integer return value * 3 end
 export record Counter
     value: integer
-    constructor(self, value: integer)
-        self.value = value
-    end
-    function bump(self, by: integer): integer
-        self.value = self.value + by
-        return self.value
-    end
+end
+
+function Counter.constructor(self, value: integer)
+    self.value = value
+end
+
+function Counter.bump(self, by: integer): integer
+    self.value = self.value + by
+    return self.value
 end
 ]]
 
@@ -516,12 +518,13 @@ end
 
 function M.unannotatedImportedMethodsRetainTheirOpenResultSummary()
     local alpha = ALPHA:gsub(
-        "    function bump",
+        "function Counter%.bump",
         [[
-    function touch(self, by: integer, optional: integer?)
-        self.value = self.value + by
-    end
-    function bump]],
+function Counter.touch(self, by: integer, optional: integer?)
+    self.value = self.value + by
+end
+
+function Counter.bump]],
         1
     )
     local fixtures = sources(alpha)
@@ -653,8 +656,8 @@ function M.linkingHoldsSymbolsToTheirTargets()
     local renamed = alone(ALPHA:gsub("bump", "raise"))
     local retyped = alone(
         ALPHA:gsub(
-            "function bump%(self, by: integer%): integer",
-            "function bump(self, by: integer, more: integer): integer"
+            "function Counter%.bump%(self, by: integer%): integer",
+            "function Counter.bump(self, by: integer, more: integer): integer"
         )
     )
 
@@ -770,11 +773,13 @@ export function total(n: integer): integer
 end
 local record File
     id: integer
-    constructor(self, id: integer): affine(File, File.destroy)
-        self.id = id
-    end
-    function destroy(takes self): nil
-    end
+end
+
+function File.constructor(self, id: integer): affine(File, File.destroy)
+    self.id = id
+end
+
+function File.destroy(takes self): nil
 end
 export function scaled(n: integer): integer
     local file = File(n)
@@ -984,13 +989,15 @@ export function total<T is number>(items: {T}, start: T): T
 end
 export record Box<T is number>
     items: {T}
-    function sum(self, start: T): T
-        local held = start
-        for _, item in ipairs(self.items) do
-            held = held + item
-        end
-        return held
+end
+
+function Box.sum(self, start: T): T
+    local held = start
+    for _, item in ipairs(self.items) do
+        held = held + item
     end
+
+    return held
 end
 ]]
 

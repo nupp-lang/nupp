@@ -11,14 +11,14 @@ spelling alone. Where the name an import would bind is already used for somethin
 else, the module's parent is imported and the path written from there. A call it
 cannot rewrite is reported and left as it is.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local importplan = require("nupp.compiler.check.importplan")
-local lexer = require("nupp.compiler.syntax.lexer")
-local migrate = require("nupp.tools.migrate")
-local parser = require("nupp.compiler.syntax.parser")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
+import nupp.compiler.syntax.cst
+import nupp.compiler.check.importplan
+import nupp.compiler.syntax.lexer
+import nupp.tools.migrate
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.diagnostic
+import nupp.compiler.check
 
 local type Token = lexer.Token
 
@@ -38,6 +38,22 @@ end
 
 local function parentOf(path: string): string?
     return path:match("^(.*)%.[^.]+$")
+end
+
+-- The libraries every file has in scope, which no import names.
+local BUILT_IN: {
+    [string]: boolean
+} = {coroutine = true, debug = true, io = true, math = true, os = true, string = true, table = true,}
+
+-- Whether `node` calls `pcall` or `xpcall`, whose arguments run guarded.
+local function guards(node: any): boolean
+    if node.kind ~= "call" or node.obj.kind ~= "name" or node.obj.token.missing then
+        return false
+    end
+    local name = node.obj.token.text
+    local definition: any = node.obj.token.definition
+
+    return (name == "pcall" or name == "xpcall") and not (definition and definition.lexical)
 end
 
 -- The literal path `node` requires, and whether it calls the global `require` at
@@ -73,12 +89,13 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
     if #result.errors > 0 then
         return nil, result.errors[1].message, result.errors[1]
     end
-    require("nupp.compiler.check").check(result, path, env)
-    local warnings: {diagnosticMod.Diagnostic} = {}
+    check.check(result, path, env)
+    local own: string? = result.moduleName or result.declaredModuleName
+    local warnings: {diagnostic.Diagnostic} = {}
     local edits: {migrate.Edit} = {}
 
     local function leave(token: Token, why: string): nil
-        warnings[#warnings + 1] = diagnosticMod.at(path, token.offset, #token.text, "NUPP2157", why, {
+        warnings[#warnings + 1] = diagnostic.at(path, token.offset, #token.text, "NUPP2157", why, {
             severity = "warning"
         })
     end
@@ -186,11 +203,28 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         return true
     end
 
+    -- How many guarded calls enclose the node being walked.
+    local guarded = 0
+
     local function walk(node: any, parent: any): nil
         if type(node) ~= "table" or cst.isToken(node) then
             return
         end
-        if node.kind == "localStmt" and (parent == nil or parent.kind ~= "exportStmt") and readLocal(node) then
+        if guarded > 0 then
+            local _, called = required(node)
+            if called then
+                leave(
+                    node.obj.token,
+                    "the call is guarded, so the program runs without the module, and an import would need it"
+                )
+                return
+            end
+        end
+        if node.kind == "localStmt"
+            and guarded == 0
+            and (parent == nil or parent.kind ~= "exportStmt")
+            and readLocal(node)
+        then
             return
         end
         if node.kind == "exportStmt" and node.published then
@@ -215,9 +249,12 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
                 following[node.stats[index]] = node.stats[index + 1]
             end
         end
+        local guard = guards(node)
+        guarded += guard and 1 or 0
         for _, child in ipairs(node) do
             walk(child, node)
         end
+        guarded -= guard and 1 or 0
     end
 
     walk(result.root, nil)
@@ -281,6 +318,15 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         local known = modules[module]
         if known then
             return known
+        end
+        -- A built-in library is in scope already, unless the file calls something else
+        -- that.
+        if BUILT_IN[module] then
+            return not declared[module] and module or nil
+        end
+        -- A file never imports its own module, and so reaches nothing through it.
+        if module == own or parentOf(module) == own and taken[lastPart(module)] then
+            return nil
         end
         local name = lastPart(module)
         -- The `assert` module is the `assert` every file has, with members: it is

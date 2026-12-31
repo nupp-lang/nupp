@@ -1,6 +1,6 @@
 @!internal
+import nupp.runtime.hostcalls
 
-const calls = require("nupp.runtime.hostcalls")
 const PLATFORM = 0
 const ARCHITECTURE = 1
 const ENDIANNESS = 2
@@ -10,14 +10,14 @@ const PARALLELISM = 4
 -- The field that only the runtime of native code answers.
 const NATIVE = 5
 
-export const platform = calls.systemtext(PLATFORM)
-export const architecture = calls.systemtext(ARCHITECTURE)
-export const endianness = calls.systemtext(ENDIANNESS)
-export const pointerbits = calls.systeminteger(POINTER_BITS)
+export const platform = hostcalls.systemtext(PLATFORM)
+export const architecture = hostcalls.systemtext(ARCHITECTURE)
+export const endianness = hostcalls.systemtext(ENDIANNESS)
+export const pointerbits = hostcalls.systeminteger(POINTER_BITS)
 
 -- Whether the runtime answers `NATIVE`. Any other refuses it.
 local function answersNative(): boolean
-    return calls.systeminteger(NATIVE) == 1
+    return hostcalls.systeminteger(NATIVE) == 1
 end
 
 const answered, isNative = pcall(answersNative)
@@ -26,5 +26,5 @@ const answered, isNative = pcall(answersNative)
 export const native = answered and isNative == true
 
 export function availableparallelism(): integer
-    return calls.systeminteger(PARALLELISM)
+    return hostcalls.systeminteger(PARALLELISM)
 end

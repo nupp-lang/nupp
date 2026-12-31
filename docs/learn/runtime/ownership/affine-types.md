@@ -70,18 +70,18 @@ A record constructor may make the affine view its default result:
 ```nupp:fragment
 local record File
     descriptor: integer
+end
 
-    constructor(self, descriptor: integer): affine(File, File.destroy)
-        self.descriptor = descriptor
-    end
+function File.constructor(self, descriptor: integer): affine(File, File.destroy)
+    self.descriptor = descriptor
+end
 
-    function read(self, count: integer): string
-        return nativeread(self.descriptor, count)
-    end
+function File.read(self, count: integer): string
+    return nativeread(self.descriptor, count)
+end
 
-    function destroy(takes self): nil
-        nativeclose(self.descriptor)
-    end
+function File.destroy(takes self): nil
+    nativeclose(self.descriptor)
 end
 
 do
@@ -116,11 +116,11 @@ until it is assigned again.
 ```nupp:fragment
 local record Child is own.Closeable
     stdin: Writer?
+end
 
-    function close(takes self): nil
-        if self.stdin ~= nil then
-            self.stdin:close()
-        end
+function Child.close(takes self): nil
+    if self.stdin ~= nil then
+        self.stdin:close()
     end
 end
 

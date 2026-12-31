@@ -1,4 +1,5 @@
 @!internal
+import nupp.runtime.setoperators
 
 local function keyStep(view: any, previous: any): ((any, true) | (nil))
     local key = next(view.source, previous)
@@ -11,28 +12,27 @@ end
 
 local record KeyView<K> is Set<K>
     @private source: table
-
-    function __contains(self, key: K): boolean
-        return rawget(self.source, key) ~= nil
-    end
-
-    function __len(self): integer
-        local size: integer = 0
-        local key = next(self.source)
-        while key ~= nil do
-            size = (size + 1) as integer
-            key = next(self.source, key)
-        end
-
-        return size
-    end
-
-    function __pairs(self): (function(any, any): ((K, true) | (nil)), table, nil)
-        return keyStep, self, nil
-    end
 end
 
-local setoperators = require("nupp.runtime.setoperators")
+function KeyView.__contains(self, key: K): boolean
+    return rawget(self.source, key) ~= nil
+end
+
+function KeyView.__len(self): integer
+    local size: integer = 0
+    local key = next(self.source)
+    while key ~= nil do
+        size = (size + 1) as integer
+        key = next(self.source, key)
+    end
+
+    return size
+end
+
+function KeyView.__pairs(self): (function(any, any): ((K, true) | (nil)), table, nil)
+    return keyStep, self, nil
+end
+
 setoperators.install(KeyView as any, "nupp.runtime.keyset.KeyView")
 
 export function view<K, V>(source: {@readonly [K]: V}): Set<K>

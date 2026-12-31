@@ -2,8 +2,9 @@
 -- temporary project rather than against this repository's own suite: what these
 -- cases assert is what the file on disk says after a run, and running them here
 -- would mean rewriting the timings the rest of this run is packed from.
+import assert
+
 local loader: any = require
-local test = require("assert")
 local M = {}
 
 -- Started as processes: the subject is the runner and its workers.
@@ -84,18 +85,18 @@ end
 function M.aNarrowRunKeepsTheTimingsItDidNotMeasure(): nil
     local dir = project()
     local everything, status = runner(dir, "--timings=0")
-    test.eq(status, 0, "the whole project should run: " .. everything)
+    assert.eq(status, 0, "the whole project should run: " .. everything)
     local before = suitesIn(dir)
     for _, name in ipairs({"alphatest", "betatest", "gammatest"}) do
-        test(before[name], name .. " should have been timed by the whole run")
+        assert(before[name], name .. " should have been timed by the whole run")
     end
 
     local narrow, narrowStatus = runner(dir, "alphatest --timings=0")
-    test.eq(narrowStatus, 0, "the narrow run should succeed: " .. narrow)
+    assert.eq(narrowStatus, 0, "the narrow run should succeed: " .. narrow)
     local after, recorded = suitesIn(dir)
-    test(after.alphatest, "the suite that ran should be timed")
-    test(after.betatest, "a suite the narrow run did not touch should keep its timing: " .. recorded)
-    test(after.gammatest, "every untouched suite should keep its timing: " .. recorded)
+    assert(after.alphatest, "the suite that ran should be timed")
+    assert(after.betatest, "a suite the narrow run did not touch should keep its timing: " .. recorded)
+    assert(after.gammatest, "every untouched suite should keep its timing: " .. recorded)
 end
 
 -- The planner adds recorded durations up, and an entry that decoded as something
@@ -114,9 +115,9 @@ function M.aRecordThatIsNotADurationIsIgnored(): nil
             "cd %q && NUPP_TEST_BUILD=%q %s test --internal-runner --jobs=2 --timings=0"
         ):format(dir, dir .. "/build", NUPP)
     )
-    test.eq(status, 0, "a damaged record should not stop the run: " .. output)
+    assert.eq(status, 0, "a damaged record should not stop the run: " .. output)
     local _, recorded = suitesIn(dir)
-    test(not recorded:find("slow", 1, true), "the damaged record should be replaced: " .. recorded)
+    assert(not recorded:find("slow", 1, true), "the damaged record should be replaced: " .. recorded)
     discard(dir)
 end
 
@@ -126,36 +127,36 @@ end
 function M.aRemovedSuiteLeavesTheRecord(): nil
     local dir = project()
     runner(dir, "--timings=0")
-    test(suitesIn(dir).gammatest, "gammatest should be timed first")
+    assert(suitesIn(dir).gammatest, "gammatest should be timed first")
     os.remove(dir .. "/tests/gammatest.lua")
     runner(dir, "--timings=0")
     local after, recorded = suitesIn(dir)
-    test(not after.gammatest, "a deleted suite should leave the record: " .. recorded)
-    test(after.alphatest, "the suites that remain should keep their timings")
+    assert(not after.gammatest, "a deleted suite should leave the record: " .. recorded)
+    assert(after.alphatest, "the suites that remain should keep their timings")
     discard(dir)
 end
 
 function M.aGroupSelectsExactlyItsMembers(): nil
     local dir = project()
     local listing, status = runner(dir, "--list-suites --group=pair")
-    test.eq(status, 0, "listing a group should succeed: " .. listing)
-    test.eq(listing, "alphatest\nbetatest\n")
+    assert.eq(status, 0, "listing a group should succeed: " .. listing)
+    assert.eq(listing, "alphatest\nbetatest\n")
     discard(dir)
 end
 
 function M.aGlobGroupTracksEverySuiteItMatches(): nil
     local dir = project()
     local listing = runner(dir, "--list-suites --group=greek")
-    test.eq(listing, "alphatest\nbetatest\ngammatest\n")
+    assert.eq(listing, "alphatest\nbetatest\ngammatest\n")
     discard(dir)
 end
 
 function M.excludingAGroupLeavesTheRest(): nil
     local dir = project()
     local listing = runner(dir, "--list-suites --exclude-group=pair")
-    test.eq(listing, "gammatest\n")
+    assert.eq(listing, "gammatest\n")
     local single = runner(dir, "--list-suites --exclude=betatest")
-    test.eq(single, "alphatest\ngammatest\n")
+    assert.eq(single, "alphatest\ngammatest\n")
     discard(dir)
 end
 
@@ -165,9 +166,9 @@ end
 function M.anUnknownGroupIsRefused(): nil
     local dir = project()
     local output, status = runner(dir, "--list-suites --group=nope")
-    test.eq(status, 2, "an unknown group should be refused: " .. output)
-    test.matches(output, "no test group named nope")
-    test.matches(output, "greek", "the refusal should name the groups there are")
+    assert.eq(status, 2, "an unknown group should be refused: " .. output)
+    assert.matches(output, "no test group named nope")
+    assert.matches(output, "greek", "the refusal should name the groups there are")
     discard(dir)
 end
 
@@ -175,16 +176,16 @@ function M.aGroupMemberThatMatchesNothingIsRefused(): nil
     local dir = project()
     write(dir .. "/tests/groups.nupp", "return {stale = {\"deltatest\"}}\n")
     local output, status = runner(dir, "--list-suites --group=stale")
-    test.eq(status, 2, "a group naming a missing suite should be refused: " .. output)
-    test.matches(output, "which matches no suite")
+    assert.eq(status, 2, "a group naming a missing suite should be refused: " .. output)
+    assert.matches(output, "which matches no suite")
     discard(dir)
 end
 
 function M.anUnknownExclusionIsRefused(): nil
     local dir = project()
     local output, status = runner(dir, "--list-suites --exclude=deltatest")
-    test.eq(status, 2, "excluding a suite that does not exist should be refused: " .. output)
-    test.matches(output, "no test suite named deltatest to exclude")
+    assert.eq(status, 2, "excluding a suite that does not exist should be refused: " .. output)
+    assert.matches(output, "no test suite named deltatest to exclude")
     discard(dir)
 end
 
@@ -195,8 +196,8 @@ function M.anUnknownSuiteIsRefused(): nil
         "--jobs=1 alphatest deltatest nopetest"
     }) do
         local output, status = runner(dir, arguments)
-        test.eq(status, 2, "naming a suite that does not exist should be refused: " .. output)
-        test.matches(output, "no test suite named deltatest, nopetest")
+        assert.eq(status, 2, "naming a suite that does not exist should be refused: " .. output)
+        assert.matches(output, "no test suite named deltatest, nopetest")
     end
     discard(dir)
 end

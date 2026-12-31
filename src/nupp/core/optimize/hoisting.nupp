@@ -10,13 +10,12 @@ only when nothing in the loop may write.
 Only a loop entered at one block has a place ahead of it. A loop a dispatch
 resumes in has none, since what was computed ahead of it is gone by then.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const flows = require("nupp.core.optimize.flow")
-const numbering = require("nupp.core.optimize.numbering")
-const scope = require("nupp.core.optimize.scope")
-const {type Flow, type Loop} = require("nupp.core.optimize.flow")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.core.optimize.numbering
+import nupp.core.optimize.scope
+import nupp.compiler.vm.graphflat
+import nupp.core.optimize
+import nupp.core.optimize.flow.{Flow, Loop}
+import nupp.compiler.vm.graphflat.{Graph}
 
 -- What is known of a loop: its blocks, whether anything in it may write
 -- memory, and by block whether every turn and
@@ -43,7 +42,7 @@ local function turnsOf(g: Graph, flow: Flow, loop: Loop): Turns
         end
         turns.writes = turns.writes or g.terminators[at] == "leave"
         for index = 1, g.edgeCounts[at] do
-            local target = g.targets[flat.edgeOf(g, at, index)]
+            local target = g.targets[graphflat.edgeOf(g, at, index)]
             if target == loop.header or not turns.inside[target] then
                 ends[#ends + 1] = at
                 break
@@ -53,7 +52,7 @@ local function turnsOf(g: Graph, flow: Flow, loop: Loop): Turns
     for _, at in ipairs(loop.blocks) do
         local always = true
         for _, last in ipairs(ends) do
-            always = always and flows.dominates(flow, at, last)
+            always = always and optimize.flow.dominates(flow, at, last)
         end
         turns.always[at] = always
     end
@@ -120,14 +119,14 @@ end
 -- on.
 local function putAhead(g: Graph, flow: Flow, loop: Loop, inside: {[integer]: boolean}): nil
     local header = loop.header
-    local made = flat.block(g)
+    local made = graphflat.block(g)
     for index = 1, g.parameterCounts[header] do
-        flat.parameter(g, made, g.kinds[flat.parameterOf(g, header, index)])
+        graphflat.parameter(g, made, g.kinds[graphflat.parameterOf(g, header, index)])
     end
-    flat.terminate(g, made, "jump", {}, {header}, g.terminatorPositions[header])
-    local edge = flat.edgeOf(g, made, 1)
+    graphflat.terminate(g, made, "jump", {}, {header}, g.terminatorPositions[header])
+    local edge = graphflat.edgeOf(g, made, 1)
     for index = 1, g.parameterCounts[header] do
-        flat.carry(g, edge, flat.parameterOf(g, made, index))
+        graphflat.carry(g, edge, graphflat.parameterOf(g, made, index))
     end
     for place, from in ipairs(flow.sources[header]) do
         if not inside[from] then
@@ -160,10 +159,10 @@ end
 --- Moves what each loop does not change ahead of it. Answers whether anything
 --- moved.
 export function run(g: Graph): boolean
-    local flow = flows.of(g)
+    local flow = optimize.flow.of(g)
     scope.open(g, flow)
     if makeRoom(g, flow) then
-        flow = flows.of(g)
+        flow = optimize.flow.of(g)
     end
     local moved = false
     -- From the innermost out, so what leaves one loop may leave the next.
@@ -174,7 +173,7 @@ export function run(g: Graph): boolean
             local to = ahead(g, flow, loop, turns.inside)
             if to ~= 0 then
                 eachInvariant(g, loop, turns, function(id: integer): nil
-                    flat.moveTo(g, id, to)
+                    graphflat.moveTo(g, id, to)
                     moved = true
                 end)
             end

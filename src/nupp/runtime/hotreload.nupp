@@ -15,8 +15,7 @@ generated programs never require it.
 
 See [hot-reload.md](docs/learn/projects/hot-reload.md) for what a watch build does with this.
 ]]
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 local hotreload = {}
 local debugAny: any = debug

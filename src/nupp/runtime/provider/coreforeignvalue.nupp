@@ -1,9 +1,8 @@
 @!internal
-
-const storage = require("nupp.runtime.storagecalls")
+import nupp.runtime.storagecalls
+import nupp.runtime.foreigncalls
 
 export function bind(spec: any): any
-    local foreign = require("nupp.runtime.foreigncalls")
     return function(...: any): ...any
         if spec.problem ~= nil then
             error(spec.problem, 2)
@@ -30,21 +29,21 @@ export function bind(spec: any): any
         end
 
         if spec.outputs == nil then
-            return foreign.invoke(spec.descriptor, pack)
+            return foreigncalls.invoke(spec.descriptor, pack)
         end
         local slots: {any} = {}
         for index, output in ipairs(spec.outputs) do
             local slot
             if output.key ~= nil then
-                slot = storage.structure(output.kind, output.count, output.key)
+                slot = storagecalls.structure(output.kind, output.count, output.key)
             else
-                slot = storage.allocate(output.kind, output.count)
+                slot = storagecalls.allocate(output.kind, output.count)
             end
             slots[index], pack[output.index] = slot, slot
         end
-        local status = foreign.invoke(spec.descriptor, pack)
+        local status = foreigncalls.invoke(spec.descriptor, pack)
         if spec.resultKey ~= nil then
-            storage.typed(status, spec.resultKey)
+            storagecalls.typed(status, spec.resultKey)
         end
         local first: integer = spec.hasStatus and 1 or 0
         local results: {any} = {status}

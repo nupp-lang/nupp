@@ -7,6 +7,7 @@ The common pool loads this allocator only for a struct declaration. Cached row
 references and their backing arrays stay rooted together for the pool's life.
 ]]
 import nupp.runtime.storage
+import nupp.runtime.storagecalls
 
 export interface Backend<T>
     @readonly allocate: function(count: integer): {T}
@@ -14,8 +15,6 @@ export interface Backend<T>
 end
 
 local function core<T>(width: integer): Backend<T>
-    local storagecalls = require("nupp.runtime.storagecalls")
-
     return {
         allocate = function(count: integer): {T}
             assert(count <= math.floor(2147483647 / math.max(width, 1)), "nupp: struct pool page exceeds storage limit")

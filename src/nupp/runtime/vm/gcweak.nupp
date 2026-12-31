@@ -31,14 +31,13 @@ its existing kinds: the sweep counts one dead, sets its kind to `FREED`, and
 preserves its payload and slot until the runtime takes it from the released
 list and recycles it.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const weakindex = require("nupp.runtime.vm.weakindex")
-const weakentries = require("nupp.runtime.vm.weakentries")
-const marking = require("nupp.runtime.vm.marking")
-const objecttable = require("nupp.runtime.vm.objecttable")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.weakindex
+import nupp.runtime.vm.weakentries
+import nupp.runtime.vm.marking
+import nupp.runtime.vm.objecttable
+import nupp.runtime.vm.intrinsics
 
 export const WEAK_KEYS: uint64 = 1
 export const WEAK_VALUES: uint64 = 2
@@ -69,12 +68,12 @@ end
 local function markLiveEntries(h: heap.Heap*, o: heap.Header*, mode: uint64): boolean
     objecttable.coredeadkeys(h, o, 0ULL, 0xffffffffffffffffULL)
     @unsafe do
-        local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+        local t = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
         return weakentries.weakMarkViews(
             h,
-            native.pointer(t.arrayPtr),
+            intrinsics.pointer(t.arrayPtr),
             t.arrayLen,
-            native.pointer(t.hashPtr),
+            intrinsics.pointer(t.hashPtr),
             t.hashCap,
             mode
         )
@@ -90,7 +89,7 @@ end
 
 export function weakCycleRemember(h: heap.Heap*, o: heap.Header*, mode: uint64): nil
     @unsafe do
-        heap.wordsPush(h.weak, native.address(o as voidptr))
+        heap.wordsPush(h.weak, intrinsics.address(o as voidptr))
         heap.wordsPush(h.weak, mode & (WEAK_MODES | WEAK_MINOR))
     end
 end
@@ -98,7 +97,7 @@ end
 export function weakCycleScan(h: heap.Heap*, o: heap.Header*, mode: uint64): nil
     @unsafe do
         markLiveEntries(h, o, mode)
-        local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+        local t = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
         grayIfWhite(h, t.meta)
         local metrics = h.allocationMetrics
         if metrics ~= nil and t.meta ~= values.NIL then
@@ -120,7 +119,7 @@ export function weakCyclePropagate(h: heap.Heap*): uint64
         local grayed: boolean = false
         local i: uint64 = 0ULL
         while i < h.weak.count do
-            local o = native.pointer(heap.wordAt(h.weak, i)) as heap.Header*
+            local o = intrinsics.pointer(heap.wordAt(h.weak, i)) as heap.Header*
             if o.kind as uint64 == heap.KIND_TABLE then
                 if markLiveEntries(h, o, heap.wordAt(h.weak, i + 1ULL)) then
                     grayed = true
@@ -128,7 +127,7 @@ export function weakCyclePropagate(h: heap.Heap*): uint64
             end
             i = i + 2ULL
         end
-        return native.asWord(grayed)
+        return intrinsics.asWord(grayed)
     end
 end
 
@@ -149,7 +148,7 @@ local function setCount(o: heap.Header*): voidptr
         return heap.tableSetCount(o)
     end
 
-    return native.pointer(0ULL)
+    return intrinsics.pointer(0ULL)
 end
 
 export function weakCycleClearNext(h: heap.Heap*, cursor: ClearCursor*): uint64
@@ -159,16 +158,16 @@ export function weakCycleClearNext(h: heap.Heap*, cursor: ClearCursor*): uint64
         while cursor.index < h.weak.count do
             local i = cursor.index
             cursor.index = i + 2ULL
-            local o = native.pointer(heap.wordAt(h.weak, i)) as heap.Header*
+            local o = intrinsics.pointer(heap.wordAt(h.weak, i)) as heap.Header*
             if o.kind as uint64 == heap.KIND_TABLE then
                 local mode = heap.wordAt(h.weak, i + 1ULL)
-                local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
-                local changed = native.pointer(native.address(cursor as voidptr) + 16ULL)
+                local t = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+                local changed = intrinsics.pointer(intrinsics.address(cursor as voidptr) + 16ULL)
                 local length = weakentries.weakClearViews(
                     h,
-                    native.pointer(t.arrayPtr),
+                    intrinsics.pointer(t.arrayPtr),
                     t.arrayLen,
-                    native.pointer(t.hashPtr),
+                    intrinsics.pointer(t.hashPtr),
                     t.hashCap,
                     mode,
                     changed,
@@ -178,7 +177,7 @@ export function weakCycleClearNext(h: heap.Heap*, cursor: ClearCursor*): uint64
                 t.arrayLen = length
                 o.auxPtr = t.arrayPtr
                 o.auxLen = length
-                cursor.header = native.address(o as voidptr)
+                cursor.header = intrinsics.address(o as voidptr)
                 return 1ULL
             end
         end
@@ -203,18 +202,18 @@ export function clearSides(h: heap.Heap*, first: uint64, last: uint64, sides: ui
     @unsafe do
         local i = first * 2ULL
         while i < last * 2ULL do
-            local o = native.pointer(heap.wordAt(h.weak, i)) as heap.Header*
+            local o = intrinsics.pointer(heap.wordAt(h.weak, i)) as heap.Header*
             local mode = heap.wordAt(h.weak, i + 1ULL)
             if o.kind as uint64 == heap.KIND_TABLE and mode & sides ~= 0ULL then
-                local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+                local t = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
                 local length = weakentries.weakClearViews(
                     h,
-                    native.pointer(t.arrayPtr),
+                    intrinsics.pointer(t.arrayPtr),
                     t.arrayLen,
-                    native.pointer(t.hashPtr),
+                    intrinsics.pointer(t.hashPtr),
                     t.hashCap,
                     mode & (sides | WEAK_MINOR),
-                    native.pointer(0ULL),
+                    intrinsics.pointer(0ULL),
                     setCount(o)
                 )
                 objecttable.coredeadkeys(h, o, 0ULL, 0xffffffffffffffffULL)
@@ -246,9 +245,9 @@ end
 local function owns(o: heap.Header*): boolean
     @unsafe do
         local kind = o.kind as uint64
-        local body = native.address(o as voidptr) + heap.HEADER_BYTES
+        local body = intrinsics.address(o as voidptr) + heap.HEADER_BYTES
         if kind == heap.KIND_TABLE then
-            local t = native.pointer(body) as heap.TableBody*
+            local t = intrinsics.pointer(body) as heap.TableBody*
             if t.arrayPtr ~= 0 or t.hashPtr ~= 0 then
                 return true
             end
@@ -256,15 +255,15 @@ local function owns(o: heap.Header*): boolean
             -- requested extent excludes ordinary tables and slot padding.
             if (
                 o.size as uint64
-            ) >= heap.HEADER_BYTES + native.sizeOf<heap.TableBody>() + native.sizeOf<heap.CoreTableTail>() then
-                local packed = native.pointer(body + native.sizeOf<heap.TableBody>()) as heap.CoreTableTail*
+            ) >= heap.HEADER_BYTES + intrinsics.sizeOf<heap.TableBody>() + intrinsics.sizeOf<heap.CoreTableTail>() then
+                local packed = intrinsics.pointer(body + intrinsics.sizeOf<heap.TableBody>()) as heap.CoreTableTail*
                 return packed.storage ~= 0
             end
             return false
         elseif kind == heap.KIND_STR and heap.corestringexternal(o) then
             return true
         elseif kind == heap.KIND_RECORD then
-            local tail = native.pointer(o.auxPtr + o.auxLen * 8) as heap.RecordTail*
+            local tail = intrinsics.pointer(o.auxPtr + o.auxLen * 8) as heap.RecordTail*
             return tail.arrayPtr ~= 0 or tail.extra ~= 0
         elseif kind == heap.KIND_ITER then
             return o.auxPtr ~= 0
@@ -303,7 +302,7 @@ export function release(h: heap.Heap*, o: heap.Header*): nil
                 heap.accountResize(h, charge, 0ULL)
             end
             heap.retire(h, o)
-            heap.wordsPush(h.released, native.address(o as voidptr))
+            heap.wordsPush(h.released, intrinsics.address(o as voidptr))
         else
             heap.reclaim(h, o)
         end
@@ -320,5 +319,5 @@ end
 
 --- Gives a released object's slot back to the allocator.
 export function recycleReleased(h: heap.Heap*, address: uint64): nil
-    @unsafe heap.recycle(h, native.pointer(address) as heap.Header*)
+    @unsafe heap.recycle(h, intrinsics.pointer(address) as heap.Header*)
 end

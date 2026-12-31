@@ -1,8 +1,8 @@
 @!internal
 --[[Retains the current system provider and its executing ABI facts.]]
+import nupp.runtime.contracts
 
-local contract = require("nupp.runtime.contracts")
-local provider: contract.SystemProvider = require("nupp.runtime.bindings.system")
+local provider: contracts.SystemProvider = require("nupp.runtime.bindings.system")
 if provider.platform == "" or provider.architecture == "" then
     error("system provider must name its platform and architecture", 2)
 end

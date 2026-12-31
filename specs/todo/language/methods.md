@@ -260,6 +260,15 @@ graph TD
 ```
 <!-- /task-graph -->
 
+### Left after the flip
+
+- **A typed receiver with no listed signature.** `function Outer.peek(self: const Outer)`
+  written after the block is the type's method only when the block lists
+  `peek: function(self: const Outer): integer`; with a bare `self` it always is. Without
+  the listed line it is a plain function, and `o:peek()` reports "no field" with nothing
+  that names the fix. The call's diagnostic should say "list `peek`'s signature in the
+  block of `Outer`".
+
 ## Tasks
 
 - [x] `methods-form` Accept functions outside the block (**PHASE**)

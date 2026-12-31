@@ -81,14 +81,15 @@ local record Node
 end
 local record File
     id: integer
-
-    constructor(self, id: integer): affine(File, File.close)
-        self.id = id
-    end
-
-    function close(takes self): nil
-    end
 end
+
+function File.constructor(self, id: integer): affine(File, File.close)
+    self.id = id
+end
+
+function File.close(takes self): nil
+end
+
 local kept: {Node} = {}
 
 local function bump(counter: Counter): nil

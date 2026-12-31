@@ -293,7 +293,10 @@ local function uncarried(implementations: {[string]: string}, root: string): {[s
                 -- `_G.require` is for a module that only some hosts have.
                 local optional = text:find("_G%.require%(\"" .. name:gsub("%.", "%%.") .. "\"%)") ~= nil
                 local source = root .. "/src/" .. name:gsub("%.", "/")
+                -- A module's name is lower case. A path that ends in a type's name
+                -- finds a file only where the file system ignores case.
                 if not optional
+                    and not name:find("%.%u[%w_]*$")
                     and implementations[name] == nil
                     and found[name] == nil
                     and (fs.exists(source .. ".nupp") or fs.exists(source .. "/init.nupp"))

@@ -2,12 +2,13 @@
 -- together, they have to be the bytes `saveThread` writes of the same stopped
 -- program. Each case holds a graph in a suspended coroutine and changes it between
 -- captures.
+import assert
+
 local loader: any = require
 local coresnapshot = loader("nupp.runtime.provider.coresnapshot")
 local chains = loader("nupp.runtime.snapshotchain")
 local writes = loader("nupp.runtime.provider.snapshotwrites")
 local storage = loader("nupp.runtime.storage")
-local test = require("assert")
 local yield = coroutine.yield
 local M = {}
 
@@ -42,7 +43,7 @@ end
 local function recording(thread: thread, body: function(any, any): nil): nil
     local marks, reason = pcall(writes.mark, true)
     if not marks then
-        test.suite.skip(tostring(reason))
+        assert.suite.skip(tostring(reason))
         return
     end
     writes.mark(false)
@@ -285,16 +286,16 @@ local record Held
     whole: Array<i64>
     points: Array<Point>
     people: Array<Person>
+end
 
-    function step(self): nil
-        self.whole[1] = self.whole[1] + 1
-        self.whole:push(self.whole[1])
-        self.points[1].x += 1
-        self.points[0] = self.points[1]
-        self.points:push(Point(x = #self.points, y = 0.5))
-        self.people[0].at.x += 10
-        self.people:push(Person(name = "p" .. #self.people, at = self.points[0]))
-    end
+function Held.step(self): nil
+    self.whole[1] = self.whole[1] + 1
+    self.whole:push(self.whole[1])
+    self.points[1].x += 1
+    self.points[0] = self.points[1]
+    self.points:push(Point(x = #self.points, y = 0.5))
+    self.people[0].at.x += 10
+    self.people:push(Person(name = "p" .. #self.people, at = self.points[0]))
 end
 
 return Held(

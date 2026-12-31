@@ -1,7 +1,6 @@
 @!internal
-
-local effects = require("nupp.runtime.browser.effects")
-local suspension = require("nupp.suspension")
+import nupp.runtime.browser.effects
+import nupp.suspension
 
 export function await(kind: string, payload: any, discard: (function(any): nil)?): any
     local answer = suspension.suspend("browser " .. kind, function(resume: function(any): nil): function()

@@ -17,24 +17,22 @@ The [](io.http) facade resolves this provider once. The application must
 supply browser effects, suspension, and Wasm memory before consuming it. Operations
 use the retained client and effect transport directly.
 ]]
+import nupp.runtime.browser.effects
+import bytes.span
+import nupp.runtime.browser.response
+import nupp.suspension
+import io.internal.uri
+import nupp.io.http.contracts
+import nupp.io.http.messages
+import nupp.io.internal
+import nupp
+import nupp.io.internal.ownedreader
+import nupp.runtime.browser
+import io.internal.path.{Path}
 
-local byteapi = require("nupp.io.internal.bytes")
-
-local effects = require("nupp.runtime.browser.effects")
-local span = require("bytes.span")
-local response = require("nupp.runtime.browser.response")
-local suspension = require("nupp.suspension")
-local uri = require("io.internal.uri")
-const {type Path} = require("io.internal.path")
-local io = require("io")
-local privateIo = require("nupp.io")
-local ownedReader = require("nupp.io.internal.ownedreader")
-local contracts = require("nupp.io.http.contracts")
-local memory = require("nupp.runtime.browser.memory") as any
+local memory = browser.memory as any
 local http = {}
 local MAX_EXACT_INTEGER = 9007199254740991
-
-const messages = require("nupp.io.http.messages")
 
 type http.Capabilities = messages.Capabilities
 
@@ -151,43 +149,43 @@ record http.Response is contracts.Response
     body: io.Reader
     @private _headers: {[string]: {string}}
     @private _closed: boolean
+end
 
-    function ok(self): boolean
-        return self.status >= 200 and self.status < 300
+function http.Response.ok(self): boolean
+    return self.status >= 200 and self.status < 300
+end
+
+function http.Response.headervalues(self, name: string): {string}
+    local values = self._headers[name:lower()] or {}
+    local copy: {string} = {}
+    for index = 1, #values do
+        copy[index] = values[index]
     end
 
-    function headervalues(self, name: string): {string}
-        local values = self._headers[name:lower()] or {}
-        local copy: {string} = {}
-        for index = 1, #values do
-            copy[index] = values[index]
-        end
+    return copy
+end
 
-        return copy
+function http.Response.header(self, name: string): string?
+    local values = self._headers[name:lower()]
+    if values == nil then
+        return nil
     end
 
-    function header(self, name: string): string?
-        local values = self._headers[name:lower()]
-        if values == nil then
-            return nil
-        end
+    return name:lower() == "set-cookie" and values[1] or table.concat(values, ", ")
+end
 
-        return name:lower() == "set-cookie" and values[1] or table.concat(values, ", ")
+function http.Response.headers(self): {[string]: string}
+    local values: {[string]: string} = {}
+    for name, entries in pairs(self._headers) do
+        values[name] = name == "set-cookie" and entries[1] or table.concat(entries, ", ")
     end
 
-    function headers(self): {[string]: string}
-        local values: {[string]: string} = {}
-        for name, entries in pairs(self._headers) do
-            values[name] = name == "set-cookie" and entries[1] or table.concat(entries, ", ")
-        end
+    return values
+end
 
-        return values
-    end
-
-    function close(takes self): nil
-        self._closed = true
-        self.body:close()
-    end
+function http.Response.close(takes self): nil
+    self._closed = true
+    self.body:close()
 end
 
 local function makeResponse(
@@ -203,242 +201,236 @@ record http.Client is contracts.Client
     @private _options: http.Options
     @private _closed: boolean
     @private _pending: integer
+end
 
-    constructor(self, options: http.Options?): http.Client
-        local given: any = options or {}
-        if type(given) ~= "table" then
-            error("nupp: HTTP options must be a table", 2)
+function http.Client.constructor(self, options: http.Options?): http.Client
+    local given: any = options or {}
+    if type(given) ~= "table" then
+        error("nupp: HTTP options must be a table", 2)
+    end
+    for _, key in ipairs({
+        "useragent",
+        "connecttimeoutms",
+        "stalltimeoutms",
+        "maxredirects",
+        "maxpendingrequests",
+        "maxconnections",
+        "maxconnectionsperhost",
+        "insecurehosts",
+        "proxy",
+        "noproxy",
+        "proxycredentials",
+        "compressed"
+    }) do
+        if given[key] ~= nil then
+            error("nupp: browser HTTP does not support option " .. key, 2)
         end
-        for _, key in ipairs({
-            "useragent",
-            "connecttimeoutms",
-            "stalltimeoutms",
-            "maxredirects",
-            "maxpendingrequests",
-            "maxconnections",
-            "maxconnectionsperhost",
-            "insecurehosts",
-            "proxy",
-            "noproxy",
-            "proxycredentials",
-            "compressed"
-        }) do
-            if given[key] ~= nil then
-                error("nupp: browser HTTP does not support option " .. key, 2)
+    end
+    self._options = {
+        headers = copyHeaders(given.headers, "default headers"),
+        timeoutms = given.timeoutms == nil and 30000 or whole(given.timeoutms, "timeoutms", 1),
+        maxbytes = given.maxbytes == nil and 0 or whole(given.maxbytes, "maxbytes", 0),
+    }
+    self._closed = false
+    self._pending = 0
+end
+
+--- Fetch is driven by the page, so there is nothing for a pump to move.
+function http.Client.pump(exclusive self, timeoutms: integer?): nil
+end
+
+function http.Client.pending(self): integer
+    return self._pending
+end
+
+function http.Client.send(self, borrows request: http.Request): (http.Response?, io.Error?)
+    if self._closed then
+        return nil, nupp.io.toError("the HTTP client is closed")
+    end
+    if type(request) ~= "table" then
+        error("nupp: HTTP request must be a Request", 2)
+    end
+    if request.stalltimeoutms ~= nil then
+        return nil, nupp.io.toError("browser HTTP does not support stallTimeoutMs")
+    end
+    local url = request.url
+    if url == nil or type(url.tostring) ~= "function" then
+        error("nupp: HTTP request url must be a URI", 2)
+    end
+    local scheme = url:scheme()
+    if scheme ~= "http" and scheme ~= "https" then
+        error("nupp: HTTP request URL must use http or https", 2)
+    end
+    local method = request.method or "GET"
+    if type(method) ~= "string" or method == "" or method:find("[^!#$%%&'*+%.^_`|~%w%-]") ~= nil then
+        error("nupp: HTTP method is not a valid token", 2)
+    end
+    local headers: {any} = {}
+    local headerPositions: {[string]: integer} = {}
+
+    local function addHeaders(values: {[string]: string}?): nil
+        for name, value in pairs(copyHeaders(values, "headers")) do
+            local lower = name:lower()
+            local position = headerPositions[lower]
+            if position == nil then
+                headers[#headers + 1] = {name, value}
+                headerPositions[lower] = #headers
+            else
+                headers[position] = {name, value}
             end
         end
-        self._options = {
-            headers = copyHeaders(given.headers, "default headers"),
-            timeoutms = given.timeoutms == nil and 30000 or whole(given.timeoutms, "timeoutms", 1),
-            maxbytes = given.maxbytes == nil and 0 or whole(given.maxbytes, "maxbytes", 0),
-        }
-        self._closed = false
-        self._pending = 0
     end
 
-    --- Fetch is driven by the page, so there is nothing for a pump to move.
-    function pump(exclusive self, timeoutms: integer?): nil
+    addHeaders(self._options.headers)
+    addHeaders(request.headers)
+    local body = request.body
+    local upload: string? = nil
+    if type(body) == "string" then
+        upload = body as string
+    elseif body ~= nil and type((body as any).viewas) == "function" and type((body as any).tostring) == "function" then
+        upload = (body as any):tostring() as string
+    elseif body is messages.ReaderBody then
+        if body.len ~= nil then
+            whole(body.len, "reader body length", 0)
+        end
+        if body.contenttype ~= nil and type(body.contenttype) ~= "string" then
+            error("nupp: HTTP content type must be a string", 2)
+        end
+        local chunks: {string} = {}
+        local length: integer = 0
+        while true do
+            local bytes, reason = body.reader:read(65536)
+            if bytes == nil then
+                return nil, nupp.io.toError(reason)
+            elseif bytes == "" then
+                break
+            end
+            length = length + #bytes
+            if body.len ~= nil and length > body.len then
+                return nil, nupp.io.toError("HTTP upload exceeded its declared length")
+            end
+            chunks[#chunks + 1] = bytes
+        end
+        if body.len ~= nil and length ~= body.len then
+            return nil, nupp.io.toError("HTTP upload ended before its declared length")
+        end
+        upload = table.concat(chunks)
+        if body.contenttype ~= nil and headerPositions["content-type"] == nil then
+            headers[#headers + 1] = {"content-type", body.contenttype}
+            headerPositions["content-type"] = #headers
+        end
+    elseif body ~= nil then
+        return nil, nupp.io.toError("browser HTTP file uploads require an available file host")
     end
-
-    function pending(self): integer
-        return self._pending
+    local descriptor: any = {
+        memoryResponse = true,
+        url = url:tostring(),
+        method = method,
+        timeoutMs = request.timeoutms == nil and self._options.timeoutms or whole(request.timeoutms, "timeoutms", 1),
+        maxBytes = request.maxbytes == nil and self._options.maxbytes or whole(request.maxbytes, "maxbytes", 0),
+    }
+    if #headers > 0 then
+        -- An empty Lua table encodes as a JSON object, which the host cannot
+        -- iterate as header pairs; no field means no headers.
+        descriptor.headers = headers
     end
-
-    function send(self, borrows request: http.Request): (http.Response?, io.Error?)
-        if self._closed then
-            return nil, privateIo.toError("the HTTP client is closed")
-        end
-        if type(request) ~= "table" then
-            error("nupp: HTTP request must be a Request", 2)
-        end
-        if request.stalltimeoutms ~= nil then
-            return nil, privateIo.toError("browser HTTP does not support stallTimeoutMs")
-        end
-        local url = request.url
-        if url == nil or type(url.tostring) ~= "function" then
-            error("nupp: HTTP request url must be a URI", 2)
-        end
-        local scheme = url:scheme()
-        if scheme ~= "http" and scheme ~= "https" then
-            error("nupp: HTTP request URL must use http or https", 2)
-        end
-        local method = request.method or "GET"
-        if type(method) ~= "string" or method == "" or method:find("[^!#$%%&'*+%.^_`|~%w%-]") ~= nil then
-            error("nupp: HTTP method is not a valid token", 2)
-        end
-        local headers: {any} = {}
-        local headerPositions: {[string]: integer} = {}
-
-        local function addHeaders(values: {[string]: string}?): nil
-            for name, value in pairs(copyHeaders(values, "headers")) do
-                local lower = name:lower()
-                local position = headerPositions[lower]
-                if position == nil then
-                    headers[#headers + 1] = {name, value}
-                    headerPositions[lower] = #headers
-                else
-                    headers[position] = {name, value}
-                end
-            end
-        end
-
-        addHeaders(self._options.headers)
-        addHeaders(request.headers)
-        local body = request.body
-        local upload: string? = nil
-        if type(body) == "string" then
-            upload = body as string
-        elseif body ~= nil
-            and type((body as any).viewas) == "function"
-            and type((body as any).tostring) == "function"
-        then
-            upload = (body as any):tostring() as string
-        elseif body is messages.ReaderBody then
-            if body.len ~= nil then
-                whole(body.len, "reader body length", 0)
-            end
-            if body.contenttype ~= nil and type(body.contenttype) ~= "string" then
-                error("nupp: HTTP content type must be a string", 2)
-            end
-            local chunks: {string} = {}
-            local length: integer = 0
-            while true do
-                local bytes, reason = body.reader:read(65536)
-                if bytes == nil then
-                    return nil, privateIo.toError(reason)
-                elseif bytes == "" then
-                    break
-                end
-                length = length + #bytes
-                if body.len ~= nil and length > body.len then
-                    return nil, privateIo.toError("HTTP upload exceeded its declared length")
-                end
-                chunks[#chunks + 1] = bytes
-            end
-            if body.len ~= nil and length ~= body.len then
-                return nil, privateIo.toError("HTTP upload ended before its declared length")
-            end
-            upload = table.concat(chunks)
-            if body.contenttype ~= nil and headerPositions["content-type"] == nil then
-                headers[#headers + 1] = {"content-type", body.contenttype}
-                headerPositions["content-type"] = #headers
-            end
-        elseif body ~= nil then
-            return nil, privateIo.toError("browser HTTP file uploads require an available file host")
-        end
-        local descriptor: any = {
-            memoryResponse = true,
-            url = url:tostring(),
-            method = method,
-            timeoutMs = request.timeoutms == nil and self._options.timeoutms
-            or whole(request.timeoutms, "timeoutms", 1),
-            maxBytes = request.maxbytes == nil and self._options.maxbytes or whole(request.maxbytes, "maxbytes", 0),
-        }
-        if #headers > 0 then
-            -- An empty Lua table encodes as a JSON object, which the host cannot
-            -- iterate as header pairs; no field means no headers.
-            descriptor.headers = headers
-        end
-        local leaseRead = memory.lease as function(
-            borrows pointer: const uint8[?],
-            count: integer,
-            writable: boolean?
-        ): integer
-        if upload ~= nil then
-            local input = span.fromstring(upload)
-            local pointer, count = input:ref()
-            descriptor.bodyLease = leaseRead(pointer, count, false)
-        end
-        self._pending = self._pending + 1
-        local completed, suspended = pcall(suspension.suspend, "browser HTTP request", function(
-            resume: function(any): nil
-        ): function()
-            return effects.request("http", descriptor, resume, orphanedResponse)
-        end)
-        if descriptor.bodyLease ~= nil then
-            memory.releaseLease(descriptor.bodyLease)
-        end
-        self._pending = self._pending - 1
-        if not completed then
-            error(suspended, 0)
-        end
-        local answer = suspended as any
-        if type(answer) ~= "table" or type(answer.ok) ~= "boolean" then
-            return nil, privateIo.toError("browser HTTP host returned an invalid response")
-        end
-        if not answer.ok then
-            return nil, privateIo.toError(
-                type(answer.error) == "string" and answer.error or "browser HTTP request failed"
-            )
-        end
-        local value = answer.value
-        if type(value) ~= "table" then
-            return nil, privateIo.toError("browser HTTP host returned an invalid response value")
-        end
-        local bodyHandle = hostInteger(value.body, 1, MAX_EXACT_INTEGER)
-        if bodyHandle == nil then
-            return nil, privateIo.toError("browser HTTP host returned an invalid body handle")
-        end
-        local bodyBytes = hostInteger(value.bodyBytes, 0, MAX_EXACT_INTEGER)
-        local status = hostInteger(value.status, 100, 599)
-        local byName, headersProblem = responseHeaders(value.headers)
-        if bodyBytes == nil or (descriptor.maxBytes > 0 and bodyBytes > descriptor.maxBytes) then
-            releaseBody(bodyHandle)
-            return nil, privateIo.toError("browser HTTP host returned an invalid body length")
-        elseif status == nil then
-            releaseBody(bodyHandle)
-            return nil, privateIo.toError("browser HTTP host returned an invalid status")
-        elseif byName == nil then
-            releaseBody(bodyHandle)
-            return nil, privateIo.toError(headersProblem)
-        end
-        local storage = byteapi.Buffer.create(bodyBytes)
-        local lease = require("nupp.io.internal.bytes").reserveAt(storage, 0, bodyBytes)
+    local leaseRead = memory.lease as function(
+        borrows pointer: const uint8[?],
+        count: integer,
+        writable: boolean?
+    ): integer
+    if upload ~= nil then
+        local input = span.fromstring(upload)
+        local pointer, count = input:ref()
+        descriptor.bodyLease = leaseRead(pointer, count, false)
+    end
+    self._pending = self._pending + 1
+    local completed, suspended = pcall(suspension.suspend, "browser HTTP request", function(
+        resume: function(any): nil
+    ): function()
+        return effects.request("http", descriptor, resume, orphanedResponse)
+    end)
+    if descriptor.bodyLease ~= nil then
+        memory.releaseLease(descriptor.bodyLease)
+    end
+    self._pending = self._pending - 1
+    if not completed then
+        error(suspended, 0)
+    end
+    local answer = suspended as any
+    if type(answer) ~= "table" or type(answer.ok) ~= "boolean" then
+        return nil, nupp.io.toError("browser HTTP host returned an invalid response")
+    end
+    if not answer.ok then
+        return nil, nupp.io.toError(type(answer.error) == "string" and answer.error or "browser HTTP request failed")
+    end
+    local value = answer.value
+    if type(value) ~= "table" then
+        return nil, nupp.io.toError("browser HTTP host returned an invalid response value")
+    end
+    local bodyHandle = hostInteger(value.body, 1, MAX_EXACT_INTEGER)
+    if bodyHandle == nil then
+        return nil, nupp.io.toError("browser HTTP host returned an invalid body handle")
+    end
+    local bodyBytes = hostInteger(value.bodyBytes, 0, MAX_EXACT_INTEGER)
+    local status = hostInteger(value.status, 100, 599)
+    local byName, headersProblem = responseHeaders(value.headers)
+    if bodyBytes == nil or (descriptor.maxBytes > 0 and bodyBytes > descriptor.maxBytes) then
+        releaseBody(bodyHandle)
+        return nil, nupp.io.toError("browser HTTP host returned an invalid body length")
+    elseif status == nil then
+        releaseBody(bodyHandle)
+        return nil, nupp.io.toError("browser HTTP host returned an invalid status")
+    elseif byName == nil then
+        releaseBody(bodyHandle)
+        return nil, nupp.io.toError(headersProblem)
+    end
+    local storage = internal.bytes.Buffer.create(bodyBytes)
+    local lease = internal.bytes.reserveAt(storage, 0, bodyBytes)
+    do
+        local output = lease:span()
         do
-            local output = lease:span()
-            do
-                local pointer, count = output:ref()
-                local leaseWrite = memory.lease as function(
-                    exclusive pointer: uint8[?],
-                    count: integer,
-                    writable: boolean?
-                ): integer
-                local token = leaseWrite(pointer, count, true)
-                local copied, result = pcall(response.await, "http", {
-                    operation = "read-body",
-                    body = bodyHandle,
-                    lease = token
-                })
-                memory.releaseLease(token)
-                if not copied then
-                    releaseBody(bodyHandle)
-                    error(result, 0)
-                end
-                if type(result) ~= "table" or result.bytes ~= bodyBytes then
-                    releaseBody(bodyHandle)
-                    error("nupp: browser HTTP host returned an invalid copied byte count", 0)
-                end
+            local pointer, count = output:ref()
+            local leaseWrite = memory.lease as function(
+                exclusive pointer: uint8[?],
+                count: integer,
+                writable: boolean?
+            ): integer
+            local token = leaseWrite(pointer, count, true)
+            local copied, result = pcall(response.await, "http", {
+                operation = "read-body",
+                body = bodyHandle,
+                lease = token
+            })
+            memory.releaseLease(token)
+            if not copied then
+                releaseBody(bodyHandle)
+                error(result, 0)
             end
-            own.drop(output)
-        end
-        lease:commit(bodyBytes)
-        local responseBody = ownedReader.newOwnedReader(storage)
-        -- The host follows redirects, so the URL it answers is the last hop
-        -- rather than the one the request named.
-        local finalUrl = request.url
-        if type(value.url) == "string" and value.url ~= "" then
-            local landed = uri.newuri(value.url)
-            if landed ~= nil then
-                finalUrl = landed
+            if type(result) ~= "table" or result.bytes ~= bodyBytes then
+                releaseBody(bodyHandle)
+                error("nupp: browser HTTP host returned an invalid copied byte count", 0)
             end
         end
-
-        return makeResponse(status, finalUrl, responseBody, byName)
+        own.drop(output)
+    end
+    lease:commit(bodyBytes)
+    local responseBody = ownedreader.newOwnedReader(storage)
+    -- The host follows redirects, so the URL it answers is the last hop
+    -- rather than the one the request named.
+    local finalUrl = request.url
+    if type(value.url) == "string" and value.url ~= "" then
+        local landed = uri.newuri(value.url)
+        if landed ~= nil then
+            finalUrl = landed
+        end
     end
 
-    function close(takes self): nil
-        self._closed = true
-    end
+    return makeResponse(status, finalUrl, responseBody, byName)
+end
+
+function http.Client.close(takes self): nil
+    self._closed = true
 end
 
 local function newClient(options: messages.Options?): contracts.Client

@@ -5,6 +5,8 @@
 -- `scripts/toolchain stage0-image` fetches and verifies against the digest
 -- pinned in `scripts/toolchain.pins`. The image is not in the tree, so these
 -- cases ask the toolchain for it rather than reading a file.
+import assert
+
 local loader: any = require
 local HERE: any = loader("tests.helpers.paths").absoluteTests
 local ROOT = HERE .. "/.."
@@ -257,7 +259,7 @@ local RUNTIME_FILE = windows and "runtime.exe" or "runtime"
 local function coreHost(): ...any
     local host = capture(("sh '%s/scripts/stage0-runtime' --host"):format(ROOT)):match("^(%S+)")
     if host == "unsupported" then
-        require("assert").suite.skip("the native core is unavailable on this host")
+        assert.suite.skip("the native core is unavailable on this host")
     end
 
     return assert(host)
@@ -354,7 +356,7 @@ end
 
 function M.aPackagedCoreSeedKeepsItsLibraryAlias(): nil
     if package.config:sub(1, 1) == "\\" then
-        require("assert").suite.skip("symbolic link creation is not available on this test host")
+        assert.suite.skip("symbolic link creation is not available on this test host")
     end
     local _, seed, install = packagedSeed("alias")
     local installed = install(seed.archive, seed.sha256):match("([^\n]+)\n?$")

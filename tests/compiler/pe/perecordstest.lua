@@ -25,10 +25,10 @@ local SOURCE = [[
 local record Pair
     left: integer
     right: integer
+end
 
-    function sum(self): integer
-        return self.left + self.right
-    end
+function Pair.sum(self): integer
+    return self.left + self.right
 end
 
 -- Records each function makes alone, so no other instance can expose their

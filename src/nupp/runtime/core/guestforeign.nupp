@@ -1,20 +1,20 @@
 -- Checked guest C calls. Nupp keeps types, values and lifetime policy;
 -- upstream libffi lays out arguments/results and enters the foreign ABI.
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const values = require("nupp.runtime.vm.values")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const strings = require("nupp.runtime.core.corestrings")
-const heap = require("nupp.runtime.vm.heap")
-const corestorage = require("nupp.runtime.core.corestorage")
-const ints = require("nupp.runtime.core.coreintegers")
-const tables = require("nupp.runtime.core.coretables")
-const foreignabi = require("nupp.runtime.core.foreignabi")
-const guestscope = require("nupp.runtime.core.guestscope")
-const librarycalls = require("nupp.runtime.core.librarycalls")
-const catalog = require("nupp.runtime.core.guestcatalog")
-const frames = require("nupp.runtime.core.frames")
-const context = require("nupp.runtime.core.context")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestvalues
+import nupp.runtime.vm.heap
+import nupp.runtime.core.corestorage
+import nupp.runtime.core.foreignabi
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.librarycalls
+import nupp.runtime.core.frames
+import nupp.runtime.core.context
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.coretables
+import nupp.runtime.core.guestcatalog
 
 cdef function dlopen(borrows path: voidptr, mode: int64): voidptr
 cdef function dlsym(borrows library: voidptr, borrows name: voidptr): voidptr
@@ -81,20 +81,20 @@ end
 -- binary64 `bits` rounded to the nearest binary32, ties to even.
 local function narrowed(bits: uint64): uint64
     local sign = (bits >> 32ULL) & SIGN32
-    local exponent = native.index((bits >> FRACTION_BITS64) & EXPONENT64)
+    local exponent = intrinsics.index((bits >> FRACTION_BITS64) & EXPONENT64)
     local fraction = bits & FRACTION64
-    if exponent == native.index(EXPONENT64) then
+    if exponent == intrinsics.index(EXPONENT64) then
         if fraction == 0ULL then
             return sign | INFINITY32
         end
-        return sign | QUIET32 | (fraction >> native.word(DROPPED))
+        return sign | QUIET32 | (fraction >> intrinsics.word(DROPPED))
     end
     -- A binary64 subnormal is far below the least binary32 one.
     if exponent == 0 then
         return sign
     end
     local biased = exponent - BIAS64 + BIAS32
-    if biased >= native.index(EXPONENT32) then
+    if biased >= intrinsics.index(EXPONENT32) then
         return sign | INFINITY32
     end
     local shift = DROPPED
@@ -106,9 +106,9 @@ local function narrowed(bits: uint64): uint64
         return sign
     end
     local significand = fraction | IMPLICIT64
-    local kept = significand >> native.word(shift)
-    local rest = significand & ((1ULL << native.word(shift)) - 1ULL)
-    local half = 1ULL << native.word(shift - 1)
+    local kept = significand >> intrinsics.word(shift)
+    local rest = significand & ((1ULL << intrinsics.word(shift)) - 1ULL)
+    local half = 1ULL << intrinsics.word(shift - 1)
     if rest > half or rest == half and kept & 1ULL == 1ULL then
         kept = kept + 1ULL
     end
@@ -117,16 +117,16 @@ local function narrowed(bits: uint64): uint64
     end
     -- A rounding that carries out of the significand raises the exponent.
 
-    return sign | ((native.word(biased) << FRACTION_BITS32) + kept - IMPLICIT32)
+    return sign | ((intrinsics.word(biased) << FRACTION_BITS32) + kept - IMPLICIT32)
 end
 
 -- binary32 `bits` as the binary64 it is exactly.
 local function widened(bits: uint64): uint64
     local sign = (bits & SIGN32) << 32ULL
     local fraction = bits & FRACTION32
-    local exponent = native.index((bits >> FRACTION_BITS32) & EXPONENT32)
-    if exponent == native.index(EXPONENT32) then
-        return sign | INFINITY64 | (fraction << native.word(DROPPED))
+    local exponent = intrinsics.index((bits >> FRACTION_BITS32) & EXPONENT32)
+    if exponent == intrinsics.index(EXPONENT32) then
+        return sign | INFINITY64 | (fraction << intrinsics.word(DROPPED))
     end
     if exponent == 0 and fraction == 0ULL then
         return sign
@@ -140,14 +140,16 @@ local function widened(bits: uint64): uint64
         fraction = fraction & FRACTION32
     end
 
-    return sign | (native.word(exponent - BIAS32 + BIAS64) << FRACTION_BITS64) | (fraction << native.word(DROPPED))
+    return sign
+        | (intrinsics.word(exponent - BIAS32 + BIAS64) << FRACTION_BITS64)
+        | (fraction << intrinsics.word(DROPPED))
 end
 
 -- Whether the `count` bytes at `a` and `b` are the same.
 local function same(a: voidptr, b: voidptr, count: int64): boolean
     local index: int64 = 0
     while index < count do
-        if native.load8(a, index) ~= native.load8(b, index) then
+        if intrinsics.load8(a, index) ~= intrinsics.load8(b, index) then
             return false
         end
         index = index + 1
@@ -163,12 +165,12 @@ local function cache(key: voidptr, count: int64, address: uint64): uint64
         local cells = os.foreignCells()
         local at = KERNEL_BYTES
         while at + ENTRY_BYTES <= TABLE_BYTES do
-            local stored = native.index(native.load64(cells, at))
+            local stored = intrinsics.index(intrinsics.load64(cells, at))
             if stored == 0 then
                 break
             end
-            if stored == count and same(native.offset(cells, at + ENTRY_BYTES), key, count) then
-                return native.load64(cells, at + WORD)
+            if stored == count and same(intrinsics.offset(cells, at + ENTRY_BYTES), key, count) then
+                return intrinsics.load64(cells, at + WORD)
             end
             at = at + ENTRY_BYTES + (stored + WORD - 1) // WORD * WORD
         end
@@ -177,12 +179,12 @@ local function cache(key: voidptr, count: int64, address: uint64): uint64
         end
         local index: int64 = 0
         while index < count do
-            native.store8(cells, at + ENTRY_BYTES + index, native.word(native.load8(key, index)))
+            intrinsics.store8(cells, at + ENTRY_BYTES + index, intrinsics.word(intrinsics.load8(key, index)))
             index = index + 1
         end
-        native.store64(cells, at + WORD, address)
+        intrinsics.store64(cells, at + WORD, address)
         -- The length last: an entry is whole once it shows.
-        native.storeIndex(cells, at, count)
+        intrinsics.storeIndex(cells, at, count)
 
         return address
     end
@@ -193,52 +195,56 @@ end
 -- loader itself; no C wrapper owns path or library policy.
 local function openLibrary(key: voidptr): uint64
     @unsafe do
-        if native.load8(key, 0) ~= 0x40 then
-            return native.address(dlopen(key, LOAD_NOW))
+        if intrinsics.load8(key, 0) ~= 0x40 then
+            return intrinsics.address(dlopen(key, LOAD_NOW))
         end
         local name = malloc(32ULL)
-        if native.address(name) == 0ULL then
+        if intrinsics.address(name) == 0ULL then
             error("foreign loader allocation failed")
         end
         -- The NUL-terminated name "nupp_core_artifact_directory".
-        native.store64(name, 0, 0x726f635f7070756eULL)
-        native.store64(name, 8, 0x6166697472615f65ULL)
-        native.store64(name, 16, 0x63657269645f7463ULL)
-        native.store64(name, 24, 0x79726f74ULL)
-        local process = dlopen(native.pointer(0ULL), LOAD_NOW)
-        if native.address(process) == 0ULL then
+        intrinsics.store64(name, 0, 0x726f635f7070756eULL)
+        intrinsics.store64(name, 8, 0x6166697472615f65ULL)
+        intrinsics.store64(name, 16, 0x63657269645f7463ULL)
+        intrinsics.store64(name, 24, 0x79726f74ULL)
+        local process = dlopen(intrinsics.pointer(0ULL), LOAD_NOW)
+        if intrinsics.address(process) == 0ULL then
             free(name)
             error("foreign loader cannot open its process")
         end
         local _ = dlerror()
         local marker = dlsym(process, name)
-        local failed = native.address(dlerror()) ~= 0ULL
+        local failed = intrinsics.address(dlerror()) ~= 0ULL
         free(name)
         local _ = dlclose(process)
-        if failed or native.address(marker) == 0ULL then
+        if failed or intrinsics.address(marker) == 0ULL then
             -- The frozen reference transport still anchors its own @ paths.
-            return native.address(os.dlopen(key, LOAD_NOW))
+            return intrinsics.address(os.dlopen(key, LOAD_NOW))
         end
-        local directory = native.loadPointer(marker, 0)
-        if native.address(directory) == 0ULL then
+        local directory = intrinsics.loadPointer(marker, 0)
+        if intrinsics.address(directory) == 0ULL then
             error("foreign loader has no artifact directory")
         end
         local rootBytes, libraryBytes = strlen(directory), strlen(key)
         local relative: int64 = 1
-        while native.word(relative) < libraryBytes and native.load8(key, relative) == 0x2f do
+        while intrinsics.word(relative) < libraryBytes and intrinsics.load8(key, relative) == 0x2f do
             relative = relative + 1
         end
-        local suffixBytes = libraryBytes - native.word(relative) + 1ULL
+        local suffixBytes = libraryBytes - intrinsics.word(relative) + 1ULL
         local path = malloc(rootBytes + suffixBytes + 1ULL)
-        if native.address(path) == 0ULL then
+        if intrinsics.address(path) == 0ULL then
             error("foreign loader allocation failed")
         end
         local _ = memcpy(path, directory, rootBytes)
-        native.store8(path, native.index(rootBytes), 0x2fULL)
-        local _ = memcpy(native.offset(path, native.index(rootBytes) + 1), native.offset(key, relative), suffixBytes)
+        intrinsics.store8(path, intrinsics.index(rootBytes), 0x2fULL)
+        local _ = memcpy(
+            intrinsics.offset(path, intrinsics.index(rootBytes) + 1),
+            intrinsics.offset(key, relative),
+            suffixBytes
+        )
         local library = dlopen(path, LOAD_NOW)
         free(path)
-        return native.address(library)
+        return intrinsics.address(library)
     end
 end
 
@@ -251,12 +257,12 @@ local function resolve(key: voidptr, count: int64): uint64
         if kept ~= 0ULL then
             return kept
         end
-        local libraryBytes = native.index(strlen(key)) + 1
+        local libraryBytes = intrinsics.index(strlen(key)) + 1
         local library = cache(key, libraryBytes, 0ULL)
         local opened = library == 0ULL
         if opened then
-            if native.load8(key, 0) == 0 then
-                library = native.address(dlopen(native.pointer(0ULL), LOAD_NOW))
+            if intrinsics.load8(key, 0) == 0 then
+                library = intrinsics.address(dlopen(intrinsics.pointer(0ULL), LOAD_NOW))
             else
                 library = openLibrary(key)
             end
@@ -264,13 +270,13 @@ local function resolve(key: voidptr, count: int64): uint64
         if library == 0ULL then
             error("foreign call: its library cannot be loaded")
         end
-        local symbol = native.offset(key, libraryBytes)
+        local symbol = intrinsics.offset(key, libraryBytes)
         local _ = dlerror()
-        local address = native.address(dlsym(native.pointer(library), symbol))
-        local failed = native.address(dlerror()) ~= 0ULL
+        local address = intrinsics.address(dlsym(intrinsics.pointer(library), symbol))
+        local failed = intrinsics.address(dlerror()) ~= 0ULL
         if failed or address == 0ULL then
             if opened then
-                local _ = dlclose(native.pointer(library))
+                local _ = dlclose(intrinsics.pointer(library))
             end
             error("foreign call: its symbol is not in its library")
         end
@@ -297,10 +303,10 @@ end
 local function argument(from: Arguments*, position: uint64): uint64
     @unsafe do
         if from.pack ~= 0ULL then
-            return tables.get(from.pack, values.TAG_INTEGER | position)
+            return coretables.get(from.pack, values.TAG_INTEGER | position)
         end
 
-        return native.load64(native.pointer(from.window), native.index(position * native.word(WORD)))
+        return intrinsics.load64(intrinsics.pointer(from.window), intrinsics.index(position * intrinsics.word(WORD)))
     end
 end
 
@@ -310,7 +316,11 @@ local function keep(h: heap.Heap*, from: Arguments*, position: uint64, value: ui
         if from.pack ~= 0ULL then
             guestvalues.packput(h, from.pack, position, value)
         else
-            native.store64(native.pointer(from.window), native.index(position * native.word(WORD)), value)
+            intrinsics.store64(
+                intrinsics.pointer(from.window),
+                intrinsics.index(position * intrinsics.word(WORD)),
+                value
+            )
         end
     end
 end
@@ -326,14 +336,14 @@ local function text(ctx: voidptr, from: Arguments*, position: uint64, value: uin
     local s = guestvalues.strarg(ctx, value, position)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        if native.load8(native.pointer(strings.bytes(s)), native.index(strings.length(s))) ~= 0 then
-            s = strings.make(h, strings.bytes(s), strings.length(s))
+        if intrinsics.load8(intrinsics.pointer(corestrings.bytes(s)), intrinsics.index(corestrings.length(s))) ~= 0 then
+            s = corestrings.make(h, corestrings.bytes(s), corestrings.length(s))
         end
-        if s ~= strings.header(value) then
+        if s ~= corestrings.header(value) then
             keep(h, from, position, values.TAG_OBJ | s)
         end
 
-        return strings.bytes(s)
+        return corestrings.bytes(s)
     end
 end
 
@@ -360,14 +370,14 @@ local function word(ctx: voidptr, from: Arguments*, position: uint64, kind: uint
     elseif kind == POINTER then
         if value == values.NIL then
             return 0ULL
-        elseif strings.header(value) ~= 0ULL then
+        elseif corestrings.header(value) ~= 0ULL then
             return text(ctx, from, position, value)
         elseif corestorage.isstorage(value) then
             -- A struct or storage passed where C takes a pointer: its bytes.
             return corestorage.lentbase(guestvalues.guestheap(ctx), value & values.PAYLOAD)
         end
     end
-    local bits = native.word(guestvalues.intarg(ctx, value, 0, position))
+    local bits = intrinsics.word(guestvalues.intarg(ctx, value, 0, position))
     if kind == INT32 then
         return ((bits & LOW32) ~ SIGN32) - SIGN32
     elseif kind == UINT32 then
@@ -393,25 +403,25 @@ local function result(ctx: voidptr, kind: uint64, x0: uint64, d0: uint64): uint6
         end
         return values.FALSE
     elseif kind == INT32 then
-        return ints.make(h, ((x0 & LOW32) ~ SIGN32) - SIGN32)
+        return coreintegers.make(h, ((x0 & LOW32) ~ SIGN32) - SIGN32)
     elseif kind == UINT32 then
-        return ints.make(h, x0 & LOW32)
+        return coreintegers.make(h, x0 & LOW32)
     elseif kind == POINTER and x0 == 0ULL or kind == TEXT and x0 == 0ULL then
         return values.NIL
     elseif kind == TEXT then
         @unsafe do
-            return values.TAG_OBJ | strings.make(h, x0, strlen(native.pointer(x0)))
+            return values.TAG_OBJ | corestrings.make(h, x0, strlen(intrinsics.pointer(x0)))
         end
     end
 
-    return ints.make(h, x0)
+    return coreintegers.make(h, x0)
 end
 
 -- Copies bytes without allocating after their addresses have been taken.
 local function copy(target: voidptr, source: voidptr, count: int64): nil
     local index: int64 = 0
     while index < count do
-        native.store8(target, index, native.word(native.load8(source, index)))
+        intrinsics.store8(target, index, intrinsics.word(intrinsics.load8(source, index)))
         index = index + 1
     end
 end
@@ -430,100 +440,102 @@ end
 -- strings/storage and the result. Nothing can collect or park while libffi holds
 -- their addresses.
 local function invoke(ctx: voidptr, d: uint64, from: Arguments*, count: int64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local length = native.index(strings.length(d))
-        local source = native.pointer(strings.bytes(d))
+        local length = intrinsics.index(corestrings.length(d))
+        local source = intrinsics.pointer(corestrings.bytes(d))
         local kinds: int64 = 0
-        while kinds < length and native.load8(source, kinds) ~= 0 do
+        while kinds < length and intrinsics.load8(source, kinds) ~= 0 do
             kinds = kinds + 1
         end
         if kinds == 0 or kinds >= length then
             error("foreign call: its descriptor is malformed")
         end
         local workBytes = foreignabi.bytes(kinds, count)
-        local lifetime = strings.open(h, state as strings.Builder*)
-        if strings.reserve(h, lifetime, native.word(workBytes + length + 1)) ~= 0ULL then
+        local lifetime = corestrings.open(h, state as corestrings.Builder*)
+        if corestrings.reserve(h, lifetime, intrinsics.word(workBytes + length + 1)) ~= 0ULL then
             error("not enough memory")
         end
-        local workspace = native.pointer(strings.descriptor(lifetime).base)
-        local bytes = native.offset(workspace, workBytes)
+        local workspace = intrinsics.pointer(corestrings.descriptor(lifetime).base)
+        local bytes = intrinsics.offset(workspace, workBytes)
         local at: int64 = 0
         while at < workBytes do
-            native.store64(workspace, at, 0ULL)
+            intrinsics.store64(workspace, at, 0ULL)
             at = at + WORD
         end
-        copy(bytes, native.pointer(strings.bytes(d)), length)
-        native.store8(bytes, length, 0ULL)
-        local resultType = native.pointer(foreignabi.prepare(workspace, bytes, kinds, count))
+        copy(bytes, intrinsics.pointer(corestrings.bytes(d)), length)
+        intrinsics.store8(bytes, length, 0ULL)
+        local resultType = intrinsics.pointer(foreignabi.prepare(workspace, bytes, kinds, count))
         -- Coerce strings before taking pointers into any managed storage.
         local position: uint64 = 0ULL
         at = foreignabi.after(bytes, 0, kinds)
         while at < kinds do
-            local kind = native.word(native.load8(bytes, at))
+            local kind = intrinsics.word(intrinsics.load8(bytes, at))
             if kind ~= VARIADIC then
                 position = position + 1ULL
                 local value = argument(from, position)
-                if kind == TEXT or kind == POINTER and strings.header(value) ~= 0ULL then
+                if kind == TEXT or kind == POINTER and corestrings.header(value) ~= 0ULL then
                     text(ctx, from, position, value)
                 end
             end
             at = foreignabi.after(bytes, at, kinds)
         end
-        local resultKind = native.word(native.load8(bytes, 0))
+        local resultKind = intrinsics.word(intrinsics.load8(bytes, 0))
         local made: uint64 = 0ULL
         if resultKind == foreignabi.STRUCT then
-            local size = native.load64(resultType, 0)
+            local size = intrinsics.load64(resultType, 0)
             -- libffi may use ffi_arg storage even for a narrow result.
-            made = corestorage.newstorage(h, corestorage.UINT8, native.chooseWord(size < 8ULL, 8ULL, size))
+            made = corestorage.newstorage(h, corestorage.UINT8, intrinsics.chooseWord(size < 8ULL, 8ULL, size))
             if made == 0ULL then
                 error("not enough memory")
             end
             -- The window's first slot is free for it.
             if from.pack ~= 0ULL then
-                keep(h, from, native.word(count) + 1ULL, values.TAG_OBJ | made)
-                tables.drain(h)
+                keep(h, from, intrinsics.word(count) + 1ULL, values.TAG_OBJ | made)
+                coretables.drain(h)
             else
                 keep(h, from, 0ULL, values.TAG_OBJ | made)
             end
         end
-        local fn = resolve(native.offset(bytes, kinds + 1), length - kinds - 1)
+        local fn = resolve(intrinsics.offset(bytes, kinds + 1), length - kinds - 1)
         local named = true
         position = 0ULL
         at = foreignabi.after(bytes, 0, kinds)
         while at < kinds do
-            local kind = native.word(native.load8(bytes, at))
+            local kind = intrinsics.word(intrinsics.load8(bytes, at))
             if kind == VARIADIC then
                 named = false
             else
-                local slot = native.index(position) * WORD
+                local slot = intrinsics.index(position) * WORD
                 position = position + 1ULL
-                local address = native.offset(workspace, foreignabi.scalars(count) + slot)
+                local address = intrinsics.offset(workspace, foreignabi.scalars(count) + slot)
                 if kind == foreignabi.STRUCT then
-                    local ctype = native.loadPointer(workspace, foreignabi.CIF_BYTES + slot)
-                    local held = structargument(from, position, native.load64(ctype, 0))
-                    address = native.pointer(corestorage.storagebase(held))
+                    local ctype = intrinsics.loadPointer(workspace, foreignabi.CIF_BYTES + slot)
+                    local held = structargument(from, position, intrinsics.load64(ctype, 0))
+                    address = intrinsics.pointer(corestorage.storagebase(held))
                 else
-                    native.store64(address, 0, word(ctx, from, position, kind, named))
+                    intrinsics.store64(address, 0, word(ctx, from, position, kind, named))
                 end
-                native.store64(workspace, foreignabi.arguments(count) + slot, native.address(address))
+                intrinsics.store64(workspace, foreignabi.arguments(count) + slot, intrinsics.address(address))
             end
             at = foreignabi.after(bytes, at, kinds)
         end
-        local target = native.offset(workspace, foreignabi.answer(count))
+        local target = intrinsics.offset(workspace, foreignabi.answer(count))
         if made ~= 0ULL then
-            target = native.pointer(corestorage.storagebase(made))
+            target = intrinsics.pointer(corestorage.storagebase(made))
         end
         foreignabi.invoke(workspace, fn, target, count)
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        if foreignabi.failed(native.load64(services, native.fieldOffset<guestscope.Services>("foreignClosures"))) then
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        if foreignabi.failed(
+            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("foreignClosures"))
+        ) then
             error("foreign collector: wrong thread or record shape")
         end
         if made ~= 0ULL then
             return values.TAG_OBJ | made
         end
-        local bits = native.load64(target, 0)
+        local bits = intrinsics.load64(target, 0)
         return result(ctx, resultKind, bits, bits)
     end
 end
@@ -532,12 +544,12 @@ end
 -- its key 0.
 export function call(ctx: voidptr, descriptor: uint64, packValue: uint64): uint64
     local from = Arguments(packValue & values.PAYLOAD, 0ULL)
-    local d = strings.header(descriptor)
+    local d = corestrings.header(descriptor)
     if d == 0ULL or packValue & values.TAG_MASK ~= values.TAG_OBJ then
         error("foreign call: its descriptor or arguments are malformed")
     end
     local pack = packValue & values.PAYLOAD
-    local count = guestvalues.intvalue(tables.get(pack, values.TAG_INTEGER))
+    local count = guestvalues.intvalue(coretables.get(pack, values.TAG_INTEGER))
     @unsafe do
         return invoke(ctx, d, from as Arguments*, count)
     end
@@ -550,19 +562,19 @@ end
 export function staged(ctx: voidptr, frame: voidptr, pc: voidptr, index: uint64, base: uint64, count: uint64): uint64
     local from = Arguments(
         0ULL,
-        native.load64(frame, native.fieldOffset<frames.Frame>("values")) + base * native.word(WORD)
+        intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("values")) + base * intrinsics.word(WORD)
     )
-    local owner = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+    local owner = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
     guestscope.librarySite(ctx, frame, pc, count, 0ULL)
     guestscope.nameLibrary(ctx, librarycalls.libraryname(librarycalls.FOREIGN_CALL))
     local descriptor = guestscope.stringConstant(
         ctx,
         owner,
-        catalog.csigDescriptor(native.loadPointer(ctx, context.CATALOG), owner, index)
+        guestcatalog.csigDescriptor(intrinsics.loadPointer(ctx, context.CATALOG), owner, index)
     )
     local answer: uint64 = 0ULL
     @unsafe do
-        answer = invoke(ctx, descriptor, from as Arguments*, native.index(count))
+        answer = invoke(ctx, descriptor, from as Arguments*, intrinsics.index(count))
     end
     guestscope.libraryReturned(ctx)
 
@@ -575,12 +587,12 @@ end
 export function collector(ctx: voidptr, words: uint64): uint64
     @unsafe do
         local size = guestvalues.intarg(ctx, words, 0, 1ULL)
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local slot = native.offset(services, native.fieldOffset<guestscope.Services>("foreignClosures"))
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local slot = intrinsics.offset(services, intrinsics.fieldOffset<guestscope.Services>("foreignClosures"))
         local registration = foreignabi.collector(size, os.foreignCollector(), slot)
-        return ints.make(
+        return coreintegers.make(
             guestvalues.guestheap(ctx),
-            native.load64(native.pointer(registration), foreignabi.CLOSURE_CODE)
+            intrinsics.load64(intrinsics.pointer(registration), foreignabi.CLOSURE_CODE)
         )
     end
 end

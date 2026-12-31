@@ -2,9 +2,10 @@
 -- system and time reject malformed host values before they take effect.
 import tests.helpers.stdlibcheck
 
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
-local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -38,11 +39,11 @@ function M.browserHttpProviderHasAPortableDependencyClosure(): nil
     local source = handle:read("*a")
     handle:close()
     local result = parser.parse(source, path)
-    testAssert.eq(#result.errors, 0, "syntax errors in browser HTTP provider")
+    assert.eq(#result.errors, 0, "syntax errors in browser HTTP provider")
     local root = HERE .. "/.."
     local env = envMod.new(root)
     local diags = check.check(result, path, env, {host = "browser"})
-    testAssert.eq(
+    assert.eq(
         diags[1] and diags[1].message or "",
         "",
         "the browser HTTP provider must not reach a native implementation"
@@ -204,47 +205,47 @@ function M.browserFilesUseEffectsAndRejectMalformedBoundaries(): nil
             local before = #calls
             local accepted, message = pcall(browser.open, forged, "r")
             assert(not accepted and tostring(message):find("paths must come from", 1, true), tostring(message))
-            testAssert.eq(#calls, before, "text and another provider cannot reach browser storage")
+            assert.eq(#calls, before, "text and another provider cannot reach browser storage")
         end
         local copied = pathApi.descriptor(path)
         copied.parts[1] = "escaped"
-        testAssert.eq(pathApi.descriptor(path).parts[1], "data")
+        assert.eq(pathApi.descriptor(path).parts[1], "data")
 
         local before = #calls
         local application, kindReason = browser.apppath("logs", "nupp", "files-test")
-        testAssert.eq(application, nil)
-        testAssert.eq(kindReason, "unknown app path kind")
-        testAssert.eq(#calls, before, "an invalid app path kind must not reach the host")
+        assert.eq(application, nil)
+        assert.eq(kindReason, "unknown app path kind")
+        assert.eq(#calls, before, "an invalid app path kind must not reach the host")
         local opened, invalidMode = pcall(browser.open, path, "sideways")
         assert(not opened and tostring(invalidMode):find("no mode named", 1, true), tostring(invalidMode))
-        testAssert.eq(#calls, before, "an invalid mode must not reach the host")
+        assert.eq(#calls, before, "an invalid mode must not reach the host")
 
         local file = assert(browser.open(path, "r+"))
-        testAssert.eq(calls[#calls].operation, "open")
-        testAssert.eq(calls[#calls].root, "data")
-        testAssert.eq(table.concat(calls[#calls].parts, "/"), "data/nupp/files-test/value.bin")
-        testAssert.eq(assert(file:seek(3)), 3)
+        assert.eq(calls[#calls].operation, "open")
+        assert.eq(calls[#calls].root, "data")
+        assert.eq(table.concat(calls[#calls].parts, "/"), "data/nupp/files-test/value.bin")
+        assert.eq(assert(file:seek(3)), 3)
         local validCalls = #calls
         local sought, invalidOffset = pcall(file.seek, file, math.huge, "set")
         assert(not sought and refusesFraction(invalidOffset), tostring(invalidOffset))
-        testAssert.eq(#calls, validCalls, "an invalid seek must not reach the host")
+        assert.eq(#calls, validCalls, "an invalid seek must not reach the host")
         local read, invalidCount = pcall(file.read, file, math.huge)
         assert(not read and refusesFraction(invalidCount), tostring(invalidCount))
-        testAssert.eq(assert(file:read(3)), "abc")
+        assert.eq(assert(file:read(3)), "abc")
         assert(file:write("xy"))
-        testAssert.eq(written, "xy")
+        assert.eq(written, "xy")
         assert(next(leases) == nil, "file transfers must release memory leases")
 
         response["file-size"] = {size = math.huge}
         local size, sizeReason = file:size()
-        testAssert.eq(size, nil)
+        assert.eq(size, nil)
         assert(tostring(sizeReason):find("invalid size", 1, true), tostring(sizeReason))
 
         response.info = 7
         assert(not browser.exists(path), "malformed metadata must not report a path")
         response.list = 7
         local listed, listReason = browser.list(path)
-        testAssert.eq(listed, nil)
+        assert.eq(listed, nil)
         assert(tostring(listReason):find("invalid directory listing", 1, true), tostring(listReason))
         response.persist = {granted = "yes"}
         local persisted, persistReason = browser.requestPersistentStorage()
@@ -252,7 +253,7 @@ function M.browserFilesUseEffectsAndRejectMalformedBoundaries(): nil
         assert(tostring(persistReason):find("invalid persistence result", 1, true), tostring(persistReason))
 
         file:close()
-        testAssert.eq(calls[#calls].operation, "file-close")
+        assert.eq(calls[#calls].operation, "file-close")
     end)
     effects.request = prior
     assert(ok, problem)
@@ -343,13 +344,13 @@ function M.nativeHttpProviderRejectsMalformedBoundaries(): nil
     )
     head.status = 99
     local response, reason = client:send(request)
-    testAssert.eq(response, nil)
+    assert.eq(response, nil)
     assert(tostring(reason):find("response status", 1, true), tostring(reason))
     head.status, head.version = 200, 99
     response, reason = client:send(request)
-    testAssert.eq(response, nil)
+    assert.eq(response, nil)
     assert(tostring(reason):find("protocol version", 1, true), tostring(reason))
-    testAssert.eq(closed, 2, "malformed native responses release their transfer")
+    assert.eq(closed, 2, "malformed native responses release their transfer")
     client:close()
     request:close()
 end
@@ -360,14 +361,14 @@ function M.gpuAvailabilityAnswersWithoutRaising(): nil
             error("WebGPU is unavailable", 0)
         end,
     })
-    testAssert.eq(refused.available(), false, "a host without WebGPU has no device")
+    assert.eq(refused.available(), false, "a host without WebGPU has no device")
     local host: any = {
         await = function()
             return {driver = "webgpu"}
         end,
     }
-    testAssert.eq(loader("tests.helpers.providerstate").browserGpu(host).available(), true)
-    testAssert.eq(host.closed.payload.operation, "runtime-close", "the probe closes the device it opened")
+    assert.eq(loader("tests.helpers.providerstate").browserGpu(host).available(), true)
+    assert.eq(host.closed.payload.operation, "runtime-close", "the probe closes the device it opened")
 end
 
 function M.filesystemNamesAreOsPathsEverywhere(): nil
@@ -411,7 +412,7 @@ function M.optionBagsArePlainTables(): nil
             "\n"
         )
     )
-    testAssert.eq(
+    assert.eq(
         (diagsOf(table.concat({"const http = require(\"io.http\")", "local options = http.Options()",}, "\n"))),
         "NUPP2004:2",
         "http.Options is not a record to construct"
@@ -420,7 +421,7 @@ function M.optionBagsArePlainTables(): nil
         table.concat(
             {
                 "const net = require(\"io.net\")",
-                "const tls = require(\"io.net\")",
+                "const tls = require(\"io.net.tls\")",
                 "local stream = assert(net.connect({host = \"example.com\", port = 443}))",
                 "local session = tls.tlsclient(stream)",
                 "print(session)",
@@ -457,19 +458,19 @@ function M.anHttpClientPumpsItsTransfersOnRequest(): nil
         end,
     })
     local client = provider.newclient()
-    testAssert.eq(client.flush, nil, "the old flush spelling is gone")
+    assert.eq(client.flush, nil, "the old flush spelling is gone")
     -- Waiting sleeps on the shared readiness generation rather than inside the
     -- transport, so a pump drains once and, told to wait and finding nothing
     -- settled, drains again after the sleep.
     client:pump()
-    testAssert.eq(polls, 1, "a pump without a timeout drains once and does not wait")
+    assert.eq(polls, 1, "a pump without a timeout drains once and does not wait")
     client:pump(25)
-    testAssert.eq(polls, 3, "a pump told to wait drains, sleeps, and drains again")
+    assert.eq(polls, 3, "a pump told to wait drains, sleeps, and drains again")
     local ok, problem = pcall(client.pump, client, -1)
     assert(not ok and tostring(problem):find("timeoutms", 1, true), tostring(problem))
     client:close()
     client:pump()
-    testAssert.eq(polls, 3, "a closed client drives nothing")
+    assert.eq(polls, 3, "a closed client drives nothing")
 end
 
 function M.browserCryptoRejectsMalformedHostValues(): nil
@@ -482,7 +483,7 @@ function M.browserCryptoRejectsMalformedHostValues(): nil
     local byteapi = loader("bytes")
 
     returned.random = {bytesBase64 = byteapi.base64encode("\0")}
-    testAssert.eq(browser.randombytes(1), "\0")
+    assert.eq(browser.randombytes(1), "\0")
     returned.random = {bytesBase64 = byteapi.base64encode("short")}
     local ok, problem = pcall(browser.randombytes, 6)
     assert(not ok and tostring(problem):find("bytesBase64", 1, true), tostring(problem))
@@ -491,13 +492,13 @@ function M.browserCryptoRejectsMalformedHostValues(): nil
     assert(not ok and tostring(problem):find("bytesBase64", 1, true), tostring(problem))
 
     returned.sha256 = string.rep("a", 64)
-    testAssert.eq(browser.sha256("value"), returned.sha256)
+    assert.eq(browser.sha256("value"), returned.sha256)
     returned.sha256 = string.rep("A", 64)
     ok, problem = pcall(browser.sha256, "value")
     assert(not ok and tostring(problem):find("SHA-256", 1, true), tostring(problem))
 
     returned["hmac-sha256"] = {digestBase64 = byteapi.base64encode(string.rep("x", 32))}
-    testAssert.eq(#browser.digest("key", "value"), 32)
+    assert.eq(#browser.digest("key", "value"), 32)
     returned["hmac-sha256"] = {digestBase64 = byteapi.base64encode("short")}
     ok, problem = pcall(browser.digest, "key", "value")
     assert(not ok and tostring(problem):find("digestBase64", 1, true), tostring(problem))
@@ -523,7 +524,7 @@ function M.browserSystemRejectsMalformedParallelism(): nil
         assert(not ok and tostring(problem):find("invalid available parallelism", 1, true), tostring(problem))
     end
     value = {availableParallelism = 3}
-    testAssert.eq(browser.availableparallelism(), 3)
+    assert.eq(browser.availableparallelism(), 3)
 end
 
 function M.browserTimeRejectsMalformedClocksAndWakeResults(): nil
@@ -543,8 +544,8 @@ function M.browserTimeRejectsMalformedClocksAndWakeResults(): nil
             end,
         }
     )
-    testAssert.eq(browser.now(), 12.5)
-    testAssert.eq(browser.walltime(), 1000)
+    assert.eq(browser.now(), 12.5)
+    assert.eq(browser.walltime(), 1000)
     for _, malformed in ipairs({"12", -1, math.huge}) do
         values.now = malformed
         local ok, problem = pcall(browser.now)
@@ -556,11 +557,11 @@ function M.browserTimeRejectsMalformedClocksAndWakeResults(): nil
         woke = answer
     end)
     delivered({ok = true, value = nil})
-    testAssert.eq(woke, true)
+    assert.eq(woke, true)
     delivered({ok = false, error = "refused"})
-    testAssert.eq(woke, false)
+    assert.eq(woke, false)
     delivered({})
-    testAssert.eq(woke, false, "a malformed timer response must not report success")
+    assert.eq(woke, false, "a malformed timer response must not report success")
 end
 
 function M.browserHttpRejectsMalformedHostValuesAndReleasesBodies(): nil
@@ -611,20 +612,20 @@ function M.browserHttpRejectsMalformedHostValuesAndReleasesBodies(): nil
         ) do
             returned = case.value
             local response, reason = client:send(request)
-            testAssert.eq(response, nil)
+            assert.eq(response, nil)
             assert(tostring(reason):find(case.expected, 1, true), tostring(reason))
         end
-        testAssert.eq(table.concat(released, ","), "2,3,4", "malformed metadata releases valid body handles")
+        assert.eq(table.concat(released, ","), "2,3,4", "malformed metadata releases valid body handles")
 
         returned = {status = 200, body = 5, bodyBytes = 0, headers = {}}
         copied = 1
         local sent, invalidCopy = pcall(client.send, client, request)
         assert(not sent and tostring(invalidCopy):find("copied byte count", 1, true), tostring(invalidCopy))
-        testAssert.eq(released[#released], 5)
+        assert.eq(released[#released], 5)
 
         assert(type(discard) == "function", "browser HTTP supplies a late-response discard")
         discard({ok = true, value = {body = 6}})
-        testAssert.eq(released[#released], 6, "a cancelled response releases its retained host body")
+        assert.eq(released[#released], 6, "a cancelled response releases its retained host body")
         client:close()
         request:close()
         assert(next(leases) == nil)
@@ -662,9 +663,9 @@ function M.browserHttpTransfersItsBodyToTheReturnedResponse(): nil
                 assert(headers[name] == nil, "browser HTTP sent a duplicate header")
                 headers[name] = header[2]
             end
-            testAssert.eq(headers["x-test"], "request")
-            testAssert.eq(headers["content-type"], "request/type")
-            testAssert.eq(headers["x-default"], "client")
+            assert.eq(headers["x-test"], "request")
+            assert.eq(headers["content-type"], "request/type")
+            assert.eq(headers["x-default"], "client")
             local upload = assert(leases[effect.bodyLease])
             assert(not upload.writable and stringAt(upload.pointer, upload.count) == "upload")
             resume({
@@ -704,26 +705,26 @@ function M.browserHttpTransfersItsBodyToTheReturnedResponse(): nil
         )
         local response, reason = client:send(request)
         assert(response, reason)
-        testAssert.eq(response.status, 204)
+        assert.eq(response.status, 204)
         assert(response:ok())
-        testAssert.eq(response.version, nil)
-        testAssert.eq(response:header("X-TEST"), "one, two")
-        testAssert.eq(response:header("set-cookie"), "first")
+        assert.eq(response.version, nil)
+        assert.eq(response:header("X-TEST"), "one, two")
+        assert.eq(response:header("set-cookie"), "first")
         local repeated = response:headervalues("x-test")
-        testAssert.eq(#repeated, 2)
+        assert.eq(#repeated, 2)
         repeated[1] = "changed"
-        testAssert.eq(response:headervalues("x-test")[1], "one", "headervalues returns a fresh list")
+        assert.eq(response:headervalues("x-test")[1], "one", "headervalues returns a fresh list")
         local headers = response:headers()
         headers["x-test"] = "changed"
-        testAssert.eq(response:headers()["x-test"], "one, two", "headers returns a fresh mapping")
+        assert.eq(response:headers()["x-test"], "one, two", "headers returns a fresh mapping")
         local destination = loader("bytes").Buffer.create()
-        testAssert.eq(response.body:readinto(destination, 0, 2), 2)
-        testAssert.eq(destination:tostring(), "ab")
-        testAssert.eq(response.body:read(3), "c", "the returned response owns a live ordinary reader")
+        assert.eq(response.body:readinto(destination, 0, 2), 2)
+        assert.eq(destination:tostring(), "ab")
+        assert.eq(response.body:read(3), "c", "the returned response owns a live ordinary reader")
         response:close()
         local bytes, closed = response.body:read(1)
-        testAssert.eq(bytes, nil)
-        testAssert.eq(closed, "the reader is closed")
+        assert.eq(bytes, nil)
+        assert.eq(closed, "the reader is closed")
         request:close()
         assert(closedUpload, "the request retains its upload close obligation")
         client:close()

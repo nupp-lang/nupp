@@ -1,15 +1,15 @@
 @!internal
+import nupp.io.internal
 
-local storage = require("nupp.io.internal.bytes")
-local type Reader = storage.Reader
-local type Writer = storage.Writer
-local type ScalarReader = storage.ScalarReader
-local ScalarReader = storage.scalarreaderdefaults
-local type ScalarWriter = storage.ScalarWriter
-local ScalarWriter = storage.scalarwriterdefaults
-local type ScalarStream = storage.ScalarStream
-local ScalarStream = storage.scalarstreamdefaults
-local integer_ = storage.validateInteger
+local type Reader = internal.bytes.Reader
+local type Writer = internal.bytes.Writer
+local type ScalarReader = internal.bytes.ScalarReader
+local ScalarReader = internal.bytes.scalarreaderdefaults
+local type ScalarWriter = internal.bytes.ScalarWriter
+local ScalarWriter = internal.bytes.scalarwriterdefaults
+local type ScalarStream = internal.bytes.ScalarStream
+local ScalarStream = internal.bytes.scalarstreamdefaults
+local integer_ = internal.bytes.validateInteger
 
 -- Shared cursor helpers are defined after the concrete adapters.
 local fill: function(borrows self: ScalarReader, need: integer): (integer, string?)
@@ -21,7 +21,7 @@ local function remaining(borrows self: ScalarReader): integer?
     if state._closed then
         error("nupp: io.ScalarReader is closed", 2)
     end
-    local left = storage.readerRemaining(state._reader as Reader)
+    local left = internal.bytes.readerRemaining(state._reader as Reader)
 
     return left ~= nil and #state._pending + left or nil
 end
@@ -71,6 +71,7 @@ local record Scalars is ScalarReader
     @private _reader: any
     @private _closed: boolean
 
+    close: @nosuspend function(takes self: Scalars): nil
 end
 
 function Scalars.remaining(self): integer?
@@ -90,6 +91,7 @@ local record ScalarSink is ScalarWriter
     @private _writer: any
     @private _closed: boolean
 
+    close: @nosuspend function(takes self: ScalarSink): nil
 end
 
 function ScalarSink.writebytes(borrows self, bytes: string): ScalarWriter borrows (self)
@@ -100,7 +102,7 @@ function ScalarSink.flush(self): (boolean, string?)
     return flush(self)
 end
 
-function Scalars.close(takes self): nil
+function Scalars.close(takes self: Scalars): nil
     local state = @unsafe own.release(self)
     local reader = state._reader
     state._closed = true
@@ -111,7 +113,7 @@ function Scalars.close(takes self): nil
     end
 end
 
-function ScalarSink.close(takes self): nil
+function ScalarSink.close(takes self: ScalarSink): nil
     local state = @unsafe own.release(self)
     local writer = state._writer
     state._closed = true

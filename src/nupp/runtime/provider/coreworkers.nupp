@@ -28,18 +28,17 @@ scope, and start them again. The checkpoint holds a live task as its
 continuation and the cancellation it was asked for, never its worker's
 identity: a restore starts a new worker for it and asks again.
 ]]
-
-local lanes = require("nupp.runtime.workerlanes")
-local wakes = require("nupp.runtime.provider.corewakes")
-local channels = require("nupp.runtime.provider.corechannels")
-local operations = require("nupp.runtime.operations")
-local scheduler = require("nupp.runtime.scheduler")
-local cancellation = require("nupp.suspension.cancellation")
-local support = require("nupp.workers.internal.support")
-local taskcalls = require("nupp.runtime.taskcalls")
-local inspection = require("nupp.workers.inspection")
-local progress = require("nupp.workers.progress")
-local metatable = require("nupp.internal.metatable")
+import nupp.runtime.operations
+import nupp.runtime.scheduler
+import nupp.suspension.cancellation
+import nupp.workers.internal.support
+import nupp.runtime.taskcalls
+import nupp.workers.inspection
+import nupp.workers.progress
+import nupp.internal.metatable
+import nupp.runtime.workerlanes
+import nupp.runtime.provider.corewakes
+import nupp.runtime.provider.corechannels
 
 -- A dedicated worker runs its entry under this driver.
 @allow("unused-binding")
@@ -76,7 +75,7 @@ local function final(state: string): boolean
 end
 
 local function observeProgress(task: any, captured: number?): nil
-    const latest, sequence = lanes.readProgress(task.id, task.progressSequence or 0, captured)
+    const latest, sequence = workerlanes.readProgress(task.id, task.progressSequence or 0, captured)
     if latest ~= nil then
         task.report, task.progressSequence = latest, sequence
     end
@@ -86,9 +85,9 @@ end
 -- or, asked to stop, the cancellation it was asked with.
 local function finish(task: any): nil
     observeProgress(task, inspection.now())
-    local outcome = lanes.finish(task.id, channels.MESSAGE)
+    local outcome = workerlanes.finish(task.id, corechannels.MESSAGE)
     if task.link ~= nil then
-        channels.closeScope(task.link.scope)
+        corechannels.closeScope(task.link.scope)
         task.link = nil
     end
     operations.remove(live, task)
@@ -133,10 +132,10 @@ local function refresh(): nil
     end
     for _, task in ipairs(pass) do
         if not final(task.state) then
-            local status = lanes.status(task.id)
-            if status == lanes.ENDED then
+            local status = workerlanes.status(task.id)
+            if status == workerlanes.ENDED then
                 finish(task)
-            elseif status == lanes.RUNNING and task.state == "queued" then
+            elseif status == workerlanes.RUNNING and task.state == "queued" then
                 task.state = "running"
                 if task.times ~= nil then
                     inspection.start(task.times)
@@ -144,12 +143,12 @@ local function refresh(): nil
             end
         end
     end
-    wakes.rearm()
+    corewakes.rearm()
 end
 
 -- The wake descriptor is read while any task is live, so the reactor wakes
 -- the parent when one ends.
-wakes.listen(
+corewakes.listen(
     function(): boolean
         return #live > 0
     end,
@@ -164,10 +163,10 @@ local function waitfor(task: any, shielded: boolean): nil
         if final(task.state) then
             return
         end
-        if wakes.descriptor() < 0 then
-            wakes.park(shielded, "worker task")
+        if corewakes.descriptor() < 0 then
+            corewakes.park(shielded, "worker task")
         else
-            wakes.rearm()
+            corewakes.rearm()
             scheduler.waitfor(
                 function(waiter: any): nil
                     task.waiters[#task.waiters + 1] = waiter
@@ -227,7 +226,7 @@ function Task.cancel(self: any, reason: string?): boolean
         inspection.cancel(self.times)
     end
     self.cancelled = cancellation.create("worker task", reason)
-    lanes.cancel(self.id)
+    workerlanes.cancel(self.id)
     refresh()
 
     return true
@@ -254,7 +253,7 @@ end
 -- The module and member `fn` is, and the values it was bound to: a closure
 -- a sendable literal made, or a function a loaded module exports.
 local function address(fn: any): (string?, string?, support.Packed, any)
-    local made = lanes.described(fn)
+    local made = workerlanes.described(fn)
     if made ~= nil then
         return made.module, made.member, made.captures, made.source
     end
@@ -279,19 +278,19 @@ const LINK_BYTES = 256 * 1024 * 1024
 local function driven(task: any, request: string?, continuation: string?, keys: any, identities: string?): string
     local link: any = {}
     -- Two commands: a pause a checkpoint gave up on, and the resume after it.
-    local commands, control = channels.create(link, 2, LINK_BYTES)
-    local replies, answers = channels.create(link, 1, LINK_BYTES)
+    local commands, control = corechannels.create(link, 2, LINK_BYTES)
+    local replies, answers = corechannels.create(link, 1, LINK_BYTES)
     task.link = {scope = link, commands = commands, answers = answers}
 
     -- A nested request carries its recipe. A saved continuation needs
     -- the driver's recipe to restore the admitted code it refers to.
 
-    return lanes.request(
+    return workerlanes.request(
         "nupp.runtime.provider.coreworkerdriver",
         "drive",
         support.pack(control, replies, request, continuation, keys, identities),
         nil,
-        channels.REQUEST,
+        corechannels.REQUEST,
         nil,
         request == nil
     )
@@ -302,16 +301,16 @@ local function begin(task: any, id: integer): nil
     task.id = id
     const observationms = task.owner._observationms
     if observationms ~= nil then
-        lanes.configureProgress(id, observationms)
+        workerlanes.configureProgress(id, observationms)
     end
-    task.state = lanes.status(id) == lanes.RUNNING and "running" or "queued"
+    task.state = workerlanes.status(id) == workerlanes.RUNNING and "running" or "queued"
     if task.state == "running" and task.times ~= nil then
         inspection.start(task.times)
     end
     operations.change()
     live[#live + 1] = task
     operations.changed()
-    wakes.rearm()
+    corewakes.rearm()
 end
 
 -- A task's endpoints must be open and this scope's, or the task scope's
@@ -321,7 +320,7 @@ local function submit(self: any, dedicated: boolean, fn: any, ...: any): any
         error("nupp: the worker scope is closed", 2)
     end
     for index = 1, select("#", ...) do
-        local direction, owner, open = channels.identify((select(index, ...)))
+        local direction, owner, open = corechannels.identify((select(index, ...)))
         if direction ~= nil then
             if not open then
                 error("nupp: invalid, closed, or moved channel endpoint", 2)
@@ -335,12 +334,12 @@ local function submit(self: any, dedicated: boolean, fn: any, ...: any): any
     if moduleName == nil or member == nil then
         error("nupp: this function has no sendable module outline", 2)
     end
-    local request = lanes.request(
+    local request = workerlanes.request(
         moduleName as string,
         member as string,
         support.pack(...),
         captures,
-        channels.REQUEST,
+        corechannels.REQUEST,
         sourceOutline
     )
     local task: any = Task(
@@ -360,10 +359,10 @@ local function submit(self: any, dedicated: boolean, fn: any, ...: any): any
     if dedicated then
         request = driven(task, request, nil, nil)
     end
-    local started, id = pcall(lanes.start, request)
+    local started, id = pcall(workerlanes.start, request)
     if not started then
         if task.link ~= nil then
-            channels.closeScope(task.link.scope)
+            corechannels.closeScope(task.link.scope)
         end
         error(id, 0)
     end
@@ -395,7 +394,7 @@ local function cleanup(value: any, seen: {[any]: boolean}): nil
         return
     end
     seen[value] = true
-    channels.cleanup(value, 0)
+    corechannels.cleanup(value, 0)
 end
 
 --- Closes the endpoints and destroys the arrays `value` holds: a message
@@ -426,18 +425,18 @@ end
 
 --- A channel of scope `owner`: its sender and receiver.
 export function channel(owner: any, messages: integer, bytes: integer): (any, any)
-    return channels.create(owner, messages, bytes)
+    return corechannels.create(owner, messages, bytes)
 end
 
 --- Closes the channels of scope `owner`.
 export function closechannels(owner: any): nil
-    channels.closeScope(owner)
+    corechannels.closeScope(owner)
 end
 
 --- A worker scope: what its tasks settle against, and the deadline they
 --- share, which the task scope that opened it enforces.
 export function openscope(deadline: number?, observer: any): any
-    if lanes.inworker() then
+    if workerlanes.inworker() then
         error("nupp: a worker task cannot open another worker scope", 2)
     end
     local scope: any = {
@@ -503,10 +502,10 @@ export function openscope(deadline: number?, observer: any): any
     -- When the bridge has no wake descriptor, a full scheduler scope must
     -- poll for any worker to finish before it can admit the next one.
     scope._pollForSlot = function(): boolean
-        if wakes.descriptor() >= 0 then
+        if corewakes.descriptor() >= 0 then
             return false
         end
-        wakes.park(false, "worker scope slot")
+        corewakes.park(false, "worker scope slot")
         refresh()
 
         return true
@@ -529,7 +528,7 @@ export function openscope(deadline: number?, observer: any): any
         while self.tasks[1] ~= nil do
             waitfor(self.tasks[1], true)
         end
-        channels.closeScope(self)
+        corechannels.closeScope(self)
         self.tasks = {}
         self.closed = true
     end
@@ -643,7 +642,7 @@ export function resumeAll(): nil
             task.link.commands:trysend({kind = "resume"})
         end
     end
-    wakes.rearm()
+    corewakes.rearm()
 end
 
 --- For a coordinated checkpoint: stops every live dedicated worker among
@@ -723,9 +722,9 @@ export function pauseAll(tasks: {any}, recording: ("changes" | "full")?): nil
         -- The channels between its workers, which may hold none of the
         -- parent's endpoints, as they stand with every worker stopped.
         local owner = task.owner
-        task.channels = channels.captureScope(owner._channelOwner or owner)
+        task.channels = corechannels.captureScope(owner._channelOwner or owner)
     end
-    wakes.release()
+    corewakes.release()
 end
 
 -- The number the next task to be recorded has.
@@ -824,10 +823,10 @@ end
 --- Makes again the channels the scopes of the tasks `pending` holds
 --- anchored, before a restore makes anything else: a channel between two
 --- workers has no endpoint in the parent's graph.
-export function rebuildChannels(pending: {any}, rebuilt: channels.Rebuilt): nil
+export function rebuildChannels(pending: {any}, rebuilt: corechannels.Rebuilt): nil
     for _, entry in ipairs(pending) do
         for key, captured in pairs(entry.saved.channels or {}) do
-            channels.rebuildKey(rebuilt, key as integer, captured)
+            corechannels.rebuildKey(rebuilt, key as integer, captured)
         end
     end
 end
@@ -852,9 +851,9 @@ export function adoptTasks(objects: {[integer]: any}, pending: {any}, keys: {[in
         local task = entry.task
         task.owner = assert(owners[task], "snapshot: a restored worker task has no scope")
         local request = driven(task, nil, entry.saved.continuation, keys, entry.saved.identities)
-        begin(task, lanes.start(request))
+        begin(task, workerlanes.start(request))
         if task.requested then
-            lanes.cancel(task.id)
+            workerlanes.cancel(task.id)
         end
     end
 end
@@ -867,11 +866,11 @@ export function discardTasks(pending: {any}): nil
     for _, entry in ipairs(pending) do
         local task = entry.task
         if task.id ~= 0 then
-            lanes.cancel(task.id)
+            workerlanes.cancel(task.id)
             operations.remove(live, task)
         end
         if task.link ~= nil then
-            channels.closeScope(task.link.scope)
+            corechannels.closeScope(task.link.scope)
         end
     end
 end

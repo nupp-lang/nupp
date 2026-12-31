@@ -5,8 +5,9 @@ program answers the same with them as without.
 ]]
 import tests.helpers.typedchunks
 
+import assert
+
 local loader: any = require
-local test = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
 local env: any = loader("nupp.compiler.project.env")
@@ -35,10 +36,10 @@ local function derived(names: {string}, sources: {[string]: string}, replaceable
     for index, name in ipairs(names) do
         local path = dir .. "/src/" .. name .. ".nupp"
         local parsed = parser.parse(sources[name], path)
-        test.eq(#parsed.errors, 0, name .. " parses")
+        assert.eq(#parsed.errors, 0, name .. " parses")
         local diagnostics = check.check(parsed, path, project, {moduleName = name})
         for _, item in ipairs(diagnostics) do
-            test(item.severity ~= "error", tostring(item))
+            assert(item.severity ~= "error", tostring(item))
         end
         modules[index] = {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
     end
@@ -56,9 +57,9 @@ local function versionsOf(code: any): ({[string]: any}, integer)
     local found: {[string]: any} = {}
     local count: integer = 0
     for index, fn in ipairs(code.functions) do
-        test.eq(fn.owner, index - 1, "functions are in the order of their ids")
+        assert.eq(fn.owner, index - 1, "functions are in the order of their ids")
         if fn.version ~= nil then
-            test.eq(found[fn.version], nil, fn.version .. " is made once")
+            assert.eq(found[fn.version], nil, fn.version .. " is made once")
             found[fn.version] = fn
             count += 1
         end
@@ -105,14 +106,14 @@ end
 function M.eachKindHasOneVersionWithTypedArithmetic(): nil
     local code = derived({"app"}, {app = TOTAL .. "print(total({1, 2}, 0), total({3}, 1), total({1.5}, 0.5))\n"})
     local found, count = versionsOf(code)
-    test.eq(count, 2, "one for integers and one for floats")
+    assert.eq(count, 2, "one for integers and one for floats")
     local ints, floats = found["app:total[T=int64]"], found["app:total[T=float64]"]
-    test(ints ~= nil and floats ~= nil, "each is named by its kind")
-    test(holds(ints, "ADD.I64") and not holds(ints, "ADD.F64"), "integers add as integers")
+    assert(ints ~= nil and floats ~= nil, "each is named by its kind")
+    assert(holds(ints, "ADD.I64") and not holds(ints, "ADD.F64"), "integers add as integers")
     -- What `ipairs` counts are integers.
-    test(holds(floats, "ADD.F64"), "floats add as floats")
-    test.eq(callsOf(code, ints), 2, "both integer calls run the one version")
-    test.eq(callsOf(code, floats), 1)
+    assert(holds(floats, "ADD.F64"), "floats add as floats")
+    assert.eq(callsOf(code, ints), 2, "both integer calls run the one version")
+    assert.eq(callsOf(code, floats), 1)
 end
 
 -- A debug build's report finds a version's variables where that version holds them.
@@ -123,16 +124,16 @@ function M.aVersionHasDebugRowsOfItsOwn(): nil
     local found = versionsOf(code)
     for key, kind in pairs({["app:total[T=int64]"] = "integer", ["app:total[T=float64]"] = "float"}) do
         local debug = found[key].debug
-        test.eq(debug.name, "total", "it is named as its source names it")
-        test(#debug.positions > 0, "its instructions have places")
+        assert.eq(debug.name, "total", "it is named as its source names it")
+        assert(#debug.positions > 0, "its instructions have places")
         local kinds: {[string]: boolean} = {}
         for _, variable in ipairs(debug.variables) do
             for _, range in ipairs(variable.declared.name == "sum" and variable.ranges or {}) do
                 kinds[range.where.kind] = true
             end
         end
-        test(kinds[kind], "`sum` is in " .. kind .. " registers")
-        test(not kinds[kind == "float" and "integer" or "float"], "and in no other kind")
+        assert(kinds[kind], "`sum` is in " .. kind .. " registers")
+        assert(not kinds[kind == "float" and "integer" or "float"], "and in no other kind")
     end
 end
 
@@ -147,8 +148,8 @@ function M.modulesShareAVersion(): nil
         .. "print(left.run(), total({3, 4}, 0))\n",
     })
     local found, count = versionsOf(code)
-    test.eq(count, 1, "two modules ask for one version")
-    test.eq(callsOf(code, found["sums:total[T=int64]"]), 2, "and both call it")
+    assert.eq(count, 1, "two modules ask for one version")
+    assert.eq(callsOf(code, found["sums:total[T=int64]"]), 2, "and both call it")
 end
 
 function M.aGenericExportedAgainKeepsItsVersion(): nil
@@ -159,8 +160,8 @@ function M.aGenericExportedAgainKeepsItsVersion(): nil
         .. "for index = 1, 2 do\n    print(facade.twice(index), sums.double(index))\nend\n",
     })
     local found, count = versionsOf(code)
-    test.eq(count, 1, "either name asks for the one version")
-    test.eq(callsOf(code, found["sums:double[T=int64]"]), 2)
+    assert.eq(count, 1, "either name asks for the one version")
+    assert.eq(callsOf(code, found["sums:double[T=int64]"]), 2)
 end
 
 function M.callsThatGainNothingRunTheOrdinaryBody(): nil
@@ -171,32 +172,32 @@ function M.callsThatGainNothingRunTheOrdinaryBody(): nil
             .. "for index = 1, 3 do\n    print(pick(index, 2, true))\nend\n"
         })
     )
-    test.eq(moving, 0, "a body that only moves its values")
+    assert.eq(moving, 0, "a body that only moves its values")
     local _, cold = versionsOf(
         derived({"app"}, {
             app = TOTAL .. "local function fail(): nil\n    error(tostring(total({1}, 0)))\nend\nprint(fail)\n"
         })
     )
-    test.eq(cold, 0, "a call that can only fail")
+    assert.eq(cold, 0, "a call that can only fail")
     local _, once = versionsOf(
         derived({"app"}, {
             app = "local function double<T is number>(value: T): number\n    return value + value\nend\n"
             .. "print(double(2))\n"
         })
     )
-    test.eq(once, 0, "a call that runs once, of a body with no loop")
+    assert.eq(once, 0, "a call that runs once, of a body with no loop")
     local _, boxed = versionsOf(
         derived({"app"}, {
             app = TOTAL .. "local mixed: {number} = {1, 2.5}\nprint(total(mixed, 0))\n"
         })
     )
-    test.eq(boxed, 0, "a type argument that is either kind of number")
+    assert.eq(boxed, 0, "a type argument that is either kind of number")
 end
 
 function M.aReplaceableProgramHasNoVersions(): nil
     local source = TOTAL .. "print(total({1, 2}, 0))\n"
     local _, count = versionsOf(derived({"app"}, {app = source}, true))
-    test.eq(count, 0)
+    assert.eq(count, 0)
 end
 
 function M.aVersionCallsVersions(): nil
@@ -207,8 +208,8 @@ function M.aVersionCallsVersions(): nil
         .. "for index = 1, 2 do\n    print(twice({index}, 0))\nend\n"
     })
     local found = versionsOf(code)
-    test(found["app:twice[T=int64]"] ~= nil, "a generic that passes its values on has one")
-    test.eq(callsOf(code, found["app:total[T=int64]"]), 2, "which calls the version for its own kind")
+    assert(found["app:twice[T=int64]"] ~= nil, "a generic that passes its values on has one")
+    assert.eq(callsOf(code, found["app:total[T=int64]"]), 2, "which calls the version for its own kind")
 end
 
 function M.aGenericHasALimitedNumberOfVersions(): nil
@@ -229,7 +230,7 @@ function M.aGenericHasALimitedNumberOfVersions(): nil
     end
     lines[#lines + 1] = "end"
     local _, count = versionsOf(derived({"app"}, {app = table.concat(lines, "\n") .. "\n"}))
-    test.eq(count, genericversions.PER_GENERIC, "calls past the limit run the ordinary body")
+    assert.eq(count, genericversions.PER_GENERIC, "calls past the limit run the ordinary body")
 end
 
 -- Ten versions of a thousand additions each hold more operations than a module may.
@@ -251,26 +252,26 @@ function M.aModulesVersionsHaveALimitedSizeTogether(): nil
     lines[#lines + 1] = "end"
     local code = derived({"app"}, {app = table.concat(lines, "\n") .. "\n"})
     local found, count = versionsOf(code)
-    test(count > 0, "versions are made up to the limit")
-    test(count < 10, "and calls past it run the ordinary body")
+    assert(count > 0, "versions are made up to the limit")
+    assert(count < 10, "and calls past it run the ordinary body")
     local typed = 0
     for _, version in pairs(found) do
         typed = typed + callsOf(code, version)
     end
-    test.eq(typed, count, "each version that was made is called, and no other")
+    assert.eq(typed, count, "each version that was made is called, and no other")
 end
 
 function M.methodsOfGenericRecordsHaveVersions(): nil
     local code = derived({"boxes", "app"}, {
-        boxes = "export record Sum<T is number>\n    value: T\n"
-        .. "    function add(self, by: T, times: integer): T\n        local held = self.value\n"
-        .. "        for _ = 1, times do\n            held = held + by\n        end\n"
-        .. "        self.value = held\n        return held\n    end\nend\n",
+        boxes = "export record Sum<T is number>\n    value: T\nend\n"
+        .. "function Sum.add(self, by: T, times: integer): T\n    local held = self.value\n"
+        .. "    for _ = 1, times do\n        held = held + by\n    end\n"
+        .. "    self.value = held\n    return held\nend\n",
         app = "const {Sum} = require(\"boxes\")\nlocal sum = Sum(value = 1)\nprint(sum:add(2, 3))\n",
     })
     local found, count = versionsOf(code)
-    test.eq(count, 1)
-    test.eq(callsOf(code, found["boxes:Sum:add[T=int64]"]), 1, "the receiver gives the record's parameter its kind")
+    assert.eq(count, 1)
+    assert.eq(callsOf(code, found["boxes:Sum:add[T=int64]"]), 1, "the receiver gives the record's parameter its kind")
 end
 
 function M.programsAnswerTheSameWithVersions(): nil
@@ -361,11 +362,11 @@ function M.aSnapshotRestoresIntoAVersion(): nil
     end
     local ok, answer = typedchunks.run(SAVED, true)
     assert(ok, answer)
-    test.eq(answer, "true 5 1.5 end 5 1.5")
+    assert.eq(answer, "true 5 1.5 end 5 1.5")
     -- Without versions the same program stops in the generic's own body.
     ok, answer = typedchunks.run(SAVED, false)
     assert(ok, answer)
-    test.eq(answer, "false 5 1.5 end 5 1.5")
+    assert.eq(answer, "false 5 1.5 end 5 1.5")
 end
 
 -- A module's generic, and a program that puts another function in its place through
@@ -395,7 +396,7 @@ seen[1] = climbs(2)
 local function replacing(rest: string, typed: boolean): (any, any)
     local code = derived({"sums", "app"}, {sums = CLIMB, app = REPLACED .. rest}, not typed)
     local _, count = versionsOf(code)
-    test.eq(count, typed and 2 or 0, "a version for integers and one for floats, or none")
+    assert.eq(count, typed and 2 or 0, "a version for integers and one for floats, or none")
 
     return pcall(function(): any
         local made: any, problem = load(writer.chunk(code), "@app", "b")
@@ -409,7 +410,7 @@ local function replacedAnswers(rest: string, expected: string): nil
     for _, typed in ipairs({true, false}) do
         local ok, value = replacing(rest .. "export const answer = table.concat(seen, \" | \")\n", typed)
         assert(ok, value)
-        test.eq(value.answer, expected)
+        assert.eq(value.answer, expected)
     end
 end
 
@@ -465,7 +466,7 @@ function M.aReplacementMaySuspend(): nil
                     thread = snapshots.loadThread(snapshots.saveThread(thread))
                 end
             end
-            test.eq(table.concat(seen, " | "), "paused 2 | paused 0.25 | 6 4.5")
+            assert.eq(table.concat(seen, " | "), "paused 2 | paused 0.25 | 6 4.5")
         end
     end
 end
@@ -483,7 +484,7 @@ export const answer = climbs(1)
 ]],
         true
     )
-    test.eq(ok, false, "text is not used as an integer")
+    assert.eq(ok, false, "text is not used as an integer")
 end
 
 -- A function record's words (guestcatalog.Function).
@@ -532,7 +533,7 @@ return tostring(whole) .. " " .. tostring(part)
             records[#records + 1] = record
         end
     end
-    test.eq(#records, 4, "a version of each generic for each kind")
+    assert.eq(#records, 4, "a version of each generic for each kind")
     -- The altered words belong to records that the chunk loads with as they were.
     assert(load(chunk, "@" .. name, "b"))
     local made = typedchunks.word(chunk, typedchunks.HEADER + 2 * 8)
@@ -636,7 +637,7 @@ function M.aVersionReadsNoMoreThanItsGenericCaptures(): nil
             end
         end
     end
-    test(#reading > 0 and plain ~= nil, "one generic's versions read a capture, and the other's don't")
+    assert(#reading > 0 and plain ~= nil, "one generic's versions read a capture, and the other's don't")
     for _, each in ipairs(reading) do
         local record: integer, read: integer = each.record, each.at
         local at = read + 4
@@ -719,10 +720,10 @@ function M.whatMustWrapAndCannotIsUntypedInAVersion(): nil
         main = LEAST .. "return tostring(negated(least, 1, 2)) .. tostring(divided(least, 1, 2))\n"
     })
     local found, count = versionsOf(code)
-    test.eq(count, 2)
+    assert.eq(count, 2)
     for name, version in pairs(found) do
-        test(holds(version, "WADD.I64") or holds(version, "WMUL.I64"), name .. " has typed arithmetic")
-        test(not holds(version, "NEG.I64") and not holds(version, "IDIV.I64"), name .. " can't trap")
+        assert(holds(version, "WADD.I64") or holds(version, "WMUL.I64"), name .. " has typed arithmetic")
+        assert(not holds(version, "NEG.I64") and not holds(version, "IDIV.I64"), name .. " can't trap")
     end
 end
 
@@ -773,10 +774,10 @@ return tostring(scaled(1, 5, nil))
 ]]
     })
     local found, count = versionsOf(code)
-    test.eq(count, 1)
+    assert.eq(count, 1)
     for name, version in pairs(found) do
-        test(holds(version, "MUL.I64"), name .. " traps where the ordinary body does")
-        test(not holds(version, "WMUL.I64"), name .. " wraps where the ordinary body traps")
+        assert(holds(version, "MUL.I64"), name .. " traps where the ordinary body does")
+        assert(not holds(version, "WMUL.I64"), name .. " wraps where the ordinary body traps")
     end
 end
 

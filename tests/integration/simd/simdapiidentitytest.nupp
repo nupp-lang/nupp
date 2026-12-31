@@ -1,4 +1,5 @@
-local test = require("assert")
+import assert
+
 local loader: any = require
 local identity: any = loader("nupp.compiler.apiidentity")
 local program: any = loader("tests.program")
@@ -39,20 +40,20 @@ function M.finalModuleKeepsVectorStorageAndNativeBoundaries(): nil
     for _, module in ipairs({"nupp.simd", "simd"}) do
         local value = fixedVector(module)
         local element, lanes = targetLayout.storageVector(value)
-        test.eq(element, "float64")
-        test.eq(lanes, 4)
-        test.eq(nativeonly.carriesNativeOnly(value), true)
-        test.eq(nativeonly.fieldMakesNativeOnly(value), false)
+        assert.eq(element, "float64")
+        assert.eq(lanes, 4)
+        assert.eq(nativeonly.carriesNativeOnly(value), true)
+        assert.eq(nativeonly.fieldMakesNativeOnly(value), false)
         value.typeArgs[2].origin.name = "Preferred"
-        test.eq(nativeonly.fieldMakesNativeOnly(value), true)
+        assert.eq(nativeonly.fieldMakesNativeOnly(value), true)
     end
-    test.eq(nativeonly.carriesNativeOnly(fixedVector("user.simd")), false)
+    assert.eq(nativeonly.carriesNativeOnly(fixedVector("user.simd")), false)
 end
 
 function M.callAliasesKeepSemanticIdentityAndShadowing(): nil
     for _, module in ipairs({"nupp.simd", "simd"}) do
-        test.eq(callIdentity({kind = "name", exactCallExport = {identity = module .. ".species"}}), "simd.species")
-        test.eq(
+        assert.eq(callIdentity({kind = "name", exactCallExport = {identity = module .. ".species"}}), "simd.species")
+        assert.eq(
             callIdentity({
                 kind = "name",
                 token = {definition = {exactCallExport = {identity = module .. ".reducer.wrappingSum"}}},
@@ -60,7 +61,7 @@ function M.callAliasesKeepSemanticIdentityAndShadowing(): nil
             "simd.reducer.wrappingSum"
         )
     end
-    test.eq(
+    assert.eq(
         callIdentity({
             kind = "dotIndex",
             obj = {kind = "name", token = {text = "simd", definition = {}}},
@@ -101,13 +102,13 @@ return rows[1], rows[5]
             source = source:gsub("local lanes = require%(\"simd\"%)", "local lanes = simd")
         end
         local parsed = parser.parse(source, "simd-identity.nupp")
-        test.eq(#parsed.errors, 0)
+        assert.eq(#parsed.errors, 0)
         local diagnostics = checker.check(parsed, "simd-identity.nupp", env, {moduleName = "nupp.identity"})
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+        assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local execute = assert(program.load(parsed, "simd-identity", "simd-identity.nupp"))
         local first, last = execute()
-        test.eq(first, 2)
-        test.eq(last, 10)
+        assert.eq(first, 2)
+        assert.eq(last, 10)
     end
 end
 
@@ -137,9 +138,9 @@ function M.importAndGlobalRootKeepTheCheckedWorkgroupContract(): nil
             source = source:gsub("local gpu = require%(\"io%.gpu\"%)", "local gpu = io.gpu")
         end
         local parsed = parser.parse(source, "gpu-identity.nupp")
-        test.eq(#parsed.errors, 0)
+        assert.eq(#parsed.errors, 0)
         local diagnostics = checker.check(parsed, "gpu-identity.nupp", env)
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+        assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local calls = {}
 
         local function visit(node: any)
@@ -157,13 +158,13 @@ function M.importAndGlobalRootKeepTheCheckedWorkgroupContract(): nil
         end
 
         visit(parsed.root)
-        test.eq(#calls, 1)
+        assert.eq(#calls, 1)
         local call = calls[1]
-        test.eq(#call.args.exprs, 3)
-        test.eq(call.args.exprs[3].kind, "funcExpr")
+        assert.eq(#call.args.exprs, 3)
+        assert.eq(call.args.exprs[3].kind, "funcExpr")
         local canonical = callIdentity(call.obj)
         if before then
-            test.eq(canonical, before)
+            assert.eq(canonical, before)
         end
         before = canonical
     end
@@ -175,11 +176,11 @@ local imported = require("simd")
 return simd.species == imported.species
 ]]
     local parsed = parser.parse(source, "simd-root.nupp")
-    test.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local env = envMod.new(HERE .. "/..")
     local diagnostics = checker.check(parsed, "simd-root.nupp", env)
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
-    test.eq(program.run(parsed, "simd-root", "simd-root.nupp"), true)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(program.run(parsed, "simd-root", "simd-root.nupp"), true)
 end
 
 function M.computeLibraryNamesRespectLocalShadowing(): nil
@@ -190,22 +191,22 @@ local events = {id = function(value: number): number return value + 2 end}
 return simd.species(1) + events.id(2), gpu.available()
 ]]
     local parsed = parser.parse(source, "compute-shadow.nupp")
-    test.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "compute-shadow.nupp", envMod.new(HERE .. "/.."))
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local value, available = program.run(parsed, "compute-shadow", "compute-shadow.nupp")
-    test.eq(value, 6)
-    test.eq(available, true)
+    assert.eq(value, 6)
+    assert.eq(available, true)
 end
 
 function M.formerPublicModulesAreAbsentAndGpuImplementationStaysPrivate(): nil
     local env = envMod.new(HERE .. "/..")
     for _, name in ipairs({"gpu", "gpu.layout", "gpu.spi", "nupp.gpu", "nupp.gpu.spi", "nupp.simd", "nupp.events"}) do
-        test.eq(env.resolveModule(env, name), nil, name)
+        assert.eq(env.resolveModule(env, name), nil, name)
     end
-    test.eq(env.moduleAccess(env, "io.gpu", "nupp.gpu.api"), nil)
+    assert.eq(env.moduleAccess(env, "io.gpu", "nupp.gpu.api"), nil)
     assert(env.resolveModule(env, "nupp.gpu.layout"))
-    test.eq(env.moduleAccess(env, "io.gpu", "nupp.gpu.layout"), nil)
+    assert.eq(env.moduleAccess(env, "io.gpu", "nupp.gpu.layout"), nil)
     local layoutReason = env.moduleAccess(env, "application", "nupp.gpu.layout")
     assert(layoutReason and layoutReason:find("internal", 1, true), tostring(layoutReason))
     local reason = env.moduleAccess(env, "application", "nupp.gpu.api")
@@ -218,7 +219,7 @@ end
 
 local function checkedSimd(source: any, env: any)
     local parsed = parser.parse(source, "simd-case.nupp")
-    test.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "simd-case.nupp", env)
     return parsed, diagnostics
 end
@@ -247,17 +248,17 @@ end
 function M.lowercaseSimdDeclarationsKeepVerifiedOperations(): nil
     do
         local parsed, diagnostics = checkedSimd(CASE_KERNEL .. "\nreturn fold(), horizontal()", simdEnvironment())
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+        assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local execute = assert(program.load(parsed, "simd-case", "simd-case.nupp"))
         local reduced, total, at = execute()
         local runtime = loader("simd")
-        test.eq(runtime.reducer.orderedSum, nil)
-        test.eq(runtime.reducer.wrappingSum, nil)
-        test.eq(type(runtime.reducer.orderedsum), "function")
-        test.eq(type(runtime.reducer.wrappingsum), "function")
-        test.eq(reduced, 3.5)
-        test.eq(total, 12)
-        test.eq(at, 1)
+        assert.eq(runtime.reducer.orderedSum, nil)
+        assert.eq(runtime.reducer.wrappingSum, nil)
+        assert.eq(type(runtime.reducer.orderedsum), "function")
+        assert.eq(type(runtime.reducer.wrappingsum), "function")
+        assert.eq(reduced, 3.5)
+        assert.eq(total, 12)
+        assert.eq(at, 1)
     end
 end
 
@@ -272,8 +273,8 @@ end
 ]]
     do
         local _, diagnostics = checkedSimd(source, simdEnvironment())
-        test.eq(#diagnostics, 1)
-        test.eq(diagnostics[1].code, "NUPP2006")
+        assert.eq(#diagnostics, 1)
+        assert.eq(diagnostics[1].code, "NUPP2006")
     end
     local _, diagnostics = checkedSimd(
         [[
@@ -282,7 +283,7 @@ return simd.horizontal.wrappingsum(2)
 ]],
         simdEnvironment()
     )
-    test.eq(#diagnostics, 0, "a shadowed table remains an ordinary call")
+    assert.eq(#diagnostics, 0, "a shadowed table remains an ordinary call")
 end
 
 return M

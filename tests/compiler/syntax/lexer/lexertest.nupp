@@ -1,7 +1,8 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
-local testAssert = require("assert")
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 
 local function kindsOf(src: any): ...any
@@ -18,7 +19,7 @@ end
 
 local function assertRoundtrip(src: any): any
     local tokens = select(1, lexer.lex(src))
-    testAssert.eq(lexer.textOf(tokens), src, "round-trip failed for " .. ("%q"):format(src))
+    assert.eq(lexer.textOf(tokens), src, "round-trip failed for " .. ("%q"):format(src))
 end
 
 local CORPUS = {
@@ -62,22 +63,22 @@ function M.triviaArenaProvidersShareOneContract(): nil
     end
     for _, provider in ipairs(providers) do
         local arena = provider.new("  -- note\nvalue")
-        testAssert.eq(arena.count, 0, "a new arena is empty")
-        testAssert.eq(arena:append(1, 1, 2, 1, 1), 1, "the first record index")
+        assert.eq(arena.count, 0, "a new arena is empty")
+        assert.eq(arena:append(1, 1, 2, 1, 1), 1, "the first record index")
         for index = 2, 80 do
-            testAssert.eq(
+            assert.eq(
                 arena:append(index % 4 + 1, index, index + 1, index + 2, index + 3),
                 index,
                 "append grows the arena"
             )
         end
         local kind, offset, length, line, col = arena:record(65)
-        testAssert.eq(kind, 2, "record kind")
-        testAssert.eq(offset, 65, "record offset")
-        testAssert.eq(length, 66, "record length")
-        testAssert.eq(line, 67, "record line")
-        testAssert.eq(col, 68, "record column")
-        testAssert.eq(arena.source, "  -- note\nvalue", "the source is retained")
+        assert.eq(kind, 2, "record kind")
+        assert.eq(offset, 65, "record offset")
+        assert.eq(length, 66, "record length")
+        assert.eq(line, 67, "record line")
+        assert.eq(col, 68, "record column")
+        assert.eq(arena.source, "  -- note\nvalue", "the source is retained")
         -- An out-of-range index is refused, not answered from memory the record
         -- never reached: past `count` the ffi block holds zeroes that pass for a
         -- record, and before it lies foreign memory.
@@ -85,8 +86,8 @@ function M.triviaArenaProvidersShareOneContract(): nil
             local ok, err = pcall(function()
                 return arena:record(index)
             end)
-            testAssert.eq(ok, false, "record " .. index .. " must be refused")
-            testAssert.eq(
+            assert.eq(ok, false, "record " .. index .. " must be refused")
+            assert.eq(
                 tostring(err):match("outside 1%.%.80") ~= nil,
                 true,
                 "record " .. index .. " names the range: " .. tostring(err)
@@ -98,28 +99,28 @@ end
 function M.packedFieldsAndPlainCopies(): nil
     local source = "  local name = \"café\"\n-- trailing\n"
     local tokens, errors = lexer.lex(source)
-    testAssert.eq(#errors, 0)
+    assert.eq(#errors, 0)
     local word = tokens[1]
-    testAssert.eq(legacy.rawget(word, "offset"), nil)
-    testAssert.eq(word.kind, "local")
-    testAssert.eq(word.text, "local")
-    testAssert.eq(word.offset, 3)
-    testAssert.eq(word.line, 1)
-    testAssert.eq(word.col, 3)
+    assert.eq(legacy.rawget(word, "offset"), nil)
+    assert.eq(word.kind, "local")
+    assert.eq(word.text, "local")
+    assert.eq(word.offset, 3)
+    assert.eq(word.line, 1)
+    assert.eq(word.col, 3)
 
     local eof = tokens[#tokens]
-    testAssert.eq(eof.line, 3)
-    testAssert.eq(eof.col, 1)
-    testAssert.eq(eof.text, "")
-    testAssert.eq(lexer.textOf(tokens), source)
+    assert.eq(eof.line, 3)
+    assert.eq(eof.col, 1)
+    assert.eq(eof.text, "")
+    assert.eq(lexer.textOf(tokens), source)
 
     word.definition = {name = "example"}
     local copy = lexer.copyToken(word)
-    testAssert.eq(legacy.rawget(copy, "offset"), 3)
-    testAssert.eq(copy.trivia, word.trivia)
-    testAssert.eq(copy.definition, word.definition)
+    assert.eq(legacy.rawget(copy, "offset"), 3)
+    assert.eq(copy.trivia, word.trivia)
+    assert.eq(copy.definition, word.definition)
     copy.text = "return"
-    testAssert.eq(word.text, "local")
+    assert.eq(word.text, "local")
 end
 
 function M.roundtripCorpus(): nil
@@ -129,10 +130,10 @@ function M.roundtripCorpus(): nil
 end
 
 function M.basicKinds(): nil
-    testAssert.eq(kindsOf("local x = 1 + 2"), "local name = number + number")
-    testAssert.eq(kindsOf("return \"s\" .. [[l]]"), "return string .. string")
-    testAssert.eq(kindsOf("const x = 1"), "name name = number", "const must remain a soft keyword")
-    testAssert.eq(
+    assert.eq(kindsOf("local x = 1 + 2"), "local name = number + number")
+    assert.eq(kindsOf("return \"s\" .. [[l]]"), "return string .. string")
+    assert.eq(kindsOf("const x = 1"), "name name = number", "const must remain a soft keyword")
+    assert.eq(
         kindsOf("local sealed interface Token end"),
         "local sealed interface name end",
         "reserved in a .nupp file"
@@ -140,46 +141,46 @@ function M.basicKinds(): nil
 end
 
 function M.luajit3Operators(): nil
-    testAssert.eq(kindsOf("a ~>> 2"), "name ~>> number")
-    testAssert.eq(kindsOf("a >> b << c"), "name >> name << name")
-    testAssert.eq(kindsOf("t?.x"), "name ?. name")
-    testAssert.eq(kindsOf("a ? b : c"), "name ? name : name")
-    testAssert.eq(kindsOf("a // b"), "name // name")
-    testAssert.eq(kindsOf("::top::"), ":: name ::")
-    testAssert.eq(kindsOf("|a| -> a"), "| name | -> name")
+    assert.eq(kindsOf("a ~>> 2"), "name ~>> number")
+    assert.eq(kindsOf("a >> b << c"), "name >> name << name")
+    assert.eq(kindsOf("t?.x"), "name ?. name")
+    assert.eq(kindsOf("a ? b : c"), "name ? name : name")
+    assert.eq(kindsOf("a // b"), "name // name")
+    assert.eq(kindsOf("::top::"), ":: name ::")
+    assert.eq(kindsOf("|a| -> a"), "| name | -> name")
 end
 
 function M.customaryOperators(): nil
     -- A customary form lexes as its classic operator, so nothing
     -- downstream has to know both forms.
-    testAssert.eq(kindsOf("!a"), "not name")
-    testAssert.eq(kindsOf("a && b"), "name and name")
-    testAssert.eq(kindsOf("a || b"), "name or name")
-    testAssert.eq(kindsOf("a != b"), "name ~= name")
+    assert.eq(kindsOf("!a"), "not name")
+    assert.eq(kindsOf("a && b"), "name and name")
+    assert.eq(kindsOf("a || b"), "name or name")
+    assert.eq(kindsOf("a != b"), "name ~= name")
     -- The bytes that were written survive for the round trip and the formatter.
     local tokens = lexer.lex("a && b")
-    testAssert.eq(tokens[2].text, "&&")
-    testAssert.eq(lexer.textOf(tokens), "a && b")
+    assert.eq(tokens[2].text, "&&")
+    assert.eq(lexer.textOf(tokens), "a && b")
     -- Longest match keeps the one-character forms apart from the two-character ones.
-    testAssert.eq(kindsOf("a & b"), "name & name")
-    testAssert.eq(kindsOf("a | b"), "name | name")
+    assert.eq(kindsOf("a & b"), "name & name")
+    assert.eq(kindsOf("a | b"), "name | name")
 end
 
 function M.byteBoundariesPreserveTriviaAndPositions(): nil
     local bom = "\239\187\191"
     local tokens = lexer.lex(bom .. "local value")
-    testAssert.eq(lexer.triviaKind(tokens[1], 1), "bom")
-    testAssert.eq(lexer.triviaText(tokens[1], 1), bom)
-    testAssert.eq(tokens[1].offset, 4)
-    testAssert.eq(tokens[1].line, 1)
-    testAssert.eq(tokens[1].col, 4)
+    assert.eq(lexer.triviaKind(tokens[1], 1), "bom")
+    assert.eq(lexer.triviaText(tokens[1], 1), bom)
+    assert.eq(tokens[1].offset, 4)
+    assert.eq(tokens[1].line, 1)
+    assert.eq(tokens[1].col, 4)
 
     tokens = lexer.lex("#!/usr/bin/env nupp\r\nlocal value")
-    testAssert.eq(lexer.triviaKind(tokens[1], 1), "hashbang")
-    testAssert.eq(lexer.triviaText(tokens[1], 1), "#!/usr/bin/env nupp\r\n")
-    testAssert.eq(tokens[1].offset, 22)
-    testAssert.eq(tokens[1].line, 2)
-    testAssert.eq(tokens[1].col, 1)
+    assert.eq(lexer.triviaKind(tokens[1], 1), "hashbang")
+    assert.eq(lexer.triviaText(tokens[1], 1), "#!/usr/bin/env nupp\r\n")
+    assert.eq(tokens[1].offset, 22)
+    assert.eq(tokens[1].line, 2)
+    assert.eq(tokens[1].col, 1)
     assertRoundtrip(bom .. "local value")
     assertRoundtrip("#!/usr/bin/env nupp\r\nlocal value")
 end
@@ -189,124 +190,124 @@ function M.everySourceByteMakesProgress(): nil
         local source = string.char(value)
         local tokens = lexer.lex(source)
         assert(#tokens >= 1 and #tokens <= 2, "one byte produces at most one token and eof")
-        testAssert.eq(tokens[#tokens].kind, "eof", "byte " .. value .. " reaches eof")
-        testAssert.eq(lexer.textOf(tokens), source, "byte " .. value .. " round trips")
+        assert.eq(tokens[#tokens].kind, "eof", "byte " .. value .. " reaches eof")
+        assert.eq(lexer.textOf(tokens), source, "byte " .. value .. " round trips")
     end
 
     local source = "\192\175name"
     local tokens, errors = lexer.lex(source)
-    testAssert.eq(#errors, 2, "each malformed UTF-8 lead byte is one lexical error")
-    testAssert.eq(errors[1].span.offset, 1)
-    testAssert.eq(errors[2].span.offset, 2)
-    testAssert.eq(tokens[3].kind, "name")
-    testAssert.eq(lexer.textOf(tokens), source)
+    assert.eq(#errors, 2, "each malformed UTF-8 lead byte is one lexical error")
+    assert.eq(errors[1].span.offset, 1)
+    assert.eq(errors[2].span.offset, 2)
+    assert.eq(tokens[3].kind, "name")
+    assert.eq(lexer.textOf(tokens), source)
 end
 
 function M.interpolatedStrings(): nil
-    testAssert.eq(kindsOf("`a ${x} b`"), "istringOpen name istringClose")
-    testAssert.eq(kindsOf("`${a} and ${b}`"), "istringOpen name istringMid name istringClose")
-    testAssert.eq(kindsOf("`plain`"), "string")
+    assert.eq(kindsOf("`a ${x} b`"), "istringOpen name istringClose")
+    assert.eq(kindsOf("`${a} and ${b}`"), "istringOpen name istringMid name istringClose")
+    assert.eq(kindsOf("`plain`"), "string")
     -- braces inside the interpolation are matched
-    testAssert.eq(kindsOf("`v ${ {n = 1}.n }`"), "istringOpen { name = number } . name istringClose")
+    assert.eq(kindsOf("`v ${ {n = 1}.n }`"), "istringOpen { name = number } . name istringClose")
     -- nested interpolated strings
-    testAssert.eq(kindsOf("`o ${`i ${x}`}`"), "istringOpen istringOpen name istringClose istringClose")
+    assert.eq(kindsOf("`o ${`i ${x}`}`"), "istringOpen istringOpen name istringClose istringClose")
     local _, errors = lexer.lex("`open ${x")
-    testAssert.eq(errors[#errors].message, "unterminated interpolated string")
+    assert.eq(errors[#errors].message, "unterminated interpolated string")
     local trailing, trailingErrors = lexer.lex("`\\")
-    testAssert.eq(trailing[#trailing].kind, "eof", "a final escape still reaches eof")
-    testAssert.eq(trailingErrors[#trailingErrors].message, "unterminated interpolated string")
-    testAssert.eq(lexer.textOf(trailing), "`\\", "the malformed string still round trips")
+    assert.eq(trailing[#trailing].kind, "eof", "a final escape still reaches eof")
+    assert.eq(trailingErrors[#trailingErrors].message, "unterminated interpolated string")
+    assert.eq(lexer.textOf(trailing), "`\\", "the malformed string still round trips")
 end
 
 function M.numberLiterals(): nil
-    testAssert.eq(kindsOf("10LL 0xffULL 3i 0x1p4 12.5e-3 .5 1e3i"), "number number number number number number number")
+    assert.eq(kindsOf("10LL 0xffULL 3i 0x1p4 12.5e-3 .5 1e3i"), "number number number number number number number")
     local tokens = lexer.lex("0xffULL")
-    testAssert.eq(tokens[1].text, "0xffULL", "suffix text")
+    assert.eq(tokens[1].text, "0xffULL", "suffix text")
     -- '1..2' must lex as number .. number (concat), not a malformed number
-    testAssert.eq(kindsOf("1..2"), "number .. number")
+    assert.eq(kindsOf("1..2"), "number .. number")
 end
 
 function M.numberLiteralSeparators(): nil
     local src = "1_234 1_ 1__2 0_x_ff 0x_ff_ 1_.5 1._5 " .. "1_e_3 0x1_p_2 1_U_L_L"
-    testAssert.eq(kindsOf(src), "number number number number number number number number number number")
+    assert.eq(kindsOf(src), "number number number number number number number number number number")
     assertRoundtrip(src)
 end
 
 function M.malformedNumbers(): nil
     local tokens, errors = lexer.lex("local a = 0x")
-    testAssert.eq(tokens[4].kind, "error")
-    testAssert.eq(#errors, 1)
-    testAssert.eq(errors[1].message, "malformed number")
+    assert.eq(tokens[4].kind, "error")
+    assert.eq(#errors, 1)
+    assert.eq(errors[1].message, "malformed number")
     assertRoundtrip("local a = 0x + 12abc")
 end
 
 function M.triviaPreserved(): nil
     local tokens = lexer.lex("  -- lead\nlocal x")
     local tok = tokens[1]
-    testAssert.eq(tok.triviaCount, 3, "trivia count") -- spaces, comment, newline
-    testAssert.eq(lexer.triviaKind(tok, 1), "whitespace")
-    testAssert.eq(lexer.triviaKind(tok, 2), "comment")
-    testAssert.eq(lexer.triviaText(tok, 2), "-- lead")
-    testAssert.eq(lexer.triviaKind(tok, 3), "whitespace")
+    assert.eq(tok.triviaCount, 3, "trivia count") -- spaces, comment, newline
+    assert.eq(lexer.triviaKind(tok, 1), "whitespace")
+    assert.eq(lexer.triviaKind(tok, 2), "comment")
+    assert.eq(lexer.triviaText(tok, 2), "-- lead")
+    assert.eq(lexer.triviaKind(tok, 3), "whitespace")
     local eof = tokens[#tokens]
-    testAssert.eq(eof.kind, "eof")
+    assert.eq(eof.kind, "eof")
 end
 
 function M.trailingTriviaOnEof(): nil
     local tokens = lexer.lex("return 1 -- done\n")
     local eof = tokens[#tokens]
-    testAssert.eq(eof.triviaCount, 3) -- space, comment, newline
-    testAssert.eq(lexer.triviaKind(eof, 2), "comment")
+    assert.eq(eof.triviaCount, 3) -- space, comment, newline
+    assert.eq(lexer.triviaKind(eof, 2), "comment")
 end
 
 function M.positions(): nil
     local tokens = lexer.lex("local x\n  return y")
     -- tokens: local x return y eof
-    testAssert.eq(tokens[1].line, 1);
-    testAssert.eq(tokens[1].col, 1)
-    testAssert.eq(tokens[2].line, 1);
-    testAssert.eq(tokens[2].col, 7)
-    testAssert.eq(tokens[3].line, 2);
-    testAssert.eq(tokens[3].col, 3)
-    testAssert.eq(tokens[4].line, 2);
-    testAssert.eq(tokens[4].col, 10)
-    testAssert.eq(tokens[3].offset, 11)
+    assert.eq(tokens[1].line, 1);
+    assert.eq(tokens[1].col, 1)
+    assert.eq(tokens[2].line, 1);
+    assert.eq(tokens[2].col, 7)
+    assert.eq(tokens[3].line, 2);
+    assert.eq(tokens[3].col, 3)
+    assert.eq(tokens[4].line, 2);
+    assert.eq(tokens[4].col, 10)
+    assert.eq(tokens[3].offset, 11)
 end
 
 function M.multilineStringPositions(): nil
     local tokens = lexer.lex("local s = [[a\nb]] return 1")
     -- token after the multi-line string must be on line 2
-    testAssert.eq(tokens[5].kind, "return")
-    testAssert.eq(tokens[5].line, 2)
-    testAssert.eq(tokens[5].col, 5)
+    assert.eq(tokens[5].kind, "return")
+    assert.eq(tokens[5].line, 2)
+    assert.eq(tokens[5].col, 5)
 end
 
 function M.unterminatedString(): nil
     local tokens, errors = lexer.lex("local s = 'oops\nreturn 1")
-    testAssert.eq(tokens[4].kind, "error")
-    testAssert.eq(errors[1].message, "unterminated string")
-    testAssert.eq(errors[1].code, "NUPP1001")
+    assert.eq(tokens[4].kind, "error")
+    assert.eq(errors[1].message, "unterminated string")
+    assert.eq(errors[1].code, "NUPP1001")
     assert(errors[1].span.length > 1, "lexical range covers the malformed token")
     -- lexing continues on the next line
-    testAssert.eq(tokens[5].kind, "return")
+    assert.eq(tokens[5].kind, "return")
     assertRoundtrip("local s = 'oops\nreturn 1")
 end
 
 function M.escapedNewlineInString(): nil
-    testAssert.eq(kindsOf("local s = \"a\\\nb\""), "local name = string")
+    assert.eq(kindsOf("local s = \"a\\\nb\""), "local name = string")
 end
 
 function M.unterminatedLongComment(): nil
     local tokens, errors = lexer.lex("--[[ open")
-    testAssert.eq(errors[1].message, "unterminated long comment")
-    testAssert.eq(tokens[#tokens].kind, "eof")
-    testAssert.eq(lexer.triviaKind(tokens[#tokens], 1), "comment")
+    assert.eq(errors[1].message, "unterminated long comment")
+    assert.eq(tokens[#tokens].kind, "eof")
+    assert.eq(lexer.triviaKind(tokens[#tokens], 1), "comment")
 end
 
 function M.unexpectedCharacters(): nil
     local tokens, errors = lexer.lex("a $ b")
-    testAssert.eq(tokens[2].kind, "error")
-    testAssert.eq(#errors, 1)
+    assert.eq(tokens[2].kind, "error")
+    assert.eq(#errors, 1)
     assertRoundtrip("a $ b")
 end
 
@@ -324,9 +325,9 @@ function M.backtickBodiesQuoteEscapedQuotesOnce(): nil
     }
     for _, case in ipairs(cases) do
         local body, quoted, value = case[1], case[2], case[3]
-        testAssert.eq(lexer.quoteBacktickBody(body), quoted, "quoting " .. body)
-        testAssert.eq(lexer.stringValue("`" .. body .. "`"), value, "value of " .. body)
-        testAssert.eq(lexer.stringValue(quoted), value, "the quoted form agrees")
+        assert.eq(lexer.quoteBacktickBody(body), quoted, "quoting " .. body)
+        assert.eq(lexer.stringValue("`" .. body .. "`"), value, "value of " .. body)
+        assert.eq(lexer.stringValue(quoted), value, "the quoted form agrees")
     end
 end
 
@@ -352,16 +353,12 @@ function M.stringContinuationsFollowLuaJIT(): nil
         "local s = \"a\\\n\rb\"\nprint(s)",
         "local s = \"a\\\rb\"",
     }) do
-        testAssert.eq(
-            kindsOf(src):match("^local name = (%a+)"),
-            "string",
-            "one string token for " .. ("%q"):format(src)
-        )
-        testAssert.eq(errorsOf(src), "", "no error for " .. ("%q"):format(src))
+        assert.eq(kindsOf(src):match("^local name = (%a+)"), "string", "one string token for " .. ("%q"):format(src))
+        assert.eq(errorsOf(src), "", "no error for " .. ("%q"):format(src))
         assertRoundtrip(src)
     end
     local tokens = select(1, lexer.lex("local s = \"a\\z\n   b\"\nprint(s)"))
-    testAssert.eq(tokens[5].line, 3, "lines after a continued string are counted")
+    assert.eq(tokens[5].line, 3, "lines after a continued string are counted")
 end
 
 -- An escape LuaJIT refuses is refused here, at the escape, rather than passing the
@@ -376,7 +373,7 @@ function M.invalidEscapesAreErrorsAtTheEscape(): nil
         ["x = \"\\u{}\""] = "1:6 invalid escape sequence '\\u{}'",
         ["x = \"\\u41\""] = "1:6 invalid escape sequence '\\u4'",
     }) do
-        testAssert.eq(errorsOf(src), want, src)
+        assert.eq(errorsOf(src), want, src)
         assertRoundtrip(src)
     end
     for _, src in ipairs({
@@ -384,7 +381,7 @@ function M.invalidEscapesAreErrorsAtTheEscape(): nil
         "x = \"\\255\\0\\9\\x41\\xfF\"",
         "x = \"\\u{10FFFF}\\u{0000000041}\"",
     }) do
-        testAssert.eq(errorsOf(src), "", src)
+        assert.eq(errorsOf(src), "", src)
     end
 end
 
@@ -392,10 +389,10 @@ end
 -- fraction or an exponent.
 function M.integerSuffixesNeedAnIntegerNumeral(): nil
     for _, src in ipairs({"x = 1.5LL", "x = 1e5LL", "x = 2.ULL", "x = 0x1p4LL", "x = 0x1.8ll"}) do
-        testAssert.eq(errorsOf(src), "1:5 malformed number", src)
+        assert.eq(errorsOf(src), "1:5 malformed number", src)
     end
     for _, src in ipairs({"x = 15LL", "x = 0xFFULL", "x = 1.5i", "x = 1e5i", "x = 1_000LL"}) do
-        testAssert.eq(errorsOf(src), "", src)
+        assert.eq(errorsOf(src), "", src)
     end
 end
 
@@ -403,18 +400,18 @@ end
 -- valid UTF-8 whatever the source is.
 function M.unexpectedBytesAreNamedInASCII(): nil
     local _, errors = lexer.lex("local \255\254 = 2")
-    testAssert.eq(#errors, 2)
-    testAssert.eq(errors[1].message, "unexpected character \"\\xFF\"")
-    testAssert.eq(errors[2].message, "unexpected character \"\\xFE\"")
+    assert.eq(#errors, 2)
+    assert.eq(errors[1].message, "unexpected character \"\\xFF\"")
+    assert.eq(errors[2].message, "unexpected character \"\\xFE\"")
     local _, others = lexer.lex("x = $")
-    testAssert.eq(others[1].message, "unexpected character \"$\"")
+    assert.eq(others[1].message, "unexpected character \"$\"")
 end
 
 -- LuaJIT skips a hashbang line after a byte-order mark too.
 function M.aHashbangMayFollowAByteOrderMark(): nil
     local src = "\239\187\191#!/usr/bin/env nupp\nprint(1)\n"
-    testAssert.eq(errorsOf(src), "")
-    testAssert.eq(kindsOf(src), "name ( number )")
+    assert.eq(errorsOf(src), "")
+    assert.eq(kindsOf(src), "name ( number )")
     assertRoundtrip(src)
 end
 
@@ -423,12 +420,12 @@ end
 -- whitespace.
 function M.longBracketsNumeralsAndWhitespaceEdges(): nil
     local tokens = select(1, lexer.lex("x = [==[ a ]] b ]=] c ]==] y"))
-    testAssert.eq(tokens[3].text, "[==[ a ]] b ]=] c ]==]", "the string runs to its own level's closer")
-    testAssert.eq(tokens[4].text, "y")
-    testAssert.eq(errorsOf("x = 12abc"), "1:5 malformed number")
-    testAssert.eq(errorsOf("x = 0x"), "1:5 malformed number")
-    testAssert.eq(kindsOf("a\vb\fc"), "name name name")
-    testAssert.eq(errorsOf("a\vb\fc"), "")
+    assert.eq(tokens[3].text, "[==[ a ]] b ]=] c ]==]", "the string runs to its own level's closer")
+    assert.eq(tokens[4].text, "y")
+    assert.eq(errorsOf("x = 12abc"), "1:5 malformed number")
+    assert.eq(errorsOf("x = 0x"), "1:5 malformed number")
+    assert.eq(kindsOf("a\vb\fc"), "name name name")
+    assert.eq(errorsOf("a\vb\fc"), "")
 end
 
 -- `stringValue` decodes escapes itself. Compare the shared string syntax with
@@ -477,16 +474,16 @@ newline"]],
                 want = value
             end
         end
-        testAssert.eq(lexer.stringValue(literal), want, "value of " .. literal)
+        assert.eq(lexer.stringValue(literal), want, "value of " .. literal)
     end
 end
 
 function M.unicodeEscapesRespectTheLanguageLimit(): nil
-    testAssert.eq(lexer.stringValue([["\u{10FFFF}"]]), "\244\143\191\191")
-    testAssert.eq(lexer.stringValue([["\u{110000}"]]), nil)
-    testAssert.eq(lexer.stringValue([["\u{7FFFFFFF}"]]), nil)
+    assert.eq(lexer.stringValue([["\u{10FFFF}"]]), "\244\143\191\191")
+    assert.eq(lexer.stringValue([["\u{110000}"]]), nil)
+    assert.eq(lexer.stringValue([["\u{7FFFFFFF}"]]), nil)
     -- More digits than 64 bits hold, the last of them a valid code point's.
-    testAssert.eq(lexer.stringValue([["\u{10000000000000041}"]]), nil)
+    assert.eq(lexer.stringValue([["\u{10000000000000041}"]]), nil)
 end
 
 return M

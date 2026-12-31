@@ -137,66 +137,80 @@ function M.aConstructorsResultIsNewUnlessItLetsSelfOut(): nil
 local record Plain
     n: integer
     cell: Cell?
-    constructor(self, n: integer, cell: Cell?)
-        self.n = n
-        self.cell = cell
-    end
+end
+
+function Plain.constructor(self, n: integer, cell: Cell?)
+    self.n = n
+    self.cell = cell
 end
 local record Listed
     n: integer
-    constructor(self, all: {Listed})
-        self.n = 1
-        all[#all + 1] = self
-    end
+end
+
+function Listed.constructor(self, all: {Listed})
+    self.n = 1
+    all[#all + 1] = self
 end
 local everything: {any} = {}
 local record Global
     n: integer
-    constructor(self)
-        self.n = 1
-        everything[1] = self
-    end
+end
+
+function Global.constructor(self)
+    self.n = 1
+    everything[1] = self
 end
 local record Marks
     n: integer
-    constructor(self, cell: Cell, other: Cell)
-        self.n = 1
-        cell.after = other
-    end
+end
+
+function Marks.constructor(self, cell: Cell, other: Cell)
+    self.n = 1
+    cell.after = other
 end
 local record Two
     text: string
-    constructor(self, text: string)
-        self.text = text
-    end
-    constructor(self, code: integer)
-        self.text = tostring(code)
-        everything[1] = self
-    end
 end
+
+function Two.constructor(self, text: string)
+    self.text = text
+end
+
+function Two.constructor(self, code: integer)
+    self.text = tostring(code)
+    everything[1] = self
+end
+
 local function plain(cell: Cell): Plain
     return Plain(1, cell)
 end
+
 local function read(cell: Cell): Cell?
     return Plain(1, cell).cell
 end
+
 local function given(): Cell
     local cell = Cell(n = 1)
     local around = Plain(1, cell)
     return cell
 end
+
 local function listed(all: {Listed}): Listed
     return Listed(all)
 end
+
 local function published(): Global
     return Global()
 end
+
 local function marks(first: Cell, second: Cell): Marks
     return Marks(first, second)
 end
+
 local function quiet(): Two
     return Two("a")
 end
+
 local function loud(): Two
     return Two(1)
 end
@@ -275,33 +289,38 @@ function M.aStoreNamesTheFieldItReplaces(): nil
 local record Session
     requests: {Cell}
     current: Cell?
-
-    function run(self, requests: {Cell}): nil
-        self.requests = requests
-    end
-
-    function clear(self): nil
-        self.current = nil
-        self.requests = {}
-    end
 end
+
+function Session.run(self, requests: {Cell}): nil
+    self.requests = requests
+end
+
+function Session.clear(self): nil
+    self.current = nil
+    self.requests = {}
+end
+
 local function again(session: Session, requests: {Cell}): nil
     session:clear()
     session:run(requests)
 end
+
 local function through(owner: Cell, child: Cell): nil
     local target = owner.inside
     if target then
         target.inside = child
     end
 end
+
 local function named(items: {[string]: Cell}, value: Cell): nil
     items["first"] = value
 end
+
 local function keyed(items: {[string]: Cell}, key: string, value: Cell): nil
     items["first"] = value
     items[key] = value
 end
+
 local function open(owner: Cell, callback: any): nil
     callback(owner)
 end
@@ -576,26 +595,32 @@ function M.aConstructorsFactsCrossAnImport(): nil
 export record Node
     n: integer
     next: Node?
-    constructor(self, n: integer, next: Node?)
-        self.n = n
-        self.next = next
-    end
+end
+
+function Node.constructor(self, n: integer, next: Node?)
+    self.n = n
+    self.next = next
 end
 export record Twin
     n: integer
-    constructor(self, n: integer)
-        self.n = n
-    end
 end
+
+function Twin.constructor(self, n: integer)
+    self.n = n
+end
+
 local function other(): integer
     local record Twin
         n: integer
-        constructor(self, n: integer)
-            self.n = n
-        end
     end
+
+    function Twin.constructor(self, n: integer)
+        self.n = n
+    end
+
     return Twin(1).n
 end
+
 local kept: {[integer]: Node} = {}
 export function count(): integer
     return other()
@@ -615,7 +640,7 @@ end
     local worker = loader("nupp.compiler.project.incremental").new(dir, {cache = false})
 
     local function edited(line: string): any
-        worker.changeDocument(source, (provider:gsub("        self.next = next\n", line)))
+        worker.changeDocument(source, (provider:gsub("    self.next = next\n", line)))
 
         return worker.checkFile(path)
     end
@@ -625,8 +650,8 @@ end
         local before = worker.checkFile(path)
         testAssert.eq(spell(owns(before, "build")), "new 1")
         testAssert.eq(spell(owns(before, "twin")), "other 1", "two records of one name")
-        testAssert.eq(spell(owns(edited("        kept[1] = self\n"), "build")), "other 1", "kept now")
-        testAssert.eq(spell(owns(edited("        self.next = next\n"), "build")), "new 1", "and new again")
+        testAssert.eq(spell(owns(edited("    kept[1] = self\n"), "build")), "other 1", "kept now")
+        testAssert.eq(spell(owns(edited("    self.next = next\n"), "build")), "new 1", "and new again")
     end)
     scratchdir.remove(dir)
     assert(ok, problem)
@@ -638,24 +663,30 @@ function M.aCallsWritesReachTheRightArguments(): nil
     const source = [[
 local record Bag
     n: integer
-    constructor(self, first: {integer}, second: {integer})
-        first[1] = 9
-        self.n = second[1] or 0
-    end
-    function fill(self, first: {integer}, second: {integer}): nil
-        first[1] = second[1] or 0
-    end
-    function fill(self, first: {integer}, second: string): nil
-        self.n = #second
-        first[1] = 1
-    end
 end
+
+function Bag.constructor(self, first: {integer}, second: {integer})
+    first[1] = 9
+    self.n = second[1] or 0
+end
+
+function Bag.fill(self, first: {integer}, second: {integer}): nil
+    first[1] = second[1] or 0
+end
+
+function Bag.fill(self, first: {integer}, second: string): nil
+    self.n = #second
+    first[1] = 1
+end
+
 local function builds(xs: {integer}, ys: {integer}): Bag
     return Bag(xs, ys)
 end
+
 local function fills(bag: Bag, xs: {integer}, ys: {integer}): nil
     bag:fill(xs, ys)
 end
+
 local function marks(bag: Bag, xs: {integer}): nil
     bag:fill(xs, "a")
 end

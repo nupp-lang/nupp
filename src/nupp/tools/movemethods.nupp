@@ -326,6 +326,15 @@ local function outside(entry: any, owner: Owner, outdent: integer): (string?, st
     end
     local written = spelling()
     local first = body.params and body.params[1]
+    -- An operator that takes no `self` is not read as the type's own outside the block,
+    -- so the type's parameters are not in scope for it there.
+    if entry.kind == "inlineMethod"
+        and entry.name.text:sub(1, 2) == "__"
+        and not (first and first.name and first.name.text == "self")
+        and declaration.generics ~= nil
+    then
+        return nil, nil, "an operator with no `self` on a generic type binds the type's parameters itself; write `function Type.__name<T>(...)` after the block"
+    end
     local implicit = declaration.declKind == "struct"
         and entry.kind == "inlineMethod"
         and not (first and first.name and first.name.text == "self")
@@ -395,12 +404,24 @@ function Reading.empty(self, owner: Owner, base: integer, into: {string}): nil
     end
 end
 
+-- Whether the signature the block lists as `entry` carries a mark of its own, such as
+-- `close: @nosuspend function(...)`. The function outside the block cannot say it.
+function Reading.marked(self, entry: any): boolean
+    local first, last = firstToken(entry), lastToken(entry)
+
+    return self.source:sub(first.offset + 1, endOf(last)):find(":%s*@") ~= nil
+end
+
 -- Takes the signatures the block of `owner` repeats for its function `name` out of it.
 function Reading.unlist(self, owner: Owner, name: string): nil
     for _, entry in ipairs(outsidemembers.listed(owner.declaration, name)) do
         -- A `@private` signature stays: privacy is a field's, and the function outside
         -- the block has no way to say it.
-        if entry.type and entry.type.kind == "tfunc" and not annotated(annotationsOf(entry), "private") then
+        if entry.type
+            and entry.type.kind == "tfunc"
+            and not annotated(annotationsOf(entry), "private")
+            and not self:marked(entry)
+        then
             local start = firstToken(annotationsOf(entry)[1] or entry)
             local from = triviaStart(start)
             self:edit(from, endOf(lastToken(entry)) - from, "")
@@ -429,6 +450,12 @@ function Reading.respell(self, whole: any, stat: any, owner: Owner, annotations:
     for _, entry in ipairs(outsidemembers.listed(owner.declaration, token.text)) do
         if annotated(annotationsOf(entry), "private") then
             self:leave(firstToken(stat), name, "its @private signature is a field of the type")
+            return
+        end
+        -- A mark on the listed signature is the field's too: taking the signature out
+        -- would drop it, so the pair stays as written.
+        if self:marked(entry) then
+            self:leave(firstToken(stat), name, "its signature in the block carries a mark, which stays with the field")
             return
         end
     end

@@ -124,11 +124,11 @@ local record Prefix is Set<integer>
     limit: integer
 end
 
-function Prefix:__contains(value: integer): boolean
+function Prefix.__contains(self, value: integer): boolean
     return value >= 1 and value <= self.limit
 end
 
-function Prefix:__len(): integer
+function Prefix.__len(self): integer
     return self.limit > 0 and self.limit or 0
 end
 
@@ -142,7 +142,7 @@ local function nextmember(state: any, previous: any): ((integer, true) | (nil))
     return nil
 end
 
-function Prefix:__pairs(): (function(any, any): ((integer, true) | (nil)), Prefix, nil)
+function Prefix.__pairs(self): (function(any, any): ((integer, true) | (nil)), Prefix, nil)
     return nextmember, self, nil
 end
 
@@ -167,9 +167,10 @@ method is refused.
 
 ```nupp:refused
 local record Prefix is Set<integer>
-    function __contains(self, element: string): boolean -- NUPP2118
-        return element ~= ""
-    end
+end
+
+function Prefix.__contains(self, element: string): boolean -- NUPP2118
+    return element ~= ""
 end
 ```
 
@@ -182,10 +183,10 @@ their bounds.
 ```nupp:fragment
 local record Prefix is Set<integer>
     limit: integer
+end
 
-    function __band(self, right: Prefix): Prefix
-        return Prefix(limit = math.min(self.limit, right.limit))
-    end
+function Prefix.__band(self, right: Prefix): Prefix
+    return Prefix(limit = math.min(self.limit, right.limit))
 end
 
 local overlap: Prefix = Prefix(limit = 3) & Prefix(limit = 5)

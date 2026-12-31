@@ -6,7 +6,8 @@
 -- which modules came back with it. Doing this in-process would mean evicting
 -- `package.loaded` entries other suites in the same worker are holding, and a
 -- second copy of a provider is its own source of confusion.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local NUPP: string = loader("tests.helpers.nuppcommand").command
 local M = {}
@@ -37,7 +38,7 @@ function M.valueBuildingWithoutByteViewsDoesNotLoadStorage(): nil
         print("done")
     ]]
     )
-    test.contains(output, "done")
+    assert.contains(output, "done")
 end
 
 function M.scalarSpeciesWitnessesDoNotLoadStorage(): nil
@@ -52,7 +53,7 @@ function M.scalarSpeciesWitnessesDoNotLoadStorage(): nil
         print("done")
     ]]
     )
-    test.contains(output, "done")
+    assert.contains(output, "done")
 end
 
 function M.theJsonProviderModuleIsThePortableProvider(): nil
@@ -60,8 +61,8 @@ function M.theJsonProviderModuleIsThePortableProvider(): nil
     -- module the facade holds is the portable provider itself.
     local provider: any = loader("nupp.codec.json.provider")
     local portable: any = loader("nupp.runtime.provider.portablejson")
-    test.truthy(provider.decode == portable.decode, "the assembled JSON provider is not the portable one")
-    test.truthy(provider.encode == portable.encode, "the assembled JSON provider is not the portable one")
+    assert.truthy(provider.decode == portable.decode, "the assembled JSON provider is not the portable one")
+    assert.truthy(provider.encode == portable.encode, "the assembled JSON provider is not the portable one")
 end
 
 -- The decoder beneath the provider, which reads the text itself.
@@ -77,10 +78,10 @@ function M.theDecoderPreservesBothZeroSigns(): nil
             local text = sign .. magnitude
             local reciprocal = sign == "-" and -math.huge or math.huge
             local value: number = decode(text)
-            test.truthy(value == 0 and 1 / value == reciprocal, "JSON zero sign changed: " .. text)
+            assert.truthy(value == 0 and 1 / value == reciprocal, "JSON zero sign changed: " .. text)
             local values: any = decode("[" .. text .. ",{" .. "\"zero\":" .. text .. "}]")
-            test.eq(1 / values[1], reciprocal, "array JSON zero sign changed: " .. text)
-            test.eq(1 / values[2].zero, reciprocal, "object JSON zero sign changed: " .. text)
+            assert.eq(1 / values[1], reciprocal, "array JSON zero sign changed: " .. text)
+            assert.eq(1 / values[2].zero, reciprocal, "object JSON zero sign changed: " .. text)
         end
     end
 end
@@ -88,9 +89,9 @@ end
 function M.theDecoderKeepsNoSurrogateStateAfterFailure(): nil
     local decode = textDecoder()
     local ok, problem = pcall(decode, [["\ud800x"]])
-    test.falsy(ok)
-    test.contains(tostring(problem), "surrogate")
-    test.eq(decode([["\n"]]), "\n", "a failed surrogate decode poisoned the next document")
+    assert.falsy(ok)
+    assert.contains(tostring(problem), "surrogate")
+    assert.eq(decode([["\n"]]), "\n", "a failed surrogate decode poisoned the next document")
 end
 
 return M

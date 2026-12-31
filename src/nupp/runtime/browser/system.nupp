@@ -8,8 +8,7 @@ worker lane count where it has a pool, and the browser's core estimate otherwise
 pool is opened. The public system facade retains this query and these values at
 
 ]]
-
-const response = require("nupp.runtime.browser.response")
+import nupp.runtime.browser.response
 
 export const platform: string = "browser"
 local vm: any = rawget(_G, "jit")

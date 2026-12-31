@@ -9,7 +9,8 @@
 import tests.stdlib.serde.xml.canonical
 import serde.json
 
-local test = require("assert")
+import assert
+
 local M = {}
 
 local HERE = "tests/stdlib/serde/xml/"
@@ -19,7 +20,7 @@ local HERE = "tests/stdlib/serde/xml/"
 --- itself starts no process to find it.
 local function suiteRoot(): string
     local configured = os.getenv("NUPP_XMLTS")
-    test(
+    assert(
         configured ~= nil and configured ~= "",
         "set NUPP_XMLTS to the suite's directory: NUPP_XMLTS=$(sh scripts/toolchain xmlts)"
     )
@@ -88,7 +89,7 @@ function M.everyCaseBehavesAsClassified(): nil
             counts.out ?? 0
         )
     )
-    test(#failures == 0, table.concat(failures, "\n"))
+    assert(#failures == 0, table.concat(failures, "\n"))
 end
 
 return M

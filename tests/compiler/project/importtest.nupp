@@ -293,6 +293,52 @@ function M.anImportOfNoModuleIsReported(): nil
     reported({["src/app.nupp"] = "import missing.part\n\nexport const SIZE = 1\n"}, "app", "NUPP2167")
 end
 
+function M.aModuleThatImportsItselfIsRefused(): nil
+    -- The file of a folder's own module, reaching the module below it by the folder's
+    -- name.
+    reported(
+        {
+            ["src/app/inner.nupp"] = "export const SIZE = 1\n",
+            ["src/app/init.nupp"] = "import app\n\nexport const SIZE = 1\n"
+        },
+        "app.init",
+        "NUPP2167",
+        "import the module below it that is meant"
+    )
+    clean(
+        {
+            ["src/app/inner.nupp"] = "export const SIZE = 1\n",
+            ["src/app/init.nupp"] = "import app.inner\n\nexport const SIZE = inner.SIZE\n"
+        },
+        "app.init"
+    )
+end
+
+function M.anImportOfABuiltInLibraryIsRefused(): nil
+    -- A package may hold modules below a built-in name, as the standard library does
+    -- below `io`. The import still names no module, and would hide the library.
+    for _, name in ipairs({"io", "os", "table", "string", "math", "coroutine", "debug"}) do
+        reported(
+            {
+                ["src/" .. name .. "/extra.nupp"] = "export const SIZE = 1\n",
+                ["src/app.nupp"] = "import " .. name .. "\n\nexport const SIZE = 1\n"
+            },
+            "app",
+            "NUPP2167",
+            "delete the import and use `" .. name .. "` as it is"
+        )
+    end
+    clean(
+        {
+            ["src/io/extra.nupp"] = "export const SIZE = 1\n",
+            [
+                "src/app.nupp"
+            ] = "import io.extra\n\nlocal function out(): any\n    return io.stdout\nend\n\nexport const SIZE = extra.SIZE\n"
+        },
+        "app"
+    )
+end
+
 function M.aNameMissingFromAPackagesPrivateFileIsReportedAsMissing(): nil
     local private = "@!internal\n\nexport function secret(): integer\n    return 1\nend\n"
     for _, case in ipairs({
@@ -351,6 +397,21 @@ function M.aHeaderListsModulesReachedThroughWhatHoldsThem(): nil
     testAssert.eq(listed["app.internal"], true)
     testAssert.eq(listed["app.internal.bytes"], true)
     testAssert.eq(listed["app.internal.scalars"], true)
+end
+
+function M.aHeaderListsAModuleNamedOnlyInAnAnnotation(): nil
+    local parsed = parser.parse(
+        "import app.internal\nlocal function f(direction: internal.value.Direction, t: any): nil\n    t:internal()\nend\n",
+        "src/m.nupp"
+    )
+    testAssert.eq(#parsed.errors, 0)
+    local read = header.of("src/m.nupp", "m", parsed)
+    local listed: {[string]: boolean} = {}
+    for _, name in ipairs(read.dependencies) do
+        listed[name] = true
+    end
+    testAssert.eq(listed["app.internal.value"], true)
+    testAssert.eq(#read.dependencies, 2)
 end
 
 function M.anExportPublishesAnInternalModulesDeclarations(): nil
@@ -685,11 +746,36 @@ function M.requiresBecomeImports(): nil
     end
 end
 
+function M.aRequireOfABuiltInLibraryBecomesNoImport(): nil
+    local cases = {
+        {
+            "local os = require(\"os\")\n\nexport function now(): number\n    return os.clock()\nend\n",
+            "export function now(): number\n    return os.clock()\nend\n"
+        },
+        {
+            "local sys = require(\"os\")\n\nexport function now(): number\n    return sys.clock()\nend\n",
+            "export function now(): number\n    return os.clock()\nend\n"
+        },
+        {
+            "export function now(): number\n    return require(\"os\").clock()\nend\n",
+            "export function now(): number\n    return os.clock()\nend\n"
+        },
+    }
+    for _, case in ipairs(cases) do
+        local text, warnings = migrated(case[1])
+        testAssert.eq(text, case[2])
+        testAssert.eq(#warnings, 0, warnings[1] and warnings[1].message)
+    end
+end
+
 function M.aRequireNoImportCanSayIsLeftAndReported(): nil
     local cases = {
         "export function load(name: string): unknown\n    return require(name)\nend\n",
         "local sh = require(\"geom.shapes\")\n\nexport function at(shapes: integer, geom: integer): integer\n    return sh.LIMIT + shapes + geom\nend\n",
         "local shapes: any = require(\"geom.shapes\")\n\nexport function at(): any\n    return shapes.LIMIT\nend\n",
+        -- A guarded call lets the program run without the module, and an import would
+        -- not.
+        "export function at(): boolean\n    local ok = pcall(function(): any\n        return require(\"geom.shapes\")\n    end)\n\n    return ok\nend\n",
     }
     for _, source in ipairs(cases) do
         local text, warnings = migrated(source)

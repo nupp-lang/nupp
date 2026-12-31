@@ -102,6 +102,7 @@ export function new(
             return digest(
                 stable({
                     value.declared,
+                    value.value,
                     value.internal,
                     value.internalTree,
                     definitionSite(value.definition)

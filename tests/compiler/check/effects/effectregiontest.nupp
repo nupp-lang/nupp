@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- Allocation- and raising-free checked regions and their observed module sidecars.
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -12,7 +13,7 @@ local sharedEnv = envMod.new(HERE)
 
 local function refusals(src: any): (any, any)
     local parsed = parser.parse(src, "effect-region.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax")
+    assert.eq(#parsed.errors, 0, "syntax")
     local diags = check.check(parsed, "effect-region.nupp", sharedEnv)
     local found = {}
     for _, diag in ipairs(diags) do
@@ -39,9 +40,9 @@ function M.sameFileCallsUseTheExistingSummary(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 2, "one refusal per positive effect")
-    testAssert.eq(found[1].code, "NUPP2710", "allocation diagnostic")
-    testAssert.eq(found[2].code, "NUPP2711", "raising diagnostic")
+    assert.eq(#found, 2, "one refusal per positive effect")
+    assert.eq(found[1].code, "NUPP2710", "allocation diagnostic")
+    assert.eq(found[2].code, "NUPP2711", "raising diagnostic")
 end
 
 function M.functionsCarryTheSameRegions(): nil
@@ -61,19 +62,19 @@ function M.functionsCarryTheSameRegions(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 2, "one refusal per offending function")
-    testAssert.eq(found[1].code, "NUPP2710", "allocation diagnostic")
-    testAssert.eq(found[2].code, "NUPP2711", "raising diagnostic")
+    assert.eq(#found, 2, "one refusal per offending function")
+    assert.eq(found[1].code, "NUPP2710", "allocation diagnostic")
+    assert.eq(found[2].code, "NUPP2711", "raising diagnostic")
 end
 
 function M.directOperationsAreCheckedAndRegionsErase(): nil
     local found, parsed = refusals("@noalloc do local t = {} end")
-    testAssert.eq(#found, 1, "table construction is an allocation")
+    assert.eq(#found, 1, "table construction is an allocation")
     local program = loader("tests.program")
     local permitted, quiet = refusals("local n = 0\n@noalloc do n = n + 1 end\nreturn n")
-    testAssert.eq(#permitted, 0, "arithmetic allocates nothing")
+    assert.eq(#permitted, 0, "arithmetic allocates nothing")
     assert(not program.image(quiet, "effect-region"):find("noalloc", 1, true), "no runtime guard remains")
-    testAssert.eq(program.run(quiet, "effect-region"), 1, "the region's block remains")
+    assert.eq(program.run(quiet, "effect-region"), 1, "the region's block remains")
 end
 
 function M.fixedWidthScalarOperationsSatisfyBothRegions(): nil
@@ -86,7 +87,7 @@ function M.fixedWidthScalarOperationsSatisfyBothRegions(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 0, "fixed-width scalar calls have modeled negative effects")
+    assert.eq(#found, 0, "fixed-width scalar calls have modeled negative effects")
 end
 
 function M.boxedSixtyFourBitArithmeticAllocates(): nil
@@ -111,9 +112,9 @@ function M.boxedSixtyFourBitArithmeticAllocates(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 4, "each boxed result is an allocation: " .. tostring(found[1] and found[1].message))
+    assert.eq(#found, 4, "each boxed result is an allocation: " .. tostring(found[1] and found[1].message))
     for _, diag in ipairs(found) do
-        testAssert.eq(diag.code, "NUPP2710", "allocation diagnostic")
+        assert.eq(diag.code, "NUPP2710", "allocation diagnostic")
     end
 end
 
@@ -133,8 +134,8 @@ function M.aGradualIndexMayRaise(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 1, "indexing a gradual value may raise")
-    testAssert.eq(found[1].code, "NUPP2711", "raising diagnostic")
+    assert.eq(#found, 1, "indexing a gradual value may raise")
+    assert.eq(found[1].code, "NUPP2711", "raising diagnostic")
 end
 
 -- `table` says no more about a metatable than `any` does, and a bracketed key
@@ -148,8 +149,8 @@ function M.everyGradualIndexMayRaise(): nil
         "local function f(t: table, k: string): nil @noraise do t[k] = 1 end end",
     }) do
         local found = refusals(access)
-        testAssert.eq(#found, 1, access)
-        testAssert.eq(found[1].code, "NUPP2711", access)
+        assert.eq(#found, 1, access)
+        assert.eq(found[1].code, "NUPP2711", access)
     end
 end
 
@@ -168,9 +169,9 @@ local function read(value: Lazy): integer
 end
 ]]
         local found = refusals((source:gsub("ACCESS", access)))
-        testAssert.eq(#found, 2, access)
-        testAssert.eq(found[1].code, "NUPP2710", access)
-        testAssert.eq(found[2].code, "NUPP2711", access)
+        assert.eq(#found, 2, access)
+        assert.eq(found[1].code, "NUPP2710", access)
+        assert.eq(found[2].code, "NUPP2711", access)
     end
 end
 
@@ -189,7 +190,7 @@ local function read(value: Indexed): integer
 end
 ]]
         local found = refusals((source:gsub("DECLARATION", declaration)))
-        testAssert.eq(#found, 0, declaration)
+        assert.eq(#found, 0, declaration)
     end
 end
 
@@ -212,8 +213,8 @@ function M.aCheckedRangeDischargesMatchingSpanBoundsOnly(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 1, "only the access outside the dominated loop can raise")
-    testAssert.eq(found[1].code, "NUPP2711")
+    assert.eq(#found, 1, "only the access outside the dominated loop can raise")
+    assert.eq(found[1].code, "NUPP2711")
 end
 
 function M.rangeProofsRequireStableSpanIdentities(): nil
@@ -233,7 +234,7 @@ function M.rangeProofsRequireStableSpanIdentities(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 1, "a rebindable span cannot carry a range proof")
+    assert.eq(#found, 1, "a rebindable span cannot carry a range proof")
 end
 
 function M.rangeProofsDoNotEnterNestedFunctions(): nil
@@ -255,8 +256,8 @@ function M.rangeProofsDoNotEnterNestedFunctions(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 1, "a closure cannot inherit its enclosing loop's proof")
-    testAssert.eq(found[1].code, "NUPP2711")
+    assert.eq(#found, 1, "a closure cannot inherit its enclosing loop's proof")
+    assert.eq(found[1].code, "NUPP2711")
 end
 
 function M.unknownCallbacksAndForeignCallsNeedTrustedContracts(): nil
@@ -274,7 +275,7 @@ function M.unknownCallbacksAndForeignCallsNeedTrustedContracts(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 4, "unknown callbacks and uncontracted C fail both proofs")
+    assert.eq(#found, 4, "unknown callbacks and uncontracted C fail both proofs")
 end
 
 function M.shadowingAPureBuiltinDoesNotBorrowItsGuarantees(): nil
@@ -296,7 +297,7 @@ function M.shadowingAPureBuiltinDoesNotBorrowItsGuarantees(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 3, "a callback named like a builtin remains effect-unknown")
+    assert.eq(#found, 3, "a callback named like a builtin remains effect-unknown")
 end
 
 function M.automaticCleanupParticipatesInTheRaisingSummary(): nil
@@ -316,7 +317,7 @@ function M.automaticCleanupParticipatesInTheRaisingSummary(): nil
             "\n"
         )
     )
-    testAssert.eq(#found, 1, "the implicit close keeps use from being noRaise")
+    assert.eq(#found, 1, "the implicit close keeps use from being noRaise")
     assert(#(found[1].related or {}) > 0, "the diagnostic carries a call chain")
 end
 
@@ -371,7 +372,7 @@ function M.importsObserveOnlyTheExactFactsTheyUse(): nil
                     found[#found + 1] = diag
                 end
             end
-            testAssert.eq(#found, 2, "only unsafe imported calls fail")
+            assert.eq(#found, 2, "only unsafe imported calls fail")
         end
     )
 end
@@ -379,18 +380,18 @@ end
 function M.gainingAGuaranteeInvalidatesARejectedObservation(): nil
     withProject("local D = require(\"dep\")\n@noalloc do D.allocates() end", function(inc, depPath, mainPath)
         local before = inc.checkFile(mainPath)
-        testAssert.eq(before.diags[1] and before.diags[1].code, "NUPP2710", "initial refusal")
+        assert.eq(before.diags[1] and before.diags[1].code, "NUPP2710", "initial refusal")
         local cold = inc.q.stats.checkModule
         inc.changeDocument(depPath, PROVIDER:gsub("local t = {}", "local n = 1"))
         local after = inc.checkFile(mainPath)
-        testAssert.eq(
+        assert.eq(
             #after.diags,
             0,
             "the absent observation becomes present: " .. tostring(
                 after.diags[1] and after.diags[1].code
             ) .. " " .. tostring(after.diags[1] and after.diags[1].message)
         )
-        testAssert.eq(inc.q.stats.checkModule, cold + 2, "provider and observer recheck")
+        assert.eq(inc.q.stats.checkModule, cold + 2, "provider and observer recheck")
     end)
 end
 
@@ -400,7 +401,7 @@ function M.unobservingDependantsIgnoreBodyOnlyGuaranteeChanges(): nil
         local cold = inc.q.stats.checkModule
         inc.changeDocument(depPath, PROVIDER:gsub("local t = {}", "local n = 1"))
         inc.checkFile(mainPath)
-        testAssert.eq(inc.q.stats.checkModule, cold + 1, "only provider rechecks")
+        assert.eq(inc.q.stats.checkModule, cold + 1, "only provider rechecks")
     end)
 end
 
@@ -431,11 +432,11 @@ function M.effectFactsCutOffUnchangedAndUnrelatedBodies(): nil
             local before = inc.q.stats.checkModule
             inc.changeDocument(depPath, PROVIDER:gsub("local n = 1", "local n = 2"))
             inc.checkFile(path)
-            testAssert.eq(inc.q.stats.checkModule, before + 1, "same effects do not invalidate their observer")
+            assert.eq(inc.q.stats.checkModule, before + 1, "same effects do not invalidate their observer")
             before = inc.q.stats.checkModule
             inc.changeDocument(depPath, PROVIDER:gsub("local t = {}", "local n = 2"))
             inc.checkFile(path)
-            testAssert.eq(inc.q.stats.checkModule, before + 1, "another export does not invalidate this observer")
+            assert.eq(inc.q.stats.checkModule, before + 1, "another export does not invalidate this observer")
             inc.changeDocument(depPath, PROVIDER:gsub("local n = 1", "error(\"changed\")"))
             local changed = inc.checkFile(path)
             local refused = false
@@ -456,16 +457,16 @@ function M.aCallerKeepsItsTypesWhenACalleeStartsToAllocate(): nil
         {text = "local D = require(\"dep\")\n@noalloc do D.quiet() end", refused = true},
     }) do
         withProject(consumer.text, function(inc, depPath, mainPath)
-            testAssert.eq(#inc.checkFile(mainPath).diags, 0, "quiet does not allocate")
+            assert.eq(#inc.checkFile(mainPath).diags, 0, "quiet does not allocate")
             for round = 1, 2 do
                 local typed = inc.q.stats.typedModule
                 inc.changeDocument(depPath, PROVIDER:gsub("local n = 1", "local t = {}"))
                 local found = inc.checkFile(mainPath).diags
-                testAssert.eq(inc.q.stats.typedModule, typed + 1, "only the callee is typed again")
-                testAssert.eq(#found, consumer.refused and 1 or 0, "round " .. round)
-                testAssert.eq(found[1] and found[1].code, consumer.refused and "NUPP2710" or nil)
+                assert.eq(inc.q.stats.typedModule, typed + 1, "only the callee is typed again")
+                assert.eq(#found, consumer.refused and 1 or 0, "round " .. round)
+                assert.eq(found[1] and found[1].code, consumer.refused and "NUPP2710" or nil)
                 inc.changeDocument(depPath, PROVIDER)
-                testAssert.eq(#inc.checkFile(mainPath).diags, 0, "and the refusal goes with the allocation")
+                assert.eq(#inc.checkFile(mainPath).diags, 0, "and the refusal goes with the allocation")
             end
         end)
     end
@@ -539,7 +540,7 @@ local checked = D.get(values, 99)
 @noraise do local unproved = D.get(values, 99) end
 ]]
     )
-    testAssert.eq(#found, 2, "other raises and unproved calls remain checked")
+    assert.eq(#found, 2, "other raises and unproved calls remain checked")
 end
 
 function M.returnedBoundsNeedTheNonNilAlternative(): nil
@@ -552,7 +553,7 @@ end
 @noraise do local value = values[index as integer] end
 ]]
     )
-    testAssert.eq(#found, 1, "a return fact holds only on its matching alternative")
+    assert.eq(#found, 1, "a return fact holds only on its matching alternative")
 end
 
 function M.unknownCallsAndReassignmentDiscardReturnBounds(): nil
@@ -570,7 +571,7 @@ if again ~= nil then
 end
 ]]
     )
-    testAssert.eq(#found, 2, "stale evidence cannot discharge an access")
+    assert.eq(#found, 2, "stale evidence cannot discharge an access")
 end
 
 function M.oneUnboundedReturnRemovesTheGuarantee(): nil
@@ -585,7 +586,7 @@ end
             return source:gsub("return nil", "return 999")
         end
     )
-    testAssert.eq(#found, 1, "all normal returns must establish the relationship")
+    assert.eq(#found, 1, "all normal returns must establish the relationship")
 end
 
 function M.replacedImportedCalleesCannotKeepBoundsProofs(): nil
@@ -600,7 +601,7 @@ for index = 1, #values do
 end
 ]]
     )
-    testAssert.eq(#found, 1, "a replacement cannot inherit the original helper's proof")
+    assert.eq(#found, 1, "a replacement cannot inherit the original helper's proof")
 end
 
 function M.providerReplacementDoesNotPublishOneBodyAsTheCallable(): nil
@@ -620,7 +621,7 @@ return M]]
             )
         end
     )
-    testAssert.eq(#found, 1, "an optional provider mutation does not replace the initial callable's effects")
+    assert.eq(#found, 1, "an optional provider mutation does not replace the initial callable's effects")
 end
 
 function M.explicitCallerAssertionsEstablishBounds(): nil
@@ -633,7 +634,7 @@ end
 return work
 ]]
     )
-    testAssert.eq(#found, 0, "the ordinary executable assertion establishes a later fact")
+    assert.eq(#found, 0, "the ordinary executable assertion establishes a later fact")
 end
 
 function M.conditionalWorkCannotLeakBoundsToItsContinuation(): nil
@@ -649,7 +650,7 @@ end
 return work
 ]]
     )
-    testAssert.eq(#found, 1, "a zero-iteration loop establishes no fact after itself")
+    assert.eq(#found, 1, "a zero-iteration loop establishes no fact after itself")
 end
 
 function M.aNestedBoundFailureIsNotDischargedByAnUnrelatedAccess(): nil
@@ -670,7 +671,7 @@ return M]]
             )
         end
     )
-    testAssert.eq(#found, 1, "the nested access still needs its own proof")
+    assert.eq(#found, 1, "the nested access still needs its own proof")
 end
 
 function M.returnFactsInvalidateWhenLostOrGainedAndIgnoreUnrelatedBodies(): nil
@@ -693,15 +694,15 @@ if index ~= nil then @noraise do local value = values[index] end end
             end
 
             inc.changeDocument(dep, RELATIONAL_PROVIDER)
-            testAssert.eq(count(), 0)
+            assert.eq(count(), 0)
             local checks = inc.q.stats.checkModule
             inc.changeDocument(dep, RELATIONAL_PROVIDER .. "\n-- unchanged facts\n")
-            testAssert.eq(count(), 0)
-            testAssert.eq(inc.q.stats.checkModule, checks + 1)
+            assert.eq(count(), 0)
+            assert.eq(inc.q.stats.checkModule, checks + 1)
             inc.changeDocument(dep, RELATIONAL_PROVIDER:gsub("return nil", "return 999"))
-            testAssert.eq(count(), 1, "a lost result fact invalidates its consumer")
+            assert.eq(count(), 1, "a lost result fact invalidates its consumer")
             inc.changeDocument(dep, RELATIONAL_PROVIDER)
-            testAssert.eq(count(), 0, "an unknown result becoming known also invalidates")
+            assert.eq(count(), 0, "an unknown result becoming known also invalidates")
         end
     )
 end
@@ -716,7 +717,7 @@ for index = 1, #values do
 end
 ]]
     )
-    testAssert.eq(#found, 1, "a namespace inside an escaped container can be mutated")
+    assert.eq(#found, 1, "a namespace inside an escaped container can be mutated")
 end
 
 function M.forgedArgumentMappingsDoNotEstablishBounds(): nil
@@ -742,7 +743,7 @@ end
             found = found + 1
         end
     end
-    testAssert.eq(found, 1, "invalid mappings remain conservative")
+    assert.eq(found, 1, "invalid mappings remain conservative")
 end
 
 return M

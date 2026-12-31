@@ -34,7 +34,7 @@ Pass it directly to `table.Array.alloc` for host storage and as
 ```nupp:fragment
 local kernels = require("kernels")
 local array = table.Array
-local context = io.gpu.open()
+local context = device.open()
 local input = context:buffer(array.uint32, 1024)
 local output = context:buffer(array.uint32, 1024)
 local source = array.scalar(array.uint32, 1024)
@@ -51,7 +51,7 @@ context:download(output, result:write())
 use `enqueuedownload`, `synchronize`, and `readdownloaded` separately.
 Intermediate buffers can stay resident between dispatches. Buffers and kernels
 borrow their context. A binding borrows its kernel and binds live buffers.
-`io.gpu.available()` checks whether a device can open.
+`device.available()`, from `import io.gpu.device`, checks whether a device can open.
 
 ## Buffers in snapshots
 

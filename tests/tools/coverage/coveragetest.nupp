@@ -1,8 +1,9 @@
 -- The report is deliberately static: exercise it as a user does, through the public
 -- command, and inspect the artifacts rather than reaching into its implementation.
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
-local test = require("assert")
 local json: any = loader("testjson")
 local highlight: any = loader("nupp.tools.doc.internal.highlight")
 local M = {}
@@ -37,9 +38,9 @@ local function coverageReportRunsAndWritesBrowsableArtifacts(): any
     local output = pipe:read("*a")
     local closed, reason, status = pipe:close()
     assert(closed or (reason == "exit" and status == 0), output)
-    test.matches(output, "coverage: lines")
+    assert.matches(output, "coverage: lines")
     local report = json.decode(read(out .. "/coverage.json"))
-    test.eq(report.schemaVersion, 1)
+    assert.eq(report.schemaVersion, 1)
     assert(#report.files > 0, "coverage report has source files")
     assert(report.summary.lines.total > 0, "coverage report has executable lines")
     assert(report.summary.lines.covered > 0, "the run reached instrumented code")
@@ -56,8 +57,8 @@ local function coverageReportRunsAndWritesBrowsableArtifacts(): any
     end
     assert(first and first.count > 0, "a loaded module's top level is counted")
     local index = read(out .. "/index.html")
-    test.matches(index, "<details")
-    test.matches(index, "Missed arms")
+    assert.matches(index, "<details")
+    assert.matches(index, "Missed arms")
     assert(#index < 1024 * 1024, "coverage index stays below one megabyte")
     assert(not index:find("Nupp source", 1, true), "coverage index does not embed source pages")
     assert(index:find("--bg:#0d1117", 1, true), "coverage report uses dark theme")
@@ -67,7 +68,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts(): any
         "coverage index links to a file page"
     )
     local filePage = read(out .. "/files/src/nupp/tools/coverage.nupp/index.html")
-    test.matches(filePage, "Nupp source")
+    assert.matches(filePage, "Nupp source")
     assert(filePage:find("<nav class=breadcrumbs aria-label=Breadcrumb>", 1, true), "coverage pages have breadcrumbs")
     assert(
         filePage:find("href='../../../../../directories/src/index.html'>src</a>", 1, true),
@@ -98,7 +99,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts(): any
     local queryClosed, queryReason, queryStatus = query:close()
     assert(queryClosed or (queryReason == "exit" and queryStatus == 0), queried)
     local queriedReport = json.decode(queried)
-    test.eq(queriedReport.schemaVersion, 1)
+    assert.eq(queriedReport.schemaVersion, 1)
     assert(#queriedReport.files > 0, "report JSON query has every file")
     assert(index:find(".tree a:hover", 1, true), "coverage tree has a hover state")
     assert(index:find("class=sort-indicator", 1, true), "sortable headings show an indicator")
@@ -113,7 +114,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts(): any
     assert(index:find("data-key=functions", 1, true), "functions are sortable")
     assert(index:find("data-key=missedFunctions", 1, true), "missed functions are sortable")
     assert(index:find("data-key=missedArms", 1, true), "missed arms are sortable")
-    test.matches(read(out .. "/lcov.info"), "SF:src/nupp/compiler/")
+    assert.matches(read(out .. "/lcov.info"), "SF:src/nupp/compiler/")
     loader("tests.helpers.scratchdir").remove(out)
 end
 
@@ -144,10 +145,10 @@ local FIXTURE = table.concat(
     {
         "local record Counter",
         "    count: integer",
+        "end",
         "",
-        "    function bump(self): nil",
-        "        self.count = self.count + 1",
-        "    end",
+        "function Counter.bump(self): nil",
+        "    self.count = self.count + 1",
         "end",
         "",
         "local function classify(n: integer): string",
@@ -259,8 +260,8 @@ local function checked(path: any, name: any, source: any): any
     local result = loader("nupp.tools.cli.compile").check(path, env, {moduleName = name}, collected, source)
     assert(result, "the fixture checks: " .. tostring(collected[1] and (collected[1].message or collected[1].message)))
     if isolated then
-        test.eq(result.moduleName, name, "isolated checker module identity")
-        test.eq(result.declaredModuleName, name, "the source header matches before facts are produced")
+        assert.eq(result.moduleName, name, "isolated checker module identity")
+        assert.eq(result.declaredModuleName, name, "the source header matches before facts are produced")
     end
 
     return result
@@ -301,7 +302,7 @@ function M.anUninstrumentedChunkIsUnchanged(): nil
     assert(instrumented:find(path, 1, true), "a probe files its hits under the module's path")
     assert(#manifest.sites > 40, "the fixture's sites are numbered")
     local again = lowered(path, "sample", false)
-    test.eq(again, ordinary, "a module no longer instrumented lowers as it did")
+    assert.eq(again, ordinary, "a module no longer instrumented lowers as it did")
 end
 
 -- What a built program carries: a store of a key in a file's counts is one
@@ -315,15 +316,15 @@ function M.theCountersModuleCountsWhereTheRunnerReads(): nil
         file["3"] = "3"
         file["3"] = "3"
         file["7:true"] = "7:true"
-        test.eq(legacy.rawget(file, "3"), nil, "a file's counts stay empty, so every store counts")
+        assert.eq(legacy.rawget(file, "3"), nil, "a file's counts stay empty, so every store counts")
         local hits = legacy.rawget(_G, "__nuppCoverage").hits["src/a.nupp"]
-        test.eq(hits["3"], 2, "each store of a key counts it")
-        test.eq(hits["7:true"], 1, "a branch outcome counts under its own key")
+        assert.eq(hits["3"], 2, "each store of a key counts it")
+        assert.eq(hits["7:true"], 1, "a branch outcome counts under its own key")
         -- A harness that swaps the global counts into its own.
         local own = {hits = {}}
         legacy.rawset(_G, "__nuppCoverage", own)
         file["3"] = "3"
-        test.eq(own.hits["src/a.nupp"]["3"], 1, "counts go where the global is now")
+        assert.eq(own.hits["src/a.nupp"]["3"], 1, "counts go where the global is now")
     end)
     legacy.rawset(_G, "__nuppCoverage", outer)
     assert(ok, problem)
@@ -372,25 +373,25 @@ local function assertFixtureCounts(hits: any, manifest: any): any
     for key, count in pairs(hits) do
         local id, outcome = key:match("^(%d+)(.*)$")
         local site = assert(numbered[id], "the run counted site " .. key .. ", which the build never numbered")
-        test.eq(outcome ~= "", site.kind == "branch", "only a branch counts an outcome: " .. key)
+        assert.eq(outcome ~= "", site.kind == "branch", "only a branch counts an outcome: " .. key)
         assert(count > 0, "a counted site was reached")
         reached = reached + 1
     end
     assert(reached > 40, "the run reached the sites it was written to reach, not " .. reached)
     -- The loop of `run` calls `bump` and `classify` five times, and
     -- `classify` answers "negative" once.
-    test.eq(byLine[lineOf("self.count = self.count + 1")], 5, "a method body's statement counts each call")
-    test.eq(byLine[lineOf("return \"negative\"")], 1, "a branch's statement counts the times it was taken")
-    test.eq(byLine[lineOf("return label")], 3, "a statement after two early returns counts what reached it")
-    test.eq(byLine[lineOf("total = total + 1")], 3, "a repeat body counts each iteration")
-    test.eq(byLine[lineOf("total = total - 1")], 3, "a while body counts each iteration")
-    test.eq(byLine[lineOf("local record Counter")], 1, "the module's top level counts as it loads")
+    assert.eq(byLine[lineOf("self.count = self.count + 1")], 5, "a method body's statement counts each call")
+    assert.eq(byLine[lineOf("return \"negative\"")], 1, "a branch's statement counts the times it was taken")
+    assert.eq(byLine[lineOf("return label")], 3, "a statement after two early returns counts what reached it")
+    assert.eq(byLine[lineOf("total = total + 1")], 3, "a repeat body counts each iteration")
+    assert.eq(byLine[lineOf("total = total - 1")], 3, "a while body counts each iteration")
+    assert.eq(byLine[lineOf("local record Counter")], 1, "the module's top level counts as it loads")
     -- `graded` is asked about 1 twice, and its guard holds once. A guarded
     -- arm counts whatever its guard answers: the arm and its branch
     -- when the value matches, whatever its guard then answers.
-    test.eq(byLine[lineOf("case 1 where strict")], 2, "a guarded arm's statement counts each match")
-    test.eq(byLine[lineOf("case 1, 2")], 1, "an arm after a failed guard counts the value it took")
-    test.eq(byLine[lineOf("else -> \"high\"")], 1, "an else arm counts what reached it")
+    assert.eq(byLine[lineOf("case 1 where strict")], 2, "a guarded arm's statement counts each match")
+    assert.eq(byLine[lineOf("case 1, 2")], 1, "an arm after a failed guard counts the value it took")
+    assert.eq(byLine[lineOf("else -> \"high\"")], 1, "an else arm counts what reached it")
     local lines = {
         negative = lineOf("if n < 0 then"),
         bound = lineOf("if position = find"),
@@ -401,24 +402,24 @@ local function assertFixtureCounts(hits: any, manifest: any): any
     for _, site in ipairs(manifest.sites) do
         local id = tostring(site.id)
         if site.name == "unused" then
-            test.eq(hits[id], nil, "an uncalled function is not counted")
+            assert.eq(hits[id], nil, "an uncalled function is not counted")
         elseif site.name == "classify" then
-            test.eq(hits[id], 5, "a function counts each entry")
+            assert.eq(hits[id], 5, "a function counts each entry")
         elseif site.kind == "branch" and site.line == lines.negative then
-            test.eq(hits[id .. ":true"], 1, "`n < 0` held once")
-            test.eq(hits[id .. ":false"], 4, "and did not four times")
+            assert.eq(hits[id .. ":true"], 1, "`n < 0` held once")
+            assert.eq(hits[id .. ":false"], 4, "and did not four times")
         elseif site.kind == "branch" and site.line == lines.bound then
-            test.eq(hits[id .. ":true"], 1, "a binding clause counts the value it bound")
-            test.eq(hits[id .. ":false"], 1, "and the nil it did not")
+            assert.eq(hits[id .. ":true"], 1, "a binding clause counts the value it bound")
+            assert.eq(hits[id .. ":false"], 1, "and the nil it did not")
         elseif site.kind == "branch" and site.line == lines.one then
-            test.eq(hits[id .. ":true"], 1, "a switch arm counts its match")
-            test.eq(hits[id .. ":false"], 2, "and each value it passed on")
+            assert.eq(hits[id .. ":true"], 1, "a switch arm counts its match")
+            assert.eq(hits[id .. ":false"], 2, "and each value it passed on")
         elseif site.kind == "branch" and site.line == lines.guarded then
-            test.eq(hits[id .. ":true"], 2, "a guarded arm counts its match, not its guard")
-            test.eq(hits[id .. ":false"], 1, "and the value it did not match")
+            assert.eq(hits[id .. ":true"], 2, "a guarded arm counts its match, not its guard")
+            assert.eq(hits[id .. ":false"], 1, "and the value it did not match")
         elseif site.kind == "branch" and site.line == lines.low then
-            test.eq(hits[id .. ":true"], 1, "the arm a failed guard passed to counts its match")
-            test.eq(hits[id .. ":false"], 1, "and the value it passed on")
+            assert.eq(hits[id .. ":true"], 1, "the arm a failed guard passed to counts its match")
+            assert.eq(hits[id .. ":false"], 1, "and the value it passed on")
         end
     end
 end
@@ -427,7 +428,7 @@ local EXPECTED = "negative,zero,one,two,many,10,at 2,absent,strictlowhigh"
 
 function M.theEvaluatorCountsWhatItRuns(): nil
     local answer, hits, manifest = fixtureRun()
-    test.eq(answer, EXPECTED, "an instrumented module answers what it did")
+    assert.eq(answer, EXPECTED, "an instrumented module answers what it did")
     assertFixtureCounts(hits, manifest)
 end
 
@@ -455,7 +456,7 @@ function M.aSwitchOfOnlyAnElseArmGivesItsValueCounted(): nil
 
             return module.run(3)
         end)
-        test.eq(answer, "only3", covered and "a counted else arm gives its value" or "an else arm gives its value")
+        assert.eq(answer, "only3", covered and "a counted else arm gives its value" or "an else arm gives its value")
         if covered then
             local arm: any = nil
             for _, site in ipairs(manifest.sites) do
@@ -463,9 +464,9 @@ function M.aSwitchOfOnlyAnElseArmGivesItsValueCounted(): nil
                     arm = site
                 end
             end
-            test.eq(hits[tostring(assert(arm, "the else arm is a site").id)], 1, "the else arm counts its run")
+            assert.eq(hits[tostring(assert(arm, "the else arm is a site").id)], 1, "the else arm counts its run")
         else
-            test.eq(next(hits), nil, "an ordinary chunk counts nothing")
+            assert.eq(next(hits), nil, "an ordinary chunk counts nothing")
         end
     end
 end
@@ -476,7 +477,7 @@ end
 -- bundle or leaves its instrumentation on what the next one compiles.
 function M.aCoverageBuildPackagesAnInstrumentedProgram(): nil
     if os.getenv("NUPP_CORE_RUNTIME") == nil then
-        test.suite.skip("no core runtime to package a binary with")
+        assert.suite.skip("no core runtime to package a binary with")
         return
     end
     local fs = loader("nupp.compiler.fs")
@@ -523,7 +524,7 @@ function M.aCoverageBuildPackagesAnInstrumentedProgram(): nil
         for _, diagnostic in ipairs(diagnostics) do
             seen[#seen + 1] = tostring(diagnostic.code) .. " " .. tostring(diagnostic.message)
         end
-        test.eq(status, 0, "the build succeeds: " .. table.concat(seen, "; "))
+        assert.eq(status, 0, "the build succeeds: " .. table.concat(seen, "; "))
         local bundle: any = nil
         for _, output in ipairs(produced.outputs or {}) do
             if output:match("%.bundle$") then
@@ -546,7 +547,7 @@ function M.aCoverageBuildPackagesAnInstrumentedProgram(): nil
     local ok, problem = pcall(function()
         local ordinary, unrecorded = build(false)
         assert(not ordinary:find("nupp.runtime.coveragecounter", 1, true), "an ordinary program carries no counters")
-        test.eq(unrecorded, nil, "an ordinary build records no sites")
+        assert.eq(unrecorded, nil, "an ordinary build records no sites")
 
         local instrumented, manifest = build(true)
         assert(
@@ -565,8 +566,8 @@ function M.aCoverageBuildPackagesAnInstrumentedProgram(): nil
         )
 
         local again, cleared = build(false)
-        test.eq(again, ordinary, "an ordinary build after it is neither instrumented nor handed its bundle")
-        test.eq(cleared, nil, "and records no sites")
+        assert.eq(again, ordinary, "an ordinary build after it is neither instrumented nor handed its bundle")
+        assert.eq(cleared, nil, "and records no sites")
     end)
     assert(os.remove(dir, true))
     assert(ok, problem)

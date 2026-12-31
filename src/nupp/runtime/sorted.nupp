@@ -7,11 +7,11 @@ orders itself with `__cmp`. The keys stand in runs of a bounded length, each run
 and after the one before it. Finding a key is two binary searches, and adding or
 taking out one moves at most a run.
 ]]
-
-const compare = require("nupp.protocol").compare
-local {type Map, type Order, type Ordered, type Steps} = require("nupp.runtime.map")
-local {type Set, type Steps as SetSteps, copyInto, copyWhere, hashOf, isWithin} = require("nupp.runtime.set")
-const setoperators = require("nupp.runtime.setoperators")
+import nupp.runtime.setoperators
+import nupp.protocol
+import nupp.runtime.set
+import nupp.runtime.map.{Map, Order, Ordered, Steps}
+import nupp.runtime.set.{Set}
 
 -- The most keys of one run. A run that outgrows it becomes two.
 const LONGEST = 256
@@ -45,7 +45,7 @@ local function rank(keys: {any}, key: any, through: boolean): integer
     local low: integer, high: integer = 0, #keys
     while low < high do
         local middle = (low + high) // 2
-        local order = compare(keys[middle + 1], key)
+        local order = protocol.compare(keys[middle + 1], key)
         if order < 0 or through and order == 0 then
             low = middle + 1
         else
@@ -65,7 +65,7 @@ local function runOf(runs: Runs, key: any): integer
     end
     while low < high do
         local middle = (low + high + 1) // 2
-        if compare(list[middle].keys[1], key) <= 0 then
+        if protocol.compare(list[middle].keys[1], key) <= 0 then
             low = middle
         else
             high = middle - 1
@@ -95,7 +95,7 @@ local function find(runs: Runs, key: any): (Run?, integer, integer)
     end
     local run = runs.list[number]
     local at = rank(run.keys, key, false) + 1
-    if at > #run.keys or compare(run.keys[at], key) ~= 0 then
+    if at > #run.keys or protocol.compare(run.keys[at], key) ~= 0 then
         return nil, 0, 0
     end
 
@@ -129,7 +129,7 @@ local function put(runs: Runs, key: any, value: any, what: string): boolean
     local number = runOf(runs, key)
     if number == 0 then
         -- A key that can't be ordered at all is refused before it is the only one.
-        compare(key, key)
+        protocol.compare(key, key)
         number = 1
         runs.list[1] = Run(keys = {}, values = {})
     end
@@ -184,32 +184,32 @@ local record Cursor
     key: any
     added: integer
     taken: integer
+end
 
-    -- Moves to the next key and answers its run, or nil when none is left.
-    function step(self): Run?
-        local runs = self.runs
-        if runs.added ~= self.added then
-            error("a collection can't gain keys or be cleared in a loop over it", 3)
-        end
-        if runs.taken ~= self.taken then
-            -- The keys moved, so the next one is found by the last.
-            self.taken = runs.taken
-            self.number = runOf(runs, self.key)
-            self.at = self.number == 0 and 0 or rank(runs.list[self.number].keys, self.key, true)
-        end
-        local run = runs.list[self.number]
-        if run ~= nil and self.at >= #run.keys then
-            self.number, self.at = self.number + 1, 0
-            run = runs.list[self.number]
-        end
-        if run == nil then
-            return nil
-        end
-        self.at = self.at + 1
-        self.key = run.keys[self.at]
-
-        return run
+-- Moves to the next key and answers its run, or nil when none is left.
+function Cursor.step(self): Run?
+    local runs = self.runs
+    if runs.added ~= self.added then
+        error("a collection can't gain keys or be cleared in a loop over it", 3)
     end
+    if runs.taken ~= self.taken then
+        -- The keys moved, so the next one is found by the last.
+        self.taken = runs.taken
+        self.number = runOf(runs, self.key)
+        self.at = self.number == 0 and 0 or rank(runs.list[self.number].keys, self.key, true)
+    end
+    local run = runs.list[self.number]
+    if run ~= nil and self.at >= #run.keys then
+        self.number, self.at = self.number + 1, 0
+        run = runs.list[self.number]
+    end
+    if run == nil then
+        return nil
+    end
+    self.at = self.at + 1
+    self.key = run.keys[self.at]
+
+    return run
 end
 
 local function start(runs: Runs): Cursor
@@ -219,200 +219,200 @@ end
 --- What a loop over a `SortedMap` steps. The loop may change values and take keys out.
 export record Entries<K, V> is Steps<K, V>
     @private cursor: Cursor
+end
 
-    function __next(self): (K?, V)
-        local cursor = self.cursor
-        local run = cursor:step()
-        if run == nil then
-            return nil, (nil as any) as V
-        end
-
-        return cursor.key as K, valueOf(run.values[cursor.at]) as V
+function Entries.__next(self): (K?, V)
+    local cursor = self.cursor
+    local run = cursor:step()
+    if run == nil then
+        return nil, (nil as any) as V
     end
+
+    return cursor.key as K, valueOf(run.values[cursor.at]) as V
 end
 
 --- What a loop over a `SortedSet` steps. The loop may take elements out.
-export record Elements<T> is SetSteps<T>
+export record Elements<T> is set.Steps<T>
     @private cursor: Cursor
+end
 
-    function __next(self): T?
-        local cursor = self.cursor
-        if cursor:step() == nil then
-            return nil
-        end
-
-        return cursor.key as T
+function Elements.__next(self): T?
+    local cursor = self.cursor
+    if cursor:step() == nil then
+        return nil
     end
+
+    return cursor.key as T
 end
 
 --- A map that keeps its keys in their own order.
 export record SortedMap<K, V> is Map<K, V>, Ordered
     @private runs: Runs
+end
 
-    --- An empty map.
-    function __literal(count: integer): SortedMap<K, V>
-        return SortedMap<K, V>(runs = empty())
+--- An empty map.
+function SortedMap.__literal<K, V>(count: integer): SortedMap<K, V>
+    return SortedMap<K, V>(runs = empty())
+end
+
+function SortedMap.__index(self, key: K): V?
+    local run, at = find(self.runs, key)
+    if run == nil then
+        return nil
     end
 
-    function __index(self, key: K): V?
-        local run, at = find(self.runs, key)
-        if run == nil then
-            return nil
-        end
+    return valueOf(run.values[at]) as V
+end
 
-        return valueOf(run.values[at]) as V
-    end
+function SortedMap.__newindex(self, key: K, value: V): nil
+    put(self.runs, key, value, "a map key")
+end
 
-    function __newindex(self, key: K, value: V): nil
-        put(self.runs, key, value, "a map key")
-    end
+function SortedMap.__len(self): integer
+    return self.runs.count
+end
 
-    function __len(self): integer
-        return self.runs.count
-    end
+function SortedMap.__iter(self): Steps<K, V>
+    return Entries<K, V>(cursor = start(self.runs))
+end
 
-    function __iter(self): Steps<K, V>
-        return Entries<K, V>(cursor = start(self.runs))
-    end
+function SortedMap.contains(self, key: K): boolean
+    local run = find(self.runs, key)
 
-    function contains(self, key: K): boolean
-        local run = find(self.runs, key)
+    return run ~= nil
+end
 
-        return run ~= nil
-    end
+function SortedMap.remove(self, key: K): V?
+    local _, value = take(self.runs, key)
 
-    function remove(self, key: K): V?
-        local _, value = take(self.runs, key)
+    return valueOf(value) as V?
+end
 
-        return valueOf(value) as V?
-    end
+function SortedMap.clear(self): nil
+    clear(self.runs)
+end
 
-    function clear(self): nil
-        clear(self.runs)
-    end
-
-    --- Always `"sorted"`.
-    function order(self): Order
-        return "sorted"
-    end
+--- Always `"sorted"`.
+function SortedMap.order(self): Order
+    return "sorted"
 end
 
 --- A set that keeps its elements in their own order.
 export record SortedSet<T> is Set<T>, Ordered
     @private runs: Runs
+end
 
-    --- An empty set.
-    function __literal(count: integer): SortedSet<T>
-        return SortedSet<T>(runs = empty())
-    end
+--- An empty set.
+function SortedSet.__literal<T>(count: integer): SortedSet<T>
+    return SortedSet<T>(runs = empty())
+end
 
-    function __push(self, element: T): nil
-        put(self.runs, element, true, "a set element")
-    end
+function SortedSet.__push(self, element: T): nil
+    put(self.runs, element, true, "a set element")
+end
 
-    function __contains(self, element: T): boolean
-        local run = find(self.runs, element)
+function SortedSet.__contains(self, element: T): boolean
+    local run = find(self.runs, element)
 
-        return run ~= nil
-    end
+    return run ~= nil
+end
 
-    function __len(self): integer
-        return self.runs.count
-    end
+function SortedSet.__len(self): integer
+    return self.runs.count
+end
 
-    function __iter(self): SetSteps<T>
-        return Elements<T>(cursor = start(self.runs))
-    end
+function SortedSet.__iter(self): set.Steps<T>
+    return Elements<T>(cursor = start(self.runs))
+end
 
-    -- How the operators and an edition 1 loop walk a set.
-    function __pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
-        local cursor = start(self.runs)
+-- How the operators and an edition 1 loop walk a set.
+function SortedSet.__pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
+    local cursor = start(self.runs)
 
-        local function step(_: any, _previous: any): ((T, true) | (nil))
-            if cursor:step() == nil then
-                return nil
-            end
-
-            return cursor.key as T, true
+    local function step(_: any, _previous: any): ((T, true) | (nil))
+        if cursor:step() == nil then
+            return nil
         end
 
-        return step, nil, nil
+        return cursor.key as T, true
     end
 
-    function contains(self, element: T): boolean
-        local run = find(self.runs, element)
+    return step, nil, nil
+end
 
-        return run ~= nil
-    end
+function SortedSet.contains(self, element: T): boolean
+    local run = find(self.runs, element)
 
-    function add(self, element: T): boolean
-        return put(self.runs, element, true, "a set element")
-    end
+    return run ~= nil
+end
 
-    function remove(self, element: T): boolean
-        local held = take(self.runs, element)
+function SortedSet.add(self, element: T): boolean
+    return put(self.runs, element, true, "a set element")
+end
 
-        return held
-    end
+function SortedSet.remove(self, element: T): boolean
+    local held = take(self.runs, element)
 
-    function clear(self): nil
-        clear(self.runs)
-    end
+    return held
+end
 
-    --- Always `"sorted"`.
-    function order(self): Order
-        return "sorted"
-    end
+function SortedSet.clear(self): nil
+    clear(self.runs)
+end
 
-    --- The elements of either set.
-    function __bor(self, other: SortedSet<T>): SortedSet<T>
-        local result = SortedSet<T>(runs = empty())
-        copyInto(result, self)
-        copyInto(result, other)
+--- Always `"sorted"`.
+function SortedSet.order(self): Order
+    return "sorted"
+end
 
-        return result
-    end
+--- The elements of either set.
+function SortedSet.__bor(self, other: SortedSet<T>): SortedSet<T>
+    local result = SortedSet<T>(runs = empty())
+    set.copyInto(result, self)
+    set.copyInto(result, other)
 
-    --- The elements both sets hold.
-    function __band(self, other: SortedSet<T>): SortedSet<T>
-        local result = SortedSet<T>(runs = empty())
-        copyWhere(result, self, other, true)
+    return result
+end
 
-        return result
-    end
+--- The elements both sets hold.
+function SortedSet.__band(self, other: SortedSet<T>): SortedSet<T>
+    local result = SortedSet<T>(runs = empty())
+    set.copyWhere(result, self, other, true)
 
-    --- The elements `other` doesn't hold.
-    function __sub(self, other: SortedSet<T>): SortedSet<T>
-        local result = SortedSet<T>(runs = empty())
-        copyWhere(result, self, other, false)
+    return result
+end
 
-        return result
-    end
+--- The elements `other` doesn't hold.
+function SortedSet.__sub(self, other: SortedSet<T>): SortedSet<T>
+    local result = SortedSet<T>(runs = empty())
+    set.copyWhere(result, self, other, false)
 
-    --- The elements only one of the sets holds.
-    function __bxor(self, other: SortedSet<T>): SortedSet<T>
-        local result = SortedSet<T>(runs = empty())
-        copyWhere(result, self, other, false)
-        copyWhere(result, other, self, false)
+    return result
+end
 
-        return result
-    end
+--- The elements only one of the sets holds.
+function SortedSet.__bxor(self, other: SortedSet<T>): SortedSet<T>
+    local result = SortedSet<T>(runs = empty())
+    set.copyWhere(result, self, other, false)
+    set.copyWhere(result, other, self, false)
 
-    function __eq(self, other: SortedSet<T>): boolean
-        return #self == #other and isWithin(self, other)
-    end
+    return result
+end
 
-    function __le(self, other: SortedSet<T>): boolean
-        return isWithin(self, other)
-    end
+function SortedSet.__eq(self, other: SortedSet<T>): boolean
+    return #self == #other and set.isWithin(self, other)
+end
 
-    function __lt(self, other: SortedSet<T>): boolean
-        return #self < #other and isWithin(self, other)
-    end
+function SortedSet.__le(self, other: SortedSet<T>): boolean
+    return set.isWithin(self, other)
+end
 
-    function __hash(self): uint64
-        return hashOf(self)
-    end
+function SortedSet.__lt(self, other: SortedSet<T>): boolean
+    return #self < #other and set.isWithin(self, other)
+end
+
+function SortedSet.__hash(self): uint64
+    return set.hashOf(self)
 end
 
 setoperators.install(SortedSet as any, "nupp.runtime.sorted.SortedSet")

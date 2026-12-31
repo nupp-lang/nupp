@@ -3,9 +3,10 @@
 -- change, what it rechecks, and what it refuses or restarts for.
 import tests.helpers.hotreload
 
+import assert
+
 local loader: any = require
 
-local testAssert = require("assert")
 local compiler: any = loader("nupp.compiler.vm.corechunk")
 
 local M = {}
@@ -25,9 +26,9 @@ assert(generation >= 0 and kind ~= "")
 ]],
         "canonicalreload.nupp"
     )
-    testAssert.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "canonicalreload.nupp", environment)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
 end
 
 function M.nativeManifestKeepsLexicalCaptureSlotsAcrossBodyEdits(): nil
@@ -60,17 +61,17 @@ end
     local edited = compile("(right - left) as integer", "local function added(): integer return 1 end")
     for _, key in ipairs({"outer", "outer/inner"}) do
         local a, b = original[key], edited[key]
-        testAssert.eq(#a.captures, 2, key)
-        testAssert.eq(#b.captures, 2, key)
+        assert.eq(#a.captures, 2, key)
+        assert.eq(#b.captures, 2, key)
         for slot, capture in ipairs(a.captures) do
-            testAssert.eq(b.captures[slot], capture, key .. " capture slot")
+            assert.eq(b.captures[slot], capture, key .. " capture slot")
         end
-        testAssert.eq(b.signature, a.signature, key .. " call signature")
+        assert.eq(b.signature, a.signature, key .. " call signature")
     end
     assert(edited["outer/inner"].implementation ~= original["outer/inner"].implementation)
     assert(edited.sibling.index ~= original.sibling.index)
-    testAssert.eq(edited.sibling.implementation, original.sibling.implementation, "unchanged sibling")
-    testAssert.eq(edited[""].implementation, original[""].implementation, "unchanged initializer")
+    assert.eq(edited.sibling.implementation, original.sibling.implementation, "unchanged sibling")
+    assert.eq(edited[""].implementation, original[""].implementation, "unchanged initializer")
 end
 
 function M.directCallRestartsWhenAnUnchangedCalleeLosesItsEscapeGuarantee(): nil
@@ -105,16 +106,16 @@ return call
     local path = dir .. "/main.nupp"
     local session = hotreload.newSession(dir)
     local initial = session:initial({path})
-    testAssert.eq(initial.kind, "initial", initial.diagnostics and initial.diagnostics[1].message)
+    assert.eq(initial.kind, "initial", initial.diagnostics and initial.diagnostics[1].message)
     local manifest = initial.entryManifest
     session:loaded(manifest.module, initial.generation, manifest)
     local previous = assert(manifest.escapeAssumptions.read, "the caller must have a direct escape proof")
-    testAssert.eq(previous.summary.escape.retains, 0)
+    assert.eq(previous.summary.escape.retains, 0)
 
     hotreload.write(path, source("", "return read ~= nil and (value.value or 1) or 0"))
     session:diskChanged(path, 2)
     local edited = session:prepare({path})
-    testAssert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].message)
+    assert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].message)
     session:committed(edited.generation)
     local retained = session.running[manifest.module].escapeAssumptions.read
     assert(retained == previous, "an earlier caller body keeps its escape proof")
@@ -122,16 +123,16 @@ return call
     hotreload.write(path, source("held = value"))
     session:diskChanged(path, 3)
     local changed = session:initial({path})
-    testAssert.eq(changed.kind, "initial", changed.diagnostics and changed.diagnostics[1].message)
+    assert.eq(changed.kind, "initial", changed.diagnostics and changed.diagnostics[1].message)
     local replacement = assert(changed.entryManifest.escapeAssumptions.read)
-    testAssert.eq(replacement.implementation, previous.implementation, "read still calls the same definition")
-    testAssert.eq(replacement.summary.escape.retains, 1, "the checked caller sees the new retention")
+    assert.eq(replacement.implementation, previous.implementation, "read still calls the same definition")
+    assert.eq(replacement.summary.escape.retains, 1, "the checked caller sees the new retention")
 
     local rejected = session:prepare({path})
-    testAssert.eq(rejected.kind, "restart-required")
-    testAssert.eq(rejected.reason.kind, "call-escape", rejected.diagnostics[1].message)
-    testAssert.eq(session.generation, edited.generation)
-    testAssert.eq(session.running[manifest.module].escapeAssumptions.read.summary.escape.retains, 0)
+    assert.eq(rejected.kind, "restart-required")
+    assert.eq(rejected.reason.kind, "call-escape", rejected.diagnostics[1].message)
+    assert.eq(session.generation, edited.generation)
+    assert.eq(session.running[manifest.module].escapeAssumptions.read.summary.escape.retains, 0)
 end
 
 -- The caller may have kept `made` in its frame, where nothing it hands it to may put it
@@ -164,14 +165,14 @@ return call
     hotreload.write(path, source("return value.n + 1"))
     session:diskChanged(path, 2)
     local edited = session:prepare({path})
-    testAssert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].message)
+    assert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].message)
     session:committed(edited.generation)
 
     hotreload.write(path, source("local all = {value}\n    return #all"))
     session:diskChanged(path, 3)
     local rejected = session:prepare({path})
-    testAssert.eq(rejected.kind, "restart-required")
-    testAssert.eq(rejected.reason.kind, "call-escape", rejected.diagnostics[1].message)
+    assert.eq(rejected.kind, "restart-required")
+    assert.eq(rejected.reason.kind, "call-escape", rejected.diagnostics[1].message)
 end
 
 function M.movedLinesAreNoChange(): nil
@@ -181,7 +182,7 @@ function M.movedLinesAreNoChange(): nil
     local session = hotreload.loadedCompilerSession(dir, path)
     hotreload.write(path, "-- a comment\n\n" .. before)
     session:diskChanged(path, 2)
-    testAssert.eq(session:prepare({path}).kind, "no-change")
+    assert.eq(session:prepare({path}).kind, "no-change")
 end
 
 function M.sessionSkipsUnloadedChangedModules(): nil
@@ -195,7 +196,7 @@ function M.sessionSkipsUnloadedChangedModules(): nil
     hotreload.write(laterPath, "local function later(): integer return 2 end\nreturn later")
     session:diskChanged(laterPath, 2)
     local result = session:prepare({laterPath})
-    testAssert.eq(result.kind, "no-change", "an unloaded module has no running code to patch")
+    assert.eq(result.kind, "no-change", "an unloaded module has no running code to patch")
 end
 
 function M.sessionReportsStructuralChangesAsRestartRequired(): nil
@@ -206,11 +207,11 @@ function M.sessionReportsStructuralChangesAsRestartRequired(): nil
     hotreload.write(path, "local added: integer = 2\n" .. before)
     session:diskChanged(path, 2)
     local result = session:prepare({path})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.diagnostics[1].code, "NUPP5001")
-    testAssert.eq(result.reason.kind, "source-structure")
-    testAssert.eq(result.reason.dependency, "main")
-    testAssert.eq(result.reason.path, path)
+    assert.eq(result.kind, "restart-required")
+    assert.eq(result.diagnostics[1].code, "NUPP5001")
+    assert.eq(result.reason.kind, "source-structure")
+    assert.eq(result.reason.dependency, "main")
+    assert.eq(result.reason.path, path)
 end
 
 function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage(): nil
@@ -236,8 +237,8 @@ function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage(): nil
     hotreload.write(path, (before:gsub("y: float", "y: int32")))
     session:diskChanged(path, 2)
     local result = session:prepare({path})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.diagnostics[1].code, "NUPP5001")
+    assert.eq(result.kind, "restart-required")
+    assert.eq(result.diagnostics[1].code, "NUPP5001")
 end
 
 function M.sessionRechecksLoadedModulesAfterDeclarationChanges(): nil
@@ -263,7 +264,7 @@ function M.sessionRechecksLoadedModulesAfterDeclarationChanges(): nil
     hotreload.write(modelPath, "local model = {}\ntype model.Watched = string\nreturn model\n")
     session:diskChanged(modelPath, 2)
     local result = session:prepare({modelPath})
-    testAssert.eq(result.kind, "diagnostics", "dependent is type-checked before patching")
+    assert.eq(result.kind, "diagnostics", "dependent is type-checked before patching")
     assert(result.diagnostics[1].code:match("^NUPP[123]"), "expected a fatal type diagnostic")
 end
 
@@ -290,12 +291,12 @@ function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling(): nil
     hotreload.write(modelPath, "local model = {}\ntype model.Watched = int64\nreturn model\n")
     session:diskChanged(modelPath, 2)
     local result = session:prepare({modelPath})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.diagnostics[1].code, "NUPP5001")
-    testAssert.eq(result.reason.kind, "project-declaration")
-    testAssert.eq(result.reason.dependency, "Watched")
-    testAssert.eq(result.reason.path, modelPath)
-    testAssert.eq(result.reason.consumer, "main")
+    assert.eq(result.kind, "restart-required")
+    assert.eq(result.diagnostics[1].code, "NUPP5001")
+    assert.eq(result.reason.kind, "project-declaration")
+    assert.eq(result.reason.dependency, "Watched")
+    assert.eq(result.reason.path, modelPath)
+    assert.eq(result.reason.consumer, "main")
     assert(result.diagnostics[1].message:find(modelPath, 1, true), result.diagnostics[1].message)
     assert(result.diagnostics[1].message:find("required by main", 1, true), result.diagnostics[1].message)
 end
@@ -324,7 +325,7 @@ function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi(): nil
         )
         session:diskChanged(path, 2)
         local result = session:prepare({path})
-        testAssert.eq(result.kind, guarded and "diagnostics" or "no-change")
+        assert.eq(result.kind, guarded and "diagnostics" or "no-change")
         if guarded then
             local found = false
             for _, diagnostic in ipairs(result.diagnostics) do
@@ -355,11 +356,11 @@ function M.sessionNamesTheImportedModuleWhoseInterfaceChanged(): nil
     )
     session:diskChanged(dependencyPath, 2)
     local result = session:prepare({dependencyPath})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.reason.kind, "module-interface")
-    testAssert.eq(result.reason.dependency, "dependency")
-    testAssert.eq(result.reason.path, dependencyPath)
-    testAssert.eq(result.reason.consumer, "main")
+    assert.eq(result.kind, "restart-required")
+    assert.eq(result.reason.kind, "module-interface")
+    assert.eq(result.reason.dependency, "dependency")
+    assert.eq(result.reason.path, dependencyPath)
+    assert.eq(result.reason.consumer, "main")
     assert(result.diagnostics[1].message:find("module interface dependency", 1, true), result.diagnostics[1].message)
     assert(result.diagnostics[1].message:find(dependencyPath, 1, true), result.diagnostics[1].message)
 end
@@ -381,12 +382,12 @@ function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
     )
     session:diskChanged(nativePath, 2)
     local result = session:prepare({nativePath})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.diagnostics[1].code, "NUPP5001")
-    testAssert.eq(result.reason.kind, "c-declaration")
-    testAssert.eq(result.reason.dependency, "hot_point")
-    testAssert.eq(result.reason.path, nativePath)
-    testAssert.eq(result.reason.consumer, "main")
+    assert.eq(result.kind, "restart-required")
+    assert.eq(result.diagnostics[1].code, "NUPP5001")
+    assert.eq(result.reason.kind, "c-declaration")
+    assert.eq(result.reason.dependency, "hot_point")
+    assert.eq(result.reason.path, nativePath)
+    assert.eq(result.reason.consumer, "main")
     assert(
         result.diagnostics[1].message:find("C declarations in module hot_point", 1, true),
         result.diagnostics[1].message
@@ -422,7 +423,7 @@ function M.sessionKeysCDeclarationsIndependentOfOrder(): nil
     -- Order is not part of the keyed C comparison, and a declaration is nothing
     -- the module's top level runs, so moving one changes nothing that is running.
     local result = session:prepare({path})
-    testAssert.eq(result.kind, "no-change", "declaration order is not part of keyed C ABI semantics")
+    assert.eq(result.kind, "no-change", "declaration order is not part of keyed C ABI semantics")
 end
 
 function M.sessionKeysCFunctionsByDecodedLibraryAndSymbol(): nil
@@ -442,14 +443,14 @@ function M.sessionKeysCFunctionsByDecodedLibraryAndSymbol(): nil
 
     hotreload.write(path, equivalent)
     session:diskChanged(path, 2)
-    testAssert.eq(session:prepare({path}).kind, "no-change", "equivalent library literal spelling changes C identity")
+    assert.eq(session:prepare({path}).kind, "no-change", "equivalent library literal spelling changes C identity")
 
     hotreload.write(path, changed)
     session:diskChanged(path, 3)
     local result = session:prepare({path})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.reason.kind, "c-declaration")
-    testAssert.eq(result.reason.dependency, "hot_library_value")
+    assert.eq(result.kind, "restart-required")
+    assert.eq(result.reason.kind, "c-declaration")
+    assert.eq(result.reason.dependency, "hot_library_value")
 end
 
 function M.sessionRejectsNewCUseMissingFromTheRunningModule(): nil
@@ -471,9 +472,9 @@ function M.sessionRejectsNewCUseMissingFromTheRunningModule(): nil
     hotreload.write(path, after)
     session:diskChanged(path, 2)
     local result = session:prepare({path})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.reason.kind, "c-declaration")
-    testAssert.eq(result.reason.dependency, "hot_late")
+    assert.eq(result.kind, "restart-required")
+    assert.eq(result.reason.kind, "c-declaration")
+    assert.eq(result.reason.dependency, "hot_late")
 end
 
 function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback(): nil
@@ -495,9 +496,9 @@ function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback(): nil
     hotreload.write(path, after)
     session:diskChanged(path, 2)
     local result = session:prepare({path})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.reason.kind, "c-declaration")
-    testAssert.eq(result.reason.identity, "<module-wide C fallback>")
+    assert.eq(result.kind, "restart-required")
+    assert.eq(result.reason.kind, "c-declaration")
+    assert.eq(result.reason.identity, "<module-wide C fallback>")
 end
 
 hotreload.guard(M)

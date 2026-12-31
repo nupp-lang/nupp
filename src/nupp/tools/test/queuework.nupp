@@ -2,14 +2,13 @@
 What a queue worker does: takes pieces until there is none left, and runs each in
 this process or, for an isolated suite, in a fresh one.
 ]]
-
-const console = require("nupp.tools.test.console")
-const lanestate = require("nupp.tools.test.lanestate")
-const queue = require("nupp.tools.test.queue")
-const shell = require("nupp.tools.test.shell")
-const suiterun = require("nupp.tools.test.suiterun")
-const tallies = require("nupp.tools.test.tally")
-const workers = require("nupp.tools.test.workers")
+import nupp.tools.test.console
+import nupp.tools.test.lanestate
+import nupp.tools.test.queue
+import nupp.tools.test.shell
+import nupp.tools.test.suiterun
+import nupp.tools.test.workers
+import nupp.tools.test
 
 -- Runs a piece in a process that ends with it. This one only claims pieces and
 -- adds up reports, so nothing a piece loads or registers reaches the next. Its
@@ -25,9 +24,9 @@ local function runFresh(session: suiterun.Session, pool: workers.Pool, spec: str
     local report, problem = workers.collect(worker)
     if problem ~= nil then
         local suite = queue.read(spec)
-        console.reportFailure(tallies.addFailure(session.tally, suite, "<unrun>", problem))
+        console.reportFailure(test.tally.addFailure(session.tally, suite, "<unrun>", problem))
     else
-        tallies.addReport(session.tally, report)
+        test.tally.addReport(session.tally, report)
     end
 end
 
@@ -59,7 +58,7 @@ export function run(
         elseif suite ~= nil then
             suiterun.run(session, suite, slice ~= nil and {slice} or nil)
         end
-        local mark = tallies.markSince(tally, before)
+        local mark = test.tally.markSince(tally, before)
         if mark ~= nil then
             console.mark(mark)
         end

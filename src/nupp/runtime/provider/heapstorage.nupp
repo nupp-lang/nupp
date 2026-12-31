@@ -12,8 +12,8 @@ as an FFI pointer is. A view, a cast or a borrowed string keeps what it views
 alive. Structs are the portable [](nupp.runtime.provider.tablestruct)'s, so
 `structs` is absent here.
 ]]
+import nupp.runtime.storagecalls
 
-local calls = require("nupp.runtime.storagecalls")
 -- `ffi.typeof<T>()` of a struct, and a columnar allocation, call the struct
 -- provider by name (nupp.compiler.vm.columnaraccess).
 const _STRUCTS_REQUIRES = "@requires-dynamically nupp.runtime.provider.corestructs"
@@ -91,7 +91,7 @@ local byKind: {[integer]: Descriptor} = {}
 
 -- The descriptor of a storage value's elements.
 export function descriptor(value: any): any
-    local code = calls.elementkind(value)
+    local code = storagecalls.elementkind(value)
     local found = byKind[code]
     if found == nil then
         found = {kind = code, size = widthOf(code), alignment = widthOf(code), name = tostring(code)}
@@ -103,21 +103,21 @@ end
 
 export function allocbytes(count: integer): uint8[?]
     assert(count >= 0, "nupp: storage byte extent must be a whole, finite count")
-    return calls.allocbytes(count)
+    return storagecalls.allocbytes(count)
 end
 
 export function allocalignedbytes(count: integer, alignment: integer): (any, any)
     const MAX_EXTENT: integer = 9007199254740991
     local minimum = count == 0 and 1 or count
     assert(minimum <= MAX_EXTENT - alignment + 1, "nupp: aligned byte extent is too large")
-    local owner: any = calls.allocbytes(minimum + alignment - 1)
+    local owner: any = storagecalls.allocbytes(minimum + alignment - 1)
     local offset: integer = 0
     local step: integer = 1
     -- The previous alignment either satisfies the next boundary or needs
     -- exactly one step to reach it.
     while step < alignment do
         local boundary = step + step
-        if not calls.aligned(owner, offset, boundary) then
+        if not storagecalls.aligned(owner, offset, boundary) then
             offset = offset + step
         end
         step = boundary
@@ -137,35 +137,35 @@ export function allocarray(element: any, count: integer): any
         -- A struct's array is its elements' bytes back to back, as C lays
         -- one out (nupp.runtime.provider.corestructs), each one block.
         if size == 0 then
-            return calls.allocbytes(0)
+            return storagecalls.allocbytes(0)
         end
-        local made = calls.allocate(block(size), count)
+        local made = storagecalls.allocate(block(size), count)
         -- Each element a struct of the declaration's type, once declared.
         local key = (element as any).key
         if key ~= nil then
-            calls.typed(made, key)
+            storagecalls.typed(made, key)
         end
 
         return made
     elseif type(element) == "table" and type(scalarelement.kind) == "number" and scalarelement.kind > BLOCK then
         -- The descriptor of a struct instance's storage: an array of more.
-        return calls.allocate(scalarelement.kind, count)
+        return storagecalls.allocate(scalarelement.kind, count)
     end
     assert(type(element) == "table" and kinds[scalarelement.name] ~= nil, "nupp: storage arrays hold scalars")
 
-    return calls.allocate(scalarelement.kind, count)
+    return storagecalls.allocate(scalarelement.kind, count)
 end
 
 export function borrowstring(borrows bytes: string): const uint8[?] borrows (bytes)
-    return calls.view(bytes, BYTE_KIND, 0)
+    return storagecalls.view(bytes, BYTE_KIND, 0)
 end
 
 export function copy(borrows destination: any, borrows source: any, count: integer): nil
-    calls.copy(destination, source, count)
+    storagecalls.copy(destination, source, count)
 end
 
 export function fill(borrows destination: any, count: integer, value: integer): nil
-    calls.fill(destination, count, value)
+    storagecalls.fill(destination, count, value)
 end
 
 -- The width of a descriptor, or the bytes a storage value spans.
@@ -174,29 +174,29 @@ export function sizeof(element: any): integer
         return (element as Descriptor).size
     end
 
-    return calls.elements(element) * widthOf(calls.elementkind(element))
+    return storagecalls.elements(element) * widthOf(storagecalls.elementkind(element))
 end
 
 export function string(borrows source: any, count: integer): string
-    return calls.text(source, count)
+    return storagecalls.text(source, count)
 end
 
 export function castbytes(borrows pointer: any): const uint8[?] borrows (pointer)
-    return calls.view(pointer, 1, 0)
+    return storagecalls.view(pointer, 1, 0)
 end
 
 export function castelements<T>(element: ctype<T>, borrows pointer: any): any borrows (pointer)
     local described: any = element
     if described.kind == "struct" then
-        local cast = calls.cast(pointer, block(described.size))
+        local cast = storagecalls.cast(pointer, block(described.size))
         if described.key ~= nil then
-            calls.typed(cast, described.key)
+            storagecalls.typed(cast, described.key)
         end
 
         return cast
     end
 
-    return calls.cast(pointer, (described as Descriptor).kind)
+    return storagecalls.cast(pointer, (described as Descriptor).kind)
 end
 
 -- Raw references require the caller to supply their readable extent.
@@ -210,25 +210,25 @@ export function hostReadTarget(exclusive source: uint8[?], count: integer): (uin
     if type(source as any) == "number" then
         return source, false
     end
-    if calls.elements(source) == count then
+    if storagecalls.elements(source) == count then
         return source, true
     end
 
-    return calls.view(source, BYTE_KIND, 0, count), true
+    return storagecalls.view(source, BYTE_KIND, 0, count), true
 end
 
 -- A value of `kind` from the first bytes of `bytes`.
 local function decode(kind: integer, bytes: string): any
-    local holder: any = calls.allocate(kind, 1)
-    calls.copy(holder, bytes, widths[kind])
+    local holder: any = storagecalls.allocate(kind, 1)
+    storagecalls.copy(holder, bytes, widths[kind])
     return holder[0]
 end
 
 -- `value` as the bytes of one `kind` element.
 local function encode(kind: integer, value: any): string
-    local holder: any = calls.allocate(kind, 1)
+    local holder: any = storagecalls.allocate(kind, 1)
     holder[0] = value
-    return calls.text(holder, widths[kind])
+    return storagecalls.text(holder, widths[kind])
 end
 
 export function decodeuint8(bytes: string): uint32

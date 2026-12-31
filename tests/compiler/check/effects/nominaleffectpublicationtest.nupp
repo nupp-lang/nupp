@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local envMod: any = loader("nupp.compiler.project.env")
 local interfaceimage: any = loader("nupp.compiler.project.interfaceimage")
 local reflection: any = loader("nupp.compiler.reflection")
@@ -31,16 +32,12 @@ local function effects(nominal: any, expected: any): any
                     for _, field in ipairs(members) do
                         if expected[field.name] ~= nil then
                             local callable = assert(descriptor.types[field.read])
-                            testAssert.eq(callable.noYield, expected[field.name], node.name .. "." .. field.name)
+                            assert.eq(callable.noYield, expected[field.name], node.name .. "." .. field.name)
                             methods[field.name] = callable.noYield
                         end
                     end
                 end
-                testAssert.eq(
-                    stable(methods),
-                    stable(expected),
-                    "every application retains the complete effect surface"
-                )
+                assert.eq(stable(methods), stable(expected), "every application retains the complete effect surface")
                 answer[#answer + 1] = stable(methods)
                 local source = descriptor.sources[index]
                 if source.origin then
@@ -78,10 +75,10 @@ function M.restoredPoolEffectsMatchFreshSourceWithoutReplacingMembers(): nil
     local restored, failure = interfaceimage.decode(image, {nominals = {}})
     assert(restored, failure)
     local after = effects(restored.pool.exports.types.Pool, expected)
-    testAssert.eq(stable(after), stable(before), "restoration preserves all reflected suspension effects")
+    assert.eq(stable(after), stable(before), "restoration preserves all reflected suspension effects")
     for _, name in ipairs(QUIET_POOL_METHODS) do
-        testAssert.eq(pool.byname[name], members[name], "source publication keeps member identity")
-        testAssert.eq(generics.rebind(members[name], {}), members[name], "an empty rebind keeps callable identity")
+        assert.eq(pool.byname[name], members[name], "source publication keeps member identity")
+        assert.eq(generics.rebind(members[name], {}), members[name], "an empty rebind keeps callable identity")
     end
 end
 
@@ -94,10 +91,11 @@ function M.genericApplicationsKeepDistinctDeclaredEffects(): nil
 export record Box<T>
     value: T
 end
-function Box.quiet<T>(self: Box<T>): integer
+function Box.quiet(self): integer
     return 1
 end
-function Box.waits<T>(self: Box<T>) yields() resumes(): integer
+
+function Box.waits(self) yields() resumes(): integer
     coroutine.yield()
     return 1
 end

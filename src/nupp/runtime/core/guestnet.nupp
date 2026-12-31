@@ -1,11 +1,11 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const values = require("nupp.runtime.vm.values")
-const strings = require("nupp.runtime.core.corestrings")
-const ints = require("nupp.runtime.core.coreintegers")
-const guest = require("nupp.runtime.core.guestvalues")
-const context = require("nupp.runtime.core.context")
-const layouts = require("nupp.runtime.core.librarylayouts")
-const storage = require("nupp.runtime.core.corestorage")
+import nupp.runtime.vm.values
+import nupp.runtime.core.context
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.librarylayouts
+import nupp.runtime.core.corestorage
 
 cdef function nuppnetcall(
     scope: voidptr,
@@ -38,24 +38,24 @@ const DATAGRAM_WINDOW: uint64 = 65536ULL
 const TEXT_ROOM: uint64 = 272ULL
 
 local function word(value: uint64): uint64
-    if not ints.isInteger(value) then
+    if not coreintegers.isInteger(value) then
         error("socket host calls: expected an integer")
     end
 
-    return ints.bitsOf(value)
+    return coreintegers.bitsOf(value)
 end
 
 export function call(ctx: voidptr, method: uint64, a: uint64, b: uint64, payload: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
-    const scope = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    const h = guest.guestheap(ctx)
+    local state = corestrings.Builder(0ULL, 0ULL)
+    const scope = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    const h = guestvalues.guestheap(ctx)
     const op = word(a)
     const key = word(b)
     @unsafe do
-        local absent = native.pointer(0ULL)
-        if method == layouts.NET_NUMBER then
-            return ints.make(h, native.word(nuppnetcall(scope, op, key, absent, 0ULL, word(payload))))
-        elseif method == layouts.NET_SEND then
+        local absent = intrinsics.pointer(0ULL)
+        if method == librarylayouts.NET_NUMBER then
+            return coreintegers.make(h, intrinsics.word(nuppnetcall(scope, op, key, absent, 0ULL, word(payload))))
+        elseif method == librarylayouts.NET_SEND then
             local opening = op <= OPEN_LAST or op == BIND_DATAGRAM or op == LISTEN_LOCAL or op == CONNECT_LOCAL
             if not opening
                 and op ~= WRITE
@@ -67,25 +67,25 @@ export function call(ctx: voidptr, method: uint64, a: uint64, b: uint64, payload
             then
                 error("socket host calls: invalid send operation")
             end
-            local input = strings.header(payload)
+            local input = corestrings.header(payload)
             if input == 0ULL then
                 error("socket host calls: expected a string")
             end
-            local pointer = native.pointer(strings.bytes(input))
-            local count = strings.length(input)
+            local pointer = intrinsics.pointer(corestrings.bytes(input))
+            local count = corestrings.length(input)
             if opening then
-                return ints.make(h, native.word(nuppnetcall(scope, op, 0ULL, pointer, count, key)))
+                return coreintegers.make(h, intrinsics.word(nuppnetcall(scope, op, 0ULL, pointer, count, key)))
             end
 
-            return ints.make(h, native.word(nuppnetcall(scope, op, key, pointer, count, 0ULL)))
+            return coreintegers.make(h, intrinsics.word(nuppnetcall(scope, op, key, pointer, count, 0ULL)))
         end
 
-        if op == READ and not ints.isInteger(payload) then
-            local target = storage.writableByteStorage(payload)
-            local out = native.pointer(storage.storagebase(target))
-            local room = storage.bytelength(target)
-            storage.written(h, target, native.address(out), room)
-            return ints.make(h, native.word(nuppnetcall(scope, op, key, out, room, room)))
+        if op == READ and not coreintegers.isInteger(payload) then
+            local target = corestorage.writableByteStorage(payload)
+            local out = intrinsics.pointer(corestorage.storagebase(target))
+            local room = corestorage.bytelength(target)
+            corestorage.written(h, target, intrinsics.address(out), room)
+            return coreintegers.make(h, intrinsics.word(nuppnetcall(scope, op, key, out, room, room)))
         end
         local option = word(payload)
         local room: uint64 = TEXT_ROOM
@@ -102,19 +102,19 @@ export function call(ctx: voidptr, method: uint64, a: uint64, b: uint64, payload
         elseif op ~= ADDRESS and op ~= ERROR and op ~= TLS_PROTOCOL and op ~= TLS_ERROR then
             error("socket host calls: invalid receive operation")
         end
-        local output = strings.open(h, state as strings.Builder*)
-        if strings.reserve(h, output, room) ~= 0ULL then
+        local output = corestrings.open(h, state as corestrings.Builder*)
+        if corestrings.reserve(h, output, room) ~= 0ULL then
             error("not enough memory")
         end
-        local pointer = native.pointer(strings.descriptor(output).base)
+        local pointer = intrinsics.pointer(corestrings.descriptor(output).base)
         local copied = nuppnetcall(scope, op, key, pointer, room, option)
         if copied < 0 then
-            return ints.make(h, native.word(copied))
+            return coreintegers.make(h, intrinsics.word(copied))
         end
-        if native.word(copied) > room or strings.commit(output, native.word(copied)) ~= 0ULL then
+        if intrinsics.word(copied) > room or corestrings.commit(output, intrinsics.word(copied)) ~= 0ULL then
             error("socket host calls: invalid output size")
         end
 
-        return values.TAG_OBJ | strings.finish(h, output)
+        return values.TAG_OBJ | corestrings.finish(h, output)
     end
 end

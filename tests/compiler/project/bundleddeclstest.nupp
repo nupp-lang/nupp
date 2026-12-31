@@ -1,7 +1,8 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
-local testAssert = require("assert")
 -- The declarations shipped with the compiler have to survive the consumer's
 -- opinions about its own source.
 --
@@ -36,8 +37,8 @@ function M.namespacesComeFromTheCheckedContract(): nil
     local env = strictEnv()
     for _, name in ipairs({"nupp", "types", "own"}) do
         local binding = assert(env.globals[name], name)
-        testAssert.eq(binding.t.tag, "shape", name)
-        testAssert.eq(binding.definition.filename, "nupp:namespaces.nupp", name)
+        assert.eq(binding.t.tag, "shape", name)
+        assert.eq(binding.definition.filename, "nupp:namespaces.nupp", name)
     end
     assert(not env.globals.Namespaces and not env.globalTypes.Namespaces)
     assert(not env.globals.__NuppTypesFormatArguments)
@@ -47,11 +48,11 @@ function M.globalsComeFromTheCheckedContract(): nil
     local env = strictEnv()
     for _, name in ipairs({"print", "io", "math", "table", "ipairs", "assert", "_G"}) do
         local binding = assert(env.globals[name], name)
-        testAssert.eq(binding.definition.filename, "nupp:globals.nupp", name)
-        testAssert.eq(binding.constant, name == "table" or name == "ipairs", name)
+        assert.eq(binding.definition.filename, "nupp:globals.nupp", name)
+        assert.eq(binding.constant, name == "table" or name == "ipairs", name)
     end
     for _, name in ipairs({"string", "os"}) do
-        testAssert.eq(env.globals[name].definition.filename, "nupp:libraries.nupp")
+        assert.eq(env.globals[name].definition.filename, "nupp:libraries.nupp")
     end
     assert(env.globalTypes.Set)
     assert(loader("nupp.compiler.types.settypes").counted(env.globalTypes["table.Set"]))
@@ -80,7 +81,7 @@ local BUNDLED = {
 -- "CODE:line" strings, which is what a case about one declaration wants to see.
 local function diagsUnderPrelude(source: any, moduleName: string?): ...any
     local result = parser.parse(source, "test.nupp")
-    testAssert.eq(
+    assert.eq(
         #result.errors,
         0,
         "syntax errors in test source: " .. (result.errors[1] and result.errors[1].message or "")
@@ -97,7 +98,7 @@ end
 
 function M.onlyImplementedInspectionAndLibraryCallsAreDeclared(): nil
     for _, name in ipairs({"bit", "gcinfo", "getfenv", "setfenv", "newproxy"}) do
-        testAssert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2105:1", name)
+        assert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2105:1", name)
     end
     for _, name in ipairs({
         "debug.gethook",
@@ -115,9 +116,9 @@ function M.onlyImplementedInspectionAndLibraryCallsAreDeclared(): nil
         "package.searchers",
         "string.dump"
     }) do
-        testAssert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2004:1", name)
+        assert.eq(diagsUnderPrelude("print(" .. name .. ")"), "NUPP2004:1", name)
     end
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude(
             [[
 local info = debug.getinfo
@@ -134,10 +135,10 @@ end
 function M.theForeignContractCannotSupplyAMissingHostLibrary(): nil
     local env = envMod.new("/private/tmp/nupp-host-contract", {cache = false, typeRoots = {}})
     local contract = assert(env.bundled["nupp.host.internal.ffi"])
-    testAssert.eq(contract.declared, true)
-    testAssert.eq(env.bundled.ffi, contract)
-    testAssert.eq(env.bundledImplementation("ffi"), nil)
-    testAssert.eq(envMod.findRuntimeModulePath(env, "ffi"), nil)
+    assert.eq(contract.declared, true)
+    assert.eq(env.bundled.ffi, contract)
+    assert.eq(env.bundledImplementation("ffi"), nil)
+    assert.eq(envMod.findRuntimeModulePath(env, "ffi"), nil)
     assert(envMod.moduleAccess(env, "app", "nupp.host.internal.ffi"))
 end
 
@@ -145,10 +146,10 @@ function M.ffiImportsExposeOnlyTheRemainingHostOperations(): nil
     local imports = "local ffi = require(\"ffi\")\nlocal alias = ffi\n"
     for _, name in ipairs({"typeinfo", "offsetof", "metatype", "errno"}) do
         local reads = "print(ffi." .. name .. ")\nprint(alias." .. name .. ")"
-        testAssert.eq(diagsUnderPrelude(imports .. reads), "NUPP2004:3 NUPP2004:4", name)
-        testAssert.eq(diagsUnderPrelude("local {" .. name .. "} = require(\"ffi\")"), "NUPP2004:1", name)
+        assert.eq(diagsUnderPrelude(imports .. reads), "NUPP2004:3 NUPP2004:4", name)
+        assert.eq(diagsUnderPrelude("local {" .. name .. "} = require(\"ffi\")"), "NUPP2004:1", name)
     end
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude(
             imports
             .. [[
@@ -163,9 +164,9 @@ print(witness, alignment, little)
 end
 
 function M.tlsOverviewExampleChecksAgainstItsPublicApi(): nil
-    local source = assert(loader("nupp.compiler.bundled").source("/io/net/init.nupp"))
-    local example = assert(source:match("## TLS.-```nupp\n(.-)\n```"))
-    testAssert.eq(diagsUnderPrelude(example), "")
+    local source = assert(loader("nupp.compiler.bundled").source("/io/net/tls.nupp"))
+    local example = assert(source:match("```nupp\n(.-)\n```"))
+    assert.eq(diagsUnderPrelude(example), "")
 end
 
 function M.byteStorageMovesWithoutChangingItsNominalIdentity(): nil
@@ -173,16 +174,16 @@ function M.byteStorageMovesWithoutChangingItsNominalIdentity(): nil
     local storage = assert(env.resolveModuleExports(env, "nupp.io.internal.bytes"))
     local public = assert(env.resolveModuleExports(env, "bytes"))
     local streams = assert(env.resolveModuleExports(env, "nupp.runtime.standardio"))
-    testAssert.eq(T.unwrapOwnership(public.types.Buffer), T.unwrapOwnership(storage.types.Buffer))
-    testAssert.eq(T.unwrapOwnership(public.types.BufferWriteLease), T.unwrapOwnership(storage.types.BufferWriteLease))
-    testAssert.eq(streams.types.Buffer, nil)
-    testAssert.eq(streams.values.Buffer, nil)
-    testAssert.eq(streams.types.SharedBytes, nil)
-    testAssert(not env.bundled["binary"])
-    testAssert(not env.bundled["binary.span"])
-    testAssert.eq(T.unwrapOwnership(streams.types.Reader), T.unwrapOwnership(storage.types.Reader))
-    testAssert.eq(T.unwrapOwnership(streams.types.Writer), T.unwrapOwnership(storage.types.Writer))
-    testAssert.eq(
+    assert.eq(T.unwrapOwnership(public.types.Buffer), T.unwrapOwnership(storage.types.Buffer))
+    assert.eq(T.unwrapOwnership(public.types.BufferWriteLease), T.unwrapOwnership(storage.types.BufferWriteLease))
+    assert.eq(streams.types.Buffer, nil)
+    assert.eq(streams.values.Buffer, nil)
+    assert.eq(streams.types.SharedBytes, nil)
+    assert(not env.bundled["binary"])
+    assert(not env.bundled["binary.span"])
+    assert.eq(T.unwrapOwnership(streams.types.Reader), T.unwrapOwnership(storage.types.Reader))
+    assert.eq(T.unwrapOwnership(streams.types.Writer), T.unwrapOwnership(storage.types.Writer))
+    assert.eq(
         diagsUnderPrelude(
             [[
 local buffer = bytes.Buffer.create("hello")
@@ -201,7 +202,7 @@ buffer:close()
 end
 
 function M.compressionFactoriesAndTypesLiveOnBytes(): nil
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude(
             [[
 local {compress, formats, type CompressionFormat,
@@ -219,7 +220,7 @@ assert(gzip is bytes.CompressionFormat)
 end
 
 function M.bytesDescriptorsAndFamilyEnumCheckOutsideTheCheckout(): nil
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude(
             [[
 local {digest, checksum, mac, formats, type FormatKind,
@@ -287,7 +288,6 @@ function M.retiredNamespacesAreNotBundled(): nil
         "io.uri.spi",
         "io.path",
         "io.path.spi",
-        "io.net.tls",
         "io.net.tls.spi",
         "bytes.hash",
         "bytes.hash.digest",
@@ -299,7 +299,7 @@ function M.retiredNamespacesAreNotBundled(): nil
         "nupp.random",
         "nupp.spi"
     }) do
-        testAssert.eq(env.bundledImplementation(name), nil, name)
+        assert.eq(env.bundledImplementation(name), nil, name)
     end
 end
 
@@ -315,9 +315,9 @@ function M.retiredVmServicesHaveNoCheckedExports(): nil
         "nupp.vm.tasks",
         "nupp.vm.taskScope"
     }) do
-        testAssert(not env.bundled[name], name)
-        testAssert.eq(envMod.findModulePath(env, name), nil, name)
-        testAssert.eq(env.resolveModuleExports(env, name), nil, name)
+        assert(not env.bundled[name], name)
+        assert.eq(envMod.findModulePath(env, name), nil, name)
+        assert.eq(env.resolveModuleExports(env, name), nil, name)
     end
 end
 
@@ -337,7 +337,7 @@ local function refusedClock(source: any): ...any
     local name = "nupp.runtime.clockcalls"
     local env = envMod.new("/private/tmp/nupp-clock-binding-consumer", {cache = false, typeRoots = {}})
     local _, errors = envMod.checkModuleSource(env, "src/nupp/runtime/clockcalls.nupp", source, {moduleName = name})
-    testAssert.eq(#errors, 0)
+    assert.eq(#errors, 0)
     local _, diagnostics = envMod.checkModuleSource(
         env,
         "src/nupp/clockconsumer.nupp",
@@ -368,7 +368,7 @@ end
     local source = assert(loader("nupp.compiler.bundled").source("/nupp/runtime/clockcalls.nupp"))
     for _, replacement in ipairs({"function(): string", "@nosuspend function(): number"}) do
         local altered, count = source:gsub("function%(%)%: number", replacement)
-        testAssert.eq(count, 1)
+        assert.eq(count, 1)
         refusedClock(altered)
     end
 end
@@ -379,14 +379,14 @@ function M.registeredOperationsCarryCheckedModules(): nil
     local registry = loader("nupp.compiler.vm.corelibrary").callmodules()
     for name in pairs(registry) do
         local path = "/" .. name:gsub("%.", "/") .. ".nupp"
-        testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
-        testAssert.eq(env.bundledImplementation(name), path, name)
+        assert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
+        assert.eq(env.bundledImplementation(name), path, name)
         local loaded = assert(env.loadBundledModule(name), name)
-        testAssert(loaded.declared and not loaded.declarationOnly, name)
-        testAssert.eq(env.moduleAccess(env, "nupp.consumer", name), nil, name)
+        assert(loaded.declared and not loaded.declarationOnly, name)
+        assert.eq(env.moduleAccess(env, "nupp.consumer", name), nil, name)
     end
     local clock = assert(env.resolveModule(env, "nupp.runtime.clockcalls"))
-    testAssert.eq(clock.of.byname.walltime.tag, "func")
+    assert.eq(clock.of.byname.walltime.tag, "func")
     local _, diagnostics = envMod.checkModuleSource(
         env,
         "src/nupp/clockreader.nupp",
@@ -399,7 +399,7 @@ end
 ]],
         {moduleName = "nupp.clockreader"}
     )
-    testAssert.eq(#diagnostics, 0)
+    assert.eq(#diagnostics, 0)
 end
 
 function M.vmSourcesAndPackagedProvidersUseTheSameModule(): nil
@@ -429,12 +429,12 @@ function M.vmSourcesAndPackagedProvidersUseTheSameModule(): nil
         local path = "/" .. name:gsub("%.", "/") .. ".nupp"
         local source = assert(envMod.findModulePath(env, name))
         local origin = "/src" .. path
-        testAssert.eq(source:sub(-#origin), origin, name)
-        testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
-        testAssert.eq(packaged.bundledImplementation(name), path, name)
-        testAssert.eq(packaged.bundledInternal(name), true, name)
+        assert.eq(source:sub(-#origin), origin, name)
+        assert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
+        assert.eq(packaged.bundledImplementation(name), path, name)
+        assert.eq(packaged.bundledInternal(name), true, name)
         local loaded = assert(packaged.loadBundledModule(name), name)
-        testAssert(loaded.declared and not loaded.declarationOnly, name)
+        assert(loaded.declared and not loaded.declarationOnly, name)
     end
 end
 
@@ -450,29 +450,29 @@ function M.vmServicesShareTheirProviderTypes(): nil
     }) do
         local implementation = assert(env.resolveModule(env, "nupp.runtime.provider." .. provider), provider)
         local adapter = assert(env.resolveModule(env, "nupp.vm." .. service), service)
-        testAssert.eq(adapter, implementation, service)
+        assert.eq(adapter, implementation, service)
     end
     local vm = assert(env.resolveModule(env, "nupp.vm"))
     local games = assert(env.resolveModule(env, "nupp.runtime.provider.coregames"))
-    testAssert.eq(vm.byname.spawn, T.withSendable(games.byname.spawn))
-    testAssert.eq(vm.byname.spawn.tag, "func")
-    testAssert.eq(vm.byname._serve, nil)
+    assert.eq(vm.byname.spawn, T.withSendable(games.byname.spawn))
+    assert.eq(vm.byname.spawn.tag, "func")
+    assert.eq(vm.byname._serve, nil)
     local snapshot = assert(env.resolveModule(env, "nupp.vm.snapshot"))
     local core = assert(env.resolveModule(env, "nupp.runtime.provider.coresnapshot"))
-    testAssert.eq(snapshot.byname.save, T.withSendable(core.byname.save))
-    testAssert.eq(snapshot.byname.save.tag, "func")
-    testAssert.eq(snapshot.byname.copyWorkerOutline, nil)
+    assert.eq(snapshot.byname.save, T.withSendable(core.byname.save))
+    assert.eq(snapshot.byname.save.tag, "func")
+    assert.eq(snapshot.byname.copyWorkerOutline, nil)
 end
 
 function M.workerBindingOnlyExposesImplementedOperations(): nil
     local env = envMod.new("/private/tmp/nupp-worker-binding-consumer", {cache = false, typeRoots = {}})
     local native = assert(env.resolveModule(env, "nupp.workers.native"))
     local implementation = assert(env.resolveModule(env, "nupp.runtime.provider.coreworkersnative"))
-    testAssert.eq(native, implementation)
-    testAssert.eq(native.byname.endpointReady.tag, "func")
-    testAssert.eq(native.byname.messagePrepare.tag, "func")
-    testAssert.eq(native.byname.workerSpawn, nil)
-    testAssert.eq(native.byname.endpointBind, nil)
+    assert.eq(native, implementation)
+    assert.eq(native.byname.endpointReady.tag, "func")
+    assert.eq(native.byname.messagePrepare.tag, "func")
+    assert.eq(native.byname.workerSpawn, nil)
+    assert.eq(native.byname.endpointBind, nil)
 end
 
 function M.vmAdaptersExportTheirDeclaredProviderTypes(): nil
@@ -484,7 +484,7 @@ function M.vmAdaptersExportTheirDeclaredProviderTypes(): nil
         ["nupp.vm.systembinding"] = "SystemProvider",
     }) do
         local actual = assert(env.resolveModule(env, name), name)
-        testAssert.eq(actual, assert(contracts.types[contract]), name)
+        assert.eq(actual, assert(contracts.types[contract]), name)
     end
 end
 
@@ -494,14 +494,14 @@ function M.reIsNotACompilerProvidedModule(): nil
         nativeCompilerServices = false,
         typeRoots = {},
     })
-    testAssert(not env.bundled.re, "re must not have a bundled declaration")
-    testAssert.eq(env.bundledImplementation("re"), nil)
-    testAssert.eq(env.resolveModuleExports(env, "re"), nil)
+    assert(not env.bundled.re, "re must not have a bundled declaration")
+    assert.eq(env.bundledImplementation("re"), nil)
+    assert.eq(env.resolveModuleExports(env, "re"), nil)
     local manifest = assert(loadfile(ROOT .. "/nupp.lua"))()
     for _, resource in ipairs(manifest.build.targets.dist.resources) do
         if type(resource) == "table" then
-            testAssert.ne(resource.source, "src/re.nupp")
-            testAssert.ne(resource.source, "src/nupp/compiler/decls/re.d.nupp")
+            assert.ne(resource.source, "src/re.nupp")
+            assert.ne(resource.source, "src/nupp/compiler/decls/re.d.nupp")
         end
     end
 end
@@ -533,11 +533,11 @@ local file = assert(io.open(named, "w"))
 assert(file:write("notes"))
 ]]
     local parsed = parser.parse(source, "app-path.nupp")
-    testAssert.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local diagnostics = check.check(parsed, "app-path.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local public = assert(env.loadBundledModule("nupp.runtime.standardos"))
-    testAssert.eq(public.exports.types.AppPath, nil, "the separate public type is removed")
+    assert.eq(public.exports.types.AppPath, nil, "the separate public type is removed")
 end
 
 function M.packagedRegexKeepsItsTypesAndPrivateEngine(): nil
@@ -547,12 +547,12 @@ function M.packagedRegexKeepsItsTypesAndPrivateEngine(): nil
     for name in pairs(surface.all()) do
         if name == "regex" or name:match("^regex%.internal%.") then
             local path = assert(env.bundledImplementation(name), name)
-            testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
-            testAssert.eq(env.bundledInternal(name), name ~= "regex", name)
+            assert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
+            assert.eq(env.bundledInternal(name), name ~= "regex", name)
         end
     end
     local public = assert(env.resolveModuleExports(env, "regex"))
-    testAssert.eq(public.values.compile.tag, "func")
+    assert.eq(public.values.compile.tag, "func")
     local source = [[
 local options: regex.Options = {ignorecase = true}
 local pattern: regex.Regex = regex.compile("abc", options)
@@ -560,16 +560,16 @@ local found: regex.Match? = pattern:find("ABC")
 return found
 ]]
     local parsed = parser.parse(source, "regex-consumer.nupp")
-    testAssert.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     for _, diag in ipairs(check.check(parsed, "regex-consumer.nupp", env, {strict = true}) or {}) do
-        testAssert.ne(diag.severity, "error", diag.message)
+        assert.ne(diag.severity, "error", diag.message)
     end
 end
 
 function M.movedFacadesKeepTheirTypesOutsideTheCompilerCheckout(): nil
     local env = envMod.new("/private/tmp/nupp-bundled-layout-consumer", {config = {include = {"src"}}, cache = false})
-    testAssert.eq(env.bundledImplementation("debug.profile"), nil, "LuaJIT profiling is retired")
-    testAssert.eq(env.bundledImplementation("debug.profile.zone"), nil, "LuaJIT profiling is retired")
+    assert.eq(env.bundledImplementation("debug.profile"), nil, "LuaJIT profiling is retired")
+    assert.eq(env.bundledImplementation("debug.profile.zone"), nil, "LuaJIT profiling is retired")
     local sources = {
         ["nupp.runtime.contracts"] = "/nupp/runtime/contracts.nupp",
         ["bytes"] = "/bytes/init.nupp",
@@ -587,33 +587,30 @@ function M.movedFacadesKeepTheirTypesOutsideTheCompilerCheckout(): nil
         ["io.net.internal.contracts"] = "/io/net/internal/contracts.nupp",
         ["io.cli"] = "/io/cli.nupp",
         ["io.net.internal.tls"] = "/io/net/internal/tls.nupp",
+        ["io.net.tls"] = "/io/net/tls.nupp",
         ["nupp.runtime.standardcoroutine"] = "/nupp/runtime/standardcoroutine.nupp",
     }
     for name, path in pairs(sources) do
-        testAssert.eq(env.bundledImplementation(name), path, name)
+        assert.eq(env.bundledImplementation(name), path, name)
         local loaded = env.loadBundledModule(name)
         assert(loaded and loaded.exports, name .. " has checked carried exports")
     end
     local host = env.loadBundledModule("coroutine.host")
     local privateHost = env.loadBundledModule("nupp.suspension.host")
     local install = host.exports.values.install
-    testAssert.eq(install.tag, "func", "install retains its checked signature")
-    testAssert.eq(install.rets[1].tag, "affine", "installation requires cleanup")
-    testAssert.eq(
-        host.exports.types.Handler,
-        privateHost.exports.types.Handler,
-        "the facade preserves nominal identity"
-    )
+    assert.eq(install.tag, "func", "install retains its checked signature")
+    assert.eq(install.rets[1].tag, "affine", "installation requires cleanup")
+    assert.eq(host.exports.types.Handler, privateHost.exports.types.Handler, "the facade preserves nominal identity")
     local coroutineModule = env.loadBundledModule("nupp.runtime.standardcoroutine")
-    testAssert.eq(coroutineModule.exports.values.handled, nil, "handler introspection stays internal")
-    testAssert.eq(coroutineModule.exports.values.poll, nil, "polling belongs to hosts")
-    testAssert.eq(coroutineModule.exports.values.source.tag, "func")
-    testAssert.eq(host.exports.values.poll.tag, "func")
-    testAssert.eq(coroutineModule.exports.values.suspend.tag, "func")
+    assert.eq(coroutineModule.exports.values.handled, nil, "handler introspection stays internal")
+    assert.eq(coroutineModule.exports.values.poll, nil, "polling belongs to hosts")
+    assert.eq(coroutineModule.exports.values.source.tag, "func")
+    assert.eq(host.exports.values.poll.tag, "func")
+    assert.eq(coroutineModule.exports.values.suspend.tag, "func")
     local workerContract = env.loadBundledModule("nupp.workers.contracts")
-    testAssert.eq(coroutineModule.exports.types.Worker, workerContract.exports.types.Worker)
-    testAssert.eq(coroutineModule.exports.values.newcancellation.tag, "func")
-    testAssert.eq(coroutineModule.exports.values.iscancellation.rets[1].tag, "boolean")
+    assert.eq(coroutineModule.exports.types.Worker, workerContract.exports.types.Worker)
+    assert.eq(coroutineModule.exports.values.newcancellation.tag, "func")
+    assert.eq(coroutineModule.exports.values.iscancellation.rets[1].tag, "boolean")
 end
 
 function M.providerHelpersKeepTheirTypesOutsideTheCompilerCheckout(): nil
@@ -627,18 +624,18 @@ function M.providerHelpersKeepTheirTypesOutsideTheCompilerCheckout(): nil
         {name = "io.internal.boundedcache", path = "/io/internal/boundedcache.nupp", member = "create"},
         {name = "nupp.workers.internal.support", path = "/nupp/workers/internal/support.nupp", member = "pack"},
     }) do
-        testAssert.eq(env.bundledImplementation(helper.name), helper.path)
-        testAssert.eq(surface.classify(helper.name).kind, "common")
-        testAssert.eq(env.bundledInternal(helper.name), true, "carrying a helper keeps it private")
+        assert.eq(env.bundledImplementation(helper.name), helper.path)
+        assert.eq(surface.classify(helper.name).kind, "common")
+        assert.eq(env.bundledInternal(helper.name), true, "carrying a helper keeps it private")
         local cold = assert(env.resolveModuleExports(env, helper.name), helper.name .. " has checked carried exports")
-        testAssert.eq(cold.values[helper.member].tag, "func")
+        assert.eq(cold.values[helper.member].tag, "func")
         local warm = assert(env.resolveModuleExports(env, helper.name))
-        testAssert.eq(warm, cold, "warm resolution keeps the checked export identity")
+        assert.eq(warm, cold, "warm resolution keeps the checked export identity")
     end
     local paths = assert(env.resolveModuleExports(env, "io.internal.path"))
-    testAssert.eq(paths.values.newpath.tag, "func", "the Path owner resolves through its private helper")
+    assert.eq(paths.values.newpath.tag, "func", "the Path owner resolves through its private helper")
     local native = assert(env.resolveModuleExports(env, "nupp.runtime.provider.workers"))
-    testAssert.eq(native.values.openscope.tag, "func", "the native provider resolves through its private helper")
+    assert.eq(native.values.openscope.tag, "func", "the native provider resolves through its private helper")
 end
 
 function M.directSuspendKeepsItsGenericTypeOutsideTheCheckout(): nil
@@ -660,13 +657,13 @@ end
 return wait(), viaAlias()
 ]]
     local parsed = parser.parse(source, "suspend-consumer.nupp")
-    testAssert.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     for _, diag in ipairs(check.check(parsed, "suspend-consumer.nupp", env) or {}) do
-        testAssert.ne(diag.severity, "error", diag.message)
+        assert.ne(diag.severity, "error", diag.message)
     end
     local text, number = program.run(parsed, "suspend-consumer")
-    testAssert.eq(text, "ready")
-    testAssert.eq(number, 42)
+    assert.eq(text, "ready")
+    assert.eq(number, 42)
 end
 
 -- The prelude types `create` and `wrap`, so a program naming only those checks
@@ -685,25 +682,25 @@ end)
 return first, second, wrapped()
 ]]
     local parsed = parser.parse(source, "start-consumer.nupp")
-    testAssert.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     for _, diag in ipairs(check.check(parsed, "start-consumer.nupp", env) or {}) do
-        testAssert.ne(diag.severity, "error", diag.msg)
+        assert.ne(diag.severity, "error", diag.msg)
     end
-    testAssert.eq(legacy.rawget(env.bundled, "nupp.runtime.standardcoroutine"), nil, "the extension was not checked")
-    testAssert.eq(legacy.rawget(env.bundled, "nupp.tasks"), nil, "nor was the task library")
+    assert.eq(legacy.rawget(env.bundled, "nupp.runtime.standardcoroutine"), nil, "the extension was not checked")
+    assert.eq(legacy.rawget(env.bundled, "nupp.tasks"), nil, "nor was the task library")
     local first, second, word = program.run(parsed, "start-consumer")
-    testAssert.eq(first, 40)
-    testAssert.eq(second, 42)
-    testAssert.eq(word, "wrapped")
+    assert.eq(first, 40)
+    assert.eq(second, 42)
+    assert.eq(word, "wrapped")
 end
 
 function M.finalNamespaceHomesKeepCheckedTypesOutsideTheCheckout(): nil
     local env = envMod.new("/private/tmp/nupp-bundled-layout-consumer", {config = {include = {"src"}}, cache = false})
     local source = [[
 local bytes = require("bytes")
-local client: io.net.TlsClientOptions = {hostname = "example.com"}
-local server: io.net.TlsServerOptions = {certificate = "certificate", privatekey = "key"}
-local function ready(borrows session: io.net.TlsSession): boolean
+local client: io.net.tls.TlsClientOptions = {hostname = "example.com"}
+local server: io.net.tls.TlsServerOptions = {certificate = "certificate", privatekey = "key"}
+local function ready(borrows session: io.net.tls.TlsSession): boolean
     return session:isready()
 end
 local {type Pool} = require("table")
@@ -720,18 +717,18 @@ do
 end
 ]]
     local parsed = parser.parse(source, "final-namespace-homes.nupp")
-    testAssert.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local errors = {}
     for _, item in ipairs(check.check(parsed, "final-namespace-homes.nupp", env)) do
         if item.severity == "error" then
             errors[#errors + 1] = item.code .. ": " .. item.message
         end
     end
-    testAssert.eq(table.concat(errors, "\n"), "")
+    assert.eq(table.concat(errors, "\n"), "")
     assert(parsed.effects["runtime.crypto"])
     local bytes = env.resolveModuleExports(env, "bytes")
     local private = env.resolveModuleExports(env, "nupp.util.internal.bitset")
-    testAssert.eq(bytes.types.Bitset, private.types.Bitset)
+    assert.eq(bytes.types.Bitset, private.types.Bitset)
 end
 
 function M.providerContractImportErasesWithoutLoadingAnImplementation(): nil
@@ -742,7 +739,7 @@ export function now(clock: ClockProvider): number return clock.now() end
 ]],
         "provider-contract-import.nupp"
     )
-    testAssert.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     for _, diagnostic in ipairs(
         check.check(parsed, "provider-contract-import.nupp", strictEnv(), {
             moduleName = "nupp.test.providercontract"
@@ -760,15 +757,15 @@ function M.uuidUsesItsContractWithoutNativeCompilerServices(): nil
         "local function make(version: 4 | 7): string return os.uuid(version) end\nreturn make(4), make(7)",
         "uuid-contract.nupp"
     )
-    testAssert.eq(#result.errors, 0)
+    assert.eq(#result.errors, 0)
     local diagnostics = check.check(result, "uuid-contract.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+    assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local uuid = env.globals.os.t
-    testAssert.eq(uuid.byname.uuid.tag, "func", "uuid has a checked function signature")
-    testAssert.eq(T.tostring(uuid.byname.uuid.params[1]), "4 | 7", "uuid accepts only supported versions")
-    testAssert.eq(uuid.byname.uuid.rets[1].tag, "string", "uuid returns a string")
-    testAssert.eq(uuid.byname.uuid4, nil, "the retired version 4 entry is absent")
-    testAssert.eq(uuid.byname.uuid7, nil, "the retired version 7 entry is absent")
+    assert.eq(uuid.byname.uuid.tag, "func", "uuid has a checked function signature")
+    assert.eq(T.tostring(uuid.byname.uuid.params[1]), "4 | 7", "uuid accepts only supported versions")
+    assert.eq(uuid.byname.uuid.rets[1].tag, "string", "uuid returns a string")
+    assert.eq(uuid.byname.uuid4, nil, "the retired version 4 entry is absent")
+    assert.eq(uuid.byname.uuid7, nil, "the retired version 7 entry is absent")
     for _, source in ipairs({
         "return os.uuid(5)",
         "return os.uuid(4.5)",
@@ -776,7 +773,7 @@ function M.uuidUsesItsContractWithoutNativeCompilerServices(): nil
         "local function make(version: integer): string return os.uuid(version) end\nreturn make(4)",
     }) do
         local refused = parser.parse(source, "uuid-invalid-version.nupp")
-        testAssert.eq(#refused.errors, 0)
+        assert.eq(#refused.errors, 0)
         local rejected = false
         for _, diagnostic in ipairs(check.check(refused, "uuid-invalid-version.nupp", env)) do
             rejected = rejected or diagnostic.code == "NUPP2006"
@@ -784,8 +781,8 @@ function M.uuidUsesItsContractWithoutNativeCompilerServices(): nil
         assert(rejected, "unsupported UUID version type was accepted: " .. source)
     end
     local exports = assert(env.resolveModuleExports(env, "os"))
-    testAssert.eq(exports.values.uuid, uuid.byname.uuid, "module and export resolution agree")
-    testAssert.eq(
+    assert.eq(exports.values.uuid, uuid.byname.uuid, "module and export resolution agree")
+    assert.eq(
         legacy.rawget(env.bundled, "nupp.runtime.provider.osuuid"),
         nil,
         "the native implementation was not loaded"
@@ -796,7 +793,7 @@ end
 -- `unknown`: an unguarded read of it cannot launder into a typed binding, while
 -- the correlated `ok` test still reveals the callee's own results.
 function M.pcallErrorSlotIsUnknown(): nil
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude(
             [[
 local function g(): integer
@@ -823,7 +820,7 @@ end
 -- `for ... in` loop runs its body only while the first value is not nil, which is
 -- why the loop variables are exactly what an iteration holds.
 function M.manualIteratorCallsAreOptionalWhereLoopsAreNot(): nil
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude(
             [[
 local lines = io.lines("x")
@@ -835,7 +832,7 @@ print(line, key, value)
         ),
         "NUPP2001:2 NUPP2001:4 NUPP2001:4"
     )
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude(
             [[
 for line in io.lines("x") do
@@ -857,7 +854,7 @@ end
 end
 
 function M.tableIteratorCallsAreOptionalWhereLoopsAreNot(): nil
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude(
             [[
 local keyed = pairs({one = 1})
@@ -869,7 +866,7 @@ print(key, value, index, item)
         ),
         "NUPP2001:2 NUPP2001:2 NUPP2001:4 NUPP2001:4"
     )
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude(
             [[
 for key, value in pairs({one = 1}) do
@@ -889,7 +886,7 @@ end
 -- A metatable the receiver declared nothing for still has the fields Lua reads:
 -- `__index` is a table or a function, and it may be absent.
 function M.aMetatableExposesItsIndexHandlers(): nil
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude(
             [[
 local t = setmetatable({}, {__metatable = "locked"})
@@ -912,7 +909,7 @@ end
 -- A computed module name is a boundary nothing declared, so a strict file gets
 -- `unknown` back and has to narrow or cast before reading anything from it.
 function M.aDynamicRequireIsUnknownUnderStrict(): nil
-    testAssert.eq(
+    assert.eq(
         diagsUnderPrelude([[
 local name: string = "os"
 local m = require(name)
@@ -932,7 +929,7 @@ function M.everyBundledDeclarationResolvesUnderStrict(): nil
             lost[#lost + 1] = name
         end
     end
-    testAssert.eq(
+    assert.eq(
         #lost,
         0,
         "a project's strictness must not discard the compiler's own declarations; " .. "lost: " .. table.concat(
@@ -944,19 +941,19 @@ end
 
 function M.bitOperationsStayPrivate(): nil
     local env = strictEnv()
-    testAssert(not env.bundled.bit, "the former bit library is no longer bundled")
-    testAssert.eq(env.resolveModuleExports(env, "bit"), nil)
+    assert(not env.bundled.bit, "the former bit library is no longer bundled")
+    assert.eq(env.resolveModuleExports(env, "bit"), nil)
     local ops = assert(env.bundled["nupp.runtime.bitops"])
-    testAssert(not ops.declarationOnly)
-    testAssert.eq(ops.resource, "/nupp/runtime/bitops.nupp")
+    assert(not ops.declarationOnly)
+    assert.eq(ops.resource, "/nupp/runtime/bitops.nupp")
 end
 
 function M.hostJitControlsAreNotPartOfThePrelude(): nil
-    testAssert.eq(diagsUnderPrelude("print(jit)"), "NUPP2105:1")
+    assert.eq(diagsUnderPrelude("print(jit)"), "NUPP2105:1")
     local env = strictEnv()
     for _, name in ipairs({"jit", "jit.opt", "jit.util", "jit.profile", "jit.zone", "jit.vmdef"}) do
-        testAssert(not env.bundled[name], name)
-        testAssert.eq(env.resolveModuleExports(env, name), nil, name)
+        assert(not env.bundled[name], name)
+        assert.eq(env.resolveModuleExports(env, name), nil, name)
     end
 end
 
@@ -973,7 +970,7 @@ return b:tostring()
 ]],
         "test"
     )
-    testAssert.eq(#result.errors, 0, "syntax errors")
+    assert.eq(#result.errors, 0, "syntax errors")
     for _, d in ipairs(check.check(result, "test", env, {strict = true}) or {}) do
         if d.severity == "error" then
             error(("%s: %s"):format(d.code, d.message), 2)
@@ -993,14 +990,14 @@ end
 
 return m
 ]], "test")
-    testAssert.eq(#result.errors, 0, "syntax errors")
+    assert.eq(#result.errors, 0, "syntax errors")
     local found = false
     for _, d in ipairs(check.check(result, "test", env, {strict = true}) or {}) do
         if d.severity == "error" then
             found = true
         end
     end
-    testAssert.eq(found, true, "an exported signature mentioning any is still reported")
+    assert.eq(found, true, "an exported signature mentioning any is still reported")
 end
 
 function M.anEmbeddedCompilerDoesNotProbeDiskForMissingDeclarations(): nil
@@ -1022,9 +1019,9 @@ function M.anEmbeddedCompilerDoesNotProbeDiskForMissingDeclarations(): nil
             {io = host, __nuppCleanupRegistry = {}}
         )
         local bundled = load("nupp.compiler.bundled")
-        testAssert.eq(bundled.source("/coroutine/init.nupp"), nil)
-        testAssert.eq(bundled.source("/coroutine.nupp"), "module coroutine")
-        testAssert.eq(bundled.source("/missing.nupp"), nil)
+        assert.eq(bundled.source("/coroutine/init.nupp"), nil)
+        assert.eq(bundled.source("/coroutine.nupp"), "module coroutine")
+        assert.eq(bundled.source("/missing.nupp"), nil)
     end
 end
 
@@ -1042,7 +1039,7 @@ function M.aTreeInSyncReportsNothingStale(): nil
         assert(bundled.source(relative), "the compiler carries " .. relative)
     end
     local stale = bundled.staleDeclarations()
-    testAssert.eq(#stale, 0, "a tree whose build is current reports " .. table.concat(stale, ", "))
+    assert.eq(#stale, 0, "a tree whose build is current reports " .. table.concat(stale, ", "))
 end
 
 function M.embeddedListingsNormalizeBothPackagingRoots(): nil
@@ -1058,7 +1055,7 @@ function M.embeddedListingsNormalizeBothPackagingRoots(): nil
         "/prelude"
     )
     table.sort(found)
-    testAssert.eq(
+    assert.eq(
         table.concat(found, ","),
         "/prelude/first.nupp,/prelude/second.nupp,/prelude/shared.nupp",
         "both bundle roots list the same relative paths"
@@ -1098,7 +1095,7 @@ function M.everyPublicStandardModuleResolves(): nil
         end
     end
     table.sort(lost)
-    testAssert.eq(
+    assert.eq(
         #lost,
         0,
         "a module classified public must have loadable types; unresolvable: " .. table.concat(lost, ", ")
@@ -1108,7 +1105,7 @@ end
 function M.openFilesKeepTheirLexicalCleanupAcrossThePublicFacade(): nil
     for _, root in ipairs({".", "/project/src"}) do
         local env = {roots = {root}}
-        testAssert.eq(envMod.moduleNameForPath(env, "nupp:globals.nupp"), "nupp:globals")
+        assert.eq(envMod.moduleNameForPath(env, "nupp:globals.nupp"), "nupp:globals")
     end
     local source = [[
 do
@@ -1118,7 +1115,7 @@ do
 end
 ]]
     local parsed = parser.parse(source, "files-owner.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax errors")
+    assert.eq(#parsed.errors, 0, "syntax errors")
     local diagnostics = check.check(parsed, "files-owner.nupp", strictEnv(), {strict = true}) or {}
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
@@ -1144,14 +1141,14 @@ function M.bundledDirectoryTracksTheCurrentSourceName(): nil
         return {source = source}
     end
     local ok, err = pcall(function()
-        testAssert.eq(bundled.moduleDir(), "/one")
-        testAssert.eq(bundled.moduleDir(), "/one")
+        assert.eq(bundled.moduleDir(), "/one")
+        assert.eq(bundled.moduleDir(), "/one")
         source = "@C:\\two\\three.lua"
-        testAssert.eq(bundled.moduleDir(), "C:\\two")
+        assert.eq(bundled.moduleDir(), "C:\\two")
         source = "=embedded"
-        testAssert.eq(bundled.moduleDir(), ".")
+        assert.eq(bundled.moduleDir(), ".")
         source = "@/one/two.lua"
-        testAssert.eq(bundled.moduleDir(), "/one")
+        assert.eq(bundled.moduleDir(), "/one")
     end)
     debug.getinfo = saved
     assert(ok, err)
@@ -1173,15 +1170,15 @@ function M.compilerRootDoesNotNeedAProjectToFindTheCheckout(): nil
         return getenv(key)
     end
     local ok, err = pcall(function()
-        testAssert.eq(bundled.compilerRoot(), root)
-        testAssert.eq(envMod.compilerRoot(), root)
+        assert.eq(bundled.compilerRoot(), root)
+        assert.eq(envMod.compilerRoot(), root)
         root = ""
-        testAssert.eq(bundled.compilerRoot(), "C:/tree")
+        assert.eq(bundled.compilerRoot(), "C:/tree")
         root, source = nil, "@/checkout/src/nupp/compiler/bundled.nupp"
-        testAssert.eq(bundled.compilerRoot(), "/checkout")
+        assert.eq(bundled.compilerRoot(), "/checkout")
         source = "=embedded"
-        testAssert.eq(bundled.compilerRoot(), nil)
-        testAssert.eq(envMod.compilerRoot(), nil)
+        assert.eq(bundled.compilerRoot(), nil)
+        assert.eq(envMod.compilerRoot(), nil)
     end)
     debug.getinfo, os.getenv = getinfo, getenv
     assert(ok, err)
@@ -1263,7 +1260,7 @@ acceptWriter(errors)
 errors:close()
 ]],
     }) do
-        testAssert.eq(diagsUnderPrelude(source), "", source)
+        assert.eq(diagsUnderPrelude(source), "", source)
     end
 end
 
@@ -1279,11 +1276,11 @@ local function useFile(exclusive file: io.File): nil
 end
 return useFile
 ]]
-    testAssert.eq(diagsUnderPrelude(source), "")
+    assert.eq(diagsUnderPrelude(source), "")
     local parsed = parser.parse(source, "file-parameter.nupp")
-    testAssert.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     for _, diagnostic in ipairs(check.check(parsed, "file-parameter.nupp", strictEnv(), {strict = true}) or {}) do
-        testAssert.ne(diagnostic.severity, "error", diagnostic.message)
+        assert.ne(diagnostic.severity, "error", diagnostic.message)
     end
     local image = program.image(parsed, "file-parameter")
     assert(program.names(image, "reader") and program.names(image, "writer"), "byte view calls lower to the image")
@@ -1317,16 +1314,16 @@ function M.movedPrivateBundledSourcesKeepFileAndTreePrivacyDistinct(): nil
         })
         local ioModule = env.loadBundledModule("nupp.io")
         assert(ioModule and ioModule.exports.types.Token)
-        testAssert.eq(ioModule.exports.types.Token.moduleName, "nupp.io")
-        testAssert.eq(ioModule.resource, "/nupp/io.nupp")
-        testAssert.eq(env.bundledImplementation("nupp.io"), "/nupp/io.nupp")
+        assert.eq(ioModule.exports.types.Token.moduleName, "nupp.io")
+        assert.eq(ioModule.resource, "/nupp/io.nupp")
+        assert.eq(env.bundledImplementation("nupp.io"), "/nupp/io.nupp")
         assert(env.moduleAccess(env, "application", "nupp.io"))
-        testAssert.eq(env.moduleAccess(env, "application", "nupp.io.child"), nil)
-        testAssert.eq(env.moduleAccess(env, "io.facade", "nupp.io"), nil)
+        assert.eq(env.moduleAccess(env, "application", "nupp.io.child"), nil)
+        assert.eq(env.moduleAccess(env, "io.facade", "nupp.io"), nil)
         local tasks = env.loadBundledModule("nupp.tasks")
         assert(tasks and tasks.exports.types.Token)
-        testAssert.eq(tasks.resource, "/nupp/tasks/init.nupp")
-        testAssert.eq(env.bundledImplementation("nupp.tasks"), "/nupp/tasks/init.nupp")
+        assert.eq(tasks.resource, "/nupp/tasks/init.nupp")
+        assert.eq(env.bundledImplementation("nupp.tasks"), "/nupp/tasks/init.nupp")
         assert(env.moduleAccess(env, "application", "nupp.tasks.child"))
     end)
     package.loaded["nupp.compiler.project.env"] = originalEnv
@@ -1358,7 +1355,7 @@ function M.aBuildCacheUnderTheLibraryIsNotCarried(): nil
         local listed, found = pcall(loader("nupp.compiler.bundledlist").list, "/")
         bundled.moduleDir = originalDir
         assert(listed, found)
-        testAssert.eq(table.concat(found, "\n"), "/kept/init.nupp")
+        assert.eq(table.concat(found, "\n"), "/kept/init.nupp")
     end)
     legacy.rawset(package.preload, "nupp.embedded", originalEmbedded)
     bundled.sourceDirectory = original
@@ -1372,26 +1369,26 @@ function M.retiredUtilRootIsNotCarriedButItsPrivateOwnersRemain(): nil
         nativeCompilerServices = false,
         typeRoots = {},
     })
-    testAssert(not env.bundled["nupp.util"], "retired module is not bundled: nupp.util")
-    testAssert(
+    assert(not env.bundled["nupp.util"], "retired module is not bundled: nupp.util")
+    assert(
         not env.bundled["nupp.util.internal.protected"],
         "retired module is not bundled: nupp.util.internal.protected"
     )
-    testAssert.eq(env.resolveModuleExports(env, "nupp.util"), nil)
+    assert.eq(env.resolveModuleExports(env, "nupp.util"), nil)
     local bytes = assert(env.resolveModuleExports(env, "bytes"))
     local bitset = assert(env.resolveModuleExports(env, "nupp.util.internal.bitset"))
-    testAssert.eq(bytes.types.Bitset, bitset.types.Bitset)
-    testAssert.eq(bytes.values.WORD_BITS, nil)
-    testAssert.eq(bitset.values.WORD_BITS, nil)
+    assert.eq(bytes.types.Bitset, bitset.types.Bitset)
+    assert.eq(bytes.values.WORD_BITS, nil)
+    assert.eq(bitset.values.WORD_BITS, nil)
 end
 
 function M.bootstrapFilesystemAdaptersKeepCurrentPrivateTypes(): nil
     local environment = envMod.new(ROOT)
     local prior = assert(environment.resolveModuleExports(environment, "io.files.internal.contracts"))
     local current = assert(environment.resolveModuleExports(environment, "io.internal.files.contracts"))
-    testAssert.eq(T.unwrapOwnership(prior.types.File), T.unwrapOwnership(current.types.File))
-    testAssert.eq(prior.types.Provider, current.types.Provider)
-    testAssert.eq(T.unwrapOwnership(prior.types.TemporaryPath), T.unwrapOwnership(current.types.TemporaryPath))
+    assert.eq(T.unwrapOwnership(prior.types.File), T.unwrapOwnership(current.types.File))
+    assert.eq(prior.types.Provider, current.types.Provider)
+    assert.eq(T.unwrapOwnership(prior.types.TemporaryPath), T.unwrapOwnership(current.types.TemporaryPath))
     local tree = parser.parse("return require(\"io.files\")", "bootstrap-adapter-consumer.nupp")
     local refused = false
     for _, diagnostic in ipairs(check.check(tree, "bootstrap-adapter-consumer.nupp", environment)) do

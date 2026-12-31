@@ -9,13 +9,12 @@ changes the entries, and asks here what each change owes. Nothing here stores on
 No object has a claim on itself, which would never end. So a table that is its own entry,
 as a class is its own `__index`, claims nothing for it.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const hashes = require("nupp.runtime.vm.objecttable")
-const claims = require("nupp.runtime.vm.claims")
-const weaklinks = require("nupp.runtime.vm.weaklinks")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.claims
+import nupp.runtime.vm.weaklinks
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.objecttable
 
 const WORD_BYTES: uint64 = 8ULL
 const NO_BUCKET: uint64 = 0xffffffffffffffffULL
@@ -23,14 +22,17 @@ const NO_BUCKET: uint64 = 0xffffffffffffffffULL
 local function mapOf(table: uint64): heap.ValueTable*
     @unsafe do
         local body = table + heap.HEADER_BYTES
-        return native.pointer(body + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))) as heap.ValueTable*
+        return intrinsics.pointer(
+            body + intrinsics.word(intrinsics.fieldOffset<heap.TableBody>("hashPtr"))
+        ) as heap.ValueTable*
     end
 end
 
 --- The weak mode of `table`: `weaklinks.WEAK_KEYS`, `WEAK_VALUES`, both or 0.
 export function modeOf(table: uint64): uint64
     @unsafe do
-        return ((native.pointer(table) as heap.Header*).aux as uint64) & (weaklinks.WEAK_KEYS | weaklinks.WEAK_VALUES)
+        return ((intrinsics.pointer(table) as heap.Header*).aux as uint64)
+            & (weaklinks.WEAK_KEYS | weaklinks.WEAK_VALUES)
     end
 end
 
@@ -46,7 +48,7 @@ end
 -- What links use for the entry of `table` under `key`, which is in the table.
 local function linkOf(table: uint64, key: uint64): uint64
     local position = positionOf(key)
-    if position ~= 0ULL and position <= @unsafe((native.pointer(table) as heap.Header*).auxLen) then
+    if position ~= 0ULL and position <= @unsafe((intrinsics.pointer(table) as heap.Header*).auxLen) then
         return weaklinks.arrayKey(position - 1ULL)
     end
 
@@ -61,12 +63,12 @@ export function residentOf(table: uint64, key: uint64): uint64
     end
     @unsafe do
         local map = mapOf(table)
-        local bucket = hashes.corebucket(map, key)
+        local bucket = objecttable.corebucket(map, key)
         if bucket == NO_BUCKET then
             return key
         end
 
-        return native.load64(native.pointer(map.ptr + bucket * 16ULL), 0)
+        return intrinsics.load64(intrinsics.pointer(map.ptr + bucket * 16ULL), 0)
     end
 end
 
@@ -75,15 +77,15 @@ end
 export function bury(h: heap.Heap*, table: uint64, resident: uint64): nil
     if heap.isObject(resident) then
         @unsafe do
-            local bucket = hashes.corebucket(mapOf(table), resident)
-            hashes.coredeadkeys(h, native.pointer(table) as heap.Header*, bucket, bucket + 1ULL)
+            local bucket = objecttable.corebucket(mapOf(table), resident)
+            objecttable.coredeadkeys(h, intrinsics.pointer(table) as heap.Header*, bucket, bucket + 1ULL)
         end
     end
 end
 
 --- Whether `held` is `table` itself.
 export function isSelf(table: uint64, held: uint64): boolean
-    return held == @unsafe heap.objectValue(native.pointer(table) as heap.Header*)
+    return held == @unsafe heap.objectValue(intrinsics.pointer(table) as heap.Header*)
 end
 
 --- Ends what `table` has of one side, `held`, of the entry under `key`: its link where
@@ -92,7 +94,7 @@ export function giveUp(q: claims.Queue*, table: uint64, side: uint64, key: uint6
     @unsafe do
         return weaklinks.forget(
             claims.linksOf(q),
-            native.pointer(table) as heap.Header*,
+            intrinsics.pointer(table) as heap.Header*,
             side,
             linkOf(table, key),
             held
@@ -111,7 +113,7 @@ end
 --- Links the weak sides of the entry that `table` has under `key`.
 export function link(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, value: uint64): nil
     @unsafe do
-        weaklinks.bind(h, claims.linksOf(q), native.pointer(table) as heap.Header*, linkOf(table, key), value)
+        weaklinks.bind(h, claims.linksOf(q), intrinsics.pointer(table) as heap.Header*, linkOf(table, key), value)
     end
 end
 
@@ -119,11 +121,11 @@ end
 --- `first` on, by where they are now.
 export function relink(h: heap.Heap*, q: claims.Queue*, table: uint64, first: uint64): nil
     @unsafe do
-        local o = native.pointer(table) as heap.Header*
+        local o = intrinsics.pointer(table) as heap.Header*
         local links = claims.linksOf(q)
         local index = first
         while index < o.auxLen do
-            local value = native.load64(native.pointer(o.auxPtr + index * WORD_BYTES), 0)
+            local value = intrinsics.load64(intrinsics.pointer(o.auxPtr + index * WORD_BYTES), 0)
             local key = values.TAG_INTEGER | (index + 1ULL)
             local _ = weaklinks.forget(links, o, weaklinks.WEAK_VALUES, key, value)
             link(h, q, table, key, value)

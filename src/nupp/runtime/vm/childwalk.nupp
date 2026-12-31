@@ -1,8 +1,8 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const objecttable = require("nupp.runtime.vm.objecttable")
-const datastacks = require("nupp.runtime.core.datastacks")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.objecttable
+import nupp.runtime.core.datastacks
+import nupp.runtime.vm.intrinsics
 
 -- A cursor borrows one unchanged object and its backing until exhausted.
 -- Zero-initialize it before walking. Values include scalar and nil slots.
@@ -17,7 +17,7 @@ local function childRun(base: uint64, count: uint64, cursor: Cursor*): uint64
         if cursor.index >= count then
             return 0ULL
         end
-        cursor.value = native.load64(native.pointer(base), native.index(cursor.index * 8ULL))
+        cursor.value = intrinsics.load64(intrinsics.pointer(base), intrinsics.index(cursor.index * 8ULL))
         cursor.index = cursor.index + 1ULL
         return 1ULL
     end
@@ -38,7 +38,7 @@ local function childPairs(table: heap.ValueTable*, cursor: Cursor*): uint64
             return 0ULL
         end
         local half = cursor.index & 1ULL
-        cursor.value = native.load64(native.pointer(table.ptr), native.index(bucket * 16ULL + half * 8ULL))
+        cursor.value = intrinsics.load64(intrinsics.pointer(table.ptr), intrinsics.index(bucket * 16ULL + half * 8ULL))
         cursor.index = position * 2ULL + half + 1ULL
         return 1ULL
     end
@@ -60,9 +60,9 @@ end
 -- to cursor.
 local function threadNext(body: voidptr, cursor: Cursor*): uint64
     @unsafe do
-        local first = native.load64(body, native.fieldOffset<heap.ThreadBody>("segment"))
+        local first = intrinsics.load64(body, intrinsics.fieldOffset<heap.ThreadBody>("segment"))
         if cursor.phase == 0ULL then
-            if childRun(native.address(body), 5ULL, cursor) ~= 0ULL then
+            if childRun(intrinsics.address(body), 5ULL, cursor) ~= 0ULL then
                 return 1ULL
             end
             cursor.phase = 1ULL
@@ -81,8 +81,8 @@ local function threadNext(body: voidptr, cursor: Cursor*): uint64
                 walking = false
                 past = k
             else
-                local base = native.load64(native.pointer(chunk), 0)
-                local top = native.load64(native.pointer(chunk), 16)
+                local base = intrinsics.load64(intrinsics.pointer(chunk), 0)
+                local top = intrinsics.load64(intrinsics.pointer(chunk), 16)
                 if base ~= 0ULL and top > base and childRun(base, (top - base) // 8ULL, cursor) ~= 0ULL then
                     return 1ULL
                 end
@@ -91,11 +91,11 @@ local function threadNext(body: voidptr, cursor: Cursor*): uint64
             end
         end
         -- Phase `past` is the first with no chunk, so the first data stack's.
-        local data = native.load64(body, native.fieldOffset<heap.ThreadBody>("datastacks"))
+        local data = intrinsics.load64(body, intrinsics.fieldOffset<heap.ThreadBody>("datastacks"))
         while data ~= 0ULL and cursor.phase - past < datastacks.VALUE_STACKS do
-            local stack = native.pointer(data + (cursor.phase - past) * datastacks.DATA_STACK_BYTES)
-            local base = native.load64(stack, datastacks.DATA_BASE)
-            local top = native.load64(stack, datastacks.DATA_CURSOR)
+            local stack = intrinsics.pointer(data + (cursor.phase - past) * datastacks.DATA_STACK_BYTES)
+            local base = intrinsics.load64(stack, datastacks.DATA_BASE)
+            local top = intrinsics.load64(stack, datastacks.DATA_CURSOR)
             if base ~= 0ULL and top > base and childRun(base, (top - base) // 8ULL, cursor) ~= 0ULL then
                 return 1ULL
             end
@@ -110,7 +110,7 @@ end
 -- This operation never allocates, collects, reenters, or mutates the object.
 export function childNext(o: heap.Header*, cursor: Cursor*): uint64
     @unsafe do
-        local body = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES)
+        local body = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES)
         local kind = o.kind as uint64
         if kind == heap.KIND_THREAD then
             return threadNext(body, cursor)
@@ -128,7 +128,7 @@ export function childNext(o: heap.Header*, cursor: Cursor*): uint64
                         return 1ULL
                     end
                 elseif phase == 1ULL then
-                    local hash = native.offset(body, native.fieldOffset<heap.TableBody>("hashPtr"))
+                    local hash = intrinsics.offset(body, intrinsics.fieldOffset<heap.TableBody>("hashPtr"))
                     if childPairs(hash as heap.ValueTable*, cursor) ~= 0ULL then
                         return 1ULL
                     end
@@ -138,7 +138,7 @@ export function childNext(o: heap.Header*, cursor: Cursor*): uint64
                     return 1ULL
                 end
             elseif kind == heap.KIND_RECORD then
-                local tail = native.pointer(o.auxPtr + o.auxLen * 8ULL) as heap.RecordTail*
+                local tail = intrinsics.pointer(o.auxPtr + o.auxLen * 8ULL) as heap.RecordTail*
                 if phase == 0ULL then
                     if childRun(o.auxPtr, o.auxLen, cursor) ~= 0ULL then
                         return 1ULL
@@ -148,7 +148,7 @@ export function childNext(o: heap.Header*, cursor: Cursor*): uint64
                         return 1ULL
                     end
                 elseif tail.extra ~= 0ULL then
-                    local extra = native.pointer(tail.extra) as heap.RecordExtra*
+                    local extra = intrinsics.pointer(tail.extra) as heap.RecordExtra*
                     if phase == 2ULL then
                         cursor.phase = 3ULL
                         cursor.index = 0ULL
@@ -163,13 +163,13 @@ export function childNext(o: heap.Header*, cursor: Cursor*): uint64
             elseif kind == heap.KIND_SLICE or kind == heap.KIND_CORE_VIEW then
                 if phase == 0ULL then
                     cursor.phase = 4ULL
-                    cursor.value = native.load64(body, 0)
+                    cursor.value = intrinsics.load64(body, 0)
                     return 1ULL
                 end
             elseif kind == heap.KIND_ITER or kind == heap.KIND_USERDATA then
                 if phase < 2ULL then
                     cursor.phase = phase + 1ULL
-                    cursor.value = native.load64(body, native.index(phase * 8ULL))
+                    cursor.value = intrinsics.load64(body, intrinsics.index(phase * 8ULL))
                     return 1ULL
                 elseif kind == heap.KIND_ITER and phase == 2ULL then
                     if childRun(o.auxPtr, o.auxLen, cursor) ~= 0ULL then

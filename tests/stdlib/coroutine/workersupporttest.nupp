@@ -1,6 +1,7 @@
 -- Worker support: argument packing, callable addresses, sendable resolution
 -- and the registration list.
-local check = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local support: any = loader("nupp.workers.internal.support")
@@ -8,14 +9,14 @@ local M = {}
 
 function M.concatenationKeepsNilPositionsAndAvoidsCopyingUncapturedArguments(): nil
     local arguments = support.pack(nil, "argument", nil)
-    check.eq(support.concatenate(support.pack(), arguments), arguments)
+    assert.eq(support.concatenate(support.pack(), arguments), arguments)
     local joined = support.concatenate(support.pack("capture", nil), arguments)
-    check.eq(joined.count, 5)
-    check.eq(joined.values[1], "capture")
-    check.eq(joined.values[2], nil)
-    check.eq(joined.values[3], nil)
-    check.eq(joined.values[4], "argument")
-    check.eq(joined.values[5], nil)
+    assert.eq(joined.count, 5)
+    assert.eq(joined.values[1], "capture")
+    assert.eq(joined.values[2], nil)
+    assert.eq(joined.values[3], nil)
+    assert.eq(joined.values[4], "argument")
+    assert.eq(joined.values[5], nil)
 end
 
 function M.callableAddressesPreferDescriptorsThenDeterministicLoadedAliases(): nil
@@ -23,22 +24,22 @@ function M.callableAddressesPreferDescriptorsThenDeterministicLoadedAliases(): n
     end
 
     local descriptors, scanned, loaded = {}, legacy.set({}, {__mode = "k"}), {}
-    check.eq(support.callableAddress(fn, descriptors, scanned, loaded), nil)
-    check.eq(scanned[fn], nil)
+    assert.eq(support.callableAddress(fn, descriptors, scanned, loaded), nil)
+    assert.eq(scanned[fn], nil)
     local first, second = "__nupp_worker_support_a", "__nupp_worker_support_z"
     loaded[first] = {z = fn, a = fn}
     loaded[second] = {a = fn}
     local module, member = support.callableAddress(fn, descriptors, scanned, loaded)
     loaded[first], loaded[second] = nil, nil
-    check.eq(module, first)
-    check.eq(member, "a")
+    assert.eq(module, first)
+    assert.eq(member, "a")
     module, member = support.callableAddress(fn, descriptors, scanned, loaded)
-    check.eq(module, first)
-    check.eq(member, "a")
+    assert.eq(module, first)
+    assert.eq(member, "a")
     descriptors[fn] = {module = "outlined", member = "body"}
     module, member = support.callableAddress(fn, descriptors, scanned, loaded)
-    check.eq(module, "outlined")
-    check.eq(member, "body")
+    assert.eq(module, "outlined")
+    assert.eq(member, "body")
 end
 
 function M.resolutionLoadsModulesAndPrefersTheirOutlinedBodies(): nil
@@ -58,12 +59,12 @@ function M.resolutionLoadsModulesAndPrefersTheirOutlinedBodies(): nil
         return {body = public}
     end
     local fn = support.resolve(name, "body", definitions, require)
-    check.eq(fn, outlined)
-    check.eq(support.resolve(name, "body", {}, require), public)
+    assert.eq(fn, outlined)
+    assert.eq(support.resolve(name, "body", {}, require), public)
     local ok, reason = pcall(support.resolve, name, "absent", definitions, require)
     package.preload[name], package.loaded[name] = nil, nil
-    check.eq(ok, false)
-    check.matches(reason, "is not a registered sendable function")
+    assert.eq(ok, false)
+    assert.matches(reason, "is not a registered sendable function")
 end
 
 function M.delistingHeadMiddleTailAndSingletonIsIdempotent(): nil
@@ -72,29 +73,29 @@ function M.delistingHeadMiddleTailAndSingletonIsIdempotent(): nil
     support.enlist(scope, first)
     support.enlist(scope, middle)
     support.enlist(scope, last)
-    check.eq(scope._registered, 3)
-    check.eq(#support.listed(scope), 3)
+    assert.eq(scope._registered, 3)
+    assert.eq(#support.listed(scope), 3)
     support.delist(middle)
     support.delist(middle)
-    check.eq(scope._registered, 2)
-    check.eq(first._after, last)
-    check.eq(last._before, first)
-    check.eq(middle._before, nil)
-    check.eq(middle._after, nil)
+    assert.eq(scope._registered, 2)
+    assert.eq(first._after, last)
+    assert.eq(last._before, first)
+    assert.eq(middle._before, nil)
+    assert.eq(middle._after, nil)
     support.delist(first)
-    check.eq(scope._first, last)
-    check.eq(last._before, nil)
+    assert.eq(scope._first, last)
+    assert.eq(last._before, nil)
     support.delist(last)
     support.delist(last)
-    check.eq(scope._registered, 0)
-    check.eq(scope._first, nil)
-    check.eq(scope._last, nil)
-    check.eq(#support.listed(scope), 0)
+    assert.eq(scope._registered, 0)
+    assert.eq(scope._first, nil)
+    assert.eq(scope._last, nil)
+    assert.eq(#support.listed(scope), 0)
     support.enlist(scope, first)
     support.delist(first)
-    check.eq(scope._registered, 0)
-    check.eq(scope._first, nil)
-    check.eq(scope._last, nil)
+    assert.eq(scope._registered, 0)
+    assert.eq(scope._first, nil)
+    assert.eq(scope._last, nil)
 end
 
 function M.dedicatedWorkerCopiesItsAdmittedCodeOnce(): nil
@@ -124,8 +125,8 @@ function M.dedicatedWorkerCopiesItsAdmittedCodeOnce(): nil
     recipe.capture = originalCapture
 
     assert(ok, answer)
-    check.eq(answer, digest("x"))
-    check.eq(captures, 1)
+    assert.eq(answer, digest("x"))
+    assert.eq(captures, 1)
 end
 
 -- base-passes: Restoring a checkpoint must keep replaying its admitted code.
@@ -157,8 +158,8 @@ function M.restoredWorkerIncludesItsAdmittedCode(): nil
         _: any,
         includeAdmittedCode: any
     )
-        check.eq(arguments.values[3], nil)
-        check.eq(arguments.values[4], continuation)
+        assert.eq(arguments.values[3], nil)
+        assert.eq(arguments.values[4], continuation)
         -- Inspect serialization without moving the channel endpoints or starting a
         -- worker.
         originalRequest(moduleName, member, support.pack(), nil, nil, nil, includeAdmittedCode)
@@ -169,9 +170,9 @@ function M.restoredWorkerIncludesItsAdmittedCode(): nil
     recipe.sources[moduleName] = previous
     workers.discardTasks(pending)
 
-    check.eq(ok, false)
-    check.eq(problem, stopped)
-    check.eq(captures, 1)
+    assert.eq(ok, false)
+    assert.eq(problem, stopped)
+    assert.eq(captures, 1)
 end
 
 return M

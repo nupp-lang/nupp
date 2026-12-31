@@ -1,10 +1,9 @@
 -- What selection decides before it emits anything: the operations it drops, the
 -- literals it folds and the address arithmetic an operand computes.
-
-const ir = require("nupp.compiler.backend.ir")
-const allocate = require("nupp.compiler.backend.allocate")
-const folding = require("nupp.compiler.backend.folding")
-const words = require("nupp.compiler.backend.literal")
+import nupp.compiler.backend.ir
+import nupp.compiler.backend.allocate
+import nupp.compiler.backend.folding
+import nupp.compiler.backend
 
 const ICONST: 1 = ir.OP_ICONST as 1
 const IADD: 3 = ir.OP_IADD as 3
@@ -105,8 +104,8 @@ export function displace(f: ir.Function): nil
                         amount, other = literalOf(f, left), right
                     end
                     if amount ~= nil and dword(amount) then
-                        local moved = f.op[definition] == IADD and words.add(offset, amount)
-                            or words.subtract(offset, amount)
+                        local moved = f.op[definition] == IADD and backend.literal.add(offset, amount)
+                            or backend.literal.subtract(offset, amount)
                         if dword(moved) then
                             base, offset, more = other, moved, true
                         end
@@ -255,7 +254,7 @@ export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integ
         end
         local literal = plan.immediates[add]
         if literal ~= nil then
-            local offset = words.add(literal, f.imm[at])
+            local offset = backend.literal.add(literal, f.imm[at])
             if not dword(offset) then
                 return nil
             end

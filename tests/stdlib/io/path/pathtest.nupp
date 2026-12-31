@@ -8,7 +8,8 @@
 -- The distinction the table is really pinning: a path that is *rebuilt* is
 -- normalised, and a path that is *sliced* keeps the spelling the caller wrote.
 -- Asking for a path's parent asks about that path, not about a tidier one.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local native: any = loader("nupp.compiler.native")
@@ -56,7 +57,7 @@ end
 
 local function ready()
     if unavailable then
-        test.suite.skip(unavailable)
+        assert.suite.skip(unavailable)
     end
     return path
 end
@@ -67,44 +68,44 @@ local MESSY = "alpha/./beta/../file.tar.gz"
 
 function M.normalizingResolvesWhatItCanWithoutTheFilesystem(): nil
     local module = ready()
-    test.eq(module.newpath(MESSY):normalize():tostring(), "alpha/file.tar.gz")
+    assert.eq(module.newpath(MESSY):normalize():tostring(), "alpha/file.tar.gz")
     -- Nothing left means the path described where it already was.
-    test.eq(module.newpath("a/.."):normalize():tostring(), ".")
+    assert.eq(module.newpath("a/.."):normalize():tostring(), ".")
     -- A relative path that starts by going up has nowhere to put the answer.
-    test.eq(module.newpath("../../a"):normalize():tostring(), "../../a")
+    assert.eq(module.newpath("../../a"):normalize():tostring(), "../../a")
     -- One at the root has nothing to cancel.
-    test.eq(module.newpath("/../a"):normalize():tostring(), "/a")
+    assert.eq(module.newpath("/../a"):normalize():tostring(), "/a")
 end
 
 function M.readingAPartSlicesRatherThanRebuilds(): nil
     local module = ready()
     local messy = module.newpath(MESSY)
     -- The `./` survives, because this is a question about this path.
-    test.eq(messy:parent():tostring(), "alpha/./beta/..")
-    test.eq(messy:filename(), "file.tar.gz")
-    test.eq(messy:stem(), "file.tar")
-    test.eq(messy:extension(), "gz")
+    assert.eq(messy:parent():tostring(), "alpha/./beta/..")
+    assert.eq(messy:filename(), "file.tar.gz")
+    assert.eq(messy:stem(), "file.tar")
+    assert.eq(messy:extension(), "gz")
 
-    test.eq(module.newpath("/"):parent(), nil, "a root has no parent")
-    test.eq(module.newpath("foo"):parent():tostring(), "")
-    test.eq(module.newpath("/foo"):parent():tostring(), "/")
+    assert.eq(module.newpath("/"):parent(), nil, "a root has no parent")
+    assert.eq(module.newpath("foo"):parent():tostring(), "")
+    assert.eq(module.newpath("/foo"):parent():tostring(), "/")
     -- A leading dot is a name, not an extension.
-    test.eq(module.newpath(".bashrc"):stem(), ".bashrc")
-    test.eq(module.newpath(".bashrc"):extension(), nil)
-    test.eq(module.newpath("a."):extension(), "")
-    test.eq(module.newpath("noext"):extension(), nil)
+    assert.eq(module.newpath(".bashrc"):stem(), ".bashrc")
+    assert.eq(module.newpath(".bashrc"):extension(), nil)
+    assert.eq(module.newpath("a."):extension(), "")
+    assert.eq(module.newpath("noext"):extension(), nil)
     -- `..` is not something a caller could rename.
-    test.eq(module.newpath("a/.."):filename(), nil)
+    assert.eq(module.newpath("a/.."):filename(), nil)
 end
 
 function M.derivingReplacesTheNameOrTheExtension(): nil
     local module = ready()
     local messy = module.newpath(MESSY)
-    test.eq(messy:withfilename("other.txt"):tostring(), "alpha/./beta/../other.txt")
-    test.eq(messy:withextension("bz2"):tostring(), "alpha/./beta/../file.tar.bz2")
-    test.eq(messy:withextension(""):tostring(), "alpha/./beta/../file.tar")
+    assert.eq(messy:withfilename("other.txt"):tostring(), "alpha/./beta/../other.txt")
+    assert.eq(messy:withextension("bz2"):tostring(), "alpha/./beta/../file.tar.bz2")
+    assert.eq(messy:withextension(""):tostring(), "alpha/./beta/../file.tar")
     -- With no file name there is nothing to drop, so the name is added.
-    test.eq(module.newpath("a/.."):withfilename("c"):tostring(), "a/../c")
+    assert.eq(module.newpath("a/.."):withfilename("c"):tostring(), "a/../c")
 end
 
 -- A replacement name or extension is one component. Text carrying a
@@ -115,7 +116,7 @@ function M.derivingRefusesTextThatIsNotOneComponent(): nil
     for _, windows in ipairs({false, true}) do
         local base = windows and "out\\report.tmp" or "out/report.tmp"
         for _, name in ipairs({"../../etc/passwd", "/abs", "a/b", "x\0y", "..", ".", ""}) do
-            test.raises(
+            assert.raises(
                 function()
                     pathtext.with(base, name, false, windows)
                 end,
@@ -123,45 +124,45 @@ function M.derivingRefusesTextThatIsNotOneComponent(): nil
             )
         end
         for _, extension in ipairs({"json/../../x", "/abs", "x\0y"}) do
-            test.raises(
+            assert.raises(
                 function()
                     pathtext.with(base, extension, true, windows)
                 end,
                 "extension"
             )
         end
-        test.eq(pathtext.with(base, "other.txt", false, windows), windows and "out/other.txt" or "out/other.txt")
-        test.eq(pathtext.with(base, "json", true, windows), "out/report.json")
-        test.eq(pathtext.with(base, "", true, windows), "out/report")
+        assert.eq(pathtext.with(base, "other.txt", false, windows), windows and "out/other.txt" or "out/other.txt")
+        assert.eq(pathtext.with(base, "json", true, windows), "out/report.json")
+        assert.eq(pathtext.with(base, "", true, windows), "out/report")
     end
     -- Windows reads a backslash as a separator and a colon as a drive or a
     -- stream, so neither is a component there.
     for _, name in ipairs({"..\\x", "C:x", "a:b"}) do
-        test.raises(
+        assert.raises(
             function()
                 pathtext.with("out\\report.tmp", name, false, true)
             end,
             "file name"
         )
     end
-    test.raises(
+    assert.raises(
         function()
             pathtext.with("out\\report.tmp", "a\\b", true, true)
         end,
         "extension"
     )
     -- POSIX names may hold both.
-    test.eq(pathtext.with("out/report.tmp", "a\\b:c", false, false), "out/a\\b:c")
+    assert.eq(pathtext.with("out/report.tmp", "a\\b:c", false, false), "out/a\\b:c")
 
     local module = ready()
     local report = module.newpath("out", "report.tmp")
-    test.raises(
+    assert.raises(
         function()
             report:withfilename("../../etc/passwd")
         end,
         "file name"
     )
-    test.raises(
+    assert.raises(
         function()
             report:withextension("json/../../x")
         end,
@@ -174,26 +175,26 @@ end
 -- and a relative one against an absolute base is not.
 function M.relatingNeedsBothPathsAnchoredTheSameWay(): nil
     local module = ready()
-    test.eq(module.newpath("/a/b/c"):relativeto("/a/d"):tostring(), "../b/c")
-    test.eq(module.newpath("/a/b"):relativeto("a/b"):tostring(), "/a/b")
-    test.eq(module.newpath("a/b"):relativeto("/a/b"), nil)
+    assert.eq(module.newpath("/a/b/c"):relativeto("/a/d"):tostring(), "../b/c")
+    assert.eq(module.newpath("/a/b"):relativeto("a/b"):tostring(), "/a/b")
+    assert.eq(module.newpath("a/b"):relativeto("/a/b"), nil)
 end
 
 -- A path expressed against itself is where the base already is, and `.` is
 -- how a path spells that: `""` names nothing a filesystem call accepts.
 function M.relatingAPathToItselfAnswersDot(): nil
     local module = ready()
-    test.eq(module.newpath("/a/b"):relativeto("/a/b"):tostring(), ".")
-    test.eq(module.newpath("a/b"):relativeto("a/b"):tostring(), ".")
+    assert.eq(module.newpath("/a/b"):relativeto("/a/b"):tostring(), ".")
+    assert.eq(module.newpath("a/b"):relativeto("a/b"):tostring(), ".")
     -- Nor does a trailing separator or a `.` component move the answer.
-    test.eq(module.newpath("a/b/"):relativeto("a/b"):tostring(), ".")
-    test.eq(module.newpath("a/./b"):relativeto("a/b"):tostring(), ".")
+    assert.eq(module.newpath("a/b/"):relativeto("a/b"):tostring(), ".")
+    assert.eq(module.newpath("a/./b"):relativeto("a/b"):tostring(), ".")
 end
 
 function M.joiningLetsAnAbsolutePartReplaceWhatCameBefore(): nil
     local module = ready()
-    test.eq(module.newpath("src", "main.nupp"):tostring(), "src/main.nupp")
-    test.eq(module.newpath("/a", "/b"):tostring(), "/b")
+    assert.eq(module.newpath("src", "main.nupp"):tostring(), "src/main.nupp")
+    assert.eq(module.newpath("/a", "/b"):tostring(), "/b")
     assert(module.newpath("/a"):isabsolute())
     assert(not module.newpath("a"):isabsolute())
 end
@@ -202,26 +203,29 @@ function M.filesystemQuestionsUseTheGenericProvider(): nil
     local module = ready()
     local current = assert(module.cwd())
     assert(current:isabsolute())
-    test.eq(assert(module.newpath("."):absolute()):tostring(), current:tostring())
-    test.eq(assert(module.newpath("alpha//./beta/.."):absolute()):tostring(), current:join("alpha/beta/.."):tostring())
+    assert.eq(assert(module.newpath("."):absolute()):tostring(), current:tostring())
+    assert.eq(
+        assert(module.newpath("alpha//./beta/.."):absolute()):tostring(),
+        current:join("alpha/beta/.."):tostring()
+    )
 
     local canonical = assert(module.newpath(root):canonicalize())
     assert(canonical:isabsolute())
-    test.eq(assert(canonical:canonicalize()):tostring(), canonical:tostring())
+    assert.eq(assert(canonical:canonicalize()):tostring(), canonical:tostring())
 end
 
 function M.pathStagesOnlyTheGenericFilesystemSlice(): nil
     local feature = assert(native.feature("native.path"))
-    test.eq(feature.providerFeature, "filesystem")
-    test.eq(feature.providerDriver, "native-rust")
-    test.eq(feature.provider, "nupp_native")
-    test.eq(feature.host, "native-files")
-    test.eq(feature.library, "nupp_native")
-    test.eq(feature.runtimeModule, "nupp.runtime.provider.nativepath")
-    test.eq(table.concat(feature.requires or {}, ","), "runtime.path,runtime.native")
+    assert.eq(feature.providerFeature, "filesystem")
+    assert.eq(feature.providerDriver, "native-rust")
+    assert.eq(feature.provider, "nupp_native")
+    assert.eq(feature.host, "native-files")
+    assert.eq(feature.library, "nupp_native")
+    assert.eq(feature.runtimeModule, "nupp.runtime.provider.nativepath")
+    assert.eq(table.concat(feature.requires or {}, ","), "runtime.path,runtime.native")
     local runtime = assert(native.feature("runtime.path"))
-    test.eq(runtime.runtimeModule, "io.internal.path")
-    test.eq(runtime.portableRuntime, true)
+    assert.eq(runtime.runtimeModule, "io.internal.path")
+    assert.eq(runtime.portableRuntime, true)
     local handle = io.open("runtime/native/c/path.c", "rb")
     if handle then
         handle:close()
@@ -235,7 +239,7 @@ function M.pathStagesOnlyTheGenericFilesystemSlice(): nil
     local providerText = provider:read("*a")
     provider:close()
     assert(
-        providerText:find("require(\"nupp.vm.files\")", 1, true),
+        providerText:find("\nimport nupp.vm.files\n", 1, true),
         "the native path provider calls the VM's filesystem host"
     )
 end
@@ -246,15 +250,15 @@ function M.windowsTextRulesArePlatformIndependent(): nil
     assert(pathtext.isAbsolute("C:\\alpha", true))
     assert(not pathtext.isAbsolute("C:alpha", true))
     assert(pathtext.isAbsolute("\\alpha", true))
-    test.eq(pathtext.normalize("C:\\alpha\\.\\beta\\..\\file.txt", true), "C:/alpha/file.txt")
-    test.eq(pathtext.normalize("C:alpha\\..\\beta", true), "C:beta")
-    test.eq(pathtext.part("C:\\alpha\\.\\beta\\..\\file.tar.gz", 0, true), "C:/alpha/./beta/..")
-    test.eq(pathtext.part("C:\\alpha\\file.tar.gz", 3, true), "gz")
-    test.eq(pathtext.join({"C:\\alpha", "\\beta"}, true), "C:/beta")
-    test.eq(pathtext.join({"C:\\alpha", "D:\\beta"}, true), "D:/beta")
-    test.eq(pathtext.clean("C:\\alpha\\.\\\\beta\\..", true), "C:/alpha/beta/..")
-    test.eq(assert(pathtext.relative("C:\\alpha\\beta", "C:\\alpha\\other", true)), "../beta")
-    test.eq(pathtext.with("C:\\alpha\\file.txt", "bak", true, true), "C:/alpha/file.bak")
+    assert.eq(pathtext.normalize("C:\\alpha\\.\\beta\\..\\file.txt", true), "C:/alpha/file.txt")
+    assert.eq(pathtext.normalize("C:alpha\\..\\beta", true), "C:beta")
+    assert.eq(pathtext.part("C:\\alpha\\.\\beta\\..\\file.tar.gz", 0, true), "C:/alpha/./beta/..")
+    assert.eq(pathtext.part("C:\\alpha\\file.tar.gz", 3, true), "gz")
+    assert.eq(pathtext.join({"C:\\alpha", "\\beta"}, true), "C:/beta")
+    assert.eq(pathtext.join({"C:\\alpha", "D:\\beta"}, true), "D:/beta")
+    assert.eq(pathtext.clean("C:\\alpha\\.\\\\beta\\..", true), "C:/alpha/beta/..")
+    assert.eq(assert(pathtext.relative("C:\\alpha\\beta", "C:\\alpha\\other", true)), "../beta")
+    assert.eq(pathtext.with("C:\\alpha\\file.txt", "bak", true, true), "C:/alpha/file.bak")
 end
 
 -- An anchor is compared by what it is rather than how it is spelled: `/` and
@@ -262,21 +266,21 @@ end
 -- count of `..` steps leads from one to the other.
 function M.relatingWindowsPathsComparesAnchorsByKind(): nil
     local answer, reason = pathtext.relative("C:\\a", "D:\\b", true)
-    test.eq(answer, nil)
+    assert.eq(answer, nil)
     assert(type(reason) == "string" and #reason > 0, "two drives answer why there is no relative form")
-    test.eq(assert(pathtext.relative("C:/a", "C:\\b", true)), "../a")
-    test.eq(assert(pathtext.relative("\\a", "/b", true)), "../a")
+    assert.eq(assert(pathtext.relative("C:/a", "C:\\b", true)), "../a")
+    assert.eq(assert(pathtext.relative("\\a", "/b", true)), "../a")
     -- A drive-anchored target against a merely rooted base is the same refusal.
-    test.eq(pathtext.relative("C:\\a", "\\b", true), nil)
+    assert.eq(pathtext.relative("C:\\a", "\\b", true), nil)
 end
 
 -- A bare drive prefix names a coordinate system rather than a place, so joining
 -- onto one stays drive-relative. A share root is a place, and keeps its
 -- separator.
 function M.joiningOntoABareDriveStaysDriveRelative(): nil
-    test.eq(pathtext.pushPart("C:", "foo", true), "C:foo")
-    test.eq(pathtext.join({"C:", "foo"}, true), "C:foo")
-    test.eq(pathtext.join({"\\\\server\\share", "file"}, true), "//server/share/file")
+    assert.eq(pathtext.pushPart("C:", "foo", true), "C:foo")
+    assert.eq(pathtext.join({"C:", "foo"}, true), "C:foo")
+    assert.eq(pathtext.join({"\\\\server\\share", "file"}, true), "//server/share/file")
 end
 
 function M.absolutizingADriveRelativePathRequiresTheCurrentDrive(): nil
@@ -298,11 +302,11 @@ function M.absolutizingADriveRelativePathRequiresTheCurrentDrive(): nil
     })
     local windowsPath = load("io.internal.path")
 
-    test.eq(assert(windowsPath.newpath("c:work"):absolute()):tostring(), "C:/base/work")
-    test.eq(assert(windowsPath.newpath("C:"):absolute()):tostring(), "C:/base")
+    assert.eq(assert(windowsPath.newpath("c:work"):absolute()):tostring(), "C:/base/work")
+    assert.eq(assert(windowsPath.newpath("C:"):absolute()):tostring(), "C:/base")
     local answer, reason = windowsPath.newpath("D:work"):absolute()
-    test.eq(answer, nil)
-    test.matches(reason, "another drive")
+    assert.eq(answer, nil)
+    assert.matches(reason, "another drive")
 end
 
 -- The verbatim form's whole point is that the system does not normalise it,
@@ -310,31 +314,31 @@ end
 -- The system reads `\\?\` and nothing else -- not `//?/`, and not `/` as a
 -- separator after it -- so a rewritten answer names a different thing.
 function M.verbatimWindowsPathsAreCarriedUntouched(): nil
-    test.eq(pathtext.normalize("\\\\?\\C:\\a\\..\\b", true), "\\\\?\\C:\\a\\..\\b")
-    test.eq(pathtext.normalize("\\\\?\\UNC\\server\\share\\a\\..\\b", true), "\\\\?\\UNC\\server\\share\\a\\..\\b")
-    test.eq(pathtext.clean("\\\\?\\C:\\a\\.\\\\b", true), "\\\\?\\C:\\a\\.\\\\b")
-    test.eq(pathtext.finish("\\\\?\\C:\\a", true), "\\\\?\\C:\\a")
+    assert.eq(pathtext.normalize("\\\\?\\C:\\a\\..\\b", true), "\\\\?\\C:\\a\\..\\b")
+    assert.eq(pathtext.normalize("\\\\?\\UNC\\server\\share\\a\\..\\b", true), "\\\\?\\UNC\\server\\share\\a\\..\\b")
+    assert.eq(pathtext.clean("\\\\?\\C:\\a\\.\\\\b", true), "\\\\?\\C:\\a\\.\\\\b")
+    assert.eq(pathtext.finish("\\\\?\\C:\\a", true), "\\\\?\\C:\\a")
     -- Joining appends the one separator the system reads there.
-    test.eq(pathtext.pushPart("\\\\?\\C:\\a", "b", true), "\\\\?\\C:\\a\\b")
-    test.eq(pathtext.with("\\\\?\\C:\\a\\file.txt", "bak", true, true), "\\\\?\\C:\\a\\file.bak")
+    assert.eq(pathtext.pushPart("\\\\?\\C:\\a", "b", true), "\\\\?\\C:\\a\\b")
+    assert.eq(pathtext.with("\\\\?\\C:\\a\\file.txt", "bak", true, true), "\\\\?\\C:\\a\\file.bak")
     -- The prefix carries the disk, or the UNC server and share, as Windows
     -- reads it: `\\?\C:` alone names the raw volume, not its root, so the
     -- parent of a file on the disk is `\\?\C:\`, and the root has none.
-    test.eq(pathtext.part("\\\\?\\C:\\foo", 0, true), "\\\\?\\C:\\")
-    test.eq(pathtext.part("\\\\?\\C:\\foo", 1, true), "foo")
-    test.eq(pathtext.part("\\\\?\\C:\\", 0, true), nil)
-    test.eq(pathtext.part("\\\\?\\C:\\", 1, true), nil)
-    test.eq(pathtext.part("\\\\?\\C:\\a\\b", 0, true), "\\\\?\\C:\\a")
-    test.eq(pathtext.part("\\\\?\\UNC\\server\\share\\x", 0, true), "\\\\?\\UNC\\server\\share\\")
-    test.eq(pathtext.part("\\\\?\\UNC\\server\\share\\", 1, true), nil)
-    test.eq(pathtext.prefixLength("\\\\?\\C:\\foo", true), 6)
-    test.eq(pathtext.prefixLength("\\\\?\\UNC\\server\\share\\x", true), 20)
-    test.eq(pathtext.prefixLength("\\\\?\\", true), 4)
-    test.eq(pathtext.part("\\\\.\\C:\\foo", 0, true), "//./C:/")
-    test.eq(pathtext.with("\\\\?\\C:\\foo", "bar", false, true), "\\\\?\\C:\\bar")
+    assert.eq(pathtext.part("\\\\?\\C:\\foo", 0, true), "\\\\?\\C:\\")
+    assert.eq(pathtext.part("\\\\?\\C:\\foo", 1, true), "foo")
+    assert.eq(pathtext.part("\\\\?\\C:\\", 0, true), nil)
+    assert.eq(pathtext.part("\\\\?\\C:\\", 1, true), nil)
+    assert.eq(pathtext.part("\\\\?\\C:\\a\\b", 0, true), "\\\\?\\C:\\a")
+    assert.eq(pathtext.part("\\\\?\\UNC\\server\\share\\x", 0, true), "\\\\?\\UNC\\server\\share\\")
+    assert.eq(pathtext.part("\\\\?\\UNC\\server\\share\\", 1, true), nil)
+    assert.eq(pathtext.prefixLength("\\\\?\\C:\\foo", true), 6)
+    assert.eq(pathtext.prefixLength("\\\\?\\UNC\\server\\share\\x", true), 20)
+    assert.eq(pathtext.prefixLength("\\\\?\\", true), 4)
+    assert.eq(pathtext.part("\\\\.\\C:\\foo", 0, true), "//./C:/")
+    assert.eq(pathtext.with("\\\\?\\C:\\foo", "bar", false, true), "\\\\?\\C:\\bar")
     -- Expressing one is exactly the component reasoning verbatim opts out of.
     local answer, reason = pathtext.relative("\\\\?\\C:\\a\\b", "\\\\?\\C:\\a", true)
-    test.eq(answer, nil)
+    assert.eq(answer, nil)
     assert(type(reason) == "string" and #reason > 0, "a verbatim path answers why there is no relative form")
 end
 
@@ -347,12 +351,12 @@ function M.storageDerivationKeepsItsRootAndPortableComponents(): nil
     assert(legacy.rawequal(root:normalize(), root))
     assert(legacy.rawequal(assert(root:absolute()), root))
     local file = assert(root:resolve("draft.txt")):withfilename("note.tmp"):withextension("txt")
-    test.eq(file:tostring(), "opfs:/data/example/notes/note.txt")
-    test.eq(file:filename(), "note.txt")
-    test.eq(file:stem(), "note")
-    test.eq(file:extension(), "txt")
-    test.eq(file:parent(), root)
-    test.eq(paths.newpath(root, paths.newpath("note.txt")), file)
+    assert.eq(file:tostring(), "opfs:/data/example/notes/note.txt")
+    assert.eq(file:filename(), "note.txt")
+    assert.eq(file:stem(), "note")
+    assert.eq(file:extension(), "txt")
+    assert.eq(file:parent(), root)
+    assert.eq(paths.newpath(root, paths.newpath("note.txt")), file)
     for _, invalid in ipairs(
         {
             "",
@@ -370,48 +374,48 @@ function M.storageDerivationKeepsItsRootAndPortableComponents(): nil
             string.char(255)
         } as any
     ) do
-        test.raises(
+        assert.raises(
             function()
                 root:join(invalid)
             end,
             "application path component"
         )
-        test.raises(
+        assert.raises(
             function()
                 file:withfilename(invalid)
             end,
             "application path component"
         )
     end
-    test.raises(
+    assert.raises(
         function()
             root:withfilename("other")
         end,
         "storage root"
     )
-    test.raises(
+    assert.raises(
         function()
             root:withextension("txt")
         end,
         "storage root"
     )
-    test.raises(
+    assert.raises(
         function()
             root:join(file)
         end,
         "application path"
     )
-    test.raises(
+    assert.raises(
         function()
             file:withextension("bad:name")
         end,
         "application path component"
     )
     local canonical, reason = file:canonicalize()
-    test.eq(canonical, nil)
+    assert.eq(canonical, nil)
     assert(reason:find("canonicalize", 1, true))
     local relative, relativeReason = file:relativeto(root)
-    test.eq(relative, nil)
+    assert.eq(relative, nil)
     assert(relativeReason:find("relativeto", 1, true))
 end
 
@@ -427,12 +431,12 @@ function M.pathCachingNeverGrantsStorageAuthorityFromText(): nil
     assert(paths.isapplication(paths.newpath(app, "file")))
     local otherRoot = paths.native("opfs:", "data", "example"):join("notes")
     if paths.sep() == "/" then
-        test.eq(otherRoot:tostring(), app:tostring())
+        assert.eq(otherRoot:tostring(), app:tostring())
     end
     assert(otherRoot ~= app, "providers with identical display text stay distinct")
     local a = paths.native("/base", "org", "app"):join("file")
     local b = paths.native("/base/org", "app", "file")
-    test.eq(a:tostring(), b:tostring())
+    assert.eq(a:tostring(), b:tostring())
     assert(a ~= b, "different storage roots stay distinct")
     for index = 1, 1100 do
         paths.newpath("evict-" .. index)
@@ -440,10 +444,10 @@ function M.pathCachingNeverGrantsStorageAuthorityFromText(): nil
     local rebuilt = paths.newpath(app:tostring())
     assert(not paths.isapplication(rebuilt))
     assert(rebuilt ~= app)
-    test.eq(app:join("file"):parent(), app)
+    assert.eq(app:join("file"):parent(), app)
     local descriptor = paths.descriptor(app)
     descriptor.parts[1] = "elsewhere"
-    test.eq(paths.descriptor(app).parts[1], "data", "descriptor consumers cannot mutate a path")
+    assert.eq(paths.descriptor(app).parts[1], "data", "descriptor consumers cannot mutate a path")
 end
 
 function M.interningPromotesCacheHitsAndEvictsTheLeastRecentPath(): nil

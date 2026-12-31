@@ -84,14 +84,16 @@ local function run<A..., R...>(scoped f: function(A...): R..., ...: A...): R...
 end
 local record Reader
     n: integer
-    function eat(self, takes h: affine(H, close)): integer
-        return eat(h) + self.n
-    end
-    function early(self, takes h: affine(H, close)): integer
-        local n = fail("method")
-        own.drop(h)
-        return n + self.n
-    end
+end
+
+function Reader.eat(self, takes h: affine(H, close)): integer
+    return eat(h) + self.n
+end
+
+function Reader.early(self, takes h: affine(H, close)): integer
+    local n = fail("method")
+    own.drop(h)
+    return n + self.n
 end
 -- A record that owns through its fields, which its taker closes one by one.
 local record Pair
@@ -112,12 +114,12 @@ end
 -- A record its own cleanup closes, which an optional field leaves.
 local record Case is own.Closeable
     h: affine(H, close)?
+end
 
-    function close(takes self): nil
-        log[#log + 1] = self.h == nil and "empty" or "full"
-        if self.h ~= nil then
-            own.drop(self.h)
-        end
+function Case.close(takes self): nil
+    log[#log + 1] = self.h == nil and "empty" or "full"
+    if self.h ~= nil then
+        own.drop(self.h)
     end
 end
 local function unpacked(takes c: Case): integer
@@ -130,63 +132,75 @@ end
 local record Box
     h: affine(H, close)
     n: integer
-    constructor(self, takes h: affine(H, close), n: integer): affine(Box, Box.fin)
-        self.h = h
-        self.n = n > 0 and n or fail("box")
-    end
-    function fin(takes self): nil
-        log[#log + 1] = "b" .. self.n
-        close(self.h)
-    end
+end
+
+function Box.constructor(self, takes h: affine(H, close), n: integer): affine(Box, Box.fin)
+    self.h = h
+    self.n = n > 0 and n or fail("box")
+end
+
+function Box.fin(takes self): nil
+    log[#log + 1] = "b" .. self.n
+    close(self.h)
 end
 -- Ones whose constructors open theirs.
 local record Opened
     h: affine(H, close)
-    constructor(self): affine(Opened, Opened.fin)
-        self.h = open(1)
-        log[#log + 1] = "built"
-    end
-    function fin(takes self): nil
-        close(self.h)
-    end
+end
+
+function Opened.constructor(self): affine(Opened, Opened.fin)
+    self.h = open(1)
+    log[#log + 1] = "built"
+end
+
+function Opened.fin(takes self): nil
+    close(self.h)
 end
 -- Ones whose constructors raise once they have stored theirs.
 local record StoresFresh
     h: affine(H, close)
-    constructor(self): affine(StoresFresh, StoresFresh.fin)
-        self.h = open(1)
-        fail("stored")
-    end
-    function fin(takes self): nil
-        close(self.h)
-    end
+end
+
+function StoresFresh.constructor(self): affine(StoresFresh, StoresFresh.fin)
+    self.h = open(1)
+    fail("stored")
+end
+
+function StoresFresh.fin(takes self): nil
+    close(self.h)
 end
 local record StoresLocal
     a: affine(H, close)
     b: affine(H, close)
-    constructor(self): affine(StoresLocal, StoresLocal.fin)
-        do
-            local o = open(1)
-            self.a = o
-        end
-        self.b = do yield open(2) end
-        fail("stored")
+end
+
+function StoresLocal.constructor(self): affine(StoresLocal, StoresLocal.fin)
+    do
+        local o = open(1)
+        self.a = o
     end
-    function fin(takes self): nil
-        close(self.a)
-        close(self.b)
+    self.b = do
+        yield open(2)
     end
+    fail("stored")
+end
+
+function StoresLocal.fin(takes self): nil
+    close(self.a)
+    close(self.b)
 end
 local record Moved
     h: affine(H, close)
-    constructor(self): affine(Moved, Moved.fin)
-        local o = open(1)
-        self.h = o
-        log[#log + 1] = "built"
-    end
-    function fin(takes self): nil
-        close(self.h)
-    end
+end
+
+function Moved.constructor(self): affine(Moved, Moved.fin)
+    local o = open(1)
+    self.h = o
+    log[#log + 1] = "built"
+end
+
+function Moved.fin(takes self): nil
+    close(self.h)
 end
 ]]
 
@@ -575,14 +589,14 @@ function M.aFaultDuringAnOperationClosesLiveOwners()
         {"negation", "local t: any = {} local a = open(1) local q = -t.x", "o1 c1 raised"},
         {
             "interpolation",
-            "local record T function __tostring(self): string return fail(\"display\") as any end end local t: any = T() "
+            "local record T end function T.__tostring(self): string return fail(\"display\") as any end local t: any = T() "
             .. "local a = open(1) return `value ${t}`",
             "o1 c1 raised"
         },
         {
             "printArguments",
-            "local record T function __tostring(self): string return fail(\"display\") as any end end local t: any = T() "
-            .. "local record O function __tostring(self): string say(\"later\") return \"text\" end end local other: any = O() "
+            "local record T end function T.__tostring(self): string return fail(\"display\") as any end local t: any = T() "
+            .. "local record O end function O.__tostring(self): string say(\"later\") return \"text\" end local other: any = O() "
             .. "local a = open(1) print(t, other)",
             "o1 c1 raised"
         },
@@ -603,7 +617,7 @@ function M.aFaultDuringAnOperationClosesLiveOwners()
         },
         {
             "indexerRaises",
-            "local record T function __index(self, _key: string): integer return fail(\"index\") end end local t: any = T() "
+            "local record T end function T.__index(self, _key: string): integer return fail(\"index\") end local t: any = T() "
             .. "local function g(): any local a = open(1) return t.x end "
             .. "say(xpcall(g, handler))",
             "o1 h c1 false handled index"
@@ -717,9 +731,9 @@ function M.aConstructorStoresAnOwnerOnce()
         return "local record D\n    a: affine(H, close)" .. (
             field or ""
         )
-            .. "\n    n: integer = 0\n    constructor(self): affine(D, D.fin)\n        "
+            .. "\n    n: integer = 0\nend\nfunction D.constructor(self): affine(D, D.fin)\n    "
             .. body
-            .. "\n    end\n    function fin(takes self): nil if self.a ~= nil then close(self.a) end end\nend\n"
+            .. "\nend\nfunction D.fin(takes self): nil if self.a ~= nil then close(self.a) end end\n"
     end
 
     local refused = {
@@ -751,25 +765,25 @@ function M.aConstructorStoresAnOwnerOnce()
     closeOnce({
         {
             "leavesOnceStored",
-            "local record D a: affine(H, close)? constructor(self): affine(D, D.fin)"
+            "local record D a: affine(H, close)? end function D.constructor(self): affine(D, D.fin)"
             .. " for i = 1, 5 do if i == 2 then self.a = open(i) break end end end"
-            .. " function fin(takes self): nil if self.a ~= nil then close(self.a) end end end"
+            .. " function D.fin(takes self): nil if self.a ~= nil then close(self.a) end end"
             .. " local d = D() say(\"after\")",
             "o2 after c2"
         },
         {
             "leavesOnceStoredThenRaises",
-            "local record D a: affine(H, close)? constructor(self): affine(D, D.fin)"
+            "local record D a: affine(H, close)? end function D.constructor(self): affine(D, D.fin)"
             .. " while true do self.a = open(1) break end fail(\"x\") end"
-            .. " function fin(takes self): nil if self.a ~= nil then close(self.a) end end end "
+            .. " function D.fin(takes self): nil if self.a ~= nil then close(self.a) end end "
             .. raising,
             "o1 c1 false x"
         },
         {
             "jumpsPast",
-            "local record D a: affine(H, close) constructor(self): affine(D, D.fin)"
+            "local record D a: affine(H, close) end function D.constructor(self): affine(D, D.fin)"
             .. " local i: integer = 0 ::again:: i += 1 if i < 3 then goto again end self.a = open(i) end"
-            .. " function fin(takes self): nil close(self.a) end end"
+            .. " function D.fin(takes self): nil close(self.a) end"
             .. " local d = D() say(\"after\")",
             "o3 after c3"
         }

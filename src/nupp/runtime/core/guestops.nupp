@@ -1,23 +1,24 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const frames = require("nupp.runtime.core.frames")
-const instances = require("nupp.runtime.core.instances")
-const catalog = require("nupp.runtime.core.guestcatalog")
-const context = require("nupp.runtime.core.context")
-const opcodes = require("nupp.runtime.core.chunkopcodes")
-const values = require("nupp.runtime.vm.values")
-const heap = require("nupp.runtime.vm.heap")
-const guestscope = require("nupp.runtime.core.guestscope")
-const threads = require("nupp.runtime.core.threads")
-const stacks = require("nupp.runtime.core.stacks")
-const guesterrors = require("nupp.runtime.core.guesterrors")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const texts = require("nupp.runtime.core.guesttexts")
-const librarytexts = require("nupp.runtime.core.librarytexts")
-const report = require("nupp.runtime.core.guestreport")
-const tables = require("nupp.runtime.core.coretables")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const reload = require("nupp.runtime.core.guestreload")
-const sites = require("nupp.runtime.vm.allocationsites")
+import nupp.runtime.core.frames
+import nupp.runtime.core.framedestinations
+import nupp.runtime.core.instances
+import nupp.runtime.core.context
+import nupp.runtime.vm.values
+import nupp.runtime.vm.heap
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.threads
+import nupp.runtime.core.stacks
+import nupp.runtime.core.guesterrors
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.librarytexts
+import nupp.runtime.core.guestvalues
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestcatalog
+import nupp.runtime.core.chunkopcodes
+import nupp.runtime.core.guesttexts
+import nupp.runtime.core.guestreport
+import nupp.runtime.core.coretables
+import nupp.runtime.core.guestreload
+import nupp.runtime.vm.allocationsites
 
 export const INVALID: uint64 = 4ULL
 export const RESOURCE: uint64 = 5ULL
@@ -43,49 +44,49 @@ export const CALL_FAILED: uint64 = 0ULL
 -- logical frame. Their raw signatures do not authorize arbitrary context data.
 -- The closed producer proves the disjoint mappings and exact checked bodies.
 export function state(ctx: voidptr): uint64
-    return native.load64(ctx, context.STATE)
+    return intrinsics.load64(ctx, context.STATE)
 end
 
 -- The tracing dispatch records the admitted operation before entering its
 -- handler. An empty PC ends attribution while entry or recovery code runs.
 export function allocationSite(ctx: voidptr, frame: voidptr, pc: voidptr): nil
-    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    if native.address(services) == 0ULL then
+    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    if intrinsics.address(services) == 0ULL then
         return
     end
-    local address = native.load64(services, native.fieldOffset<guestscope.Services>("allocationSites"))
+    local address = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("allocationSites"))
     if address == 0ULL then
         return
     end
     @unsafe do
-        local profile = native.pointer(address) as sites.Sites*
-        local operation = sites.current(profile)
-        local at = native.address(pc)
+        local profile = intrinsics.pointer(address) as allocationsites.Sites*
+        local operation = allocationsites.current(profile)
+        local at = intrinsics.address(pc)
         if at == 0ULL then
             operation.record = 0ULL
             return
         end
-        local body = native.load64(frame, native.fieldOffset<frames.Frame>("bodyOwner"))
-        local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+        local body = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("bodyOwner"))
+        local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
         local offset = at - code
-        local count = native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))
+        local count = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("instructionCount"))
         if body == 0ULL or at < code or offset % INSTRUCTION_BYTES ~= 0ULL or offset // INSTRUCTION_BYTES >= count then
             operation.record = 0ULL
             return
         end
-        local c = native.loadPointer(ctx, context.CATALOG)
-        if native.address(c) == 0ULL then
+        local c = intrinsics.loadPointer(ctx, context.CATALOG)
+        if intrinsics.address(c) == 0ULL then
             operation.record = 0ULL
             return
         end
-        local id = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+        local id = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
         operation.record = body
-        operation.catalogData = native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
-        operation.functionData = catalog.base(c, id)
-        operation.functionId = reload.identity(c, id)
+        operation.catalogData = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+        operation.functionData = guestcatalog.base(c, id)
+        operation.functionId = guestreload.identity(c, id)
         operation.bodyId = id
         operation.pc = offset // INSTRUCTION_BYTES
-        operation.opcode = native.word(native.load8(pc, 0))
+        operation.opcode = intrinsics.word(intrinsics.load8(pc, 0))
     end
 end
 
@@ -95,28 +96,28 @@ export function captureOf(closure: uint64, index: uint64): uint64
     if closure & values.TAG_MASK ~= values.TAG_OBJ then
         return 0ULL
     end
-    local header = native.pointer(closure & values.PAYLOAD)
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE then
+    local header = intrinsics.pointer(closure & values.PAYLOAD)
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE then
         return 0ULL
     end
-    local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+    local length = intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen"))
     if index >= length or index + 1ULL >= length then
         return 0ULL
     end
 
-    return native.load64(header, native.fieldOffset<heap.Header>("auxPtr")) + (index + 1ULL) * 8ULL
+    return intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxPtr")) + (index + 1ULL) * 8ULL
 end
 
 -- The address of capture `index` of the closure `frame` runs, or zero when it
 -- runs none or one with fewer. OWN_CLOSURE is where the frame keeps that closure.
 export function capture(frame: voidptr, index: uint64): uint64
-    local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
-    if index == opcodes.OWN_CLOSURE then
+    local closure = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("closureRoot"))
+    if index == chunkopcodes.OWN_CLOSURE then
         if captureOf(closure, 0ULL) == 0ULL then
             return 0ULL
         end
 
-        return native.address(frame) + native.word(native.fieldOffset<frames.Frame>("closureRoot"))
+        return intrinsics.address(frame) + intrinsics.word(intrinsics.fieldOffset<frames.Frame>("closureRoot"))
     end
 
     return captureOf(closure, index)
@@ -126,10 +127,10 @@ end
 -- names, as a value. A chunk's check keeps the index inside the pool and at an
 -- entry of that kind (chunkadmission).
 export function pooledString(ctx: voidptr, frame: voidptr, index: uint64): uint64
-    local owner = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
-    local entry = catalog.poolEntry(native.loadPointer(ctx, context.CATALOG), owner, index)
+    local owner = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
+    local entry = guestcatalog.poolEntry(intrinsics.loadPointer(ctx, context.CATALOG), owner, index)
 
-    return values.TAG_OBJ | guestscope.stringConstant(ctx, owner, native.load64(native.pointer(entry), 8))
+    return values.TAG_OBJ | guestscope.stringConstant(ctx, owner, intrinsics.load64(intrinsics.pointer(entry), 8))
 end
 
 -- The header of a cell value, or zero: what GetCell and SetCell read and
@@ -138,8 +139,8 @@ export function cellHeader(value: uint64): uint64
     if value & values.TAG_MASK ~= values.TAG_OBJ then
         return 0ULL
     end
-    local header = native.pointer(value & values.PAYLOAD)
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CELL then
+    local header = intrinsics.pointer(value & values.PAYLOAD)
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CELL then
         return 0ULL
     end
 
@@ -147,21 +148,29 @@ export function cellHeader(value: uint64): uint64
 end
 
 export function fail(ctx: voidptr, frame: voidptr, pc: voidptr, status: uint64): nil
-    if native.load64(ctx, context.STATUS) == 0ULL then
-        native.store64(ctx, context.STATUS, status)
-        native.store64(ctx, context.ERROR_OWNER, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
-        local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
-        local address = native.address(pc)
+    if intrinsics.load64(ctx, context.STATUS) == 0ULL then
+        intrinsics.store64(ctx, context.STATUS, status)
+        intrinsics.store64(
+            ctx,
+            context.ERROR_OWNER,
+            intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
+        )
+        local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
+        local address = intrinsics.address(pc)
         local index: uint64 = 0ULL
         if address >= code then
             index = (address - code) // 16ULL
         end
-        native.store64(ctx, context.ERROR_PC, index)
+        intrinsics.store64(ctx, context.ERROR_PC, index)
         -- A limit the core reached ends the program with no Lua error to
         -- report it, so it is named where it was reached.
         if status == RESOURCE then
             allocationSite(ctx, frame, pc)
-            report.resource(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")), index)
+            guestreport.resource(
+                ctx,
+                intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId")),
+                index
+            )
         end
     end
 end
@@ -169,23 +178,23 @@ end
 -- Charge before catalog/instance lookup or frame reservation. Failure records
 -- the original owner/PC once; cleanup neither charges nor overwrites the error.
 export function charge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    if native.load64(ctx, context.STATUS) ~= 0ULL then
+    if intrinsics.load64(ctx, context.STATUS) ~= 0ULL then
         return 0ULL
     end
-    if native.load64(ctx, context.CANCELLED) ~= 0ULL then
+    if intrinsics.load64(ctx, context.CANCELLED) ~= 0ULL then
         fail(ctx, frame, pc, context.CANCELLED_STATUS)
         return 0ULL
     end
-    local remaining = native.load64(ctx, context.REMAINING)
+    local remaining = intrinsics.load64(ctx, context.REMAINING)
     if remaining == 0ULL then
         local status = guestscope.exhaustedBudget(ctx)
         if status == context.QUANTUM_STATUS then
-            native.store64(
+            intrinsics.store64(
                 guestscope.scopeof(ctx),
-                native.fieldOffset<guestscope.Services>("quantumPC"),
-                native.address(pc)
+                intrinsics.fieldOffset<guestscope.Services>("quantumPC"),
+                intrinsics.address(pc)
             )
-            native.store64(ctx, context.STATUS, status)
+            intrinsics.store64(ctx, context.STATUS, status)
             return 0ULL
         elseif status ~= 0ULL then
             fail(ctx, frame, pc, status)
@@ -194,7 +203,7 @@ export function charge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
         return 1ULL
     end
     if remaining ~= context.UNLIMITED then
-        native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        intrinsics.store64(ctx, context.REMAINING, remaining - 1ULL)
     end
 
     return 1ULL
@@ -207,12 +216,12 @@ end
 -- a frame's resume point. The handlers make this check inline
 -- (the step function, nupp.runtime.core.gueststep).
 export function current(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    local s = native.loadPointer(ctx, context.STATE)
-    if native.load64(s, native.fieldOffset<frames.State>("active")) ~= native.address(frame) then
+    local s = intrinsics.loadPointer(ctx, context.STATE)
+    if intrinsics.load64(s, intrinsics.fieldOffset<frames.State>("active")) ~= intrinsics.address(frame) then
         return 0ULL
     end
 
-    return native.load64(frame, native.fieldOffset<frames.Frame>("bodyOwner"))
+    return intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("bodyOwner"))
 end
 
 export function constantPresent(ctx: voidptr, frame: voidptr, pc: voidptr, index: uint64): uint64
@@ -221,7 +230,10 @@ export function constantPresent(ctx: voidptr, frame: voidptr, pc: voidptr, index
         return 0ULL
     end
 
-    if index < native.load64(native.pointer(found), native.fieldOffset<catalog.Function>("constantCount")) then
+    if index < intrinsics.load64(
+        intrinsics.pointer(found),
+        intrinsics.fieldOffset<guestcatalog.Function>("constantCount")
+    ) then
         return 1ULL
     end
 
@@ -233,39 +245,39 @@ export function constant(ctx: voidptr, frame: voidptr, pc: voidptr, index: uint6
     if found == 0ULL then
         return 0ULL
     end
-    local fn = native.pointer(found)
-    if index >= native.load64(fn, native.fieldOffset<catalog.Function>("constantCount")) then
+    local fn = intrinsics.pointer(found)
+    if index >= intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("constantCount")) then
         return 0ULL
     end
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
-    local offset = native.load64(fn, native.fieldOffset<catalog.Function>("constants"))
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+    local offset = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("constants"))
 
-    return native.load64(data, native.index(offset + index * 8ULL))
+    return intrinsics.load64(data, intrinsics.index(offset + index * 8ULL))
 end
 
 -- The first initializer publishes one immediate only after successful root
 -- retirement. A later initializer can observe that committed value once.
 export function moduleValue(ctx: voidptr, frame: voidptr, pc: voidptr, target: uint64): uint64
-    if current(ctx, frame, pc) == 0ULL or native.load64(ctx, context.MODULE_ORDINAL) ~= 1ULL then
+    if current(ctx, frame, pc) == 0ULL or intrinsics.load64(ctx, context.MODULE_ORDINAL) ~= 1ULL then
         return 0ULL
     end
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
-    if native.load64(data, native.fieldOffset<catalog.DescriptorV1>("version")) ~= 2ULL
-        or native.load64(data, native.fieldOffset<catalog.Descriptor>("moduleCount")) ~= 2ULL
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+    if intrinsics.load64(data, intrinsics.fieldOffset<guestcatalog.DescriptorV1>("version")) ~= 2ULL
+        or intrinsics.load64(data, intrinsics.fieldOffset<guestcatalog.Descriptor>("moduleCount")) ~= 2ULL
     then
         return 0ULL
     end
-    local offset = native.load64(data, native.fieldOffset<catalog.Descriptor>("modules"))
-    if target ~= native.load64(data, native.index(offset)) then
+    local offset = intrinsics.load64(data, intrinsics.fieldOffset<guestcatalog.Descriptor>("modules"))
+    if target ~= intrinsics.load64(data, intrinsics.index(offset)) then
         return 0ULL
     end
-    local world = native.loadPointer(ctx, context.WORLD)
-    if native.load64(world, native.fieldOffset<instances.World>("modulePhase")) ~= 1ULL then
+    local world = intrinsics.loadPointer(ctx, context.WORLD)
+    if intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("modulePhase")) ~= 1ULL then
         return 0ULL
     end
-    local value = native.load64(world, native.fieldOffset<instances.World>("moduleValue"))
+    local value = intrinsics.load64(world, intrinsics.fieldOffset<instances.World>("moduleValue"))
     if value ~= values.TRUE and value ~= values.FALSE and value ~= values.NIL then
         return 0ULL
     end
@@ -278,26 +290,26 @@ export function closure(ctx: voidptr, frame: voidptr, pc: voidptr, target: uint6
     if parent == 0ULL then
         return 0ULL
     end
-    local c = native.loadPointer(ctx, context.CATALOG)
-    if target >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    if target >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
         return 0ULL
     end
-    local fn = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(target * native.sizeOf<catalog.Function>())
+    local fn = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
+        intrinsics.index(target * intrinsics.sizeOf<guestcatalog.Function>())
     )
-    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION
-        or native.load64(
+    if intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("kind")) ~= guestcatalog.FUNCTION
+        or intrinsics.load64(
             fn,
-            native.fieldOffset<catalog.Function>("parentPlusOne")
-        ) ~= native.load64(frame, native.fieldOffset<frames.Frame>("functionId")) + 1ULL
+            intrinsics.fieldOffset<guestcatalog.Function>("parentPlusOne")
+        ) ~= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId")) + 1ULL
     then
         return 0ULL
     end
 
     return instances.create(
-        native.loadPointer(ctx, context.REGISTRY),
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("targets")),
+        intrinsics.loadPointer(ctx, context.REGISTRY),
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("targets")),
         target
     )
 end
@@ -309,9 +321,9 @@ const CLOSURE_VERSION: uint64 = 7ULL
 -- first slot holds its target as an integer immediate and whose remaining slots
 -- hold its captures.
 export function heapClosures(ctx: voidptr): uint64
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
-    if native.load64(data, native.fieldOffset<catalog.Descriptor>("version")) >= CLOSURE_VERSION then
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+    if intrinsics.load64(data, intrinsics.fieldOffset<guestcatalog.Descriptor>("version")) >= CLOSURE_VERSION then
         return 1ULL
     end
 
@@ -323,19 +335,19 @@ export function closureTarget(ctx: voidptr, frame: voidptr, pc: voidptr, target:
     if current(ctx, frame, pc) == 0ULL then
         return 0ULL
     end
-    local c = native.loadPointer(ctx, context.CATALOG)
-    if target >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    if target >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
         return 0ULL
     end
-    local fn = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(target * native.sizeOf<catalog.Function>())
+    local fn = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
+        intrinsics.index(target * intrinsics.sizeOf<guestcatalog.Function>())
     )
-    if native.load64(fn, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION
-        or native.load64(
+    if intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("kind")) ~= guestcatalog.FUNCTION
+        or intrinsics.load64(
             fn,
-            native.fieldOffset<catalog.Function>("parentPlusOne")
-        ) ~= native.load64(frame, native.fieldOffset<frames.Frame>("functionId")) + 1ULL
+            intrinsics.fieldOffset<guestcatalog.Function>("parentPlusOne")
+        ) ~= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId")) + 1ULL
     then
         return 0ULL
     end
@@ -353,7 +365,7 @@ export function collectedClosure(
     captures: uint64,
     target: uint64
 ): uint64
-    local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    local count = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
     if heapClosures(ctx) ~= 1ULL then
         local handle: uint64 = 0ULL
         if base < count and captures == 0ULL then
@@ -376,12 +388,18 @@ export function collectedClosure(
     end
     -- Slot 0 holds the target as an integer immediate; captures follow.
     local header = guestscope.allocate(ctx, heap.KIND_CLOSURE, captures + 1ULL)
-    local body = native.pointer(native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr")))
-    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
-    native.store64(body, 0, values.TAG_INTEGER | target)
+    local body = intrinsics.pointer(
+        intrinsics.load64(intrinsics.pointer(header), intrinsics.fieldOffset<heap.Header>("auxPtr"))
+    )
+    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+    intrinsics.store64(body, 0, values.TAG_INTEGER | target)
     local i: uint64 = 1ULL
     while i <= captures do
-        native.store64(body, native.index(i * 8ULL), native.load64(window, native.index((base + i) * 8ULL)))
+        intrinsics.store64(
+            body,
+            intrinsics.index(i * 8ULL),
+            intrinsics.load64(window, intrinsics.index((base + i) * 8ULL))
+        )
         i = i + 1ULL
     end
     guestscope.initialized(ctx, header)
@@ -394,13 +412,16 @@ export function heapTarget(callee: uint64): uint64
     if callee & values.TAG_MASK ~= values.TAG_OBJ then
         return 0ULL
     end
-    local header = native.pointer(callee & values.PAYLOAD)
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE
-        or native.load64(header, native.fieldOffset<heap.Header>("auxLen")) == 0ULL
+    local header = intrinsics.pointer(callee & values.PAYLOAD)
+    if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE
+        or intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen")) == 0ULL
     then
         return 0ULL
     end
-    local first = native.load64(native.pointer(native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))), 0)
+    local first = intrinsics.load64(
+        intrinsics.pointer(intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxPtr"))),
+        0
+    )
 
     return (first & values.PAYLOAD) + 1ULL
 end
@@ -418,31 +439,31 @@ export function inlines(
     count: uint64,
     bytes: uint64
 ): uint64
-    local remaining = native.load64(ctx, context.REMAINING)
-    if native.load64(ctx, context.STATUS) ~= 0ULL
-        or native.load64(ctx, context.CANCELLED) ~= 0ULL
+    local remaining = intrinsics.load64(ctx, context.REMAINING)
+    if intrinsics.load64(ctx, context.STATUS) ~= 0ULL
+        or intrinsics.load64(ctx, context.CANCELLED) ~= 0ULL
         or remaining == 0ULL
-        or native.load64(
-            native.loadPointer(ctx, context.SERVICE_SCOPE),
-            native.fieldOffset<guestscope.Services>("breakpointcount")
+        or intrinsics.load64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<guestscope.Services>("breakpointcount")
         ) ~= 0ULL
     then
         return 0ULL
     end
-    local c = native.loadPointer(ctx, context.CATALOG)
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
     local called = heapTarget(callee)
     if called == 0ULL
         or called ~= target + 1ULL
-        and reload.identity(c, called - 1ULL) ~= reload.identity(c, target)
-        and not catalog.versionOf(c, target, called)
-        or reload.body(c, target) ~= body
+        and guestreload.identity(c, called - 1ULL) ~= guestreload.identity(c, target)
+        and not guestcatalog.versionOf(c, target, called)
+        or guestreload.body(c, target) ~= body
         or threads.wrapped(callee) ~= 0ULL
-        or not frames.fits(native.loadPointer(ctx, context.STATE), count, bytes)
+        or not frames.fits(intrinsics.loadPointer(ctx, context.STATE), count, bytes)
     then
         return 0ULL
     end
     if remaining ~= context.UNLIMITED then
-        native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        intrinsics.store64(ctx, context.REMAINING, remaining - 1ULL)
     end
 
     return 1ULL
@@ -462,16 +483,20 @@ end
 -- site takes as given or as any value. The counts may differ: as Lua calls,
 -- extra arguments are dropped and missing ones are nil.
 local function compatibleSignatures(c: voidptr, site: uint64, callee: uint64): uint64
-    local records = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures"))
-    local a = native.offset(records, native.index(site * native.sizeOf<catalog.Signature>()))
-    local b = native.offset(records, native.index(callee * native.sizeOf<catalog.Signature>()))
-    local wanted = native.load64(a, native.fieldOffset<catalog.Signature>("resultKind"))
-    local given = native.load64(b, native.fieldOffset<catalog.Signature>("resultKind"))
+    local records = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("signatures"))
+    local a = intrinsics.offset(records, intrinsics.index(site * intrinsics.sizeOf<guestcatalog.Signature>()))
+    local b = intrinsics.offset(records, intrinsics.index(callee * intrinsics.sizeOf<guestcatalog.Signature>()))
+    local wanted = intrinsics.load64(a, intrinsics.fieldOffset<guestcatalog.Signature>("resultKind"))
+    local given = intrinsics.load64(b, intrinsics.fieldOffset<guestcatalog.Signature>("resultKind"))
     -- Values are tagged, so a result is whatever the callee gives: a site
     -- typed for nil takes any (a function of no annotated results passed as
     -- `function(T): nil`), and a callee that gives any value is checked where
     -- its result is used.
-    if wanted ~= catalog.VALUE and wanted ~= catalog.NIL and given ~= catalog.VALUE and wanted ~= given then
+    if wanted ~= guestcatalog.VALUE
+        and wanted ~= guestcatalog.NIL
+        and given ~= guestcatalog.VALUE
+        and wanted ~= given
+    then
         return 0ULL
     end
 
@@ -484,8 +509,11 @@ const ARGUMENT_KIND_SHIFT: uint64 = 8ULL
 const ARGUMENT_POSITION_MASK: uint64 = 255ULL
 
 local function argumentRefused(ctx: voidptr): boolean
-    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    return native.load64(services, native.fieldOffset<guestscope.Services>("fault")) == guestscope.FAULT_ARGUMENT
+    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    return intrinsics.load64(
+        services,
+        intrinsics.fieldOffset<guestscope.Services>("fault")
+    ) == guestscope.FAULT_ARGUMENT
 end
 
 -- What a call that knows no callee names as its function.
@@ -507,18 +535,18 @@ const CALL_PLAN: int64 = 56
 
 -- The signature record of callee `actual`.
 local function calleeSignature(c: voidptr, actual: uint64): voidptr
-    local target = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(actual * native.sizeOf<catalog.Function>())
+    local target = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
+        intrinsics.index(actual * intrinsics.sizeOf<guestcatalog.Function>())
     )
 
-    return native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
-        native.index(
-            native.load64(
+    return intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("signatures")),
+        intrinsics.index(
+            intrinsics.load64(
                 target,
-                native.fieldOffset<catalog.Function>("signature")
-            ) * native.sizeOf<catalog.Signature>()
+                intrinsics.fieldOffset<guestcatalog.Function>("signature")
+            ) * intrinsics.sizeOf<guestcatalog.Signature>()
         )
     )
 end
@@ -542,65 +570,68 @@ local function admit(
     local wanted = counts >> 32ULL
     -- The calling handler has checked its frame (current), whose record
     -- this is.
-    local found = native.load64(frame, native.fieldOffset<frames.Frame>("bodyOwner"))
+    local found = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("bodyOwner"))
     if found == 0ULL or nargs > 63ULL or wanted == 0ULL or wanted > frames.MAX_RESULTS then
         return 0ULL
     end
-    local fn = native.pointer(found)
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local count = native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
-    local nv = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    local fn = intrinsics.pointer(found)
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local count = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count"))
+    local nv = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
     -- A dynamic call (v8) carries the absent hint and resolves its callee here.
-    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
-    local heaped = native.load64(data, native.fieldOffset<catalog.Descriptor>("version")) >= CLOSURE_VERSION
+    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+    local heaped = intrinsics.load64(
+        data,
+        intrinsics.fieldOffset<guestcatalog.Descriptor>("version")
+    ) >= CLOSURE_VERSION
     local dynamic = hint == ANY_CALLEE and heaped
     if hint >= count and not dynamic or base >= nv - 1ULL or nargs > nv - base - 1ULL then
         return 0ULL
     end
     local index = (
-        native.address(pc) - native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+        intrinsics.address(pc) - intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
     ) >> INSTRUCTION_SHIFT
-    local contract = catalog.callsite(c, fn, index)
+    local contract = guestcatalog.callsite(c, fn, index)
     if contract == 0ULL then
         return 0ULL
     end
-    local call = native.pointer(contract)
-    if native.load64(call, native.fieldOffset<catalog.Callsite>("target")) ~= hint
-        or native.load64(call, native.fieldOffset<catalog.Callsite>("argumentBase")) ~= base
-        or native.load64(call, native.fieldOffset<catalog.Callsite>("argumentCount")) ~= nargs
-        and native.load64(call, native.fieldOffset<catalog.Callsite>("spread")) ~= 1ULL
-        or native.load64(call, native.fieldOffset<catalog.Callsite>("argumentCount")) > nargs
-        or native.load64(call, native.fieldOffset<catalog.Callsite>("wanted")) ~= wanted
-        or native.load64(call, native.fieldOffset<catalog.Callsite>("resultSlot")) ~= base + 1ULL
-        or native.load64(call, native.fieldOffset<catalog.Callsite>("resumePC")) ~= index + 1ULL
+    local call = intrinsics.pointer(contract)
+    if intrinsics.load64(call, intrinsics.fieldOffset<guestcatalog.Callsite>("target")) ~= hint
+        or intrinsics.load64(call, intrinsics.fieldOffset<guestcatalog.Callsite>("argumentBase")) ~= base
+        or intrinsics.load64(call, intrinsics.fieldOffset<guestcatalog.Callsite>("argumentCount")) ~= nargs
+        and intrinsics.load64(call, intrinsics.fieldOffset<guestcatalog.Callsite>("spread")) ~= 1ULL
+        or intrinsics.load64(call, intrinsics.fieldOffset<guestcatalog.Callsite>("argumentCount")) > nargs
+        or intrinsics.load64(call, intrinsics.fieldOffset<guestcatalog.Callsite>("wanted")) ~= wanted
+        or intrinsics.load64(call, intrinsics.fieldOffset<guestcatalog.Callsite>("resultSlot")) ~= base + 1ULL
+        or intrinsics.load64(call, intrinsics.fieldOffset<guestcatalog.Callsite>("resumePC")) ~= index + 1ULL
     then
         return 0ULL
     end
-    local targets = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("targets"))
+    local targets = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("targets"))
     local resolved: uint64 = 0ULL
     if heaped then
         resolved = heapTarget(callee)
     else
-        resolved = instances.resolve(native.loadPointer(ctx, context.REGISTRY), targets, callee)
+        resolved = instances.resolve(intrinsics.loadPointer(ctx, context.REGISTRY), targets, callee)
     end
     if resolved == 0ULL or resolved > count then
         return 0ULL
     end
     local actual = resolved - 1ULL
     if not dynamic and actual ~= hint then
-        if not heaped or reload.identity(c, actual) ~= reload.identity(c, hint) then
+        if not heaped or guestreload.identity(c, actual) ~= guestreload.identity(c, hint) then
             return 0ULL
         end
         -- The static site's contract names the signature of its own version.
         actual = hint
     end
-    local target = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(actual * native.sizeOf<catalog.Function>())
+    local target = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
+        intrinsics.index(actual * intrinsics.sizeOf<guestcatalog.Function>())
     )
-    local siteSignature = native.load64(call, native.fieldOffset<catalog.Callsite>("signature"))
-    local signatureId = native.load64(target, native.fieldOffset<catalog.Function>("signature"))
-    if native.load64(target, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION then
+    local siteSignature = intrinsics.load64(call, intrinsics.fieldOffset<guestcatalog.Callsite>("signature"))
+    local signatureId = intrinsics.load64(target, intrinsics.fieldOffset<guestcatalog.Function>("signature"))
+    if intrinsics.load64(target, intrinsics.fieldOffset<guestcatalog.Function>("kind")) ~= guestcatalog.FUNCTION then
         return 0ULL
     end
     -- A dynamic call's site may see the callee through erased type
@@ -617,10 +648,10 @@ local function admit(
     -- arguments as those results run to, as Lua's does: missing parameters are
     -- nil and extra arguments are dropped, as for a dynamic call. The kinds
     -- prepare checks still hold of every parameter.
-    local spread = native.load64(call, native.fieldOffset<catalog.Callsite>("spread")) == 1ULL
+    local spread = intrinsics.load64(call, intrinsics.fieldOffset<guestcatalog.Callsite>("spread")) == 1ULL
     -- A variadic callee's last parameter is its pack of extra arguments.
-    local declared = native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
-    if native.load64(signature, native.fieldOffset<catalog.Signature>("variadic")) == 1ULL then
+    local declared = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameterCount"))
+    if intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("variadic")) == 1ULL then
         if nargs < declared - 1ULL and not dynamic and not spread then
             return 0ULL
         end
@@ -628,18 +659,18 @@ local function admit(
         return 0ULL
     end
 
-    return reload.body(c, actual) + 1ULL
+    return guestreload.body(c, actual) + 1ULL
 end
 
 -- Where a call at `pc` is kept in the scope's call cache, or 0 when there
 -- is none.
 local function cachedCall(ctx: voidptr, pc: voidptr): uint64
-    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    local calls = native.load64(services, native.fieldOffset<guestscope.Services>("calls"))
+    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    local calls = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("calls"))
     if calls == 0ULL then
         return 0ULL
     end
-    local slot = (native.address(pc) >> INSTRUCTION_SHIFT) & (guestscope.CALL_SLOTS - 1ULL)
+    local slot = (intrinsics.address(pc) >> INSTRUCTION_SHIFT) & (guestscope.CALL_SLOTS - 1ULL)
 
     return calls + slot * guestscope.CALL_BYTES
 end
@@ -647,32 +678,32 @@ end
 -- Call at a guest safe point. Cached plans describe the body current when
 -- they were cached. Active frames retain their own original plan and PC.
 export function replaceBodies(ctx: voidptr, changes: voidptr, bytes: uint64, preview: boolean): boolean
-    local c = native.loadPointer(ctx, context.CATALOG)
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
     -- Only the initial executable may publish a route. Admission of a binary
     -- chunk alone grants neither the right to patch nor a way to patch the
     -- executable that admitted it.
-    local s = native.loadPointer(ctx, context.STATE)
-    local frame = native.load64(s, native.fieldOffset<frames.State>("active"))
+    local s = intrinsics.loadPointer(ctx, context.STATE)
+    local frame = intrinsics.load64(s, intrinsics.fieldOffset<frames.State>("active"))
     if frame == 0ULL
-        or native.load64(
-            native.pointer(frame),
-            native.fieldOffset<frames.Frame>("functionId")
-        ) >= catalog.initialOwners(c)
+        or intrinsics.load64(
+            intrinsics.pointer(frame),
+            intrinsics.fieldOffset<frames.Frame>("functionId")
+        ) >= guestcatalog.initialOwners(c)
     then
         return false
     end
-    if not reload.apply(c, changes, bytes, preview) then
+    if not guestreload.apply(c, changes, bytes, preview) then
         return false
     end
     if preview then
         return true
     end
-    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    local calls = native.load64(services, native.fieldOffset<guestscope.Services>("calls"))
+    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    local calls = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("calls"))
     if calls ~= 0ULL then
         local i: uint64 = 0ULL
         while i < guestscope.CALL_SLOTS do
-            native.store64(native.pointer(calls + i * guestscope.CALL_BYTES), CALL_PC, 0ULL)
+            intrinsics.store64(intrinsics.pointer(calls + i * guestscope.CALL_BYTES), CALL_PC, 0ULL)
             i = i + 1ULL
         end
     end
@@ -701,8 +732,8 @@ export function prepare(
     local nargs = counts & 0xffffffffULL
     local entry = cachedCall(ctx, pc)
     local target = heapTarget(callee)
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
     local fixed: uint64 = 0ULL
     local kinds: uint64 = 0ULL
     -- The callee's info and plan rows, as addresses.
@@ -710,16 +741,16 @@ export function prepare(
     local planAt: uint64 = 0ULL
     local hit = false
     if entry ~= 0ULL and target ~= 0ULL then
-        local cached = native.pointer(entry)
-        if native.load64(cached, CALL_PC) == native.address(pc)
-            and native.load64(cached, CALL_TARGET) == target
-            and native.load64(cached, CALL_COUNTS) == counts
+        local cached = intrinsics.pointer(entry)
+        if intrinsics.load64(cached, CALL_PC) == intrinsics.address(pc)
+            and intrinsics.load64(cached, CALL_TARGET) == target
+            and intrinsics.load64(cached, CALL_COUNTS) == counts
         then
             hit = true
-            fixed = native.load64(cached, CALL_FIXED)
-            kinds = native.load64(cached, CALL_KINDS)
-            infoAt = native.load64(cached, CALL_INFO)
-            planAt = native.load64(cached, CALL_PLAN)
+            fixed = intrinsics.load64(cached, CALL_FIXED)
+            kinds = intrinsics.load64(cached, CALL_KINDS)
+            infoAt = intrinsics.load64(cached, CALL_INFO)
+            planAt = intrinsics.load64(cached, CALL_PLAN)
         end
     end
     if not hit then
@@ -729,56 +760,56 @@ export function prepare(
         end
         local actual = resolved - 1ULL
         local signature = calleeSignature(c, actual)
-        fixed = native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
-        local variadic = native.load64(signature, native.fieldOffset<catalog.Signature>("variadic"))
+        fixed = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameterCount"))
+        local variadic = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("variadic"))
         if variadic == 1ULL then
             fixed = fixed - 1ULL
         end
-        kinds = native.load64(signature, native.fieldOffset<catalog.Signature>("parameters"))
-        infoAt = native.load64(
+        kinds = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameters"))
+        infoAt = intrinsics.load64(
             c,
-            native.fieldOffset<catalog.Catalog>("infos")
-        ) + actual * native.sizeOf<frames.FunctionInfo>()
-        planAt = native.load64(
+            intrinsics.fieldOffset<guestcatalog.Catalog>("infos")
+        ) + actual * intrinsics.sizeOf<frames.FunctionInfo>()
+        planAt = intrinsics.load64(
             c,
-            native.fieldOffset<catalog.Catalog>("plans")
-        ) + actual * native.sizeOf<frames.WindowPlan>()
+            intrinsics.fieldOffset<guestcatalog.Catalog>("plans")
+        ) + actual * intrinsics.sizeOf<frames.WindowPlan>()
         -- Only a heap closure's id is a function of the callee alone.
         if entry ~= 0ULL and resolved == target and heapClosures(ctx) == 1ULL then
-            local cached = native.pointer(entry)
-            native.store64(cached, CALL_PC, native.address(pc))
-            native.store64(cached, CALL_TARGET, target)
-            native.store64(cached, CALL_COUNTS, counts)
-            native.store64(cached, CALL_FIXED, fixed)
-            native.store64(cached, CALL_KINDS, kinds)
-            native.store64(cached, CALL_VARIADIC, variadic)
-            native.store64(cached, CALL_INFO, infoAt)
-            native.store64(cached, CALL_PLAN, planAt)
+            local cached = intrinsics.pointer(entry)
+            intrinsics.store64(cached, CALL_PC, intrinsics.address(pc))
+            intrinsics.store64(cached, CALL_TARGET, target)
+            intrinsics.store64(cached, CALL_COUNTS, counts)
+            intrinsics.store64(cached, CALL_FIXED, fixed)
+            intrinsics.store64(cached, CALL_KINDS, kinds)
+            intrinsics.store64(cached, CALL_VARIADIC, variadic)
+            intrinsics.store64(cached, CALL_INFO, infoAt)
+            intrinsics.store64(cached, CALL_PLAN, planAt)
         end
     end
-    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
     local at: uint64 = 0ULL
     while at < fixed do
-        local kind = native.load64(data, native.index(kinds + at * 8ULL))
+        local kind = intrinsics.load64(data, intrinsics.index(kinds + at * 8ULL))
         -- A parameter past the arguments given is nil.
         local value = values.NIL
         if at < nargs then
-            value = native.load64(window, native.index((base + 1ULL + at) * 8ULL))
+            value = intrinsics.load64(window, intrinsics.index((base + 1ULL + at) * 8ULL))
         end
         -- A VALUE parameter takes any value, so it needs no check.
-        if kind ~= catalog.VALUE and catalog.scalar(kind, value) == 0ULL then
+        if kind ~= guestcatalog.VALUE and guestcatalog.scalar(kind, value) == 0ULL then
             guesterrors.fault(ctx, guestscope.FAULT_ARGUMENT, value, (kind << ARGUMENT_KIND_SHIFT) | (at + 1ULL))
             return 0ULL
         end
         at = at + 1ULL
     end
-    local info = native.pointer(infoAt)
-    local plan = native.pointer(planAt)
-    local s = native.loadPointer(ctx, context.STATE)
+    local info = intrinsics.pointer(infoAt)
+    local plan = intrinsics.pointer(planAt)
+    local s = intrinsics.loadPointer(ctx, context.STATE)
     local child = frames.prepareFixed(s, frame, info, callee, base, nargs, base + 1ULL, plan)
     -- No room for the frame: its stack grows a chunk.
     if child == 0ULL
-        and stacks.grow(s, native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
+        and stacks.grow(s, intrinsics.load64(plan, intrinsics.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
     then
         child = frames.prepareFixed(s, frame, info, callee, base, nargs, base + 1ULL, plan)
     end
@@ -792,50 +823,56 @@ end
 -- it (guestreload.sameConvention), so no argument is checked here. Answers 0 on
 -- refusal: any other callee, or no room for the frame.
 export function prepareTyped(ctx: voidptr, frame: voidptr, pc: voidptr, callee: uint64, target: uint64): uint64
-    local c = native.loadPointer(ctx, context.CATALOG)
-    if target >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    if target >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
         return 0ULL
     end
     local resolved = heapTarget(callee)
     -- A program can give the name its caller read a generic by another value. The
     -- version then calls that, from the instruction after its first.
-    local replaced = catalog.isVersion(c, target) and not catalog.versionOf(c, target, resolved)
+    local replaced = guestcatalog.isVersion(c, target) and not guestcatalog.versionOf(c, target, resolved)
     if not replaced
         and (
             resolved == 0ULL
             or resolved ~= target + 1ULL
-            and reload.identity(c, resolved - 1ULL) ~= reload.identity(c, target)
-            and not catalog.versionOf(c, target, resolved)
+            and guestreload.identity(c, resolved - 1ULL) ~= guestreload.identity(c, target)
+            and not guestcatalog.versionOf(c, target, resolved)
         )
     then
         return 0ULL
     end
-    local actual = reload.body(c, target)
-    local info = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
-        native.index(actual * native.sizeOf<frames.FunctionInfo>())
+    local actual = guestreload.body(c, target)
+    local info = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("infos")),
+        intrinsics.index(actual * intrinsics.sizeOf<frames.FunctionInfo>())
     )
-    local plan = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
-        native.index(actual * native.sizeOf<frames.WindowPlan>())
+    local plan = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("plans")),
+        intrinsics.index(actual * intrinsics.sizeOf<frames.WindowPlan>())
     )
-    local entry = catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
+    local entry = guestcatalog.typedEntry(
+        intrinsics.loadPointer(info, intrinsics.fieldOffset<frames.FunctionInfo>("code"))
+    )
     if entry == 0ULL then
         return 0ULL
     end
     if replaced then
         entry = 1ULL
     end
-    local s = native.loadPointer(ctx, context.STATE)
+    local s = intrinsics.loadPointer(ctx, context.STATE)
     local child = frames.prepareTyped(s, frame, info, plan, callee, pc, entry)
     -- No room for the frame: its stack grows a chunk.
     if child == 0ULL
-        and stacks.grow(s, native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
+        and stacks.grow(s, intrinsics.load64(plan, intrinsics.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
     then
         child = frames.prepareTyped(s, frame, info, plan, callee, pc, entry)
     end
     if replaced and child ~= 0ULL then
-        native.store64(native.loadPointer(native.pointer(child), native.fieldOffset<frames.Frame>("values")), 0, callee)
+        intrinsics.store64(
+            intrinsics.loadPointer(intrinsics.pointer(child), intrinsics.fieldOffset<frames.Frame>("values")),
+            0,
+            callee
+        )
     end
 
     return child
@@ -846,7 +883,7 @@ end
 export function typedRefused(ctx: voidptr, frame: voidptr, pc: voidptr, callee: uint64): nil
     if heapTarget(callee) == 0ULL then
         fail(ctx, frame, pc, INVALID)
-    elseif texts.overflow(ctx) == 1ULL then
+    elseif guesttexts.overflow(ctx) == 1ULL then
         fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
     else
         fail(ctx, frame, pc, RESOURCE)
@@ -864,43 +901,43 @@ export function packVarargs(
     base: uint64,
     nargs: uint64
 ): uint64
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local id = native.load64(child, native.fieldOffset<frames.Frame>("functionId"))
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local id = intrinsics.load64(child, intrinsics.fieldOffset<frames.Frame>("functionId"))
     -- The call cache entry prepare left for this call, when it is this
     -- callee's, says whether it is variadic without its signature.
     local entry = cachedCall(ctx, pc)
     if entry ~= 0ULL
-        and native.load64(native.pointer(entry), CALL_PC) == native.address(pc)
-        and native.load64(native.pointer(entry), CALL_TARGET) == id + 1ULL
-        and native.load64(native.pointer(entry), CALL_VARIADIC) ~= 1ULL
+        and intrinsics.load64(intrinsics.pointer(entry), CALL_PC) == intrinsics.address(pc)
+        and intrinsics.load64(intrinsics.pointer(entry), CALL_TARGET) == id + 1ULL
+        and intrinsics.load64(intrinsics.pointer(entry), CALL_VARIADIC) ~= 1ULL
     then
         return 1ULL
     end
-    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+    if id >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
         return 0ULL
     end
-    local record = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(id * native.sizeOf<catalog.Function>())
+    local record = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
+        intrinsics.index(id * intrinsics.sizeOf<guestcatalog.Function>())
     )
-    local signature = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
-        native.index(
-            native.load64(
+    local signature = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("signatures")),
+        intrinsics.index(
+            intrinsics.load64(
                 record,
-                native.fieldOffset<catalog.Function>("signature")
-            ) * native.sizeOf<catalog.Signature>()
+                intrinsics.fieldOffset<guestcatalog.Function>("signature")
+            ) * intrinsics.sizeOf<guestcatalog.Signature>()
         )
     )
-    if native.load64(signature, native.fieldOffset<catalog.Signature>("variadic")) ~= 1ULL then
+    if intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("variadic")) ~= 1ULL then
         return 1ULL
     end
-    local declared = native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
+    local declared = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameterCount"))
     local fixed = declared - 1ULL
-    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
     local pack = guestscope.newTable(ctx)
-    local slots = native.loadPointer(child, native.fieldOffset<frames.Frame>("values"))
-    native.store64(slots, native.index(declared * 8ULL), values.TAG_OBJ | pack)
+    local slots = intrinsics.loadPointer(child, intrinsics.fieldOffset<frames.Frame>("values"))
+    intrinsics.store64(slots, intrinsics.index(declared * 8ULL), values.TAG_OBJ | pack)
     -- A dynamic call may give fewer than the fixed ones: then none extra.
     local count: uint64 = 0ULL
     if nargs > fixed then
@@ -909,7 +946,7 @@ export function packVarargs(
     guestmeta.tableSet(ctx, pack, values.TAG_INTEGER, values.TAG_INTEGER | count)
     local k: uint64 = 0ULL
     while k < count do
-        local value = native.load64(window, native.index((base + 1ULL + fixed + k) * 8ULL))
+        local value = intrinsics.load64(window, intrinsics.index((base + 1ULL + fixed + k) * 8ULL))
         guestmeta.tableSet(ctx, pack, values.TAG_INTEGER | (k + 1ULL), value)
         k = k + 1ULL
     end
@@ -941,31 +978,31 @@ export function appendSpread(
     count: uint64,
     given: uint64
 ): uint64
-    local s = native.loadPointer(ctx, context.STATE)
-    local child = native.loadPointer(s, native.fieldOffset<frames.State>("active"))
-    if native.load64(child, native.fieldOffset<frames.Frame>("previous")) ~= native.address(frame) then
+    local s = intrinsics.loadPointer(ctx, context.STATE)
+    local child = intrinsics.loadPointer(s, intrinsics.fieldOffset<frames.State>("active"))
+    if intrinsics.load64(child, intrinsics.fieldOffset<frames.Frame>("previous")) ~= intrinsics.address(frame) then
         return 0ULL
     end
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local id = native.load64(child, native.fieldOffset<frames.Frame>("functionId"))
-    if id >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local id = intrinsics.load64(child, intrinsics.fieldOffset<frames.Frame>("functionId"))
+    if id >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
         return 0ULL
     end
-    local record = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(id * native.sizeOf<catalog.Function>())
+    local record = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
+        intrinsics.index(id * intrinsics.sizeOf<guestcatalog.Function>())
     )
-    local signature = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
-        native.index(
-            native.load64(
+    local signature = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("signatures")),
+        intrinsics.index(
+            intrinsics.load64(
                 record,
-                native.fieldOffset<catalog.Function>("signature")
-            ) * native.sizeOf<catalog.Signature>()
+                intrinsics.fieldOffset<guestcatalog.Function>("signature")
+            ) * intrinsics.sizeOf<guestcatalog.Signature>()
         )
     )
-    local declared = native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
-    if native.load64(signature, native.fieldOffset<catalog.Signature>("variadic")) ~= 1ULL then
+    local declared = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameterCount"))
+    if intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("variadic")) ~= 1ULL then
         if declared > given then
             return 0ULL
         end
@@ -974,12 +1011,12 @@ export function appendSpread(
     if declared - 1ULL > given then
         return 0ULL
     end
-    local slots = native.loadPointer(child, native.fieldOffset<frames.Frame>("values"))
-    local pack = native.load64(slots, native.index(declared * 8ULL)) & values.PAYLOAD
-    local n = native.word(guestvalues.intvalue(tables.get(pack, values.TAG_INTEGER)))
+    local slots = intrinsics.loadPointer(child, intrinsics.fieldOffset<frames.Frame>("values"))
+    local pack = intrinsics.load64(slots, intrinsics.index(declared * 8ULL)) & values.PAYLOAD
+    local n = intrinsics.word(guestvalues.intvalue(coretables.get(pack, values.TAG_INTEGER)))
     local k: uint64 = 0ULL
     while k < count do
-        local value = tables.get(source, values.TAG_INTEGER | (from + k + 1ULL))
+        local value = coretables.get(source, values.TAG_INTEGER | (from + k + 1ULL))
         guestmeta.tableSet(ctx, pack, values.TAG_INTEGER | (n + k + 1ULL), value)
         k = k + 1ULL
     end
@@ -993,14 +1030,17 @@ export function result(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64)
     if found == 0ULL then
         return 0ULL
     end
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local id = native.load64(native.pointer(found), native.fieldOffset<catalog.Function>("signature"))
-    local signature = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
-        native.index(id * native.sizeOf<catalog.Signature>())
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local id = intrinsics.load64(intrinsics.pointer(found), intrinsics.fieldOffset<guestcatalog.Function>("signature"))
+    local signature = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("signatures")),
+        intrinsics.index(id * intrinsics.sizeOf<guestcatalog.Signature>())
     )
 
-    return catalog.scalar(native.load64(signature, native.fieldOffset<catalog.Signature>("resultKind")), value)
+    return guestcatalog.scalar(
+        intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("resultKind")),
+        value
+    )
 end
 
 -- A return whose value `result` refused. A value its signature does not
@@ -1014,14 +1054,14 @@ export function refuseResult(ctx: voidptr, frame: voidptr, pc: voidptr, value: u
         fail(ctx, frame, pc, INVALID)
         return
     end
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local id = native.load64(native.pointer(found), native.fieldOffset<catalog.Function>("signature"))
-    local signature = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
-        native.index(id * native.sizeOf<catalog.Signature>())
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local id = intrinsics.load64(intrinsics.pointer(found), intrinsics.fieldOffset<guestcatalog.Function>("signature"))
+    local signature = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("signatures")),
+        intrinsics.index(id * intrinsics.sizeOf<guestcatalog.Signature>())
     )
-    local kind = native.load64(signature, native.fieldOffset<catalog.Signature>("resultKind"))
-    guestscope.raise(ctx, texts.checkedResult(ctx, texts.kindText(kind), value), 1ULL)
+    local kind = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("resultKind"))
+    guestscope.raise(ctx, guesttexts.checkedResult(ctx, guesttexts.kindText(kind), value), 1ULL)
     fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 end
 
@@ -1043,7 +1083,7 @@ export function refuseNumber(ctx: voidptr, frame: voidptr, pc: voidptr, reason: 
     elseif reason > UNBOXED_ARGUMENT then
         guestscope.raise(
             ctx,
-            texts.checkedArgument(ctx, reason - UNBOXED_ARGUMENT, librarytexts.TEXT_NUMBER, 0ULL, value),
+            guesttexts.checkedArgument(ctx, reason - UNBOXED_ARGUMENT, librarytexts.TEXT_NUMBER, 0ULL, value),
             1ULL
         )
     elseif reason == UNBOXED_COMPARED then
@@ -1059,7 +1099,7 @@ export function refuseNumber(ctx: voidptr, frame: voidptr, pc: voidptr, reason: 
 end
 
 export function root(ctx: voidptr, frame: voidptr): uint64
-    if native.address(frame) ~= native.load64(ctx, context.ORIGINAL_ROOT) then
+    if intrinsics.address(frame) ~= intrinsics.load64(ctx, context.ORIGINAL_ROOT) then
         return 0ULL
     end
     return 1ULL
@@ -1070,10 +1110,10 @@ export function finish(ctx: voidptr, frame: voidptr, value: uint64): uint64
         return 0ULL
     end
     return frames.finishRoot(
-        native.loadPointer(ctx, context.STATE),
-        native.loadPointer(ctx, context.ROOT_CONTROL),
+        intrinsics.loadPointer(ctx, context.STATE),
+        intrinsics.loadPointer(ctx, context.ROOT_CONTROL),
         frame,
-        native.load64(ctx, context.ROOT_SERIAL),
+        intrinsics.load64(ctx, context.ROOT_SERIAL),
         value
     )
 end
@@ -1081,12 +1121,12 @@ end
 -- The handler at `pc` has already checked its frame (current). The handlers
 -- make this check inline (gueststep); it stays as the rule they follow.
 export function branch(ctx: voidptr, frame: voidptr, pc: voidptr, displacement: int64): uint64
-    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
-    local count = native.load64(frame, native.fieldOffset<frames.Frame>("instructionCount"))
-    local index = (native.address(pc) - code) >> INSTRUCTION_SHIFT
+    local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
+    local count = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("instructionCount"))
+    local index = (intrinsics.address(pc) - code) >> INSTRUCTION_SHIFT
     local target: uint64 = 0ULL
     if displacement >= 0 then
-        local distance = native.word(displacement)
+        local distance = intrinsics.word(displacement)
         if distance >= count - index - 1ULL then
             return 0ULL
         end
@@ -1094,7 +1134,7 @@ export function branch(ctx: voidptr, frame: voidptr, pc: voidptr, displacement: 
     else
         -- Byte encoding bounds displacement to signed32; -(d+1) is safe even
         -- at its minimum. This formulation does not wrap an unsigned address.
-        local distance = native.word(0 - (displacement + 1))
+        local distance = intrinsics.word(0 - (displacement + 1))
         if distance > index then
             return 0ULL
         end
@@ -1107,25 +1147,33 @@ end
 -- Record the source position before a transition can retire its Frame. Failure
 -- handling after that call uses only retained Context and never the old frame.
 export function checkpoint(ctx: voidptr, frame: voidptr, pc: voidptr): nil
-    if native.load64(ctx, context.STATUS) == 0ULL then
-        native.store64(ctx, context.ERROR_OWNER, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
-        native.store64(
+    if intrinsics.load64(ctx, context.STATUS) == 0ULL then
+        intrinsics.store64(
+            ctx,
+            context.ERROR_OWNER,
+            intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
+        )
+        intrinsics.store64(
             ctx,
             context.ERROR_PC,
-            (native.address(pc) - native.load64(frame, native.fieldOffset<frames.Frame>("code"))) >> INSTRUCTION_SHIFT
+            (
+                intrinsics.address(pc) - intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
+            ) >> INSTRUCTION_SHIFT
         )
     end
 end
 
 export function failure(ctx: voidptr, status: uint64): nil
-    if native.load64(ctx, context.STATUS) == 0ULL then
-        native.store64(ctx, context.STATUS, status)
+    if intrinsics.load64(ctx, context.STATUS) == 0ULL then
+        intrinsics.store64(ctx, context.STATUS, status)
     end
 end
 
 export function resume(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     return (
-        (native.address(pc) - native.load64(frame, native.fieldOffset<frames.Frame>("code"))) >> INSTRUCTION_SHIFT
+        (
+            intrinsics.address(pc) - intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
+        ) >> INSTRUCTION_SHIFT
     ) + 1ULL
 end
 
@@ -1143,7 +1191,7 @@ export function metaPrepare(
     resultSlot: uint64
 ): uint64
     local found = current(ctx, frame, pc)
-    local nv = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    local nv = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
     if found == 0ULL
         or base >= nv
         or nargs > nv - base - 1ULL
@@ -1153,55 +1201,55 @@ export function metaPrepare(
         fail(ctx, frame, pc, INVALID)
         return 0ULL
     end
-    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
-    local callee = native.load64(window, native.index(base * 8ULL))
+    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+    local callee = intrinsics.load64(window, intrinsics.index(base * 8ULL))
     local resolved = heapTarget(callee)
-    local c = native.loadPointer(ctx, context.CATALOG)
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
     if heapClosures(ctx) ~= 1ULL
         or resolved == 0ULL
-        or resolved > native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+        or resolved > intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count"))
     then
         guesterrors.fault(ctx, guestscope.FAULT_CALL, callee, values.NIL)
         fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
         return 0ULL
     end
-    local actual = reload.body(c, resolved - 1ULL)
-    local target = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(actual * native.sizeOf<catalog.Function>())
+    local actual = guestreload.body(c, resolved - 1ULL)
+    local target = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
+        intrinsics.index(actual * intrinsics.sizeOf<guestcatalog.Function>())
     )
-    local signature = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
-        native.index(
-            native.load64(
+    local signature = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("signatures")),
+        intrinsics.index(
+            intrinsics.load64(
                 target,
-                native.fieldOffset<catalog.Function>("signature")
-            ) * native.sizeOf<catalog.Signature>()
+                intrinsics.fieldOffset<guestcatalog.Function>("signature")
+            ) * intrinsics.sizeOf<guestcatalog.Signature>()
         )
     )
-    if native.load64(target, native.fieldOffset<catalog.Function>("kind")) ~= catalog.FUNCTION then
+    if intrinsics.load64(target, intrinsics.fieldOffset<guestcatalog.Function>("kind")) ~= guestcatalog.FUNCTION then
         fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
         return 0ULL
     end
     -- As a dynamic call adjusts them: parameters past the arguments are nil,
     -- arguments past the parameters are dropped, and a variadic callee packs
     -- those past its fixed ones.
-    local declared = native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
-    local variadic = native.load64(signature, native.fieldOffset<catalog.Signature>("variadic")) == 1ULL
+    local declared = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameterCount"))
+    local variadic = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("variadic")) == 1ULL
     local fixed = declared
     if variadic then
         fixed = declared - 1ULL
     end
-    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
-    local kinds = native.load64(signature, native.fieldOffset<catalog.Signature>("parameters"))
+    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+    local kinds = intrinsics.load64(signature, intrinsics.fieldOffset<guestcatalog.Signature>("parameters"))
     local at: uint64 = 0ULL
     while at < fixed do
-        local kind = native.load64(data, native.index(kinds + at * 8ULL))
+        local kind = intrinsics.load64(data, intrinsics.index(kinds + at * 8ULL))
         local value = values.NIL
         if at < nargs then
-            value = native.load64(window, native.index((base + 1ULL + at) * 8ULL))
+            value = intrinsics.load64(window, intrinsics.index((base + 1ULL + at) * 8ULL))
         end
-        if catalog.scalar(kind, value) == 0ULL then
+        if guestcatalog.scalar(kind, value) == 0ULL then
             fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
             return 0ULL
         end
@@ -1211,19 +1259,19 @@ export function metaPrepare(
     if not variadic and fixed < nargs then
         taken = fixed
     end
-    local info = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
-        native.index(actual * native.sizeOf<frames.FunctionInfo>())
+    local info = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("infos")),
+        intrinsics.index(actual * intrinsics.sizeOf<frames.FunctionInfo>())
     )
-    local plan = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
-        native.index(actual * native.sizeOf<frames.WindowPlan>())
+    local plan = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("plans")),
+        intrinsics.index(actual * intrinsics.sizeOf<frames.WindowPlan>())
     )
-    local s = native.loadPointer(ctx, context.STATE)
+    local s = intrinsics.loadPointer(ctx, context.STATE)
     checkpoint(ctx, frame, pc)
     local child = frames.prepareFixed(s, frame, info, callee, base, taken, resultSlot, plan)
     if child == 0ULL
-        and stacks.grow(s, native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
+        and stacks.grow(s, intrinsics.load64(plan, intrinsics.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
     then
         child = frames.prepareFixed(s, frame, info, callee, base, taken, resultSlot, plan)
     end
@@ -1231,7 +1279,7 @@ export function metaPrepare(
         fail(ctx, frame, pc, RESOURCE)
         return 0ULL
     end
-    if variadic and packVarargs(ctx, frame, pc, native.pointer(child), base, nargs) ~= 1ULL then
+    if variadic and packVarargs(ctx, frame, pc, intrinsics.pointer(child), base, nargs) ~= 1ULL then
         failure(ctx, INVALID)
         return 0ULL
     end
@@ -1243,7 +1291,7 @@ end
 -- staged as metaCall stages one: its caller runs `pc` again once it
 -- answers. Answers the child's address, or 0 after recording the failure.
 export function libraryCall(ctx: voidptr, frame: voidptr, pc: voidptr, nargs: uint64, resultSlot: uint64): uint64
-    local nv = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    local nv = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
     if nv < 5ULL or nargs > 3ULL then
         fail(ctx, frame, pc, INVALID)
         return 0ULL
@@ -1252,8 +1300,8 @@ export function libraryCall(ctx: voidptr, frame: voidptr, pc: voidptr, nargs: ui
     -- with the arguments, and what it yields first answers the call, which
     -- then runs again (`threads.handover`). Its thread stands for the frame
     -- the call waits on.
-    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
-    local wrapped = threads.wrapped(native.load64(window, native.index((nv - 4ULL) * 8ULL)))
+    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+    local wrapped = threads.wrapped(intrinsics.load64(window, intrinsics.index((nv - 4ULL) * 8ULL)))
     if wrapped ~= 0ULL then
         local answer = threads.callwrapped(ctx, frame, pc, wrapped, nv - 3ULL, nargs, resultSlot | (1ULL << 32ULL))
         if answer == threads.RAISED then
@@ -1270,9 +1318,9 @@ export function libraryCall(ctx: voidptr, frame: voidptr, pc: voidptr, nargs: ui
     if child == 0ULL then
         return 0ULL
     end
-    local s = native.loadPointer(ctx, context.STATE)
-    if frames.libraryresult(s, native.pointer(child)) ~= 1ULL
-        or frames.publish(s, frame, native.pointer(child), resume(ctx, frame, pc) - 1ULL) ~= 1ULL
+    local s = intrinsics.loadPointer(ctx, context.STATE)
+    if framedestinations.libraryresult(s, intrinsics.pointer(child)) ~= 1ULL
+        or frames.publish(s, frame, intrinsics.pointer(child), resume(ctx, frame, pc) - 1ULL) ~= 1ULL
     then
         failure(ctx, INVALID)
         return 0ULL
@@ -1296,7 +1344,7 @@ export function metaCall(
     resultSlot: uint64,
     truth: uint64
 ): uint64
-    local nv = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    local nv = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
     if nv < 5ULL or nargs > 3ULL then
         fail(ctx, frame, pc, INVALID)
         return 0ULL
@@ -1304,12 +1352,17 @@ export function metaCall(
     -- A wrapped coroutine's function as the metamethod: its thread resumes
     -- with the arguments, and what it yields or returns first lands in
     -- resultSlot, a boolean for a comparison.
-    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
-    local wrapped = threads.wrapped(native.load64(window, native.index((nv - 4ULL) * 8ULL)))
+    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+    local wrapped = threads.wrapped(intrinsics.load64(window, intrinsics.index((nv - 4ULL) * 8ULL)))
     if wrapped ~= 0ULL then
-        local args = guestscope.packValues(ctx, native.offset(window, native.index((nv - 3ULL) * 8ULL)), nargs, 0ULL)
+        local args = guestscope.packValues(
+            ctx,
+            intrinsics.offset(window, intrinsics.index((nv - 3ULL) * 8ULL)),
+            nargs,
+            0ULL
+        )
         -- The frame roots the pack until the thread has it.
-        native.store64(window, native.index((nv - 3ULL) * 8ULL), args)
+        intrinsics.store64(window, intrinsics.index((nv - 3ULL) * 8ULL), args)
         local answer = threads.resume(
             ctx,
             frame,
@@ -1332,12 +1385,12 @@ export function metaCall(
     if child == 0ULL then
         return 0ULL
     end
-    local s = native.loadPointer(ctx, context.STATE)
-    if truth == 1ULL and frames.truth(s, native.pointer(child)) ~= 1ULL then
+    local s = intrinsics.loadPointer(ctx, context.STATE)
+    if truth == 1ULL and framedestinations.truth(s, intrinsics.pointer(child)) ~= 1ULL then
         failure(ctx, INVALID)
         return 0ULL
     end
-    if frames.publish(s, frame, native.pointer(child), resume(ctx, frame, pc)) ~= 1ULL then
+    if frames.publish(s, frame, intrinsics.pointer(child), resume(ctx, frame, pc)) ~= 1ULL then
         failure(ctx, INVALID)
         return 0ULL
     end
@@ -1349,20 +1402,20 @@ end
 -- filled, as a failure in the call would: in the slots its `wanted` results
 -- take after `base`, or as one pack when it wants them all (wanted 0).
 local function refused(ctx: voidptr, frame: voidptr, base: uint64, wanted: uint64, message: uint64): uint64
-    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
     -- The window roots the message while its pack is made.
-    native.store64(window, native.index((base + 1ULL) * 8ULL), message)
+    intrinsics.store64(window, intrinsics.index((base + 1ULL) * 8ULL), message)
     if wanted == 0ULL then
-        native.store64(window, native.index((base + 1ULL) * 8ULL), guestscope.failedvalues(ctx, message))
+        intrinsics.store64(window, intrinsics.index((base + 1ULL) * 8ULL), guestscope.failedvalues(ctx, message))
         return CALL_ANSWERED
     end
-    native.store64(window, native.index((base + 1ULL) * 8ULL), values.FALSE)
+    intrinsics.store64(window, intrinsics.index((base + 1ULL) * 8ULL), values.FALSE)
     local at: uint64 = 1ULL
     while at < wanted do
-        native.store64(
+        intrinsics.store64(
             window,
-            native.index((base + 1ULL + at) * 8ULL),
-            native.chooseWord(at == 1ULL, message, values.NIL)
+            intrinsics.index((base + 1ULL + at) * 8ULL),
+            intrinsics.chooseWord(at == 1ULL, message, values.NIL)
         )
         at = at + 1ULL
     end
@@ -1381,20 +1434,20 @@ export function prepareRefused(
     protected: uint64
 ): uint64
     if not argumentRefused(ctx) then
-        if texts.overflow(ctx) == 1ULL then
+        if guesttexts.overflow(ctx) == 1ULL then
             fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
         else
             fail(ctx, frame, pc, RESOURCE)
         end
         return CALL_FAILED
     end
-    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    local metadata = native.load64(services, native.fieldOffset<guestscope.Services>("other"))
+    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    local metadata = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("other"))
     local position = metadata & ARGUMENT_POSITION_MASK
     local kind = metadata >> ARGUMENT_KIND_SHIFT
-    local value = native.load64(services, native.fieldOffset<guestscope.Services>("culprit"))
+    local value = intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("culprit"))
     guesterrors.fault(ctx, 0ULL, values.NIL, values.NIL)
-    local message = texts.checkedArgument(ctx, position, texts.kindText(kind), 0ULL, value)
+    local message = guesttexts.checkedArgument(ctx, position, guesttexts.kindText(kind), 0ULL, value)
     if protected ~= 1ULL then
         guestscope.raise(ctx, message, 1ULL)
         fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
@@ -1422,9 +1475,9 @@ export function callTable(
     wanted: uint64,
     protected: uint64
 ): uint64
-    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
-    local nv = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
-    local callee = native.load64(window, native.index(base * 8ULL))
+    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+    local nv = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+    local callee = intrinsics.load64(window, intrinsics.index(base * 8ULL))
     local count = nargs
     local receivers: uint64 = 0ULL
     while threads.wrapped(callee) == 0ULL and uncallable(ctx, callee) == 1ULL do
@@ -1438,14 +1491,14 @@ export function callTable(
                 message = guesterrors.runtimeError(ctx)
                 guesterrors.fault(ctx, 0ULL, values.NIL, values.NIL)
             elseif protected == 1ULL then
-                message = texts.textvalue(ctx, librarytexts.TEXT_CALL_CHAIN)
+                message = guesttexts.textvalue(ctx, librarytexts.TEXT_CALL_CHAIN)
             end
             if protected == 1ULL then
                 return refused(ctx, frame, base, wanted, message)
             end
             if handler ~= 0ULL then
                 -- Positioned at the call, as Lua's is.
-                guestscope.raise(ctx, texts.textvalue(ctx, librarytexts.TEXT_CALL_CHAIN), 1ULL)
+                guestscope.raise(ctx, guesttexts.textvalue(ctx, librarytexts.TEXT_CALL_CHAIN), 1ULL)
             end
             fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
             return CALL_FAILED
@@ -1456,15 +1509,15 @@ export function callTable(
         end
         local i = count
         while i > 0ULL do
-            native.store64(
+            intrinsics.store64(
                 window,
-                native.index((base + i + 1ULL) * 8ULL),
-                native.load64(window, native.index((base + i) * 8ULL))
+                intrinsics.index((base + i + 1ULL) * 8ULL),
+                intrinsics.load64(window, intrinsics.index((base + i) * 8ULL))
             )
             i = i - 1ULL
         end
-        native.store64(window, native.index((base + 1ULL) * 8ULL), callee)
-        native.store64(window, native.index(base * 8ULL), handler)
+        intrinsics.store64(window, intrinsics.index((base + 1ULL) * 8ULL), callee)
+        intrinsics.store64(window, intrinsics.index(base * 8ULL), handler)
         callee = handler
         receivers = receivers + 1ULL
         count = nargs + receivers
@@ -1477,9 +1530,14 @@ export function callTable(
         if protected == 1ULL then
             mode = threads.MODE_PROTECTED
         end
-        local args = guestscope.packValues(ctx, native.offset(window, native.index((base + 1ULL) * 8ULL)), count, 0ULL)
+        local args = guestscope.packValues(
+            ctx,
+            intrinsics.offset(window, intrinsics.index((base + 1ULL) * 8ULL)),
+            count,
+            0ULL
+        )
         -- The frame roots the pack until the thread has it.
-        native.store64(window, native.index((base + 1ULL) * 8ULL), args)
+        intrinsics.store64(window, intrinsics.index((base + 1ULL) * 8ULL), args)
         local answer = threads.resume(ctx, frame, pc, wrapped, args, mode, (base + 1ULL) | (wanted << 32ULL))
         if answer == threads.SWITCHED then
             return CALL_STARTED
@@ -1496,19 +1554,19 @@ export function callTable(
     if child == 0ULL then
         return CALL_FAILED
     end
-    local s = native.loadPointer(ctx, context.STATE)
+    local s = intrinsics.loadPointer(ctx, context.STATE)
     local marked: uint64 = 1ULL
     if wanted > 1ULL then
-        marked = frames.wantResults(s, native.pointer(child), wanted)
+        marked = framedestinations.wantResults(s, intrinsics.pointer(child), wanted)
     end
     if marked == 1ULL and protected == 1ULL and wanted == 0ULL then
-        marked = frames.protectpack(s, native.pointer(child))
+        marked = framedestinations.protectpack(s, intrinsics.pointer(child))
     elseif marked == 1ULL and protected == 1ULL then
-        marked = frames.protect(s, native.pointer(child))
+        marked = framedestinations.protect(s, intrinsics.pointer(child))
     elseif marked == 1ULL and wanted == 0ULL then
-        marked = frames.packResults(s, native.pointer(child))
+        marked = framedestinations.packResults(s, intrinsics.pointer(child))
     end
-    if marked ~= 1ULL or frames.publish(s, frame, native.pointer(child), resume(ctx, frame, pc)) ~= 1ULL then
+    if marked ~= 1ULL or frames.publish(s, frame, intrinsics.pointer(child), resume(ctx, frame, pc)) ~= 1ULL then
         failure(ctx, INVALID)
         return CALL_FAILED
     end
@@ -1531,8 +1589,8 @@ export function callValue(
     wanted: uint64,
     hint: uint64
 ): uint64
-    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
-    local callee = native.load64(window, native.index(base * 8ULL))
+    local window = intrinsics.loadPointer(frame, intrinsics.fieldOffset<frames.Frame>("values"))
+    local callee = intrinsics.load64(window, intrinsics.index(base * 8ULL))
     if threads.wrapped(callee) ~= 0ULL or uncallable(ctx, callee) == 1ULL then
         return callTable(ctx, frame, pc, base, nargs, wanted, 0ULL)
     end
@@ -1544,10 +1602,10 @@ export function callValue(
         end
         return CALL_FAILED
     end
-    local s = native.loadPointer(ctx, context.STATE)
-    if wanted > 1ULL and frames.wantResults(s, native.pointer(child), wanted) ~= 1ULL
-        or packVarargs(ctx, frame, pc, native.pointer(child), base, nargs) ~= 1ULL
-        or frames.publish(s, frame, native.pointer(child), resume(ctx, frame, pc)) ~= 1ULL
+    local s = intrinsics.loadPointer(ctx, context.STATE)
+    if wanted > 1ULL and framedestinations.wantResults(s, intrinsics.pointer(child), wanted) ~= 1ULL
+        or packVarargs(ctx, frame, pc, intrinsics.pointer(child), base, nargs) ~= 1ULL
+        or frames.publish(s, frame, intrinsics.pointer(child), resume(ctx, frame, pc)) ~= 1ULL
     then
         failure(ctx, INVALID)
         return CALL_FAILED

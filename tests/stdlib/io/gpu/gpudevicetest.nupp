@@ -6,9 +6,10 @@
 -- jobs must have found.
 import tests.stdlib.io.gpu.gpusupport
 
+import assert
+
 local loader: any = require
 local memory: any = loader("nupp.runtime.provider.wgpumemory")
-local assertions = require("assert")
 local device: any = loader("nupp.runtime.provider.gpudevice")
 local costs: any = loader("nupp.runtime.provider.gpucosts")
 local json: any = loader("nupp.codec.json.provider")
@@ -309,7 +310,7 @@ function M.adapterComputeRoundTripWhenAvailable(): nil
         assert(costs.configure(nil) == nil)
         os.remove(path)
         assert(os.getenv("NUPP_REQUIRE_GPU") == nil, "required GPU adapter is unavailable: " .. tostring(problem))
-        assertions.suite.skip("no GPU adapter: " .. tostring(problem))
+        assert.suite.skip("no GPU adapter: " .. tostring(problem))
     end
     local description = device.description(gpu)
     local backend, adapter = os.getenv("NUPP_EXPECT_GPU_BACKEND"), os.getenv("NUPP_EXPECT_GPU_ADAPTER")

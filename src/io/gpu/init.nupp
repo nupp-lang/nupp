@@ -5,14 +5,15 @@ The context owns every buffer, compiled kernel and binding made from it. Each
 is closeable and borrows the context, so checked code cannot close the device
 while one is live, or use one after closing it. Uploads, dispatches, and
 downloads only enqueue commands; `synchronize()` is the explicit CPU boundary.
-`io.gpu.available()` says whether a device can be opened at all, since `open`
-raises when none can.
+A device is opened through [](io.gpu.device), which a program imports when it
+wants one: `device.available()` says whether a device can be opened at all,
+since `device.open()` raises when none can.
 
 ```nupp:fragment
 local array = table.Array
 local kernels = require("kernels")
 
-local context = io.gpu.open()
+local context = device.open()
 local input = context:buffer(array.float, 1024)
 local output = context:buffer(array.float, 1024)
 local kernel = kernels.scale:compile(context)
@@ -38,14 +39,10 @@ applied with `buffer:view(layout)` without allocating device storage.
 Transfers remain dense; layout-aware kernels consume the explicit metadata.
 ]]
 import nupp.gpu.limits
+import nupp.gpu.operations
 import nupp.gpu.api
-import nupp.gpu.contracts.{Provider}
 
 export nupp.gpu.layout.{Layout}
-
-local function provider(): Provider
-    return require("nupp.runtime.bindings.gpu")
-end
 
 export type Buffer<T> = api.Buffer<T>
 export type Shared<T> = api.Shared<T>
@@ -61,21 +58,8 @@ export function workgroups(groups: uint32, size: uint32, scoped controller: func
     if groupSize < 1 or groupSize > portableworkgroupthreads then
         error("nupp: GPU workgroup size exceeds the portable limit", 2)
     end
-    local phases = require("nupp.gpu.operations").phases(groupSize)
+    local phases = operations.phases(groupSize)
     for groupIndex = 0, (groups as integer) - 1 do
         controller(math.u32.wrap(groupIndex), phases)
     end
-end
-
---- Reports whether the selected provider can open a compute device now.
----
---- `open` raises when none can, so ask this first where a program has another
---- way to run. Checking availability opens and closes a device.
-export function available(): boolean
-    return provider().available()
-end
-
---- Opens a compute device through the selected provider.
-export function open(): api.Context
-    return provider().open()
 end

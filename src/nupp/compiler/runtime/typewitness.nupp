@@ -1,17 +1,25 @@
 @!internal
 
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 -- What the cell of a declaration has.
 local WEAK: any = {__mode = "v"}
 
 -- Type metadata must work before stores and extension keys have initialized.
 
-export function install(namespace: any): nil
+--- Installs the witnesses of declared types.
+---
+--- @param reflection what installs the reflection registry on a namespace, which a
+---     type's `reflect` member runs the first time it is asked. `reflect` imports
+---     this module, so this one is handed the function and imports nothing back.
+export function install(namespace: any, reflection: (function(any): any)?): nil
     local reflect: any = rawget(namespace, "__reflect")
     if reflect == nil then
         reflect = {}
         rawset(namespace, "__reflect", reflect)
+    end
+    if reflection ~= nil then
+        reflect.installer = reflection
     end
     if reflect.witnessesReady then
         return
@@ -88,8 +96,11 @@ export function install(namespace: any): nil
             local declared = metatable.reference(typeObject)
             rawset(typeObject, "reflect", function(): any
                 if reflect.get == nil then
-                    require("nupp.compiler.runtime.reflect").install(namespace)
+                    local installer: any = reflect.installer
+                    assert(installer ~= nil, "nupp: reflection is not linked into this program")
+                    installer(namespace)
                 end
+
                 return reflect.get(declared[1])
             end)
         end

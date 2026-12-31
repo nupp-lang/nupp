@@ -11,10 +11,9 @@ table, which compares it as `==` does.
 A list of numbers or booleans keeps them unboxed in one block, which a collection never
 reads, so of a map of numbers it reads only this record.
 ]]
-
-const protocol = require("nupp.protocol")
-const methods = require("nupp.runtime.protocol")
-const storagecalls = require("nupp.runtime.storagecalls")
+import nupp.protocol
+import nupp.runtime.storagecalls
+import nupp.runtime
 
 -- The bits of a hash a table's integer key holds exactly as a float.
 const HASH_BITS: uint64 = 0x1fffffffffffffULL
@@ -115,7 +114,7 @@ end
 -- Whether two objects that are the same key can be apart in memory: their type has a
 -- `__hash` method, or they are a struct's values and hold references.
 local function hashes(key: any): boolean
-    return methods.methodOf(key, "__hash") ~= nil or methods.valueFields(key) ~= nil
+    return runtime.protocol.methodOf(key, "__hash") ~= nil or runtime.protocol.valueFields(key) ~= nil
 end
 
 -- The entries of the keys that hash as `key` does, or nil for a key the table compares.

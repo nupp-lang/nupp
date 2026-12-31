@@ -1,7 +1,8 @@
 -- Saves that hold what changed since a start-up base (`nupp.snapshot.base`).
 import nupp.snapshot
 
-local test = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local based: any = loader("nupp.runtime.basedsave")
@@ -41,7 +42,7 @@ end
 local function returns(before: any, after: any): string
     local graph = graphOf(after)
     local bytes: string = based.pack(graph, based.baseOf(graphOf(before)))
-    test.eq(based.unpack(bytes, based.baseOf(graphOf(before))), graph)
+    assert.eq(based.unpack(bytes, based.baseOf(graphOf(before))), graph)
 
     return bytes
 end
@@ -194,10 +195,10 @@ function M.aFreshBaseLoadsASave(): nil
     local bytes = snapshot.save(running, {base = base})
 
     local fresh = snapshot.base(world(50))
-    test.eq(fresh.id, base.id)
+    assert.eq(fresh.id, base.id)
     local loaded = snapshot.load(bytes, {base = fresh})
-    test.eq(loaded.actors[10].health, 1)
-    test.eq(loaded.actors[11].health, 100 - 11 % 7)
+    assert.eq(loaded.actors[10].health, 1)
+    assert.eq(loaded.actors[11].health, 100 - 11 % 7)
     assert(loaded.actors[11].target == loaded.actors[10] and loaded.byName.actor10 == loaded.actors[10])
     assert(loaded.byName.actor3 == nil and loaded.actors[3].name == "actor3")
     assert(snapshot.load(snapshot.save(running), {base = fresh}).title == "start", "a whole save needs no base")

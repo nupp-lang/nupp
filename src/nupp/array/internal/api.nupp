@@ -16,6 +16,7 @@ See [bytes.md](docs/learn/runtime/data/bytes.md) for ownership, spans, and copie
 ]]
 
 --- @namespace table.Array
+
 import nupp.array
 
 import nupp.array.internal.layout

@@ -1,6 +1,6 @@
 -- The typed core's generator (nupp.build.declarations): its numbering, its
 -- refusals, and the tables it writes from the repository's own families.
-local test = require("assert")
+import assert
 
 -- The generator is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
@@ -72,41 +72,41 @@ end
 
 function M.numbersSkipReservedIdsAndRestartAfterExt(): nil
     local list = numbering.read("opcodes.list", HEADER .. "reserved 0-1 3\nA\nB\nEXT\nC\n")
-    test.eq(list.byName.A.number, 2)
-    test.eq(list.byName.B.number, 4)
-    test.eq(list.byName.EXT.number, 5)
-    test.eq(list.byName.C.number, 0)
-    test.eq(list.byName.C.extended, true)
+    assert.eq(list.byName.A.number, 2)
+    assert.eq(list.byName.B.number, 4)
+    assert.eq(list.byName.EXT.number, 5)
+    assert.eq(list.byName.C.number, 0)
+    assert.eq(list.byName.C.extended, true)
 end
 
 function M.aSealedLineThatChangesIsRefused(): nil
     local digest = numbering.seal({"A", "B"}, 2)
     local sealedValue = ("format 1 sealed 2 digest %s\n"):format(digest)
-    test.eq(numbering.read("opcodes.list", sealedValue .. "A\nB\nC\n").byName.C.number, 2)
+    assert.eq(numbering.read("opcodes.list", sealedValue .. "A\nB\nC\n").byName.C.number, 2)
     local ok, problem = pcall(numbering.read, "opcodes.list", sealedValue .. "B\nA\nC\n")
-    test.eq(ok, false)
-    test(tostring(problem):find("sealed its first 2 opcodes", 1, true) ~= nil)
+    assert.eq(ok, false)
+    assert(tostring(problem):find("sealed its first 2 opcodes", 1, true) ~= nil)
 end
 
 function M.generatingTwiceGivesTheSameBytes(): nil
     local sources: any = {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = FAMILY}}
     local first = declarations.generate(sources)
     local second = declarations.generate(sources)
-    test.eq(first[declarations.STEP_PATH], second[declarations.STEP_PATH])
-    test.eq(first[declarations.TABLE_PATH], second[declarations.TABLE_PATH])
+    assert.eq(first[declarations.STEP_PATH], second[declarations.STEP_PATH])
+    assert.eq(first[declarations.TABLE_PATH], second[declarations.TABLE_PATH])
     local alone = declarations.generate(sources, {declarations.STEP_PATH})
-    test.eq(alone[declarations.STEP_PATH], first[declarations.STEP_PATH], "an output asked for alone")
-    test.eq(alone[declarations.TABLE_PATH], nil)
+    assert.eq(alone[declarations.STEP_PATH], first[declarations.STEP_PATH], "an output asked for alone")
+    assert.eq(alone[declarations.TABLE_PATH], nil)
     local step = first[declarations.STEP_PATH]
-    test(step:find("if opcode == 0 then -- NOP", 1, true) ~= nil)
-    test(step:find("export const OPCODES = \"NOP=0\"", 1, true) ~= nil, step)
+    assert(step:find("if opcode == 0 then -- NOP", 1, true) ~= nil)
+    assert(step:find("export const OPCODES = \"NOP=0\"", 1, true) ~= nil, step)
     -- A helper that returns one expression is written in place; another is
     -- the step module's own function, ahead of the arms.
-    test(step:find("intrinsics.dispatch((pc), regs", 1, true) ~= nil)
-    test(step:find("local function nextWord", 1, true) == nil)
-    test(step:find("export function chosen", 1, true) ~= nil)
+    assert(step:find("intrinsics.dispatch((pc), regs", 1, true) ~= nil)
+    assert(step:find("local function nextWord", 1, true) == nil)
+    assert(step:find("export function chosen", 1, true) ~= nil)
     -- `Static<T>` is the generator's to check; the step holds `T`.
-    test(step:find("Static<", 1, true) == nil)
+    assert(step:find("Static<", 1, true) == nil)
 end
 
 -- An import binds the last part of a module's path, so a converted family reads its
@@ -131,7 +131,7 @@ function M.aFamilyWithImportsGivesTheSameStep(): nil
         {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = converted}},
         paths
     )
-    test.eq(imported[declarations.STEP_PATH], written[declarations.STEP_PATH])
+    assert.eq(imported[declarations.STEP_PATH], written[declarations.STEP_PATH])
 end
 
 -- A handler that enters native code ends there, and in compiled code it leaves for the
@@ -142,8 +142,8 @@ function M.aHandlerMayEndByEnteringNativeCode(): nil
     end)
     local sources: any = {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = entering}}
     local step = declarations.generate(sources, {declarations.STEP_PATH})[declarations.STEP_PATH]
-    test(step:find("return intrinsics.enter(regs, (pc), regs", 1, true) ~= nil)
-    test(declarations.buildersFor(sources):find("builder.leave(b, ", 1, true) ~= nil)
+    assert(step:find("return intrinsics.enter(regs, (pc), regs", 1, true) ~= nil)
+    assert(declarations.buildersFor(sources):find("builder.leave(b, ", 1, true) ~= nil)
 end
 
 -- What `generate` raises when the sample handler's body is `body`, its
@@ -180,17 +180,17 @@ function M.handlersKeepTheBindingTimeRules(): nil
     }
     for _, case in ipairs(refusals) do
         local problem = handlerRefusal(case[1])
-        test(problem:find(case[2], 1, true) ~= nil, ("%q gave %q"):format(case[1], problem))
-        test(problem:find("sample.nupp:", 1, true) ~= nil, problem)
-        test(problem:find("handler nop", 1, true) ~= nil, problem)
+        assert(problem:find(case[2], 1, true) ~= nil, ("%q gave %q"):format(case[1], problem))
+        assert(problem:find("sample.nupp:", 1, true) ~= nil, problem)
+        assert(problem:find("handler nop", 1, true) ~= nil, problem)
     end
 
     -- What the instruction decides stays static through locals and pure
     -- reads, and a family that allocates may.
-    test.eq(handlerRefusal("local at = native.offset(pc, 4)\n    local taken = chosen(at, ints == nil)", STATIC), "")
-    test.eq(handlerRefusal("for i = 1, 2 do\n        slots.read(regs, 0, i)\n    end", STATIC), "")
-    test.eq(handlerRefusal("heap.allocate(ctx, 16)", nil, true), "")
-    test(
+    assert.eq(handlerRefusal("local at = native.offset(pc, 4)\n    local taken = chosen(at, ints == nil)", STATIC), "")
+    assert.eq(handlerRefusal("for i = 1, 2 do\n        slots.read(regs, 0, i)\n    end", STATIC), "")
+    assert.eq(handlerRefusal("heap.allocate(ctx, 16)", nil, true), "")
+    assert(
         handlerRefusal("local at = native.load(regs)\n    local taken = chosen(at, true)", STATIC)
             :find("Static parameter 1", 1, true) ~= nil
     )
@@ -198,15 +198,15 @@ end
 
 function M.disagreementsBetweenTheListAndTheFamiliesAreRefused(): nil
     local families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = FAMILY}
-    test((refusal({list = HEADER, families = families}) or ""):find("NOP has no line", 1, true) ~= nil)
-    test(
+    assert((refusal({list = HEADER, families = families}) or ""):find("NOP has no line", 1, true) ~= nil)
+    assert(
         (refusal({
             list = HEADER .. "NOP\nGONE\n",
             families = families
         }) or ""):find("GONE, which no family declares", 1, true) ~= nil
     )
     local unhandled = FAMILY:gsub("export function nop", "export function other")
-    test(
+    assert(
         (refusal({
             list = HEADER .. "NOP\n",
             families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = unhandled}
@@ -217,13 +217,13 @@ end
 function M.theRepositorysFamiliesGenerate(): nil
     local outputs = declarations.generate(repository())
     local step = assert(outputs[declarations.STEP_PATH])
-    test(step:find("export function step", 1, true) ~= nil)
-    test(outputs[declarations.TABLE_PATH]:find("\"ADD.I64\"", 1, true) ~= nil)
+    assert(step:find("export function step", 1, true) ~= nil)
+    assert(outputs[declarations.TABLE_PATH]:find("\"ADD.I64\"", 1, true) ~= nil)
 end
 
 function M.theCheckedInTableIsTheGenerators(): nil
     local outputs = declarations.generate(repository())
-    test.eq(
+    assert.eq(
         assert(fs.readFile(declarations.TABLE_PATH)),
         outputs[declarations.TABLE_PATH],
         "run `nupp run src/nupp/build/declarations/main.nupp` after changing a family"
@@ -233,12 +233,12 @@ end
 -- The core's admission table comes from the opcode table the running compiler
 -- was built with, so regenerate it only once a changed table is built in.
 function M.theAdmissionTableIsTheGenerators(): nil
-    test.eq(
+    assert.eq(
         assert(fs.readFile("src/nupp/runtime/core/chunkopcodes.nupp")),
         loader("nupp.core.chunkopcodesgen").source(),
         "write what nupp.core.chunkopcodesgen's source answers after changing an opcode"
     )
-    test.eq(
+    assert.eq(
         assert(fs.readFile("src/nupp/runtime/core/claimopcodes.nupp")),
         loader("nupp.core.claimopcodesgen").source(),
         "write what nupp.core.claimopcodesgen's source answers after changing an ownership rule"
@@ -247,14 +247,14 @@ end
 
 function M.operandsTheirPlaceCannotHoldAreRefused(): nil
     local wide = FAMILY:gsub("operands = {}", "operands = {d = \"out i\"}")
-    test(
+    assert(
         (refusal({
             list = HEADER .. "NOP\n",
             families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = wide}
         }) or ""):find("NOP operand d cannot hold `out i`", 1, true) ~= nil
     )
     local typeless = FAMILY:gsub("operands = {}", "operands = {a = \"t\"}")
-    test(
+    assert(
         (refusal({
             list = HEADER .. "NOP\n",
             families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = typeless}
@@ -277,9 +277,9 @@ function M.vectorTypesNameVectorRegisters(): nil
         families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = vector}
     })
     local written = outputs[declarations.TABLE_PATH] as string
-    test(written:find("{class = \"x\", mode = \"def\", offset = 1, bytes = 1}", 1, true) ~= nil, written)
-    test(written:find("{class = \"x\", mode = \"use\", offset = 2, bytes = 1}", 1, true) ~= nil, written)
-    test(written:find("{class = \"i\", mode = \"use\", offset = 3, bytes = 1}", 1, true) ~= nil, written)
+    assert(written:find("{class = \"x\", mode = \"def\", offset = 1, bytes = 1}", 1, true) ~= nil, written)
+    assert(written:find("{class = \"x\", mode = \"use\", offset = 2, bytes = 1}", 1, true) ~= nil, written)
+    assert(written:find("{class = \"i\", mode = \"use\", offset = 3, bytes = 1}", 1, true) ~= nil, written)
 end
 
 function M.vectorRegistersAreDeclaredUnderVectorsAlone(): nil
@@ -292,7 +292,7 @@ function M.vectorRegistersAreDeclaredUnderVectorsAlone(): nil
             list = HEADER .. "NOP.I32X4\n",
             families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = vectorFamily(case[1])}
         }) or ""
-        test(problem:find(case[2], 1, true) ~= nil, problem)
+        assert(problem:find(case[2], 1, true) ~= nil, problem)
     end
 end
 
@@ -303,8 +303,8 @@ function M.rolesAndPoolKindsAreTheVerifiersToRead(): nil
         list = HEADER .. "NOP\n",
         families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = calling}
     })[declarations.TABLE_PATH]
-    test(written:find("role = \"callc\"", 1, true) ~= nil, written)
-    test(written:find("pool = \"csig\"", 1, true) ~= nil, written)
+    assert(written:find("role = \"callc\"", 1, true) ~= nil, written)
+    assert(written:find("pool = \"csig\"", 1, true) ~= nil, written)
     -- An unknown role, a constant of no kind, and a C call through a constant
     -- that is not a C signature are refused.
     local cases = {
@@ -322,7 +322,7 @@ function M.rolesAndPoolKindsAreTheVerifiersToRead(): nil
             list = HEADER .. "NOP\n",
             families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = family}
         }) or ""
-        test(problem:find(case[2], 1, true) ~= nil, ("%q is not %q"):format(problem, case[2]))
+        assert(problem:find(case[2], 1, true) ~= nil, ("%q is not %q"):format(problem, case[2]))
     end
 end
 
@@ -363,8 +363,8 @@ function M.typedCallsAndReturnsNameTheirHandlers(): nil
     }
     local bodies = handlerBodies()
     for opcode, handler in pairs(expected) do
-        test.eq(declarations.handlerName(opcode), handler)
-        test.eq(bodies[handler] ~= nil, true)
+        assert.eq(declarations.handlerName(opcode), handler)
+        assert.eq(bodies[handler] ~= nil, true)
     end
     local path = "returns.nupp"
     local family = families.read("returns", declarations.FAMILY_DIRECTORY .. "/" .. path, repository().families[path])
@@ -372,7 +372,7 @@ function M.typedCallsAndReturnsNameTheirHandlers(): nil
     for _, declaration in ipairs(family.declarations) do
         constants[#constants + 1] = declaration.constant
     end
-    test.eq(table.concat(constants, " "), "RET RETX RET0 RETN")
+    assert.eq(table.concat(constants, " "), "RET RETX RET0 RETN")
 end
 
 -- Each instruction on tagged values is run by the handler its name gives, and only
@@ -412,10 +412,10 @@ function M.valueInstructionsNameTheirHandlers(): nil
 
     local function named(expected: {[string]: string}, charges: boolean): nil
         for opcode, handler in pairs(expected) do
-            test.eq(declarations.handlerName(opcode), handler)
+            assert.eq(declarations.handlerName(opcode), handler)
             local body = bodies[handler]
-            test(body ~= nil, handler .. " is a handler")
-            test.eq(body:find("guestops.charge(", 1, true) ~= nil, charges, handler)
+            assert(body ~= nil, handler .. " is a handler")
+            assert.eq(body:find("guestops.charge(", 1, true) ~= nil, charges, handler)
         end
     end
 
@@ -431,7 +431,7 @@ function M.onlyAnycastReadsABoxsTypeId(): nil
         end
     end
     table.sort(readers)
-    test.eq(table.concat(readers, " "), "anycastF64 anycastI64")
+    assert.eq(table.concat(readers, " "), "anycastF64 anycastI64")
 end
 
 function M.callsAreSafepointsTheVerifierChecksByRole(): nil
@@ -447,32 +447,32 @@ function M.callsAreSafepointsTheVerifierChecksByRole(): nil
     }
     for name, want in pairs(roles) do
         local opcode = codes.BY_NAME[name]
-        test(opcode ~= nil, name .. " is in the table")
-        test.eq(opcode.role .. " " .. opcode.pool, want, name)
+        assert(opcode ~= nil, name .. " is in the table")
+        assert.eq(opcode.role .. " " .. opcode.pool, want, name)
         -- A call's callee and counts are operands a, b and c.
         if want:sub(1, 4) == "call" then
-            test.eq(opcode.allocates, true, name .. " is a safepoint")
-            test.eq(opcode.fields[1].class .. opcode.fields[2].class .. opcode.fields[3].class, "vnn", name)
+            assert.eq(opcode.allocates, true, name .. " is a safepoint")
+            assert.eq(opcode.fields[1].class .. opcode.fields[2].class .. opcode.fields[3].class, "vnn", name)
         end
     end
-    test.eq(codes.BY_NAME.PANIC.flow, "stop")
+    assert.eq(codes.BY_NAME.PANIC.flow, "stop")
     -- A runtime function that shares a handler's name is a runtime call, not
     -- a call of the handler.
-    test.eq(handlerRefusal("guestforeign.nop(ctx)"), "")
+    assert.eq(handlerRefusal("guestforeign.nop(ctx)"), "")
 end
 
 function M.fieldsComeInByteOrderWithTheirClass(): nil
     local opcodes: any = loader("nupp.core.bytecode.opcodes")
     local add = opcodes.BY_NAME["ADD.I64"]
-    test.eq(add.flow, "next")
-    test.eq(#add.fields, 3)
-    test.eq(add.fields[1].class, "i")
-    test.eq(add.fields[1].mode, "def")
-    test.eq(add.fields[3].offset, 3)
+    assert.eq(add.flow, "next")
+    assert.eq(#add.fields, 3)
+    assert.eq(add.fields[1].class, "i")
+    assert.eq(add.fields[1].mode, "def")
+    assert.eq(add.fields[3].offset, 3)
     local jump = opcodes.BY_NAME["JLT.F64"]
-    test.eq(jump.flow, "branch")
-    test.eq(jump.fields[3].class, "j")
-    test.eq(jump.fields[3].bytes, 4)
+    assert.eq(jump.flow, "branch")
+    assert.eq(jump.fields[3].class, "j")
+    assert.eq(jump.fields[3].bytes, 4)
 end
 
 return M

@@ -2,17 +2,17 @@
 -- (HOST_FILES), from PROCESS_FIRST to PROCESS_LAST (librarylayouts):
 -- processcalls.nupp's, each answering what the process host did.
 -- The one table (nupp.compiler.vm.corelibrary) numbers them.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const context = require("nupp.runtime.core.context")
-const strings = require("nupp.runtime.core.corestrings")
-const ints = require("nupp.runtime.core.coreintegers")
-const guestscope = require("nupp.runtime.core.guestscope")
-const librarylayouts = require("nupp.runtime.core.librarylayouts")
-const hostprocess = require("nupp.runtime.core.hostprocess")
-const servicescope = require("nupp.runtime.core.servicescope")
-const c = require("nupp.runtime.core.hostc")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.librarylayouts
+import nupp.runtime.core.hostprocess
+import nupp.runtime.core.servicescope
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.hostc
 
 -- processcalls.pipe's `keep`: the end the program keeps is nonblocking.
 const KEEP_READ_END: uint64 = 0ULL
@@ -21,53 +21,58 @@ const INVALID: int64 = 22
 
 local function heapOf(services: voidptr): heap.Heap*
     @unsafe do
-        return native.pointer(native.load64(services, native.fieldOffset<guestscope.Services>("heap"))) as heap.Heap*
+        return intrinsics.pointer(
+            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
+        ) as heap.Heap*
     end
 end
 
 -- The int64 bits of an integer argument. The process layer passes checked
 -- integers; anything else is its mistake.
 local function integerOf(value: uint64): uint64
-    if not ints.isInteger(value) then
+    if not coreintegers.isInteger(value) then
         error("process calls: an integer argument was expected")
     end
 
-    return ints.bitsOf(value)
+    return coreintegers.bitsOf(value)
 end
 
 -- Process operation `operation` with its arguments a and b.
 export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64): uint64
     @unsafe do
-        local scope = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local scope = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
         local h = heapOf(scope)
         if operation == librarylayouts.PROCESS_PIPE then
             local keep = integerOf(a)
             if keep > KEEP_WRITE_END then
-                return ints.make(h, native.word(0 - INVALID))
+                return coreintegers.make(h, intrinsics.word(0 - INVALID))
             end
-            return ints.make(h, native.word(hostprocess.pipeWith(keep == KEEP_READ_END, keep == KEEP_WRITE_END)))
+            return coreintegers.make(
+                h,
+                intrinsics.word(hostprocess.pipeWith(keep == KEEP_READ_END, keep == KEEP_WRITE_END))
+            )
         elseif operation == librarylayouts.PROCESS_SPAWN then
-            local spec = strings.header(a)
+            local spec = corestrings.header(a)
             if spec == 0ULL then
                 error("process calls: a string argument was expected")
             end
-            return ints.make(h, native.word(hostprocess.spawn(h, spec, integerOf(b))))
+            return coreintegers.make(h, intrinsics.word(hostprocess.spawn(h, spec, integerOf(b))))
         elseif operation == librarylayouts.PROCESS_WATCH or operation == librarylayouts.PROCESS_UNWATCH then
             local poller = integerOf(a)
             local child = integerOf(b)
             if not servicescope.ownsPoller(scope, poller) then
-                return ints.make(h, native.word(0 - c.EBADF))
+                return coreintegers.make(h, intrinsics.word(0 - hostc.EBADF))
             end
             if operation == librarylayouts.PROCESS_WATCH then
-                return ints.make(h, native.word(hostprocess.watch(poller, child)))
+                return coreintegers.make(h, intrinsics.word(hostprocess.watch(poller, child)))
             end
-            return ints.make(h, native.word(hostprocess.unwatch(poller, child)))
+            return coreintegers.make(h, intrinsics.word(hostprocess.unwatch(poller, child)))
         elseif operation == librarylayouts.PROCESS_REAP then
-            return ints.make(h, native.word(hostprocess.reap(integerOf(a))))
+            return coreintegers.make(h, intrinsics.word(hostprocess.reap(integerOf(a))))
         elseif operation == librarylayouts.PROCESS_KILL then
-            return ints.make(h, native.word(hostprocess.killGroup(integerOf(a), integerOf(b))))
+            return coreintegers.make(h, intrinsics.word(hostprocess.killGroup(integerOf(a), integerOf(b))))
         elseif operation == librarylayouts.PROCESS_SIGNAL then
-            return ints.make(h, native.word(hostprocess.signal(integerOf(a), integerOf(b))))
+            return coreintegers.make(h, intrinsics.word(hostprocess.signal(integerOf(a), integerOf(b))))
         elseif operation == librarylayouts.PROCESS_EXIT then
             local code = integerOf(a)
             if not servicescope.beforeBackingClose(scope) and code == 0ULL then

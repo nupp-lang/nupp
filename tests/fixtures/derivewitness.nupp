@@ -1,5 +1,3 @@
-import tests.fixtures.derivewitness
-
 const derive2 = require("types.derive")
 
 @annotation(targets = {"field", "record"})

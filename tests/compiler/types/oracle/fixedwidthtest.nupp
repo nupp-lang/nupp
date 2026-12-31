@@ -1,13 +1,13 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local program: any = loader("tests.program")
 local fixed: any = loader("nupp.compiler.types.fixedwidth")
 local types: any = loader("nupp.compiler.types")
-local test = require("assert")
 
 local HERE: any = loader("tests.helpers.paths").tests
 
@@ -29,13 +29,13 @@ end
 -- Checks and runs a fragment, answering what it returns.
 local function run(source: any, name: any): ...any
     local result = parser.parse(source, name)
-    testAssert.eq(#result.errors, 0, "syntax")
+    assert.eq(#result.errors, 0, "syntax")
     local diagnostics = check.check(result, name, sharedEnv)
     local messages = {}
     for _, diagnostic in ipairs(diagnostics) do
         messages[#messages + 1] = places.line(diagnostic, source) .. ": " .. diagnostic.message
     end
-    testAssert.eq(#diagnostics, 0, table.concat(messages, "; "))
+    assert.eq(#diagnostics, 0, table.concat(messages, "; "))
 
     return program.run(result, (name:gsub("%.nupp$", "")))
 end
@@ -45,7 +45,7 @@ local checkedTree: any
 
 local function diagnosticsFor(source: any): ...any
     local result = parser.parse(source, "fixed-width-diagnostic.nupp")
-    testAssert.eq(#result.errors, 0, "diagnostic syntax")
+    assert.eq(#result.errors, 0, "diagnostic syntax")
     return check.check(result, "fixed-width-diagnostic.nupp", sharedEnv)
 end
 
@@ -76,7 +76,7 @@ local widened: float32 = math.f32.fromf16bits(halfBits)
 return si, ui, quotient, remainder, shifted, compared, rounded, exponential, floatBits, halfBits, widened
 ]]
     local result = parser.parse(source, "fixed-width.nupp")
-    testAssert.eq(#result.errors, 0, "parse errors")
+    assert.eq(#result.errors, 0, "parse errors")
     local diagnostics = check.check(result, "fixed-width.nupp", sharedEnv)
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
@@ -86,7 +86,7 @@ return si, ui, quotient, remainder, shifted, compared, rounded, exponential, flo
 end
 
 function M.valueRefinementsRequireEstablishment(): nil
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local input: number = 0.1
@@ -130,7 +130,7 @@ return select
 ]]
     )
 
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local function select(choice: boolean, input: number): uint32
@@ -149,7 +149,7 @@ return select
 end
 
 function M.storageOnlyWidthsStayAtPhysicalBoundaries(): nil
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local record Bad
@@ -190,7 +190,7 @@ end
 
 function M.storageOnlyWidthsCannotHideBehindWritableShapeMembers(): nil
     local field = types.shape({{name = "value", read = types.number, write = types.uint8}})
-    testAssert.eq(fixed.storageOnlyValue(field), types.uint8)
+    assert.eq(fixed.storageOnlyValue(field), types.uint8)
 
     local indexer = types.shape({}, {
         readKey = types.string,
@@ -198,19 +198,19 @@ function M.storageOnlyWidthsCannotHideBehindWritableShapeMembers(): nil
         writeKey = types.string,
         writeValue = types.int16
     })
-    testAssert.eq(fixed.storageOnlyValue(indexer), types.int16)
+    assert.eq(fixed.storageOnlyValue(indexer), types.int16)
 end
 
 function M.storageOnlyWalkHandlesCyclesAndFreshNominalMembers(): nil
     local owner = types.nominal("RecursiveWidths", "record")
     owner.fieldOrder = {"self"}
     owner.byname.self = owner
-    testAssert.eq(fixed.storageOnlyValue(owner), nil)
+    assert.eq(fixed.storageOnlyValue(owner), nil)
     owner.fieldOrder[2] = "value"
     owner.byname.value = types.uint8
-    testAssert.eq(fixed.storageOnlyValue(owner), types.uint8)
+    assert.eq(fixed.storageOnlyValue(owner), types.uint8)
     owner.byname.value = types.number
-    testAssert.eq(fixed.storageOnlyValue(owner), nil)
+    assert.eq(fixed.storageOnlyValue(owner), nil)
 end
 
 function M.storageOnlyWalkPreservesDepthFirstFieldAndIndexerOrder(): nil
@@ -223,24 +223,24 @@ function M.storageOnlyWalkPreservesDepthFirstFieldAndIndexerOrder(): nil
     local outer = types.nominal("OrderedWidths", "record")
     outer.fieldOrder = {"first", "second"}
     outer.byname.first, outer.byname.second = first, second
-    testAssert.eq(fixed.storageOnlyValue(outer), types.uint8)
-    testAssert.eq(fixed.storageOnlyValue(outer, {[first.id] = true}), types.int16)
+    assert.eq(fixed.storageOnlyValue(outer), types.uint8)
+    assert.eq(fixed.storageOnlyValue(outer, {[first.id] = true}), types.int16)
     local field = types.shape({{name = "value", read = first, write = second}}, {
         readKey = types.string,
         readValue = types.uint16,
         writeKey = types.string,
         writeValue = types.int8
     })
-    testAssert.eq(fixed.storageOnlyValue(field), types.uint8)
-    testAssert.eq(fixed.storageOnlyValue(field, {[first.id] = true}), types.int16)
-    testAssert.eq(fixed.storageOnlyValue(field, {[first.id] = true, [second.id] = true}), types.uint16)
-    testAssert.eq(fixed.storageOnlyValue(types.func({types.array(first)}, {second})), types.uint8)
-    testAssert.eq(fixed.storageOnlyValue(types.func({types.number}, {second})), types.int16)
-    testAssert.eq(fixed.storageOnlyValue(types.tuple({first, second})), types.uint8)
+    assert.eq(fixed.storageOnlyValue(field), types.uint8)
+    assert.eq(fixed.storageOnlyValue(field, {[first.id] = true}), types.int16)
+    assert.eq(fixed.storageOnlyValue(field, {[first.id] = true, [second.id] = true}), types.uint16)
+    assert.eq(fixed.storageOnlyValue(types.func({types.array(first)}, {second})), types.uint8)
+    assert.eq(fixed.storageOnlyValue(types.func({types.number}, {second})), types.int16)
+    assert.eq(fixed.storageOnlyValue(types.tuple({first, second})), types.uint8)
     local map = types.map(types.string, first)
     map.writeValue = second
-    testAssert.eq(fixed.storageOnlyValue(map), types.uint8)
-    testAssert.eq(fixed.storageOnlyValue(map, {[first.id] = true}), types.int16)
+    assert.eq(fixed.storageOnlyValue(map), types.uint8)
+    assert.eq(fixed.storageOnlyValue(map, {[first.id] = true}), types.int16)
 end
 
 function M.storageOnlyWalkHandlesDeepNominalChains(): nil
@@ -251,11 +251,11 @@ function M.storageOnlyWalkHandlesDeepNominalChains(): nil
         owner.byname.value = nextType
         nextType = owner
     end
-    testAssert.eq(fixed.storageOnlyValue(nextType), types.uint8)
+    assert.eq(fixed.storageOnlyValue(nextType), types.uint8)
 end
 
 function M.recordFactsDoNotSurviveGradualErasure(): nil
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local record Reading
@@ -288,7 +288,7 @@ return keep
 end
 
 function M.foreignCallableAssertionsDoNotEstablishResults(): nil
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local raw: any = function(): number return 0.1 end
@@ -303,7 +303,7 @@ return value
 end
 
 function M.contextualFunctionResultsConsumeFacts(): nil
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local input: number = 0.1
@@ -316,7 +316,7 @@ return value
         "contextual short function result"
     )
 
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local input: number = 0.1
@@ -341,7 +341,7 @@ end
 return choose
 ]]
     )
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local function choose(flag: boolean, value: number): uint32
@@ -353,7 +353,7 @@ return choose
         "NUPP2011",
         "logical selection cannot establish an erased cast"
     )
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local function choose(flag: boolean, value: uint32, other: number): uint32
@@ -409,7 +409,7 @@ end
 function M.assignmentDoesNotInventEstablishment(): nil
     -- The other half of the same rule: carrying the fact must not become
     -- carrying it regardless of what was assigned.
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local input: number = 0.1
@@ -426,33 +426,33 @@ end
 
 function M.conversionsReturnUnboxedLuaNumbers(): nil
     local m = library()
-    testAssert.eq(m.i32.wrap(2147483648), -2147483648)
-    testAssert.eq(m.u32.wrap(-1), 4294967295)
-    testAssert.eq(type(m.f32.narrow(0.1)), "number")
-    testAssert.eq(type(m.i32.wrap(1)), "number")
-    testAssert.eq(type(m.u32.wrap(1)), "number")
+    assert.eq(m.i32.wrap(2147483648), -2147483648)
+    assert.eq(m.u32.wrap(-1), 4294967295)
+    assert.eq(type(m.f32.narrow(0.1)), "number")
+    assert.eq(type(m.i32.wrap(1)), "number")
+    assert.eq(type(m.u32.wrap(1)), "number")
 end
 
 function M.binary32BitsZerosAndNaNsAreCanonical(): nil
     local f = library().f32
-    testAssert.eq(f.tobits(f.frombits(0)), 0, "+0")
-    testAssert.eq(f.tobits(f.frombits(0x80000000)), 0x80000000, "-0")
-    testAssert.eq(f.tobits(f.frombits(0x7f800000)), 0x7f800000, "+infinity")
-    testAssert.eq(f.tobits(f.frombits(0xff800000)), 0xff800000, "-infinity")
+    assert.eq(f.tobits(f.frombits(0)), 0, "+0")
+    assert.eq(f.tobits(f.frombits(0x80000000)), 0x80000000, "-0")
+    assert.eq(f.tobits(f.frombits(0x7f800000)), 0x7f800000, "+infinity")
+    assert.eq(f.tobits(f.frombits(0xff800000)), 0xff800000, "-infinity")
     for _, bits in ipairs({0x7f800001, 0x7fc01234, 0xff800001, 0xffffffff}) do
-        testAssert.eq(f.tobits(f.frombits(bits)), 0x7fc00000, "canonical NaN")
+        assert.eq(f.tobits(f.frombits(bits)), 0x7fc00000, "canonical NaN")
     end
-    testAssert.eq(f.tobits(f.min(f.frombits(0), f.frombits(0x80000000))), 0x80000000, "min chooses negative zero")
-    testAssert.eq(f.tobits(f.max(f.frombits(0), f.frombits(0x80000000))), 0, "max chooses positive zero")
+    assert.eq(f.tobits(f.min(f.frombits(0), f.frombits(0x80000000))), 0x80000000, "min chooses negative zero")
+    assert.eq(f.tobits(f.max(f.frombits(0), f.frombits(0x80000000))), 0, "max chooses positive zero")
 end
 
 local function withFloatOracle(fn: any): any
     if package.config:sub(1, 1) == "\\" then
-        test.suite.skip("the C oracle fixture is POSIX-only")
+        assert.suite.skip("the C oracle fixture is POSIX-only")
     end
     local probe = os.execute("cc --version >/dev/null 2>&1")
     if probe ~= 0 and probe ~= true then
-        test.suite.skip("cc is unavailable")
+        assert.suite.skip("cc is unavailable")
     end
     local base = os.tmpname()
     os.remove(base)
@@ -489,7 +489,7 @@ uint32_t oracle_fma(uint32_t a, uint32_t b, uint32_t c) {
     local compiled = os.execute(command)
     if compiled ~= 0 and compiled ~= true then
         os.remove(source);
-        test.suite.skip("the C binary32 oracle did not compile")
+        assert.suite.skip("the C binary32 oracle did not compile")
     end
     local from = (" from %q"):format(output)
     local oracle = run(
@@ -551,10 +551,10 @@ function M.binary32OperationsMatchAnIndependentCOracle(): nil
         end
 
         for _, a in ipairs(edges) do
-            testAssert.eq(f.tobits(f.sqrt(number(a))), expected("oracle_sqrt", a), ("sqrt %08x"):format(a))
+            assert.eq(f.tobits(f.sqrt(number(a))), expected("oracle_sqrt", a), ("sqrt %08x"):format(a))
             for _, b in ipairs(edges) do
                 for _, operation in ipairs({"add", "sub", "mul", "div"}) do
-                    testAssert.eq(
+                    assert.eq(
                         f.tobits(f[operation](number(a), number(b))),
                         expected("oracle_" .. operation, a, b),
                         ("%s %08x %08x"):format(operation, a, b)
@@ -571,7 +571,7 @@ function M.binary32OperationsMatchAnIndependentCOracle(): nil
             -(1 + 2 ^ -24),
             -(1 + 2 ^ -24 + 2 ^ -54),
         }) do
-            testAssert.eq(f.tobits(f.round(value)), expected("oracle_round", value), "input halfway rounding")
+            assert.eq(f.tobits(f.round(value)), expected("oracle_round", value), "input halfway rounding")
         end
         math.randomseed(0x32f00d)
 
@@ -581,7 +581,7 @@ function M.binary32OperationsMatchAnIndependentCOracle(): nil
 
         for _ = 1, 50000 do
             local a, b, c = randomBits(), randomBits(), randomBits()
-            testAssert.eq(
+            assert.eq(
                 f.tobits(f.fma(number(a), number(b), number(c))),
                 expected("oracle_fma", a, b, c),
                 ("fma %08x %08x %08x"):format(a, b, c)
@@ -592,7 +592,7 @@ end
 
 checkedTree = function(source)
     local result = parser.parse(source, "fixed-intrinsic.nupp")
-    testAssert.eq(#result.errors, 0, "intrinsic syntax")
+    assert.eq(#result.errors, 0, "intrinsic syntax")
     local diagnostics = check.check(result, "fixed-intrinsic.nupp", sharedEnv)
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
@@ -692,8 +692,8 @@ function M.releasedScalarFallbackAndFolderAgreeOnWrappingAndShiftCounts(): nil
     }
     for _, row in ipairs(cases) do
         local identity = assert(folder.forPath("math." .. tostring(row[1]) .. "." .. tostring(row[2])))
-        testAssert.eq(m[row[1]][row[2]](row[3], row[4]), row[5], identity .. " runtime")
-        testAssert.eq(folder.fold(identity, {row[3], row[4]}), row[5], identity .. " fold")
+        assert.eq(m[row[1]][row[2]](row[3], row[4]), row[5], identity .. " runtime")
+        assert.eq(folder.fold(identity, {row[3], row[4]}), row[5], identity .. " fold")
     end
 end
 
@@ -708,42 +708,42 @@ return value, ordinary
 ]]
     )
     local calls = callsIn(result)
-    testAssert.eq(calls[1].scalarIntrinsic, "u32.rotateLeft")
+    assert.eq(calls[1].scalarIntrinsic, "u32.rotateLeft")
     assert(not calls[2].scalarIntrinsic, "a local shadow remains ordinary code")
     local value, ordinary = program.run(result, "fixed-lowercase-intrinsic")
-    testAssert.eq(value, 1)
-    testAssert.eq(ordinary, 5)
+    assert.eq(value, 1)
+    assert.eq(ordinary, 5)
 end
 
 function M.lowercaseMathNamespaceFunctionsRetainRuntimeHandles(): nil
     local m = library()
-    testAssert.eq(m.u32.rotateLeft, nil)
-    testAssert.eq(m.f32.fromBits, nil)
-    testAssert.eq(m.wrapAngle, nil)
-    testAssert.eq(m.deltaangle, nil)
-    testAssert.eq(m.u32.rotateleft(0x80000000, 1), 1)
-    testAssert.eq(m.f32.frombits(0x3f800000), 1)
-    testAssert.eq(m.vec2.lengthsquared(3, 4), 25)
-    testAssert.eq(type(m.wrapangle), "function")
-    testAssert.eq(type(m.dtangle), "function")
+    assert.eq(m.u32.rotateLeft, nil)
+    assert.eq(m.f32.fromBits, nil)
+    assert.eq(m.wrapAngle, nil)
+    assert.eq(m.deltaangle, nil)
+    assert.eq(m.u32.rotateleft(0x80000000, 1), 1)
+    assert.eq(m.f32.frombits(0x3f800000), 1)
+    assert.eq(m.vec2.lengthsquared(3, 4), 25)
+    assert.eq(type(m.wrapangle), "function")
+    assert.eq(type(m.dtangle), "function")
 end
 
 function M.wrapsAndNormalizesAsLuaNumbers(): nil
     local m = library()
-    testAssert.eq(m.i32.mul(2147483647, 2), -2)
-    testAssert.eq(m.u32.mul(4294967295, 2), 4294967294)
-    testAssert.eq(m.i32.wrap(4294967295), -1)
-    testAssert.eq(m.u32.wrap(-1), 4294967295)
-    testAssert.eq(type(m.i32.mul(3, 7)), "number", "i32 runtime representation")
-    testAssert.eq(type(m.u32.mul(3, 7)), "number", "u32 runtime representation")
+    assert.eq(m.i32.mul(2147483647, 2), -2)
+    assert.eq(m.u32.mul(4294967295, 2), 4294967294)
+    assert.eq(m.i32.wrap(4294967295), -1)
+    assert.eq(m.u32.wrap(-1), 4294967295)
+    assert.eq(type(m.i32.mul(3, 7)), "number", "i32 runtime representation")
+    assert.eq(type(m.u32.mul(3, 7)), "number", "u32 runtime representation")
 end
 
 function M.unsignedDivisionAndRemainderDefineZeroDivisors(): nil
     local m = library()
-    testAssert.eq(m.u32.div(4294967295, 65536), 65535)
-    testAssert.eq(m.u32.mod(4294967295, 65536), 65535)
-    testAssert.eq(m.u32.div(17, 0), 0)
-    testAssert.eq(m.u32.mod(17, 0), 0)
+    assert.eq(m.u32.div(4294967295, 65536), 65535)
+    assert.eq(m.u32.mod(4294967295, 65536), 65535)
+    assert.eq(m.u32.div(17, 0), 0)
+    assert.eq(m.u32.mod(17, 0), 0)
 end
 
 function M.binary16StorageConversionsAreBitDefined(): nil
@@ -761,7 +761,7 @@ function M.binary16StorageConversionsAreBitDefined(): nil
         [0x7e01] = 0x7fc00000,
     }
     for half, single in pairs(decode) do
-        testAssert.eq(f32.tobits(f32.fromf16bits(half)), single, ("decode 0x%04x"):format(half))
+        assert.eq(f32.tobits(f32.fromf16bits(half)), single, ("decode 0x%04x"):format(half))
     end
 
     local encode = {
@@ -780,7 +780,7 @@ function M.binary16StorageConversionsAreBitDefined(): nil
         [0xffc12345] = 0x7e00,
     }
     for single, half in pairs(encode) do
-        testAssert.eq(f32.tof16bits(f32.frombits(single)), half, ("encode 0x%08x"):format(single))
+        assert.eq(f32.tof16bits(f32.frombits(single)), half, ("encode 0x%08x"):format(single))
     end
 end
 
@@ -796,7 +796,7 @@ function M.bfloat16StorageConversionsAreBitDefined(): nil
         [0x7fc1] = 0x7fc00000,
     }
     for short, single in pairs(decode) do
-        testAssert.eq(f32.tobits(f32.frombf16bits(short)), single, ("decode 0x%04x"):format(short))
+        assert.eq(f32.tobits(f32.frombf16bits(short)), single, ("decode 0x%04x"):format(short))
     end
 
     local encode = {
@@ -811,15 +811,15 @@ function M.bfloat16StorageConversionsAreBitDefined(): nil
         [0xffc12345] = 0x7fc0,
     }
     for single, short in pairs(encode) do
-        testAssert.eq(f32.tobf16bits(f32.frombits(single)), short, ("encode 0x%08x"):format(single))
+        assert.eq(f32.tobf16bits(f32.frombits(single)), short, ("encode 0x%08x"):format(single))
     end
 end
 
 function M.binary32ExponentialIsPolynomialAndBounded(): nil
     local f32 = library().f32
-    testAssert.eq(f32.tobits(f32.exp(0.0)), 0x3f800000, "exp zero")
-    testAssert.eq(f32.tobits(f32.exp(f32.frombits(0x7fc12345))), 0x7fc00000, "exp NaN")
-    testAssert.eq(f32.tobits(f32.exp(-math.huge)), 0x00000000, "negative saturation")
+    assert.eq(f32.tobits(f32.exp(0.0)), 0x3f800000, "exp zero")
+    assert.eq(f32.tobits(f32.exp(f32.frombits(0x7fc12345))), 0x7fc00000, "exp NaN")
+    assert.eq(f32.tobits(f32.exp(-math.huge)), 0x00000000, "negative saturation")
     local samples = {-20.0, -10.0, -1.0, 1.0, 10.0, 80.0, 88.0}
     for _, value in ipairs(samples) do
         local got = f32.exp(value)
@@ -839,49 +839,49 @@ function M.multiplicationKeepsEveryLowProductBit(): nil
             local rightHigh, rightLow = math.floor(right / 65536), right % 65536
             local middle = (leftHigh * rightLow + leftLow * rightHigh) % 65536
             local expected = (leftLow * rightLow + middle * 65536) % 4294967296
-            testAssert.eq(m.u32.mul(left, right), expected, ("0x%08x * 0x%08x"):format(left, right))
+            assert.eq(m.u32.mul(left, right), expected, ("0x%08x * 0x%08x"):format(left, right))
         end
     end
 end
 
 function M.rotationCountsAreMaskedAndSignednessIsExplicit(): nil
     local m = library()
-    testAssert.eq(m.u32.rotateleft(0x80000001, 33), 3)
-    testAssert.eq(m.u32.rotateleft(0x80000001, 1), 3)
-    testAssert.eq(m.i32.rotateright(1, 1), -2147483648)
+    assert.eq(m.u32.rotateleft(0x80000001, 33), 3)
+    assert.eq(m.u32.rotateleft(0x80000001, 1), 3)
+    assert.eq(m.i32.rotateright(1, 1), -2147483648)
 end
 
 function M.conversionsUseTheNamedWidth(): nil
     local m = library()
-    testAssert.eq(m.i32.fromu32(4294967295), -1)
-    testAssert.eq(m.i32.tou32(-1), 4294967295)
-    testAssert.eq(m.u32.fromi32(-2147483648), 2147483648)
-    testAssert.eq(m.u32.toi32(2147483648), -2147483648)
+    assert.eq(m.i32.fromu32(4294967295), -1)
+    assert.eq(m.i32.tou32(-1), 4294967295)
+    assert.eq(m.u32.fromi32(-2147483648), 2147483648)
+    assert.eq(m.u32.toi32(2147483648), -2147483648)
 end
 
 function M.unsignedBitCountsDefineZeroAndLaneOrderCases(): nil
     local m = library()
-    testAssert.eq(m.u32.popcount(0), 0)
-    testAssert.eq(m.u32.popcount(0xffffffff), 32)
-    testAssert.eq(m.u32.popcount(0x80000005), 3)
-    testAssert.eq(m.u32.trailingzeros(0), 32)
-    testAssert.eq(m.u32.trailingzeros(0x80000000), 31)
-    testAssert.eq(m.u32.trailingzeros(0x28), 3)
-    testAssert.eq(m.u32.leadingzeros(0), 32)
-    testAssert.eq(m.u32.leadingzeros(1), 31)
-    testAssert.eq(m.u32.leadingzeros(0x40000000), 1)
+    assert.eq(m.u32.popcount(0), 0)
+    assert.eq(m.u32.popcount(0xffffffff), 32)
+    assert.eq(m.u32.popcount(0x80000005), 3)
+    assert.eq(m.u32.trailingzeros(0), 32)
+    assert.eq(m.u32.trailingzeros(0x80000000), 31)
+    assert.eq(m.u32.trailingzeros(0x28), 3)
+    assert.eq(m.u32.leadingzeros(0), 32)
+    assert.eq(m.u32.leadingzeros(1), 31)
+    assert.eq(m.u32.leadingzeros(0x40000000), 1)
 end
 
 function M.unsignedWideBitCountsAndPrefixParityCoverEveryBit(): nil
     local u64 = library().u64
     local zero = 0ULL
     local wide = 0x8000000000000005ULL
-    testAssert.eq(u64.popcount(zero), 0)
-    testAssert.eq(u64.popcount(wide), 3)
-    testAssert.eq(u64.trailingzeros(zero), 64)
-    testAssert.eq(u64.trailingzeros(0x100000000ULL), 32)
-    testAssert.eq(u64.leadingzeros(zero), 64)
-    testAssert.eq(u64.leadingzeros(wide), 0)
+    assert.eq(u64.popcount(zero), 0)
+    assert.eq(u64.popcount(wide), 3)
+    assert.eq(u64.trailingzeros(zero), 64)
+    assert.eq(u64.trailingzeros(0x100000000ULL), 32)
+    assert.eq(u64.leadingzeros(zero), 64)
+    assert.eq(u64.leadingzeros(wide), 0)
     assert(u64.prefixxor(5ULL) == 3ULL, "prefix parity of 5")
     assert(u64.prefixxor(1ULL) == 18446744073709551615ULL, "prefix parity of 1")
 end
@@ -889,21 +889,21 @@ end
 function M.canonicalSignedIntegersWidenWithoutLosingUnsignedContracts(): nil
     -- Signed integers are the canonical integer subtype of number. Unsigned
     -- annotations retain their separate static arithmetic and range contract.
-    testAssert.eq(errorCodes("local n: number = 1LL"), "")
-    testAssert.eq(errorCodes("local i: integer = 1LL"), "")
-    testAssert.eq(errorCodes("local x: int64 = 1.5"), "NUPP2001")
+    assert.eq(errorCodes("local n: number = 1LL"), "")
+    assert.eq(errorCodes("local i: integer = 1LL"), "")
+    assert.eq(errorCodes("local x: int64 = 1.5"), "NUPP2001")
     -- Integer tokens retain all signed64 bits. Floats and negative unsigned
     -- initializers still require an explicit conversion.
-    testAssert.eq(errorCodes("local x: int64 = 1"), "")
-    testAssert.eq(errorCodes("local x: int64 = 4294967296"), "")
-    testAssert.eq(errorCodes("local x: uint64 = 1"), "")
-    testAssert.eq(errorCodes("local x: uint64 = -1"), "NUPP2001")
-    testAssert.eq(errorCodes("local x: int64 = 9007199254740994"), "")
-    testAssert.eq(errorCodes("local x: uint64 = -1LL"), "NUPP2001")
-    testAssert.eq(errorCodes("local x: int64 = 1ULL"), "NUPP2001")
-    testAssert.eq(errorCodes("local w: int32 = 1\nlocal x: int64 = w"), "")
-    testAssert.eq(errorCodes("local n: number = 1\nlocal x: int64 = n"), "NUPP2001")
-    testAssert.eq(
+    assert.eq(errorCodes("local x: int64 = 1"), "")
+    assert.eq(errorCodes("local x: int64 = 4294967296"), "")
+    assert.eq(errorCodes("local x: uint64 = 1"), "")
+    assert.eq(errorCodes("local x: uint64 = -1"), "NUPP2001")
+    assert.eq(errorCodes("local x: int64 = 9007199254740994"), "")
+    assert.eq(errorCodes("local x: uint64 = -1LL"), "NUPP2001")
+    assert.eq(errorCodes("local x: int64 = 1ULL"), "NUPP2001")
+    assert.eq(errorCodes("local w: int32 = 1\nlocal x: int64 = w"), "")
+    assert.eq(errorCodes("local n: number = 1\nlocal x: int64 = n"), "NUPP2001")
+    assert.eq(
         errorCodes(
             table.concat(
                 {
@@ -920,7 +920,7 @@ function M.canonicalSignedIntegersWidenWithoutLosingUnsignedContracts(): nil
     )
     -- Signed arithmetic retains integer results; mixed unsigned operands select
     -- the explicit unsigned family.
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             table.concat(
                 {
@@ -937,11 +937,11 @@ function M.canonicalSignedIntegersWidenWithoutLosingUnsignedContracts(): nil
         ),
         ""
     )
-    testAssert.eq(errorCodes("local a: int64 = 1LL + 1ULL"), "NUPP2001")
+    assert.eq(errorCodes("local a: int64 = 1LL + 1ULL"), "NUPP2001")
     -- A numeric loop with integer initial value and step keeps an integer counter.
-    testAssert.eq(errorCodes("for i = 1LL, 3LL do end"), "")
+    assert.eq(errorCodes("for i = 1LL, 3LL do end"), "")
     -- A physical slot converts on the store and loads the declared width back.
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             table.concat(
                 {
@@ -976,15 +976,15 @@ function M.physicalStoresRefuseLiteralsTheSlotCannotHold(): nil
         },
         "\n"
     ) .. "\n"
-    testAssert.eq(errorCodes(S .. "s.a = 2147483648"), "NUPP2001")
-    testAssert.eq(errorCodes(S .. "s.a = 1.9"), "NUPP2001")
-    testAssert.eq(errorCodes(S .. "s.b = 300"), "NUPP2001")
-    testAssert.eq(errorCodes(S .. "s.b = -1"), "NUPP2001")
-    testAssert.eq(errorCodes(S .. "s.f = 1e40"), "NUPP2001")
-    testAssert.eq(errorCodes(S .. "s.ubig = -1"), "NUPP2001")
-    testAssert.eq(errorCodes(S .. "s.big = 9223372036854775808"), "NUPP2001")
-    testAssert.eq(errorCodes(S .. "s.ubig = 18446744073709551616"), "NUPP2001")
-    testAssert.eq(
+    assert.eq(errorCodes(S .. "s.a = 2147483648"), "NUPP2001")
+    assert.eq(errorCodes(S .. "s.a = 1.9"), "NUPP2001")
+    assert.eq(errorCodes(S .. "s.b = 300"), "NUPP2001")
+    assert.eq(errorCodes(S .. "s.b = -1"), "NUPP2001")
+    assert.eq(errorCodes(S .. "s.f = 1e40"), "NUPP2001")
+    assert.eq(errorCodes(S .. "s.ubig = -1"), "NUPP2001")
+    assert.eq(errorCodes(S .. "s.big = 9223372036854775808"), "NUPP2001")
+    assert.eq(errorCodes(S .. "s.ubig = 18446744073709551616"), "NUPP2001")
+    assert.eq(
         errorCodes(
             table.concat(
                 {
@@ -1002,7 +1002,7 @@ function M.physicalStoresRefuseLiteralsTheSlotCannotHold(): nil
         "NUPP2202,NUPP2202,NUPP2202"
     )
     -- in range, the store's own conversion is the point: an inexact float narrows
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             S .. table.concat(
                 {"s.a = -2147483648", "s.b = 255", "s.f = 0.1", "s.big = 9007199254740993", "s.ubig = 0", "return s",},
@@ -1018,7 +1018,7 @@ end
 -- joins in. Mixed widths, a `number` operand, an erased claim, and every
 -- other operator keep LuaJIT's meaning and produce `number`.
 function M.arithmeticBetweenOneFixedWidthWrapsAndEstablishes(): nil
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             table.concat(
                 {
@@ -1053,7 +1053,7 @@ function M.arithmeticBetweenOneFixedWidthWrapsAndEstablishes(): nil
         {"local function f(a: uint32, b: uint32): uint32 return a / b end", "NUPP2011"},
         {"local function f(a: uint32): uint32 return a + 4294967296 end", "NUPP2011"},
     }) do
-        testAssert.eq(errorCodes(case[1] .. "\nreturn f"), case[2], case[1])
+        assert.eq(errorCodes(case[1] .. "\nreturn f"), case[2], case[1])
     end
 
     local source = table.concat(
@@ -1075,11 +1075,11 @@ function M.arithmeticBetweenOneFixedWidthWrapsAndEstablishes(): nil
         "\n"
     )
     local wrapAdd, wrapSub, signedMul, plain = run(source, "fixed-arithmetic.nupp")
-    testAssert.eq(wrapAdd(4294967295, 1), 0, "uint32 addition wraps")
-    testAssert.eq(wrapSub(0), 4294967295, "uint32 subtraction wraps")
-    testAssert.eq(signedMul(65536, 65536), 0, "int32 multiplication wraps")
-    testAssert.eq(signedMul(-2147483648, -1), -2147483648, "and keeps the sign convention")
-    testAssert.eq(plain(4294967295, 1), 4294967296, "integer arithmetic does not")
+    assert.eq(wrapAdd(4294967295, 1), 0, "uint32 addition wraps")
+    assert.eq(wrapSub(0), 4294967295, "uint32 subtraction wraps")
+    assert.eq(signedMul(65536, 65536), 0, "int32 multiplication wraps")
+    assert.eq(signedMul(-2147483648, -1), -2147483648, "and keeps the sign convention")
+    assert.eq(plain(4294967295, 1), 4294967296, "integer arithmetic does not")
 end
 
 function M.unsignedBitOperatorsKeepTheirCanonicalRange(): nil
@@ -1091,12 +1091,12 @@ return bits
 ]]
     local bits = run(source, "unsigned-bits.nupp")
     local a, b, c, d, e, f = bits(0x80000001, 0xffffffff)
-    testAssert.eq(a, 0x80000001)
-    testAssert.eq(b, 0xffffffff)
-    testAssert.eq(c, 0x7ffffffe)
-    testAssert.eq(d, 2)
-    testAssert.eq(e, 0x40000000)
-    testAssert.eq(f, 0x7ffffffe)
+    assert.eq(a, 0x80000001)
+    assert.eq(b, 0xffffffff)
+    assert.eq(c, 0x7ffffffe)
+    assert.eq(d, 2)
+    assert.eq(e, 0x40000000)
+    assert.eq(f, 0x7ffffffe)
 end
 
 function M.constantShiftsMustFitAnExplicitWidth(): nil
@@ -1111,34 +1111,34 @@ function M.constantShiftsMustFitAnExplicitWidth(): nil
                 "(1 << " .. (width == 32 and 5 or 6) .. ")",
                 "(31.5 + " .. (width - 31.5) .. ")"
             }) do
-                testAssert.eq(
+                assert.eq(
                     errorCodes("local x: " .. kind .. " = 1\nlocal y = x " .. operator .. " " .. count),
                     "NUPP2003",
                     kind .. operator .. count
                 )
             end
-            testAssert.eq(
+            assert.eq(
                 errorCodes("local x: " .. kind .. " = 1\nlocal y = x " .. operator .. " " .. (width - 1)),
                 "",
                 "the final bit is in range"
             )
         end
     end
-    testAssert.eq(errorCodes("const count = 32\nlocal x: uint32 = 1\nlocal y = x << count"), "NUPP2003")
-    testAssert.eq(errorCodes("local x: uint64 = 1\nlocal y = x << 0xffffffffffffffffULL"), "NUPP2003")
-    testAssert.eq(errorCodes("local x: uint32 = 1\nlocal y = x << (8 >> -2)"), "NUPP2003")
-    testAssert.eq(errorCodes("local x: uint32 = 1\nlocal y = x << (1 << 64)"), "")
+    assert.eq(errorCodes("const count = 32\nlocal x: uint32 = 1\nlocal y = x << count"), "NUPP2003")
+    assert.eq(errorCodes("local x: uint64 = 1\nlocal y = x << 0xffffffffffffffffULL"), "NUPP2003")
+    assert.eq(errorCodes("local x: uint32 = 1\nlocal y = x << (8 >> -2)"), "NUPP2003")
+    assert.eq(errorCodes("local x: uint32 = 1\nlocal y = x << (1 << 64)"), "")
     for _, count in ipairs({
         "(18446744073709551615ULL + 1ULL)",
         "(100ULL // 0xffffffffffffffffULL)",
         "(0xffffffffffffffffULL // 0xffffffffffffffffULL)",
         "(0xffffffffffffffffULL % 0xffffffffffffffffULL)"
     }) do
-        testAssert.eq(errorCodes("local x: uint32 = 1\nlocal y = x << " .. count), "", count)
+        assert.eq(errorCodes("local x: uint32 = 1\nlocal y = x << " .. count), "", count)
     end
-    testAssert.eq(errorCodes("local x: integer = 1\nlocal y = x << 64"), "")
-    testAssert.eq(errorCodes("local x: int64 = 1\nlocal y = x << 64"), "", "int64 is an alias of integer")
-    testAssert.eq(errorCodes("local x = 1 << 64\nlocal y = ~1"), "")
+    assert.eq(errorCodes("local x: integer = 1\nlocal y = x << 64"), "")
+    assert.eq(errorCodes("local x: int64 = 1\nlocal y = x << 64"), "", "int64 is an alias of integer")
+    assert.eq(errorCodes("local x = 1 << 64\nlocal y = ~1"), "")
 end
 
 -- A byte read is typed `uint32` but holds an `int32` as surely, so inside an
@@ -1162,12 +1162,12 @@ function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideGpu(): nil
         },
         "\n"
     )
-    testAssert.eq(errorCodes(body), "", "an int32 accumulator takes a byte read inside a @gpu body")
+    assert.eq(errorCodes(body), "", "an int32 accumulator takes a byte read inside a @gpu body")
     local plain = body:gsub("@gpu\n", "")
     assert(errorCodes(plain):find("NUPP2011", 1, true), "outside a @gpu body the mixed widths stay an integer")
     local result = parser.parse(body, "byte-carry.nupp")
-    testAssert.eq(#result.errors, 0, "the body parses")
-    testAssert.eq(#check.check(result, "byte-carry.nupp", sharedEnv), 0, "and checks")
+    assert.eq(#result.errors, 0, "the body parses")
+    assert.eq(#check.check(result, "byte-carry.nupp", sharedEnv), 0, "and checks")
     local adds = 0
 
     local function walk(node: any, seen: any): any
@@ -1184,7 +1184,7 @@ function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideGpu(): nil
     end
 
     walk(result, {})
-    testAssert.eq(adds, 1, "the operator is annotated as the signed wrapping add")
+    assert.eq(adds, 1, "the operator is annotated as the signed wrapping add")
 end
 
 function M.compoundAssignmentsStoreTheOrdinaryOperatorResult(): nil
@@ -1202,39 +1202,36 @@ function M.compoundAssignmentsStoreTheOrdinaryOperatorResult(): nil
         ] .. ", operand: " .. row[
             2
         ] .. "): " .. row[1] .. "\nvalue " .. row[3] .. " operand\nreturn value\nend\nreturn update"
-        testAssert.eq(errorCodes(source), row[4], source)
+        assert.eq(errorCodes(source), row[4], source)
     end
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             "local function update(value: int64, operand: integer): nil\nvalue = value ^ operand\nend\nreturn update"
         ),
         "NUPP2001"
     )
-    testAssert.eq(
-        run([[
+    assert.eq(run([[
 local value: uint32 = math.u32.wrap(4294967295)
 value += 1
 return value
-]], "compound-uint32.nupp"),
-        0
-    )
+]], "compound-uint32.nupp"), 0)
 end
 
 function M.sixtyFourBitIntegersCountLoopsAssignCompoundlyAndRecurse(): nil
     -- Signed counters accept numeric bounds; unsigned counters stay explicit.
-    testAssert.eq(errorCodes("local n: int64 = 3\nfor i = 1, n do end"), "")
-    testAssert.eq(errorCodes("local n: uint64 = 3\nfor i = 1ULL, n, 1 do end"), "")
-    testAssert.eq(errorCodes("local n: int64 = 3\nlocal m: number = 2\nfor i = m, n do end"), "")
-    testAssert.eq(errorCodes("local n: int64 = 3\nlocal u: uint64 = 1\nfor i = u, n do end"), "NUPP2001")
-    testAssert.eq(errorCodes("local n: int64 = 3\nfor i = 1, n do local j: int64 = i end"), "")
-    testAssert.eq(errorCodes("local n: int64 = 3\nfor i = 1, n do local j: number = i end"), "")
+    assert.eq(errorCodes("local n: int64 = 3\nfor i = 1, n do end"), "")
+    assert.eq(errorCodes("local n: uint64 = 3\nfor i = 1ULL, n, 1 do end"), "")
+    assert.eq(errorCodes("local n: int64 = 3\nlocal m: number = 2\nfor i = m, n do end"), "")
+    assert.eq(errorCodes("local n: int64 = 3\nlocal u: uint64 = 1\nfor i = u, n do end"), "NUPP2001")
+    assert.eq(errorCodes("local n: int64 = 3\nfor i = 1, n do local j: int64 = i end"), "")
+    assert.eq(errorCodes("local n: int64 = 3\nfor i = 1, n do local j: number = i end"), "")
     -- A compound assignment uses its declared arithmetic family and stores the result.
-    testAssert.eq(errorCodes("local x: int64 = 1\nx += 10\nx *= 2"), "")
-    testAssert.eq(errorCodes("local x: uint64 = 1\nx <<= 3\nx += 1ULL"), "")
+    assert.eq(errorCodes("local x: int64 = 1\nx += 10\nx *= 2"), "")
+    assert.eq(errorCodes("local x: uint64 = 1\nx <<= 3\nx += 1ULL"), "")
     -- A generic numeric operand remains generic; it cannot narrow into integer.
-    testAssert.eq(errorCodes("local x: int64 = 1\nlocal n: number = 2\nx += n"), "NUPP2001")
+    assert.eq(errorCodes("local x: int64 = 1\nlocal n: number = 2\nx += n"), "NUPP2001")
     -- A recursive local function's result is its declared result.
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             table.concat(
                 {
@@ -1276,14 +1273,14 @@ function M.sixtyFourBitIntegersCountLoopsAssignCompoundlyAndRecurse(): nil
         ),
         "fixed-width-boxed-loops.nupp"
     )
-    testAssert.eq(total, true)
-    testAssert.eq(fib, true)
-    testAssert.eq(descending, true)
-    testAssert.eq(product, true)
+    assert.eq(total, true)
+    assert.eq(fib, true)
+    assert.eq(descending, true)
+    assert.eq(product, true)
 end
 
 function M.signedLoopsAllowOrdinaryNumericBoundsAndSteps(): nil
-    testAssert.eq(
+    assert.eq(
         errorCodes(
             [[
 local stop: number = 3
@@ -1295,11 +1292,11 @@ for i = 1LL, 3LL, 1LL do end
         ),
         ""
     )
-    testAssert.eq(errorCodes("local stop: number = 3\nfor i = 1ULL, stop do end"), "NUPP2001")
+    assert.eq(errorCodes("local stop: number = 3\nfor i = 1ULL, stop do end"), "NUPP2001")
     -- Numeric mode does not change the existing loop-binding policy.
-    testAssert.eq(errorCodes("for i = 1LL, 3LL do i = 2LL end"), "")
-    testAssert.eq(errorCodes("for _ = 1LL, 3LL do for _, value in ipairs({1}) do end end"), "")
-    testAssert.eq(errorCodes("for i = 1LL, 3LL do local i = 2LL end"), "")
+    assert.eq(errorCodes("for i = 1LL, 3LL do i = 2LL end"), "")
+    assert.eq(errorCodes("for _ = 1LL, 3LL do for _, value in ipairs({1}) do end end"), "")
+    assert.eq(errorCodes("for i = 1LL, 3LL do local i = 2LL end"), "")
 end
 
 function M.unsignedFormattingKeepsStaticMagnitudeAndRespectsCalleeBindings(): nil
@@ -1329,15 +1326,15 @@ end
 ]],
         "unsigned-formatting.nupp"
     )
-    testAssert.eq(direct, "18446744073709551615")
-    testAssert.eq(alias, direct)
-    testAssert.eq(parens, direct)
-    testAssert.eq(interpolation, "value=" .. direct)
-    testAssert.eq(concat, "[" .. direct .. "]")
-    testAssert.eq(erased, "-1")
-    testAssert.eq(shadowed, "custom")
-    testAssert.eq(reassigned, "custom")
-    testAssert.eq(
+    assert.eq(direct, "18446744073709551615")
+    assert.eq(alias, direct)
+    assert.eq(parens, direct)
+    assert.eq(interpolation, "value=" .. direct)
+    assert.eq(concat, "[" .. direct .. "]")
+    assert.eq(erased, "-1")
+    assert.eq(shadowed, "custom")
+    assert.eq(reassigned, "custom")
+    assert.eq(
         run(
             [[
 local function erased(value: any): string return `${value}` .. "|" .. value end
@@ -1347,7 +1344,7 @@ return erased(18446744073709551615ULL)
         ),
         "-1|-1"
     )
-    testAssert.eq(
+    assert.eq(
         run(
             [[
 local value: uint64 = 9223372036854775808ULL
@@ -1361,7 +1358,7 @@ return tostring(value)
 end
 
 function M.unsignedFloatArithmeticUsesMagnitudeInBothOperandPositions(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             [[
 local value: uint64 = 18446744073709551615ULL
@@ -1391,7 +1388,7 @@ return true
 end
 
 function M.unsignedFloatComparisonsKeepExactIntegersAndNanRules(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             [[
 local wide: uint64 = 9007199254740993ULL
@@ -1460,7 +1457,7 @@ return true
 end
 
 function M.unsignedIntegerDivisionAndOrderingReadTheValue(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             [[
 local max: uint64 = 18446744073709551615ULL
@@ -1497,8 +1494,8 @@ return answer, order
 ]],
         "wide-ordering.nupp"
     )
-    testAssert.eq(answer, true)
-    testAssert.eq(order, "LR")
+    assert.eq(answer, true)
+    assert.eq(order, "LR")
 end
 
 function M.unsignedConversionsReadOperandsOnceInSourceOrder(): nil
@@ -1524,10 +1521,10 @@ return order, comparison, arithmetic, formatted
 ]],
         "unsigned-evaluation-order.nupp"
     )
-    testAssert.eq(order, "LRLRRRR")
-    testAssert.eq(comparison, true)
-    testAssert.eq(arithmetic, 18446744073709551616.0)
-    testAssert.eq(formatted, "18446744073709551615")
+    assert.eq(order, "LRLRRRR")
+    assert.eq(comparison, true)
+    assert.eq(arithmetic, 18446744073709551616.0)
+    assert.eq(formatted, "18446744073709551615")
 end
 
 return M

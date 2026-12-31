@@ -1,9 +1,8 @@
 @!internal
+import nupp.window.contracts
+import nupp.runtime.target
 
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativewindow"
-
-local contracts = require("nupp.window.contracts")
-local target = require("nupp.runtime.target")
 
 --- The native window provider the build binds, or nil where there is none.
 --- SDL3 is the provider on macOS, Windows and Linux, and it is loaded only

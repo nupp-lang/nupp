@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")
@@ -15,7 +16,7 @@ local function checked(source: any): (any, any)
     env.loaded = {}
     local filename = ("automatic-destruction-test-%d.nupp"):format(checkedRun)
     local result = parser.parse(source, filename)
-    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax")
+    assert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax")
     local diags = check.check(result, filename, env)
 
     return result, diags
@@ -33,7 +34,7 @@ end
 
 local function compile(source: any): any
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
+    assert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, err = program.load(result, "automatic_destruction_test")
     assert(chunk, err)
 
@@ -73,7 +74,7 @@ function M.repeatConditionsCanReadBodyOwnersBeforeCleanup(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "r")
+    assert.eq(chunk(), "r")
 end
 
 -- A continue keeps the body's own owners for the condition and closes only the
@@ -104,7 +105,7 @@ function M.repeatContinueClosesEachOwnerOnceAroundTheCondition(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "i1?b1b1I2i2?b2b2I3i3L3?b3l3b3")
+    assert.eq(chunk(), "i1?b1b1I2i2?b2b2I3i3L3?b3l3b3")
 end
 
 function M.anOrdinaryScopeClosesAnAffineOwner(): nil
@@ -112,7 +113,7 @@ function M.anOrdinaryScopeClosesAnAffineOwner(): nil
         "local function with(value) return value end\nreturn with(1)",
         "automatic-destruction-test.nupp"
     )
-    testAssert.eq(#ordinary.errors, 0)
+    assert.eq(#ordinary.errors, 0)
 
     local chunk = compile(
         PRELUDE .. table.concat(
@@ -120,7 +121,7 @@ function M.anOrdinaryScopeClosesAnAffineOwner(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "w")
+    assert.eq(chunk(), "w")
 end
 
 function M.aScopeThatMayRaiseKeepsProtectedCleanup(): nil
@@ -140,8 +141,8 @@ function M.aScopeThatMayRaiseKeepsProtectedCleanup(): nil
         )
     )
     local ok, calls = chunk()
-    testAssert.eq(ok, false)
-    testAssert.eq(calls, "p")
+    assert.eq(ok, false)
+    assert.eq(calls, "p")
 end
 
 function M.aScopeWhoseTerminalMayRaiseKeepsProtectedCleanup(): nil
@@ -166,7 +167,7 @@ function M.aScopeWhoseTerminalMayRaiseKeepsProtectedCleanup(): nil
         "\n"
     )
     local chunk = compile(source)
-    testAssert.eq(chunk(), false)
+    assert.eq(chunk(), false)
 end
 
 function M.scopeAcquisitionsRunLeftToRightAndDropInReverse(): nil
@@ -182,7 +183,7 @@ function M.scopeAcquisitionsRunLeftToRightAndDropInReverse(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "xba")
+    assert.eq(chunk(), "xba")
 end
 
 function M.scopedOwnersDropOnRaisedAndReturnedExits(): nil
@@ -204,9 +205,9 @@ function M.scopedOwnersDropOnRaisedAndReturnedExits(): nil
         )
     )
     local result, ok, calls = chunk()
-    testAssert.eq(result, "r")
-    testAssert.eq(ok, false)
-    testAssert.eq(calls, "re")
+    assert.eq(result, "r")
+    assert.eq(ok, false)
+    assert.eq(calls, "re")
 end
 
 function M.scopedOwnersCanBeReborrowedExclusively(): nil
@@ -227,7 +228,7 @@ end
 return calls
 ]]
     )
-    testAssert.eq(chunk(), "changedchanged")
+    assert.eq(chunk(), "changedchanged")
 end
 
 function M.scopedReborrowsRejectLiveAliasesAndRecoverAtScopeExit(): nil
@@ -245,8 +246,8 @@ do local value = open_resource("fresh") ;
     rename(value)
 end
 ]]
-    testAssert.eq(codes(source), "NUPP2607")
-    testAssert.eq(codes((source:gsub("        rename%(value%)\n", ""))), "")
+    assert.eq(codes(source), "NUPP2607")
+    assert.eq(codes((source:gsub("        rename%(value%)\n", ""))), "")
 end
 
 local SPAN_SOURCE = [[
@@ -259,7 +260,7 @@ local values = array.scalar(array.float, 4)
 ]]
 
 function M.scopedWritableSpansKeepTheirSourceLoansUntilExit(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             SPAN_SOURCE
             .. [[
@@ -312,8 +313,8 @@ do local writable = values:write() ;
     fill(writable)
 end
 ]]
-        testAssert.eq(codes(source), "NUPP2607", derive)
-        testAssert.eq(codes((source:gsub("        fill%(writable%)\n", ""))), "", derive)
+        assert.eq(codes(source), "NUPP2607", derive)
+        assert.eq(codes((source:gsub("        fill%(writable%)\n", ""))), "", derive)
     end
 end
 
@@ -332,7 +333,7 @@ function M.fallthroughDestroysAnOrdinaryOwner(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "a")
+    assert.eq(chunk(), "a")
 end
 
 function M.anEmptyNonRaisingIntervalUsesDirectCleanup(): nil
@@ -342,7 +343,7 @@ function M.anEmptyNonRaisingIntervalUsesDirectCleanup(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "z")
+    assert.eq(chunk(), "z")
 end
 
 function M.aRaisedBodyStillDestroysTheOwner(): nil
@@ -360,8 +361,8 @@ function M.aRaisedBodyStillDestroysTheOwner(): nil
         )
     )
     local ok, calls = chunk()
-    testAssert.eq(ok, false)
-    testAssert.eq(calls, "e")
+    assert.eq(ok, false)
+    assert.eq(calls, "e")
 end
 
 function M.ownersDestroyInReverseActivationOrder(): nil
@@ -380,14 +381,14 @@ function M.ownersDestroyInReverseActivationOrder(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "abba")
+    assert.eq(chunk(), "abba")
 end
 
 function M.explicitDropSuppressesAutomaticCleanup(): nil
     local chunk = compile(
         PRELUDE .. table.concat({"", "local value = open_resource(\"d\")", "own.drop(value)", "return calls",}, "\n")
     )
-    testAssert.eq(chunk(), "d")
+    assert.eq(chunk(), "d")
 end
 
 function M.aMovedBindingCanBeReinitializedForAutomaticCleanup(): nil
@@ -406,7 +407,7 @@ function M.aMovedBindingCanBeReinitializedForAutomaticCleanup(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "ab")
+    assert.eq(chunk(), "ab")
 end
 
 function M.aTakesCallReceivesResponsibilityExactlyOnce(): nil
@@ -427,11 +428,11 @@ function M.aTakesCallReceivesResponsibilityExactlyOnce(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "t")
+    assert.eq(chunk(), "t")
 end
 
 function M.aTakesBoundaryMayItselfBeTheTerminal(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             PRELUDE .. table.concat(
                 {"", "local function incomplete(takes value: Resource)", "   print(value.name)", "end",},
@@ -458,7 +459,7 @@ function M.anOwningReturnTransfersResponsibility(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "r")
+    assert.eq(chunk(), "r")
 end
 
 function M.capabilityPreservingGenericsTransferAutomaticResponsibility(): nil
@@ -477,12 +478,12 @@ function M.capabilityPreservingGenericsTransferAutomaticResponsibility(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "f")
+    assert.eq(chunk(), "f")
 end
 
 function M.opaqueOwnersStillNeedAnExplicitTerminal(): nil
     local source = table.concat({"local function begin(): affine(table) return {} end", "local value = begin()",}, "\n")
-    testAssert.eq(codes(source), "NUPP2603")
+    assert.eq(codes(source), "NUPP2603")
 end
 
 function M.optionalOwnersDestroyOnlyWhenPresent(): nil
@@ -505,7 +506,7 @@ function M.optionalOwnersDestroyOnlyWhenPresent(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "p")
+    assert.eq(chunk(), "p")
 end
 
 function M.protectedCallPacksKeepAutomaticOwnershipCorrelated(): nil
@@ -523,7 +524,7 @@ function M.protectedCallPacksKeepAutomaticOwnershipCorrelated(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "k")
+    assert.eq(chunk(), "k")
 end
 
 function M.partialAcquisitionCleansOnlySuccessfulOwners(): nil
@@ -544,8 +545,8 @@ function M.partialAcquisitionCleansOnlySuccessfulOwners(): nil
         )
     )
     local ok, calls = chunk()
-    testAssert.eq(ok, false)
-    testAssert.eq(calls, "a")
+    assert.eq(ok, false)
+    assert.eq(calls, "a")
 end
 
 function M.oneDeclarationRegistersEachSuccessfulAcquisition(): nil
@@ -565,8 +566,8 @@ function M.oneDeclarationRegistersEachSuccessfulAcquisition(): nil
         )
     )
     local ok, calls = chunk()
-    testAssert.eq(ok, false)
-    testAssert.eq(calls, "m")
+    assert.eq(ok, false)
+    assert.eq(calls, "m")
 end
 
 function M.partialFieldMovesAndReinitializationKeepExactObligations(): nil
@@ -593,7 +594,7 @@ function M.partialFieldMovesAndReinitializationKeepExactObligations(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "abc")
+    assert.eq(chunk(), "abc")
 end
 
 function M.anOwnerMovedIntoAReinitializedOwnerClosesOnce(): nil
@@ -623,7 +624,7 @@ function M.anOwnerMovedIntoAReinitializedOwnerClosesOnce(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "a2:abcc")
+    assert.eq(chunk(), "a2:abcc")
 end
 
 function M.structuredExitsRunCleanup(): nil
@@ -652,8 +653,8 @@ function M.structuredExitsRunCleanup(): nil
         )
     )
     local n, calls = chunk()
-    testAssert.eq(n, 1)
-    testAssert.eq(calls, "r12g")
+    assert.eq(n, 1)
+    assert.eq(calls, "r12g")
 end
 
 function M.aBodyThatOnlyCallsOutStillSharesOneRegion(): nil
@@ -673,7 +674,7 @@ function M.aBodyThatOnlyCallsOutStillSharesOneRegion(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "aabbcc")
+    assert.eq(chunk(), "aabbcc")
 end
 
 function M.aChunkLevelLoopVariableTravelsThroughARegionFrame(): nil
@@ -690,7 +691,7 @@ function M.aChunkLevelLoopVariableTravelsThroughARegionFrame(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "1x2x3x")
+    assert.eq(chunk(), "1x2x3x")
 end
 
 function M.aFunctionLocalWriteUsesOneRegionPerInvocation(): nil
@@ -714,9 +715,9 @@ function M.aFunctionLocalWriteUsesOneRegionPerInvocation(): nil
         )
     )
     local first, second, calls = chunk()
-    testAssert.eq(first, 3)
-    testAssert.eq(second, 2)
-    testAssert.eq(calls, "xxxxx")
+    assert.eq(first, 3)
+    assert.eq(second, 2)
+    assert.eq(calls, "xxxxx")
 end
 
 function M.recursiveInvocationsDoNotShareRegionUpvalues(): nil
@@ -738,8 +739,8 @@ function M.recursiveInvocationsDoNotShareRegionUpvalues(): nil
         )
     )
     local total, calls = chunk()
-    testAssert.eq(total, 6)
-    testAssert.eq(calls, "xxxx")
+    assert.eq(total, 6)
+    assert.eq(calls, "xxxx")
 end
 
 function M.aColonMethodRegionDoesNotCacheItsReceiverModuleWide(): nil
@@ -769,9 +770,9 @@ function M.aColonMethodRegionDoesNotCacheItsReceiverModuleWide(): nil
         )
     )
     local first, second, calls = chunk()
-    testAssert.eq(first, "first")
-    testAssert.eq(second, "second", "a later receiver answers through its own self")
-    testAssert.eq(calls, "xx")
+    assert.eq(first, "first")
+    assert.eq(second, "second", "a later receiver answers through its own self")
+    assert.eq(calls, "xx")
 end
 
 function M.aLoopLocalWriteTravelsThroughARegionFrame(): nil
@@ -794,8 +795,8 @@ function M.aLoopLocalWriteTravelsThroughARegionFrame(): nil
         )
     )
     local totals, calls = chunk()
-    testAssert.eq(totals, "136")
-    testAssert.eq(calls, "xxxxxx")
+    assert.eq(totals, "136")
+    assert.eq(calls, "xxxxxx")
 end
 
 function M.frameWritebackPrecedesStructuredExitDispatch(): nil
@@ -819,8 +820,8 @@ function M.frameWritebackPrecedesStructuredExitDispatch(): nil
         )
     )
     local totals, calls = chunk()
-    testAssert.eq(totals, "333")
-    testAssert.eq(calls, "xxxxxx")
+    assert.eq(totals, "333")
+    assert.eq(calls, "xxxxxx")
 end
 
 function M.aNestedFunctionReturnsValuesThroughItsOwnRegion(): nil
@@ -840,9 +841,9 @@ function M.aNestedFunctionReturnsValuesThroughItsOwnRegion(): nil
         )
     )
     local name, count, calls = chunk()
-    testAssert.eq(name, "i")
-    testAssert.eq(count, 2)
-    testAssert.eq(calls, "i")
+    assert.eq(name, "i")
+    assert.eq(count, 2)
+    assert.eq(calls, "i")
 end
 
 function M.closeableFieldsCloseInReverseOrder(): nil
@@ -851,9 +852,14 @@ function M.closeableFieldsCloseInReverseOrder(): nil
             {
                 "local calls = \"\"",
                 "local record Resource is own.Closeable",
-                "   name: string",
-                "   function flush(exclusive self): nil end",
-                "   function close(takes self): nil calls = calls .. self.name end",
+                "    name: string",
+                "end",
+                "",
+                "function Resource.flush(exclusive self): nil",
+                "end",
+                "",
+                "function Resource.close(takes self): nil",
+                "    calls = calls .. self.name",
                 "end",
                 "local record Bundle",
                 "   first: Resource",
@@ -870,7 +876,7 @@ function M.closeableFieldsCloseInReverseOrder(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "ba")
+    assert.eq(chunk(), "ba")
 end
 
 function M.manualCloseDischargesAnInherentObligationOnce(): nil
@@ -879,8 +885,13 @@ function M.manualCloseDischargesAnInherentObligationOnce(): nil
             {
                 "local calls = 0",
                 "local record Resource is own.Closeable",
-                "   function flush(exclusive self): nil end",
-                "   function close(takes self): nil calls = calls + 1 end",
+                "end",
+                "",
+                "function Resource.flush(exclusive self): nil",
+                "end",
+                "",
+                "function Resource.close(takes self): nil",
+                "    calls = calls + 1",
                 "end",
                 "do",
                 "   local value = Resource()",
@@ -891,7 +902,7 @@ function M.manualCloseDischargesAnInherentObligationOnce(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), 1)
+    assert.eq(chunk(), 1)
 end
 
 function M.aTakingMethodCalledWithAStringArgumentReceivesIt(): nil
@@ -903,14 +914,20 @@ function M.aTakingMethodCalledWithAStringArgumentReceivesIt(): nil
             {
                 "local calls = \"\"",
                 "local record Resource is own.Closeable",
-                "   name: string",
-                "   function flush(exclusive self): nil end",
-                "   function close(takes self): nil calls = calls .. self.name end",
-                "   function consume(takes self, label: string): string",
-                "      local answer = self.name .. label",
-                "      self:close()",
-                "      return answer",
-                "   end",
+                "    name: string",
+                "end",
+                "",
+                "function Resource.flush(exclusive self): nil",
+                "end",
+                "",
+                "function Resource.close(takes self): nil",
+                "    calls = calls .. self.name",
+                "end",
+                "",
+                "function Resource.consume(takes self, label: string): string",
+                "    local answer = self.name .. label",
+                "    self:close()",
+                "    return answer",
                 "end",
                 "local function use(): string",
                 "   local value = Resource(name = \"r\")",
@@ -922,8 +939,8 @@ function M.aTakingMethodCalledWithAStringArgumentReceivesIt(): nil
         )
     )
     local answer, closed = chunk()
-    testAssert.eq(answer, "rx")
-    testAssert.eq(closed, "r")
+    assert.eq(answer, "rx")
+    assert.eq(closed, "r")
 end
 
 function M.aParenthesisedOwnerMovesIntoItsNewBindingOnce(): nil
@@ -949,7 +966,7 @@ function M.aParenthesisedOwnerMovesIntoItsNewBindingOnce(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "ab")
+    assert.eq(chunk(), "ab")
 end
 
 function M.aFieldMovedOnOnePathIsStillDroppedWithTheRecordOnTheOther(): nil
@@ -983,7 +1000,7 @@ function M.aFieldMovedOnOnePathIsStillDroppedWithTheRecordOnTheOther(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "<a>ab|ba|")
+    assert.eq(chunk(), "<a>ab|ba|")
 end
 
 function M.aForInOwnerIsClosedAtTheEndOfEachIteration(): nil
@@ -1005,7 +1022,7 @@ function M.aForInOwnerIsClosedAtTheEndOfEachIteration(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "<1>1<2>2")
+    assert.eq(chunk(), "<1>1<2>2")
 end
 
 function M.anOptionalSlotFilledLaterIsDroppedAtScopeEnd(): nil
@@ -1025,7 +1042,7 @@ function M.anOptionalSlotFilledLaterIsDroppedAtScopeEnd(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "<b>b")
+    assert.eq(chunk(), "<b>b")
 end
 
 function M.aSwitchArmHandsItsOwnerToTheBindingOnce(): nil
@@ -1051,11 +1068,11 @@ function M.aSwitchArmHandsItsOwnerToTheBindingOnce(): nil
             "\n"
         )
     )
-    testAssert.eq(chunk(), "<a>a|<b>ba")
+    assert.eq(chunk(), "<a>a|<b>ba")
 end
 
 function M.genericRecordsCanCloseThemselves(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             table.concat(
                 {
@@ -1086,12 +1103,11 @@ const SIGNATURES: {
     exported = "export function f(PARAMS): RESULT\n    BODY\nend\n",
     nested = "export function outer(): nil\n    local function f(PARAMS): RESULT\n        BODY\n    end\n"
     .. "    local _ = f\nend\n",
-    method = "export record Holder\n    n: integer\n    function f(SELFPARAMS): RESULT\n        BODY\n    end\nend\n",
-    static = "export record Holder\n    n: integer\n    function f(PARAMS): RESULT\n        BODY\n    end\nend\n",
+    method = "export record Holder\n    n: integer\nend\nfunction Holder.f(SELFPARAMS): RESULT\n    BODY\nend\n",
     methodOutside = "export record Holder\n    n: integer\nend\nfunction Holder:f(PARAMS): RESULT\n    BODY\nend\n",
     staticOutside = "export record Holder\n    n: integer\nend\nfunction Holder.f(PARAMS): RESULT\n    BODY\nend\n",
     ["interface"] = "export interface Holder\n    f: function(PARAMS): RESULT\nend\n",
-    default = "export interface Holder\n    function f(SELFPARAMS): RESULT\n        BODY\n    end\nend\n",
+    default = "export interface Holder\n    f: function(SELFPARAMS): RESULT\nend\n@default\nfunction Holder.f(SELFPARAMS): RESULT\n    BODY\nend\n",
     field = "export record Holder\n    f: function(PARAMS): RESULT\nend\n",
     calledAbove = "export function above(): nil\n    local _ = f\nend\nexport function f(PARAMS): RESULT\n    BODY\nend\n",
     value = "local held = {f = function(PARAMS): RESULT\n    BODY\nend}\nlocal _ = held\n"
@@ -1108,7 +1124,7 @@ function M.whatASignatureNamesIsRefusedWhereItIsChecked(): nil
             return (filled:gsub("BODY", body))
         end
 
-        testAssert.eq(
+        assert.eq(
             codes(
                 "export record Resource\nend\nexport record Other\nend\n"
                 .. "export function release(takes value: Other): nil\nend\n"
@@ -1121,12 +1137,14 @@ function M.whatASignatureNamesIsRefusedWhereItIsChecked(): nil
             "NUPP2615",
             name .. " cleanup"
         )
-        testAssert.eq(
+        assert.eq(
             codes(program("value: Later", "nil", "local _ = value") .. "local type Later = {a: Missing}\n"),
             "NUPP2101",
             name .. " alias"
         )
-        testAssert.eq(
+        -- A default names its parameter where the interface lists it and again where
+        -- its body is written. Each of the two is a use of the deprecated type.
+        assert.eq(
             codes(
                 "@deprecated(\"use another\")\nexport record Old\n    a: integer\nend\n" .. program(
                     "value: Old",
@@ -1134,7 +1152,7 @@ function M.whatASignatureNamesIsRefusedWhereItIsChecked(): nil
                     "local _ = value"
                 )
             ),
-            "NUPP2513",
+            name == "default" and "NUPP2513 NUPP2513" or "NUPP2513",
             name .. " deprecation"
         )
     end
@@ -1159,7 +1177,7 @@ assert(plain == 3 and nested() == 4)
 return calls
 ]]
     )
-    testAssert.eq(chunk(), "r", "the generic calls preserve the surrounding owner's cleanup")
+    assert.eq(chunk(), "r", "the generic calls preserve the surrounding owner's cleanup")
 end
 
 return M

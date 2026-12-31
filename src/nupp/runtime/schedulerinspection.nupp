@@ -1,9 +1,9 @@
 @!internal
 
 -- Read owner-side task snapshots without retaining the scheduler's records.
-local {type Waiting} = require("nupp.suspension.host")
-local inspection = require("nupp.workers.inspection")
-local progress = require("nupp.workers.progress")
+import nupp.workers.inspection
+import nupp.workers.progress
+import nupp.suspension.host.{Waiting}
 
 local function status(record: any): inspection.Status
     const state = record.status

@@ -1,4 +1,5 @@
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 
 local HERE: any = loader("tests.helpers.paths").tests
@@ -42,8 +43,8 @@ function M.cliRunLoadsACarriedRootWithoutACompiledLibrary(): nil
     withProject({["main.nupp"] = "local serde = require(\"serde\")\nprint(type(serde))\n"}, function(dir: any)
         local process = loader("nupp.compiler.process")
         local code, output = process.capture({ROOT .. "/bin/nupp", "run", "main.nupp"}, {cwd = dir})
-        testAssert.eq(code, 0, output)
-        testAssert.eq(output, "table\n", "the carried root executes")
+        assert.eq(code, 0, output)
+        assert.eq(output, "table\n", "the carried root executes")
     end)
 end
 
@@ -84,8 +85,8 @@ end
             local process = loader("nupp.compiler.process")
             for _, entry in ipairs({"fails.nupp", "loads.nupp"}) do
                 local code, output = process.capture({ROOT .. "/bin/nupp", "run", entry}, {cwd = dir})
-                testAssert.eq(code, 0, output)
-                testAssert.eq(output, "loaded\t7\t15\n", entry)
+                assert.eq(code, 0, output)
+                assert.eq(output, "loaded\t7\t15\n", entry)
             end
         end
     )
@@ -109,8 +110,8 @@ print(tostring(print):match("^function: 0x") ~= nil, tostring(function() end):ma
                 "cd '%s' && '%s/bin/nupp' run main.lua " .. "> '%s' 2> '%s'"
             ):format(dir, ROOT, output, errors)
             local status = os.execute(command)
-            testAssert.eq(status, 0, "nupp run tostring exit status: " .. readFile(errors))
-            testAssert.eq(readFile(output), "true\ttrue\n", "nupp run tostring output")
+            assert.eq(status, 0, "nupp run tostring exit status: " .. readFile(errors))
+            assert.eq(readFile(output), "true\ttrue\n", "nupp run tostring output")
         end
     )
 end
@@ -137,9 +138,11 @@ end
 
 local record Impl is Labeled
     text: string
-    function label(self: any): string
-        return self.text
-    end
+    label: function(self: any): string
+end
+
+function Impl.label(self: any): string
+    return self.text
 end
 
 export function make(): Labeled
@@ -155,7 +158,7 @@ end
             ):format(dir, ROOT, output, errors)
             local status = os.execute(command)
             assert(status == 0, "the run was refused: " .. readFile(errors))
-            testAssert.eq(readFile(output), "claimed\n", "the claiming module did not run")
+            assert.eq(readFile(output), "claimed\n", "the claiming module did not run")
         end
     )
 end
@@ -196,8 +199,8 @@ return models
             ):format(dir, ROOT, output, errors)
             local status = os.execute(command)
             package.loaded.runtime_derive_models = nil
-            testAssert.eq(status, 0, "nupp run derive exit status: " .. readFile(errors))
-            testAssert.eq(
+            assert.eq(status, 0, "nupp run derive exit status: " .. readFile(errors))
+            assert.eq(
                 readFile(output),
                 "Outer { inner = Inner { value = 0LL } }\n{\"inner\":{\"value\":0}}\n",
                 "nupp run derive output"

@@ -48,16 +48,19 @@ errors.
 
 --- @namespace io
 
-local source1 = require("nupp.io")
+import nupp.internal.metatable
 
-const {type Path as PathType} = require("io.internal.pathtypes")
-local uriTypes = require("io.internal.uritypes")
-local metatable = require("nupp.internal.metatable")
+import nupp
+import io.internal.pathtypes
+import io.internal.uritypes
+
+-- Only the types: an import would load the process module in every program.
+const {type Process as ChildProcess, type Options as ProcessOptions} = require("io.internal.process")
 
 --- An immutable absolute URI with normalized components.
-export type URI = uriTypes.URI
+export type URI = uritypes.URI
 
-export const URI = uriTypes.URI
+export const URI = uritypes.URI
 
 --- An immutable filesystem or app-owned storage path.
 ---
@@ -163,9 +166,9 @@ export const URI = uriTypes.URI
 --- `io.open`, `io.lines`, `io.input`, and `io.output` accept a path wherever
 --- they accept a filename. Filesystem operations, HTTP file bodies, and child
 --- working directories also accept paths.
-export type Path = PathType
+export type Path = pathtypes.Path
 
-export const Path = require("io.internal.pathtypes").Path
+export const Path = pathtypes.Path
 
 --- A file handle with borrowed byte-stream views.
 ---
@@ -179,40 +182,38 @@ export interface FileMethods
     --- Closing the view leaves the file open. The view cannot outlive the file.
     --- @param self the file to borrow exclusively
     --- @return the byte reader, borrowing the file
-    reader: function(exclusive self: io.File): affine(source1.Reader) borrows (self)
+    reader: function(exclusive self: io.File): affine(nupp.io.Reader) borrows (self)
 
     --- Borrows the shared file cursor through a byte writer.
     ---
     --- Closing the view leaves the file open. The view cannot outlive the file.
     --- @param self the file to borrow exclusively
     --- @return the byte writer, borrowing the file
-    writer: function(exclusive self: io.File): affine(source1.Writer) borrows (self)
+    writer: function(exclusive self: io.File): affine(nupp.io.Writer) borrows (self)
 end
 
-export type Error = source1.Error
-export type Lines = source1.Lines
-export type Reader = source1.Reader
+export type Error = nupp.io.Error
+export type Lines = nupp.io.Lines
+export type Reader = nupp.io.Reader
 
 --- @internal
-export const Reader = source1.Reader
+export const Reader = nupp.io.Reader
 
-export type ScalarReader = source1.ScalarReader
-export type ScalarWriter = source1.ScalarWriter
+export type ScalarReader = nupp.io.ScalarReader
+export type ScalarWriter = nupp.io.ScalarWriter
 
 --- Scalar reads and writes over one byte handle.
 ---
 --- See [](io.ScalarReader) and [](io.ScalarWriter) for the numeric operations
 --- and ownership contract.
-export type ScalarStream = source1.ScalarStream
+export type ScalarStream = nupp.io.ScalarStream
 
-export type Writer = source1.Writer
+export type Writer = nupp.io.Writer
 
 --- @internal
-export const Writer = source1.Writer
+export const Writer = nupp.io.Writer
 
-export const Error = source1.Error
-
-const {type Process as ChildProcess, type Options as ProcessOptions} = require("io.internal.process")
+export const Error = nupp.io.Error
 
 export type Process = ChildProcess
 

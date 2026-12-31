@@ -141,15 +141,15 @@ huge column that rarely changes, is another implementation in the module.
 export record Tracked<T, D is Dirty>
     storage: Array<T>
     dirty: D
+end
 
-    function __index(self, row: i64): T
-        return self.storage[row]
-    end
+function Tracked.__index(self, row: i64): T
+    return self.storage[row]
+end
 
-    function __indexmut(self, row: i64): T
-        self.dirty:mark(row)
-        return self.storage[row]
-    end
+function Tracked.__indexmut(self, row: i64): T
+    self.dirty:mark(row)
+    return self.storage[row]
 end
 ```
 

@@ -6,16 +6,14 @@ declares is kept between commands under a digest of its text. The library the
 compiler carries and the packages a project uses are read the same way, but are kept
 apart, since a search covers them only when it has to.
 ]]
-
-local bundled = require("nupp.compiler.bundled")
-local carried = require("nupp.compiler.project.carried")
-local envMod = require("nupp.compiler.project.env")
-local fs = require("nupp.compiler.fs")
-local incremental = require("nupp.compiler.project.incremental")
-local parser = require("nupp.compiler.syntax.parser")
-local preludecontracts = require("nupp.compiler.preludecontracts")
-local storeMod = require("nupp.compiler.project.store")
-local declarations = require("nupp.tools.search.declarations")
+import nupp.compiler.bundled
+import nupp.compiler.project.carried
+import nupp.compiler.fs
+import nupp.compiler.project.incremental
+import nupp.compiler.syntax.parser
+import nupp.compiler.preludecontracts
+import nupp.tools.search.declarations
+import nupp.compiler.project
 
 --- What a search reads of a project.
 export type Index = {
@@ -141,7 +139,7 @@ export function new(inc: incremental.Inc): Index
     local function declarationStore(): any
         if not opened then
             opened = true
-            store = envMod.openStore(env, "searchStore", "searchStoreOpened", "declarations.buf", {
+            store = project.env.openStore(env, "searchStore", "searchStoreOpened", "declarations.buf", {
                 "nupp.tools.search.declarations"
             })
         end
@@ -160,8 +158,8 @@ export function new(inc: incremental.Inc): Index
 
     local function moduleOf(path: string): string
         return carriedModule[path]
-            or envMod.moduleNameForPath(env, path)
-            or envMod.moduleNameInRoots(env.typeRoots or {}, path)
+            or project.env.moduleNameForPath(env, path)
+            or project.env.moduleNameInRoots(env.typeRoots or {}, path)
             or path
     end
 
@@ -204,8 +202,8 @@ export function new(inc: incremental.Inc): Index
             return nil
         end
         local kept = declarationStore()
-        local key = kept and envMod.headerKey(env, path, source) or ""
-        local file: declarations.File? = kept and storeMod.unpack(kept.get(key)) or nil
+        local key = kept and project.env.headerKey(env, path, source) or ""
+        local file: declarations.File? = kept and project.store.unpack(kept.get(key)) or nil
         if file == nil then
             parsedCount = parsedCount + 1
             local parsed = carriedText[path] and parser.parse(source, path) or inc.q:get("parse", path)
@@ -214,7 +212,7 @@ export function new(inc: incremental.Inc): Index
             if container then
                 file = withoutContainer(file as declarations.File, container)
             end
-            local packed = kept and storeMod.pack(file)
+            local packed = kept and project.store.pack(file)
             if packed then
                 kept.put(key, packed)
             end

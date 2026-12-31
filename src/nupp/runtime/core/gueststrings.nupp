@@ -1,33 +1,33 @@
 -- Lua's string library on the core: format, sub, byte, char, rep, reverse,
 -- upper and lower, find and match, gsub (a function replacement stepped
 -- through its state), gmatch's step, and `..` of strings and numbers.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const strings = require("nupp.runtime.core.corestrings")
-const tables = require("nupp.runtime.core.coretables")
-const patterns = require("nupp.runtime.core.corepattern")
-const guestscope = require("nupp.runtime.core.guestscope")
-const texts = require("nupp.runtime.core.guesttexts")
-const ints = require("nupp.runtime.core.coreintegers")
-const numbers = require("nupp.runtime.core.hostnumbers")
-const librarylayouts = require("nupp.runtime.core.librarylayouts")
-const librarytexts = require("nupp.runtime.core.librarytexts")
-const guestvalues = require("nupp.runtime.core.guestvalues")
-const framedtext = require("nupp.runtime.core.framedtext")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.librarylayouts
+import nupp.runtime.core.librarytexts
+import nupp.runtime.core.guestvalues
+import nupp.runtime.core.framedtext
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coretables
+import nupp.runtime.core.corepattern
+import nupp.runtime.core.guesttexts
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.hostnumbers
 
 -- Appends `value` in base `radix` (8, 10 or 16), as an unsigned 64-bit
 -- number, upper-case digits when `upper`; at least `digits` digits.
 local function appendRadix(
     h: heap.Heap*,
-    borrows b: strings.Builder*,
+    borrows b: corestrings.Builder*,
     value: uint64,
     radix: uint64,
     upper: boolean,
     digits: uint64
 ): uint64
     @unsafe do
-        if strings.reserve(h, b, 72ULL + digits) ~= 0ULL then
+        if corestrings.reserve(h, b, 72ULL + digits) ~= 0ULL then
             return 1ULL
         end
         local count: uint64 = 0ULL
@@ -39,9 +39,9 @@ local function appendRadix(
         if count < digits then
             count = digits
         end
-        local at = strings.descriptor(b).len + count
+        local at = corestrings.descriptor(b).len + count
         local rest = value
-        while at > strings.descriptor(b).len do
+        while at > corestrings.descriptor(b).len do
             at = at - 1ULL
             local digit = rest % radix
             local ch = 48ULL + digit
@@ -51,10 +51,10 @@ local function appendRadix(
                     ch = 55ULL + digit
                 end
             end
-            native.store8(native.pointer(strings.descriptor(b).base), native.index(at), ch)
+            intrinsics.store8(intrinsics.pointer(corestrings.descriptor(b).base), intrinsics.index(at), ch)
             rest = rest // radix
         end
-        return strings.commit(b, count)
+        return corestrings.commit(b, count)
     end
 end
 
@@ -65,61 +65,63 @@ end
 -- Appends %q's form of string s: quoted, with `"`, `\` and newline escaped
 -- and other control bytes as decimal escapes, padded to three digits when a
 -- digit follows. Answers 1 when backing is refused.
-export function appendQuoted(h: heap.Heap*, borrows b: strings.Builder*, s: uint64): uint64
-    local refused = strings.appendWord(h, b, 34ULL, 1ULL)
-    local n = strings.length(s)
-    local at = strings.bytes(s)
+export function appendQuoted(h: heap.Heap*, borrows b: corestrings.Builder*, s: uint64): uint64
+    local refused = corestrings.appendWord(h, b, 34ULL, 1ULL)
+    local n = corestrings.length(s)
+    local at = corestrings.bytes(s)
     local i: uint64 = 0ULL
     while i < n do
-        local c = native.word(native.load8(native.pointer(at), native.index(i)))
+        local c = intrinsics.word(intrinsics.load8(intrinsics.pointer(at), intrinsics.index(i)))
         if c == 34ULL or c == 92ULL or c == 10ULL then
-            refused = refused | strings.appendWord(h, b, 92ULL | (c << 8ULL), 2ULL)
+            refused = refused | corestrings.appendWord(h, b, 92ULL | (c << 8ULL), 2ULL)
         elseif c < 32ULL or c == 127ULL then
             local digit = false
             if i + 1ULL < n then
-                local d = native.word(native.load8(native.pointer(at), native.index(i + 1ULL)))
+                local d = intrinsics.word(intrinsics.load8(intrinsics.pointer(at), intrinsics.index(i + 1ULL)))
                 digit = d >= 48ULL and d <= 57ULL
             end
-            refused = refused | strings.appendWord(h, b, 92ULL, 1ULL)
+            refused = refused | corestrings.appendWord(h, b, 92ULL, 1ULL)
             if digit then
                 refused = refused | appendRadix(h, b, c, 10ULL, false, 3ULL)
             else
-                refused = refused | strings.appendInteger(h, b, native.index(c))
+                refused = refused | corestrings.appendInteger(h, b, intrinsics.index(c))
             end
         else
-            refused = refused | strings.appendWord(h, b, c, 1ULL)
+            refused = refused | corestrings.appendWord(h, b, c, 1ULL)
         end
         i = i + 1ULL
     end
 
-    return refused | strings.appendWord(h, b, 34ULL, 1ULL)
+    return refused | corestrings.appendWord(h, b, 34ULL, 1ULL)
 end
 
 -- string.format's values are a, b and c, or with `pack` that pack's.
 export function format(ctx: voidptr, count: uint64, fmt: uint64, a: uint64, b: uint64, c: uint64, pack: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
-    local pieceState = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
+    local pieceState = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local f = strings.header(fmt)
+        local f = corestrings.header(fmt)
         if f == 0ULL then
-            texts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, fmt)
+            guesttexts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, fmt)
         end
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        local pieceLifetime = strings.open(h, pieceState as strings.Builder*)
-        local piece = pieceState as strings.Builder*
-        local p = strings.bytes(f)
-        local finish = p + strings.length(f)
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        local pieceLifetime = corestrings.open(h, pieceState as corestrings.Builder*)
+        local piece = pieceState as corestrings.Builder*
+        local p = corestrings.bytes(f)
+        local finish = p + corestrings.length(f)
         local next: uint64 = 1ULL
         local refused: uint64 = 0ULL
         while p < finish do
-            local ch = native.word(native.load8(native.pointer(p), 0))
+            local ch = intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0))
             if ch ~= 37ULL then
-                refused = refused | strings.append(h, builder, p, 1ULL)
+                refused = refused | corestrings.append(h, builder, p, 1ULL)
                 p = p + 1ULL
-            elseif p + 1ULL < finish and native.word(native.load8(native.pointer(p + 1ULL), 0)) == 37ULL then
-                refused = refused | strings.append(h, builder, p, 1ULL)
+            elseif p + 1ULL < finish
+                and intrinsics.word(intrinsics.load8(intrinsics.pointer(p + 1ULL), 0)) == 37ULL
+            then
+                refused = refused | corestrings.append(h, builder, p, 1ULL)
                 p = p + 2ULL
             else
                 local spec = p
@@ -131,7 +133,7 @@ export function format(ctx: voidptr, count: uint64, fmt: uint64, a: uint64, b: u
                 local alternate = false
                 local zero = false
                 while p < finish do
-                    local flag = native.word(native.load8(native.pointer(p), 0))
+                    local flag = intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0))
                     if flag == 45ULL then
                         left = true
                     elseif flag == 43ULL then
@@ -149,38 +151,40 @@ export function format(ctx: voidptr, count: uint64, fmt: uint64, a: uint64, b: u
                 end
                 local width: uint64 = 0ULL
                 while p < finish
-                    and native.word(native.load8(native.pointer(p), 0)) >= 48ULL
-                    and native.word(native.load8(native.pointer(p), 0)) <= 57ULL do
-                    width = width * 10ULL + native.word(native.load8(native.pointer(p), 0)) - 48ULL
+                    and intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)) >= 48ULL
+                    and intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)) <= 57ULL do
+                    width = width * 10ULL + intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)) - 48ULL
                     p = p + 1ULL
                 end
                 local precise = false
                 local precision: uint64 = 0ULL
-                if p < finish and native.word(native.load8(native.pointer(p), 0)) == 46ULL then
+                if p < finish and intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)) == 46ULL then
                     precise = true
                     p = p + 1ULL
                     while p < finish
-                        and native.word(native.load8(native.pointer(p), 0)) >= 48ULL
-                        and native.word(native.load8(native.pointer(p), 0)) <= 57ULL do
-                        precision = precision * 10ULL + native.word(native.load8(native.pointer(p), 0)) - 48ULL
+                        and intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)) >= 48ULL
+                        and intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0)) <= 57ULL do
+                        precision = precision * 10ULL + intrinsics.word(
+                            intrinsics.load8(intrinsics.pointer(p), 0)
+                        ) - 48ULL
                         p = p + 1ULL
                     end
                 end
                 if p >= finish or width > 99ULL or precision > 99ULL then
-                    strings.release(builder)
-                    strings.release(piece)
-                    texts.conversionError(ctx, spec, p, finish)
+                    corestrings.release(builder)
+                    corestrings.release(piece)
+                    guesttexts.conversionError(ctx, spec, p, finish)
                 end
-                local directive = native.word(native.load8(native.pointer(p), 0))
+                local directive = intrinsics.word(intrinsics.load8(intrinsics.pointer(p), 0))
                 p = p + 1ULL
                 if next >= count then
-                    strings.release(builder)
-                    strings.release(piece)
-                    texts.argumentError(ctx, next + 1ULL, 0ULL, librarytexts.TEXT_NO_VALUE, values.NIL)
+                    corestrings.release(builder)
+                    corestrings.release(piece)
+                    guesttexts.argumentError(ctx, next + 1ULL, 0ULL, librarytexts.TEXT_NO_VALUE, values.NIL)
                 end
                 local argument = a
                 if pack ~= 0ULL then
-                    argument = tables.get(pack, values.TAG_INTEGER | next)
+                    argument = coretables.get(pack, values.TAG_INTEGER | next)
                 elseif next == 2ULL then
                     argument = b
                 elseif next == 3ULL then
@@ -193,16 +197,16 @@ export function format(ctx: voidptr, count: uint64, fmt: uint64, a: uint64, b: u
                 local numeric = true
                 if directive == 100ULL or directive == 105ULL then
                     local n = guestvalues.intarg(ctx, argument, 0, next)
-                    local magnitude = native.word(n)
+                    local magnitude = intrinsics.word(n)
                     if n < 0 then
-                        refused = refused | strings.appendWord(h, piece, 45ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, piece, 45ULL, 1ULL)
                         magnitude = 0ULL - magnitude
                         prefix = 1ULL
                     elseif plus then
-                        refused = refused | strings.appendWord(h, piece, 43ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, piece, 43ULL, 1ULL)
                         prefix = 1ULL
                     elseif space then
-                        refused = refused | strings.appendWord(h, piece, 32ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, piece, 32ULL, 1ULL)
                         prefix = 1ULL
                     end
                     local digits: uint64 = 1ULL
@@ -211,20 +215,20 @@ export function format(ctx: voidptr, count: uint64, fmt: uint64, a: uint64, b: u
                     end
                     refused = refused | appendRadix(h, piece, magnitude, 10ULL, false, digits)
                 elseif directive == 120ULL or directive == 88ULL or directive == 111ULL then
-                    local n = native.word(guestvalues.intarg(ctx, argument, 0, next))
+                    local n = intrinsics.word(guestvalues.intarg(ctx, argument, 0, next))
                     local radix: uint64 = 16ULL
                     if directive == 111ULL then
                         radix = 8ULL
                     end
                     if alternate and n ~= 0ULL then
                         if directive == 120ULL then
-                            refused = refused | strings.appendWord(h, piece, 0x7830ULL, 2ULL)
+                            refused = refused | corestrings.appendWord(h, piece, 0x7830ULL, 2ULL)
                             prefix = 2ULL
                         elseif directive == 88ULL then
-                            refused = refused | strings.appendWord(h, piece, 0x5830ULL, 2ULL)
+                            refused = refused | corestrings.appendWord(h, piece, 0x5830ULL, 2ULL)
                             prefix = 2ULL
                         else
-                            refused = refused | strings.appendWord(h, piece, 48ULL, 1ULL)
+                            refused = refused | corestrings.appendWord(h, piece, 48ULL, 1ULL)
                             prefix = 1ULL
                         end
                     end
@@ -246,226 +250,231 @@ export function format(ctx: voidptr, count: uint64, fmt: uint64, a: uint64, b: u
                     -- read, goes to the host with the number, which pads it too.
                     local bits = guestvalues.floatof(argument)
                     if bits == values.NIL then
-                        strings.release(builder)
-                        strings.release(piece)
-                        texts.argumentError(ctx, next, librarytexts.TEXT_NUMBER, 0ULL, argument)
+                        corestrings.release(builder)
+                        corestrings.release(piece)
+                        guesttexts.argumentError(ctx, next, librarytexts.TEXT_NUMBER, 0ULL, argument)
                     end
-                    refused = refused | strings.appendWord(h, piece, 37ULL, 1ULL)
+                    refused = refused | corestrings.appendWord(h, piece, 37ULL, 1ULL)
                     if left then
-                        refused = refused | strings.appendWord(h, piece, 45ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, piece, 45ULL, 1ULL)
                     end
                     if plus then
-                        refused = refused | strings.appendWord(h, piece, 43ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, piece, 43ULL, 1ULL)
                     end
                     if space then
-                        refused = refused | strings.appendWord(h, piece, 32ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, piece, 32ULL, 1ULL)
                     end
                     if alternate then
-                        refused = refused | strings.appendWord(h, piece, 35ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, piece, 35ULL, 1ULL)
                     end
                     if zero then
-                        refused = refused | strings.appendWord(h, piece, 48ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, piece, 48ULL, 1ULL)
                     end
                     if width > 0ULL then
-                        refused = refused | strings.appendInteger(h, piece, native.index(width))
+                        refused = refused | corestrings.appendInteger(h, piece, intrinsics.index(width))
                     end
                     if precise then
                         refused = refused
-                            | strings.appendWord(h, piece, 46ULL, 1ULL)
-                            | strings.appendInteger(h, piece, native.index(precision))
+                            | corestrings.appendWord(h, piece, 46ULL, 1ULL)
+                            | corestrings.appendInteger(h, piece, intrinsics.index(precision))
                     end
                     refused = refused
-                        | strings.appendWord(h, piece, directive, 1ULL)
-                        | strings.appendWord(h, piece, 0ULL, 1ULL)
-                        | strings.reserve(h, piece, 520ULL)
+                        | corestrings.appendWord(h, piece, directive, 1ULL)
+                        | corestrings.appendWord(h, piece, 0ULL, 1ULL)
+                        | corestrings.reserve(h, piece, 520ULL)
                     if refused == 0ULL then
-                        local length = numbers.formatNumber(
+                        local length = hostnumbers.formatNumber(
                             bits,
-                            native.pointer(strings.descriptor(pieceLifetime).base),
+                            intrinsics.pointer(corestrings.descriptor(pieceLifetime).base),
                             512ULL | 0x8000000000000000ULL
                         )
                         if length < 0 or length > 511 then
-                            strings.release(builder)
-                            strings.release(piece)
-                            texts.conversionError(ctx, spec, p, finish)
+                            corestrings.release(builder)
+                            corestrings.release(piece)
+                            guesttexts.conversionError(ctx, spec, p, finish)
                         end
-                        strings.reset(piece)
-                        refused = refused | strings.commit(piece, native.word(length))
+                        corestrings.reset(piece)
+                        refused = refused | corestrings.commit(piece, intrinsics.word(length))
                     end
                     numeric = false
                     width = 0ULL
                 elseif directive == 99ULL then
                     numeric = false
                     refused = refused
-                        | strings.appendWord(
+                        | corestrings.appendWord(
                             h,
                             piece,
-                            native.word(guestvalues.intarg(ctx, argument, 0, next)) & 255ULL,
+                            intrinsics.word(guestvalues.intarg(ctx, argument, 0, next)) & 255ULL,
                             1ULL
                         )
                 elseif directive == 115ULL then
                     numeric = false
                     refused = refused | guestvalues.appendtext(h, piece, argument)
-                    if precise and strings.descriptor(pieceLifetime).len > precision then
-                        strings.truncate(piece, precision)
+                    if precise and corestrings.descriptor(pieceLifetime).len > precision then
+                        corestrings.truncate(piece, precision)
                     end
                 elseif directive == 113ULL then
                     -- %q: the value as Lua source reads it back.
                     if left or plus or space or alternate or zero or width > 0ULL or precise then
-                        strings.release(builder)
-                        strings.release(piece)
-                        texts.libraryError(ctx, librarytexts.TEXT_Q_MODIFIERS)
+                        corestrings.release(builder)
+                        corestrings.release(piece)
+                        guesttexts.libraryError(ctx, librarytexts.TEXT_Q_MODIFIERS)
                     end
                     numeric = false
-                    local quoted = strings.header(argument)
+                    local quoted = corestrings.header(argument)
                     if quoted ~= 0ULL then
                         refused = refused | appendQuoted(h, piece, quoted)
-                    elseif ints.isInteger(argument) then
-                        local n = ints.bitsOf(argument)
+                    elseif coreintegers.isInteger(argument) then
+                        local n = coreintegers.bitsOf(argument)
                         if n == 0x8000000000000000ULL then
                             refused = refused
-                                | strings.appendWord(h, piece, 0x7830ULL, 2ULL)
+                                | corestrings.appendWord(h, piece, 0x7830ULL, 2ULL)
                                 | appendRadix(h, piece, n, 16ULL, false, 1ULL)
                         else
-                            refused = refused | strings.appendInteger(h, piece, native.index(n))
+                            refused = refused | corestrings.appendInteger(h, piece, intrinsics.index(n))
                         end
                     elseif guestvalues.floatof(argument) ~= values.NIL then
                         -- Hexadecimal, which reads back exactly; infinities
                         -- and NaN as the expressions that make them.
-                        local x = native.fromBits(argument)
+                        local x = intrinsics.fromBits(argument)
                         if argument == 0x7ff0000000000000ULL then
-                            refused = refused | strings.appendWord(h, piece, 0x393939396531ULL, 6ULL)
+                            refused = refused | corestrings.appendWord(h, piece, 0x393939396531ULL, 6ULL)
                         elseif argument == 0xfff0000000000000ULL then
-                            refused = refused | strings.appendWord(h, piece, 0x3939393965312dULL, 7ULL)
+                            refused = refused | corestrings.appendWord(h, piece, 0x3939393965312dULL, 7ULL)
                         elseif x ~= x then
-                            refused = refused | strings.appendWord(h, piece, 0x29302f3028ULL, 5ULL)
+                            refused = refused | corestrings.appendWord(h, piece, 0x29302f3028ULL, 5ULL)
                         else
                             refused = refused
-                                | strings.appendWord(h, piece, 0x006125ULL, 3ULL)
-                                | strings.reserve(h, piece, 520ULL)
+                                | corestrings.appendWord(h, piece, 0x006125ULL, 3ULL)
+                                | corestrings.reserve(h, piece, 520ULL)
                             if refused == 0ULL then
-                                local length = numbers.formatNumber(
+                                local length = hostnumbers.formatNumber(
                                     argument,
-                                    native.pointer(strings.descriptor(pieceLifetime).base),
+                                    intrinsics.pointer(corestrings.descriptor(pieceLifetime).base),
                                     512ULL | 0x8000000000000000ULL
                                 )
                                 if length < 0 or length > 511 then
-                                    strings.release(builder)
-                                    strings.release(piece)
-                                    texts.conversionError(ctx, spec, p, finish)
+                                    corestrings.release(builder)
+                                    corestrings.release(piece)
+                                    guesttexts.conversionError(ctx, spec, p, finish)
                                 end
-                                strings.reset(piece)
-                                refused = refused | strings.commit(piece, native.word(length))
+                                corestrings.reset(piece)
+                                refused = refused | corestrings.commit(piece, intrinsics.word(length))
                             end
                         end
                     elseif argument == values.NIL or argument == values.TRUE or argument == values.FALSE then
                         refused = refused | guestvalues.appendtext(h, piece, argument)
                     else
-                        strings.release(builder)
-                        strings.release(piece)
-                        texts.argumentError(ctx, next, 0ULL, librarytexts.TEXT_NO_LITERAL, argument)
+                        corestrings.release(builder)
+                        corestrings.release(piece)
+                        guesttexts.argumentError(ctx, next, 0ULL, librarytexts.TEXT_NO_LITERAL, argument)
                     end
                 else
                     -- Any other directive, as Lua refuses it.
-                    strings.release(builder)
-                    strings.release(piece)
-                    texts.conversionError(ctx, spec, p - 1ULL, finish)
+                    corestrings.release(builder)
+                    corestrings.release(piece)
+                    guesttexts.conversionError(ctx, spec, p - 1ULL, finish)
                 end
                 -- Precision decides an integer's digits, so 0 pads only without it.
                 local padZero = zero and not left and numeric and not precise
-                local length = strings.descriptor(pieceLifetime).len
+                local length = corestrings.descriptor(pieceLifetime).len
                 if not left and not padZero then
                     while width > length do
-                        refused = refused | strings.appendWord(h, builder, 32ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, builder, 32ULL, 1ULL)
                         width = width - 1ULL
                     end
                 end
-                refused = refused | strings.append(h, builder, strings.descriptor(pieceLifetime).base, prefix)
+                refused = refused | corestrings.append(h, builder, corestrings.descriptor(pieceLifetime).base, prefix)
                 if padZero then
                     while width > length do
-                        refused = refused | strings.appendWord(h, builder, 48ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, builder, 48ULL, 1ULL)
                         width = width - 1ULL
                     end
                 end
                 refused = refused
-                    | strings.append(h, builder, strings.descriptor(pieceLifetime).base + prefix, length - prefix)
+                    | corestrings.append(
+                        h,
+                        builder,
+                        corestrings.descriptor(pieceLifetime).base + prefix,
+                        length - prefix
+                    )
                 if left then
                     while width > length do
-                        refused = refused | strings.appendWord(h, builder, 32ULL, 1ULL)
+                        refused = refused | corestrings.appendWord(h, builder, 32ULL, 1ULL)
                         width = width - 1ULL
                     end
                 end
-                strings.reset(piece)
+                corestrings.reset(piece)
             end
         end
-        strings.release(piece)
+        corestrings.release(piece)
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
 -- Capture `i` of a match: its text, or its position for `()`.
-local function capture(h: heap.Heap*, ms: patterns.MatchState*, subject: uint64, i: uint64): uint64
-    local start = patterns.captureStart(ms, i)
-    local size = patterns.captureSize(ms, i)
-    if size == patterns.POSITION then
+local function capture(h: heap.Heap*, ms: corepattern.MatchState*, subject: uint64, i: uint64): uint64
+    local start = corepattern.captureStart(ms, i)
+    local size = corepattern.captureSize(ms, i)
+    if size == corepattern.POSITION then
         return values.TAG_INTEGER | (start - subject + 1ULL)
     end
 
-    return values.TAG_OBJ | strings.make(h, start, size)
+    return values.TAG_OBJ | corestrings.make(h, start, size)
 end
 
 -- One step of `for ... in s:gmatch(p)`, over a state table {s, p, src, last}
 -- with byte offsets: finds the next match as lstrlib's gmatch_aux does and
 -- stores its captures (or the whole match) from key 5 and returns their count.
 local function gmatchstep(ctx: voidptr, stateValue: uint64, pack: uint64): uint64
-    local ms0 = patterns.MatchState(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local ms0 = corepattern.MatchState(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         if guestvalues.objkind(stateValue) ~= heap.KIND_TABLE then
             error("invalid gmatch state")
         end
         local state = stateValue & values.PAYLOAD
-        local s = strings.header(tables.get(state, values.TAG_INTEGER | librarylayouts.GMATCH_SUBJECT))
-        local p = strings.header(tables.get(state, values.TAG_INTEGER | librarylayouts.GMATCH_PATTERN))
+        local s = corestrings.header(coretables.get(state, values.TAG_INTEGER | librarylayouts.GMATCH_SUBJECT))
+        local p = corestrings.header(coretables.get(state, values.TAG_INTEGER | librarylayouts.GMATCH_PATTERN))
         if s == 0ULL or p == 0ULL then
             error("bad argument to 'gmatch' (string expected)")
         end
-        local src = native.word(
-            guestvalues.intvalue(tables.get(state, values.TAG_INTEGER | librarylayouts.GMATCH_SOURCE))
+        local src = intrinsics.word(
+            guestvalues.intvalue(coretables.get(state, values.TAG_INTEGER | librarylayouts.GMATCH_SOURCE))
         )
-        local last = tables.get(state, values.TAG_INTEGER | librarylayouts.GMATCH_LAST)
-        local ms = ms0 as patterns.MatchState*
-        local subject = strings.bytes(s)
-        local pattern = strings.bytes(p)
-        if patterns.prepare(h, ms, subject, strings.length(s), pattern + strings.length(p)) ~= 0ULL then
-            patterns.release(ms)
+        local last = coretables.get(state, values.TAG_INTEGER | librarylayouts.GMATCH_LAST)
+        local ms = ms0 as corepattern.MatchState*
+        local subject = corestrings.bytes(s)
+        local pattern = corestrings.bytes(p)
+        if corepattern.prepare(h, ms, subject, corestrings.length(s), pattern + corestrings.length(p)) ~= 0ULL then
+            corepattern.release(ms)
             error("not enough memory")
         end
         local at = subject + src
-        local finish = subject + strings.length(s)
+        local finish = subject + corestrings.length(s)
         local count: uint64 = 0ULL
         while at <= finish do
-            local e = patterns.match(h, ms, at, pattern)
-            if e ~= 0ULL and (last == values.NIL or e ~= subject + native.word(guestvalues.intvalue(last))) then
-                tables.set(
+            local e = corepattern.match(h, ms, at, pattern)
+            if e ~= 0ULL and (last == values.NIL or e ~= subject + intrinsics.word(guestvalues.intvalue(last))) then
+                coretables.set(
                     h,
                     state,
                     values.TAG_INTEGER | librarylayouts.GMATCH_SOURCE,
                     values.TAG_INTEGER | (e - subject)
                 )
-                tables.set(
+                coretables.set(
                     h,
                     state,
                     values.TAG_INTEGER | librarylayouts.GMATCH_LAST,
                     values.TAG_INTEGER | (e - subject)
                 )
-                local captures = patterns.level(ms)
+                local captures = corepattern.level(ms)
                 if captures == 0ULL then
-                    local value = values.TAG_OBJ | strings.make(h, at, e - at)
+                    local value = values.TAG_OBJ | corestrings.make(h, at, e - at)
                     if pack == 0ULL then
                         guestvalues.packput(h, state, librarylayouts.GMATCH_CAPTURES, value)
                     else
@@ -488,13 +497,13 @@ local function gmatchstep(ctx: voidptr, stateValue: uint64, pack: uint64): uint6
             end
             at = at + 1ULL
         end
-        patterns.release(ms)
+        corepattern.release(ms)
         if count == 0ULL then
-            tables.set(
+            coretables.set(
                 h,
                 state,
                 values.TAG_INTEGER | librarylayouts.GMATCH_SOURCE,
-                values.TAG_INTEGER | (strings.length(s) + 1ULL)
+                values.TAG_INTEGER | (corestrings.length(s) + 1ULL)
             )
         end
 
@@ -521,7 +530,7 @@ export function gmatchstate(ctx: voidptr, value: uint64, pattern: uint64): uint6
         local p = guestvalues.strarg(ctx, pattern, 2ULL)
         guestvalues.packput(h, state, librarylayouts.GMATCH_PATTERN, values.TAG_OBJ | p)
         guestvalues.packput(h, state, librarylayouts.GMATCH_SOURCE, values.TAG_INTEGER)
-        tables.drain(h)
+        coretables.drain(h)
         return values.TAG_OBJ | state
     end
 end
@@ -539,8 +548,8 @@ end
 -- Whether `..` converts a value: a string, or a number of either subtype,
 -- which it writes as tostring does.
 local function concatenable(value: uint64): boolean
-    return strings.header(value) ~= 0ULL
-        or ints.isInteger(value)
+    return corestrings.header(value) ~= 0ULL
+        or coreintegers.isInteger(value)
         or value & values.QNAN ~= values.QNAN
         or value == values.QNAN
 end
@@ -553,8 +562,8 @@ local function refuseConcat(value: uint64): nil
         error("attempt to concatenate a boolean value")
     end
     @unsafe do
-        local kind = native.word(
-            native.load8(native.pointer(value & values.PAYLOAD), native.fieldOffset<heap.Header>("kind"))
+        local kind = intrinsics.word(
+            intrinsics.load8(intrinsics.pointer(value & values.PAYLOAD), intrinsics.fieldOffset<heap.Header>("kind"))
         )
         if kind == heap.KIND_TABLE then
             error("attempt to concatenate a table value")
@@ -569,11 +578,11 @@ end
 
 -- a .. b over strings and numbers.
 export function concat2(ctx: voidptr, a: uint64, b: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         if not concatenable(a) then
             refuseConcat(a)
         end
@@ -582,15 +591,15 @@ export function concat2(ctx: voidptr, a: uint64, b: uint64): uint64
         end
         guestvalues.appendtext(h, builder, a)
         guestvalues.appendtext(h, builder, b)
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
 -- What `builder` holds as a string freed as framedtext.joined's is, or 0 where it can't
 -- be.
-local function copyWritten(ctx: voidptr, builder: strings.Builder*, region: uint64): uint64
+local function copyWritten(ctx: voidptr, builder: corestrings.Builder*, region: uint64): uint64
     @unsafe do
-        local written = strings.descriptor(builder)
+        local written = corestrings.descriptor(builder)
         if written.error ~= 0ULL then
             return 0ULL
         end
@@ -602,16 +611,16 @@ end
 -- since its length isn't known before. A function of its own, since the builder has to
 -- be made where a function starts.
 local function joinWritten(ctx: voidptr, a: uint64, b: uint64, region: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         guestvalues.appendtext(h, builder, a)
         guestvalues.appendtext(h, builder, b)
         local joined = copyWritten(ctx, builder, region)
         if joined == 0ULL then
-            joined = values.TAG_OBJ | strings.finish(h, builder)
+            joined = values.TAG_OBJ | corestrings.finish(h, builder)
         end
         return joined
     end
@@ -623,7 +632,10 @@ export function join(ctx: voidptr, a: uint64, b: uint64, region: uint64): uint64
     local joined = framedtext.joined(ctx, a, b, region)
     if joined ~= 0ULL then
         return joined
-    elseif strings.header(a) ~= 0ULL and strings.header(b) ~= 0ULL or not concatenable(a) or not concatenable(b) then
+    elseif corestrings.header(a) ~= 0ULL and corestrings.header(b) ~= 0ULL
+        or not concatenable(a)
+        or not concatenable(b)
+    then
         return concat2(ctx, a, b)
     end
 
@@ -660,14 +672,14 @@ end
 export function sub(ctx: voidptr, value: uint64, a: uint64, b: uint64): uint64
     @unsafe do
         local s = guestvalues.strarg(ctx, value, 1ULL)
-        local length = native.index(strings.length(s))
+        local length = intrinsics.index(corestrings.length(s))
         local i = startPosition(guestvalues.intarg(ctx, a, 1, 2ULL), length)
         local j = endPosition(guestvalues.intarg(ctx, b, -1, 3ULL), length)
         if i > j then
-            return values.TAG_OBJ | guestscope.makeString(ctx, strings.bytes(s), 0ULL)
+            return values.TAG_OBJ | guestscope.makeString(ctx, corestrings.bytes(s), 0ULL)
         end
         return values.TAG_OBJ
-            | guestscope.makeString(ctx, strings.bytes(s) + native.word(i - 1), native.word(j - i + 1))
+            | guestscope.makeString(ctx, corestrings.bytes(s) + intrinsics.word(i - 1), intrinsics.word(j - i + 1))
     end
 end
 
@@ -675,28 +687,28 @@ end
 export function subequals(ctx: voidptr, value: uint64, a: uint64, b: uint64, other: uint64): uint64
     @unsafe do
         local s = guestvalues.strarg(ctx, value, 1ULL)
-        local length = native.index(strings.length(s))
+        local length = intrinsics.index(corestrings.length(s))
         local i = startPosition(guestvalues.intarg(ctx, a, 1, 2ULL), length)
         local j = endPosition(guestvalues.intarg(ctx, b, -1, 3ULL), length)
-        local o = strings.header(other)
+        local o = corestrings.header(other)
         if o == 0ULL then
             return values.FALSE
         end
         local count: uint64 = 0ULL
         if i <= j then
-            count = native.word(j - i + 1)
+            count = intrinsics.word(j - i + 1)
         end
-        if strings.length(o) ~= count then
+        if corestrings.length(o) ~= count then
             return values.FALSE
         end
-        local from = strings.bytes(s) + native.word(i - 1)
-        local to = strings.bytes(o)
+        local from = corestrings.bytes(s) + intrinsics.word(i - 1)
+        local to = corestrings.bytes(o)
         local at: uint64 = 0ULL
         while at < count do
-            if native.load8(
-                native.pointer(from),
-                native.index(at)
-            ) ~= native.load8(native.pointer(to), native.index(at)) then
+            if intrinsics.load8(
+                intrinsics.pointer(from),
+                intrinsics.index(at)
+            ) ~= intrinsics.load8(intrinsics.pointer(to), intrinsics.index(at)) then
                 return values.FALSE
             end
             at = at + 1ULL
@@ -719,7 +731,7 @@ export function bytes(ctx: voidptr, value: uint64, a: uint64, b: uint64, results
         end
         local h = guestvalues.guestheap(ctx)
         local s = guestvalues.strarg(ctx, value, 1ULL)
-        local length = native.index(strings.length(s))
+        local length = intrinsics.index(corestrings.length(s))
         -- Alone, `i` ends the range as it was given: position 0 has no byte.
         local given = guestvalues.intarg(ctx, a, 1, 2ULL)
         local i = startPosition(given, length)
@@ -728,7 +740,9 @@ export function bytes(ctx: voidptr, value: uint64, a: uint64, b: uint64, results
             return guestvalues.packed(h, pack, 0ULL, values.NIL)
         end
         local first = values.TAG_INTEGER
-            | native.word(native.load8(native.pointer(strings.bytes(s)), native.index(native.word(i - 1))))
+            | intrinsics.word(
+                intrinsics.load8(intrinsics.pointer(corestrings.bytes(s)), intrinsics.index(intrinsics.word(i - 1)))
+            )
         if pack == 0ULL then
             return first
         end
@@ -737,38 +751,40 @@ export function bytes(ctx: voidptr, value: uint64, a: uint64, b: uint64, results
             guestvalues.packput(
                 h,
                 pack,
-                native.word(k - i + 1),
+                intrinsics.word(k - i + 1),
                 values.TAG_INTEGER
-                | native.word(native.load8(native.pointer(strings.bytes(s)), native.index(native.word(k - 1))))
+                | intrinsics.word(
+                    intrinsics.load8(intrinsics.pointer(corestrings.bytes(s)), intrinsics.index(intrinsics.word(k - 1)))
+                )
             )
             k = k + 1
         end
-        return guestvalues.packed(h, pack, native.word(j - i + 1), first)
+        return guestvalues.packed(h, pack, intrinsics.word(j - i + 1), first)
     end
 end
 
 -- string.char(n): one byte, 0 to 255.
 export function char(ctx: voidptr, a: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local n = guestvalues.intarg(ctx, a, -1, 1ULL)
         if n < 0 or n > 255 then
-            texts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_VALUE_RANGE, a)
+            guesttexts.argumentError(ctx, 1ULL, 0ULL, librarytexts.TEXT_VALUE_RANGE, a)
         end
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        if strings.appendWord(h, builder, native.word(n), 1ULL) ~= 0ULL then
-            strings.release(builder)
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        if corestrings.appendWord(h, builder, intrinsics.word(n), 1ULL) ~= 0ULL then
+            corestrings.release(builder)
             error("not enough memory")
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
 -- string.rep(s, n): n copies, empty for n <= 0.
 export function rep(ctx: voidptr, value: uint64, a: uint64, separator: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local s = guestvalues.strarg(ctx, value, 1ULL)
         local n = guestvalues.intarg(ctx, a, 0, 2ULL)
@@ -778,82 +794,90 @@ export function rep(ctx: voidptr, value: uint64, a: uint64, separator: uint64): 
             sep = guestvalues.strarg(ctx, separator, 3ULL)
         end
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        local each = strings.length(s)
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        local each = corestrings.length(s)
         if sep ~= 0ULL then
-            each = each + strings.length(sep)
+            each = each + corestrings.length(sep)
         end
-        if n > 0 and (native.word(n) > 0x40000000ULL or native.word(n) * each > 0x40000000ULL) then
-            texts.libraryError(ctx, librarytexts.TEXT_TOO_LARGE)
+        if n > 0 and (intrinsics.word(n) > 0x40000000ULL or intrinsics.word(n) * each > 0x40000000ULL) then
+            guesttexts.libraryError(ctx, librarytexts.TEXT_TOO_LARGE)
         end
         local i: int64 = 0
         while i < n do
-            if i > 0 and sep ~= 0ULL and strings.appendString(h, builder, sep) ~= 0ULL then
-                strings.release(builder)
+            if i > 0 and sep ~= 0ULL and corestrings.appendString(h, builder, sep) ~= 0ULL then
+                corestrings.release(builder)
                 error("not enough memory")
             end
-            if strings.appendString(h, builder, s) ~= 0ULL then
-                strings.release(builder)
+            if corestrings.appendString(h, builder, s) ~= 0ULL then
+                corestrings.release(builder)
                 error("not enough memory")
             end
             i = i + 1
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
 -- string.reverse(s): its bytes in reverse order.
 export function reverse(ctx: voidptr, value: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local s = guestvalues.strarg(ctx, value, 1ULL)
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        local at = strings.bytes(s)
-        local i = strings.length(s)
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        local at = corestrings.bytes(s)
+        local i = corestrings.length(s)
         while i > 0ULL do
             i = i - 1ULL
-            if strings.appendWord(
+            if corestrings.appendWord(
                 h,
                 builder,
-                native.word(native.load8(native.pointer(at), native.index(i))),
+                intrinsics.word(intrinsics.load8(intrinsics.pointer(at), intrinsics.index(i))),
                 1ULL
             ) ~= 0ULL then
-                strings.release(builder)
+                corestrings.release(builder)
                 error("not enough memory")
             end
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
 -- string.upper and string.lower over ASCII, as the C locale maps them.
 export function casing(ctx: voidptr, value: uint64, upper: boolean): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local s = guestvalues.strarg(ctx, value, 1ULL)
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        if strings.appendString(h, builder, s) ~= 0ULL then
-            strings.release(builder)
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        if corestrings.appendString(h, builder, s) ~= 0ULL then
+            corestrings.release(builder)
             error("not enough memory")
         end
         local i: uint64 = 0ULL
-        while i < strings.descriptor(builderLifetime).len do
-            local c = native.word(
-                native.load8(native.pointer(strings.descriptor(builderLifetime).base), native.index(i))
+        while i < corestrings.descriptor(builderLifetime).len do
+            local c = intrinsics.word(
+                intrinsics.load8(intrinsics.pointer(corestrings.descriptor(builderLifetime).base), intrinsics.index(i))
             )
             if upper and c >= 97ULL and c <= 122ULL then
-                native.store8(native.pointer(strings.descriptor(builderLifetime).base), native.index(i), c - 32ULL)
+                intrinsics.store8(
+                    intrinsics.pointer(corestrings.descriptor(builderLifetime).base),
+                    intrinsics.index(i),
+                    c - 32ULL
+                )
             elseif not upper and c >= 65ULL and c <= 90ULL then
-                native.store8(native.pointer(strings.descriptor(builderLifetime).base), native.index(i), c + 32ULL)
+                intrinsics.store8(
+                    intrinsics.pointer(corestrings.descriptor(builderLifetime).base),
+                    intrinsics.index(i),
+                    c + 32ULL
+                )
             end
             i = i + 1ULL
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
@@ -862,8 +886,8 @@ end
 local function plainPattern(p: uint64): boolean
     @unsafe do
         local i: uint64 = 0ULL
-        while i < strings.length(p) do
-            local c = native.word(native.load8(native.pointer(strings.bytes(p)), native.index(i)))
+        while i < corestrings.length(p) do
+            local c = intrinsics.word(intrinsics.load8(intrinsics.pointer(corestrings.bytes(p)), intrinsics.index(i)))
             if c == 94ULL or c == 36ULL or c == 42ULL or c == 43ULL or c == 63ULL or c == 46ULL then
                 return false
             end
@@ -890,7 +914,7 @@ export function search(
     matching: boolean,
     results: uint64
 ): uint64
-    local ms0 = patterns.MatchState(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local ms0 = corepattern.MatchState(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
         local pack: uint64 = 0ULL
         if results ~= guestscope.RESULTS_ONE then
@@ -901,33 +925,33 @@ export function search(
         local h = guestvalues.guestheap(ctx)
         local s = guestvalues.strarg(ctx, value, 1ULL)
         local p = guestvalues.strarg(ctx, pv, 2ULL)
-        local length = native.index(strings.length(s))
+        local length = intrinsics.index(corestrings.length(s))
         local init = startPosition(guestvalues.intarg(ctx, a, 1, 3ULL), length)
         if init > length + 1 then
             return guestvalues.packed(h, pack, 1ULL, values.NIL)
         end
-        local subject = strings.bytes(s)
-        local pattern = strings.bytes(p)
-        local pEnd = pattern + strings.length(p)
+        local subject = corestrings.bytes(s)
+        local pattern = corestrings.bytes(p)
+        local pEnd = pattern + corestrings.length(p)
         local plain = plainFlag ~= values.NIL and plainFlag ~= values.FALSE
         if not matching and (plain or plainPattern(p)) then
             -- A plain search: the first position the pattern's bytes occur.
-            local at = subject + native.word(init - 1)
-            local finish = subject + strings.length(s)
-            while at + strings.length(p) <= finish do
+            local at = subject + intrinsics.word(init - 1)
+            local finish = subject + corestrings.length(s)
+            while at + corestrings.length(p) <= finish do
                 local k: uint64 = 0ULL
-                while k < strings.length(p)
-                    and native.load8(
-                        native.pointer(at),
-                        native.index(k)
-                    ) == native.load8(native.pointer(pattern), native.index(k)) do
+                while k < corestrings.length(p)
+                    and intrinsics.load8(
+                        intrinsics.pointer(at),
+                        intrinsics.index(k)
+                    ) == intrinsics.load8(intrinsics.pointer(pattern), intrinsics.index(k)) do
                     k = k + 1ULL
                 end
-                if k == strings.length(p) then
+                if k == corestrings.length(p) then
                     local start = values.TAG_INTEGER | (at - subject + 1ULL)
                     if pack ~= 0ULL then
                         guestvalues.packput(h, pack, 1ULL, start)
-                        guestvalues.packput(h, pack, 2ULL, values.TAG_INTEGER | (at - subject + strings.length(p)))
+                        guestvalues.packput(h, pack, 2ULL, values.TAG_INTEGER | (at - subject + corestrings.length(p)))
                     end
                     return guestvalues.packed(h, pack, 2ULL, start)
                 end
@@ -935,21 +959,22 @@ export function search(
             end
             return guestvalues.packed(h, pack, 1ULL, values.NIL)
         end
-        local anchor = strings.length(p) > 0ULL and native.word(native.load8(native.pointer(pattern), 0)) == 94ULL
+        local anchor = corestrings.length(p) > 0ULL
+            and intrinsics.word(intrinsics.load8(intrinsics.pointer(pattern), 0)) == 94ULL
         if anchor then
             pattern = pattern + 1ULL
         end
-        local ms = ms0 as patterns.MatchState*
-        if patterns.prepare(h, ms, subject, strings.length(s), pEnd) ~= 0ULL then
-            patterns.release(ms)
+        local ms = ms0 as corepattern.MatchState*
+        if corepattern.prepare(h, ms, subject, corestrings.length(s), pEnd) ~= 0ULL then
+            corepattern.release(ms)
             error("not enough memory")
         end
-        local at = subject + native.word(init - 1)
-        local finish = subject + strings.length(s)
+        local at = subject + intrinsics.word(init - 1)
+        local finish = subject + corestrings.length(s)
         local answer = values.NIL
         local n: uint64 = 1ULL
         while at <= finish do
-            local e = patterns.match(h, ms, at, pattern)
+            local e = corepattern.match(h, ms, at, pattern)
             if e ~= 0ULL then
                 if pack ~= 0ULL then
                     n = 0ULL
@@ -957,20 +982,20 @@ export function search(
                         guestvalues.packput(h, pack, 1ULL, values.TAG_INTEGER | (at - subject + 1ULL))
                         guestvalues.packput(h, pack, 2ULL, values.TAG_INTEGER | (e - subject))
                         n = 2ULL
-                    elseif patterns.level(ms) == 0ULL then
-                        guestvalues.packput(h, pack, 1ULL, values.TAG_OBJ | strings.make(h, at, e - at))
+                    elseif corepattern.level(ms) == 0ULL then
+                        guestvalues.packput(h, pack, 1ULL, values.TAG_OBJ | corestrings.make(h, at, e - at))
                         n = 1ULL
                     end
                     local i: uint64 = 0ULL
-                    while i < patterns.level(ms) do
+                    while i < corepattern.level(ms) do
                         n = n + 1ULL
                         guestvalues.packput(h, pack, n, capture(h, ms, subject, i))
                         i = i + 1ULL
                     end
                 elseif not matching then
                     answer = values.TAG_INTEGER | (at - subject + 1ULL)
-                elseif patterns.level(ms) == 0ULL then
-                    answer = values.TAG_OBJ | strings.make(h, at, e - at)
+                elseif corepattern.level(ms) == 0ULL then
+                    answer = values.TAG_OBJ | corestrings.make(h, at, e - at)
                 else
                     answer = capture(h, ms, subject, 0ULL)
                 end
@@ -981,8 +1006,8 @@ export function search(
             end
             at = at + 1ULL
         end
-        patterns.release(ms)
-        tables.drain(h)
+        corepattern.release(ms)
+        coretables.drain(h)
 
         return guestvalues.packed(h, pack, n, answer)
     end
@@ -992,23 +1017,23 @@ end
 -- match when the pattern has no captures and `l` is 0.
 local function replacementCapture(
     ctx: voidptr,
-    ms: patterns.MatchState*,
+    ms: corepattern.MatchState*,
     subject: uint64,
     l: uint64,
     at: uint64,
     e: uint64
 ): uint64
     local h = guestvalues.guestheap(ctx)
-    if l >= patterns.level(ms) then
+    if l >= corepattern.level(ms) then
         if l ~= 0ULL then
-            texts.indexedError(ctx, librarytexts.TEXT_CAPTURE_INDEX, native.index(l + 1ULL), 0ULL)
+            guesttexts.indexedError(ctx, librarytexts.TEXT_CAPTURE_INDEX, intrinsics.index(l + 1ULL), 0ULL)
         end
         @unsafe do
-            return values.TAG_OBJ | strings.make(h, at, e - at)
+            return values.TAG_OBJ | corestrings.make(h, at, e - at)
         end
     end
-    if patterns.captureSize(ms, l) == patterns.UNFINISHED then
-        texts.libraryError(ctx, librarytexts.TEXT_UNFINISHED)
+    if corepattern.captureSize(ms, l) == corepattern.UNFINISHED then
+        guesttexts.libraryError(ctx, librarytexts.TEXT_UNFINISHED)
     end
 
     return capture(h, ms, subject, l)
@@ -1020,8 +1045,8 @@ end
 -- false or nil. Answers 1 when backing is refused.
 local function appendReplacement(
     ctx: voidptr,
-    borrows b: strings.Builder*,
-    ms: patterns.MatchState*,
+    borrows b: corestrings.Builder*,
+    ms: corepattern.MatchState*,
     subject: uint64,
     replValue: uint64,
     at: uint64,
@@ -1031,37 +1056,40 @@ local function appendReplacement(
         local h = guestvalues.guestheap(ctx)
         if guestvalues.objkind(replValue) == heap.KIND_TABLE then
             local key = replacementCapture(ctx, ms, subject, 0ULL, at, e)
-            local value = tables.lookup(h, replValue & values.PAYLOAD, key)
+            local value = coretables.lookup(h, replValue & values.PAYLOAD, key)
             if value == values.NIL or value == values.FALSE then
-                return strings.append(h, b, at, e - at)
+                return corestrings.append(h, b, at, e - at)
             end
-            if strings.header(value) == 0ULL and not ints.isInteger(value) and value & values.QNAN == values.QNAN then
-                texts.replacementError(ctx, value)
+            if corestrings.header(value) == 0ULL
+                and not coreintegers.isInteger(value)
+                and value & values.QNAN == values.QNAN
+            then
+                guesttexts.replacementError(ctx, value)
             end
             return guestvalues.appendtext(h, b, value)
         end
-        local repl = strings.header(replValue)
-        local r = strings.bytes(repl)
-        local n = strings.length(repl)
+        local repl = corestrings.header(replValue)
+        local r = corestrings.bytes(repl)
+        local n = corestrings.length(repl)
         local i: uint64 = 0ULL
         while i < n do
-            local c = native.word(native.load8(native.pointer(r), native.index(i)))
+            local c = intrinsics.word(intrinsics.load8(intrinsics.pointer(r), intrinsics.index(i)))
             if c ~= 37ULL then
-                if strings.appendWord(h, b, c, 1ULL) ~= 0ULL then
+                if corestrings.appendWord(h, b, c, 1ULL) ~= 0ULL then
                     return 1ULL
                 end
             else
                 i = i + 1ULL
                 local d: uint64 = 0ULL
                 if i < n then
-                    d = native.word(native.load8(native.pointer(r), native.index(i)))
+                    d = intrinsics.word(intrinsics.load8(intrinsics.pointer(r), intrinsics.index(i)))
                 end
                 if d == 37ULL then
-                    if strings.appendWord(h, b, 37ULL, 1ULL) ~= 0ULL then
+                    if corestrings.appendWord(h, b, 37ULL, 1ULL) ~= 0ULL then
                         return 1ULL
                     end
                 elseif d == 48ULL then
-                    if strings.append(h, b, at, e - at) ~= 0ULL then
+                    if corestrings.append(h, b, at, e - at) ~= 0ULL then
                         return 1ULL
                     end
                 elseif d >= 49ULL and d <= 57ULL then
@@ -1069,7 +1097,7 @@ local function appendReplacement(
                         return 1ULL
                     end
                 else
-                    texts.libraryError(ctx, librarytexts.TEXT_PERCENT_USE)
+                    guesttexts.libraryError(ctx, librarytexts.TEXT_PERCENT_USE)
                 end
             end
             i = i + 1ULL
@@ -1081,8 +1109,8 @@ end
 -- string.gsub(s, pattern, repl [, n]) with a string, number or table
 -- replacement: the new string, and with `all` a pack of it and the count.
 export function gsub(ctx: voidptr, value: uint64, pv: uint64, replValue: uint64, maxValue: uint64, all: boolean): uint64
-    local ms0 = patterns.MatchState(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
-    local state = strings.Builder(0ULL, 0ULL)
+    local ms0 = corepattern.MatchState(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local pack: uint64 = 0ULL
         if all then
@@ -1091,50 +1119,54 @@ export function gsub(ctx: voidptr, value: uint64, pv: uint64, replValue: uint64,
             guestscope.hold(ctx, values.TAG_OBJ | pack)
         end
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local s = guestvalues.strarg(ctx, value, 1ULL)
         local p = guestvalues.strarg(ctx, pv, 2ULL)
         -- A number replacement is its text; a table is read per match.
         local repl = replValue
         local kind = guestvalues.objkind(replValue)
-        if strings.header(replValue) ~= 0ULL or ints.isInteger(replValue) or replValue & values.QNAN ~= values.QNAN then
+        if corestrings.header(replValue) ~= 0ULL
+            or coreintegers.isInteger(replValue)
+            or replValue & values.QNAN ~= values.QNAN
+        then
             repl = guestvalues.tostring(ctx, replValue)
         elseif kind == heap.KIND_TABLE then
             repl = replValue
         elseif kind == heap.KIND_CLOSURE then
             error("gsub with a function replacement is not yet supported by the core")
         else
-            texts.argumentError(ctx, 3ULL, librarytexts.TEXT_REPLACEMENT_KINDS, 0ULL, replValue)
+            guesttexts.argumentError(ctx, 3ULL, librarytexts.TEXT_REPLACEMENT_KINDS, 0ULL, replValue)
         end
-        local length = native.index(strings.length(s))
+        local length = intrinsics.index(corestrings.length(s))
         local limit = guestvalues.intarg(ctx, maxValue, length + 1, 4ULL)
-        local subject = strings.bytes(s)
-        local pattern = strings.bytes(p)
-        local pEnd = pattern + strings.length(p)
-        local anchor = strings.length(p) > 0ULL and native.word(native.load8(native.pointer(pattern), 0)) == 94ULL
+        local subject = corestrings.bytes(s)
+        local pattern = corestrings.bytes(p)
+        local pEnd = pattern + corestrings.length(p)
+        local anchor = corestrings.length(p) > 0ULL
+            and intrinsics.word(intrinsics.load8(intrinsics.pointer(pattern), 0)) == 94ULL
         if anchor then
             pattern = pattern + 1ULL
         end
-        local ms = ms0 as patterns.MatchState*
-        if patterns.prepare(h, ms, subject, strings.length(s), pEnd) ~= 0ULL then
-            patterns.release(ms)
+        local ms = ms0 as corepattern.MatchState*
+        if corepattern.prepare(h, ms, subject, corestrings.length(s), pEnd) ~= 0ULL then
+            corepattern.release(ms)
             error("not enough memory")
         end
         local src = subject
-        local finish = subject + strings.length(s)
+        local finish = subject + corestrings.length(s)
         local last: uint64 = 0ULL
         local n: int64 = 0
         local refused: uint64 = 0ULL
         while n < limit do
-            local e = patterns.match(h, ms, src, pattern)
+            local e = corepattern.match(h, ms, src, pattern)
             if e ~= 0ULL and e ~= last then
                 n = n + 1
                 refused = refused | appendReplacement(ctx, builder, ms, subject, repl, src, e)
                 src = e
                 last = e
             elseif src < finish then
-                refused = refused | strings.append(h, builder, src, 1ULL)
+                refused = refused | corestrings.append(h, builder, src, 1ULL)
                 src = src + 1ULL
             else
                 break
@@ -1143,18 +1175,18 @@ export function gsub(ctx: voidptr, value: uint64, pv: uint64, replValue: uint64,
                 break
             end
         end
-        refused = refused | strings.append(h, builder, src, finish - src)
-        patterns.release(ms)
+        refused = refused | corestrings.append(h, builder, src, finish - src)
+        corepattern.release(ms)
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        local result = values.TAG_OBJ | strings.finish(h, builder)
+        local result = values.TAG_OBJ | corestrings.finish(h, builder)
         if pack ~= 0ULL then
             guestvalues.packput(h, pack, 1ULL, result)
-            guestvalues.packput(h, pack, 2ULL, values.TAG_INTEGER | native.word(n))
+            guestvalues.packput(h, pack, 2ULL, values.TAG_INTEGER | intrinsics.word(n))
         end
-        tables.drain(h)
+        coretables.drain(h)
 
         return guestvalues.packed(h, pack, 2ULL, result)
     end
@@ -1167,7 +1199,7 @@ local function gsubPiece(h: heap.Heap*, st: uint64, subject: uint64, from: int64
             return
         end
         local count = guestvalues.stateget(st, librarylayouts.GSUB_COUNT) + 1
-        local piece = strings.make(h, subject + native.word(from), native.word(to - from))
+        local piece = corestrings.make(h, subject + intrinsics.word(from), intrinsics.word(to - from))
         guestvalues.storeat(
             h,
             guestvalues.loadat(st, librarylayouts.GSUB_PIECES) & values.PAYLOAD,
@@ -1183,7 +1215,7 @@ export function gsubBegin(ctx: voidptr, value: uint64, pv: uint64, fn: uint64, m
     @unsafe do
         local s = guestvalues.strarg(ctx, value, 1ULL)
         local p = guestvalues.strarg(ctx, pv, 2ULL)
-        local limit = guestvalues.intarg(ctx, maxValue, native.index(strings.length(s)) + 1, 4ULL)
+        local limit = guestvalues.intarg(ctx, maxValue, intrinsics.index(corestrings.length(s)) + 1, 4ULL)
         local state = guestscope.newTable(ctx)
         -- The state is held while the pieces table is made.
         guestscope.hold(ctx, values.TAG_OBJ | state)
@@ -1201,12 +1233,12 @@ export function gsubBegin(ctx: voidptr, value: uint64, pv: uint64, fn: uint64, m
             guestvalues.stateput(h, state, librarylayouts.GSUB_LIMIT, limit)
         end
         guestvalues.stateput(h, state, librarylayouts.GSUB_PENDING, guestvalues.RUNNING)
-        local anchor = strings.length(p) > 0ULL
-            and native.word(native.load8(native.pointer(strings.bytes(p)), 0)) == 94ULL
-        guestvalues.stateput(h, state, librarylayouts.GSUB_ANCHOR, native.index(native.asWord(anchor)))
+        local anchor = corestrings.length(p) > 0ULL
+            and intrinsics.word(intrinsics.load8(intrinsics.pointer(corestrings.bytes(p)), 0)) == 94ULL
+        guestvalues.stateput(h, state, librarylayouts.GSUB_ANCHOR, intrinsics.index(intrinsics.asWord(anchor)))
         guestvalues.stateput(h, state, librarylayouts.GSUB_COPY, 0)
         guestvalues.stateput(h, state, librarylayouts.GSUB_COUNT, 0)
-        tables.drain(h)
+        coretables.drain(h)
         return values.TAG_OBJ | state
     end
 end
@@ -1215,7 +1247,7 @@ end
 -- with the captures at state[9] (its answer goes to state[10]), false once
 -- the subject is done.
 export function gsubStep(ctx: voidptr, value: uint64): uint64
-    local ms0 = patterns.MatchState(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
+    local ms0 = corepattern.MatchState(0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL)
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local st = value & values.PAYLOAD
@@ -1223,10 +1255,10 @@ export function gsubStep(ctx: voidptr, value: uint64): uint64
         if pending == guestvalues.FINISHED then
             return values.FALSE
         end
-        local s = strings.header(guestvalues.loadat(st, librarylayouts.GSUB_SUBJECT))
-        local p = strings.header(guestvalues.loadat(st, librarylayouts.GSUB_PATTERN))
-        local subject = strings.bytes(s)
-        local length = native.index(strings.length(s))
+        local s = corestrings.header(guestvalues.loadat(st, librarylayouts.GSUB_SUBJECT))
+        local p = corestrings.header(guestvalues.loadat(st, librarylayouts.GSUB_PATTERN))
+        local subject = corestrings.bytes(s)
+        local length = intrinsics.index(corestrings.length(s))
         local anchor = guestvalues.stateget(st, librarylayouts.GSUB_ANCHOR) == 1
         local src = guestvalues.stateget(st, librarylayouts.GSUB_SRC)
         local last = guestvalues.stateget(st, librarylayouts.GSUB_LAST)
@@ -1240,20 +1272,23 @@ export function gsubStep(ctx: voidptr, value: uint64): uint64
             local answer = guestvalues.loadat(st, librarylayouts.GSUB_ANSWER)
             if answer == values.NIL or answer == values.FALSE then
                 gsubPiece(h, st, subject, at, e)
-            elseif strings.header(answer) ~= 0ULL or ints.isInteger(answer) or guestvalues.isfloat(answer) then
+            elseif corestrings.header(answer) ~= 0ULL
+                or coreintegers.isInteger(answer)
+                or guestvalues.isfloat(answer)
+            then
                 local text = answer
-                if strings.header(answer) == 0ULL then
+                if corestrings.header(answer) == 0ULL then
                     text = guestvalues.tostring(ctx, answer)
                 end
                 local count = guestvalues.stateget(st, librarylayouts.GSUB_COUNT) + 1
                 guestvalues.storeat(h, guestvalues.loadat(st, librarylayouts.GSUB_PIECES) & values.PAYLOAD, count, text)
                 guestvalues.stateput(h, st, librarylayouts.GSUB_COUNT, count)
             elseif guestvalues.objkind(answer) == heap.KIND_TABLE then
-                texts.replacementError(ctx, answer)
+                guesttexts.replacementError(ctx, answer)
             elseif guestvalues.objkind(answer) == heap.KIND_CLOSURE then
-                texts.replacementError(ctx, answer)
+                guesttexts.replacementError(ctx, answer)
             else
-                texts.replacementError(ctx, answer)
+                guesttexts.replacementError(ctx, answer)
             end
             guestvalues.stateput(h, st, librarylayouts.GSUB_COPY, e)
             src = e
@@ -1261,33 +1296,34 @@ export function gsubStep(ctx: voidptr, value: uint64): uint64
             finished = anchor
         end
         if not finished then
-            local pattern = strings.bytes(p)
-            local pEnd = pattern + strings.length(p)
+            local pattern = corestrings.bytes(p)
+            local pEnd = pattern + corestrings.length(p)
             if anchor then
                 pattern = pattern + 1ULL
             end
-            local ms = ms0 as patterns.MatchState*
-            if patterns.prepare(h, ms, subject, strings.length(s), pEnd) ~= 0ULL then
-                patterns.release(ms)
+            local ms = ms0 as corepattern.MatchState*
+            if corepattern.prepare(h, ms, subject, corestrings.length(s), pEnd) ~= 0ULL then
+                corepattern.release(ms)
                 error("not enough memory")
             end
             local n = guestvalues.stateget(st, librarylayouts.GSUB_N)
             local limit = guestvalues.stateget(st, librarylayouts.GSUB_LIMIT)
             while n < limit do
-                local e = patterns.match(h, ms, subject + native.word(src), pattern)
-                if e ~= 0ULL and (last == 0 or e ~= subject + native.word(last - 1)) then
+                local e = corepattern.match(h, ms, subject + intrinsics.word(src), pattern)
+                if e ~= 0ULL and (last == 0 or e ~= subject + intrinsics.word(last - 1)) then
                     -- The captures, or the whole match without any, as the
                     -- pack the function is called with.
                     local pack = guestscope.newTable(ctx)
                     -- Held while its captures are made.
                     guestscope.hold(ctx, values.TAG_OBJ | pack)
-                    local level = patterns.level(ms)
+                    local level = corepattern.level(ms)
                     if level == 0ULL then
                         guestvalues.packput(
                             h,
                             pack,
                             1ULL,
-                            values.TAG_OBJ | strings.make(h, subject + native.word(src), e - subject - native.word(src))
+                            values.TAG_OBJ
+                            | corestrings.make(h, subject + intrinsics.word(src), e - subject - intrinsics.word(src))
                         )
                         level = 1ULL
                     else
@@ -1298,15 +1334,15 @@ export function gsubStep(ctx: voidptr, value: uint64): uint64
                         end
                     end
                     guestvalues.packed(h, pack, level, values.NIL)
-                    patterns.release(ms)
+                    corepattern.release(ms)
                     guestvalues.storeat(h, st, librarylayouts.GSUB_CAPTURES, values.TAG_OBJ | pack)
                     guestvalues.stateput(h, st, librarylayouts.GSUB_N, n + 1)
                     guestvalues.stateput(h, st, librarylayouts.GSUB_AT, src)
-                    guestvalues.stateput(h, st, librarylayouts.GSUB_END, native.index(e - subject))
+                    guestvalues.stateput(h, st, librarylayouts.GSUB_END, intrinsics.index(e - subject))
                     guestvalues.stateput(h, st, librarylayouts.GSUB_SRC, src)
                     guestvalues.stateput(h, st, librarylayouts.GSUB_LAST, last)
                     guestvalues.stateput(h, st, librarylayouts.GSUB_PENDING, guestvalues.WAITING)
-                    tables.drain(h)
+                    coretables.drain(h)
                     return values.TRUE
                 elseif src < length then
                     src = src + 1
@@ -1317,11 +1353,11 @@ export function gsubStep(ctx: voidptr, value: uint64): uint64
                     break
                 end
             end
-            patterns.release(ms)
+            corepattern.release(ms)
         end
         gsubPiece(h, st, subject, guestvalues.stateget(st, librarylayouts.GSUB_COPY), length)
         guestvalues.stateput(h, st, librarylayouts.GSUB_PENDING, guestvalues.FINISHED)
-        tables.drain(h)
+        coretables.drain(h)
         return values.FALSE
     end
 end
@@ -1329,7 +1365,7 @@ end
 -- gsub's result once its step answers false: the pieces joined, alone or
 -- with `all` in a pack with the count of matches.
 export function gsubFinish(ctx: voidptr, value: uint64, all: boolean): uint64
-    local buffer = strings.Builder(0ULL, 0ULL)
+    local buffer = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local pack: uint64 = 0ULL
         if all then
@@ -1338,32 +1374,32 @@ export function gsubFinish(ctx: voidptr, value: uint64, all: boolean): uint64
             guestscope.hold(ctx, values.TAG_OBJ | pack)
         end
         local h = guestvalues.guestheap(ctx)
-        local builderLifetime = strings.open(h, buffer as strings.Builder*)
-        local builder = buffer as strings.Builder*
+        local builderLifetime = corestrings.open(h, buffer as corestrings.Builder*)
+        local builder = buffer as corestrings.Builder*
         local st = value & values.PAYLOAD
         local pieces = guestvalues.loadat(st, librarylayouts.GSUB_PIECES) & values.PAYLOAD
         local count = guestvalues.stateget(st, librarylayouts.GSUB_COUNT)
         local refused: uint64 = 0ULL
         local i: int64 = 1
         while i <= count do
-            refused = refused | strings.appendString(h, builder, strings.header(guestvalues.loadat(pieces, i)))
+            refused = refused | corestrings.appendString(h, builder, corestrings.header(guestvalues.loadat(pieces, i)))
             i = i + 1
         end
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        local result = values.TAG_OBJ | strings.finish(h, builder)
+        local result = values.TAG_OBJ | corestrings.finish(h, builder)
         if pack ~= 0ULL then
             guestvalues.packput(h, pack, 1ULL, result)
             guestvalues.packput(
                 h,
                 pack,
                 2ULL,
-                values.TAG_INTEGER | native.word(guestvalues.stateget(st, librarylayouts.GSUB_N))
+                values.TAG_INTEGER | intrinsics.word(guestvalues.stateget(st, librarylayouts.GSUB_N))
             )
         end
-        tables.drain(h)
+        coretables.drain(h)
 
         return guestvalues.packed(h, pack, 2ULL, result)
     end

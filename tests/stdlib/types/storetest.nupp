@@ -6,10 +6,11 @@
 -- the runtime must keep ids unique and values intact, and the checker must
 -- reject a wrong write through a key without rejecting the annotation-driven
 -- declaration every caller writes.
+import assert
+
 local loader: any = require
 
 local legacy: any = require("tests.helpers.legacymetatables")
-local check = require("assert")
 local data: any = loader("types")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local fragment: any = loader("tests.helpers.fragment")
@@ -44,8 +45,8 @@ end
 
 local function raises(body: any, needle: any)
     local ok, why = pcall(body)
-    check(not ok, "expected a raise")
-    check(tostring(why):find(needle, 1, true) ~= nil, "unexpected message: " .. tostring(why))
+    assert(not ok, "expected a raise")
+    assert(tostring(why):find(needle, 1, true) ~= nil, "unexpected message: " .. tostring(why))
 end
 
 -- Runtime -------------------------------------------------------------------
@@ -54,10 +55,10 @@ function M.idsAreSequentialAcrossNamedAndAnonymousKeys(): nil
     local first = data.Key(nil)
     local named = data.Key("store.test.sequence")
     local third = data.Key(nil)
-    check.eq(named.id, first.id + 1)
-    check.eq(third.id, named.id + 1)
-    check.eq(named.name, "store.test.sequence")
-    check.eq(first.name, nil)
+    assert.eq(named.id, first.id + 1)
+    assert.eq(third.id, named.id + 1)
+    assert.eq(named.name, "store.test.sequence")
+    assert.eq(first.name, nil)
 end
 
 function M.emptyAndDuplicateNamesRaiseBeforeAnIdIsUsed(): nil
@@ -76,14 +77,14 @@ function M.emptyAndDuplicateNamesRaiseBeforeAnIdIsUsed(): nil
         "already registered"
     )
     local after = data.Key(nil)
-    check.eq(named.id, before.id + 1)
-    check.eq(after.id, named.id + 1)
+    assert.eq(named.id, before.id + 1)
+    assert.eq(after.id, named.id + 1)
 end
 
 function M.keyFindReturnsTheRegisteredIdentityOrNil(): nil
     local key = data.Key("store.test.find")
-    check(legacy.rawequal(data.Key.find("store.test.find"), key), "lookup returned another table")
-    check.eq(data.Key.find("store.test.absent"), nil)
+    assert(legacy.rawequal(data.Key.find("store.test.find"), key), "lookup returned another table")
+    assert.eq(data.Key.find("store.test.absent"), nil)
 end
 
 function M.keyRegisteredWalksNamesAscendingByIdWithoutTheRegistry(): nil
@@ -93,21 +94,21 @@ function M.keyRegisteredWalksNamesAscendingByIdWithoutTheRegistry(): nil
     local seen = {}
     for id, name in data.Key.registered() do
         seen[name] = id
-        check(id ~= anonymous.id, "an anonymous key was walked")
+        assert(id ~= anonymous.id, "an anonymous key was walked")
     end
-    check.eq(seen["store.test.list.first"], first.id)
-    check.eq(seen["store.test.list.second"], second.id)
+    assert.eq(seen["store.test.list.first"], first.id)
+    assert.eq(seen["store.test.list.second"], second.id)
     -- Ascending by id, where the old snapshot came back in pairs order.
     local ids = {}
     for id in data.Key.registered() do
         ids[#ids + 1] = id
     end
     for index = 2, #ids do
-        check(ids[index] > ids[index - 1], "ids did not ascend")
+        assert(ids[index] > ids[index - 1], "ids did not ascend")
     end
     -- The loop is handed a step and an integer, so there is no registry to reach.
     local _, state = data.Key.registered()
-    check.eq(state, nil)
+    assert.eq(state, nil)
 end
 
 function M.storesAreIndependentAndKeysAreShared(): nil
@@ -116,9 +117,9 @@ function M.storesAreIndependentAndKeysAreShared(): nil
     local second = data.Store.create()
     first:set(score, 10)
     second:set(score, 20)
-    check.eq(first:get(score), 10)
-    check.eq(second:get(score), 20)
-    check.eq(data.Store.create():get(score), nil)
+    assert.eq(first:get(score), 10)
+    assert.eq(second:get(score), 20)
+    assert.eq(data.Store.create():get(score), nil)
 end
 
 function M.removeDeletesAndSetRejectsNil(): nil
@@ -126,27 +127,27 @@ function M.removeDeletesAndSetRejectsNil(): nil
     local store = data.Store.create()
     local held = {}
     store:set(key, held)
-    check(legacy.rawequal(store:get(key), held), "reference identity was lost")
+    assert(legacy.rawequal(store:get(key), held), "reference identity was lost")
     store:set(key, false)
-    check(legacy.rawequal(store:get(key), false), "false was not stored")
+    assert(legacy.rawequal(store:get(key), false), "false was not stored")
     store:set(key, 0)
-    check.eq(store:get(key), 0)
+    assert.eq(store:get(key), 0)
     store:set(key, "")
-    check.eq(store:get(key), "")
+    assert.eq(store:get(key), "")
     raises(
         function()
             store:set(key, nil)
         end,
         "use Store:remove"
     )
-    check.eq(store:get(key), "")
+    assert.eq(store:get(key), "")
     store:remove(key)
-    check.eq(store:get(key), nil)
+    assert.eq(store:get(key), nil)
     local remaining = 0
     for _ in store:entries() do
         remaining += 1
     end
-    check.eq(remaining, 0)
+    assert.eq(remaining, 0)
 end
 
 function M.clearDropsValuesAndKeepsRegistrations(): nil
@@ -154,10 +155,10 @@ function M.clearDropsValuesAndKeepsRegistrations(): nil
     local store = data.Store.create()
     store:set(key, "ready")
     store:clear()
-    check.eq(store:get(key), nil)
-    check(legacy.rawequal(data.Key.find("store.test.clear"), key), "clearing touched the registry")
+    assert.eq(store:get(key), nil)
+    assert(legacy.rawequal(data.Key.find("store.test.clear"), key), "clearing touched the registry")
     store:set(key, "again")
-    check.eq(store:get(key), "again")
+    assert.eq(store:get(key), "again")
 end
 
 function M.entriesAscendByIdAndCarryNoValue(): nil
@@ -170,13 +171,13 @@ function M.entriesAscendByIdAndCarryNoValue(): nil
     for id, name, valueType in store:entries() do
         seen[#seen + 1] = {id = id, name = name, valueType = valueType}
     end
-    check.eq(#seen, 2)
-    check.eq(seen[1].id, named.id)
-    check.eq(seen[1].name, "store.test.inspect")
-    check.eq(seen[1].valueType, "string")
-    check.eq(seen[2].id, anonymous.id)
-    check.eq(seen[2].name, nil)
-    check.eq(seen[2].valueType, "number")
+    assert.eq(#seen, 2)
+    assert.eq(seen[1].id, named.id)
+    assert.eq(seen[1].name, "store.test.inspect")
+    assert.eq(seen[1].valueType, "string")
+    assert.eq(seen[2].id, anonymous.id)
+    assert.eq(seen[2].name, nil)
+    assert.eq(seen[2].valueType, "number")
 end
 
 function M.entriesWalkABorrowedStore(): nil
@@ -189,10 +190,10 @@ function M.entriesWalkABorrowedStore(): nil
     for id, name, valueType in store:entries() do
         seen[#seen + 1] = {id = id, name = name, valueType = valueType}
     end
-    check.eq(#seen, 1)
-    check.eq(seen[1].id, key.id)
-    check.eq(seen[1].name, "store.test.step")
-    check.eq(seen[1].valueType, "string")
+    assert.eq(#seen, 1)
+    assert.eq(seen[1].id, key.id)
+    assert.eq(seen[1].name, "store.test.step")
+    assert.eq(seen[1].valueType, "string")
 end
 
 -- Checker -------------------------------------------------------------------
@@ -207,7 +208,7 @@ local store = types.Store.create()
 ]=]
 
 function M.annotatedDeclarationsTypeTheKey(): nil
-    check.eq(
+    assert.eq(
         #errors(
             PRELUDE
             .. [=[
@@ -223,24 +224,24 @@ print(current and current.frames, store:get(frames))
 end
 
 function M.wrongWritesAndReadsAreRejected(): nil
-    check.eq(codes(PRELUDE .. [=[
+    assert.eq(codes(PRELUDE .. [=[
 store:set(frames, "one")
 ]=])[1], "NUPP2006")
-    check.eq(codes(PRELUDE .. [=[
+    assert.eq(codes(PRELUDE .. [=[
 local text: string = store:get(frames)
 print(text)
 ]=])[1], "NUPP2001")
-    check.eq(codes(PRELUDE .. [=[
+    assert.eq(codes(PRELUDE .. [=[
 store:set(state, {frames = 1})
 ]=])[1], "NUPP2006")
 end
 
 function M.keysNeitherWidenNorNarrow(): nil
-    check.eq(codes(PRELUDE .. [=[
+    assert.eq(codes(PRELUDE .. [=[
 local wide: types.Key<number> = frames
 print(wide)
 ]=])[1], "NUPP2001")
-    check.eq(
+    assert.eq(
         codes(
             PRELUDE
             .. [=[
@@ -257,19 +258,19 @@ function M.identityFieldsAreReadOnly(): nil
 frames.id = 4
 frames.name = "renamed"
 ]=])
-    check.eq(found[1], "NUPP2009")
-    check.eq(found[2], "NUPP2009")
+    assert.eq(found[1], "NUPP2009")
+    assert.eq(found[2], "NUPP2009")
 end
 
 function M.lookupRequiresACast(): nil
-    check.eq(
+    assert.eq(
         codes(PRELUDE .. [=[
 local direct: types.Key<integer>? = types.Key.find("fixture.frames")
 print(direct)
 ]=])[1],
         "NUPP2001"
     )
-    check.eq(
+    assert.eq(
         #errors(
             PRELUDE
             .. [=[
@@ -285,7 +286,7 @@ end
 function M.anUnannotatedKeyNeedsATypeArgument(): nil
     -- A key's value type is phantom: no runtime argument can answer it. Leaving off
     -- both the destination and the explicit argument must not produce Key<any>.
-    check.eq(
+    assert.eq(
         codes(
             PRELUDE
             .. [=[

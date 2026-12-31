@@ -3,9 +3,9 @@
 --[[
 The loader for the versioned Rust-native provider.
 ]]
+import nupp.internal.metatable
 
 export const ffi = require("ffi")
-local metatable = require("nupp.internal.metatable")
 
 ffi.declare(
     [[

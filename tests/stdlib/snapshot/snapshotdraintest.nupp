@@ -1,6 +1,7 @@
 import nupp.snapshot
 
-local test = require("assert")
+import assert
+
 local loader: any = require
 local operations: any = loader("nupp.runtime.operations")
 local scheduler: any = loader("nupp.runtime.scheduler")
@@ -34,7 +35,7 @@ function M.aDrainHoldsNewOperationsUntilItEnds(): nil
             operations.drain(false)
         end):await()
         held:await()
-        test.eq(table.concat(order, ", "), "asks, ends the drain, starts")
+        assert.eq(table.concat(order, ", "), "asks, ends the drain, starts")
     end)
 end
 
@@ -64,12 +65,12 @@ function M.anAtomicStepGoesOnThroughADrain(): nil
         end)
         scope:spawn(function(): nil
             operations.drain(true)
-            test.eq(scheduler.pendingOperations()[1].kind, "atomic")
+            assert.eq(scheduler.pendingOperations()[1].kind, "atomic")
             assert(scheduler.waitProblem():find("atomic", 1, true) ~= nil, "a capture inside a step is refused")
         end):await()
         step:await()
-        test.eq(table.concat(order, ", "), "first, nested, child, last, closed")
-        test.eq(#scheduler.pendingOperations(), 0)
+        assert.eq(table.concat(order, ", "), "first, nested, child, last, closed")
+        assert.eq(#scheduler.pendingOperations(), 0)
     end)
 end
 
@@ -94,7 +95,7 @@ function M.anAtomicStepAnswersAndRaisesAsItsBodyDoes(): nil
     check()
     supervised(function(): nil
         check()
-        test.eq(#scheduler.pendingOperations(), 0)
+        assert.eq(#scheduler.pendingOperations(), 0)
     end)
 end
 
@@ -106,13 +107,13 @@ function M.anOperationIsListedWithWhereItStarted(): nil
             return live
         end)
         local pending = operations.list()
-        test.eq(#pending, 2)
+        assert.eq(#pending, 2)
         assert(pending[1].where:find("snapshotdraintest%.nupp:%d+$") ~= nil, pending[1].where)
         live = false
         operations.finish(first)
-        test.eq(#operations.list(), 0)
+        assert.eq(#operations.list(), 0)
     end)
-    test.eq(operations.begin("HTTP GET", "request", nil), nil)
+    assert.eq(operations.begin("HTTP GET", "request", nil), nil)
 end
 
 function M.aRestoreFailsAnInterruptedWait(): nil
@@ -132,7 +133,7 @@ function M.aRestoreFailsAnInterruptedWait(): nil
         end)
         scope:spawn(function(): nil
             local pending = scheduler.pendingOperations()
-            test.eq(pending[1].kind, "stream")
+            assert.eq(pending[1].kind, "stream")
             assert(scheduler.waitProblem() ~= nil)
             operations.interrupt(true)
             assert(scheduler.waitProblem() == nil)
@@ -140,8 +141,8 @@ function M.aRestoreFailsAnInterruptedWait(): nil
             -- What a restored game does with what its capture kept.
             scheduler.adoptDrained(scheduler.captureDrained())
         end):await()
-        test.eq(waiting:await(), "nupp: nupp.io.net read was interrupted by restore")
-        test.eq(withdrawn, 1)
+        assert.eq(waiting:await(), "nupp: nupp.io.net read was interrupted by restore")
+        assert.eq(withdrawn, 1)
     end)
 end
 
@@ -168,29 +169,29 @@ function M.aRestoredWaitEndsWithoutTheListItWasIn(): nil
         local first, second = scope:spawn(waiter), scope:spawn(waiter)
         scope:spawn(function(): nil
             local entries = scheduler.captureDrained().parked
-            test.eq(#entries, 2)
+            assert.eq(#entries, 2)
             -- An ended wait has left the list, so with a place in it again it is what a
             -- restore makes.
             wakes[1](nil)
             local restored, other = entries[1], entries[2]
-            test.eq(#scheduler.captureDrained().parked, 1)
+            assert.eq(#scheduler.captureDrained().parked, 1)
             for place = 1, 2 do
                 for _, ending in ipairs({"refuse", "interrupt"}) do
                     restored.index = place
                     restored[ending]()
-                    test.eq(restored.index, 0)
+                    assert.eq(restored.index, 0)
                     assert(scheduler.captureDrained().parked[1] == other)
-                    test.eq(other.index, 1)
+                    assert.eq(other.index, 1)
                 end
             end
             wakes[2](nil)
             assert(scheduler.captureDrained() == nil)
             restored.index = 1
             restored.refuse()
-            test.eq(restored.index, 0)
+            assert.eq(restored.index, 0)
         end):await()
-        test.eq(first:await(), "answered")
-        test.eq(second:await(), "answered")
+        assert.eq(first:await(), "answered")
+        assert.eq(second:await(), "answered")
     end)
 end
 
@@ -267,7 +268,7 @@ function M.aHostsHandlerParksOutsideTheChange(): nil
         end)
         handling:close()
         assert(ok, tostring(problem))
-        test.eq(#seen, 1)
+        assert.eq(#seen, 1)
         assert(not seen[1] and not operations.changing())
     end)
 end
@@ -293,8 +294,8 @@ function M.aScopeBodysWaitIsInACapturesWay(): nil
                 end
             end)
         end)
-        test.eq(found[1], "a task waits on a suspension source")
-        test.eq(found[2], false)
+        assert.eq(found[1], "a task waits on a suspension source")
+        assert.eq(found[2], false)
         assert(scheduler.waitProblem() == nil)
     end)
 end
@@ -314,14 +315,14 @@ function M.aRestoredGameSavedAgainKeepsItsInterruptedWaits(): nil
         end)
         scope:spawn(function(): nil
             local saved = scheduler.captureDrained()
-            test.eq(#saved.parked, 1)
+            assert.eq(#saved.parked, 1)
             local entry = saved.parked[1]
             scheduler.adoptDrained(saved)
             -- A restored game's own list is empty, so only what it still has to fail
             -- names the wait.
-            test.eq(scheduler.captureDrained().parked[1], entry)
+            assert.eq(scheduler.captureDrained().parked[1], entry)
         end):await()
-        test.eq(waiting:await(), "nupp: nupp.io.net read was interrupted by restore")
+        assert.eq(waiting:await(), "nupp: nupp.io.net read was interrupted by restore")
     end)
 end
 
@@ -329,7 +330,7 @@ end
 -- none yet.
 function M.aQueueIsRestoredBeforeItsFirstTaskIsCounted(): nil
     supervised(function(): nil
-        test.eq(taskqueue.ready(), 0)
+        assert.eq(taskqueue.ready(), 0)
         local record: any = {queued = true}
         scheduler.adopt({}, {first = record, last = nil, count = 0}, nil)
         local first = taskqueue.captureQueue().first
@@ -371,7 +372,7 @@ function M.aCaptureReportsWhatItLeft(): nil
     )
     image, report = snapshot.capture(busy, {drain = 0.5})
     assert(image == nil and report ~= nil and not report.captured and busy.waited == 500)
-    test.eq(
+    assert.eq(
         tostring(report),
         "2 operations were in flight after 0.250 s; nothing was captured\n"
         .. "  HTTP GET, started at game.nupp:7\n"

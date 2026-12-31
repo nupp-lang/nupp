@@ -1,7 +1,8 @@
 -- Command-line semantic operations, driven through the real launcher.
+import assert
+
 local loader: any = require
 local json: any = loader("testjson")
-local test = require("assert")
 
 local HERE: any = loader("tests.helpers.paths").absoluteTests
 local incli: any = loader("tests.helpers.incli")
@@ -132,9 +133,10 @@ function M.aNameFindsWhatNuppGrepFinds(): nil
                 "end",
                 "export record File is Closeable",
                 "    name: string",
-                "    function close(self)",
-                "        print(self.name)",
-                "    end",
+                "end",
+                "",
+                "function File.close(self)",
+                "    print(self.name)",
                 "end",
                 "local record Hidden",
                 "    size: integer",
@@ -150,27 +152,27 @@ function M.aNameFindsWhatNuppGrepFinds(): nil
     })
     local searched = json.decode(captureJson(dir, "grep --json File.close"))
     local referred = json.decode(captureJson(dir, "lsp references --json --symbol File.close"))
-    test.deepeq(referred, searched)
-    test.eq(searched.ok, true)
-    test.eq(searched.definitions[1].name, "pool.File.close")
-    test.eq(searched.definitions[1].uses[1].relation, "interface")
-    test.eq(searched.definitions[1].uses[2].relation, "call")
-    contains(capture(dir, "grep --callers pool.File.close"), "pool.nupp:13", "the caller is listed")
-    contains(capture(dir, "grep --outline File"), "function close(self)", "the outline lists its method")
+    assert.deepeq(referred, searched)
+    assert.eq(searched.ok, true)
+    assert.eq(searched.definitions[1].name, "pool.File.close")
+    assert.eq(searched.definitions[1].uses[1].relation, "interface")
+    assert.eq(searched.definitions[1].uses[2].relation, "call")
+    contains(capture(dir, "grep --callers pool.File.close"), "pool.nupp:14", "the caller is listed")
+    contains(capture(dir, "grep --outline File"), "function File.close(self)", "the outline lists its method")
     local lines = 0
     for line in captureJson(dir, "grep --json-lines File.close"):gmatch("[^\n]+") do
         lines = lines + 1
         assert(json.decode(line).type, "each line says what it is")
     end
-    test.eq(lines, 4)
+    assert.eq(lines, 4)
 
     -- A position reaches the call through the interface too.
-    local positioned = json.decode(captureJson(dir, "lsp references --json pool.nupp 6 14"))
-    test.eq(#positioned.references, 2)
-    test.eq(positioned.references[1].range.start.line, 15)
-    test.isnil(positioned.references[1]["interface"])
-    test.eq(positioned.references[2].range.start.line, 14)
-    test.eq(positioned.references[2]["interface"], "pool.Closeable.close")
+    local positioned = json.decode(captureJson(dir, "lsp references --json pool.nupp 8 15"))
+    assert.eq(#positioned.references, 2)
+    assert.eq(positioned.references[1].range.start.line, 16)
+    assert.isnil(positioned.references[1]["interface"])
+    assert.eq(positioned.references[2].range.start.line, 15)
+    assert.eq(positioned.references[2]["interface"], "pool.Closeable.close")
 
     local function symbolNames(pattern: string): {[string]: string}
         local found: {[string]: string} = {}
@@ -181,11 +183,12 @@ function M.aNameFindsWhatNuppGrepFinds(): nil
         return found
     end
 
-    test.eq(symbolNames("close")["File.close"], "method")
+    assert.eq(symbolNames("close")["File.close"], "method")
     assert(symbolNames("Hidden").Hidden, "a local record is listed")
-    test.deepeq(symbolNames("--file pool.nupp"), {
+    assert.deepeq(symbolNames("--file pool.nupp"), {
         Closeable = "interface",
         File = "class",
+        ["File.close"] = "method",
         Hidden = "class",
         drain = "function"
     })

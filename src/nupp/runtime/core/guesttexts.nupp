@@ -1,48 +1,50 @@
 -- The core library's errors, built from its texts (librarytexts), Lua 5.5's
 -- own.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const context = require("nupp.runtime.core.context")
-const guestscope = require("nupp.runtime.core.guestscope")
-const frames = require("nupp.runtime.core.frames")
-const catalog = require("nupp.runtime.core.guestcatalog")
-const strings = require("nupp.runtime.core.corestrings")
-const librarytexts = require("nupp.runtime.core.librarytexts")
-const guesterrors = require("nupp.runtime.core.guesterrors")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.frames
+import nupp.runtime.core.librarytexts
+import nupp.runtime.core.guesterrors
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestcatalog
+import nupp.runtime.core.corestrings
 
 local function guestHeap(ctx: voidptr): heap.Heap*
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        return native.pointer(native.load64(services, native.fieldOffset<guestscope.Services>("heap"))) as heap.Heap*
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        return intrinsics.pointer(
+            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
+        ) as heap.Heap*
     end
 end
 
 -- Raises `message`, a string built on the guest heap, as Lua raises a
 -- library's errors: with the position of the line that called it.
-local function raiseText(ctx: voidptr, h: heap.Heap*, borrows b: strings.Builder*, refused: uint64): nil
+local function raiseText(ctx: voidptr, h: heap.Heap*, borrows b: corestrings.Builder*, refused: uint64): nil
     @unsafe do
         if refused ~= 0ULL then
-            strings.release(b)
+            corestrings.release(b)
             error("not enough memory")
         end
-        guestscope.raiseLibrary(ctx, values.TAG_OBJ | strings.finish(h, b))
+        guestscope.raiseLibrary(ctx, values.TAG_OBJ | corestrings.finish(h, b))
         error("library error")
     end
 end
 
 -- One of the library's texts as a string value.
 export function textvalue(ctx: voidptr, id: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         if librarytexts.append(h, builder, id) ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
@@ -51,11 +53,11 @@ end
 -- entry with as a guest error; 0 when the frames have room, and the call
 -- failed for another reason.
 export function overflow(ctx: voidptr): uint64
-    local state = native.loadPointer(ctx, context.STATE)
-    if native.load64(
+    local state = intrinsics.loadPointer(ctx, context.STATE)
+    if intrinsics.load64(
         state,
-        native.fieldOffset<frames.State>("depth")
-    ) < native.load64(state, native.fieldOffset<frames.State>("limit")) then
+        intrinsics.fieldOffset<frames.State>("depth")
+    ) < intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("limit")) then
         return 0ULL
     end
     guestscope.raise(ctx, textvalue(ctx, librarytexts.TEXT_STACK_OVERFLOW), 1ULL)
@@ -68,25 +70,25 @@ end
 -- the core's reason in place of the paths Lua searched. As Lua's, it carries
 -- no position, so the text starts with that line.
 export function moduleNotFound(ctx: voidptr, name: uint64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        local refused = strings.appendWord(h, builder, 0x2720656c75646f6dULL, 8ULL)
-            | strings.appendString(h, builder, strings.header(name))
-            | strings.appendWord(h, builder, 0x6f6620746f6e2027ULL, 8ULL)
-            | strings.appendWord(h, builder, 0x3a646e75ULL, 4ULL)
-            | strings.appendWord(h, builder, 0x646f6d206f6e090aULL, 8ULL)
-            | strings.appendWord(h, builder, 0x7420666f20656c75ULL, 8ULL)
-            | strings.appendWord(h, builder, 0x656d616e20746168ULL, 8ULL)
-            | strings.appendWord(h, builder, 0x20656874206e6920ULL, 8ULL)
-            | strings.appendWord(h, builder, 0x6567616d69ULL, 5ULL)
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        local refused = corestrings.appendWord(h, builder, 0x2720656c75646f6dULL, 8ULL)
+            | corestrings.appendString(h, builder, corestrings.header(name))
+            | corestrings.appendWord(h, builder, 0x6f6620746f6e2027ULL, 8ULL)
+            | corestrings.appendWord(h, builder, 0x3a646e75ULL, 4ULL)
+            | corestrings.appendWord(h, builder, 0x646f6d206f6e090aULL, 8ULL)
+            | corestrings.appendWord(h, builder, 0x7420666f20656c75ULL, 8ULL)
+            | corestrings.appendWord(h, builder, 0x656d616e20746168ULL, 8ULL)
+            | corestrings.appendWord(h, builder, 0x20656874206e6920ULL, 8ULL)
+            | corestrings.appendWord(h, builder, 0x6567616d69ULL, 5ULL)
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        local message = values.TAG_OBJ | strings.finish(h, builder)
+        local message = values.TAG_OBJ | corestrings.finish(h, builder)
         guestscope.raiseLibrary(ctx, message)
         guestscope.raise(ctx, message, 0ULL)
         error("library error")
@@ -96,26 +98,26 @@ end
 -- Raises that a save cannot be restored because its module `name`, paused in its
 -- first run, is loaded here; `name` is nil for one the image keeps no name of.
 export function moduleLoaded(ctx: voidptr, name: uint64): nil
-    local state = strings.Builder(0ULL, 0ULL)
-    if strings.header(name) == 0ULL then
+    local state = corestrings.Builder(0ULL, 0ULL)
+    if corestrings.header(name) == 0ULL then
         error("snapshot: a module paused in its first run is already loaded")
     end
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        local refused = strings.appendWord(h, builder, 0x746f687370616e73ULL, 8ULL)
-            | strings.appendWord(h, builder, 0x656c75646f6d203aULL, 8ULL)
-            | strings.appendWord(h, builder, 0x2720ULL, 2ULL)
-            | strings.appendString(h, builder, strings.header(name))
-            | strings.appendWord(h, builder, 0x726c612073692027ULL, 8ULL)
-            | strings.appendWord(h, builder, 0x616f6c2079646165ULL, 8ULL)
-            | strings.appendWord(h, builder, 0x646564ULL, 3ULL)
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        local refused = corestrings.appendWord(h, builder, 0x746f687370616e73ULL, 8ULL)
+            | corestrings.appendWord(h, builder, 0x656c75646f6d203aULL, 8ULL)
+            | corestrings.appendWord(h, builder, 0x2720ULL, 2ULL)
+            | corestrings.appendString(h, builder, corestrings.header(name))
+            | corestrings.appendWord(h, builder, 0x726c612073692027ULL, 8ULL)
+            | corestrings.appendWord(h, builder, 0x616f6c2079646165ULL, 8ULL)
+            | corestrings.appendWord(h, builder, 0x646564ULL, 3ULL)
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        local message = values.TAG_OBJ | strings.finish(h, builder)
+        local message = values.TAG_OBJ | corestrings.finish(h, builder)
         guestscope.raiseLibrary(ctx, message)
         guestscope.raise(ctx, message, 0ULL)
         error("library error")
@@ -125,10 +127,10 @@ end
 -- Raises an ordinary Nupp library's error from its original checked call.
 -- Inputs remain rooted in the active guest frame throughout construction.
 export function argumenterror(ctx: voidptr, position: uint64, fallback: uint64, detail: uint64, level: uint64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
-        local c = native.loadPointer(ctx, context.CATALOG)
-        local rows = catalog.diagnostics(c)
+        local c = intrinsics.loadPointer(ctx, context.CATALOG)
+        local rows = guestcatalog.diagnostics(c)
         if rows == 0ULL then
             error("argument errors require the diagnostic envelope")
         end
@@ -140,51 +142,62 @@ export function argumenterror(ctx: voidptr, position: uint64, fallback: uint64, 
         local adjustment: uint64 = 0ULL
         local forwardname: uint64 = 0ULL
         while frame ~= 0ULL do
-            if frames.isprotected(native.pointer(frame)) then
+            if frames.isprotected(intrinsics.pointer(frame)) then
                 break
             end
-            local parent = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
+            local parent = intrinsics.load64(
+                intrinsics.pointer(frame),
+                intrinsics.fieldOffset<frames.Frame>("previous")
+            )
             if parent == 0ULL then
                 break
             end
-            local owner = native.load64(native.pointer(parent), native.fieldOffset<frames.Frame>("functionId"))
-            local resume = native.load64(native.pointer(parent), native.fieldOffset<frames.Frame>("resumePC"))
-            if owner >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) or resume == 0ULL then
+            local owner = intrinsics.load64(
+                intrinsics.pointer(parent),
+                intrinsics.fieldOffset<frames.Frame>("functionId")
+            )
+            local resume = intrinsics.load64(
+                intrinsics.pointer(parent),
+                intrinsics.fieldOffset<frames.Frame>("resumePC")
+            )
+            if owner >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count"))
+                or resume == 0ULL
+            then
                 break
             end
-            local fn = native.pointer(
-                native.load64(
+            local fn = intrinsics.pointer(
+                intrinsics.load64(
                     c,
-                    native.fieldOffset<catalog.Catalog>("records")
-                ) + owner * native.sizeOf<catalog.Function>()
+                    intrinsics.fieldOffset<guestcatalog.Catalog>("records")
+                ) + owner * intrinsics.sizeOf<guestcatalog.Function>()
             )
-            local site = catalog.callsite(c, fn, resume - 1ULL)
+            local site = guestcatalog.callsite(c, fn, resume - 1ULL)
             if site == 0ULL then
                 break
             end
-            local id = native.load64(native.pointer(site), native.fieldOffset<catalog.Callsite>("id"))
-            local row = native.pointer(rows + id * native.sizeOf<catalog.CallDiagnostic>())
-            local forward = native.load64(row, native.fieldOffset<catalog.CallDiagnostic>("forward"))
-            if forward == catalog.FORWARD_NONE then
-                local flags = native.load64(row, native.fieldOffset<catalog.CallDiagnostic>("method"))
+            local id = intrinsics.load64(intrinsics.pointer(site), intrinsics.fieldOffset<guestcatalog.Callsite>("id"))
+            local row = intrinsics.pointer(rows + id * intrinsics.sizeOf<guestcatalog.CallDiagnostic>())
+            local forward = intrinsics.load64(row, intrinsics.fieldOffset<guestcatalog.CallDiagnostic>("forward"))
+            if forward == guestcatalog.FORWARD_NONE then
+                local flags = intrinsics.load64(row, intrinsics.fieldOffset<guestcatalog.CallDiagnostic>("method"))
                 -- A Lua tail call supplies no caller name or receiver form.
                 -- C libraries and checked forwarding retain their public context.
                 local terminal = guesterrors.waitingrow(c, frame)
                 local forwarded = skipped ~= 0ULL
                     or terminal ~= 0ULL
-                    and native.load64(
-                        native.pointer(terminal),
-                        native.fieldOffset<catalog.CallDiagnostic>("forward")
-                    ) ~= catalog.FORWARD_NONE
-                if flags & catalog.CALL_TAIL == 0ULL or guesterrors.clibrary(ctx, frame) or forwarded then
-                    method = flags & catalog.CALL_METHOD
-                    name = native.load64(row, native.fieldOffset<catalog.CallDiagnostic>("name"))
+                    and intrinsics.load64(
+                        intrinsics.pointer(terminal),
+                        intrinsics.fieldOffset<guestcatalog.CallDiagnostic>("forward")
+                    ) ~= guestcatalog.FORWARD_NONE
+                if flags & guestcatalog.CALL_TAIL == 0ULL or guesterrors.clibrary(ctx, frame) or forwarded then
+                    method = flags & guestcatalog.CALL_METHOD
+                    name = intrinsics.load64(row, intrinsics.fieldOffset<guestcatalog.CallDiagnostic>("name"))
                 end
                 break
             end
             -- A receiver inserted by a wrapper is absent from its public arguments.
-            forwardname = native.load64(row, native.fieldOffset<catalog.CallDiagnostic>("name"))
-            if forward == catalog.FORWARD_RECEIVER then
+            forwardname = intrinsics.load64(row, intrinsics.fieldOffset<guestcatalog.CallDiagnostic>("name"))
+            if forward == guestcatalog.FORWARD_RECEIVER then
                 adjustment = adjustment + 1ULL
             end
             skipped = skipped + 1ULL
@@ -197,23 +210,23 @@ export function argumenterror(ctx: voidptr, position: uint64, fallback: uint64, 
             error("invalid argument diagnostic mapping")
         end
         local h = guestHeap(ctx)
-        local lifetime = strings.open(h, state as strings.Builder*)
-        local b = state as strings.Builder*
+        local lifetime = corestrings.open(h, state as corestrings.Builder*)
+        local b = state as corestrings.Builder*
         local shown = position - adjustment - method
         local refused: uint64 = 0ULL
         if shown == 0ULL then
             refused = librarytexts.append(h, b, librarytexts.TEXT_CALLING)
         else
             refused = librarytexts.append(h, b, librarytexts.TEXT_BAD)
-                | strings.appendInteger(h, b, native.index(shown))
+                | corestrings.appendInteger(h, b, intrinsics.index(shown))
                 | librarytexts.append(h, b, librarytexts.TEXT_TO)
         end
         if name ~= 0ULL then
-            local data = native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
-            local length = native.load64(native.pointer(data + name), 0)
-            refused = refused | strings.append(h, b, data + name + 8ULL, length)
+            local data = intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+            local length = intrinsics.load64(intrinsics.pointer(data + name), 0)
+            refused = refused | corestrings.append(h, b, data + name + 8ULL, length)
         else
-            refused = refused | strings.appendString(h, b, strings.header(fallback))
+            refused = refused | corestrings.appendString(h, b, corestrings.header(fallback))
         end
         local detailPrefix = librarytexts.TEXT_OPEN
         if shown == 0ULL then
@@ -221,25 +234,25 @@ export function argumenterror(ctx: voidptr, position: uint64, fallback: uint64, 
         end
         refused = refused
             | librarytexts.append(h, b, detailPrefix)
-            | strings.appendString(h, b, strings.header(detail))
+            | corestrings.appendString(h, b, corestrings.header(detail))
             | librarytexts.append(h, b, librarytexts.TEXT_CLOSE)
         if refused ~= 0ULL then
-            strings.release(b)
+            corestrings.release(b)
             error("not enough memory")
         end
 
-        local message = values.TAG_OBJ | strings.finish(h, b)
+        local message = values.TAG_OBJ | corestrings.finish(h, b)
         guestscope.raise(ctx, message, level + skipped + 1ULL)
     end
 end
 
 -- Raises one of the library's texts.
 export function libraryError(ctx: voidptr, text: uint64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         raiseText(ctx, h, builder, librarytexts.append(h, builder, text))
     end
 end
@@ -248,11 +261,11 @@ end
 -- "T expected, got U", U being the argument's type or "no value" past the
 -- call's arguments; else it is the text `detail`.
 export function argumentError(ctx: voidptr, position: uint64, expected: uint64, detail: uint64, value: uint64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         -- A method call counts from the argument after self, as Lua does,
         -- and self itself is "calling 'name' on bad self (...)".
         local shown = position
@@ -266,7 +279,7 @@ export function argumentError(ctx: voidptr, position: uint64, expected: uint64, 
                 | librarytexts.append(h, builder, librarytexts.TEXT_BAD_SELF)
         else
             refused = librarytexts.append(h, builder, librarytexts.TEXT_BAD)
-                | strings.appendInteger(h, builder, native.index(shown))
+                | corestrings.appendInteger(h, builder, intrinsics.index(shown))
                 | librarytexts.append(h, builder, librarytexts.TEXT_TO)
                 | librarytexts.append(h, builder, guestscope.libraryNameOf(ctx))
                 | librarytexts.append(h, builder, librarytexts.TEXT_OPEN)
@@ -278,7 +291,8 @@ export function argumentError(ctx: voidptr, position: uint64, expected: uint64, 
             if position > guestscope.libraryCount(ctx) then
                 refused = refused | librarytexts.append(h, builder, librarytexts.TEXT_NO_VALUE)
             else
-                refused = refused | strings.appendString(h, builder, strings.header(guesterrors.typeName(ctx, value)))
+                refused = refused
+                    | corestrings.appendString(h, builder, corestrings.header(guesterrors.typeName(ctx, value)))
             end
         else
             refused = refused | librarytexts.append(h, builder, detail)
@@ -289,9 +303,9 @@ end
 
 -- What an error says a value of the signature kind `kind` should be.
 export function kindText(kind: uint64): uint64
-    if kind == catalog.BOOLEAN then
+    if kind == guestcatalog.BOOLEAN then
         return librarytexts.TEXT_BOOLEAN
-    elseif kind == catalog.NIL then
+    elseif kind == guestcatalog.NIL then
         return librarytexts.TEXT_NIL
     end
 
@@ -301,81 +315,81 @@ end
 -- A checked call refused a value before its callee's frame existed. Its
 -- caller roots `value`; the returned message is rooted by the result or raise.
 export function checkedArgument(ctx: voidptr, position: uint64, expected: uint64, detail: uint64, value: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused = librarytexts.append(h, builder, librarytexts.TEXT_BAD)
-            | strings.appendInteger(h, builder, native.index(position))
-            | strings.appendWord(h, builder, 0x2820ULL, 2ULL)
+            | corestrings.appendInteger(h, builder, intrinsics.index(position))
+            | corestrings.appendWord(h, builder, 0x2820ULL, 2ULL)
         if expected ~= 0ULL then
             refused = refused
                 | librarytexts.append(h, builder, expected)
                 | librarytexts.append(h, builder, librarytexts.TEXT_EXPECTED)
-                | strings.appendString(h, builder, strings.header(guesterrors.typeName(ctx, value)))
+                | corestrings.appendString(h, builder, corestrings.header(guesterrors.typeName(ctx, value)))
         else
             refused = refused | librarytexts.append(h, builder, detail)
         end
         refused = refused | librarytexts.append(h, builder, librarytexts.TEXT_CLOSE)
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
 -- "bad result (EXPECTED expected, got TYPE)": a function's result `value`
 -- its signature, which promises `expected` (a TEXT_), does not admit.
 export function checkedResult(ctx: voidptr, expected: uint64, value: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused = librarytexts.append(h, builder, librarytexts.TEXT_BAD_RESULT)
             | librarytexts.append(h, builder, expected)
             | librarytexts.append(h, builder, librarytexts.TEXT_EXPECTED)
-            | strings.appendString(h, builder, strings.header(guesterrors.typeName(ctx, value)))
+            | corestrings.appendString(h, builder, corestrings.header(guesterrors.typeName(ctx, value)))
             | librarytexts.append(h, builder, librarytexts.TEXT_CLOSE)
         if refused ~= 0ULL then
-            strings.release(builder)
+            corestrings.release(builder)
             error("not enough memory")
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
 -- Raises "bad argument #n to 'name' (invalid option 'X')", X the text of
 -- the string `value`, as Lua's luaL_checkoption does.
 export function optionError(ctx: voidptr, position: uint64, value: uint64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused = librarytexts.append(h, builder, librarytexts.TEXT_BAD)
-            | strings.appendInteger(h, builder, native.index(position))
+            | corestrings.appendInteger(h, builder, intrinsics.index(position))
             | librarytexts.append(h, builder, librarytexts.TEXT_TO)
             | librarytexts.append(h, builder, guestscope.libraryNameOf(ctx))
             | librarytexts.append(h, builder, librarytexts.TEXT_OPEN)
             | librarytexts.append(h, builder, librarytexts.TEXT_INVALID_OPTION)
-            | strings.appendString(h, builder, strings.header(value))
-            | strings.appendWord(h, builder, 0x2927ULL, 2ULL)
+            | corestrings.appendString(h, builder, corestrings.header(value))
+            | corestrings.appendWord(h, builder, 0x2927ULL, 2ULL)
         raiseText(ctx, h, builder, refused)
     end
 end
 
 -- Raises Lua 5.5's "bad 'for' limit (number expected, got <type>)".
 export function forLimitError(ctx: voidptr, value: uint64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused = librarytexts.append(h, builder, librarytexts.TEXT_FOR_LIMIT)
-            | strings.appendString(h, builder, strings.header(guesterrors.typeName(ctx, value)))
+            | corestrings.appendString(h, builder, corestrings.header(guesterrors.typeName(ctx, value)))
             | librarytexts.append(h, builder, librarytexts.TEXT_CLOSE)
         raiseText(ctx, h, builder, refused)
     end
@@ -384,13 +398,13 @@ end
 -- Raises `prefix`, the integer n, then `suffix` (0 for none): gsub's
 -- invalid capture index.
 export function indexedError(ctx: voidptr, prefix: uint64, n: int64, suffix: uint64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused = librarytexts.append(h, builder, prefix)
-            | strings.appendInteger(h, builder, n)
+            | corestrings.appendInteger(h, builder, n)
             | librarytexts.append(h, builder, suffix)
         raiseText(ctx, h, builder, refused)
     end
@@ -398,30 +412,30 @@ end
 
 -- Raises "index n is out of bounds for length m".
 export function boundsError(ctx: voidptr, index: int64, length: int64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused = librarytexts.append(h, builder, librarytexts.TEXT_INDEX)
-            | strings.appendInteger(h, builder, index)
+            | corestrings.appendInteger(h, builder, index)
             | librarytexts.append(h, builder, librarytexts.TEXT_PAST_LENGTH)
-            | strings.appendInteger(h, builder, length)
+            | corestrings.appendInteger(h, builder, length)
         raiseText(ctx, h, builder, refused)
     end
 end
 
 -- Raises "invalid value (T) at index n in table for 'concat'".
 export function concatError(ctx: voidptr, value: uint64, n: int64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused = librarytexts.append(h, builder, librarytexts.TEXT_INVALID_CONCAT)
-            | strings.appendString(h, builder, strings.header(guesterrors.typeName(ctx, value)))
+            | corestrings.appendString(h, builder, corestrings.header(guesterrors.typeName(ctx, value)))
             | librarytexts.append(h, builder, librarytexts.TEXT_AT_INDEX)
-            | strings.appendInteger(h, builder, n)
+            | corestrings.appendInteger(h, builder, n)
             | librarytexts.append(h, builder, librarytexts.TEXT_IN_CONCAT)
         raiseText(ctx, h, builder, refused)
     end
@@ -429,13 +443,13 @@ end
 
 -- Raises "invalid replacement value (a T)" for gsub's replacement `value`.
 export function replacementError(ctx: voidptr, value: uint64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local refused = librarytexts.append(h, builder, librarytexts.TEXT_INVALID_REPLACEMENT)
-            | strings.appendString(h, builder, strings.header(guesterrors.typeName(ctx, value)))
+            | corestrings.appendString(h, builder, corestrings.header(guesterrors.typeName(ctx, value)))
             | librarytexts.append(h, builder, librarytexts.TEXT_CLOSE)
         raiseText(ctx, h, builder, refused)
     end
@@ -444,17 +458,17 @@ end
 -- Raises "invalid conversion '%...' to 'format'" naming the directive from
 -- its '%' at `spec` through `p`.
 export function conversionError(ctx: voidptr, spec: uint64, p: uint64, finish: uint64): nil
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = guestHeap(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
         local last = p + 1ULL
         if last > finish then
             last = finish
         end
         local refused = librarytexts.append(h, builder, librarytexts.TEXT_CONVERSION)
-            | strings.append(h, builder, spec, last - spec)
+            | corestrings.append(h, builder, spec, last - spec)
             | librarytexts.append(h, builder, librarytexts.TEXT_TO_FORMAT)
         raiseText(ctx, h, builder, refused)
     end

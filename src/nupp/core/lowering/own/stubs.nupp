@@ -3,13 +3,12 @@ How code made ahead of time calls the runtime (nupp.core.native.section): a piec
 each function called, which every caller of it shares. It reads the address from a
 word after it, which is all of the code that differs from one process to the next.
 ]]
-
-const arm = require("nupp.compiler.backend.arm64.encode")
-const code = require("nupp.compiler.backend.x64.code")
-const entries = require("nupp.core.optimize.entries")
-const encoding = require("nupp.core.optimize.encoding")
-const transport = require("nupp.core.transportbundle")
-const x64 = require("nupp.compiler.backend.x64.encode")
+import nupp.compiler.backend.x64.code
+import nupp.core.optimize.entries
+import nupp.core.optimize.encoding
+import nupp.compiler.backend.arm64.encode
+import nupp.core.transportbundle
+import nupp.compiler.backend.x64
 
 const ARM64 = "aarch64"
 const HALF: integer = 4
@@ -43,7 +42,7 @@ end
 export function of(machine: string, distance: integer, boolean_: boolean): string
     if machine == ARM64 then
         -- `bl` left the way back in the link register, so the callee returns there.
-        return transport.wordBytes({arm.ldr_literal(SCRATCH, distance), arm.br(SCRATCH), TRAP, TRAP})
+        return transportbundle.wordBytes({encode.ldr_literal(SCRATCH, distance), encode.br(SCRATCH), TRAP, TRAP})
     end
     -- The code jumps here with its return address in the first word of the arena.
     local b = code.new()
@@ -53,8 +52,8 @@ export function of(machine: string, distance: integer, boolean_: boolean): strin
     if boolean_ then
         code.write(b, X64_WIDEN)
     end
-    code.write(b, x64.memory(64, "\x8b", R10, X64_ARENA, 0))
-    code.write(b, x64.registers(32, "\xff", X64_JUMP, R10))
+    code.write(b, x64.encode.memory(64, "\x8b", R10, X64_ARENA, 0))
+    code.write(b, x64.encode.registers(32, "\xff", X64_JUMP, R10))
     local bytes = code.finish(b).bytes
     assert(#bytes <= X64_WIDTH, "native code: a call outgrew its place")
 

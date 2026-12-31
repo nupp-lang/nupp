@@ -6,9 +6,8 @@ auxiliary library makes them (luaL_checkinteger, luaL_optstring and the
 errors they raise), for the libraries written in Nupp: `io`
 (`nupp.runtime.luaio`) and `os` (`nupp.runtime.luaos`).
 ]]
-
-const hostcalls = require("nupp.runtime.hostcalls")
-local metatable = require("nupp.internal.metatable")
+import nupp.runtime.hostcalls
+import nupp.internal.metatable
 
 --- The name Lua's argument errors give a value's type: its metatable's
 --- __name when it has one.

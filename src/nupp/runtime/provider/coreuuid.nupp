@@ -6,22 +6,21 @@ it answers `nupp.runtime.uuidprovider` with: version 4 from the host's
 random bytes, version 7 from the wall clock's milliseconds and random bytes,
 each spelled as [](nupp.runtime.uuidspelling) spells the VM's.
 ]]
-
-const entropy = require("nupp.runtime.provider.coreentropy")
-const clock = require("nupp.runtime.clockcalls")
-const spelling = require("nupp.runtime.uuidspelling")
+import nupp.runtime.provider.coreentropy
+import nupp.runtime.clockcalls
+import nupp.runtime.uuidspelling
 
 --- Generates a random version 4 UUID.
 --- @return the UUID, hyphenated and lowercase
 export function uuid4(): string
-    return spelling.spell(entropy.randombytes(spelling.RANDOM_BYTES), 4)
+    return uuidspelling.spell(coreentropy.randombytes(uuidspelling.RANDOM_BYTES), 4)
 end
 
 --- Generates a time-ordered version 7 UUID: the Unix time in milliseconds,
 --- big-endian, then random bits.
 --- @return the UUID, hyphenated and lowercase
 export function uuid7(): string
-    local now = math.floor(clock.walltime()) as integer
+    local now = math.floor(clockcalls.walltime()) as integer
 
-    return spelling.spell(entropy.randombytes(spelling.RANDOM_BYTES), 7, now)
+    return uuidspelling.spell(coreentropy.randombytes(uuidspelling.RANDOM_BYTES), 7, now)
 end

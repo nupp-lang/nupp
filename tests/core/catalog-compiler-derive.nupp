@@ -29,8 +29,8 @@ write(
     "local cli = require(\"io.cli\")\n\n--- Say something.\n@cli(\"say\")\n@derive(cli.command)\n"
     .. "local record Say\n    --- Select the representation.\n"
     .. "    @cli(value = \"FORMAT\", constantaliases = {json = \"json\", text = \"text\"})\n"
-    .. "    format: \"text\" | \"json\" = \"text\"\n\n    --- Repeat it.\n    loud: boolean = false\n\n"
-    .. "    function run(self): integer\n        print(self.format, self.loud)\n        return 0\n    end\nend\n\n"
+    .. "    format: \"text\" | \"json\" = \"text\"\n\n    --- Repeat it.\n    loud: boolean = false\n"
+    .. "end\n\nfunction Say.run(self): integer\n    print(self.format, self.loud)\n    return 0\nend\n\n"
     .. "print(Say ~= nil)\n"
 )
 write(

@@ -62,16 +62,16 @@ STAGE0_CORE_HOSTS='aarch64-apple-darwin aarch64-unknown-linux-gnu aarch64-pc-win
 
 # The archive digest is verified before unpacking, then scripts/toolchain
 # core-seed checks the manifest and runs the pair before caching it.
-STAGE0_CORE_URL_AARCH64_APPLE_DARWIN=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.15/nupp-core-seed-aarch64-apple-darwin-09e4b2186c2deae2986ef159ced473a316c30088.tar.gz
-STAGE0_CORE_SHA256_AARCH64_APPLE_DARWIN=d345a7fd4035d8ee72d4672d77ed332684b32e35c7f6786d84083e5cadb7bfdc
-STAGE0_CORE_URL_AARCH64_UNKNOWN_LINUX_GNU=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.15/nupp-core-seed-aarch64-unknown-linux-gnu-09e4b2186c2deae2986ef159ced473a316c30088.tar.gz
-STAGE0_CORE_SHA256_AARCH64_UNKNOWN_LINUX_GNU=61d0a6cc038799d53511a9b03fe4e0bcafe53da94c2af2179c56377487f43d7c
-STAGE0_CORE_URL_AARCH64_PC_WINDOWS_GNULLVM=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.15/nupp-core-seed-aarch64-pc-windows-gnullvm-09e4b2186c2deae2986ef159ced473a316c30088.tar.gz
-STAGE0_CORE_SHA256_AARCH64_PC_WINDOWS_GNULLVM=4de0a73314163034d5ba9434a1c343d1186ceae376d5e2838453d986a5144630
-STAGE0_CORE_URL_X86_64_UNKNOWN_LINUX_GNU=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.15/nupp-core-seed-x86_64-unknown-linux-gnu-09e4b2186c2deae2986ef159ced473a316c30088.tar.gz
-STAGE0_CORE_SHA256_X86_64_UNKNOWN_LINUX_GNU=a5848b10105694d387af4e3ea2006252acff2798f4cbd00db8b3ec06bd6b1a69
-STAGE0_CORE_URL_X86_64_PC_WINDOWS_MSVC=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.15/nupp-core-seed-x86_64-pc-windows-msvc-09e4b2186c2deae2986ef159ced473a316c30088.tar.gz
-STAGE0_CORE_SHA256_X86_64_PC_WINDOWS_MSVC=5f468107b9fb1c3b7f216a0e2552fdefbbf5d411eb463994cc26a2c76a62aa68
+STAGE0_CORE_URL_AARCH64_APPLE_DARWIN=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.16/nupp-core-seed-aarch64-apple-darwin-b98b7825606c19c7a920c375eb7198188a247c86.tar.gz
+STAGE0_CORE_SHA256_AARCH64_APPLE_DARWIN=0b3ed3a973201c74608b686affdaf1e7d4b728f9137f67ce23b2cebfa127ae6c
+STAGE0_CORE_URL_AARCH64_UNKNOWN_LINUX_GNU=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.16/nupp-core-seed-aarch64-unknown-linux-gnu-b98b7825606c19c7a920c375eb7198188a247c86.tar.gz
+STAGE0_CORE_SHA256_AARCH64_UNKNOWN_LINUX_GNU=a5f9ddfdbab3a3ed81c5e40130b26fbc1b1ba51ae9b67bbcd1639520c2b65815
+STAGE0_CORE_URL_AARCH64_PC_WINDOWS_GNULLVM=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.16/nupp-core-seed-aarch64-pc-windows-gnullvm-b98b7825606c19c7a920c375eb7198188a247c86.tar.gz
+STAGE0_CORE_SHA256_AARCH64_PC_WINDOWS_GNULLVM=b773d7c4609133fdb266e37c6e042a42cc8f559ee62c870c42804a5d4c2e6b39
+STAGE0_CORE_URL_X86_64_UNKNOWN_LINUX_GNU=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.16/nupp-core-seed-x86_64-unknown-linux-gnu-b98b7825606c19c7a920c375eb7198188a247c86.tar.gz
+STAGE0_CORE_SHA256_X86_64_UNKNOWN_LINUX_GNU=983f4745dbecb144b8c5498e842a1bca6d8136a07bcb5a09075018308a12f668
+STAGE0_CORE_URL_X86_64_PC_WINDOWS_MSVC=https://github.com/nupp-lang/nupp/releases/download/v0.0.15-core-seed.16/nupp-core-seed-x86_64-pc-windows-msvc-b98b7825606c19c7a920c375eb7198188a247c86.tar.gz
+STAGE0_CORE_SHA256_X86_64_PC_WINDOWS_MSVC=b86c4466df8d9e754f375cd55fe8d8c76ef4738d9dc1d8deab326fab6df4fbf6
 
 # Shared C libraries used directly by Nupp's checked FFI. Keep one artifact
 # for each dependency across the codec, HTTP, TLS and crypto providers.

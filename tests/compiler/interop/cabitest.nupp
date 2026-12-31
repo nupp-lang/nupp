@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -16,7 +17,7 @@ local function checked(source: any): (any, any)
         return checkedSources[source][1], checkedSources[source][2]
     end
     local result = parser.parse(source, "src/game.nupp")
-    testAssert.eq(#result.errors, 0, "parse errors")
+    assert.eq(#result.errors, 0, "parse errors")
     local env = envMod.new(HERE .. "/..", {cache = false})
     local diagnostics, _, exports = check.check(result, "src/game.nupp", env, {moduleName = "game"})
     for _, diagnostic in ipairs(diagnostics) do
@@ -53,23 +54,23 @@ function M.canonicalIdentityIsNominalAndModuleQualified(): nil
     local exports = checked(SOURCE)
     local position = assert(exports.types.Position)
     local motion = assert(exports.types.Motion)
-    testAssert.eq(cabi.identity(position), "game.Position")
-    testAssert.eq(cabi.identity(motion), "game.Motion")
+    assert.eq(cabi.identity(position), "game.Position")
+    assert.eq(cabi.identity(motion), "game.Motion")
     local a = assert(cabi.aggregate(position, TARGET))
     local b = assert(cabi.aggregate(motion, TARGET))
     assert(a.typedef ~= b.typedef, "distinct declarations keep distinct C names")
-    testAssert.eq(a.typedef, "nupp_4_game_8_Position")
+    assert.eq(a.typedef, "nupp_4_game_8_Position")
 end
 
 function M.descriptionCarriesTargetLayoutAndSemanticFingerprints(): nil
     local exports = checked(SOURCE)
     local description = assert(cabi.aggregate(exports.types.Motion, TARGET))
-    testAssert.eq(description.schema, cabi.ABI)
-    testAssert.eq(description.target, TARGET)
-    testAssert.eq(description.size, 12)
-    testAssert.eq(description.alignment, 4)
-    testAssert.eq(description.fields[1].offset, 0)
-    testAssert.eq(description.fields[2].offset, 8)
+    assert.eq(description.schema, cabi.ABI)
+    assert.eq(description.target, TARGET)
+    assert.eq(description.size, 12)
+    assert.eq(description.alignment, 4)
+    assert.eq(description.fields[1].offset, 0)
+    assert.eq(description.fields[2].offset, 8)
     assert(#description.semanticFingerprint == 64, "semantic SHA-256")
     assert(#description.layoutFingerprint == 64, "layout SHA-256")
 end
@@ -85,7 +86,7 @@ function M.headerOrdersByValueDependenciesAndAssertsEveryOffset(): nil
     assert(header:find("offsetof(" .. motion.typedef .. ", position) == 0", 1, true))
     assert(header:find("offsetof(" .. motion.typedef .. ", flags) == 8", 1, true))
     local repeated = assert(cabi.header({position, motion}, {}, "GAME_NUPP_H"))
-    testAssert.eq(repeated, header, "header output is deterministic")
+    assert.eq(repeated, header, "header output is deterministic")
 end
 
 function M.oneFunctionRecordRendersTypedAndErasedPointers(): nil
@@ -100,11 +101,8 @@ function M.oneFunctionRecordRendersTypedAndErasedPointers(): nil
         },
         nil
     )
-    testAssert.eq(
-        assert(cabi.prototype(signature, false)),
-        "void integrate(nupp_4_game_8_Position *position, float dt);"
-    )
-    testAssert.eq(assert(cabi.prototype(signature, true)), "void integrate(void *, float);")
+    assert.eq(assert(cabi.prototype(signature, false)), "void integrate(nupp_4_game_8_Position *position, float dt);")
+    assert.eq(assert(cabi.prototype(signature, true)), "void integrate(void *, float);")
 end
 
 function M.aPointerToAnArrayKeepsItsParentheses(): nil
@@ -112,8 +110,8 @@ function M.aPointerToAnArrayKeepsItsParentheses(): nil
     local T = loader("nupp.compiler.types")
     local row = T.ptr(T.carray(T.int32, 4))
     local rows = T.carray(T.ptr(T.int32), 4)
-    testAssert.eq(cabi.declaration(row, "row", "ffi"), "int32_t (*row)[4]")
-    testAssert.eq(cabi.declaration(rows, "rows", "ffi"), "int32_t *rows[4]")
+    assert.eq(cabi.declaration(row, "row", "ffi"), "int32_t (*row)[4]")
+    assert.eq(cabi.declaration(rows, "rows", "ffi"), "int32_t *rows[4]")
 end
 
 function M.aGuardIsAlwaysACIdentifier(): nil
@@ -131,8 +129,8 @@ end
 function M.functionRecordsRejectUnmodelledCallingConventions(): nil
     local signature = cabi.functionRecord("callback", {}, nil, false, "stdcall")
     local prototype, why = cabi.prototype(signature)
-    testAssert.eq(prototype, nil)
-    testAssert.eq(why, "the C function signature has an unsupported calling convention")
+    assert.eq(prototype, nil)
+    assert.eq(why, "the C function signature has an unsupported calling convention")
 end
 
 function M.layoutAndSemanticChangesAlterThePublishedFingerprints(): nil
@@ -163,8 +161,8 @@ end
 return game
 ]])
     local node = assert(cabi.aggregate(exports.types.Node, TARGET))
-    testAssert.eq(#node.dependencies, 0, "a pointer is not a by-value dependency")
-    testAssert.eq(node.pointerDependencies[1], exports.types.Node, "the recursive pointer is recorded")
+    assert.eq(#node.dependencies, 0, "a pointer is not a by-value dependency")
+    assert.eq(node.pointerDependencies[1], exports.types.Node, "the recursive pointer is recorded")
     local header = assert(cabi.header({node}, {}, "NODE_H"))
     local forward = assert(header:find("typedef struct " .. node.tag, 1, true))
     local body = assert(header:find("struct " .. node.tag .. " {", 1, true))
@@ -193,7 +191,7 @@ return game
             moduleName = "game"
         }
     )
-    testAssert.eq(diagnostics[1] and diagnostics[1].code, "NUPP2201")
+    assert.eq(diagnostics[1] and diagnostics[1].code, "NUPP2201")
     assert(
         diagnostics[1].message:find("contain itself", 1, true),
         "the source diagnostic explains why the layout is impossible"
@@ -205,19 +203,19 @@ function M.vmForeignSignaturesUseCheckedTypes(): nil
     local T = loader("nupp.compiler.types")
     local declaration = {cAbiSignature = cabi.functionRecord("strlen", {{type = T.cstring, mode = "plain"}}, T.uint64)}
     local signature = metadata.foreignSignature(declaration)
-    testAssert.eq(signature.params[1].kind, "pointer")
-    testAssert.eq(signature.params[1].readonly, true)
-    testAssert.eq(signature.result, "uint64")
+    assert.eq(signature.params[1].kind, "pointer")
+    assert.eq(signature.params[1].readonly, true)
+    assert.eq(signature.result, "uint64")
     local pointer = {tag = "ptr", elem = {tag = "const", inner = T.uint8}}
     declaration.cAbiSignature.params[1].type = pointer
     local readonly = metadata.foreignSignature(declaration)
-    testAssert.eq(readonly.params[1].readonly, true)
+    assert.eq(readonly.params[1].readonly, true)
     pointer.elem = T.uint8
-    testAssert.eq(metadata.foreignSignature(declaration).params[1], "pointer")
+    assert.eq(metadata.foreignSignature(declaration).params[1], "pointer")
     -- A variadic function's extra arguments are typed per call.
     local variadic = {cAbiSignature = cabi.functionRecord("printf", {{type = T.cstring, mode = "plain"}}, T.int32)}
     variadic.cAbiSignature.varargs = true
-    testAssert.eq(metadata.foreignSignature(variadic).variadic, true)
+    assert.eq(metadata.foreignSignature(variadic).variadic, true)
     local cases = {
         {
             change = function(d)

@@ -12,7 +12,8 @@
 -- beside its suites.
 import tests.triage
 
-local test = require("assert")
+import assert
+
 local suite = {}
 
 -- Spelled in pieces so this suite's own source names no process start, which
@@ -186,7 +187,7 @@ end
 
 local function processPolicy(): any
     local chunk = loadfile("tests/groups.nupp")
-    test(chunk ~= nil, "tests/groups.nupp does not load")
+    assert(chunk ~= nil, "tests/groups.nupp does not load")
     local _, policy = (chunk as function(): (any, any))()
 
     return policy.processes
@@ -200,20 +201,23 @@ function suite.aHelperThatStartsAProcessCountsForWhatRequiresIt(): nil
         ["helpers.importer"] = "import helpers.shell\n",
         ["helpers.paths"] = "-- " .. DIRECT[1] .. " is only named here\nreturn {}\n",
     })
-    test(helpers["helpers.shell"] and helpers["helpers.wrapper"], "a helper and its wrapper start processes")
-    test(helpers["helpers.importer"], "an import reaches a helper as a require does")
-    test(helpers["tools.harness"], "a module outside tests/helpers counts as a helper does")
-    test(not helpers["helpers.paths"], "a comment is not a process start")
-    test(
+    assert(helpers["helpers.shell"] and helpers["helpers.wrapper"], "a helper and its wrapper start processes")
+    assert(helpers["helpers.importer"], "an import reaches a helper as a require does")
+    assert(helpers["tools.harness"], "a module outside tests/helpers counts as a helper does")
+    assert(not helpers["helpers.paths"], "a comment is not a process start")
+    assert(
         starts("local w = require(\"helpers.wrapper\")\n" .. DIRECT[2] .. "(\"true\")\n", helpers) == 2,
         "both starts count"
     )
-    test(starts("check(\"" .. DIRECT[1] .. "('true')\")\n", helpers) == 0, "a call a string spells is not one")
-    test(
+    assert(starts("check(\"" .. DIRECT[1] .. "('true')\")\n", helpers) == 0, "a call a string spells is not one")
+    assert(
         starts("check([[\n" .. DIRECT[1] .. "('true')\nrequire('" .. DIRECT[4] .. "')\n]])\n", helpers) == 0,
         "source in a long string is not a start"
     )
-    test(starts("local p = require('" .. DIRECT[4] .. "')\n", helpers) == 1, "the process module is named in a string")
+    assert(
+        starts("local p = require('" .. DIRECT[4] .. "')\n", helpers) == 1,
+        "the process module is named in a string"
+    )
 end
 
 function suite.everyAllowedSuiteNamesItsBoundaryAndStartsAProcess(): nil
@@ -222,14 +226,14 @@ function suite.everyAllowedSuiteNamesItsBoundaryAndStartsAProcess(): nil
     local paths = suitePaths()
     for name, boundary in pairs(policy.boundaries) do
         local suiteName = name as string
-        test(
+        assert(
             BOUNDARIES[boundary as string],
             suiteName .. " names no boundary the allowlist knows: " .. tostring(boundary)
         )
         local path = paths[suiteName]
-        test(path ~= nil, suiteName .. " is allowed but is not a suite")
+        assert(path ~= nil, suiteName .. " is allowed but is not a suite")
         if path ~= nil then
-            test(starts(read(path), helpers) > 0, suiteName .. " is allowed but starts no process")
+            assert(starts(read(path), helpers) > 0, suiteName .. " is allowed but starts no process")
         end
     end
 end
@@ -256,7 +260,7 @@ function suite.processStartsOutsideTheAllowlistDoNotGrow(): nil
             "%d suites start a process outside the allowlist, at %d sites: %s"
         ):format(#outside, sites, table.concat(outside, ", "))
     )
-    test(
+    assert(
         #outside <= policy.ceiling,
         ("%d suites start a process outside the allowlist, more than the %d recorded"):format(#outside, policy.ceiling)
     )

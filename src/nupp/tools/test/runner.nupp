@@ -5,36 +5,35 @@ processes, and reports what they came to.
 `nupp test` starts one in the project. A parallel run starts more of the same
 program, each given a queue to take suites from or a list to run.
 ]]
-
-const audit = require("nupp.tools.test.audit")
-const budgets = require("nupp.tools.test.budgets")
-const cache = require("nupp.tools.test.cache")
-const casetrace = require("nupp.tools.test.casetrace")
-const clock = require("nupp.vm.clock")
-const console = require("nupp.tools.test.console")
-const coveragefile = require("nupp.tools.test.coveragefile")
-const fanout = require("nupp.tools.test.fanout")
-const files = require("io.internal.files")
-const fingerprint = require("nupp.compiler.project.fingerprint")
-const fixtures = require("nupp.tools.test.fixtures")
-const fs = require("nupp.compiler.fs")
-const host = require("nupp.tools.test.host")
-const json = require("nupp.tools.test.json")
-const lanes = require("nupp.tools.test.lanes")
-const options = require("nupp.tools.test.options")
-const queue = require("nupp.tools.test.queue")
-const queuework = require("nupp.tools.test.queuework")
-const reports = require("nupp.tools.test.report")
-const shell = require("nupp.tools.test.shell")
-const suiteload = require("nupp.tools.test.suiteload")
-const suiterun = require("nupp.tools.test.suiterun")
-const suites = require("nupp.tools.test.suites")
-const tallies = require("nupp.tools.test.tally")
-const tempnames = require("nupp.tools.test.tempnames")
-const timings = require("nupp.tools.test.timings")
-const workers = require("nupp.tools.test.workers")
-const {type Options} = require("nupp.tools.test.options")
-const {type Suite} = require("nupp.tools.test.suites")
+import nupp.tools.test.audit
+import nupp.tools.test.budgets
+import nupp.tools.test.cache
+import nupp.tools.test.casetrace
+import nupp.vm.clock
+import nupp.tools.test.console
+import nupp.tools.test.coveragefile
+import nupp.tools.test.fanout
+import io.internal.files
+import nupp.compiler.project.fingerprint
+import nupp.tools.test.fixtures
+import nupp.compiler.fs
+import nupp.tools.test.host
+import nupp.tools.test.json
+import nupp.tools.test.lanes
+import nupp.tools.test.options
+import nupp.tools.test.queue
+import nupp.tools.test.queuework
+import nupp.tools.test.shell
+import nupp.tools.test.suiteload
+import nupp.tools.test.suiterun
+import nupp.tools.test.suites
+import nupp.tools.test.tempnames
+import nupp.tools.test.timings
+import nupp.tools.test.workers
+import nupp.tools.test.report
+import nupp.tools.test
+import nupp.tools.test.options.{Options}
+import nupp.tools.test.suites.{Suite}
 
 -- The exit statuses: every case passed, one did not, and a refused command line.
 const PASSED = 0
@@ -182,7 +181,7 @@ local function begin(root: string, chosen: Options): Run
         session = {
             catalog = catalog,
             options = chosen,
-            tally = tallies.new(),
+            tally = test.tally.new(),
             timings = timings.read(build),
             fixtures = build .. "/test-fixtures",
             announces = {suites = watched, cases = watched or role.traced, failures = role.traced},
@@ -378,7 +377,7 @@ local function settleCache(run: Run, from: cache.Cache): nil
         tally.cachedPackages = tally.cachedPackages + 1
         for _, record in ipairs(hit.tests) do
             record.status = "cached"
-            tallies.add(tally, record)
+            test.tally.add(tally, record)
         end
         for _, row in ipairs(hit.suites) do
             row.status = "cached"
@@ -463,19 +462,19 @@ local function judgeBudgets(run: Run): {budgets.Over}
     end
     local over = budgets.over(run.catalog, run.session.tally.suites)
     for _, failure in ipairs(budgets.failures(run.catalog, over)) do
-        tallies.addFailure(run.session.tally, failure.suite, "<budget>", failure.message)
+        test.tally.addFailure(run.session.tally, failure.suite, "<budget>", failure.message)
     end
 
     return over
 end
 
 -- Writes the report where it was asked for.
-local function write(run: Run, finished: reports.Finished): nil
+local function write(run: Run, finished: report.Finished): nil
     if not run.options.json then
-        io.stdout:write(reports.text(finished))
+        io.stdout:write(report.text(finished))
         return
     end
-    local document = reports.document(finished)
+    local document = report.document(finished)
     if run.options.workerReport == nil then
         io.stdout:write(document)
         return
@@ -522,7 +521,7 @@ local function runSuites(run: Run, arguments: {string}, selected: {Suite}, held:
         coveragefile.save(run.coverage as coveragefile.Counters)
     end
     console.endLine()
-    reports.sort(tally)
+    report.sort(tally)
     local over = judgeBudgets(run)
     write(run, {
         tally = tally,

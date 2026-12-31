@@ -23,10 +23,9 @@ uses are unmapped once more than KEPT_BYTES of blocks lie free.
 A region may own others. Dropping it drops those first, the last one it took
 first, and the bytes they hold count toward its limit.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const values = require("nupp.runtime.vm.values")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
 
 --- The bytes of an ordinary block, which every block is a multiple of and aligned
 --- to: no smaller than any system's page.
@@ -119,19 +118,19 @@ local function roundUp(value: uint64, alignment: uint64): uint64
 end
 
 local function poolAt(address: uint64): Pool*
-    return @unsafe native.pointer(address) as Pool*
+    return @unsafe intrinsics.pointer(address) as Pool*
 end
 
 local function slabAt(address: uint64): Slab*
-    return @unsafe native.pointer(address) as Slab*
+    return @unsafe intrinsics.pointer(address) as Slab*
 end
 
 local function blockAt(address: uint64): Block*
-    return @unsafe native.pointer(address) as Block*
+    return @unsafe intrinsics.pointer(address) as Block*
 end
 
 local function regionAt(address: uint64): Region*
-    return @unsafe native.pointer(address) as Region*
+    return @unsafe intrinsics.pointer(address) as Region*
 end
 
 -- ---- slabs -------------------------------------------------------------------------
@@ -143,7 +142,7 @@ export function open(): uint64
         return 0ULL
     end
 
-    return native.address(base as voidptr)
+    return intrinsics.address(base as voidptr)
 end
 
 -- Puts `slab` first among its pool's slabs with a free block.
@@ -192,7 +191,7 @@ local function mapSlab(pool: uint64, count: uint64, bytes: uint64): uint64
         if base == nil then
             return 0ULL
         end
-        local slab = native.address(base as voidptr)
+        local slab = intrinsics.address(base as voidptr)
         if slab > values.PAYLOAD or mapped > values.PAYLOAD - slab then
             os.unmapPages(base as voidptr, mapped)
             return 0ULL
@@ -200,7 +199,7 @@ local function mapSlab(pool: uint64, count: uint64, bytes: uint64): uint64
         local s = slabAt(slab)
         s.pool = pool
         s.mapped = mapped
-        s.first = roundUp(slab + native.sizeOf<Slab>(), BLOCK_BYTES)
+        s.first = roundUp(slab + intrinsics.sizeOf<Slab>(), BLOCK_BYTES)
         s.bytes = bytes
         s.count = count
         s.carved = 0ULL
@@ -266,10 +265,10 @@ local function take(pool: uint64, region: uint64, bytes: uint64, traced: boolean
         b.region = region
         b.next = 0ULL
         b.slab = slab
-        b.first = block + native.sizeOf<Block>()
+        b.first = block + intrinsics.sizeOf<Block>()
         b.cursor = b.first
         b.limit = block + bytes
-        b.traced = native.chooseWord(traced, 1ULL, 0ULL)
+        b.traced = intrinsics.chooseWord(traced, 1ULL, 0ULL)
 
         return block
     end
@@ -308,7 +307,7 @@ local function unmapFrom(first: uint64, kept: uint64): nil
                 unlink(slab)
                 pool.free = pool.free - s.count * s.bytes
                 pool.mapped = pool.mapped - s.count * s.bytes
-                os.unmapPages(native.pointer(slab), s.mapped)
+                os.unmapPages(intrinsics.pointer(slab), s.mapped)
             end
             slab = following
         end
@@ -379,7 +378,7 @@ export function create(pool: uint64, limit: uint64, layout: uint64): uint64
         local b = blockAt(block)
         local region = b.first
         b.region = region
-        b.first = region + native.sizeOf<Region>()
+        b.first = region + intrinsics.sizeOf<Region>()
         b.cursor = b.first
         local p = poolAt(pool)
         p.issued = p.issued + 1ULL
@@ -420,7 +419,7 @@ local function bump(block: uint64, bytes: uint64, alignment: uint64): uint64
         if b.traced ~= 0ULL then
             local skipped = b.cursor
             while skipped < at do
-                native.store64(native.pointer(skipped), 0, values.NIL)
+                intrinsics.store64(intrinsics.pointer(skipped), 0, values.NIL)
                 skipped = skipped + 8ULL
             end
         end
@@ -446,17 +445,17 @@ export function allocate(region: uint64, bytes: uint64, alignment: uint64, trace
         return 0ULL
     end
     local need = roundUp(bytes, UNIT)
-    local aligned = native.chooseWord(alignment < UNIT, UNIT, alignment)
+    local aligned = intrinsics.chooseWord(alignment < UNIT, UNIT, alignment)
     @unsafe do
         local r = regionAt(region)
-        local filling = native.chooseWord(traced, r.traced, r.raw)
+        local filling = intrinsics.chooseWord(traced, r.traced, r.raw)
         if filling ~= 0ULL then
             local at = bump(filling, need, aligned)
             if at ~= 0ULL then
                 return at
             end
         end
-        local size = roundUp(roundUp(native.sizeOf<Block>(), aligned) + need, BLOCK_BYTES)
+        local size = roundUp(roundUp(intrinsics.sizeOf<Block>(), aligned) + need, BLOCK_BYTES)
         if not allows(region, size) then
             return 0ULL
         end
@@ -603,7 +602,7 @@ export function close(pool: uint64): nil
             drop(region)
         end
         trim(pool, 0ULL)
-        os.unmapPages(native.pointer(pool), os.pageSize())
+        os.unmapPages(intrinsics.pointer(pool), os.pageSize())
     end
 end
 

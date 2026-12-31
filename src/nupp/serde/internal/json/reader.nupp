@@ -1,18 +1,18 @@
-local core = require("nupp.serde.internal.value")
-local publication = require("nupp.serde.internal.publication")
-local errors = require("nupp.serde.internal.errors")
-local plans = require("nupp.serde.internal.json.plan")
-local syntax = require("nupp.serde.internal.json.syntax")
-local documents = require("nupp.serde.internal.json.document")
-local numbers = require("nupp.serde.internal.numbers")
-local encoding = require("nupp.util.internal.encoding")
-local json = require("nupp.serde.internal.json.values")
+import nupp.serde.internal.publication
+import nupp.serde.internal.errors
+import nupp.serde.internal.json.syntax
+import nupp.serde.internal.numbers
+import nupp.util.internal.encoding
+import nupp.serde.internal
+import nupp.serde.internal.json.document
+import nupp.serde.internal.json.values
+import nupp.serde.internal.json.plan.{Plan, Policy}
 
-export record Input<M is core.Member> is core.Reader<M>
+export record Input<M is internal.value.Member> is internal.value.Reader<M>
     @private @readonly cursor: syntax.Cursor
-    @private @readonly policy: plans.Policy<M>
-    @private @readonly plan: plans.Plan<M>
-    @private @readonly sourceContext: core.Context?
+    @private @readonly policy: Policy<M>
+    @private @readonly plan: Plan<M>
+    @private @readonly sourceContext: internal.value.Context?
     @private @readonly mapKey: string?
     @private usedKey: boolean
     @private expired: boolean
@@ -28,7 +28,7 @@ function Input.live(self): nil
     end
 end
 
-function Input.context(self): core.Context?
+function Input.context(self): internal.value.Context?
     self:live()
     return self.sourceContext
 end
@@ -76,7 +76,7 @@ function Input.readbool(exclusive self, member: M): boolean
     return self.cursor:readBoolean()
 end
 
-function Input.readinteger(exclusive self, member: M, width: 8 | 16 | 32 | 64, signed: boolean): core.Integer
+function Input.readinteger(exclusive self, member: M, width: 8 | 16 | 32 | 64, signed: boolean): internal.value.Integer
     local key = self:key()
     return numbers.integer(key or self.cursor:readNumber(), width, signed)
 end
@@ -104,7 +104,7 @@ function Input.readbiginteger(exclusive self, member: M): string
     return value
 end
 
-function Input.readdecimal(exclusive self, member: M): core.Decimal
+function Input.readdecimal(exclusive self, member: M): internal.value.Decimal
     self:live()
     local token = self.cursor:readNumber()
     local mantissa, exponent = token:match("^(.-)[eE]([+-]?%d+)$")
@@ -128,10 +128,10 @@ function Input.readdecimal(exclusive self, member: M): core.Decimal
         if digits == "" then
             digits = "0"
         end
-        return core.Decimal(coefficient = (negative and "-" or "") .. digits, exponent = scale - #fraction)
+        return internal.value.Decimal(coefficient = (negative and "-" or "") .. digits, exponent = scale - #fraction)
     end
 
-    return core.Decimal(coefficient = mantissa, exponent = scale)
+    return internal.value.Decimal(coefficient = mantissa, exponent = scale)
 end
 
 function Input.readnumbertoken(exclusive self, member: M): string
@@ -154,7 +154,7 @@ function Input.readbytes(exclusive self, member: M): string
     return value
 end
 
-function Input.readtimestamp(exclusive self, member: M): core.Timestamp
+function Input.readtimestamp(exclusive self, member: M): internal.value.Timestamp
     self:live()
     local kind = self.cursor:peek()
     if kind == "string" then
@@ -166,15 +166,15 @@ function Input.readtimestamp(exclusive self, member: M): core.Timestamp
     end
 end
 
-function Input.readatom(exclusive self, member: M): core.Atom
+function Input.readatom(exclusive self, member: M): internal.value.Atom
     self:live()
     error("JSON atom requires a model conversion", 2)
 end
 
-function Input.readdocument<D>(exclusive self, member: M, adapter: core.DocumentAdapter<D>): D
+function Input.readdocument<D>(exclusive self, member: M, adapter: internal.value.DocumentAdapter<D>): D
     self:live()
     local mark = self.cursor:mark()
-    local reader = documents.contents(self.cursor, self.sourceContext)
+    local reader = document.contents(self.cursor, self.sourceContext)
     local ok, result = pcall(adapter.readcontents, adapter, reader)
     reader:expire()
     if not ok then
@@ -204,8 +204,8 @@ function Input.object<S>(
     exclusive self,
     member: M,
     exclusive state: S,
-    consume: core.MemberConsumer<M, S>,
-    unknown: core.UnknownConsumer<S>,
+    consume: internal.value.MemberConsumer<M, S>,
+    unknown: internal.value.UnknownConsumer<S>,
     union: boolean
 ): nil
     self:live()
@@ -230,8 +230,8 @@ function Input.object<S>(
         elseif field ~= nil or self.plan:omitsName(name) then
             self.cursor:skipValue()
         else
-            local reader = documents.unknown(self.cursor, self.sourceContext)
-            local identity = documents.FieldName(name = name)
+            local reader = document.unknown(self.cursor, self.sourceContext)
+            local identity = document.FieldName(name = name)
             local ok, problem = pcall(unknown.apply, unknown, state, identity, reader)
             reader:expire()
             if not ok then
@@ -249,8 +249,8 @@ function Input.readstruct<S>(
     exclusive self,
     member: M,
     exclusive state: S,
-    consume: core.MemberConsumer<M, S>,
-    unknown: core.UnknownConsumer<S>
+    consume: internal.value.MemberConsumer<M, S>,
+    unknown: internal.value.UnknownConsumer<S>
 ): nil
     self:object(member, state, consume, unknown, false)
 end
@@ -259,8 +259,8 @@ function Input.readunion<S>(
     exclusive self,
     member: M,
     exclusive state: S,
-    consume: core.MemberConsumer<M, S>,
-    unknown: core.UnknownConsumer<S>
+    consume: internal.value.MemberConsumer<M, S>,
+    unknown: internal.value.UnknownConsumer<S>
 ): nil
     self:object(member, state, consume, unknown, true)
 end
@@ -269,7 +269,7 @@ function Input.array<S>(
     exclusive self,
     member: M,
     exclusive state: S,
-    consume: core.ElementConsumer<M, S>,
+    consume: internal.value.ElementConsumer<M, S>,
     size: integer?
 ): nil
     self:live()
@@ -299,7 +299,12 @@ function Input.array<S>(
     end
 end
 
-function Input.readlist<S>(exclusive self, member: M, exclusive state: S, consume: core.ElementConsumer<M, S>): nil
+function Input.readlist<S>(
+    exclusive self,
+    member: M,
+    exclusive state: S,
+    consume: internal.value.ElementConsumer<M, S>
+): nil
     self:array(member, state, consume, nil)
 end
 
@@ -308,12 +313,17 @@ function Input.readtuple<S>(
     member: M,
     size: integer,
     exclusive state: S,
-    consume: core.ElementConsumer<M, S>
+    consume: internal.value.ElementConsumer<M, S>
 ): nil
     self:array(member, state, consume, size)
 end
 
-function Input.readmap<S>(exclusive self, member: M, exclusive state: S, consume: core.EntryConsumer<M, S>): nil
+function Input.readmap<S>(
+    exclusive self,
+    member: M,
+    exclusive state: S,
+    consume: internal.value.EntryConsumer<M, S>
+): nil
     self:live()
     self.cursor:start("object")
     while true do
@@ -332,7 +342,7 @@ function Input.readmap<S>(exclusive self, member: M, exclusive state: S, consume
             expired = false
         )
         local key = Input<M>(
-            cursor = syntax.reader(json.encodevalue(name)),
+            cursor = syntax.reader(values.encodevalue(name)),
             policy = self.policy,
             plan = self.plan:slot(1) or self.plan,
             sourceContext = self.sourceContext,
@@ -357,11 +367,11 @@ function Input.containersize(self): integer?
     return nil
 end
 
-export function input<M is core.Member>(
+export function input<M is internal.value.Member>(
     cursor: syntax.Cursor,
-    policy: plans.Policy<M>,
-    plan: plans.Plan<M>,
-    context: core.Context?
+    policy: Policy<M>,
+    plan: Plan<M>,
+    context: internal.value.Context?
 ): Input<M>
     return Input<M>(
         cursor = cursor,

@@ -2,9 +2,10 @@
 -- over a scripted backend: every stream makes progress and nothing blocks.
 import tests.helpers.fakeprocess
 
+import assert
+
 local loader: any = require
 loader("nupp.runtime.standardcoroutine")
-local testAssert = require("assert")
 local suspension: any = loader("nupp.runtime.standardcoroutine").value
 local suspensionState: any = loader("nupp.suspension")
 local suspensionHost: any = loader("coroutine.host")
@@ -48,9 +49,9 @@ function M.makesProgressOnAllThreeStreamsTogether(): nil
     local child = fakeprocess.spawnOn(backend, {args = {"filter"}})
     local result = assert(child:communicate({input = "a longer payload than one chunk"}))
     child:_drop()
-    testAssert.eq(result.output, "onetwothree", "stdout arrived in full")
-    testAssert.eq(result.erroroutput, "ab", "and so did stderr, interleaved rather than after")
-    testAssert.eq(
+    assert.eq(result.output, "onetwothree", "stdout arrived in full")
+    assert.eq(result.erroroutput, "ab", "and so did stderr, interleaved rather than after")
+    assert.eq(
         table.concat(backend.state.written),
         "a longer payload than one chunk",
         "every byte of input went, four at a time"
@@ -80,11 +81,11 @@ function M.drainingUnderAHandlerNeverBlocksThePlatform(): nil
     local result = assert(child:communicate({input = "a longer payload than one chunk"}))
     child:_drop()
     installation:close()
-    testAssert.eq(result.output, "onetwo", "everything arrived")
-    testAssert.eq(result.erroroutput, "a", "on both streams")
+    assert.eq(result.output, "onetwo", "everything arrived")
+    assert.eq(result.erroroutput, "a", "on both streams")
     assert(result:succeeded(), "and the child finished")
     assert(handler.drove > 0, "the handler is what drove it")
-    testAssert.eq(backend.state.waits, 0, "without ever asking the platform to block")
+    assert.eq(backend.state.waits, 0, "without ever asking the platform to block")
 end
 
 function M.communicateClosesStdinWhenTheChildEndsEarly(): nil
@@ -107,7 +108,7 @@ function M.communicateClosesStdinWhenTheChildEndsEarly(): nil
     local closedOnTheWayOut = backend.state.closed["in"]
     local delivered = #table.concat(backend.state.written)
     child:_drop()
-    testAssert.eq(result.output, "bye", "what it did say arrived")
+    assert.eq(result.output, "bye", "what it did say arrived")
     assert(delivered < #payload, "the child really did end with input still undelivered")
     assert(closedOnTheWayOut, "and communicate closed its stdin before returning")
 end
@@ -138,7 +139,7 @@ function M.aGoneStdinIsLeftOutOfTheWriteInterest(): nil
     child = fakeprocess.spawnOn(backend, {args = {"head"}})
     local result = assert(child:communicate({input = "abc"}))
     child:_drop()
-    testAssert.eq(result.output, "data", "the outputs were still drained to the end")
+    assert.eq(result.output, "data", "the outputs were still drained to the end")
     assert(not waitedOnGoneStdin, "and no wait named a stdin whose far end had gone")
 end
 
@@ -157,10 +158,10 @@ function M.pollTakesNoMoreThanItWasAskedForAndLosesNothing(): nil
     })
     local child = fakeprocess.spawnOn(backend, {args = {"talkative"}})
     local first = child.stdout:poll(4)
-    testAssert.eq(first, "abcd", "the first read took exactly its limit")
+    assert.eq(first, "abcd", "the first read took exactly its limit")
     local second = child.stdout:poll(4)
-    testAssert.eq(second, "efgh", "and the next took up where it left off")
-    testAssert.eq(first .. second, "abcdefgh", "losing nothing between them")
+    assert.eq(second, "efgh", "and the next took up where it left off")
+    assert.eq(first .. second, "abcdefgh", "losing nothing between them")
     child:_drop()
 end
 
@@ -176,10 +177,10 @@ function M.aNonPositiveLimitReadsOneByte(): nil
         code = 0
     })
     local child = fakeprocess.spawnOn(backend, {args = {"talkative"}})
-    testAssert.eq(child.stdout:poll(0), "a", "zero read one byte")
-    testAssert.eq(backend.state.lastReadLimit, 1, "and the platform was asked for one")
-    testAssert.eq(child.stdout:poll(-5), "b", "a negative one did too")
-    testAssert.eq(backend.state.lastReadLimit, 1, "asking for one again")
+    assert.eq(child.stdout:poll(0), "a", "zero read one byte")
+    assert.eq(backend.state.lastReadLimit, 1, "and the platform was asked for one")
+    assert.eq(child.stdout:poll(-5), "b", "a negative one did too")
+    assert.eq(backend.state.lastReadLimit, 1, "asking for one again")
     child:_drop()
 end
 
@@ -205,7 +206,7 @@ function M.aWaitInsideATaskScopeSleepsInThePlatformRatherThanSpinning(): nil
     scope:close()
     local waitSleeps = sleeps
     child:_drop()
-    testAssert.eq(exit.exitcode, 0, "the child's exit")
+    assert.eq(exit.exitcode, 0, "the child's exit")
     assert(waitSleeps > 0, "the driver slept in the platform between quiet passes")
 end
 
@@ -226,7 +227,7 @@ function M.aReadInsideATaskScopeKeepsTheChunkThatWokeIt(): nil
     local chunk = read:await()
     scope:close()
     child:_drop()
-    testAssert.eq(chunk, "first", "the readiness probe's bytes reach the waiting read")
+    assert.eq(chunk, "first", "the readiness probe's bytes reach the waiting read")
 end
 
 function M.processLinesParkUnderAHandlerWhileOutputIsLate(): nil
@@ -256,8 +257,8 @@ function M.processLinesParkUnderAHandlerWhileOutputIsLate(): nil
     end
     -- Settled outside the handler, so no pump outlives the case.
     local closed = child:close()
-    testAssert.eq(closed, true, "the child settled and closed")
-    testAssert.eq(table.concat(lines, ","), "first,second", "every line arrived")
+    assert.eq(closed, true, "the child settled and closed")
+    assert.eq(table.concat(lines, ","), "first,second", "every line arrived")
     assert(handler.drove > 0, "and the handler is what drove the waiting steps")
 end
 
@@ -280,7 +281,7 @@ function M.drainingInsideATaskScopeSleepsInThePlatformRatherThanSpinning(): nil
     local result = drained:await()
     scope:close()
     child:_drop()
-    testAssert.eq(result.output, "onetwo", "everything arrived")
+    assert.eq(result.output, "onetwo", "everything arrived")
     assert(sleeps > 0, "the driver slept in the platform between quiet passes")
 end
 
@@ -289,7 +290,7 @@ local inactiveWaitSource = nil
 local inactiveWaitCalls = 0
 
 local function retainInactiveWaitSource()
-    testAssert.eq(suspensionState.handled(), false, "the process wait has no outer handler")
+    assert.eq(suspensionState.handled(), false, "the process wait has no outer handler")
     assert(inactiveWaitSource == nil, "the previous inactive source was released")
     inactiveWaitCalls = 0
     inactiveWaitSource = suspension.source(
@@ -313,8 +314,8 @@ function M.afterEach(): nil
         local source = inactiveWaitSource
         inactiveWaitSource = nil
         source:release()
-        testAssert.eq(inactiveWaitCalls, 0, "an inactive source never replaces the process wait")
-        testAssert.eq(suspensionState.handled(), false, "the process wait restored its handler")
+        assert.eq(inactiveWaitCalls, 0, "an inactive source never replaces the process wait")
+        assert.eq(suspensionState.handled(), false, "the process wait restored its handler")
     end
 end
 

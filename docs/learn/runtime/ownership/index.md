@@ -74,8 +74,9 @@ producer may choose:
 
 ```nupp
 local record Client is own.Closeable
-    function close(takes self): nil
-    end
+end
+
+function Client.close(takes self): nil
 end
 
 local client = Client()

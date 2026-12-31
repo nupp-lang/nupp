@@ -1,9 +1,9 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const values = require("nupp.runtime.vm.values")
-const frames = require("nupp.runtime.core.frames")
-const datamarks = require("nupp.runtime.core.datamarks")
-const datastacks = require("nupp.runtime.core.datastacks")
-const opcodes = require("nupp.runtime.core.chunkopcodes")
+import nupp.runtime.vm.values
+import nupp.runtime.core.frames
+import nupp.runtime.core.datamarks
+import nupp.runtime.core.datastacks
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.chunkopcodes
 
 -- An array a block proved its own, too long for the frame's private slots
 -- (nupp.compiler.vm.framearrays), on a values data stack of the task that
@@ -41,19 +41,19 @@ end
 -- The values stack of `state` (frames.DataStack) that `address` is on below its
 -- cursor, or 0.
 export function holding(state: voidptr, address: uint64): uint64
-    local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+    local data = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data"))
     if data == 0ULL then
         return 0ULL
     end
     local which: uint64 = 0ULL
     while which < datastacks.VALUE_STACKS do
-        local stack = native.pointer(data + which * native.sizeOf<frames.DataStack>())
-        local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+        local stack = intrinsics.pointer(data + which * intrinsics.sizeOf<frames.DataStack>())
+        local base = intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("base"))
         if base ~= 0ULL
             and address >= base
-            and address < native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+            and address < intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("cursor"))
         then
-            return native.address(stack)
+            return intrinsics.address(stack)
         end
         which = which + 1ULL
     end
@@ -65,14 +65,14 @@ end
 -- values stack in `state`. Answers it, or 0 with nothing reserved for a state
 -- without data stacks or room on them (datastacks.reserveData).
 export function reserve(state: voidptr, length: uint64): uint64
-    if length == 0ULL or length > opcodes.DATA_ARRAY_LIMIT then
+    if length == 0ULL or length > chunkopcodes.DATA_ARRAY_LIMIT then
         return 0ULL
     end
     local address = datastacks.reserveData(state, datamarks.markedOwn(frames.activeMark(state)), reserved(length))
     if address == 0ULL then
         return 0ULL
     end
-    native.store64(native.pointer(address), 0, values.TAG_INTEGER | (length << LENGTH_SHIFT))
+    intrinsics.store64(intrinsics.pointer(address), 0, values.TAG_INTEGER | (length << LENGTH_SHIFT))
 
     return values.TAG_OBJ | address
 end
@@ -89,12 +89,12 @@ local function lengthOf(state: voidptr, array: uint64): uint64
     if stack == 0ULL then
         return 0ULL
     end
-    local base = native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("base"))
-    local cursor = native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("cursor"))
+    local base = intrinsics.load64(intrinsics.pointer(stack), intrinsics.fieldOffset<frames.DataStack>("base"))
+    local cursor = intrinsics.load64(intrinsics.pointer(stack), intrinsics.fieldOffset<frames.DataStack>("cursor"))
     if (address - base) & 15ULL ~= 0ULL then
         return 0ULL
     end
-    local length = lengthIn(native.load64(native.pointer(address), 0))
+    local length = lengthIn(intrinsics.load64(intrinsics.pointer(address), 0))
     if reserved(length) > cursor - address then
         return 0ULL
     end
@@ -122,8 +122,8 @@ export function pop(state: voidptr, array: uint64): nil
         return
     end
     local address = array & values.PAYLOAD
-    local stack = native.pointer(holding(state, address))
-    if native.load64(stack, native.fieldOffset<frames.DataStack>("cursor")) == address + reserved(length) then
+    local stack = intrinsics.pointer(holding(state, address))
+    if intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("cursor")) == address + reserved(length) then
         frames.popStack(stack, address)
     end
 end

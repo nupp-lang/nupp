@@ -3,19 +3,18 @@ Joins a block that only goes on to another with the one it goes on to, where
 nothing else does: what a check that was taken out leaves behind. A pass that
 works on one block at a time then sees all of the code that runs together.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const flows = require("nupp.core.optimize.flow")
-const scope = require("nupp.core.optimize.scope")
-const {type Flow} = require("nupp.core.optimize.flow")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.core.optimize.scope
+import nupp.compiler.vm.graphflat
+import nupp.core.optimize
+import nupp.core.optimize.flow.{Flow}
+import nupp.compiler.vm.graphflat.{Graph}
 
 -- The block that `at` alone goes on to and that nothing else reaches, or 0.
 local function following(g: Graph, flow: Flow, at: integer): integer
     if g.terminators[at] ~= "jump" then
         return 0
     end
-    local target = g.targets[flat.edgeOf(g, at, 1)]
+    local target = g.targets[graphflat.edgeOf(g, at, 1)]
     local alone = #flow.edges[target] == 1 and target ~= at and not flow.resumed[target]
 
     return alone and g.parameterCounts[target] == 0 and target or 0
@@ -24,18 +23,18 @@ end
 -- Puts what block `from` holds at the end of `at`, and has `at` end as it does.
 local function join(g: Graph, at: integer, from: integer): nil
     while g.heads[from] ~= 0 do
-        flat.moveTo(g, g.heads[from], at)
+        graphflat.moveTo(g, g.heads[from], at)
     end
     g.terminators[at], g.terminatorPositions[at] = g.terminators[from], g.terminatorPositions[from]
     g.terminatorStarts[at], g.terminatorCounts[at] = g.terminatorStarts[from], g.terminatorCounts[from]
     g.edgeStarts[at], g.edgeCounts[at] = g.edgeStarts[from], g.edgeCounts[from]
-    flat.empty(g, from)
+    graphflat.empty(g, from)
 end
 
 --- Joins the blocks of `g` that always run together. Answers whether there were
 --- any.
 export function run(g: Graph): boolean
-    local flow = flows.of(g)
+    local flow = optimize.flow.of(g)
     -- An open graph's block takes no parameter only one edge gives it.
     scope.open(g, flow)
     local joined = false
@@ -47,7 +46,7 @@ export function run(g: Graph): boolean
             from = following(g, flow, at)
         end
     end
-    scope.close(g, joined and flows.of(g) or flow)
+    scope.close(g, joined and optimize.flow.of(g) or flow)
 
     return joined
 end

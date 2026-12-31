@@ -17,11 +17,10 @@ lost.
 Where the platform has no wake descriptor (Windows), a park sleeps a
 millisecond instead: a poll, which is what the VM's provider does there too.
 ]]
-
-local lanes = require("nupp.runtime.workerlanes")
-local operations = require("nupp.runtime.operations")
-local reactor = require("nupp.runtime.reactor")
-local scheduler = require("nupp.runtime.scheduler")
+import nupp.runtime.operations
+import nupp.runtime.reactor
+import nupp.runtime.scheduler
+import nupp.runtime.workerlanes
 
 -- How many bytes one read of the wake descriptor takes.
 const WAKE_READ = 64
@@ -48,7 +47,7 @@ local waiters: {any} = {}
 --- This instance's wake descriptor, or -1 where the platform has none.
 export function descriptor(): integer
     if wakes == nil then
-        local found = lanes.wakedescriptor()
+        local found = workerlanes.wakedescriptor()
         if found >= 0 then
             reactor.watch(found)
         end
@@ -75,7 +74,7 @@ local arm: function(): nil
 
 local function woken(_: reactor.Completion): nil
     reading = nil
-    lanes.drainwakes()
+    workerlanes.drainwakes()
     for _, listener in ipairs(listeners) do
         listener.woken()
     end

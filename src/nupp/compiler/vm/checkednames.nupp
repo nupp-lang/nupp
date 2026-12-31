@@ -3,8 +3,7 @@ What the checker says each value of a graph is, by name: the exact type its chec
 gives it, as nupp.compiler.vm.exacttypes spells one, and which name each value keeps once
 the build that handed the values out has finished.
 ]]
-
-local types = require("nupp.compiler.types")
+import nupp.compiler
 
 --- The widths only edition 2 has as values, each an integer in a 64-bit slot.
 export const SMALL: {[string]: boolean} = {int8 = true, int16 = true, uint8 = true, uint16 = true}
@@ -49,7 +48,7 @@ export function of(given: any, bound: {[string]: string}?, records: Records?): s
     if given == nil then
         return nil
     end
-    local t: any = types.unwrapOwnership(given)
+    local t: any = compiler.types.unwrapOwnership(given)
     local tag = t.tag
     if tag == "literal" or tag == "constrained" then
         return of(t.base, bound, records)

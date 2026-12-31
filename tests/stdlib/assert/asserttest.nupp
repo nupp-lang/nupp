@@ -1,4 +1,5 @@
-local test = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local M = {}
@@ -11,42 +12,42 @@ function M.publicHelpersUseFinalNamesWithoutCompatibilityKeys(): nil
         deepEqual = "deepeq",
         deepequal = "deepeq"
     }) do
-        test.eq(legacy.rawget(test, old), nil)
-        test.eq(type(legacy.rawget(test, current)), "function")
+        assert.eq(legacy.rawget(assert, old), nil)
+        assert.eq(type(legacy.rawget(assert, current)), "function")
     end
 end
 
 function M.describesDifferentValues(): nil
-    local err = test.raises(function()
-        test.eq("actual", "expected")
+    local err = assert.raises(function()
+        assert.eq("actual", "expected")
     end)
-    test.matches(err, "expected \"expected\", got \"actual\"")
+    assert.matches(err, "expected \"expected\", got \"actual\"")
 end
 
 function M.describesFalsyAssertions(): nil
-    local err = test.raises(function()
-        test(nil)
+    local err = assert.raises(function()
+        assert(nil)
     end)
-    test.matches(err, "assertion failed!$")
+    assert.matches(err, "assertion failed!$")
 end
 
 function M.keepsCallerMessage(): nil
-    local err = test.raises(function()
-        test.eq(2, 1, "numbers differ")
+    local err = assert.raises(function()
+        assert.eq(2, 1, "numbers differ")
     end)
-    test.matches(err, "numbers differ")
+    assert.matches(err, "numbers differ")
 end
 
 function M.rendersMultilineAndNestedValuesAsBlocks(): nil
-    local lines = test.raises(function()
-        test.eq("first\nactual", "first\nexpected", "generated output differs")
+    local lines = assert.raises(function()
+        assert.eq("first\nactual", "first\nexpected", "generated output differs")
     end)
-    test.matches(lines, "generated output differs:\n  want:")
-    test.matches(lines, "first\\\n        expected")
-    local nested = test.raises(function()
-        test.eq({one = {two = {three = 1}}}, {}, "nested values differ")
+    assert.matches(lines, "generated output differs:\n  want:")
+    assert.matches(lines, "first\\\n        expected")
+    local nested = assert.raises(function()
+        assert.eq({one = {two = {three = 1}}}, {}, "nested values differ")
     end)
-    test.matches(nested, "three")
+    assert.matches(nested, "three")
 end
 
 function M.boundsRenderedValuesBySize(): nil
@@ -56,26 +57,26 @@ function M.boundsRenderedValuesBySize(): nil
         cursor.next = {}
         cursor = cursor.next
     end
-    local err = test.raises(function()
-        test.eq(value, {}, "large value")
+    local err = assert.raises(function()
+        assert.eq(value, {}, "large value")
     end)
-    test(#err < 700, "rendered assertion exceeded its size budget")
-    test(err:find("...", 1, true), "rendered assertion did not mark its truncation")
+    assert(#err < 700, "rendered assertion exceeded its size budget")
+    assert(err:find("...", 1, true), "rendered assertion did not mark its truncation")
 end
 
 function M.comparesStructuresAndReportsTheFirstPath(): nil
     local actual: any = {false, {code = "NUPP2002"}, flag = true, [false] = "boolean"}
     local expected: any = {false, {code = "NUPP2114"}, flag = true, [false] = "boolean"}
-    local err = test.raises(function()
-        test.deepeq(actual, expected)
+    local err = assert.raises(function()
+        assert.deepeq(actual, expected)
     end)
-    test.matches(err, "at value%[2%]%.code: want \"NUPP2114\", got \"NUPP2002\"")
+    assert.matches(err, "at value%[2%]%.code: want \"NUPP2114\", got \"NUPP2002\"")
 
     for _ = 1, 50 do
-        local ordered = test.raises(function()
-            test.deepeq({[false] = 1, [2] = 1, value = 1}, {[false] = 2, [2] = 2, value = 2})
+        local ordered = assert.raises(function()
+            assert.deepeq({[false] = 1, [2] = 1, value = 1}, {[false] = 2, [2] = 2, value = 2})
         end)
-        test.matches(ordered, "at value%[false%]")
+        assert.matches(ordered, "at value%[false%]")
     end
 end
 
@@ -84,11 +85,11 @@ function M.comparesCyclesByBisimulationAndIgnoresAliasing(): nil
     actual.self = actual
     local expected: any = {name = "root"}
     expected.self = expected
-    test.deepeq(actual, expected)
+    assert.deepeq(actual, expected)
 
     local shared: any = {value = 1}
     local actualAliases: any = {left = shared, right = shared}
-    test.eq(test.deepeq(actualAliases, {left = {value = 1}, right = {value = 1}}), actualAliases)
+    assert.eq(assert.deepeq(actualAliases, {left = {value = 1}, right = {value = 1}}), actualAliases)
 end
 
 function M.honorsMetatablesAndTheirEquality(): nil
@@ -97,193 +98,195 @@ function M.honorsMetatablesAndTheirEquality(): nil
             return left.id == right.id
         end
     }
-    test.deepeq(legacy.set({id = 1, detail = "left"}, mt), legacy.set({id = 1, detail = "right"}, mt))
-    local err = test.raises(function()
-        test.deepeq(legacy.set({}, {}), legacy.set({}, {}))
+    assert.deepeq(legacy.set({id = 1, detail = "left"}, mt), legacy.set({id = 1, detail = "right"}, mt))
+    local err = assert.raises(function()
+        assert.deepeq(legacy.set({}, {}), legacy.set({}, {}))
     end)
-    test.matches(err, "value%.<metatable>")
+    assert.matches(err, "value%.<metatable>")
 end
 
 function M.usesNativeLeafEqualityAndRefusesUnorderedKeys(): nil
     local nan = 0 / 0
-    local nanError = test.raises(function()
-        test.deepeq({value = nan}, {value = nan})
+    local nanError = assert.raises(function()
+        assert.deepeq({value = nan}, {value = nan})
     end)
-    test.matches(nanError, "value%.value")
+    assert.matches(nanError, "value%.value")
 
     -- A Buffer leaf compares by identity on every host.
     local buffer = loader("bytes").Buffer
     local pattern, other = buffer.create(), buffer.create()
-    test.deepeq({pattern = pattern}, {pattern = pattern})
-    local patternError = test.raises(function()
-        test.deepeq({pattern = pattern}, {pattern = other})
+    assert.deepeq({pattern = pattern}, {pattern = pattern})
+    local patternError = assert.raises(function()
+        assert.deepeq({pattern = pattern}, {pattern = other})
     end)
     pattern:close()
     other:close()
-    test.matches(patternError, "value%.pattern")
+    assert.matches(patternError, "value%.pattern")
 
     local key: any = {}
-    local keyError = test.raises(function()
-        test.deepeq({[key] = 1}, {[key] = 1})
+    local keyError = assert.raises(function()
+        assert.deepeq({[key] = 1}, {[key] = 1})
     end)
-    test.matches(keyError, "boolean, number, or string key")
+    assert.matches(keyError, "boolean, number, or string key")
 end
 
 function M.preservesSuccessfulAssertionResultsExactly(): nil
-    test.eq(select("#", test(true)), 1)
-    test.eq(select("#", test("value", nil)), 2)
-    local value, message = test("value", "message")
-    test.eq(value, "value")
-    test.eq(message, "message")
+    assert.eq(select("#", assert(true)), 1)
+    assert.eq(select("#", assert("value", nil)), 2)
+    local value, message = assert("value", "message")
+    assert.eq(value, "value")
+    assert.eq(message, "message")
 end
 
 function M.comparesOrderedValues(): nil
-    for _, case in ipairs({{test.lt, 1, 2, 2}, {test.le, 2, 2, 3}, {test.gt, 3, 2, 2}, {test.ge, 2, 2, 1}} as any) do
+    for _, case in ipairs(
+        {{assert.lt, 1, 2, 2}, {assert.le, 2, 2, 3}, {assert.gt, 3, 2, 2}, {assert.ge, 2, 2, 1}} as any
+    ) do
         local compare, good, bound, bad = table.unpack(case)
-        test.eq(compare(good, bound), good)
-        local problem = test.raises(function()
+        assert.eq(compare(good, bound), good)
+        local problem = assert.raises(function()
             compare(bad, bound, "ordered values")
         end)
-        test.matches(problem, "ordered values")
-        test.matches(problem, tostring(bad))
-        test.matches(problem, tostring(bound))
+        assert.matches(problem, "ordered values")
+        assert.matches(problem, tostring(bad))
+        assert.matches(problem, tostring(bound))
     end
-    test.eq(test.lt("a", "b"), "a")
-    test.raises(function()
-        test.lt(0 / 0, 1)
+    assert.eq(assert.lt("a", "b"), "a")
+    assert.raises(function()
+        assert.lt(0 / 0, 1)
     end)
 end
 
 function M.comparesNumbersWithExplicitTolerance(): nil
-    test.eq(test.near(1.25, 1, 0.25), 1.25)
-    test.eq(test.near(math.huge, math.huge, 0), math.huge)
-    local problem = test.raises(function()
-        test.near(1.3, 1, 0.25, "too far")
+    assert.eq(assert.near(1.25, 1, 0.25), 1.25)
+    assert.eq(assert.near(math.huge, math.huge, 0), math.huge)
+    local problem = assert.raises(function()
+        assert.near(1.3, 1, 0.25, "too far")
     end)
-    test.matches(problem, "too far")
-    test.matches(problem, "0%.25")
+    assert.matches(problem, "too far")
+    assert.matches(problem, "0%.25")
     for _, tolerance in ipairs({-1, math.huge, 0 / 0}) do
-        test.raises(
+        assert.raises(
             function()
-                test.near(1, 1, tolerance)
+                assert.near(1, 1, tolerance)
             end,
             "tolerance"
         )
     end
-    test.raises(function()
-        test.near(0 / 0, 1, 1)
+    assert.raises(function()
+        assert.near(0 / 0, 1, 1)
     end)
-    test.raises(function()
-        test.near(math.huge, -math.huge, 1)
+    assert.raises(function()
+        assert.near(math.huge, -math.huge, 1)
     end)
 end
 
 function M.checksLiteralContainmentAndPatterns(): nil
-    test.eq(test.contains("a.b", "."), "a.b")
-    test.eq(test.notcontains("abc", "."), "abc")
-    test.eq(test.notmatches("abc", "%d"), "abc")
-    test.raises(
+    assert.eq(assert.contains("a.b", "."), "a.b")
+    assert.eq(assert.notcontains("abc", "."), "abc")
+    assert.eq(assert.notmatches("abc", "%d"), "abc")
+    assert.raises(
         function()
-            test.contains("abc", ".", "literal")
+            assert.contains("abc", ".", "literal")
         end,
         "literal"
     )
-    test.raises(
+    assert.raises(
         function()
-            test.notcontains("a.b", ".")
+            assert.notcontains("a.b", ".")
         end,
         "contain"
     )
-    test.raises(
+    assert.raises(
         function()
-            test.notmatches("abc1", "%d")
+            assert.notmatches("abc1", "%d")
         end,
         "match"
     )
-    test.raises(function()
-        test.contains(false, "x")
+    assert.raises(function()
+        assert.contains(false, "x")
     end)
-    test.raises(function()
-        test.notcontains(false, "x")
+    assert.raises(function()
+        assert.notcontains(false, "x")
     end)
-    test.raises(function()
-        test.notmatches(false, "x")
+    assert.raises(function()
+        assert.notmatches(false, "x")
     end)
 end
 
 function M.checksNilTruthinessAndType(): nil
-    test.eq(test.isnil(nil), nil)
-    test.eq(test.notnil(false), false)
-    test.eq(test.truthy(0), 0)
-    test.eq(test.falsy(false), false)
-    test.eq(test.falsy(nil), nil)
-    test.eq(test.istype("value", "string"), "value")
+    assert.eq(assert.isnil(nil), nil)
+    assert.eq(assert.notnil(false), false)
+    assert.eq(assert.truthy(0), 0)
+    assert.eq(assert.falsy(false), false)
+    assert.eq(assert.falsy(nil), nil)
+    assert.eq(assert.istype("value", "string"), "value")
     for _, case in ipairs(
         {
             {
                 function()
-                    test.isnil(false, "nil check")
+                    assert.isnil(false, "nil check")
                 end,
                 "nil check"
             },
             {
                 function()
-                    test.notnil(nil, "not nil check")
+                    assert.notnil(nil, "not nil check")
                 end,
                 "not nil check"
             },
             {
                 function()
-                    test.truthy(false, "truth check")
+                    assert.truthy(false, "truth check")
                 end,
                 "truth check"
             },
             {
                 function()
-                    test.falsy(0, "false check")
+                    assert.falsy(0, "false check")
                 end,
                 "false check"
             },
             {
                 function()
-                    test.istype(1, "string", "type check")
+                    assert.istype(1, "string", "type check")
                 end,
                 "type check"
             }
         } as any
     ) do
-        test.raises(case[1], case[2])
+        assert.raises(case[1], case[2])
     end
-    local problem = test.raises(function()
-        test.istype(1, "string")
+    local problem = assert.raises(function()
+        assert.istype(1, "string")
     end)
-    test.matches(problem, "\"string\"")
-    test.matches(problem, "\"number\"")
+    assert.matches(problem, "\"string\"")
+    assert.matches(problem, "\"number\"")
 end
 
 function M.failsAtTheCaller(): nil
-    local problem = test.raises(function()
-        test.fail("explicit failure")
+    local problem = assert.raises(function()
+        assert.fail("explicit failure")
     end)
-    test.matches(problem, "asserttest%.nupp:%d+: explicit failure")
+    assert.matches(problem, "asserttest%.nupp:%d+: explicit failure")
 end
 
 function M.identifiesSkippedTests(): nil
     local ok, skip = pcall(function()
-        test.suite.skip("needs a network connection")
+        assert.suite.skip("needs a network connection")
     end)
-    test(not ok)
-    test(test.suite.isskip(skip))
-    test.eq(test.suite.skipreason(skip), "needs a network connection")
+    assert(not ok)
+    assert(assert.suite.isskip(skip))
+    assert.eq(assert.suite.skipreason(skip), "needs a network connection")
 end
 
 function M.theCallableIsTheGlobalAndRequiredModule(): nil
-    test.eq(type(test), "table")
-    test.eq(test, assert)
-    test.eq(test, legacy.rawget(_G, "assert"))
-    test.eq(test, (loader("assert")))
-    test.eq(legacy.rawget(test, "assert"), nil)
-    test.eq(legacy.rawget(test, "skip"), nil)
+    assert.eq(type(assert), "table")
+    assert.eq(assert, assert)
+    assert.eq(assert, legacy.rawget(_G, "assert"))
+    assert.eq(assert, (loader("assert")))
+    assert.eq(legacy.rawget(assert, "assert"), nil)
+    assert.eq(legacy.rawget(assert, "skip"), nil)
     for _, name in ipairs(
         {
             "skip",
@@ -300,19 +303,19 @@ function M.theCallableIsTheGlobalAndRequiredModule(): nil
             "fixture"
         } as any
     ) do
-        test.eq(type((test.suite as any)[name]), "function", name)
+        assert.eq(type((assert.suite as any)[name]), "function", name)
     end
 end
 
 function M.preservesErrorObjectsAndEvaluatesEveryArgument(): nil
     for _, message in ipairs({"failure", false, {reason = "error object"}} as any) do
-        local succeeded, problem = pcall(test as any, false, message)
-        test.eq(succeeded, false)
-        test.eq(problem, message)
+        local succeeded, problem = pcall(assert as any, false, message)
+        assert.eq(succeeded, false)
+        assert.eq(problem, message)
     end
-    local succeeded, problem = pcall(test as any, false, 17)
-    test.eq(succeeded, false)
-    test.eq(tostring(problem), "17")
+    local succeeded, problem = pcall(assert as any, false, 17)
+    assert.eq(succeeded, false)
+    assert.eq(tostring(problem), "17")
     local count = 0
 
     local function argument(value: any)
@@ -321,21 +324,21 @@ function M.preservesErrorObjectsAndEvaluatesEveryArgument(): nil
     end
 
     succeeded, problem = pcall(function()
-        test(argument(false), argument("failure"), argument(42))
+        assert(argument(false), argument("failure"), argument(42))
     end)
-    test.eq(succeeded, false)
-    test.matches(problem, "failure$")
-    test.eq(count, 3)
+    assert.eq(succeeded, false)
+    assert.matches(problem, "failure$")
+    assert.eq(count, 3)
 
     local function collect(...)
         return {n = select("#", ...), ...}
     end
 
-    test.deepeq(collect(test("value", nil, false, nil)), {n = 4, "value", nil, false})
+    assert.deepeq(collect(assert("value", nil, false, nil)), {n = 4, "value", nil, false})
 end
 
 function M.suiteHelpersKeepTheirOriginalInternalBindings(): nil
-    local suite = test.suite
+    local suite = assert.suite
     local isSkip, isNotExecuted, metric = suite.isskip, suite.isnotexecuted, suite.metric
     local ok, problem = pcall(function()
         local _, skipped = pcall(suite.skip, "skip marker")
@@ -349,8 +352,8 @@ function M.suiteHelpersKeepTheirOriginalInternalBindings(): nil
         suite.metric = function()
             error("the public binding was replaced")
         end
-        test.eq(suite.skipreason(skipped), "skip marker")
-        test.eq(suite.notexecutedreason(unavailable), "unavailable marker")
+        assert.eq(suite.skipreason(skipped), "skip marker")
+        assert.eq(suite.notexecutedreason(unavailable), "unavailable marker")
         suite.work("assert.original-work-binding", 1)
     end)
     suite.isskip, suite.isnotexecuted, suite.metric = isSkip, isNotExecuted, metric

@@ -2,17 +2,17 @@
 -- (HOST_FILES), from TIME_FIRST to TIME_LAST (librarylayouts): timecalls.nupp's,
 -- each answering what its C library call did (hostclock). Broken-down
 -- times cross as FIELDS int64 words in C's `struct tm` order, from a builder's room.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const clock = require("nupp.runtime.core.hostclock")
-const context = require("nupp.runtime.core.context")
-const strings = require("nupp.runtime.core.corestrings")
-const tables = require("nupp.runtime.core.coretables")
-const ints = require("nupp.runtime.core.coreintegers")
-const guestscope = require("nupp.runtime.core.guestscope")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const librarylayouts = require("nupp.runtime.core.librarylayouts")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.librarylayouts
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.hostclock
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coretables
+import nupp.runtime.core.coreintegers
 
 -- The fields of a broken-down time, and the bytes they take.
 const FIELDS: uint64 = 9ULL
@@ -24,24 +24,26 @@ const ITEM_BYTES: uint64 = 256ULL
 
 local function heapOf(ctx: voidptr): heap.Heap*
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        return native.pointer(native.load64(services, native.fieldOffset<guestscope.Services>("heap"))) as heap.Heap*
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        return intrinsics.pointer(
+            intrinsics.load64(services, intrinsics.fieldOffset<guestscope.Services>("heap"))
+        ) as heap.Heap*
     end
 end
 
 -- The int64 bits of an integer argument. The `os` library passes checked
 -- integers; anything else is its mistake.
 local function integerOf(value: uint64): uint64
-    if not ints.isInteger(value) then
+    if not coreintegers.isInteger(value) then
         error("time calls: an integer argument was expected")
     end
 
-    return ints.bitsOf(value)
+    return coreintegers.bitsOf(value)
 end
 
 -- A float's value word, from its bits: NaN as the canonical one.
 local function floatValue(bits: uint64): uint64
-    local x = native.fromBits(bits)
+    local x = intrinsics.fromBits(bits)
     if x ~= x then
         return values.QNAN
     end
@@ -51,17 +53,17 @@ end
 
 -- timecalls.parts(t, utc): a new table of t's FIELDS, or nil.
 local function parts(ctx: voidptr, t: uint64, utc: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local h = heapOf(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        if strings.reserve(h, builder, FIELD_BYTES) ~= 0ULL then
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        if corestrings.reserve(h, builder, FIELD_BYTES) ~= 0ULL then
             error("not enough memory")
         end
-        local room = native.pointer(strings.descriptor(builderLifetime).base)
-        if clock.timeParts(integerOf(t), integerOf(utc), room) < 0 then
-            strings.release(builder)
+        local room = intrinsics.pointer(corestrings.descriptor(builderLifetime).base)
+        if hostclock.timeParts(integerOf(t), integerOf(utc), room) < 0 then
+            corestrings.release(builder)
             return values.NIL
         end
         local result = guestscope.newTable(ctx)
@@ -70,15 +72,15 @@ local function parts(ctx: voidptr, t: uint64, utc: uint64): uint64
         guestscope.hold(ctx, values.TAG_OBJ | result)
         local index: uint64 = 1ULL
         while index <= FIELDS do
-            local field = ints.make(h, native.load64(room, native.index((index - 1ULL) * 8ULL)))
-            if tables.set(h, result, values.TAG_INTEGER | index, field) == tables.NO_MEMORY then
-                strings.release(builder)
+            local field = coreintegers.make(h, intrinsics.load64(room, intrinsics.index((index - 1ULL) * 8ULL)))
+            if coretables.set(h, result, values.TAG_INTEGER | index, field) == coretables.NO_MEMORY then
+                corestrings.release(builder)
                 error("not enough memory")
             end
             index = index + 1ULL
         end
-        strings.release(builder)
-        tables.drain(h)
+        corestrings.release(builder)
+        coretables.drain(h)
         guestscope.release(ctx)
 
         return values.TAG_OBJ | result
@@ -88,90 +90,90 @@ end
 -- timecalls.make(fields): C's mktime of the table's FIELDS, which it sets
 -- normalized; the time, or -1.
 local function make(ctx: voidptr, fields: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
+    local state = corestrings.Builder(0ULL, 0ULL)
     local t = guestmeta.tableof(fields)
     if t == 0ULL then
         error("time calls: a table argument was expected")
     end
     @unsafe do
         local h = heapOf(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        if strings.reserve(h, builder, FIELD_BYTES) ~= 0ULL then
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        if corestrings.reserve(h, builder, FIELD_BYTES) ~= 0ULL then
             error("not enough memory")
         end
-        local room = native.pointer(strings.descriptor(builderLifetime).base)
+        local room = intrinsics.pointer(corestrings.descriptor(builderLifetime).base)
         local index: uint64 = 1ULL
         while index <= FIELDS do
-            local field = tables.get(t, values.TAG_INTEGER | index)
-            if not ints.isInteger(field) then
-                strings.release(builder)
+            local field = coretables.get(t, values.TAG_INTEGER | index)
+            if not coreintegers.isInteger(field) then
+                corestrings.release(builder)
                 error("time calls: an integer field was expected")
             end
-            native.store64(room, native.index((index - 1ULL) * 8ULL), ints.bitsOf(field))
+            intrinsics.store64(room, intrinsics.index((index - 1ULL) * 8ULL), coreintegers.bitsOf(field))
             index = index + 1ULL
         end
-        local result = clock.timeMake(room)
+        local result = hostclock.timeMake(room)
         index = 1ULL
         while index <= FIELDS do
-            local field = ints.make(h, native.load64(room, native.index((index - 1ULL) * 8ULL)))
-            if tables.set(h, t, values.TAG_INTEGER | index, field) == tables.NO_MEMORY then
-                strings.release(builder)
+            local field = coreintegers.make(h, intrinsics.load64(room, intrinsics.index((index - 1ULL) * 8ULL)))
+            if coretables.set(h, t, values.TAG_INTEGER | index, field) == coretables.NO_MEMORY then
+                corestrings.release(builder)
                 error("not enough memory")
             end
             index = index + 1ULL
         end
-        strings.release(builder)
-        tables.drain(h)
+        corestrings.release(builder)
+        coretables.drain(h)
 
-        return ints.make(h, native.word(result))
+        return coreintegers.make(h, intrinsics.word(result))
     end
 end
 
 -- timecalls.format(t, utc, spec): strftime of one conversion, or nil.
 local function format(ctx: voidptr, t: uint64, utc: uint64, spec: uint64): uint64
-    local state = strings.Builder(0ULL, 0ULL)
-    local s = strings.header(spec)
+    local state = corestrings.Builder(0ULL, 0ULL)
+    local s = corestrings.header(spec)
     if s == 0ULL then
         error("time calls: a string argument was expected")
     end
     @unsafe do
         local h = heapOf(ctx)
-        local builderLifetime = strings.open(h, state as strings.Builder*)
-        local builder = state as strings.Builder*
-        if strings.reserve(h, builder, ITEM_BYTES) ~= 0ULL then
+        local builderLifetime = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        if corestrings.reserve(h, builder, ITEM_BYTES) ~= 0ULL then
             error("not enough memory")
         end
-        local length = clock.timeFormat(
+        local length = hostclock.timeFormat(
             integerOf(t),
             integerOf(utc),
-            native.pointer(strings.bytes(s)),
-            strings.length(s),
-            native.pointer(strings.descriptor(builderLifetime).base),
-            strings.descriptor(builderLifetime).cap
+            intrinsics.pointer(corestrings.bytes(s)),
+            corestrings.length(s),
+            intrinsics.pointer(corestrings.descriptor(builderLifetime).base),
+            corestrings.descriptor(builderLifetime).cap
         )
-        if length < 0 or native.word(length) > strings.descriptor(builderLifetime).cap then
-            strings.release(builder)
+        if length < 0 or intrinsics.word(length) > corestrings.descriptor(builderLifetime).cap then
+            corestrings.release(builder)
             return values.NIL
         end
-        if strings.commit(builder, native.word(length)) ~= 0ULL then
-            strings.release(builder)
+        if corestrings.commit(builder, intrinsics.word(length)) ~= 0ULL then
+            corestrings.release(builder)
             error("not enough memory")
         end
-        return values.TAG_OBJ | strings.finish(h, builder)
+        return values.TAG_OBJ | corestrings.finish(h, builder)
     end
 end
 
 -- Time operation `operation` with its arguments a, b and c.
 export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64, c: uint64): uint64
     if operation == librarylayouts.CLOCK_WALLTIME then
-        return floatValue(clock.wallMillis())
+        return floatValue(hostclock.wallMillis())
     elseif operation == librarylayouts.TIME_NOW then
         @unsafe do
-            return ints.make(heapOf(ctx), native.word(clock.wallClock()))
+            return coreintegers.make(heapOf(ctx), intrinsics.word(hostclock.wallClock()))
         end
     elseif operation == librarylayouts.TIME_CLOCK then
-        return floatValue(clock.cpuClock())
+        return floatValue(hostclock.cpuClock())
     elseif operation == librarylayouts.TIME_PARTS then
         return parts(ctx, a, b)
     elseif operation == librarylayouts.TIME_MAKE then

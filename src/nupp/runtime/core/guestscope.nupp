@@ -3,19 +3,30 @@
 -- lives for the whole entry rather than a lexical scope, so its arena is built
 -- in place over one scoped mapping and torn down by close, not by an affine
 -- owner.
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const claims = require("nupp.runtime.vm.claims")
-const pages = require("nupp.runtime.core.pagemappings")
-const servicescope = require("nupp.runtime.core.servicescope")
-const context = require("nupp.runtime.core.context")
-const values = require("nupp.runtime.vm.values")
-const tables = require("nupp.runtime.core.coretables")
-const strings = require("nupp.runtime.core.corestrings")
-const ints = require("nupp.runtime.core.coreintegers")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.arena
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.collector
+import nupp.runtime.vm.claims
+import nupp.runtime.core.servicescope
+import nupp.runtime.core.context
+import nupp.runtime.vm.values
+import nupp.runtime.core.frames
+import nupp.runtime.core.guestentry
+import nupp.runtime.core.instances
+import nupp.runtime.core.stacks
+import nupp.runtime.core.foreignabi
+import nupp.runtime.core.gcstats
+import nupp.runtime.core.snapshotscratch
+import nupp.runtime.core.datastacks
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.pagemappings
+import nupp.runtime.core.coretables
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coreintegers
+import nupp.runtime.core.guestcatalog
+import nupp.runtime.vm.allocationsites
+import nupp.runtime.core.compiledcode
 
 -- How many string constants the entry keeps made (a power of two): the slot
 -- of one is its catalog address's words modulo this.
@@ -31,17 +42,6 @@ export const CALL_BYTES: uint64 = 64ULL
 export const FIELD_SLOTS: uint64 = 65536ULL
 
 const FIELD_SHIFT: uint64 = 4ULL
-const catalog = require("nupp.runtime.core.guestcatalog")
-const frames = require("nupp.runtime.core.frames")
-const guestentry = require("nupp.runtime.core.guestentry")
-const instances = require("nupp.runtime.core.instances")
-const stacks = require("nupp.runtime.core.stacks")
-const foreignabi = require("nupp.runtime.core.foreignabi")
-const gcstats = require("nupp.runtime.core.gcstats")
-const sites = require("nupp.runtime.vm.allocationsites")
-const compiled = require("nupp.runtime.core.compiledcode")
-const snapshotscratch = require("nupp.runtime.core.snapshotscratch")
-const datastacks = require("nupp.runtime.core.datastacks")
 
 -- The Services fields the collector roots, from `running` through
 -- `boundedError`.
@@ -332,68 +332,68 @@ end
 -- The scratch region holds the ledger, its mapping records and the Services,
 -- in that order. Answers the Services address; zero refuses.
 export function prepare(base: voidptr, bytes: uint64): uint64
-    local recordBytes = RECORDS * native.sizeOf<pages.Mapping>()
+    local recordBytes = RECORDS * intrinsics.sizeOf<pagemappings.Mapping>()
     local servicesOffset = LEDGER + recordBytes
-    if bytes < servicesOffset + native.sizeOf<Services>() then
+    if bytes < servicesOffset + intrinsics.sizeOf<Services>() then
         return 0ULL
     end
-    local records = native.offset(base, native.index(LEDGER))
-    if pages.initialize(base, LEDGER, records, recordBytes, RECORDS) ~= 1ULL then
+    local records = intrinsics.offset(base, intrinsics.index(LEDGER))
+    if pagemappings.initialize(base, LEDGER, records, recordBytes, RECORDS) ~= 1ULL then
         return 0ULL
     end
-    local services = native.offset(base, native.index(servicesOffset))
-    if servicescope.initialize(services, native.sizeOf<servicescope.ServiceScope>(), base, LEDGER) ~= 1ULL then
+    local services = intrinsics.offset(base, intrinsics.index(servicesOffset))
+    if servicescope.initialize(services, intrinsics.sizeOf<servicescope.ServiceScope>(), base, LEDGER) ~= 1ULL then
         return 0ULL
     end
-    native.store64(services, native.fieldOffset<Services>("heap"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("arena"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("foreignClosures"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("storage"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("storagebytes"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("pool"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("poolbytes"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stacks"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stride"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("slots"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("chunks"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("chunkcount"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("chunkslabs"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("reporting"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("reportvalue"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("reportanswer"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("finalframe"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("finalpc"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("finalthread"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("finalclose"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("finalresult"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("gcparams"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("gcstepCycle"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("calls"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("callsbytes"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("fields"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("fieldsbytes"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("allocationSites"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("allocationDispatch"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("snapshots"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stopframe"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stoppc"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("dispatchtable"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("breakpoints"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("breakpointbytes"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("breakpointcount"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("codetable"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("codetablebytes"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("codepages"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("claims"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("natives"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("heap"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("arena"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("foreignClosures"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("storage"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("storagebytes"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("pool"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("poolbytes"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("stacks"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("stride"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("slots"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("chunks"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("chunkcount"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("chunkslabs"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("reporting"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("reportvalue"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("reportanswer"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("finalframe"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("finalpc"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("finalthread"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("finalclose"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("finalresult"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("gcparams"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("gcstepCycle"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("calls"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("callsbytes"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("fields"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("fieldsbytes"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("allocationSites"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("allocationDispatch"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("snapshots"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("stopframe"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("stoppc"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("dispatchtable"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("breakpoints"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("breakpointbytes"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("breakpointcount"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("codetable"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("codetablebytes"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("codepages"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("claims"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("natives"), 0ULL)
 
-    return native.address(services)
+    return intrinsics.address(services)
 end
 
 -- The standalone guest owns grown ledger metadata until its payload closes.
 export function prepareOwned(base: voidptr, bytes: uint64): uint64
     local services = prepare(base, bytes)
-    if services == 0ULL or pages.enableGrowth(base, LEDGER) ~= 1ULL then
+    if services == 0ULL or pagemappings.enableGrowth(base, LEDGER) ~= 1ULL then
         return 0ULL
     end
 
@@ -408,10 +408,10 @@ local function mapEntry(services: voidptr, field: int64, bytes: uint64): uint64
     if base == nil then
         return 0ULL
     end
-    native.store64(services, field, native.address(base as voidptr))
-    native.store64(services, field + 8, mapped)
+    intrinsics.store64(services, field, intrinsics.address(base as voidptr))
+    intrinsics.store64(services, field + 8, mapped)
 
-    return native.address(base as voidptr)
+    return intrinsics.address(base as voidptr)
 end
 
 -- The checked borrow lasts through heap initialization. The enclosing
@@ -432,91 +432,111 @@ local function initializeHeap(
         if metrics ~= nil then
             local profile = metrics.sites
             if profile ~= nil then
-                native.store64(
+                intrinsics.store64(
                     services,
-                    native.fieldOffset<Services>("allocationSites"),
-                    native.address(profile as voidptr)
+                    intrinsics.fieldOffset<Services>("allocationSites"),
+                    intrinsics.address(profile as voidptr)
                 )
-                native.store64(services, native.fieldOffset<Services>("allocationDispatch"), sites.dispatch(profile))
+                intrinsics.store64(
+                    services,
+                    intrinsics.fieldOffset<Services>("allocationDispatch"),
+                    allocationsites.dispatch(profile)
+                )
             end
         end
         -- Generations (Decision 20) are kept from the first allocation on.
         h.generational = collector.GENERATIONAL
-        native.store64(services, native.fieldOffset<Services>("stacks"), slotstorage)
-        native.store64(services, native.fieldOffset<Services>("stride"), stride)
-        native.store64(services, native.fieldOffset<Services>("slots"), slots)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("stacks"), slotstorage)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("stride"), stride)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("slots"), slots)
         local slot: uint64 = 0ULL
         while slot < slots do
             local storage = slotstorage + slot * stride
             stacks.root(
                 h,
-                storage + native.word(native.fieldOffset<guestentry.Storage>("segment")),
-                storage + native.word(native.fieldOffset<guestentry.Storage>("stacks"))
+                storage + intrinsics.word(intrinsics.fieldOffset<guestentry.Storage>("segment")),
+                storage + intrinsics.word(intrinsics.fieldOffset<guestentry.Storage>("stacks"))
             )
             slot = slot + 1ULL
         end
-        collector.register(h, world, native.sizeOf<instances.World>() // 8ULL)
+        collector.register(h, world, intrinsics.sizeOf<instances.World>() // 8ULL)
         -- The string constants made are roots while they are kept.
-        local constants = native.load64(services, native.fieldOffset<Services>("constants"))
+        local constants = intrinsics.load64(services, intrinsics.fieldOffset<Services>("constants"))
         if constants ~= 0ULL then
             collector.register(h, constants + CONSTANT_SLOTS * 8ULL, CONSTANT_SLOTS)
         end
         -- The two string-builder owners kept between operations (corestrings).
         collector.register(
             h,
-            native.address(h as voidptr) + native.word(native.fieldOffset<heap.Heap>("builderSpare")),
+            intrinsics.address(h as voidptr) + intrinsics.word(intrinsics.fieldOffset<heap.Heap>("builderSpare")),
             1ULL
         )
         collector.register(
             h,
-            native.address(h as voidptr) + native.word(native.fieldOffset<heap.Heap>("readBuilderSpare")),
+            intrinsics.address(h as voidptr) + intrinsics.word(intrinsics.fieldOffset<heap.Heap>("readBuilderSpare")),
             1ULL
         )
         -- Errors survive positioning, cleanup calls and recovery until their
         -- destination frame holds them. The fields between them are scalars.
-        native.store64(services, native.fieldOffset<Services>("raised"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("lastError"), 0ULL)
-        collector.register(h, native.address(native.offset(services, native.fieldOffset<Services>("raised"))), 1ULL)
-        collector.register(h, native.address(native.offset(services, native.fieldOffset<Services>("lastError"))), 1ULL)
-        native.store64(services, native.fieldOffset<Services>("running"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("main"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("loaded"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("replays"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("scratch"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("metanames"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("modulenames"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("cleanups"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("threadmeta"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("closetask"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("gcanswer"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("finalcall"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("stringmeta"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("pending"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("structtypes"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("closures"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("results"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("snapshotTargets"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("workerCancellation"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("boundedError"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("closing"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("replay"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("replaycursor"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("replaysuspend"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("replaykind"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("replaykey"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("replayvalue"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("libraryanswer"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("wrapping"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("unhanded"), 0ULL)
-        collector.register(h, native.address(native.offset(services, native.fieldOffset<Services>("unhanded"))), 1ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("raised"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("lastError"), 0ULL)
         collector.register(
             h,
-            native.address(native.offset(services, native.fieldOffset<Services>("running"))),
+            intrinsics.address(intrinsics.offset(services, intrinsics.fieldOffset<Services>("raised"))),
+            1ULL
+        )
+        collector.register(
+            h,
+            intrinsics.address(intrinsics.offset(services, intrinsics.fieldOffset<Services>("lastError"))),
+            1ULL
+        )
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("running"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("main"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("loaded"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("replays"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("scratch"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("metanames"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("modulenames"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("cleanups"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("threadmeta"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("closetask"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("gcanswer"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("finalcall"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("stringmeta"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("pending"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("structtypes"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("closures"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("results"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("snapshotTargets"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("workerCancellation"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedError"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("closing"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("replay"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("replaycursor"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("replaysuspend"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("replaykind"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("replaykey"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("replayvalue"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("libraryanswer"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("wrapping"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("unhanded"), 0ULL)
+        collector.register(
+            h,
+            intrinsics.address(intrinsics.offset(services, intrinsics.fieldOffset<Services>("unhanded"))),
+            1ULL
+        )
+        collector.register(
+            h,
+            intrinsics.address(intrinsics.offset(services, intrinsics.fieldOffset<Services>("running"))),
             ROOTED_FIELDS
         )
-        native.store64(services, native.fieldOffset<Services>("stopsaved"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("stopper"), 0ULL)
-        collector.register(h, native.address(native.offset(services, native.fieldOffset<Services>("stopsaved"))), 2ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("stopsaved"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("stopper"), 0ULL)
+        collector.register(
+            h,
+            intrinsics.address(intrinsics.offset(services, intrinsics.fieldOffset<Services>("stopsaved"))),
+            2ULL
+        )
         -- Collect-at-every-allocation (1): a whole cycle at every safepoint;
         -- interleaved (2): a small incremental step at every safepoint, the
         -- oracle checking each cycle's survivors. Both keep freed objects as
@@ -525,24 +545,24 @@ local function initializeHeap(
         h.interleave = stress == 2ULL
         h.oracle = stress == 2ULL
         h.quarantine = stress == 2ULL
-        native.store64(services, native.fieldOffset<Services>("oraclefailures"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("heap"), native.address(h))
-        native.store64(services, native.fieldOffset<Services>("arena"), native.address(a))
-        native.store64(services, native.fieldOffset<Services>("raisedLevel"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("fault"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("metaCallee"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("landed"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("rethrown"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("handled"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("answered"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("random0"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("random1"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("random2"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("random3"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("libraryName"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("libraryCount"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("libraryRaised"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("libraryActive"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("oraclefailures"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("heap"), intrinsics.address(h))
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("arena"), intrinsics.address(a))
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("raisedLevel"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("fault"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("metaCallee"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("landed"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("rethrown"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("handled"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("answered"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("random0"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("random1"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("random2"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("random3"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("libraryName"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("libraryCount"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("libraryRaised"), 0ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("libraryActive"), 0ULL)
     end
 
     return 1ULL
@@ -571,25 +591,25 @@ export function open(
     end
     local slotstorage = storage
     if slotstorage == 0ULL then
-        slotstorage = mapEntry(services, native.fieldOffset<Services>("storage"), slots * stride)
+        slotstorage = mapEntry(services, intrinsics.fieldOffset<Services>("storage"), slots * stride)
         if slotstorage == 0ULL then
             return 0ULL
         end
     end
-    if poolBytes ~= 0ULL and mapEntry(services, native.fieldOffset<Services>("pool"), poolBytes) == 0ULL then
+    if poolBytes ~= 0ULL and mapEntry(services, intrinsics.fieldOffset<Services>("pool"), poolBytes) == 0ULL then
         return 0ULL
     end
-    if mapEntry(services, native.fieldOffset<Services>("constants"), CONSTANT_SLOTS * 16ULL) == 0ULL then
+    if mapEntry(services, intrinsics.fieldOffset<Services>("constants"), CONSTANT_SLOTS * 16ULL) == 0ULL then
         return 0ULL
     end
-    if mapEntry(services, native.fieldOffset<Services>("calls"), CALL_SLOTS * CALL_BYTES) == 0ULL then
+    if mapEntry(services, intrinsics.fieldOffset<Services>("calls"), CALL_SLOTS * CALL_BYTES) == 0ULL then
         return 0ULL
     end
-    if mapEntry(services, native.fieldOffset<Services>("fields"), FIELD_SLOTS) == 0ULL then
+    if mapEntry(services, intrinsics.fieldOffset<Services>("fields"), FIELD_SLOTS) == 0ULL then
         return 0ULL
     end
-    local metadata = roundUp(native.sizeOf<arena.Chunk>(), native.alignmentOf<arena.Arena>())
-    local header = roundUp(metadata + native.sizeOf<arena.Arena>(), 16ULL)
+    local metadata = roundUp(intrinsics.sizeOf<arena.Chunk>(), intrinsics.alignmentOf<arena.Arena>())
+    local header = roundUp(metadata + intrinsics.sizeOf<arena.Arena>(), 16ULL)
     local mapped = roundUp(HEAP_BYTES + header, os.pageSize())
     local base = os.mapPages(mapped)
     if base == nil then
@@ -597,12 +617,12 @@ export function open(
     end
     @unsafe do
         local chunk = base as arena.Chunk*
-        local a = native.offset(base, native.index(metadata)) as arena.Arena*
+        local a = intrinsics.offset(base, intrinsics.index(metadata)) as arena.Arena*
         chunk.previous = nil
         chunk.bytes = mapped
         a.chunk = chunk
-        a.cursor = native.address(base) + header
-        a.limit = native.address(base) + mapped
+        a.cursor = intrinsics.address(base) + header
+        a.limit = intrinsics.address(base) + mapped
         a.chunkBytes = mapped
         -- The heap's metadata grows with the guest: further chunks are mapped
         -- through the scope and unmapped by close.
@@ -613,34 +633,36 @@ end
 
 -- Unmaps what `mapEntry` noted in `field`, and forgets it.
 local function unmapEntry(services: voidptr, field: int64): nil
-    local base = native.load64(services, field)
+    local base = intrinsics.load64(services, field)
     if base ~= 0ULL then
-        os.unmapPages(native.pointer(base), native.load64(services, field + 8))
-        native.store64(services, field, 0ULL)
-        native.store64(services, field + 8, 0ULL)
+        os.unmapPages(intrinsics.pointer(base), intrinsics.load64(services, field + 8))
+        intrinsics.store64(services, field, 0ULL)
+        intrinsics.store64(services, field + 8, 0ULL)
     end
 end
 
 -- Unmaps the chunks the initializers' frame stacks grew into past the pool and
 -- their data stacks, and the coroutines' first chunks kept for reuse.
 local function releaseStacks(services: voidptr): nil
-    local slotstorage = native.load64(services, native.fieldOffset<Services>("stacks"))
-    local stride = native.load64(services, native.fieldOffset<Services>("stride"))
+    local slotstorage = intrinsics.load64(services, intrinsics.fieldOffset<Services>("stacks"))
+    local stride = intrinsics.load64(services, intrinsics.fieldOffset<Services>("stride"))
     local slot: uint64 = 0ULL
-    while slotstorage ~= 0ULL and slot < native.load64(services, native.fieldOffset<Services>("slots")) do
-        local first = slotstorage + slot * stride + native.word(native.fieldOffset<guestentry.Storage>("segment"))
+    while slotstorage ~= 0ULL and slot < intrinsics.load64(services, intrinsics.fieldOffset<Services>("slots")) do
+        local first = slotstorage + slot * stride + intrinsics.word(
+            intrinsics.fieldOffset<guestentry.Storage>("segment")
+        )
         local above = datastacks.chunkAbove(first)
         if above ~= 0ULL then
-            native.store64(native.pointer(first), native.fieldOffset<frames.Chunk>("above"), 0ULL)
+            intrinsics.store64(intrinsics.pointer(first), intrinsics.fieldOffset<frames.Chunk>("above"), 0ULL)
             datastacks.releaseChunks(above)
         end
         datastacks.releaseDataStacks(
-            slotstorage + slot * stride + native.word(native.fieldOffset<guestentry.Storage>("stacks"))
+            slotstorage + slot * stride + intrinsics.word(intrinsics.fieldOffset<guestentry.Storage>("stacks"))
         )
         slot = slot + 1ULL
     end
-    native.store64(services, native.fieldOffset<Services>("stacks"), 0ULL)
-    stacks.drain(native.offset(services, native.fieldOffset<Services>("chunks")))
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("stacks"), 0ULL)
+    stacks.drain(intrinsics.offset(services, intrinsics.fieldOffset<Services>("chunks")))
 end
 
 -- Destroys the heap and unmaps its arena, then the frame stacks, pool and
@@ -649,38 +671,40 @@ export function close(services: voidptr): nil
     if not servicescope.beforeBackingClose(services) then
         return
     end
-    snapshotscratch.release(native.offset(services, native.fieldOffset<Services>("snapshots")))
-    foreignabi.close(native.load64(services, native.fieldOffset<Services>("foreignClosures")))
-    native.store64(services, native.fieldOffset<Services>("foreignClosures"), 0ULL)
-    local address = native.load64(services, native.fieldOffset<Services>("heap"))
+    snapshotscratch.release(intrinsics.offset(services, intrinsics.fieldOffset<Services>("snapshots")))
+    foreignabi.close(intrinsics.load64(services, intrinsics.fieldOffset<Services>("foreignClosures")))
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("foreignClosures"), 0ULL)
+    local address = intrinsics.load64(services, intrinsics.fieldOffset<Services>("heap"))
     if address == 0ULL then
-        unmapEntry(services, native.fieldOffset<Services>("calls"))
-        unmapEntry(services, native.fieldOffset<Services>("fields"))
-        unmapEntry(services, native.fieldOffset<Services>("constants"))
-        unmapEntry(services, native.fieldOffset<Services>("pool"))
-        unmapEntry(services, native.fieldOffset<Services>("storage"))
+        unmapEntry(services, intrinsics.fieldOffset<Services>("calls"))
+        unmapEntry(services, intrinsics.fieldOffset<Services>("fields"))
+        unmapEntry(services, intrinsics.fieldOffset<Services>("constants"))
+        unmapEntry(services, intrinsics.fieldOffset<Services>("pool"))
+        unmapEntry(services, intrinsics.fieldOffset<Services>("storage"))
         return
     end
     @unsafe do
         -- Unrooted, a last cycle retires every table so its owned parts are
         -- released before the heap goes.
-        local h = native.pointer(address) as heap.Heap*
+        local h = intrinsics.pointer(address) as heap.Heap*
         gcstats.report(h)
         local metrics = h.allocationMetrics
         if metrics ~= nil then
             local profile = metrics.sites
             if profile ~= nil then
-                sites.close(profile)
+                allocationsites.close(profile)
                 metrics.sites = nil
             end
         end
-        native.store64(services, native.fieldOffset<Services>("oraclefailures"), h.oracleFailures)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("oraclefailures"), h.oracleFailures)
         h.ranges.count = 0ULL
-        strings.dropSpare(h)
+        corestrings.dropSpare(h)
         collector.fullCycle(h)
-        tables.drain(h)
-        heap.destroy(native.pointer(address) as heap.Heap*)
-        local a = native.pointer(native.load64(services, native.fieldOffset<Services>("arena"))) as arena.Arena*
+        coretables.drain(h)
+        heap.destroy(intrinsics.pointer(address) as heap.Heap*)
+        local a = intrinsics.pointer(
+            intrinsics.load64(services, intrinsics.fieldOffset<Services>("arena"))
+        ) as arena.Arena*
         local chunk: arena.Chunk*? = a.chunk
         while chunk ~= nil do
             local previous = chunk.previous
@@ -688,32 +712,32 @@ export function close(services: voidptr): nil
             chunk = previous
         end
     end
-    native.store64(services, native.fieldOffset<Services>("heap"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("arena"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("heap"), 0ULL)
+    intrinsics.store64(services, intrinsics.fieldOffset<Services>("arena"), 0ULL)
     releaseStacks(services)
-    unmapEntry(services, native.fieldOffset<Services>("breakpoints"))
-    unmapEntry(services, native.fieldOffset<Services>("codetable"))
-    local code = native.load64(services, native.fieldOffset<Services>("codepages"))
+    unmapEntry(services, intrinsics.fieldOffset<Services>("breakpoints"))
+    unmapEntry(services, intrinsics.fieldOffset<Services>("codetable"))
+    local code = intrinsics.load64(services, intrinsics.fieldOffset<Services>("codepages"))
     if code ~= 0ULL then
-        compiled.free(code)
-        native.store64(services, native.fieldOffset<Services>("codepages"), 0ULL)
+        compiledcode.free(code)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("codepages"), 0ULL)
     end
-    unmapEntry(services, native.fieldOffset<Services>("calls"))
-    unmapEntry(services, native.fieldOffset<Services>("fields"))
-    unmapEntry(services, native.fieldOffset<Services>("constants"))
-    unmapEntry(services, native.fieldOffset<Services>("pool"))
-    unmapEntry(services, native.fieldOffset<Services>("storage"))
+    unmapEntry(services, intrinsics.fieldOffset<Services>("calls"))
+    unmapEntry(services, intrinsics.fieldOffset<Services>("fields"))
+    unmapEntry(services, intrinsics.fieldOffset<Services>("constants"))
+    unmapEntry(services, intrinsics.fieldOffset<Services>("pool"))
+    unmapEntry(services, intrinsics.fieldOffset<Services>("storage"))
 end
 
 -- The first raised error code, or 1000 when the scope cannot close cleanly
 -- (a mapping is still live or backing was retained), or 1001 when the
 -- collector's oracle found a survivor wrong.
 export function finish(services: voidptr): uint64
-    local failure = native.load64(services, native.fieldOffset<servicescope.ServiceScope>("error"))
+    local failure = intrinsics.load64(services, intrinsics.fieldOffset<servicescope.ServiceScope>("error"))
     if servicescope.close(services) ~= 1ULL and failure == 0ULL then
         return 1000ULL
     end
-    if failure == 0ULL and native.load64(services, native.fieldOffset<Services>("oraclefailures")) ~= 0ULL then
+    if failure == 0ULL and intrinsics.load64(services, intrinsics.fieldOffset<Services>("oraclefailures")) ~= 0ULL then
         return 1001ULL
     end
 
@@ -723,41 +747,44 @@ end
 -- Handlers reach the heap through these leaves, which hold the typed views a
 -- handler cannot. `ctx` is the handler's context.
 export function guestHeap(ctx: voidptr): uint64
-    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    return native.load64(services, native.fieldOffset<Services>("heap"))
+    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    return intrinsics.load64(services, intrinsics.fieldOffset<Services>("heap"))
 end
 
 -- A fresh `kind` object of `length` value slots, all nil; answers its header
 -- address. Its slots may be written directly until `initialized`.
 export function allocate(ctx: voidptr, kind: uint64, length: uint64): uint64
     @unsafe do
-        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
-        tables.drain(h)
+        local h = intrinsics.pointer(guestHeap(ctx)) as heap.Heap*
+        coretables.drain(h)
         local o = collector.allocate(h, kind, length * 8ULL)
         o.auxLen = length
         local i: uint64 = 0ULL
         while i < length do
-            native.store64(native.pointer(o.auxPtr), native.index(i * 8ULL), values.NIL)
+            intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(i * 8ULL), values.NIL)
             i = i + 1ULL
         end
 
-        return native.address(o as voidptr)
+        return intrinsics.address(o as voidptr)
     end
 end
 
 -- Ends an object's construction (see collector.initialized).
 export function initialized(ctx: voidptr, header: uint64): nil
     @unsafe do
-        collector.initialized(native.pointer(guestHeap(ctx)) as heap.Heap*, native.pointer(header) as heap.Header*)
+        collector.initialized(
+            intrinsics.pointer(guestHeap(ctx)) as heap.Heap*,
+            intrinsics.pointer(header) as heap.Header*
+        )
     end
 end
 
 -- Stores `value` in slot `index` of a constructed object, through the barrier.
 export function store(ctx: voidptr, header: uint64, index: uint64, value: uint64): nil
     @unsafe do
-        local o = native.pointer(header) as heap.Header*
-        collector.barrier(native.pointer(guestHeap(ctx)) as heap.Heap*, o, value)
-        native.store64(native.pointer(o.auxPtr), native.index(index * 8ULL), value)
+        local o = intrinsics.pointer(header) as heap.Header*
+        collector.barrier(intrinsics.pointer(guestHeap(ctx)) as heap.Heap*, o, value)
+        intrinsics.store64(intrinsics.pointer(o.auxPtr), intrinsics.index(index * 8ULL), value)
     end
 end
 
@@ -765,20 +792,20 @@ end
 -- The address of instruction `pc`'s byte in the field cache (`fields`),
 -- or 0 when the scope has none.
 export function fieldSite(ctx: voidptr, pc: voidptr): uint64
-    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    local fields = native.load64(services, native.fieldOffset<Services>("fields"))
+    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    local fields = intrinsics.load64(services, intrinsics.fieldOffset<Services>("fields"))
     if fields == 0ULL then
         return 0ULL
     end
 
-    return fields + ((native.address(pc) >> FIELD_SHIFT) & (FIELD_SLOTS - 1ULL))
+    return fields + ((intrinsics.address(pc) >> FIELD_SHIFT) & (FIELD_SLOTS - 1ULL))
 end
 
 export function newTable(ctx: voidptr): uint64
     @unsafe do
-        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
-        local t = tables.create(h)
-        tables.drain(h)
+        local h = intrinsics.pointer(guestHeap(ctx)) as heap.Heap*
+        local t = coretables.create(h)
+        coretables.drain(h)
 
         return t
     end
@@ -788,15 +815,15 @@ end
 --- stays there. In a heap that counts, the Services claim it.
 export function keep(ctx: voidptr, at: int64, value: uint64): nil
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
-        local before = native.load64(services, at)
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local h = intrinsics.pointer(guestHeap(ctx)) as heap.Heap*
+        local before = intrinsics.load64(services, at)
         if h.claims ~= 0ULL then
-            claims.adopt(native.pointer(h.claims) as claims.Queue*, value)
+            claims.adopt(intrinsics.pointer(h.claims) as claims.Queue*, value)
         end
-        native.store64(services, at, value)
+        intrinsics.store64(services, at, value)
         if h.claims ~= 0ULL then
-            claims.release(h, native.pointer(h.claims) as claims.Queue*, before)
+            claims.release(h, intrinsics.pointer(h.claims) as claims.Queue*, before)
         end
     end
 end
@@ -805,14 +832,14 @@ end
 -- time one is asked for, so every use of the function is the same value.
 export function capturelessClosure(ctx: voidptr, target: uint64): uint64
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local at = native.fieldOffset<Services>("closures")
-        if native.load64(services, at) == 0ULL then
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local at = intrinsics.fieldOffset<Services>("closures")
+        if intrinsics.load64(services, at) == 0ULL then
             keep(ctx, at, values.TAG_OBJ | newTable(ctx))
         end
-        local known = native.load64(services, at) & values.PAYLOAD
+        local known = intrinsics.load64(services, at) & values.PAYLOAD
         local key = values.TAG_INTEGER | target
-        local made = tables.get(known, key)
+        local made = coretables.get(known, key)
         if made ~= values.NIL then
             return made
         end
@@ -821,11 +848,11 @@ export function capturelessClosure(ctx: voidptr, target: uint64): uint64
         initialized(ctx, header)
         made = values.TAG_OBJ | header
         -- Storing it allocates no object, so nothing collects it before this.
-        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
-        if tables.set(h, known, key, made) == tables.NO_MEMORY then
+        local h = intrinsics.pointer(guestHeap(ctx)) as heap.Heap*
+        if coretables.set(h, known, key, made) == coretables.NO_MEMORY then
             error("not enough memory")
         end
-        tables.drain(h)
+        coretables.drain(h)
 
         return made
     end
@@ -834,8 +861,8 @@ end
 --- A new cell holding `value`.
 export function collectedCell(ctx: voidptr, value: uint64): uint64
     local header = allocate(ctx, heap.KIND_CELL, 1ULL)
-    local body = native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr"))
-    native.store64(native.pointer(body), 0, value)
+    local body = intrinsics.load64(intrinsics.pointer(header), intrinsics.fieldOffset<heap.Header>("auxPtr"))
+    intrinsics.store64(intrinsics.pointer(body), 0, value)
     initialized(ctx, header)
 
     return values.TAG_OBJ | header
@@ -855,9 +882,9 @@ export function resultPack(ctx: voidptr, results: uint64): uint64
     if results ~= RESULTS_FILL then
         return newTable(ctx)
     end
-    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    local at = native.fieldOffset<Services>("results")
-    local held = native.load64(services, at)
+    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+    local at = intrinsics.fieldOffset<Services>("results")
+    local held = intrinsics.load64(services, at)
     if held == 0ULL then
         local t = newTable(ctx)
         keep(ctx, at, values.TAG_OBJ | t)
@@ -865,14 +892,14 @@ export function resultPack(ctx: voidptr, results: uint64): uint64
         return t
     end
     local t = held & values.PAYLOAD
-    local count = tables.get(t, values.TAG_INTEGER)
+    local count = coretables.get(t, values.TAG_INTEGER)
     if count & values.TAG_MASK == values.TAG_INTEGER then
         @unsafe do
-            local h = native.pointer(guestHeap(ctx)) as heap.Heap*
+            local h = intrinsics.pointer(guestHeap(ctx)) as heap.Heap*
             local n = count & values.PAYLOAD
             local k: uint64 = 1ULL
             while k <= n do
-                local _ = tables.set(h, t, values.TAG_INTEGER | k, values.NIL)
+                local _ = coretables.set(h, t, values.TAG_INTEGER | k, values.NIL)
                 k = k + 1ULL
             end
         end
@@ -885,9 +912,9 @@ end
 -- room for `capacity` elements; answers its header address.
 export function newpacked(ctx: voidptr, kind: uint64, capacity: uint64): uint64
     @unsafe do
-        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
-        local t = tables.createpacked(h, kind, capacity)
-        tables.drain(h)
+        local h = intrinsics.pointer(guestHeap(ctx)) as heap.Heap*
+        local t = coretables.createpacked(h, kind, capacity)
+        coretables.drain(h)
 
         return t
     end
@@ -906,39 +933,39 @@ local function packedvalues(
     lastPresent: boolean
 ): uint64
     @unsafe do
-        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
-        local t = tables.create(h)
+        local h = intrinsics.pointer(guestHeap(ctx)) as heap.Heap*
+        local t = coretables.create(h)
         local n: uint64 = 0ULL
         if first ~= 0ULL then
-            if tables.set(h, t, values.TAG_INTEGER | 1ULL, first) == tables.NO_MEMORY then
+            if coretables.set(h, t, values.TAG_INTEGER | 1ULL, first) == coretables.NO_MEMORY then
                 error("not enough memory")
             end
             n = 1ULL
         end
         local at: uint64 = 0ULL
         while at < count do
-            if tables.set(
+            if coretables.set(
                 h,
                 t,
                 values.TAG_INTEGER | (n + 1ULL),
-                native.load64(source, native.index(at * 8ULL))
-            ) == tables.NO_MEMORY then
+                intrinsics.load64(source, intrinsics.index(at * 8ULL))
+            ) == coretables.NO_MEMORY then
                 error("not enough memory")
             end
             n = n + 1ULL
             at = at + 1ULL
         end
         if extra ~= 0ULL then
-            local more = ints.bitsOf(tables.get(extra, values.TAG_INTEGER))
+            local more = coreintegers.bitsOf(coretables.get(extra, values.TAG_INTEGER))
             local k: uint64 = 1ULL
             while k <= more do
                 n = n + 1ULL
-                if tables.set(
+                if coretables.set(
                     h,
                     t,
                     values.TAG_INTEGER | n,
-                    tables.get(extra, values.TAG_INTEGER | k)
-                ) == tables.NO_MEMORY then
+                    coretables.get(extra, values.TAG_INTEGER | k)
+                ) == coretables.NO_MEMORY then
                     error("not enough memory")
                 end
                 k = k + 1ULL
@@ -946,14 +973,14 @@ local function packedvalues(
         end
         if lastPresent then
             n = n + 1ULL
-            if tables.set(h, t, values.TAG_INTEGER | n, last) == tables.NO_MEMORY then
+            if coretables.set(h, t, values.TAG_INTEGER | n, last) == coretables.NO_MEMORY then
                 error("not enough memory")
             end
         end
-        if tables.set(h, t, values.TAG_INTEGER, values.TAG_INTEGER | n) == tables.NO_MEMORY then
+        if coretables.set(h, t, values.TAG_INTEGER, values.TAG_INTEGER | n) == coretables.NO_MEMORY then
             error("not enough memory")
         end
-        tables.drain(h)
+        coretables.drain(h)
 
         return values.TAG_OBJ | t
     end
@@ -968,61 +995,74 @@ export function protectedvalues(ctx: voidptr, source: voidptr, count: uint64, ex
 end
 
 export function failedvalues(ctx: voidptr, value: uint64): uint64
-    return packedvalues(ctx, native.pointer(0ULL), 0ULL, 0ULL, values.FALSE, value, true)
+    return packedvalues(ctx, intrinsics.pointer(0ULL), 0ULL, 0ULL, values.FALSE, value, true)
 end
 
 -- The value the last recovered error carried.
 export function lastError(ctx: voidptr): uint64
     @unsafe do
-        return native.load64(native.loadPointer(ctx, context.SERVICE_SCOPE), native.fieldOffset<Services>("lastError"))
+        return intrinsics.load64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<Services>("lastError")
+        )
     end
 end
 
 -- The Scratch a snapshot keeps between calls (snapshotscratch), mapped on
 -- first use.
 export function snapshotScratch(ctx: voidptr): uint64
-    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
 
-    return snapshotscratch.at(native.offset(services, native.fieldOffset<Services>("snapshots")))
+    return snapshotscratch.at(intrinsics.offset(services, intrinsics.fieldOffset<Services>("snapshots")))
 end
 
 export function scopeof(ctx: voidptr): voidptr
-    return native.loadPointer(ctx, context.SERVICE_SCOPE)
+    return intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
 end
 
 -- Roots `value`, a fresh object a library call holds while it allocates
 -- another, until the next hold or `release`.
 export function hold(ctx: voidptr, value: uint64): nil
-    native.store64(native.loadPointer(ctx, context.SERVICE_SCOPE), native.fieldOffset<Services>("scratch"), value)
+    intrinsics.store64(
+        intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+        intrinsics.fieldOffset<Services>("scratch"),
+        value
+    )
 end
 
 export function release(ctx: voidptr): nil
-    native.store64(native.loadPointer(ctx, context.SERVICE_SCOPE), native.fieldOffset<Services>("scratch"), 0ULL)
+    intrinsics.store64(
+        intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+        intrinsics.fieldOffset<Services>("scratch"),
+        0ULL
+    )
 end
 
 -- The interned string a v8 string constant word of function `owner` names
 -- in the catalog data; answers its header address.
 export function stringConstant(ctx: voidptr, owner: uint64, word: uint64): uint64
     @unsafe do
-        local at = catalog.base(native.loadPointer(ctx, context.CATALOG), owner) + (word & values.PAYLOAD)
+        local at = guestcatalog.base(intrinsics.loadPointer(ctx, context.CATALOG), owner) + (word & values.PAYLOAD)
         -- Made once and kept by where it is: interning hashes its bytes.
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local constants = native.load64(services, native.fieldOffset<Services>("constants"))
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        local constants = intrinsics.load64(services, intrinsics.fieldOffset<Services>("constants"))
         local slot = (at >> 3ULL) & (CONSTANT_SLOTS - 1ULL)
-        if constants ~= 0ULL and native.load64(native.pointer(constants), native.index(slot * 8ULL)) == at then
-            return native.load64(native.pointer(constants), native.index((CONSTANT_SLOTS + slot) * 8ULL))
+        if constants ~= 0ULL
+            and intrinsics.load64(intrinsics.pointer(constants), intrinsics.index(slot * 8ULL)) == at
+        then
+            return intrinsics.load64(intrinsics.pointer(constants), intrinsics.index((CONSTANT_SLOTS + slot) * 8ULL))
                 & values.PAYLOAD
         end
-        local made = strings.make(
-            native.pointer(guestHeap(ctx)) as heap.Heap*,
+        local made = corestrings.make(
+            intrinsics.pointer(guestHeap(ctx)) as heap.Heap*,
             at + 8ULL,
-            native.load64(native.pointer(at), 0)
+            intrinsics.load64(intrinsics.pointer(at), 0)
         )
         if constants ~= 0ULL and made ~= 0ULL then
-            native.store64(native.pointer(constants), native.index(slot * 8ULL), at)
-            native.store64(
-                native.pointer(constants),
-                native.index((CONSTANT_SLOTS + slot) * 8ULL),
+            intrinsics.store64(intrinsics.pointer(constants), intrinsics.index(slot * 8ULL), at)
+            intrinsics.store64(
+                intrinsics.pointer(constants),
+                intrinsics.index((CONSTANT_SLOTS + slot) * 8ULL),
                 values.TAG_OBJ | made
             )
         end
@@ -1034,9 +1074,9 @@ end
 -- The interned string of `count` bytes at `bytes`, on the entry's heap.
 export function makeString(ctx: voidptr, bytes: uint64, count: uint64): uint64
     @unsafe do
-        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
-        local s = strings.make(h, bytes, count)
-        tables.drain(h)
+        local h = intrinsics.pointer(guestHeap(ctx)) as heap.Heap*
+        local s = corestrings.make(h, bytes, count)
+        coretables.drain(h)
         return s
     end
 end
@@ -1047,40 +1087,42 @@ end
 -- names in the catalog data.
 export function integerConstant(ctx: voidptr, owner: uint64, word: uint64): uint64
     @unsafe do
-        local data = catalog.base(native.loadPointer(ctx, context.CATALOG), owner)
-        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
-        local value = ints.make(h, native.load64(native.pointer(data + (word & values.PAYLOAD)), 0))
-        tables.drain(h)
+        local data = guestcatalog.base(intrinsics.loadPointer(ctx, context.CATALOG), owner)
+        local h = intrinsics.pointer(guestHeap(ctx)) as heap.Heap*
+        local value = coreintegers.make(h, intrinsics.load64(intrinsics.pointer(data + (word & values.PAYLOAD)), 0))
+        coretables.drain(h)
         return value
     end
 end
 
 --- Constant `index` of `frame`'s function, a string made the first time it is read.
 export function constantValue(ctx: voidptr, frame: voidptr, index: uint64): uint64
-    local fn = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("bodyOwner")))
-    local data = native.loadPointer(
-        native.loadPointer(ctx, context.CATALOG),
-        native.fieldOffset<catalog.Catalog>("data")
+    local fn = intrinsics.pointer(intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("bodyOwner")))
+    local data = intrinsics.loadPointer(
+        intrinsics.loadPointer(ctx, context.CATALOG),
+        intrinsics.fieldOffset<guestcatalog.Catalog>("data")
     )
-    local offset = native.load64(fn, native.fieldOffset<catalog.Function>("constants"))
-    local value = native.load64(data, native.index(offset + index * 8ULL))
-    local owner = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
-    if value & 0xffff000000000000ULL == catalog.STRING_CONSTANT then
+    local offset = intrinsics.load64(fn, intrinsics.fieldOffset<guestcatalog.Function>("constants"))
+    local value = intrinsics.load64(data, intrinsics.index(offset + index * 8ULL))
+    local owner = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
+    if value & 0xffff000000000000ULL == guestcatalog.STRING_CONSTANT then
         -- A string made already is in the scope's constant cache, kept by
         -- where its bytes are (stringConstant, which makes one).
-        local at = catalog.base(native.loadPointer(ctx, context.CATALOG), owner) + (value & values.PAYLOAD)
-        local constants = native.load64(
-            native.loadPointer(ctx, context.SERVICE_SCOPE),
-            native.fieldOffset<Services>("constants")
+        local at = guestcatalog.base(intrinsics.loadPointer(ctx, context.CATALOG), owner) + (value & values.PAYLOAD)
+        local constants = intrinsics.load64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<Services>("constants")
         )
         local slot = (at >> 3ULL) & (CONSTANT_SLOTS - 1ULL)
-        if constants ~= 0ULL and native.load64(native.pointer(constants), native.index(slot * 8ULL)) == at then
-            value = native.load64(native.pointer(constants), native.index((CONSTANT_SLOTS + slot) * 8ULL))
+        if constants ~= 0ULL
+            and intrinsics.load64(intrinsics.pointer(constants), intrinsics.index(slot * 8ULL)) == at
+        then
+            value = intrinsics.load64(intrinsics.pointer(constants), intrinsics.index((CONSTANT_SLOTS + slot) * 8ULL))
         else
             value = values.TAG_OBJ | stringConstant(ctx, owner, value)
         end
     end
-    if value & 0xffff000000000000ULL == catalog.INTEGER_CONSTANT then
+    if value & 0xffff000000000000ULL == guestcatalog.INTEGER_CONSTANT then
         value = integerConstant(ctx, owner, value)
     end
 
@@ -1089,9 +1131,9 @@ end
 
 export function integer(ctx: voidptr, bits: uint64): uint64
     @unsafe do
-        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
-        local value = ints.make(h, bits)
-        tables.drain(h)
+        local h = intrinsics.pointer(guestHeap(ctx)) as heap.Heap*
+        local value = coreintegers.make(h, bits)
+        coretables.drain(h)
         return value
     end
 end
@@ -1101,9 +1143,9 @@ end
 -- entry as any guest error does.
 export function raise(ctx: voidptr, value: uint64, level: uint64): nil
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        native.store64(services, native.fieldOffset<Services>("raised"), value)
-        native.store64(services, native.fieldOffset<Services>("raisedLevel"), level)
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("raised"), value)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("raisedLevel"), level)
     end
 end
 
@@ -1116,15 +1158,15 @@ end
 -- call. A finite caller-supplied instruction budget still takes precedence.
 export function workercancellation(ctx: voidptr, value: uint64): uint64
     local services = scopeof(ctx)
-    local field = native.fieldOffset<Services>("workerCancellation")
+    local field = intrinsics.fieldOffset<Services>("workerCancellation")
     if value == values.NIL then
-        if native.load64(services, field) ~= 0ULL then
-            native.store64(services, field, 0ULL)
-            native.store64(ctx, context.REMAINING, context.UNLIMITED)
+        if intrinsics.load64(services, field) ~= 0ULL then
+            intrinsics.store64(services, field, 0ULL)
+            intrinsics.store64(ctx, context.REMAINING, context.UNLIMITED)
         end
-    elseif native.load64(ctx, context.REMAINING) == context.UNLIMITED and isworker() then
-        native.store64(services, field, value)
-        native.store64(ctx, context.REMAINING, 0ULL)
+    elseif intrinsics.load64(ctx, context.REMAINING) == context.UNLIMITED and isworker() then
+        intrinsics.store64(services, field, value)
+        intrinsics.store64(ctx, context.REMAINING, 0ULL)
     end
 
     return values.NIL
@@ -1132,21 +1174,21 @@ end
 
 local function finishBound(ctx: voidptr, services: voidptr): nil
     @unsafe do
-        if native.load64(services, native.fieldOffset<Services>("boundedError")) == 0ULL then
+        if intrinsics.load64(services, intrinsics.fieldOffset<Services>("boundedError")) == 0ULL then
             return
         end
-        native.store64(services, native.fieldOffset<Services>("boundedError"), 0ULL)
-        local prior = native.load64(services, native.fieldOffset<Services>("boundedPrior"))
-        if native.load64(services, native.fieldOffset<Services>("workerCancellation")) ~= 0ULL then
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedError"), 0ULL)
+        local prior = intrinsics.load64(services, intrinsics.fieldOffset<Services>("boundedPrior"))
+        if intrinsics.load64(services, intrinsics.fieldOffset<Services>("workerCancellation")) ~= 0ULL then
             prior = 0ULL
         elseif prior ~= context.UNLIMITED then
-            local spent = native.load64(
+            local spent = intrinsics.load64(
                 services,
-                native.fieldOffset<Services>("boundedLimit")
-            ) - native.load64(ctx, context.REMAINING)
+                intrinsics.fieldOffset<Services>("boundedLimit")
+            ) - intrinsics.load64(ctx, context.REMAINING)
             prior = prior - spent
         end
-        native.store64(ctx, context.REMAINING, prior)
+        intrinsics.store64(ctx, context.REMAINING, prior)
     end
 end
 
@@ -1159,26 +1201,26 @@ export function instructionbudget(ctx: voidptr, requested: uint64, problem: uint
             finishBound(ctx, services)
             return values.NIL
         end
-        if native.load64(services, native.fieldOffset<Services>("boundedError")) ~= 0ULL then
+        if intrinsics.load64(services, intrinsics.fieldOffset<Services>("boundedError")) ~= 0ULL then
             error("a source chunk instruction budget is already active")
         end
-        if not ints.isInteger(requested) or native.index(ints.bitsOf(requested)) <= 0 then
+        if not coreintegers.isInteger(requested) or intrinsics.index(coreintegers.bitsOf(requested)) <= 0 then
             error("a source chunk instruction budget must be a positive integer")
         end
-        local limit = ints.bitsOf(requested)
-        local remaining = native.load64(ctx, context.REMAINING)
-        if native.load64(services, native.fieldOffset<Services>("workerCancellation")) ~= 0ULL then
-            native.store64(services, native.fieldOffset<Services>("boundedError"), problem)
-            native.store64(services, native.fieldOffset<Services>("boundedPrior"), context.UNLIMITED)
-            native.store64(services, native.fieldOffset<Services>("boundedLimit"), limit)
-            native.store64(services, native.fieldOffset<Services>("boundedUnissued"), limit)
-            native.store64(ctx, context.REMAINING, 0ULL)
+        local limit = coreintegers.bitsOf(requested)
+        local remaining = intrinsics.load64(ctx, context.REMAINING)
+        if intrinsics.load64(services, intrinsics.fieldOffset<Services>("workerCancellation")) ~= 0ULL then
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedError"), problem)
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedPrior"), context.UNLIMITED)
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedLimit"), limit)
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedUnissued"), limit)
+            intrinsics.store64(ctx, context.REMAINING, 0ULL)
         elseif remaining > limit then
-            native.store64(services, native.fieldOffset<Services>("boundedError"), problem)
-            native.store64(services, native.fieldOffset<Services>("boundedPrior"), remaining)
-            native.store64(services, native.fieldOffset<Services>("boundedLimit"), limit)
-            native.store64(services, native.fieldOffset<Services>("boundedUnissued"), 0ULL)
-            native.store64(ctx, context.REMAINING, limit)
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedError"), problem)
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedPrior"), remaining)
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedLimit"), limit)
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedUnissued"), 0ULL)
+            intrinsics.store64(ctx, context.REMAINING, limit)
         end
 
         return values.NIL
@@ -1190,21 +1232,21 @@ end
 export function exhaustedBudget(ctx: voidptr): uint64
     @unsafe do
         local services = scopeof(ctx)
-        if native.address(services) == 0ULL then
+        if intrinsics.address(services) == 0ULL then
             return context.BUDGET_STATUS
         end
-        local cancellation = native.load64(services, native.fieldOffset<Services>("workerCancellation"))
+        local cancellation = intrinsics.load64(services, intrinsics.fieldOffset<Services>("workerCancellation"))
         if cancellation ~= 0ULL and nupp_worker_cancelled() ~= 0 then
             raise(ctx, cancellation, 0ULL)
-            native.store64(services, native.fieldOffset<Services>("workerCancellation"), 0ULL)
-            native.store64(services, native.fieldOffset<Services>("boundedError"), 0ULL)
-            native.store64(ctx, context.REMAINING, context.UNLIMITED)
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("workerCancellation"), 0ULL)
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedError"), 0ULL)
+            intrinsics.store64(ctx, context.REMAINING, context.UNLIMITED)
             return context.GUEST_ERROR_STATUS
         end
-        local problem = native.load64(services, native.fieldOffset<Services>("boundedError"))
+        local problem = intrinsics.load64(services, intrinsics.fieldOffset<Services>("boundedError"))
         local next = WORKER_POLL_INTERVAL
         if problem ~= 0ULL then
-            local unissued = native.load64(services, native.fieldOffset<Services>("boundedUnissued"))
+            local unissued = intrinsics.load64(services, intrinsics.fieldOffset<Services>("boundedUnissued"))
             if unissued == 0ULL then
                 raise(ctx, problem, 0ULL)
                 finishBound(ctx, services)
@@ -1213,15 +1255,15 @@ export function exhaustedBudget(ctx: voidptr): uint64
             if unissued < next then
                 next = unissued
             end
-            native.store64(services, native.fieldOffset<Services>("boundedUnissued"), unissued - next)
+            intrinsics.store64(services, intrinsics.fieldOffset<Services>("boundedUnissued"), unissued - next)
         elseif cancellation == 0ULL then
-            if native.load64(services, native.fieldOffset<Services>("quantumOwner")) ~= 0ULL then
+            if intrinsics.load64(services, intrinsics.fieldOffset<Services>("quantumOwner")) ~= 0ULL then
                 return context.QUANTUM_STATUS
             end
 
             return context.BUDGET_STATUS
         end
-        native.store64(ctx, context.REMAINING, next - 1ULL)
+        intrinsics.store64(ctx, context.REMAINING, next - 1ULL)
 
         return 0ULL
     end
@@ -1230,31 +1272,31 @@ end
 -- Before a library call: which call it is and where, for its errors.
 export function librarySite(ctx: voidptr, frame: voidptr, pc: voidptr, count: uint64, method: uint64): nil
     @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        native.store64(services, native.fieldOffset<Services>("libraryCount"), count)
-        native.store64(services, native.fieldOffset<Services>("libraryMethod"), method)
-        native.store64(
+        local services = intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("libraryCount"), count)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("libraryMethod"), method)
+        intrinsics.store64(
             services,
-            native.fieldOffset<Services>("libraryOwner"),
-            native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+            intrinsics.fieldOffset<Services>("libraryOwner"),
+            intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("functionId"))
         )
-        local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
-        local address = native.address(pc)
+        local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
+        local address = intrinsics.address(pc)
         local index: uint64 = 0ULL
         if address >= code then
             index = (address - code) // 16ULL
         end
-        native.store64(services, native.fieldOffset<Services>("libraryPc"), index)
-        native.store64(services, native.fieldOffset<Services>("libraryActive"), 1ULL)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("libraryPc"), index)
+        intrinsics.store64(services, intrinsics.fieldOffset<Services>("libraryActive"), 1ULL)
     end
 end
 
 -- After a library call returns: what the runtime raises next is not its.
 export function libraryReturned(ctx: voidptr): nil
     @unsafe do
-        native.store64(
-            native.loadPointer(ctx, context.SERVICE_SCOPE),
-            native.fieldOffset<Services>("libraryActive"),
+        intrinsics.store64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<Services>("libraryActive"),
             0ULL
         )
     end
@@ -1262,9 +1304,9 @@ end
 
 export function libraryMethod(ctx: voidptr): uint64
     @unsafe do
-        return native.load64(
-            native.loadPointer(ctx, context.SERVICE_SCOPE),
-            native.fieldOffset<Services>("libraryMethod")
+        return intrinsics.load64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<Services>("libraryMethod")
         )
     end
 end
@@ -1272,9 +1314,9 @@ end
 -- The name of the library function running, for its errors.
 export function nameLibrary(ctx: voidptr, name: uint64): nil
     @unsafe do
-        native.store64(
-            native.loadPointer(ctx, context.SERVICE_SCOPE),
-            native.fieldOffset<Services>("libraryName"),
+        intrinsics.store64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<Services>("libraryName"),
             name
         )
     end
@@ -1284,9 +1326,9 @@ end
 -- errors count them, not the pack.
 export function countlibrary(ctx: voidptr, count: uint64): nil
     @unsafe do
-        native.store64(
-            native.loadPointer(ctx, context.SERVICE_SCOPE),
-            native.fieldOffset<Services>("libraryCount"),
+        intrinsics.store64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<Services>("libraryCount"),
             count
         )
     end
@@ -1294,18 +1336,18 @@ end
 
 export function libraryNameOf(ctx: voidptr): uint64
     @unsafe do
-        return native.load64(
-            native.loadPointer(ctx, context.SERVICE_SCOPE),
-            native.fieldOffset<Services>("libraryName")
+        return intrinsics.load64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<Services>("libraryName")
         )
     end
 end
 
 export function libraryCount(ctx: voidptr): uint64
     @unsafe do
-        return native.load64(
-            native.loadPointer(ctx, context.SERVICE_SCOPE),
-            native.fieldOffset<Services>("libraryCount")
+        return intrinsics.load64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<Services>("libraryCount")
         )
     end
 end
@@ -1315,9 +1357,9 @@ end
 export function raiseLibrary(ctx: voidptr, message: uint64): nil
     raise(ctx, message, 1ULL)
     @unsafe do
-        native.store64(
-            native.loadPointer(ctx, context.SERVICE_SCOPE),
-            native.fieldOffset<Services>("libraryRaised"),
+        intrinsics.store64(
+            intrinsics.loadPointer(ctx, context.SERVICE_SCOPE),
+            intrinsics.fieldOffset<Services>("libraryRaised"),
             1ULL
         )
     end

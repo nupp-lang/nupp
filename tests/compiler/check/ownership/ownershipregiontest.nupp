@@ -25,13 +25,19 @@ local RESOURCE = [[
 local closed: {integer} = {}
 local record Resource
     id: integer
-    function destroy(takes self): nil
-        closed[#closed + 1] = self.id
-        @unsafe do local released = @unsafe own.release(self) end
+end
+
+function Resource.destroy(takes self): nil
+    closed[#closed + 1] = self.id
+    @unsafe do
+        local released = @unsafe own.release(self)
     end
 end
+
 local function create(id: integer): affine(Resource, Resource.destroy)
-    if id < 0 then error("acquisition") end
+    if id < 0 then
+        error("acquisition")
+    end
     return Resource(id = id)
 end
 ]]
@@ -110,20 +116,24 @@ function M.publishingAQualifiedWrapperCanCallItImmediately(): nil
 local observed = 0
 local kept: any = {}
 local record Target
-    function __index(self, key: string): any
-        return kept[key]
-    end
-    function __newindex(self, key: string, value: any): nil
-        observed = value(10)
-        kept[key] = value
-    end
 end
+
+function Target.__index(self, key: string): any
+    return kept[key]
+end
+
+function Target.__newindex(self, key: string, value: any): nil
+    observed = value(10)
+    kept[key] = value
+end
+
 local target: any = Target()
 function target.run(value: integer): integer
     local first = create(value)
     local second = create(value + 1)
     return first.id + second.id
 end
+
 return target.run, observed, closed
 ]]
     )
@@ -281,13 +291,13 @@ function M.constructorCleanupReturnsEachNewInstance(): nil
             .. [[
 local record Box
     id: integer = 0
-    constructor(self)
-        local first = create(1)
+end
+function Box.constructor(self)
+    local first = create(1)
 ]]
             .. extra
             .. [[
-        return
-    end
+    return
 end
 return function(): Box return Box() end
 ]]

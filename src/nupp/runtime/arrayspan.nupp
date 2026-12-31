@@ -9,14 +9,13 @@ borrows the array, so a method that changes the array is refused while it is liv
 It reads the array's own memory. An array that generic code built may keep its elements
 another way, and then the span reads a copy.
 ]] @!internal
-
-local span = require("nupp.mem.span")
-local arrays = require("nupp.runtime.array")
-local {type Array} = require("nupp.runtime.array")
+import nupp.mem.span
+import nupp.runtime.array
+import nupp.runtime.array.{Array}
 
 -- The span, which nothing here says is a loan of `source`; `lend` does.
 local function made(source: any, kind: integer?, like: any?): any
-    local held, count = arrays.elements(source, kind, like)
+    local held, count = array.elements(source, kind, like)
 
     return (span as any).fromcarray(held, count)
 end

@@ -3,6 +3,8 @@
 -- of its own lands. Each library spec runs the same harness for its own entry.
 --
 -- Set NUPP_BUILTIN_CLOSURE_RECORD to a path to keep the run's package sizes.
+import assert
+
 local loader: any = require
 local closure: any = loader("tests.tools.packaging.builtinclosure")
 
@@ -13,7 +15,7 @@ local M = {}
 function M.aFixtureBuiltinIsCarriedOnlyWhereItIsReached(): nil
     local why = closure.unavailable()
     if why then
-        return require("assert").suite.skip(why)
+        return assert.suite.skip(why)
     end
     local result = closure.run({
         name = "crcfixture",
@@ -46,7 +48,7 @@ end
 function M.xmlIsCarriedOnlyWhereItIsReached(): nil
     local why = closure.unavailable()
     if why then
-        return require("assert").suite.skip(why)
+        return assert.suite.skip(why)
     end
     local hellos = {
         {source = FIXTURES .. "/hello"},

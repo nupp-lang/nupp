@@ -11,10 +11,20 @@ status a build can gate on.
 the files a change touched rather than on the whole tree.
 ]]
 
-local diagnosticValue = require("nupp.compiler.diagnostic")
-local usageError = require("nupp.tools.cli.error").forCommand("fmt")
-local cliModule = require("io.cli")
-local packagemanifest = require("nupp.compiler.packagemanifest")
+import io.cli
+
+import nupp.compiler.packagemanifest
+import nupp.compiler.fs
+import nupp.tools.fmt
+import nupp.compiler.diagnostic
+import nupp.compiler.project
+import nupp.compiler
+import nupp.tools.cli.report
+import nupp.compiler.hash
+import nupp.tools.cli.error
+import nupp.tools.cli.projectroot
+
+local usageError = error.forCommand("fmt")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -37,7 +47,7 @@ local REPORT_SCHEMA = {
             .. "is a different answer from being unformatted.",
             items = {
                 type = "object",
-                properties = {file = {type = "string"}, diagnostics = require("nupp.tools.cli.report").DIAGNOSTICS},
+                properties = {file = {type = "string"}, diagnostics = report.DIAGNOSTICS},
                 required = {"file", "diagnostics"},
             },
         },
@@ -50,7 +60,7 @@ local REPORT_SCHEMA = {
             type = "array",
             description = "Every failure's diagnostics, and one NUPP4002 for each file "
             .. "a --check or project run found unformatted.",
-            items = require("nupp.tools.cli.report").DIAGNOSTIC,
+            items = report.DIAGNOSTIC,
         },
     },
     required = {"ok", "diagnostics", "unformatted", "written", "failed"},
@@ -73,21 +83,16 @@ local function run(options: any): integer
         end
         width = given
     end
-    local fs = require("nupp.compiler.fs")
-    local fmt = require("nupp.tools.fmt")
-    local envMod = require("nupp.compiler.project.env")
-    local diagnosticMod = require("nupp.compiler.diagnostics")
-    local reportMod = require("nupp.tools.cli.report")
     local asJson = values.format == "json"
-    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
+    local directory, rootProblem = projectroot.choose(values.root, asJson)
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
-    local env = envMod.new(directory)
+    local env = project.env.new(directory)
     -- The manifest's default, unless --no-method-parens overrides it for this run;
     -- there is no flag to force it back on over a manifest that turned it off, the same
     -- one-way shape as --no-color over --color.
-    local methodParens = not values.noMethodParens and envMod.fmtMethodParensDefault(env)
+    local methodParens = not values.noMethodParens and project.env.fmtMethodParensDefault(env)
     -- One instance, resolved once and reused for every file: `resolveAnnotation` closes
     -- over `currentPath` rather than a fixed path, since the same formatter answers for
     -- whichever file is being formatted right now.
@@ -121,15 +126,15 @@ local function run(options: any): integer
             -- as an error of its own; a run that rewrote them has nothing to report.
             if not write then
                 for _, path in ipairs(unformatted) do
-                    problems[#problems + 1] = diagnosticValue.about(path, "NUPP4002", path .. " is not formatted", {
+                    problems[#problems + 1] = diagnostic.about(path, "NUPP4002", path .. " is not formatted", {
                         help = "run nupp fmt --write " .. path
                     })
                 end
             end
-            for _, value in ipairs(reportMod.diagnosticValues(problems)) do
+            for _, value in ipairs(report.diagnosticValues(problems)) do
                 diagnostics[#diagnostics + 1] = value
             end
-            reportMod.write({
+            report.write({
                 ok = code == 0,
                 diagnostics = diagnostics,
                 written = write and true or false,
@@ -142,13 +147,13 @@ local function run(options: any): integer
     end
 
     if wholeProject then
-        paths = envMod.listSourceFiles(env)
+        paths = project.env.listSourceFiles(env)
         if #paths == 0 then
             local message = "no source files found under the project's include roots"
             if asJson then
                 problems[
                     #problems + 1
-                ] = reportMod.runDiagnostic(reportMod.MANIFEST, message, nil, packagemanifest.named(directory))
+                ] = report.runDiagnostic(report.MANIFEST, message, nil, packagemanifest.named(directory))
             else
                 io.stderr:write("nupp: " .. message .. "\n")
             end
@@ -176,18 +181,19 @@ local function run(options: any): integer
     --
     -- Stamped with the formatter and what it requires, which is the parser and nothing
     -- of the checker: a compiler change outside them keeps every verdict.
-    local settled = reporting and envMod.openStore(env, "formatStore", "formatStoreOpened", "format.buf", {
+    local settled = reporting and project.env.openStore(env, "formatStore", "formatStoreOpened", "format.buf", {
         "nupp.tools.fmt"
     }) or nil
     local textNeeded = write and true or false
-    local hashMod = require("nupp.compiler.hash")
     local digest = env.compilerServices and env.compilerServices.hash and env.compilerServices.hash.digest
-        or hashMod.digest
+        or hash.digest
     local optionsKey = nil
 
     local function verdictKey(path: string, source: string): string
         if not optionsKey then
-            optionsKey = digest(tostring(methodParens) .. "\0" .. tostring(width) .. "\0" .. envMod.annotationKey(env))
+            optionsKey = digest(
+                tostring(methodParens) .. "\0" .. tostring(width) .. "\0" .. project.env.annotationKey(env)
+            )
         end
 
         return digest(optionsKey .. "\0" .. path .. "\0" .. source)
@@ -200,9 +206,9 @@ local function run(options: any): integer
     -- its path with the one diagnostic that says so.
     local function fileFailure(path: string, err: string?, help: string): nil
         local collected = asJson and {} or nil
-        reportMod.fileFailure(path, err, help, collected)
+        report.fileFailure(path, err, help, collected)
         if collected then
-            failures[#failures + 1] = {file = path, diagnostics = reportMod.diagnosticValues(collected)}
+            failures[#failures + 1] = {file = path, diagnostics = report.diagnosticValues(collected)}
         end
     end
 
@@ -233,9 +239,9 @@ local function run(options: any): integer
                 -- Could not be formatted, which is a different answer from being
                 -- unformatted, and the list form cannot tell them apart.
                 if asJson then
-                    failures[#failures + 1] = {file = path, diagnostics = reportMod.diagnosticValues(errors)}
+                    failures[#failures + 1] = {file = path, diagnostics = report.diagnosticValues(errors)}
                 else
-                    diagnosticMod.report(errors)
+                    compiler.diagnostics.report(errors)
                 end
                 failed = true
             elseif write then
@@ -264,7 +270,7 @@ local function run(options: any): integer
             end
         end
     end
-    envMod.persist(env)
+    project.env.persist(env)
     if reporting then
         if #unformatted > 0 and not asJson then
             io.write(table.concat(unformatted, "\n"), "\n")
@@ -290,7 +296,7 @@ end
 ---     nupp fmt --write src/main.nupp
 ---     nupp fmt --width 100 src/main.nupp
 @cli("fmt")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Fmt
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")

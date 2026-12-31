@@ -161,7 +161,7 @@ local FEATURES: {[string]: Feature} = {
     ] = {
         name = "tls_runtime",
         module = "io.net.internal.tls",
-        exports = {"io.net.tlsclient", "io.net.tlsserver"},
+        exports = {"io.net.tls.tlsclient", "io.net.tls.tlsserver"},
         runtimeModule = "io.net.internal.tls",
         portableRuntime = true,
         requires = {"runtime.suspension"}
@@ -359,7 +359,7 @@ local FEATURES: {[string]: Feature} = {
         "runtime.gpu"
     ] = {
         name = "gpu_runtime",
-        exports = {"io.gpu.available", "io.gpu.open", "io.gpu.workgroups"},
+        exports = {"io.gpu.device.available", "io.gpu.device.open", "io.gpu.workgroups"},
         runtimeModule = "nupp.runtime.bindings.gpu",
         portableRuntime = true,
         requires = {"runtime.gpu_operations"},

@@ -11,26 +11,25 @@ snapshot of the readiness generation every native family shares, and a later
 `run(waitMs)` sleeps from it, so a change between the facade's check and its
 sleep still wakes it.
 ]]
-
-local contract = require("io.net.internal.contracts")
-local shared = require("nupp.io.net.types")
-const byteio = require("nupp.io.internal.bytes")
-const span = require("bytes.span")
-const host = require("nupp.vm.net")
+import bytes.span
+import io.net.internal.contracts
+import nupp.io.net.types
+import nupp.io.internal
+import nupp.vm.net
 
 local function reason(prefix: string, problem: string?): string
     return prefix .. ": " .. (problem or "unknown error")
 end
 
-local provider: contract.Provider = {
+local provider: contracts.Provider = {
     listen = function(
-        self: contract.Provider,
+        self: contracts.Provider,
         address: string,
         port: integer,
         backlog: integer,
         reuseport: boolean
     ): (any?, string?)
-        local handle, problem = host.listen(address, port, backlog, reuseport)
+        local handle, problem = net.listen(address, port, backlog, reuseport)
         if handle == nil then
             return nil, reason("nupp: could not listen", problem)
         end
@@ -38,8 +37,8 @@ local provider: contract.Provider = {
         return handle
     end,
 
-    listenpath = function(self: contract.Provider, path: string, backlog: integer): (any?, string?)
-        local handle, problem = host.listenPath(path, backlog)
+    listenpath = function(self: contracts.Provider, path: string, backlog: integer): (any?, string?)
+        local handle, problem = net.listenPath(path, backlog)
         if handle == nil then
             return nil, reason("nupp: could not listen", problem)
         end
@@ -47,12 +46,12 @@ local provider: contract.Provider = {
         return handle
     end,
 
-    listenerport = function(self: contract.Provider, listener: any): integer
-        return host.listenerPort(listener as integer)
+    listenerport = function(self: contracts.Provider, listener: any): integer
+        return net.listenerPort(listener as integer)
     end,
 
-    accept = function(self: contract.Provider, listener: any): (any?, string?)
-        local handle, problem = host.accept(listener as integer)
+    accept = function(self: contracts.Provider, listener: any): (any?, string?)
+        local handle, problem = net.accept(listener as integer)
         if problem ~= nil then
             return nil, reason("nupp: could not accept", problem)
         end
@@ -60,12 +59,12 @@ local provider: contract.Provider = {
         return handle
     end,
 
-    closelistener = function(self: contract.Provider, listener: any): nil
-        host.closeListener(listener as integer)
+    closelistener = function(self: contracts.Provider, listener: any): nil
+        net.closeListener(listener as integer)
     end,
 
-    connect = function(self: contract.Provider, address: string, port: integer, timeoutms: integer): (any?, string?)
-        local handle, problem = host.connect(address, port, timeoutms)
+    connect = function(self: contracts.Provider, address: string, port: integer, timeoutms: integer): (any?, string?)
+        local handle, problem = net.connect(address, port, timeoutms)
         if handle == nil then
             return nil, reason("nupp: could not connect", problem)
         end
@@ -73,8 +72,8 @@ local provider: contract.Provider = {
         return handle
     end,
 
-    connectpath = function(self: contract.Provider, path: string, timeoutms: integer): (any?, string?)
-        local handle, problem = host.connectPath(path, timeoutms)
+    connectpath = function(self: contracts.Provider, path: string, timeoutms: integer): (any?, string?)
+        local handle, problem = net.connectPath(path, timeoutms)
         if handle == nil then
             return nil, reason("nupp: could not connect", problem)
         end
@@ -82,8 +81,8 @@ local provider: contract.Provider = {
         return handle
     end,
 
-    connectpoll = function(self: contract.Provider, request: any): (any?, string?)
-        local handle, problem = host.connectPoll(request as integer)
+    connectpoll = function(self: contracts.Provider, request: any): (any?, string?)
+        local handle, problem = net.connectPoll(request as integer)
         if problem ~= nil then
             return nil, reason("nupp: could not connect", problem)
         end
@@ -91,12 +90,12 @@ local provider: contract.Provider = {
         return handle
     end,
 
-    closeconnect = function(self: contract.Provider, request: any): nil
-        host.closeConnect(request as integer)
+    closeconnect = function(self: contracts.Provider, request: any): nil
+        net.closeConnect(request as integer)
     end,
 
-    read = function(self: contract.Provider, stream: any, wanted: integer): (string?, string?)
-        local bytes, problem = host.read(stream as integer, wanted)
+    read = function(self: contracts.Provider, stream: any, wanted: integer): (string?, string?)
+        local bytes, problem = net.read(stream as integer, wanted)
         if bytes == nil then
             return nil, reason("nupp: could not read", problem)
         end
@@ -105,11 +104,11 @@ local provider: contract.Provider = {
     end,
 
     readspan = function(
-        self: contract.Provider,
+        self: contracts.Provider,
         stream: any,
         exclusive destination: span.ByteWriteSpan
     ): (integer?, string?)
-        local direct = host.readSpan
+        local direct = net.readSpan
         if direct ~= nil then
             local count, problem = direct(stream as integer, destination)
             if count == nil then
@@ -121,17 +120,17 @@ local provider: contract.Provider = {
         if bytes == nil then
             return nil, problem
         end
-        byteio.copyStringToSpan(destination, bytes)
+        internal.bytes.copyStringToSpan(destination, bytes)
 
         return #bytes
     end,
 
-    ended = function(self: contract.Provider, stream: any): boolean
-        return host.ended(stream as integer)
+    ended = function(self: contracts.Provider, stream: any): boolean
+        return net.ended(stream as integer)
     end,
 
-    write = function(self: contract.Provider, stream: any, bytes: string): (integer?, string?)
-        local count, problem = host.write(stream as integer, bytes)
+    write = function(self: contracts.Provider, stream: any, bytes: string): (integer?, string?)
+        local count, problem = net.write(stream as integer, bytes)
         if count == nil then
             return nil, reason("nupp: could not write", problem)
         end
@@ -139,20 +138,20 @@ local provider: contract.Provider = {
         return count
     end,
 
-    pending = function(self: contract.Provider, stream: any): integer
-        return host.pending(stream as integer)
+    pending = function(self: contracts.Provider, stream: any): integer
+        return net.pending(stream as integer)
     end,
 
-    writefailed = function(self: contract.Provider, stream: any): boolean
-        return host.writeFailed(stream as integer)
+    writefailed = function(self: contracts.Provider, stream: any): boolean
+        return net.writeFailed(stream as integer)
     end,
 
-    shuttingdown = function(self: contract.Provider, stream: any): boolean
-        return host.shuttingDown(stream as integer)
+    shuttingdown = function(self: contracts.Provider, stream: any): boolean
+        return net.shuttingDown(stream as integer)
     end,
 
-    shutdownwrite = function(self: contract.Provider, stream: any): (boolean, string?)
-        local done, problem = host.shutdownWrite(stream as integer)
+    shutdownwrite = function(self: contracts.Provider, stream: any): (boolean, string?)
+        local done, problem = net.shutdownWrite(stream as integer)
         if not done then
             return false, reason("nupp: could not end the sending half", problem)
         end
@@ -160,17 +159,17 @@ local provider: contract.Provider = {
         return true
     end,
 
-    address = function(self: contract.Provider, stream: any, peer: boolean): shared.Address?
-        const address, port = host.address(stream as integer, peer)
+    address = function(self: contracts.Provider, stream: any, peer: boolean): types.Address?
+        const address, port = net.address(stream as integer, peer)
         if address == nil or port == nil then
             return nil
         end
 
-        return {host = address, port = port} as shared.Address
+        return {host = address, port = port} as types.Address
     end,
 
-    nodelay = function(self: contract.Provider, stream: any, enable: boolean): (boolean, string?)
-        local done, problem = host.noDelay(stream as integer, enable)
+    nodelay = function(self: contracts.Provider, stream: any, enable: boolean): (boolean, string?)
+        local done, problem = net.noDelay(stream as integer, enable)
         if not done then
             return false, reason("nupp: could not set the delay option", problem)
         end
@@ -178,8 +177,8 @@ local provider: contract.Provider = {
         return true
     end,
 
-    keepalive = function(self: contract.Provider, stream: any, enable: boolean, delayms: integer): (boolean, string?)
-        local done, problem = host.keepAlive(stream as integer, enable, delayms)
+    keepalive = function(self: contracts.Provider, stream: any, enable: boolean, delayms: integer): (boolean, string?)
+        local done, problem = net.keepAlive(stream as integer, enable, delayms)
         if not done then
             return false, reason("nupp: could not set the keepalive option", problem)
         end
@@ -187,8 +186,8 @@ local provider: contract.Provider = {
         return true
     end,
 
-    broadcast = function(self: contract.Provider, socket: any, enable: boolean): (boolean, string?)
-        local done, problem = host.broadcast(socket as integer, enable)
+    broadcast = function(self: contracts.Provider, socket: any, enable: boolean): (boolean, string?)
+        local done, problem = net.broadcast(socket as integer, enable)
         if not done then
             return false, reason("nupp: could not set the broadcast option", problem)
         end
@@ -196,8 +195,8 @@ local provider: contract.Provider = {
         return true
     end,
 
-    multicastttl = function(self: contract.Provider, socket: any, ttl: integer): (boolean, string?)
-        local done, problem = host.multicastTtl(socket as integer, ttl)
+    multicastttl = function(self: contracts.Provider, socket: any, ttl: integer): (boolean, string?)
+        local done, problem = net.multicastTtl(socket as integer, ttl)
         if not done then
             return false, reason("nupp: could not set the multicast hop limit", problem)
         end
@@ -205,8 +204,8 @@ local provider: contract.Provider = {
         return true
     end,
 
-    multicastloop = function(self: contract.Provider, socket: any, enable: boolean): (boolean, string?)
-        local done, problem = host.multicastLoop(socket as integer, enable)
+    multicastloop = function(self: contracts.Provider, socket: any, enable: boolean): (boolean, string?)
+        local done, problem = net.multicastLoop(socket as integer, enable)
         if not done then
             return false, reason("nupp: could not set the multicast loop option", problem)
         end
@@ -215,13 +214,13 @@ local provider: contract.Provider = {
     end,
 
     membership = function(
-        self: contract.Provider,
+        self: contracts.Provider,
         socket: any,
         group: string,
         interfaceaddress: string,
         join: boolean
     ): (boolean, string?)
-        local done, problem = host.membership(socket as integer, group, interfaceaddress, join)
+        local done, problem = net.membership(socket as integer, group, interfaceaddress, join)
         if not done then
             return false, reason("nupp: could not change the multicast group", problem)
         end
@@ -229,17 +228,17 @@ local provider: contract.Provider = {
         return true
     end,
 
-    closestream = function(self: contract.Provider, stream: any): nil
-        host.closeStream(stream as integer)
+    closestream = function(self: contracts.Provider, stream: any): nil
+        net.closeStream(stream as integer)
     end,
 
     binddatagram = function(
-        self: contract.Provider,
+        self: contracts.Provider,
         address: string,
         port: integer,
         reuseport: boolean
     ): (any?, string?)
-        local handle, problem = host.bindDatagram(address, port, reuseport)
+        local handle, problem = net.bindDatagram(address, port, reuseport)
         if handle == nil then
             return nil, reason("nupp: could not bind", problem)
         end
@@ -247,16 +246,16 @@ local provider: contract.Provider = {
         return handle
     end,
 
-    datagramport = function(self: contract.Provider, socket: any): integer
-        return host.datagramPort(socket as integer)
+    datagramport = function(self: contracts.Provider, socket: any): integer
+        return net.datagramPort(socket as integer)
     end,
 
     receive = function(
-        self: contract.Provider,
+        self: contracts.Provider,
         socket: any,
         maximum: integer
     ): (string?, string?, integer?, boolean?, string?)
-        local bytes, address, port, truncated, problem = host.receive(socket as integer, maximum)
+        local bytes, address, port, truncated, problem = net.receive(socket as integer, maximum)
         if problem ~= nil then
             return nil, nil, nil, nil, reason("nupp: could not receive", problem)
         end
@@ -265,29 +264,29 @@ local provider: contract.Provider = {
     end,
 
     sendto = function(
-        self: contract.Provider,
+        self: contracts.Provider,
         socket: any,
         address: string,
         port: integer,
         bytes: string
     ): (boolean, string?)
-        return host.sendTo(socket as integer, address, port, bytes)
+        return net.sendTo(socket as integer, address, port, bytes)
     end,
 
-    closedatagram = function(self: contract.Provider, socket: any): nil
-        host.closeDatagram(socket as integer)
+    closedatagram = function(self: contracts.Provider, socket: any): nil
+        net.closeDatagram(socket as integer)
     end,
 
-    run = function(self: contract.Provider, timeoutms: integer): nil
+    run = function(self: contracts.Provider, timeoutms: integer): nil
         -- A zero timeout is the check's half: the snapshot a later sleep waits
         -- from. Any native family's change since then ends the sleep, so a
         -- program waiting on a socket and a transfer at once wakes for either.
         if timeoutms == 0 then
-            host.snapshot()
+            net.snapshot()
 
             return
         end
-        host.sleep(timeoutms)
+        net.sleep(timeoutms)
     end,
 }
 

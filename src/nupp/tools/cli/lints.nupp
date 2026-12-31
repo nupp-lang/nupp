@@ -6,10 +6,14 @@ what would be enforced in this tree. A lint whose level a project moved says so
 beside its summary, since the difference is the thing worth noticing.
 ]]
 
-const terminal = require("io.cli")
+import io.cli
 
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local report = require("nupp.tools.cli.report")
+import nupp.compiler.packagemanifest
+import nupp.tools.cli.report
+import nupp.compiler.lints
+import nupp.tools.build.project
+import nupp.tools.cli.projectroot
+import nupp.tools.cli.error
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -54,18 +58,16 @@ local LEVEL_SEVERITY = {error = "error", warning = "warning", note = "note",}
 
 --- A level that is not a severity is one that reports nothing, and is painted faint
 --- rather than in a color that would claim it does.
-local function levelPaint(style: terminal.Style, level: string): function(string): string
+local function levelPaint(style: cli.Style, level: string): function(string): string
     local severity = LEVEL_SEVERITY[level]
 
-    return severity ~= nil and terminal.severity(style, severity) or style.faint
+    return severity ~= nil and cli.severity(style, severity) or style.faint
 end
 
 local function run(options: any): integer
-    local lints = require("nupp.compiler.lints")
-    local project = require("nupp.tools.build.project")
-    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, options.format == "json")
+    local directory, rootProblem = projectroot.choose(options.root, options.format == "json")
     if directory == nil then
-        return require("nupp.tools.cli.error").forCommand("lints")(tostring(rootProblem))
+        return error.forCommand("lints")(tostring(rootProblem))
     end
     -- The project's own configuration, so what prints is what would be enforced here
     -- rather than what the defaults would have said. A directory with no manifest
@@ -86,7 +88,7 @@ local function run(options: any): integer
         config = loaded
     end
     local lintConfig = config and config.lints or nil
-    local style = terminal.style(io.stdout)
+    local style = cli.style(io.stdout)
     local rows: {any} = {}
     for _, lint in ipairs(lints.all) do
         local level = lints.level(lint, lintConfig)
@@ -109,7 +111,7 @@ local function run(options: any): integer
         report.write({ok = true, lints = rows})
         return 0
     end
-    local output = terminal.table(io.stdout)
+    local output = cli.table(io.stdout)
         :style(style)
         :column("lint")
         :column("category")
@@ -142,7 +144,7 @@ end
 ---     nupp lints
 ---     nupp lints --json
 @cli("lints")
-@derive(terminal.command)
+@derive(cli.command)
 local record Lints
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")

@@ -11,9 +11,9 @@ its native filesystem provider. Whole-file reads and writes stay on `io.open`
 because the provider's transfer lane would add a worker handoff to every small
 compiler file.
 ]]
-
-const {type FileKind} = require("nupp.runtime.standardos")
-const path2 = require("io.internal.path")
+import nupp.compiler.hostpid
+import io.internal
+import nupp.runtime.standardos.{FileKind}
 
 -- A compiler command never changes its own working directory. Remember the one its
 -- relative paths are rooted in instead of crossing the native-provider boundary once
@@ -22,7 +22,7 @@ local workingDirectory: string? = nil
 
 local function currentDirectory(): string
     if workingDirectory == nil then
-        local cwd = path2.cwd()
+        local cwd = internal.path.cwd()
         workingDirectory = cwd and cwd:tostring() or "."
     end
 
@@ -181,7 +181,7 @@ end
 export function canonical(path: string): string
     local fallback = absolute(path)
     local ok, resolved = pcall(function(): string?
-        local real = path2.newpath(fallback):canonicalize()
+        local real = internal.path.newpath(fallback):canonicalize()
 
         return real and real:tostring() or nil
     end)
@@ -257,7 +257,6 @@ end
 --- `os.tmpname` draws from a sequence that restarts in every process, which is
 --- the same trap in a different place, and an address is only as unpredictable
 --- as the allocator. Windows exposes the same operation as `_getpid`.
-local hostpid = require("nupp.compiler.hostpid")
 
 local stagingToken = tostring(hostpid.get() or 0)
 

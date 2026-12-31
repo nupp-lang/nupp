@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -20,7 +21,7 @@ local sharedEnv = envMod.new(HERE .. "/..")
 
 local function compile(src: any): (any, any)
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors" .. (result.errors[1] and (": " .. result.errors[1].message) or ""))
+    assert.eq(#result.errors, 0, "syntax errors" .. (result.errors[1] and (": " .. result.errors[1].message) or ""))
     local diags = check.check(result, "test.nupp", sharedEnv)
 
     return result, diags
@@ -46,7 +47,7 @@ local function run(src: any): ...any
     for _, diagnostic in ipairs(diags) do
         messages[#messages + 1] = diagnostic.code .. ":" .. places.line(diagnostic, src) .. ": " .. diagnostic.message
     end
-    testAssert.eq(
+    assert.eq(
         #diags,
         0,
         "check diagnostics" .. (
@@ -61,11 +62,11 @@ local M = {}
 
 function M.cdefFunctionTyping(): nil
     assertClean("cdef function strlen(s: cstring): uint64\nstrlen(\"hi\")")
-    testAssert.eq((diagsOf("cdef function strlen(s: cstring): uint64\nstrlen(42)")), "NUPP2006:2")
-    testAssert.eq((diagsOf("cdef function strlen(s: cstring): uint64\nstrlen(\"a\", \"b\")")), "NUPP2007:2")
+    assert.eq((diagsOf("cdef function strlen(s: cstring): uint64\nstrlen(42)")), "NUPP2006:2")
+    assert.eq((diagsOf("cdef function strlen(s: cstring): uint64\nstrlen(\"a\", \"b\")")), "NUPP2007:2")
     -- non-C types are rejected in signatures
-    testAssert.eq((diagsOf("cdef function bad(t: {number}): int32")), "NUPP2203:1")
-    testAssert.eq((diagsOf("cdef function bad2(): {[string]: number}")), "NUPP2203:1")
+    assert.eq((diagsOf("cdef function bad(t: {number}): int32")), "NUPP2203:1")
+    assert.eq((diagsOf("cdef function bad2(): {[string]: number}")), "NUPP2203:1")
 end
 
 function M.countedPointerCallsCheckAgainstSpans(): nil
@@ -110,7 +111,7 @@ function M.countedPointersExecuteBoundsOffsetsCountsAndSharedDowngrades(): nil
     local built = os.execute(
         ("clang -std=c11 -O2 -Wall -Wextra -Werror -fPIC %s '%s' -o '%s'"):format(shared, fixture, library)
     )
-    testAssert.eq(built, 0, "build counted-pointer fixture")
+    assert.eq(built, 0, "build counted-pointer fixture")
 
     local declaration = table.concat(
         {
@@ -221,17 +222,17 @@ function M.countedPointersExecuteBoundsOffsetsCountsAndSharedDowngrades(): nil
     if not ok then
         error(a, 0)
     end
-    testAssert.eq(tonumber(a), 12, "sliced input starts at its adjusted pointer")
-    testAssert.eq(tonumber(b), 16, "partitioned output reaches its adjusted last element")
-    testAssert.eq(tonumber(calls), 1, "ordinary counted call reaches C once")
-    testAssert.eq(tonumber(zeroCalls), 1, "zero-count call reaches C exactly once")
-    testAssert.eq(tonumber(outputCount), 3, "first independent count reaches C")
-    testAssert.eq(tonumber(inputCount), 5, "second independent count reaches C")
-    testAssert.eq(tonumber(inputFirst), 1, "independent read pointer reaches C")
-    testAssert.eq(tonumber(sharedFirst), 17, "a shared downgrade is accepted as const input")
-    testAssert.eq(tonumber(sharedLast), 18, "shared downgrade preserves its full range")
-    testAssert.eq(unequalOk, false, "unequal shared counts raise before C")
-    testAssert.eq(tonumber(unequalCalls), 0, "unequal shared counts never enter C")
+    assert.eq(tonumber(a), 12, "sliced input starts at its adjusted pointer")
+    assert.eq(tonumber(b), 16, "partitioned output reaches its adjusted last element")
+    assert.eq(tonumber(calls), 1, "ordinary counted call reaches C once")
+    assert.eq(tonumber(zeroCalls), 1, "zero-count call reaches C exactly once")
+    assert.eq(tonumber(outputCount), 3, "first independent count reaches C")
+    assert.eq(tonumber(inputCount), 5, "second independent count reaches C")
+    assert.eq(tonumber(inputFirst), 1, "independent read pointer reaches C")
+    assert.eq(tonumber(sharedFirst), 17, "a shared downgrade is accepted as const input")
+    assert.eq(tonumber(sharedLast), 18, "shared downgrade preserves its full range")
+    assert.eq(unequalOk, false, "unequal shared counts raise before C")
+    assert.eq(tonumber(unequalCalls), 0, "unequal shared counts never enter C")
 end
 
 -- The digest of `text` the fixture's countedbytesdigest computes.
@@ -258,7 +259,7 @@ function M.countedByteSpansCarryNulBothWays(): nil
     local built = os.execute(
         ("clang -std=c11 -O2 -Wall -Wextra -Werror -fPIC %s '%s' -o '%s'"):format(shared, fixture, library)
     )
-    testAssert.eq(built, 0, "build counted-pointer fixture")
+    assert.eq(built, 0, "build counted-pointer fixture")
 
     local source = table.concat(
         {
@@ -292,13 +293,13 @@ function M.countedByteSpansCarryNulBothWays(): nil
     if not ok then
         error(digest, 0)
     end
-    testAssert.eq(tonumber(sentBytes), 7, "the sent string keeps its NULs")
-    testAssert.eq(
+    assert.eq(tonumber(sentBytes), 7, "the sent string keeps its NULs")
+    assert.eq(
         tonumber(digest),
         digestOf("\0a\0\0b\1\0"),
         "every byte of a counted string argument reaches C, NULs included"
     )
-    testAssert.eq(received, "\0x\0\0y\1\0\0x", "every byte C writes to a counted span comes back, NULs included")
+    assert.eq(received, "\0x\0\0y\1\0\0x", "every byte C writes to a counted span comes back, NULs included")
 end
 
 function M.countedPointersRejectContractsTheyCannotLowerSafely(): nil
@@ -355,7 +356,7 @@ function M.cdefStructTyping(): nil
         )
     )
     -- An integer field does not implicitly become a floating-point value.
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -374,8 +375,8 @@ function M.cdefStructTyping(): nil
     )
     -- cstring fields are legal in C structs (unlike GC-managed structs)
     assertClean("cdef struct entry\n   name: cstring\n   next: entry*?\nend")
-    testAssert.eq((diagsOf("local struct S\n   name: cstring\nend")), "NUPP2201:2")
-    testAssert.eq((diagsOf("cdef struct S\n   t: {number}\nend")), "NUPP2203:2")
+    assert.eq((diagsOf("local struct S\n   name: cstring\nend")), "NUPP2201:2")
+    assert.eq((diagsOf("cdef struct S\n   t: {number}\nend")), "NUPP2203:2")
 end
 
 -- Ownership is optional on a C return, and what it wraps still has to be a C
@@ -388,7 +389,7 @@ function M.ownershipOnACdefReturnRequiresAPointer(): nil
         .. "cdef function mk(): affine(blob*, release)"
     )
     -- Not a pointer, and so nothing `free` could accept either.
-    testAssert.eq(
+    assert.eq(
         (diagsOf("cdef function free(takes value: voidptr)\n" .. "cdef function bad(): affine(int32, free)")),
         "NUPP2615:2 NUPP2203:2"
     )
@@ -397,7 +398,7 @@ end
 function M.stringToCstringConversion(): nil
     assertClean("cdef function puts2(s: cstring): int32\nputs2(\"hello\")")
     -- but a cstring result is NOT a Lua string
-    testAssert.eq((diagsOf("cdef function nm(): cstring\nlocal s: string = nm()")), "NUPP2001:2")
+    assert.eq((diagsOf("cdef function nm(): cstring\nlocal s: string = nm()")), "NUPP2001:2")
 end
 
 function M.pointerConversions(): nil
@@ -416,7 +417,7 @@ function M.pointerConversions(): nil
         )
     )
     -- and a non-null pointer refuses NULL, which is why both spellings exist
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -427,7 +428,7 @@ function M.pointerConversions(): nil
         ),
         "NUPP2006:5"
     )
-    testAssert.eq(
+    assert.eq(
         (
             diagsOf(
                 table.concat(
@@ -451,11 +452,11 @@ end
 
 function M.realLibcCall(): nil
     -- an actual C call through a typed declaration, end to end
-    testAssert.eq(
+    assert.eq(
         run(table.concat({"cdef function strlen(s: cstring): uint64", "return tonumber(strlen(\"hello, C\"))",}, "\n")),
         8
     )
-    testAssert.eq(
+    assert.eq(
         run(
             table.concat(
                 {
@@ -470,7 +471,7 @@ function M.realLibcCall(): nil
 end
 
 function M.cdefStructRuntime(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             table.concat(
                 {
@@ -489,7 +490,7 @@ function M.cdefStructRuntime(): nil
 end
 
 function M.cdefDeclarationsConstructThroughTypedReferences(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             [[
 cdef struct nuppCallablePoint
@@ -505,7 +506,7 @@ return assert(tonumber(first.x)) + assert(tonumber(build(Make).x))
         ),
         12
     )
-    testAssert.eq(
+    assert.eq(
         (diagsOf([[
 cdef struct nuppNonCallablePoint
     x: int32
@@ -518,7 +519,7 @@ point()
 end
 
 function M.cdefUnionsAndBitfieldsKeepTheirCLayout(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             table.concat(
                 {
@@ -542,16 +543,13 @@ function M.cdefUnionsAndBitfieldsKeepTheirCLayout(): nil
         ),
         13
     )
-    testAssert.eq(
-        (diagsOf(table.concat({"cdef struct nuppBadBits", "   field: float : 2", "end",}, "\n"))),
-        "NUPP2203:2"
-    )
+    assert.eq((diagsOf(table.concat({"cdef struct nuppBadBits", "   field: float : 2", "end",}, "\n"))), "NUPP2203:2")
 end
 
 -- C's `bool` is a bitfield base one bit wide, as it is for a plain struct, so an
 -- imported C struct with a bool bitfield can be declared.
 function M.cdefBooleanBitfieldsHoldOneBit(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             table.concat(
                 {
@@ -569,14 +567,14 @@ function M.cdefBooleanBitfieldsHoldOneBit(): nil
         ),
         6
     )
-    testAssert.eq(
+    assert.eq(
         (diagsOf(table.concat({"cdef struct nuppWideFlag", "   ready: boolean : 2", "end",}, "\n"))),
         "NUPP2203:2"
     )
 end
 
 function M.cdefBitfieldsKeepAdjacentBitsWhenWritten(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             [[
 cdef struct SignedBits
@@ -595,7 +593,7 @@ return bits.low == 19 and bits.signed == -7 and bits.high == 41
 end
 
 function M.ownIsStaticAndDropIsExplicit(): nil
-    testAssert.eq(
+    assert.eq(
         run(
             table.concat(
                 {
@@ -625,7 +623,7 @@ function M.fromClauseBindsNamedLibrary(): nil
     if windows then
         assert(run(declaration .. "\nreturn GetCurrentProcessId()") > 0)
     else
-        testAssert.eq(
+        assert.eq(
             run(table.concat({declaration, "return tonumber(crc32(0, \"hello, world\", 12))",}, "\n")),
             4289425978
         )
@@ -641,8 +639,8 @@ function M.luaStringCannotBeStoredInACstringField(): nil
     -- struct field outlives the call and the collector may move on from the
     -- string while the field still points at it
     local HOLDER = "cdef struct holder\n   name: cstring\nend\n"
-    testAssert.eq((diagsOf(HOLDER .. "local h = holder()\nlocal text = \"a\" .. \"b\"\nh.name = text")), "NUPP2604:6")
-    testAssert.eq((diagsOf(HOLDER .. "local h = holder(\"hi\")")), "NUPP2604:4")
+    assert.eq((diagsOf(HOLDER .. "local h = holder()\nlocal text = \"a\" .. \"b\"\nh.name = text")), "NUPP2604:6")
+    assert.eq((diagsOf(HOLDER .. "local h = holder(\"hi\")")), "NUPP2604:4")
     -- inside unsafe the author vouches that the string outlives the slot
     assertClean(HOLDER .. "local h = holder()\nlocal text = \"a\" .. \"b\"\n@unsafe do\n   h.name = text\nend")
     -- the call-scoped conversion is unchanged

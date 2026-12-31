@@ -1,7 +1,8 @@
 -- Fields declared `weak`, which name an object without keeping it alive
 -- (nupp.compiler.check.weakfields).
+import assert
+
 local loader: any = require
-local test = require("assert")
 local weakfields: any = loader("nupp.compiler.check.weakfields")
 local generics: any = loader("nupp.compiler.types.generics")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -22,7 +23,7 @@ end
 
 local function diagnosticsOf(source: string): any
     local parsed = parser.parse(source, "weak.nupp")
-    test.eq(#parsed.errors, 0, "syntax errors")
+    assert.eq(#parsed.errors, 0, "syntax errors")
     weakfields.allow(true)
     local ok, diagnostics = pcall(check.check, parsed, "weak.nupp", env())
     weakfields.allow(false)
@@ -39,7 +40,7 @@ local function says(source: string, expected: string): nil
             out[#out + 1] = each.code .. ": " .. each.message
         end
     end
-    test.eq(table.concat(out, "\n"), expected)
+    assert.eq(table.concat(out, "\n"), expected)
 end
 
 -- A record with one weak field of the type written `written`.
@@ -65,13 +66,13 @@ function M.aTypeThatCannotBeNilIsRefusedWithAFix(): nil
     local source = holding("Entry")
     says(source, "NUPP2177: weak field \"older\": Entry can't be nil")
     local fix = diagnosticsOf(source)[1].fixes[1]
-    test.eq(fix.edits[1].newText, "Entry?")
+    assert.eq(fix.edits[1].newText, "Entry?")
 end
 
 function M.valuesWithoutASharedOwnerAreRefused(): nil
     for _, written in ipairs({"string?", "integer?", "any"}) do
         local diagnostics = diagnosticsOf(holding(written))
-        test.eq(diagnostics[1] and diagnostics[1].code, "NUPP2177", written)
+        assert.eq(diagnostics[1] and diagnostics[1].code, "NUPP2177", written)
         assert(diagnostics[1].message:find("isn't a shared reference", 1, true), diagnostics[1].message)
     end
 end
@@ -86,8 +87,8 @@ end
 function M.programsCannotWriteOneYet(): nil
     local parsed = parser.parse(holding("Entry?"), "weak.nupp")
     local diagnostics = check.check(parsed, "weak.nupp", env())
-    test.eq(diagnostics[1] and diagnostics[1].code, "NUPP2177")
-    test.eq(diagnostics[1].message, "weak fields aren't available yet")
+    assert.eq(diagnostics[1] and diagnostics[1].code, "NUPP2177")
+    assert.eq(diagnostics[1].message, "weak fields aren't available yet")
 end
 
 function M.anApplicationKeepsThem(): nil
@@ -99,7 +100,7 @@ function M.anApplicationKeepsThem(): nil
     box.writeByname = {value = element}
     box.fieldOrder = {"value"}
     box.weakFields = {value = true}
-    test.eq(generics.instantiate(box, {[element] = T.integer}).weakFields.value, true)
+    assert.eq(generics.instantiate(box, {[element] = T.integer}).weakFields.value, true)
 end
 
 return M
