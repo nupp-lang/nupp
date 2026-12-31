@@ -1,5 +1,8 @@
 -- Only a callee's signature, frame requirements and relative slot enter
 -- the caller key. A body change can change suspension without a type edit.
+import compiler.edit.bounds
+import compiler.edit.capacity
+import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.sourcegraph
 import compiler.edit.binary
@@ -23,6 +26,7 @@ local type Origin = {
 }
 
 export type Revision = {
+    proofs: {[string]: bounds.Facts},
     origins: {[string]: Origin},
     parent: {Entry}?,
     target: native.Target,
@@ -47,6 +51,9 @@ export function failure(r: Revision, entry: string, site: integer): string
     if site > 0 and op == "[" then
         return source.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
     end
+    if site > 0 and d.source:sub(at, at + 5) == "assert" then
+        return source.diagnostic(d.source, at, "assertion failed in " .. d.name)
+    end
     assert(site > 0 and flow.arithmetic(op) ~= 0)
 
     return source.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
@@ -62,7 +69,7 @@ local function summary(d: source.Declaration, effects: {[string]: integer}, know
         if a.kind == "yield" then
             flags = flags | SUSPENDS
         end
-        if a.key.bracket then
+        if a.key.bracket or a.kind == "assert" then
             flags = flags | FAILS
         end
         for _, arg in ipairs(a.args) do
@@ -99,7 +106,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v1" or "edition2-i64-frame-v8",
+        d.structured and "edition2-loop-v2" or "edition2-i64-frame-v9",
         target,
         tostring(share),
         tostring(effects),
@@ -178,6 +185,50 @@ local function selectAll(
     end
 end
 
+local function needsProofs(d: source.Declaration): boolean
+    if d.noraise then
+        return true
+    end
+    for _, a in ipairs(d.actions) do
+        if a.kind == "list" or a.kind == "assert" then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Facts are keyed by the declaration text, referenced constants, callee
+-- contracts and target, exactly like the fragment that consumes them.
+local function prepare(
+    d: source.Declaration,
+    known: ir.Signatures,
+    cache: store.Cache,
+    key: string,
+    hit: boolean,
+    optimize: boolean
+): (control.Graph?, store.Checked)
+    local prior = cache.prior
+    local saved = cache.proofs[key] or (prior and prior[key])
+    if hit and saved then
+        return nil, saved
+    end
+    local g = sourcegraph.lower(d)
+    control.verify(g, known)
+    local facts = bounds.analyze(g, capacity.WORK)
+    local failedAt = bounds.failure(g, facts)
+    if failedAt and d.noraise then
+        source.reject(d.source, g.body.positions[failedAt], "possible failure in @noraise function " .. d.name)
+    end
+    local checked: store.Checked = {facts = facts, fails = failedAt ~= nil}
+    store.rememberProof(cache, key, checked)
+    if optimize or d.noraise then
+        return bounds.reduce(g, facts), checked
+    end
+
+    return g, checked
+end
+
 export function compileDeclarations(
     declarations: {source.Declaration},
     target: native.Target,
@@ -198,6 +249,7 @@ export function compileDeclarations(
         entries = {},
         effects = effects,
         origins = {},
+        proofs = {},
         checked = {},
         selected = {},
         optimizeMs = 0,
@@ -210,6 +262,15 @@ export function compileDeclarations(
         end
         local base = i * macho.SLOT
         local flags = summary(d, effects, known)
+        local key = identity(d, known, slots, base, target, share, flags)
+        local code = cache.entries[key] or cache.lookup(key)
+        local prepared: control.Graph? = nil
+        if d.structured and needsProofs(d) then
+            local graph, checked = prepare(d, known, cache, key, code ~= nil, share)
+            prepared = graph
+            revision.proofs[d.name] = checked.facts
+            flags = FRAMED | (checked.fails and FAILS or 0)
+        end
         effects[d.name] = flags
         if flags & FAILS ~= 0 then
             local first = d.body[1]
@@ -219,13 +280,11 @@ export function compileDeclarations(
                 revision.origins[d.name] = {name = d.name, source = d.source, first = d.first}
             end
         end
-        local key = identity(d, known, slots, base, target, share, flags)
-        local code = cache.entries[key] or cache.lookup(key)
         if code == nil then
             local calls: native.Slots = {}
             local job: selection.Job
             if d.structured then
-                local graph = sourcegraph.lower(d)
+                local graph = prepared or sourcegraph.lower(d)
                 local leaves: ir.Signatures = {}
                 for _, action in ipairs(d.actions) do
                     local callee = action.callee

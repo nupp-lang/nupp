@@ -1,0 +1,88 @@
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.source
+import compiler.edit.task
+
+export function certificates(): nil
+    local text = [[export function f(x: i64, y: i64): i64
+        local a: Array<i64> = {x, y}
+        a[0] = a[1]
+        return a[0] end]]
+    local d = source.parse(text)[1]
+    local raw = flow.lower(d)
+    flow.verify(raw, true)
+    assert(not pcall(flow.verify, raw))
+    local body = ir.check(text, d, {})
+    flow.verify(body)
+    local proofs = assert(body.literalProofs)
+    local widths: {[integer]: integer} = {}
+    local cursor: integer = 0
+    local lost: integer = 0
+    local rawCleanup, keptCleanup = assert(raw.cleanup), assert(body.cleanup)
+    for at, op in ipairs(raw.operations) do
+        if op.kind == flow.LIST then
+            widths[op.result] = 0
+        elseif op.kind == flow.INIT and widths[op.x] ~= nil then
+            widths[op.x] = assert(widths[op.x]) + 1
+        end
+        local proof = proofs[at]
+        if proof then
+            assert(op.kind == flow.BOUNDS and op.result == 0)
+            assert(proof.op == at and proof.owner == op.x and proof.index == op.y)
+            assert(proof.minimumLength == widths[op.x] and op.y >= 0 and op.y < proof.minimumLength)
+            local live = assert(rawCleanup[at])
+            assert(#live == 1 and live[1] == op.x)
+            lost += 1
+        else
+            cursor += 1
+            local kept = body.operations[cursor]
+            assert(kept.kind == op.kind and kept.result == op.result and kept.x == op.x and kept.y == op.y)
+            assert(body.positions[cursor] == raw.positions[at] and body.numbers[cursor] == raw.numbers[at])
+            assert(body.names[cursor] == raw.names[at] and keptCleanup[cursor] == nil)
+        end
+    end
+    assert(lost == 3 and cursor == #body.operations and #body.types == #raw.types)
+    for i, ty in ipairs(raw.types) do
+        assert(body.types[i] == ty)
+    end
+    local t = task.start(body, 17, 23)
+    task.step(t, false)
+    assert(t.status == task.DONE and t.result == 23 and t.drops == 1)
+end
+
+export function cleanup(): nil
+    local text = [[export function f(x: i64): i64
+        local a: Array<i64> = {x + 1}
+        local kept = a[0]
+        coroutine.yield()
+        local b: Array<i64> = {kept, a[-1]}
+        return b[0] end]]
+    local d = source.parse(text)[1]
+    local raw = flow.lower(d)
+    local body = flow.refine(raw)
+    local cursor: integer = 0
+    local retained: integer = 0
+    local before, after = assert(raw.cleanup), assert(body.cleanup)
+    for at, op in ipairs(raw.operations) do
+        if not assert(body.literalProofs)[at] then
+            cursor += 1
+            assert(body.positions[cursor] == raw.positions[at])
+            assert(after[cursor] == before[at])
+            if op.kind == flow.BOUNDS then
+                local live = assert(after[cursor])
+                assert(op.y == -1 and #live == 2 and live[1] < 0 and live[2] > 0)
+                retained += 1
+            end
+        end
+    end
+    assert(retained == 1 and cursor == #body.operations)
+    local overflow = task.start(body, math.maxinteger, 0)
+    task.step(overflow, false)
+    assert(overflow.status == task.OVERFLOW and overflow.drops == 1)
+    local failed = task.start(body, 0, 0)
+    task.step(failed, false)
+    assert(failed.status == task.WAITING)
+    task.step(failed, false)
+    assert(failed.status == task.BOUNDS and failed.drops == 2 and failed.discarded == 1)
+    assert(failed.site == text:find("[-1]", 1, true) and next(failed.objects) == nil)
+end

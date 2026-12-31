@@ -9,6 +9,13 @@ export type Block = {
     first: integer,
     count: integer
 }
+-- Operation IDs refer to the original body before compaction.
+export type LiteralProof = {
+    op: integer,
+    owner: integer,
+    index: integer,
+    minimumLength: integer
+}
 export type Body = {
     arity: integer,
     blocks: {Block},
@@ -21,5 +28,6 @@ export type Body = {
     framed: boolean?,
     first: integer?,
     widths: {[integer]: integer}?,
-    cleanup: {[integer]: {integer}}?
+    cleanup: {[integer]: {integer}}?,
+    literalProofs: {[integer]: LiteralProof}?
 }

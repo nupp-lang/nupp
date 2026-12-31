@@ -1,0 +1,282 @@
+-- Check a supplied certificate on the original typed graph. Each block's
+-- entry is an assumption discharged by every incoming edge, including
+-- backedges. The ABI entry has no assumptions about its arguments.
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.refinement
+import compiler.edit.rows
+
+local type State = bounds.State
+const MIN = math.mininteger
+const MAX = math.maxinteger
+
+local function empty(): State
+    return {lo = {}, hi = {}, length = {}, below = {}}
+end
+
+local function copy(s: State): State
+    local out = empty()
+    for v, n in pairs(s.lo) do
+        out.lo[v] = n
+    end
+    for v, n in pairs(s.hi) do
+        out.hi[v] = n
+    end
+    for v, owner in pairs(s.length) do
+        out.length[v] = owner
+    end
+    for v, owners in pairs(s.below) do
+        out.below[v] = owners
+    end
+
+    return out
+end
+
+local function range(s: State, v: integer): (integer, integer)
+    return s.lo[v] or MIN, s.hi[v] or MAX
+end
+
+local function forget(s: State, v: integer): nil
+    s.lo[v], s.hi[v], s.length[v], s.below[v] = nil, nil, nil, nil
+end
+
+local function setRange(s: State, v: integer, lo: integer, hi: integer): nil
+    s.lo[v], s.hi[v] = lo, hi
+end
+
+local function constrain(s: State, v: integer, lo: integer, hi: integer): nil
+    local oldLo, oldHi = range(s, v)
+    setRange(s, v, math.max(oldLo, lo), math.min(oldHi, hi))
+end
+
+local function ownerBit(owner: integer): integer
+    return 1 << (owner - 1)
+end
+
+local function recordBelow(s: State, index: integer, owner: integer): nil
+    s.below[index] = (s.below[index] or 0) | ownerBit(owner)
+end
+
+local function invalidate(s: State, owner: integer): nil
+    forget(s, -owner)
+    local mask = ~ownerBit(owner)
+    for v, array in pairs(s.length) do
+        if array == owner then
+            s.length[v] = nil
+        end
+    end
+    for v, owners in pairs(s.below) do
+        s.below[v] = owners & mask
+    end
+end
+
+-- Return a saturated endpoint on overflow. Saturation is monotone and
+-- therefore bounds all results of executions that survive the operation.
+local function endpoint(a: integer, b: integer, subtract: boolean): (integer, boolean)
+    if subtract then
+        if b > 0 and a < MIN + b then
+            return MIN, false
+        elseif b < 0 and a > MAX + b then
+            return MAX, false
+        end
+        return a - b, true
+    end
+    if b < 0 and a < MIN - b then
+        return MIN, false
+    elseif b > 0 and a > MAX - b then
+        return MAX, false
+    end
+
+    return a + b, true
+end
+
+local function compare(s: State, name: string, x: integer, y: integer): nil
+    local xl, xh = range(s, x)
+    local yl, yh = range(s, y)
+    if name == "lt" then
+        local ceiling = endpoint(yh, 1, true)
+        local floor = endpoint(xl, 1, false)
+        constrain(s, x, MIN, ceiling)
+        constrain(s, y, floor, MAX)
+        local owner = s.length[y]
+        if owner then
+            recordBelow(s, x, owner)
+        end
+    elseif name == "ge" then
+        constrain(s, x, yl, MAX)
+        constrain(s, y, MIN, xh)
+    elseif name == "eq" then
+        constrain(s, x, yl, yh)
+        constrain(s, y, xl, xh)
+    else
+        assert(name == "ne")
+    end
+end
+
+local function imply(actual: State, claimed: State, block: integer): nil
+    for v, n in pairs(claimed.lo) do
+        local lo = range(actual, v)
+        assert(lo >= n, "unproved lower bound at block " .. tostring(block))
+    end
+    for v, n in pairs(claimed.hi) do
+        local _, hi = range(actual, v)
+        assert(hi <= n, "unproved upper bound at block " .. tostring(block))
+    end
+    for v, owner in pairs(claimed.length) do
+        assert(actual.length[v] == owner, "unproved length identity at block " .. tostring(block))
+    end
+    for v, mask in pairs(claimed.below) do
+        assert((actual.below[v] or 0) & mask == mask, "unproved length relation at block " .. tostring(block))
+    end
+end
+
+local function checkRemoval(
+    s: State,
+    proof: refinement.Proof,
+    at: integer,
+    index: integer,
+    size: integer,
+    owner: integer
+): nil
+    assert(
+        proof.op == at and proof.index == index and proof.owner == owner,
+        "bounds proof identifies the wrong operation"
+    )
+    local lo, hi = range(s, index)
+    assert(lo >= proof.lower and proof.lower >= 0, "unproved nonnegative index")
+    assert(hi <= proof.upper, "unproved index upper bound")
+    assert(proof.length == size and s.length[size] == owner, "bounds proof requires the current array length")
+    local sizeLo = range(s, size)
+    assert(proof.minimumLength <= sizeLo)
+    if proof.relational then
+        assert((s.below[index] or 0) & ownerBit(owner) ~= 0, "unproved index-to-length relation")
+    else
+        assert(proof.upper < proof.minimumLength, "unproved index below minimum length")
+    end
+end
+
+local function operate(s: State, b: rows.Body, arrays: {integer}, facts: bounds.Facts, at: integer): nil
+    local op = b.operations[at]
+    local k, v, x, y = op.kind, op.result, op.x, op.y
+    local proof, safe = facts.removed[at], facts.safe[at]
+    assert(not proof or k == flow.BOUNDS, "bounds proof for a different opcode")
+    assert(not safe or k == flow.ADD or k == flow.SUB, "overflow proof for a different opcode")
+    if v >= 0 and k ~= ir.BRANCH and k ~= control.JUMP and k ~= ir.RETURN then
+        forget(s, v)
+    end
+    if k == ir.CONSTANT then
+        local n = b.numbers[at]
+        setRange(s, v, n, n)
+    elseif k == flow.ADD or k == flow.SUB then
+        local xl, xh = range(s, x)
+        local yl, yh = range(s, y)
+        local subtract = k == flow.SUB
+        local lo, loFits = endpoint(xl, subtract and yh or yl, subtract)
+        local hi, hiFits = endpoint(xh, subtract and yl or yh, subtract)
+        assert(not safe or loFits and hiFits, "unproved overflow safety at operation " .. tostring(at))
+        setRange(s, v, lo, hi)
+    elseif k == flow.LIST or k == flow.CLEAR then
+        local owner = b.numbers[at]
+        local n = k == flow.LIST and arrays[owner] or 0
+        invalidate(s, owner)
+        setRange(s, -owner, n, n)
+    elseif k == flow.LENGTH then
+        local owner = b.numbers[at]
+        local lo, hi = range(s, -owner)
+        setRange(s, v, math.max(lo, 0), math.min(hi, arrays[owner]))
+        s.length[v] = owner
+    elseif k == ir.CALL then
+        for owner, capacity in ipairs(arrays) do
+            invalidate(s, owner)
+            setRange(s, -owner, 0, capacity)
+        end
+    elseif k == flow.BOUNDS then
+        local owner = b.numbers[at]
+        if proof then
+            checkRemoval(s, proof, at, x, y, owner)
+        end
+        local _, hi = range(s, y)
+        local ceiling = endpoint(hi, 1, true)
+        constrain(s, x, 0, ceiling)
+        if s.length[y] == owner then
+            recordBelow(s, x, owner)
+        end
+    elseif k == flow.ASSERT then
+        compare(s, b.names[at], x, y)
+    end
+end
+
+local function checkEdge(g: control.Graph, entries: {State}, before: State, at: integer, n: integer): nil
+    local b = g.body
+    local op = b.operations[at]
+    local out = copy(before)
+    if op.kind == ir.BRANCH then
+        local test = b.operations[at - 1]
+        assert(test.kind == ir.COMPARE and test.result == op.x)
+        local name = b.names[at - 1]
+        if n == 2 then
+            name = name == "lt" and "ge" or "ne"
+        end
+        compare(out, name, test.x, test.y)
+    end
+    local edge = op.y + n
+    local target = b.edges[edge] + 1
+    -- Read every argument before rebinding any parameter. Backedges can
+    -- carry old parameter values in a different order.
+    local passed = copy(out)
+    local arguments = g.arguments[edge]
+    for j, param in ipairs(g.parameters[target]) do
+        local arg = arguments[j]
+        passed.lo[param], passed.hi[param] = range(out, arg)
+        passed.length[param] = nil
+        if owner = out.length[arg] then
+            passed.length[param] = owner
+        end
+        passed.below[param] = out.below[arg] or 0
+    end
+    imply(passed, entries[target], target)
+end
+
+export function check(g: control.Graph, facts: bounds.Facts): nil
+    local b = g.body
+    local leaves: ir.Signatures = {}
+    for at, op in ipairs(b.operations) do
+        if op.kind == ir.CALL then
+            leaves[b.names[at]] = 1
+        end
+    end
+    control.verify(g, leaves)
+    for at in pairs(facts.removed) do
+        assert(not facts.exhausted and at >= 1 and at <= #b.operations, "invalid bounds proof location")
+    end
+    for at, safe in pairs(facts.safe) do
+        assert(not safe or not facts.exhausted and at >= 1 and at <= #b.operations, "invalid overflow proof location")
+    end
+    local arrays = g.arrays or {}
+    if facts.exhausted then
+        assert(next(facts.removed) == nil and next(facts.safe) == nil)
+        return
+    end
+    assert(not g.waits and #facts.entries == #b.blocks)
+    local abi = empty()
+    for owner, capacity in ipairs(arrays) do
+        setRange(abi, -owner, 0, capacity)
+    end
+    imply(abi, facts.entries[1], 1)
+    for id, block in ipairs(b.blocks) do
+        local s = copy(facts.entries[id])
+        local last = block.first + block.count
+        for at = block.first + 1, last do
+            operate(s, b, arrays, facts, at)
+        end
+        local k = b.operations[last].kind
+        if k == ir.BRANCH or k == control.JUMP then
+            checkEdge(g, facts.entries, s, last, 1)
+        end
+        if k == ir.BRANCH then
+            checkEdge(g, facts.entries, s, last, 2)
+        end
+    end
+end

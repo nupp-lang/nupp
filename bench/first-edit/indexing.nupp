@@ -1,0 +1,198 @@
+-- Differential checks for native array indexing on Darwin. Set INDEX_TIMINGS
+-- to repeat a full array loop inside each linked executable and time it.
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.store
+import compiler.edit.task
+
+const program = [[
+export function walk(x: i64, y: i64): i64
+    local cells: Array<i64> = {8, 7, 6, 5, 4, 3, 2, 1}
+    local i = 0
+    local result = 0
+    while i < #cells do
+        cells[i] = i
+        result = cells[i]
+        i += 1
+    end
+    return result
+end
+
+export function identity(x: i64): i64
+    return x
+end
+
+export function update(x: i64, y: i64): i64
+    local cells: Array<i64> = {1, 2}
+    local separate: Array<i64> = {3, 4}
+    local alias = cells
+    alias[x] = y
+    local index = identity(x)
+    local sentinel = separate[1]
+    local result = sentinel
+    if sentinel == 4 then
+        result = cells[index]
+    end
+    return result
+end
+
+export function cleared(x: i64, y: i64): i64
+    local cells: Array<i64> = {x, y}
+    local alias = cells
+    alias:clear()
+    return #cells
+end
+
+export function afterClear(x: i64, y: i64): i64
+    local cells: Array<i64> = {x, y}
+    local alias = cells
+    alias:clear()
+    return cells[x]
+end
+
+export function shrink(x: i64, y: i64): i64
+    local xs: Array<i64> = {x, y}
+    local alias = xs
+    local i = 0
+    local out = 0
+    while i < #xs do
+        alias:clear()
+        out = xs[i]
+        i += 1
+    end
+    return out
+end
+
+export function mixed(x: i64, y: i64): i64
+    local cells: Array<i64> = {x, y}
+    local next = x + 1
+    assert(x >= y)
+    return cells[next]
+end
+
+export function relations(x: i64, y: i64): i64
+    assert(x ~= y)
+    assert(x < y)
+    assert(x == 0)
+    return y
+end
+]]
+
+local function record(result: integer, status: integer, site: integer): string
+    return binary.wide(result) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site)
+end
+
+local function launch(path: string, expected: string): number
+    local start = os.monotonic()
+    assert(os.execute(path .. " > " .. path .. ".out") == 0, path)
+    local elapsed = os.monotonic() - start
+    assert(link.read(path .. ".out") == expected, path)
+
+    return elapsed
+end
+
+local function validate(path: string, revision: session.Revision): nil
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function check(name: string, x: integer, y: integer, result: integer, status: integer, marker: string?): nil
+        local site: integer = 0
+        if marker then
+            local first = assert(program:find("export function " .. name .. "(", 1, true))
+            site = assert(program:find(marker, first, true)) - first + 1
+        end
+        probes[#probes + 1] = {name = name, x = x, y = y, report = true, mode = "finish"}
+        expected ..= record(result, status, site)
+    end
+
+    local function run(group: string): nil
+        local exe = link.update(path .. "_" .. group, revision, probes, nil)
+        link.verify(exe)
+        launch(exe.path, expected)
+        probes, expected = {}, ""
+    end
+
+    check("walk", 0, 0, 7, task.DONE)
+    check("update", 0, math.mininteger, math.mininteger, task.DONE)
+    check("update", 1, math.maxinteger, math.maxinteger, task.DONE)
+    check("update", -1, 0, 0, task.BOUNDS, "[x]")
+    check("update", 2, 0, 0, task.BOUNDS, "[x]")
+    check("update", math.mininteger, 0, 0, task.BOUNDS, "[x]")
+    check("update", math.maxinteger, 0, 0, task.BOUNDS, "[x]")
+    check("cleared", 1, 9, 0, task.DONE)
+    check("afterClear", 0, 9, 0, task.BOUNDS, "[x]")
+    run("arrays")
+    check("mixed", 0, -1, -1, task.DONE)
+    check("mixed", math.maxinteger, 0, 0, task.OVERFLOW, "+ 1")
+    check("mixed", math.mininteger, 0, 0, task.ASSERTION, "assert")
+    check("mixed", 1, 0, 0, task.BOUNDS, "[next]")
+    check("relations", 0, math.maxinteger, math.maxinteger, task.DONE)
+    check("relations", math.maxinteger, math.maxinteger, 0, task.ASSERTION, "assert(x ~=")
+    check("relations", math.maxinteger, math.mininteger, 0, task.ASSERTION, "assert(x <")
+    check("relations", math.mininteger, math.maxinteger, 0, task.ASSERTION, "assert(x ==")
+
+    check("shrink", 0, 1, 0, task.BOUNDS, "[i]")
+    run("guards")
+end
+
+local function compileTimes(target: native.Target, share: boolean, mode: string): nil
+    local edited = program:gsub("8, 7, 6", "9, 7, 6")
+    for round = 0, 5 do
+        local cache = store.new()
+        local start = os.monotonic()
+        local cold = session.compile(program, target, cache, nil, share, 1)
+        local built = os.monotonic()
+        local change = session.compile(edited, target, cache, cold, share, 1)
+        local patched = os.monotonic()
+        local undo = session.compile(program, target, cache, change, share, 1)
+        local stop = os.monotonic()
+        assert(#cold.checked == 8 and #change.checked == 1 and #undo.checked == 0)
+        assert(undo.entries[1].code == cold.entries[1].code)
+        if round > 0 then
+            print("compile", target, mode, round, built - start, patched - built, stop - patched)
+        end
+    end
+end
+
+local function measure(target: native.Target): nil
+    local prefix = ".nupp/indexing_" .. target
+    local paths: {string} = {}
+    local timings = os.getenv("INDEX_TIMINGS") ~= nil
+    local iterations: integer = 2000000
+    for i, share in ipairs({false, true}) do
+        local revision = session.compile(program, target, store.new(), nil, share)
+        local mode = share and "proved" or "checked"
+        local path = prefix .. "_" .. mode
+        validate(path, revision)
+        for _, entry in ipairs(revision.entries) do
+            print("size", target, mode, entry.name, #entry.code)
+        end
+        if timings then
+            compileTimes(target, share, mode)
+            local probes: {
+                macho.Probe
+            } = {{name = "walk", x = 0, y = 0, report = true, mode = "finish", iterations = iterations}}
+            local exe = link.update(path .. "_timed", revision, probes, nil)
+            link.verify(exe)
+            paths[i] = exe.path
+        end
+    end
+    if timings then
+        local expected = record(7, task.DONE, 0)
+        for round = 0, 5 do
+            for j = 0, 1 do
+                local i = (j + round) % 2 + 1
+                local elapsed = launch(paths[i], expected)
+                if round > 0 then
+                    print("run", target, i == 1 and "checked" or "proved", round, elapsed, iterations)
+                end
+            end
+        end
+    end
+end
+
+measure("arm64")
+measure("x86_64")

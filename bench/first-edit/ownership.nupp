@@ -27,7 +27,7 @@ end]]
 local labels = {"original", "scalar", "data"}
 
 local function measure(target: native.Target, input: string, label: string, probes: {macho.Probe}, forks: integer): nil
-    local b = flow.lower(source.parse(input)[1])
+    local b = flow.refine(flow.lower(source.parse(input)[1]))
     local plan = assert(cleanup.analyze(b, false, 8192))
     local reference = ""
     for _, p in ipairs(probes) do

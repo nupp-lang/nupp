@@ -15,8 +15,14 @@ import compiler.edit.resumecode
 
 const word = binary.word
 const byte = string.char
-const FAILURE = -1
 const FINISH = -2
+const FAILURE = -100
+const FAILURE_SITE = -2000
+
+local type Failure = {
+    site: integer,
+    status: integer
+}
 
 const stack = resumecode.stack
 
@@ -89,11 +95,12 @@ local function arithmetic(arm: boolean, ins: machine.Instruction, step: allocati
     local right = n == nil and register(arm, step.right) or 0
     if arm then
         local dst = ins.result >= 0 and register(arm, step.dst) or 31
-        local fields = (left << 5) | dst
+        local flags = (ins.site > 0 or ins.result < 0) and 0x20000000 or 0
+        local fields = flags | (left << 5) | dst
         if n ~= nil then
-            return word((add and 0xb1000000 or 0xf1000000) | (n << 10) | fields)
+            return word((add and 0x91000000 or 0xd1000000) | (n << 10) | fields)
         end
-        return word((add and 0xab000000 or 0xeb000000) | (right << 16) | fields)
+        return word((add and 0x8b000000 or 0xcb000000) | (right << 16) | fields)
     end
     if n ~= nil then
         return byte(rex(0, left), 0x83, (add and 0xc0 or ins.kind == flow.SUB and 0xe8 or 0xf8) + (left & 7), n & 255)
@@ -104,6 +111,41 @@ local function arithmetic(arm: boolean, ins: machine.Instruction, step: allocati
         add and 0x01 or ins.kind == flow.SUB and 0x29 or 0x39,
         0xc0 + (right & 7) * 8 + (left & 7)
     )
+end
+
+-- The length precedes the cells, and neither can alias a spill.
+local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instruction, step: allocation.Step): string
+    local arm = f.target == "arm64"
+    local slot = p.arrays[ins.owner]
+    if ins.kind == flow.LENGTH then
+        return stack(arm, slot, register(arm, step.dst), true)
+    end
+    if ins.kind == flow.LIST or ins.kind == flow.CLEAR then
+        local length = ins.kind == flow.LIST and assert(f.graph.arrays)[ins.owner] or 0
+        local temp: integer = arm and 9 or 1
+
+        return native.load(f.target, temp, length) .. stack(arm, slot, temp, false)
+    end
+
+    local load = ins.kind == flow.LOAD
+    local index = register(arm, step.left)
+    local value = register(arm, load and step.dst or step.right)
+    local offset = (slot + 1) * 8
+    if arm then
+        -- x9 is outside the allocator's register set.
+        return word(
+            0x910003e9 | (offset << 10)
+        ) .. word((load and 0xf8607800 or 0xf8207800) | (index << 16) | (9 << 5) | value)
+    end
+    local prefix = 0x48 | ((value >> 3) << 2) | ((index >> 3) << 1)
+    local sib = 0xc4 + (index & 7) * 8
+
+    local op = load and 0x8b or 0x89
+    if offset < 128 then
+        return byte(prefix, op, 0x44 + (value & 7) * 8, sib, offset)
+    end
+
+    return byte(prefix, op, 0x84 + (value & 7) * 8, sib) .. word(offset)
 end
 
 -- Intern edge programs by destination and exact ordered moves. The
@@ -151,7 +193,11 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += transferFloor(p.edges[ins.edge], arm)
             elseif ins.kind == flow.ADD or ins.kind == flow.SUB then
                 -- Arithmetic, overflow branch and a distinct cold site.
-                size += arm and 12 or 10
+                size += ins.site > 0 and (arm and 12 or 10) or (arm and 4 or 3)
+            elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
+                size += arm and 8 or 5
+            elseif ins.owner > 0 then
+                size += arm and 4 or 5
             elseif ins.kind == ir.CALL then
                 size += arm and 8 or 10
             elseif ins.kind == ir.RETURN then
@@ -184,7 +230,7 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
         end
     end
     local parts: {string}, patches: {native.Patch}, labels: {[integer]: integer} = {enter}, {}, {}
-    local sites: {integer}, split: {integer}, shared: {[integer]: integer} = {}, {}, {}
+    local failures: {Failure}, split: {integer}, shared: {[integer]: integer} = {}, {}, {}
     local edges = f.graph.body.edges
     local index = cons.new({left = capacity.WORK}, false)
     local tests: integer, branches: integer = 0, 0
@@ -199,6 +245,11 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
         ] = {index = #parts + 1, to = to, order = order, invert = invert, callee = callee, call = callee ~= ""}
         put(string.rep("\0", arm and 4 or (callee == "" and 2 or 5)))
         branches += 1
+    end
+
+    local function guard(ins: machine.Instruction, status: integer, order: string, invert: boolean): nil
+        failures[#failures + 1] = {site = ins.site, status = status}
+        patch(FAILURE_SITE - #failures, order, invert, "")
     end
 
     local function target(e: integer): integer
@@ -245,9 +296,17 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
             local step = p.blocks[id][j]
             put(moves(f, step.moves))
             if ins.kind == flow.ADD or ins.kind == flow.SUB then
-                sites[#sites + 1] = ins.site
                 put(arithmetic(arm, ins, step))
-                patch(FINISH - #sites, "overflow", false, "")
+                if ins.site > 0 then
+                    guard(ins, task.OVERFLOW, "overflow", false)
+                end
+            elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
+                tests += 1
+                put(arithmetic(arm, ins, step))
+                local bounds = ins.kind == flow.BOUNDS
+                guard(ins, bounds and task.BOUNDS or task.ASSERTION, ins.name, not bounds)
+            elseif ins.owner > 0 then
+                put(array(f, p, ins, step))
             elseif ins.kind == ir.CALL then
                 if not arm then
                     put(byte(0x48, 0x89, 0xc7))
@@ -298,18 +357,31 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     if writer then
         resumecode.exits(writer)
     end
-    for i, site in ipairs(sites) do
-        labels[FINISH - i] = #parts + 1
-        put(native.load(f.target, 0, site))
-        if i < #sites then
-            patch(FAILURE, "", false, "")
-        end
+    local lastStatus: integer = 0
+    for _, fail in ipairs(failures) do
+        lastStatus = math.max(lastStatus, fail.status)
     end
-    if #sites > 0 then
-        labels[FAILURE] = #parts + 1
-        put(arm and word(0xf9001040) or byte(0x48, 0x89, 0x42, 32))
-        put(native.load(f.target, 0, 0))
-        put(native.load(f.target, arm and 1 or 6, task.OVERFLOW))
+    for _, status in ipairs({task.OVERFLOW, task.BOUNDS, task.ASSERTION}) do
+        local previous = false
+        for i, fail in ipairs(failures) do
+            if fail.status == status then
+                if previous then
+                    patch(FAILURE - status, "", false, "")
+                end
+                labels[FAILURE_SITE - i] = #parts + 1
+                put(native.load(f.target, 0, fail.site))
+                previous = true
+            end
+        end
+        if previous then
+            labels[FAILURE - status] = #parts + 1
+            put(arm and word(0xf9001040) or byte(0x48, 0x89, 0x42, 32))
+            put(native.load(f.target, 0, 0))
+            put(native.load(f.target, arm and 1 or 6, status))
+            if status < lastStatus then
+                patch(FINISH, "", false, "")
+            end
+        end
     end
     labels[FINISH] = #parts + 1
     put(arm and binary.words({0xf9000c40, 0xf9000041}) or byte(0x48, 0x89, 0x42, 24, 0x48, 0x89, 0x32))

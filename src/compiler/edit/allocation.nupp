@@ -1,6 +1,7 @@
 -- Locations 0..32 name private stack words. Higher IDs name registers. A and B are the
 -- two allocatable registers. Smaller negative numbers name rematerializations.
 import compiler.edit.coloring
+import compiler.edit.flow
 import compiler.edit.recovery
 import compiler.edit.ir
 import compiler.edit.machine
@@ -25,6 +26,7 @@ export type Plan = {
     saved: integer,
     homes: coloring.Homes?,
     bytes: integer,
+    arrays: {integer},
     layout: recovery.Layout?
 }
 
@@ -157,7 +159,7 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
         if ins.result >= 0 then
             local result = home(p, ins.result)
             dst = (ins.kind == ir.CALL or result < coloring.FIRST) and A or result
-            if f.target == "x86_64" and left ~= dst then
+            if f.target == "x86_64" and (ins.kind == flow.ADD or ins.kind == flow.SUB) and left ~= dst then
                 -- Preserve the second input before establishing the tie.
                 if right == dst then
                     move(p, moves, right, B)
@@ -177,7 +179,7 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
 end
 
 export function allocate(f: machine.Function, registers: integer?): Plan
-    local p: Plan = {blocks = {}, edges = {}, words = 0, bytes = 0, saved = 0}
+    local p: Plan = {blocks = {}, edges = {}, words = 0, bytes = 0, saved = 0, arrays = {}}
     if registers ~= nil then
         p.homes, p.saved = coloring.assign(f, registers)
     end
@@ -188,7 +190,12 @@ export function allocate(f: machine.Function, registers: integer?): Plan
         p.edges[e] = parallel(f, p, e)
     end
     -- Save the caller's logical frame pointer outside the spill area.
-    p.bytes = ((p.words + p.saved + (f.facts.calls and 1 or 0) + 1) // 2) * 16
+    local words = p.words + p.saved + (f.facts.calls and 1 or 0)
+    for owner, length in ipairs(f.graph.arrays or {}) do
+        p.arrays[owner] = words
+        words += 1 + length
+    end
+    p.bytes = ((words + 1) // 2) * 16
 
     return p
 end
