@@ -2,8 +2,7 @@
 # Provisions the native prerequisites Nupp builds against.
 #
 # Nupp asks for a C and a C++ compiler. Everything else it needs -- the VM
-# runtimes, the stage-zero image its first build starts from, and LuaRocks with
-# the LuaJIT it runs on for project rock dependencies -- is fetched here from a
+# runtimes and the stage-zero image its first build starts from -- is fetched here from a
 # pinned source, verified against a digest, built with that compiler pair, and
 # cached.
 #
@@ -11,7 +10,7 @@
 # answers with the prefix it was installed under, so a caller composes paths
 # rather than knowing the layout:
 #
-#     scripts/toolchain luajit          # -> /path/to/.nupp-cache/toolchain/<key>/luajit
+#     scripts/toolchain stage0-seed     # -> /path/to/.nupp-cache/toolchain/core-seed/<digest>
 #     scripts/toolchain --all           # everything, quietly, for a cache warm
 #
 # Building is idempotent and cached: the second call is a directory test. The
@@ -44,13 +43,13 @@ usage: scripts/toolchain COMPONENT...
        scripts/toolchain --all
        scripts/toolchain --prefix
 
-Components: luajit luarocks uncrustify stage0-image stage0-seed core-seed xmlts
+Components: uncrustify stage0-image stage0-seed core-seed xmlts
             yaml-test-suite
             core-seed-install ARCHIVE SHA256
             archive DIRECTORY OUTPUT
 
 Prints the install prefix of each component named, building it first when it is
-not already cached. --all prepares LuaJIT, LuaRocks and the pinned core seed.
+not already cached. --all prepares the pinned core seed.
 --prefix prints the cache directory without building anything.
 
 Environment:
@@ -91,7 +90,7 @@ CC=${NUPP_CC:-}
 CXX=${NUPP_CXX:-}
 case "$PLATFORM" in
     # This driver uses the dependencies' GNU make builds. The hosted Windows
-    # clang targets MSVC, where LuaJIT's makefile asks its linker for Unix
+    # clang targets MSVC, where such a makefile asks its linker for Unix
     # libraries such as `-lm`; the MinGW pair is the compatible default.
     windows)
         [ -n "$CC" ] || CC=$(probe gcc cc clang) \
@@ -151,7 +150,7 @@ pins_digest() {
 # --- where things go --------------------------------------------------------
 
 # Beside the repository's common git directory, so every worktree of this
-# checkout shares one build of LuaJIT rather than each paying for its own. A
+# checkout shares one cache rather than each paying for its own. A
 # source archive with no git metadata falls back to the checkout.
 if [ -n "${NUPP_TOOLCHAIN_DIR:-}" ]; then
     CACHE=$NUPP_TOOLCHAIN_DIR
@@ -180,7 +179,6 @@ key_material() {
     "$CXX" --version 2>&1 | head -n 2 || true
     printf '%s %s\n' "$UNAME" "$(uname -m 2>/dev/null || echo unknown)"
     sha256 "$ROOT/scripts/toolchain"
-    sha256 "$ROOT/scripts/patches/luajit.patch"
     pins_digest
 }
 KEY=$(key_material | sha256_stdin | cut -c1-16)
@@ -358,7 +356,7 @@ yaml_test_suite() {
 # release's root CLI image, which a cold checkout runs on a runtime built from
 # its own sources to lower them into a VM compiler (`scripts/vm-cli build
 # --seed-image`). It is published as an asset of that release and fetched here
-# the way every other pinned source is. Unlike LuaJIT it is neither built nor
+# the way every other pinned source is. It is neither built nor
 # platform-specific, so it is cached by its own digest rather than under the
 # compiler-pair key, and every worktree of every checkout on this machine that
 # pins the same release shares the one copy. The pin says why the digest is of
@@ -586,24 +584,6 @@ core_seed() {
     core_seed_install "$seed_file" "$seed_sha"
 }
 
-# --- notices ----------------------------------------------------------------
-
-# Each of these is MIT, and MIT asks that its notice travel with the copies. The
-# sources are fetched rather than committed, so the only copy this repository
-# ships is the one in `notices` -- and a copy that has drifted from the
-# source it claims to reproduce is a false statement about what was distributed.
-# Bumping a pin fails here until the notice beside it is updated too.
-verify_notice() {
-    noticeSource=$1 notice=$2
-    committed="$ROOT/notices/$notice"
-    [ -f "$noticeSource" ] \
-        || die "the pinned source has no $noticeSource to check $notice against"
-    [ -f "$committed" ] || die "notices/$notice is missing"
-    if ! cmp -s "$noticeSource" "$committed"; then
-        die "notices/$notice is not what $noticeSource says any more. Copy it across: the pinned source is what is distributed, and the notice beside it is what says so."
-    fi
-}
-
 # --- one build at a time ----------------------------------------------------
 
 # Two commands wanting the same component start together often enough -- a test
@@ -660,194 +640,6 @@ take_lock() {
 }
 
 # --- components -------------------------------------------------------------
-
-# The receipt the install leaves beside the interpreter.
-luajit_receipt() {
-    cksum < "$ROOT/scripts/patches/luajit.patch"
-    cksum < "$1/bin/luajit"
-}
-
-# Finished and still what was installed. The marker alone was believed, so an
-# interpreter damaged afterwards was handed to every command, which the kernel
-# then killed before it printed anything.
-luajit_intact() {
-    [ -f "$1/.complete" ] && [ -f "$1/.nupp-runtime-patch" ] || return 1
-    [ "$(luajit_receipt "$1" 2>/dev/null)" = "$(cat "$1/.nupp-runtime-patch")" ]
-}
-
-build_luajit() {
-    out="$PREFIX/luajit"
-    take_lock luajit "$out/.complete" || return 0
-    luajit_intact "$out" && { release_lock; return 0; }
-    [ -f "$out/.complete" ] && note "the cached LuaJIT is not what was installed; building it again"
-
-    directory=$(expand_pin "$LUAJIT_DIRECTORY")
-    url=$(expand_pin "$LUAJIT_URL")
-    luajit_source=$(source_tree "$directory" "$url" "$LUAJIT_SHA256" "$LUAJIT_MARKER")
-    verify_notice "$luajit_source/COPYRIGHT" LuaJIT-COPYRIGHT.txt
-
-    # Shared verified sources are immutable inputs. Patch and compile a fresh
-    # private copy, so another compiler key cannot observe either change.
-    luajit_build="$PREFIX/.luajit-source"
-    rm -rf "$luajit_build"
-    mkdir -p "$luajit_build"
-    cp -R "$luajit_source/." "$luajit_build/"
-    patch -f -p1 -d "$luajit_build" < "$ROOT/scripts/patches/luajit.patch" >&2
-    tree=$luajit_build
-
-    note "building LuaJIT with $CC"
-    rm -rf "$out"
-    # LuaJIT bakes its module search paths in at compile time, so the prefix has
-    # to be the one it is installed under rather than one it is copied to. It
-    # also refuses to guess an Apple deployment target, preferring to stop over
-    # producing something that runs here and nowhere else.
-    if [ "$PLATFORM" = darwin ] && [ -z "${MACOSX_DEPLOYMENT_TARGET:-}" ]; then
-        case "$(uname -m 2>/dev/null)" in
-            x86_64) MACOSX_DEPLOYMENT_TARGET=10.14 ;;
-            *)      MACOSX_DEPLOYMENT_TARGET=11.0 ;;
-        esac
-        export MACOSX_DEPLOYMENT_TARGET
-    fi
-    "$MAKE" -C "$tree" clean >/dev/null 2>&1 || true
-    "$MAKE" -C "$tree" PREFIX="$out" CC="$CC" HOST_CC="$CC" XCFLAGS=-fPIC >&2
-    "$MAKE" -C "$tree" PREFIX="$out" install >&2
-
-    # LuaJIT's top-level install recipe only knows the Unix artifact names.
-    # Its Windows build is deliberately dynamic so C modules bind to the same
-    # VM as the interpreter, but that leaves lua51.dll and its import library
-    # in the source tree. Stage both, then make the static archive separately:
-    # standalone Nupp hosts carry their VM and cannot depend on a sibling DLL.
-    if [ "$PLATFORM" = windows ]; then
-        [ -f "$tree/src/lua51.dll" ] \
-            || die "LuaJIT's Windows build produced no lua51.dll"
-        [ -f "$tree/src/libluajit-5.1.dll.a" ] \
-            || die "LuaJIT's Windows build produced no import library"
-        cp "$tree/src/lua51.dll" "$out/bin/lua51.dll"
-        cp "$tree/src/luajit.exe" "$out/bin/luajit.exe"
-        cp "$tree/src/libluajit-5.1.dll.a" \
-            "$out/lib/libluajit-5.1.dll.a"
-        cp "$tree/src/libluajit-5.1.dll.a" \
-            "$out/lib/liblua51.a"
-
-        "$MAKE" -C "$tree" clean >/dev/null 2>&1 || true
-        "$MAKE" -C "$tree" PREFIX="$out" CC="$CC" HOST_CC="$CC" \
-            XCFLAGS=-fPIC BUILDMODE=static >&2
-        [ -f "$tree/src/libluajit.a" ] \
-            || die "LuaJIT's Windows static build produced no archive"
-        cp "$tree/src/libluajit.a" "$out/lib/libluajit-5.1.a"
-
-        # The same Unix-only install recipe leaves the interpreter's own Lua
-        # modules behind. `jit.vmdef` is what the bytecode reader loads and
-        # `jit.zone` is what the profiler does, so without them every question
-        # about a trace answered "module not found" rather than answering.
-        #
-        # Beside the executable, because that is where this interpreter looks:
-        # the Unix build compiles in a prefix and finds `share/luajit-2.1`, and
-        # the Windows one searches `<exedir>\lua\?.lua`. Staged under the
-        # prefix as well, for anything reading the tree rather than running it.
-        for jit_dir in "$out/bin/lua/jit" "$out/share/luajit-2.1/jit"; do
-            mkdir -p "$jit_dir"
-            cp "$tree/src/jit/"*.lua "$jit_dir/"
-            [ -f "$jit_dir/vmdef.lua" ] \
-                || die "LuaJIT's Windows build staged no jit/vmdef.lua"
-        done
-    else
-        # The prefix baked in above is for this interpreter. The static archive
-        # is what a host carries into every stamped binary, where the prefix
-        # named this machine's cache in package.path -- a directory no user of
-        # a released nupp has, and different bytes from every other checkout.
-        # Build the archive with LuaJIT's stock paths instead; the host preloads
-        # the jit.* modules it needs.
-        "$MAKE" -C "$tree" clean >/dev/null 2>&1 || true
-        "$MAKE" -C "$tree" PREFIX=/usr/local CC="$CC" HOST_CC="$CC" XCFLAGS=-fPIC >&2
-        [ -f "$tree/src/libluajit.a" ] \
-            || die "LuaJIT's static build produced no archive"
-        cp "$tree/src/libluajit.a" "$out/lib/libluajit-5.1.a"
-    fi
-
-    # `luajit` itself is a versioned name plus a symlink upstream only makes on
-    # some platforms, and everything here runs the plain one.
-    if [ ! -x "$out/bin/luajit" ]; then
-        for candidate in "$out"/bin/luajit-*; do
-            [ -x "$candidate" ] || continue
-            ln -sf "$(basename "$candidate")" "$out/bin/luajit"
-            break
-        done
-    fi
-    [ -x "$out/bin/luajit" ] || die "LuaJIT installed no interpreter under $out/bin"
-
-    # Where the headers landed, which is a versioned directory, said once here so
-    # nothing downstream has to know the version.
-    include=$(find "$out/include" -maxdepth 1 -type d -name 'luajit-*' | head -n 1)
-    [ -n "$include" ] || include="$out/include"
-    native_path "$include" > "$out/.include"
-    luajit_receipt "$out" > "$out/.nupp-runtime-patch"
-    rm -rf "$luajit_build"
-    printf 'done\n' > "$out/.complete"
-    release_lock
-}
-
-luajit_include() {
-    build_luajit
-    cat "$PREFIX/luajit/.include"
-}
-
-build_luarocks() {
-    out="$PREFIX/luarocks"
-    luajit=$(build_luajit; printf '%s' "$PREFIX/luajit")
-    include=$(cat "$luajit/.include")
-    take_lock luarocks "$out/.complete" || return 0
-    [ -f "$out/.complete" ] && { release_lock; return 0; }
-
-    directory=$(expand_pin "$LUAROCKS_DIRECTORY")
-    url=$(expand_pin "$LUAROCKS_URL")
-    tree=$(source_tree "$directory" "$url" "$LUAROCKS_SHA256" "$LUAROCKS_MARKER")
-
-    note "installing LuaRocks"
-    rm -rf "$out"
-    if [ "$PLATFORM" = windows ]; then
-        outWindows=$(cygpath -w "$out")
-        rocksWindows=$(cygpath -w "$ROOT/.rocks")
-        binWindows=$(cygpath -w "$luajit/bin")
-        includeWindows=$(cygpath -w "$include")
-        libWindows=$(cygpath -w "$luajit/lib")
-        # Git Bash otherwise rewrites switches such as /P and /TREE as paths
-        # before the batch installer sees them.
-        (cd "$tree" && MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c call install.bat \
-            /P "$outWindows" /TREE "$rocksWindows" \
-            /LV 5.1 /INC "$includeWindows" /LIB "$libWindows" \
-            /BIN "$binWindows" /MW /Q /F /NOREG /NOADMIN \
-            /FORCECONFIG) >&2
-    else
-        (cd "$tree" && ./configure \
-            --prefix="$out" \
-            --rocks-tree="$ROOT/.rocks" \
-            --lua-version=5.1 \
-            --with-lua-bin="$luajit/bin" \
-            --with-lua-include="$include" \
-            --with-lua-lib="$luajit/lib" \
-            --with-lua-interpreter=luajit \
-            --force-config && "$MAKE" install) >&2
-        if [ "$PLATFORM" = darwin ]; then
-            # LuaRocks takes the first 32 hex characters from the checker's
-            # output. OpenSSL prints the filename first, so commit-hash archive
-            # names are mistaken for their digest. BSD md5's quiet form prints
-            # only the digest, regardless of the filename.
-            cat >> "$out/etc/luarocks/config-5.1.lua" <<'EOF'
-variables = variables or {}
-variables.MD5SUM = "/sbin/md5 -q"
-EOF
-        fi
-    fi
-    case "$PLATFORM" in
-        windows) executable="$out/luarocks.bat" ;;
-        *) executable="$out/bin/luarocks" ;;
-    esac
-    [ -f "$executable" ] || die "LuaRocks installed no executable under $out"
-    native_path "$executable" > "$out/.executable"
-    printf 'done\n' > "$out/.complete"
-    release_lock
-}
 
 # Uncrustify is a formatter, so what it writes depends on its release and
 # nothing else: it is cached by the pinned archive's digest and the host, like
@@ -934,8 +726,6 @@ deterministic_archive() {
 case "$1" in
     --prefix) native_path "$PREFIX"; exit 0 ;;
     --all)
-        build_luajit
-        build_luarocks
         core_seed >/dev/null
         exit 0
         ;;
@@ -960,8 +750,6 @@ esac
 
 for component in "$@"; do
     case "$component" in
-        luajit)   build_luajit;   native_path "$PREFIX/luajit" ;;
-        luarocks) build_luarocks; native_path "$PREFIX/luarocks" ;;
         uncrustify) build_uncrustify; cat "$(uncrustify_prefix)/.executable" ;;
         stage0-image) stage0_image ;;
         stage0-seed | core-seed) core_seed ;;

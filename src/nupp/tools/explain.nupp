@@ -192,25 +192,12 @@ local ENTRIES: {any} = {
         code = "NUPP0004",
         summary = "A tool the command depends on failed",
         rule = "Some commands hand part of their work to another program or "
-        .. "component: LuaRocks installs a dependency, a C "
-        .. "preprocessor reads a "
+        .. "component: a C preprocessor reads a "
         .. "header, a stage compiler rebuilds the compiler. When that step fails, "
         .. "the message carries what it said. The source may be fine; what failed "
         .. "is the step.",
         related = {"NUPP0002"},
         docs = "docs/reference/diagnostics.md#failures-outside-source",
-    },
-    {
-        code = "NUPP0005",
-        summary = "A type dependency's declaration file was not imported",
-        rule = "A `kind = \"types\"` dependency is somebody else's source, pinned "
-        .. "at a revision this project chose but did not write. A file in that tree "
-        .. "the importer cannot read, parse, or check is skipped and named here; the "
-        .. "declarations beside it are still imported, so one unreadable corner of an "
-        .. "API does not cost the project the rest of it. Pin a revision this "
-        .. "compiler can read, or report the construct that stopped it.",
-        related = {"NUPP1008", "NUPP1006"},
-        docs = "docs/learn/projects/integrations/luacats.md#recovery",
     },
     {
         code = "NUPP0006",
@@ -289,19 +276,9 @@ local ENTRIES: {any} = {
         summary = "The typed layer appears in a plain Lua file",
         rule = "A `.lua` file is Lua. The toolchain will require, build and run "
         .. "one unchanged, so typed Nupp syntax cannot be written into it. Rename "
-        .. "the file `.nupp` to mean it. Type comments are separate: recognized "
-        .. "LuaCATS, EmmyLua, and typed LuaDoc comments are always imported.",
+        .. "the file `.nupp` to mean it.",
         related = {"NUPP2105", "NUPP2106"},
         docs = "docs/reference/diagnostics.md#nupp1006",
-    },
-    {
-        code = "NUPP1008",
-        summary = "An annotated Lua type lost precision during import",
-        rule = "Type comments in a .lua file are always read. A malformed, "
-        .. "ambiguous, unsupported, or ownership-incomplete foreign type recovers "
-        .. "at the smallest affected position, usually as any, and checking continues.",
-        related = {"NUPP1006", "NUPP2101"},
-        docs = "docs/learn/projects/integrations/luacats.md#recovery",
     },
     {
         code = "NUPP2001",

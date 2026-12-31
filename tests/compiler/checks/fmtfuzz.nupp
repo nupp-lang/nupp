@@ -13,7 +13,7 @@
 --   * formatting is whitespace -- the output re-lexes to the input's tokens;
 --   * parsing the output returns the same syntax tree.
 --
--- `fmtfuzz.json` beside this is the check: `.github/scripts/run-compiler-check.lua`
+-- `fmtfuzz.json` beside this is the check: `.github/scripts/run-compiler-check.nupp`
 -- gives it 60 s and holds it to its floor of programs, and each program is a
 -- case of `budget.nupp`. The seed is fixed, so a run is reproducible and a failure is
 -- not a story about a machine somebody no longer has. Set NUPP_FMT_FUZZ_SEED to

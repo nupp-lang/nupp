@@ -38,13 +38,9 @@ if [ ! -s "$paths" ]; then
     echo "No changed paths; no checks selected."
     exit 0
 fi
-# The selector is plain Lua. Avoid starting a compiler solely to discover
-# that this change only needs the local validation driver.
-if command -v luajit >/dev/null 2>&1; then
-    luajit scripts/test-selection.lua "$paths" > "$selection"
-else
-    ./bin/nupp run scripts/test-selection.lua "$paths" > "$selection"
-fi
+# The selector runs on the pinned seed, so a change that only needs the
+# local validation driver builds no compiler to find that out.
+scripts/seed-run scripts/script.nupp scripts/test-selection.nupp "$paths" > "$selection"
 set --
 fixpoint=no
 while IFS= read -r obligation; do

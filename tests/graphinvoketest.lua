@@ -1,5 +1,4 @@
 local graph = require("nupp.compiler.vm.graph")
-local image = require("nupp.compiler.vm.graphimage")
 local regions = require("nupp.compiler.vm.regions")
 local program = require("nupp.compiler.vm.programgraph")
 local parser = require("nupp.compiler.syntax.parser")
@@ -468,7 +467,7 @@ function M.aSelfCallIsCheckedThroughItsOwnersSignature()
 end
 
 -- base-passes: the remaining consumers keep their refusals.
-function M.nativeGraphsTheImageAndTheGpuWalkRefuseAnInvoke()
+function M.nativeGraphsAndTheGpuWalkRefuseAnInvoke()
     local g, entry = fixture()
     local native = graph.newNative({"voidptr", "voidptr", "voidptr"}, "uint64", "leaf")
     native.blocks = g.blocks
@@ -478,28 +477,7 @@ function M.nativeGraphsTheImageAndTheGpuWalkRefuseAnInvoke()
         end,
         "invoke requires a guest graph"
     )
-    local original, result = entry.term, entry.term.result
-    entry.term.contract = nil -- The unsupported form must fail before generic validation.
-    refuses(
-        function()
-            image.encode({functions = {g}})
-        end,
-        "invoke requires a final-core image schema"
-    )
-    assert(entry.term == original and entry.term.result == result and #entry.term.args == 3)
-    local plain = graph.new(0)
-    plain.name = "plain"
-    graph.block(plain).term = {kind = "return", edges = {}}
-    local encoder = image.encoder()
-    encoder.add(plain)
-    refuses(
-        function()
-            encoder.add(g)
-        end,
-        "invoke requires a final-core image schema"
-    )
-    encoder.add(plain)
-    assert(encoder.finish({}) == image.encode({functions = {plain, plain}}))
+    entry.term.contract = nil
     refuses(
         function()
             regions.events(g)

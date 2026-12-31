@@ -1,0 +1,286 @@
+-- The door check: a change to a public surface Nupp ships names it, under
+-- the exact heading `## One-way doors` in the PR body or in a `Door:` bullet
+-- of a spec. It flags that something public changed; whether that is a
+-- one-way door stays with the author and review.
+
+import scripts.authorchecks.change
+import scripts.authorchecks.change.{Change, Context, Found, Line}
+
+--- A public change: what kind of surface, its name, and the file it is in.
+export type Door = {
+    kind: string,
+    name: string,
+    where: string
+}
+
+-- Names on `lines` (a diff's added or removed entries) that `pattern`
+-- captures, as a set.
+local function captured(lines: {Line}, pattern: string): {[string]: boolean}
+    local set: {[string]: boolean} = {}
+    for _, entry in ipairs(lines) do
+        -- `gmatch` reads a leading `^` as a plain character, so an anchored
+        -- pattern is matched once.
+        if pattern:sub(1, 1) == "^" then
+            local name = entry.text:match(pattern)
+            if name then
+                set[name] = true
+            end
+        else
+            for name in entry.text:gmatch(pattern) do
+                set[name] = true
+            end
+        end
+    end
+
+    return set
+end
+
+const OPCODES = "src/nupp/compiler/vm/corebytecode.nupp"
+const CALLS = "src/nupp/compiler/vm/corelibrary.nupp"
+
+local type Range = {
+    first: integer,
+    last: integer
+}
+
+-- How many times the plain `piece` stands in `text`.
+local function count(text: string, piece: string): integer
+    local n: integer, at: integer = 0, 1
+    while true do
+        local found = text:find(piece, at, true)
+        if not found then
+            return n
+        end
+        n, at = n + 1, found + #piece
+    end
+end
+
+-- The line ranges of each `*_SCHEMA = {` table in `lines`, by brace depth.
+local function schemaRanges(lines: {string}): {Range}
+    local ranges: {Range} = {}
+    local n: integer = 1
+    while n <= #lines do
+        if lines[n]:match("[%u_]+_SCHEMA%s*=%s*{") then
+            local depth: integer, stop: integer = 0, n
+            for k = n, #lines do
+                local code = lines[k]:gsub("\"[^\"]*\"", ""):gsub("%-%-.*$", "")
+                depth = depth + count(code, "{") - count(code, "}")
+                stop = k
+                if depth <= 0 then
+                    break
+                end
+            end
+            ranges[#ranges + 1] = {first = n, last = stop}
+            n = stop + 1
+        else
+            n = n + 1
+        end
+    end
+
+    return ranges
+end
+
+local function inRanges(ranges: {Range}, line: integer): boolean
+    for _, range in ipairs(ranges) do
+        if line >= range.first and line <= range.last then
+            return true
+        end
+    end
+
+    return false
+end
+
+const CODE: {[string]: boolean} = {nupp = true, lua = true, c = true, h = true, sh = true, py = true, mjs = true}
+
+local function isCode(path: string): boolean
+    local ext = path:match("%.(%w+)$")
+    if ext then
+        return CODE[ext] == true
+    end
+
+    return path:match("^scripts/") ~= nil or path:match("^bin/") ~= nil
+end
+
+-- The names `lines` export, with those `text` publishes.
+local function exported(lines: {Line}, text: string?): {[string]: boolean}
+    local set = change.publishedNames(text)
+    for _, entry in ipairs(lines) do
+        local name = change.exportName(entry.text)
+        if name then
+            set[name] = true
+        end
+    end
+
+    return set
+end
+
+const GETENV = "getenv%s*%(%s*[\"']([%w_]+)[\"']"
+
+--- The public changes in change `c`, each `{kind, name, where}`. `grep(name,
+--- ref)` says whether the tree at `ref` (nil for the head) reads env var
+--- `name`; `named(path)` whether docs/ or README.md names `path`.
+export function find(
+    c: Change,
+    grep: function(name: string, ref: string?): boolean,
+    named: function(path: string): boolean
+): {Door}
+    local out: {Door} = {}
+
+    local function add(kind: string, name: string, where: string): nil
+        out[#out + 1] = {kind = kind, name = name, where = where}
+    end
+
+    local envAdded: {[string]: string}, envRemoved: {[string]: string} = {}, {}
+    for _, file in ipairs(c.files) do
+        local path = (file.path or file.old) as string
+        if path == OPCODES or path == CALLS then
+            local pattern = path == OPCODES and "^%s*(%u[%w]*)%s*=%s*%d+" or "name%s*=%s*\"([%w_]+)\"%s*,%s*id%s*="
+            local names: {[string]: boolean} = {}
+            for name in pairs(captured(file.added, pattern)) do
+                names[name] = true
+            end
+            for name in pairs(captured(file.removed, pattern)) do
+                names[name] = true
+            end
+            local sorted: {string} = {}
+            for name in pairs(names) do
+                sorted[#sorted + 1] = name
+            end
+            table.sort(sorted)
+            for _, name in ipairs(sorted) do
+                add(path == OPCODES and "opcode" or "call id", name, path)
+            end
+        end
+        if not path:match("^tests/") and isCode(path) then
+            for name in pairs(captured(file.added, GETENV)) do
+                envAdded[name] = envAdded[name] or path
+            end
+            for name in pairs(captured(file.removed, GETENV)) do
+                envRemoved[name] = envRemoved[name] or path
+            end
+        end
+        if path:match("^src/") and not path:match("^src/nupp/") and path:match("%.nupp$") then
+            local headPath, basePath = file.path, file.old
+            local added = exported(file.added, headPath and c.head(headPath))
+            local removed = exported(file.removed, basePath and c.base(basePath))
+            for name in pairs(added) do
+                if not removed[name] then
+                    add("export", change.moduleName(headPath or path) .. "." .. name, path)
+                end
+            end
+            for name in pairs(removed) do
+                if not added[name] then
+                    add("export", change.moduleName(basePath or path) .. "." .. name, path)
+                end
+            end
+        end
+        if path:match("^src/nupp/tools/cli/[^/]+%.nupp$") then
+            local headPath, basePath = file.path, file.old
+            local headRanges = headPath and schemaRanges(change.lines(c.head(headPath) or "")) or {}
+            local baseRanges = basePath and schemaRanges(change.lines(c.base(basePath) or "")) or {}
+            local touched = false
+            for _, entry in ipairs(file.added) do
+                touched = touched or inRanges(headRanges, entry.line)
+            end
+            for _, entry in ipairs(file.removed) do
+                touched = touched or inRanges(baseRanges, entry.line)
+            end
+            if touched then
+                add("schema", path:match("([^/]+)%.nupp$") or "", path)
+            end
+        end
+        if file.status == "D" then
+            local old = file.old as string
+            if old:match("^bin/") or (old:match("^scripts/") and named(old)) then
+                add("removed script", old, old)
+            end
+        end
+    end
+    -- An env var counts only when the whole tree starts or stops reading it,
+    -- not when a read moves between files.
+    for name, where in pairs(envAdded) do
+        if not envRemoved[name] and not grep(name, c.mergeBase) then
+            add("environment variable", name, where)
+        end
+    end
+    for name, where in pairs(envRemoved) do
+        if not envAdded[name] and not grep(name, c.commit) then
+            add("environment variable", name, where)
+        end
+    end
+    table.sort(out, function(a: Door, b: Door): boolean
+        return a.kind .. a.name < b.kind .. b.name
+    end)
+
+    return out
+end
+
+--- Whether `body` has the exact `## One-way doors` heading.
+export function bodyNames(body: string?): boolean
+    for line in ((body or "") .. "\n"):gmatch("(.-)\r?\n") do
+        if line == "## One-way doors" then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- The Doors row.
+export function check(c: Change, ctx: Context): Found
+    local commit = c.commit
+
+    local function grep(name: string, ref: string?): boolean
+        local pattern = "getenv[[:space:]]*\\([[:space:]]*[\"']" .. name .. "[\"']"
+        local _, found, stopped = ctx.run(
+            "git grep -q -I -E " .. change.quote(pattern) .. (ref and " " .. change.quote(ref) or "") .. " -- ':!tests'"
+        )
+        -- A search the bound stopped says nothing, so the name is not flagged
+        -- and the row says what it did not reach.
+        if stopped then
+            ctx.skip("whether the tree reads " .. name)
+            return true
+        end
+
+        return found
+    end
+
+    local at = commit and " " .. change.quote(commit) or ""
+
+    local function named(path: string): boolean
+        local _, found = ctx.run("git grep -q -I -F -e " .. change.quote(path) .. at .. " -- docs README.md")
+        return found
+    end
+
+    local found = find(c, grep, named)
+    if #found == 0 then
+        return {}
+    end
+    local bullets, _, stopped = ctx.run("git grep -h -I -F 'Door:'" .. at .. " -- 'specs/*.md'")
+    if stopped then
+        ctx.skip("the specs' Door: bullets")
+        return {}
+    end
+    -- Each whole token of the bullets: a name passes only when a bullet
+    -- holds it as a word of its own, so `Get` is not `DataGet`.
+    local tokens: {[string]: boolean} = {}
+    for token in bullets:gmatch("[%w_%.%-/]+") do
+        tokens[(token:gsub("%.+$", ""))] = true
+    end
+    local heading = bodyNames(c.body)
+    local problems: {string}, warnings: {string}, notes: {string} = {}, {}, {}
+    for _, entry in ipairs(found) do
+        local said = ("%s `%s` (%s)"):format(entry.kind, entry.name, entry.where)
+        if tokens[entry.name] then
+            notes[#notes + 1] = said .. ": a spec's Door: bullet names it"
+        elseif heading then
+            notes[#notes + 1] = said .. ": the PR body has ## One-way doors"
+        elseif c.body then
+            problems[#problems + 1] = said .. ": name it under ## One-way doors in the PR body, or in a Door: bullet"
+        else
+            warnings[#warnings + 1] = said .. ": no Door: bullet names it; the PR body must, under ## One-way doors"
+        end
+    end
+
+    return {problems = problems, warnings = warnings, notes = notes}
+end

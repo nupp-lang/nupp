@@ -15,9 +15,6 @@ tests/build/
 !/src/nupp/serde/internal/identity.lua
 !/src/nupp/serde/internal/binarycodec.lua
 !/src/nupp/io/internal/nativebuffer.lua
-!/src/nupp/runtime/vendor/
-!/src/nupp/runtime/vendor/lunajson/
-!/src/nupp/runtime/vendor/lunajson/*.lua
 _stage2/
 _stage1/
 /evals/results/

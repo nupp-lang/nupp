@@ -51,12 +51,6 @@ mirrors of its own (`NAME_MIRRORS`), tried in order when the origin cannot be
 reached, and held to the same digest. `NUPP_TOOLCHAIN_DIR` moves where the
 built components land.
 
-### Optional components
-
-| Component | Needed for | Installed by |
-| --- | --- | --- |
-| LuaRocks | [Rock dependencies](https://nupp.org/learn/projects/build/#rock-dependencies) | Provisioned on first use on macOS and Linux. On Windows, put LuaRocks on `PATH`. |
-
 `nupp doc` uses the native compiler's Markdown renderer and Nupp's lexer.
 See [Compiler package](#compiler-package) for how to build a distribution.
 

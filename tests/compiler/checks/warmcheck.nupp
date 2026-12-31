@@ -18,7 +18,7 @@
 -- change. After a project's last edit, a new session is offered what the warm one
 -- kept, as a later process is.
 --
--- `warmcheck.json` beside this is the check: `.github/scripts/run-compiler-check.lua`
+-- `warmcheck.json` beside this is the check: `.github/scripts/run-compiler-check.nupp`
 -- gives it 60 s and holds it to its floor of projects, and each project is a
 -- case of `budget.nupp`. The seed is fixed. Set NUPP_WARM_CHECK_SEED to explore, and
 -- NUPP_WARM_CHECK_PROJECTS to explore for longer.

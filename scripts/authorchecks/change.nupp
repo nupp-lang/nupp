@@ -1,0 +1,407 @@
+-- What a change is to the author checks: its files, the lines it added and
+-- removed in each, and ways to read a file at the head or the base.
+--
+-- `parse` reads `git diff --unified=0` output and is pure, so the checks are
+-- tested on fixture text in process. `fromGit` runs git once for the diff;
+-- each check reads only the files it needs.
+--
+-- It runs on the pinned seed (scripts/seed-run) before any compiler is
+-- built, so it uses only what that seed understands.
+
+--- A line a change added or removed. A removed line also has `at`, the head
+--- line the hunk names for it.
+export type Line = {
+    line: integer,
+    text: string,
+    at: integer?
+}
+
+--- One file of a change.
+export type File = {
+    path: string?,
+    old: string?,
+    status: string,
+    added: {Line},
+    removed: {Line},
+    binary: boolean?
+}
+
+--- A change: its files, and readers of the head and the base.
+export type Change = {
+    files: {File},
+    byPath: {[string]: File},
+    byOld: {[string]: File},
+    head: function(path: string): string?,
+    base: function(path: string): string?,
+    mergeBase: string?,
+    commit: string?,
+    body: string?,
+    specs: (function(): {string})?,
+    exists: (function(path: string): boolean)?
+}
+
+--- What a check found.
+export type Found = {
+    problems: {string}?,
+    warnings: {string}?,
+    notes: {string}?,
+    notRun: string?,
+    skipped: {string}?
+}
+
+--- Runs a shell command under a bound: its output, whether it exited 0, and
+--- whether the bound stopped it.
+export type Run = function(cmd: string): (string, boolean, boolean)
+
+--- What a check is given beside the change: when its bound has passed, where
+--- to say what it skipped, and how to run a command in the time left.
+--- `provision` runs dependency setup under a bound of its own. The rest is
+--- what single rows read: the file Test strength lists cases to, and for Doc
+--- examples whether every page runs, with stand-ins a test gives for listing
+--- the pages and running the blocks.
+export type Context = {
+    bound: number,
+    over: function(): boolean,
+    skip: function(what: string): nil,
+    run: Run,
+    provision: function(cmd: string, seconds: number): (string, boolean, boolean),
+    listTo: string?,
+    allDocs: boolean?,
+    listPages: (function(): string)?,
+    runBlocks: (function(ctx: any, examples: any): any)?
+}
+
+--- A row: its name, its bound in seconds, and the check that fills it.
+export type Check = {
+    name: string,
+    bound: number,
+    check: function(c: Change, ctx: Context): Found
+}
+
+local function unquote(path: string): string
+    -- git quotes a path with unusual bytes; this repository has none, so a
+    -- quoted path is kept as git wrote it, less the quotes.
+    return (path:gsub("^\"(.*)\"$", "%1"))
+end
+
+--- The files of a unified diff, in diff order. Each has `path` (its path at
+--- the head, nil when deleted), `old` (its path at the base, nil when added),
+--- `status` ("A", "M", "D" or "R"), `added` and `removed`, each a list of
+--- `{line = N, text = T}` with head and base line numbers, and `binary`. A
+--- removed line also has `at`, the head line the hunk names for it: the
+--- line before a removal that adds nothing, as git numbers it.
+export function parse(text: string): {File}
+    local files: {File} = {}
+    local file: File? = nil
+    -- Between a file's `diff --git` line and its first hunk, where `---` and
+    -- `+++` name paths. After it, they are a removed `--` or added `++` line.
+    local header = false
+    local oldLine: integer, newLine: integer = 0, 0
+    for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+        local a, b = line:match("^diff %-%-git a/(.-) b/(.*)$")
+        if a and b then
+            local opened: File = {path = unquote(b), old = unquote(a), status = "M", added = {}, removed = {}}
+            file = opened
+            files[#files + 1] = opened
+            header = true
+        elseif not file then
+            -- Nothing before the first file.
+        elseif header and (line:match("^%+%+%+ ") or line:match("^%-%-%- ")) then
+            -- The paths came from the diff line.
+        elseif header and line:match("^new file mode") then
+            file.status, file.old = "A", nil
+        elseif header and line:match("^deleted file mode") then
+            file.status, file.path = "D", nil
+        elseif header and line:match("^rename from ") then
+            file.status = "R"
+        elseif header and line:match("^Binary files ") then
+            file.binary = true
+        elseif line:match("^@@ ") then
+            header = false
+            local o, n = line:match("^@@ %-(%d+)[,%d]* %+(%d+)")
+            oldLine, newLine = math.tointeger(tonumber(o)) or 0, math.tointeger(tonumber(n)) or 0
+        elseif header then
+            -- index, mode and similarity lines.
+        elseif line:sub(1, 1) == "+" then
+            file.added[#file.added + 1] = {line = newLine, text = line:sub(2)}
+            newLine = newLine + 1
+        elseif line:sub(1, 1) == "-" then
+            file.removed[#file.removed + 1] = {line = oldLine, at = newLine, text = line:sub(2)}
+            oldLine = oldLine + 1
+        end
+    end
+
+    return files
+end
+
+--- A change from its parsed files and two readers, `head(path)` and
+--- `base(path)`, each returning the file's text or nil.
+export function new(files: {File}, head: function(path: string): string?, base: function(path: string): string?): Change
+    local change: Change = {files = files, byPath = {}, byOld = {}, head = head, base = base}
+    for _, file in ipairs(files) do
+        if path = file.path then
+            change.byPath[path] = file
+        end
+        if old = file.old then
+            change.byOld[old] = file
+        end
+    end
+
+    return change
+end
+
+--- The set of head line numbers `file` added.
+export function addedSet(file: File): {[integer]: boolean}
+    local set: {[integer]: boolean} = {}
+    for _, entry in ipairs(file.added) do
+        set[entry.line] = true
+    end
+
+    return set
+end
+
+--- Paths the change deletes or moves away from, as a set.
+export function gone(change: Change): {[string]: boolean}
+    local set: {[string]: boolean} = {}
+    for _, file in ipairs(change.files) do
+        if file.status == "D" or file.status == "R" then
+            set[file.old as string] = true
+        end
+    end
+
+    return set
+end
+
+--- The lines of `text`, without their line ends. A last empty line is left
+--- out.
+export function lines(text: string): {string}
+    local out: {string} = {}
+    for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+        out[#out + 1] = line
+    end
+    if out[#out] == "" then
+        out[#out] = nil
+    end
+
+    return out
+end
+
+--- The output of shell command `cmd`, whether it exited 0, and its exit
+--- status. The command prints its status last, so the answer does not
+--- depend on what closing a pipe reports.
+export function command(cmd: string): (string, boolean, integer?)
+    local pipe = assert(io.popen("{ " .. cmd .. "\n}; printf '\\n%d' $?", "r"))
+    local out: string = pipe:read("*a") or ""
+    pipe:close()
+    local body, status = out:match("^(.*)\n(%d+)$")
+
+    return body or out, status == "0", math.tointeger(tonumber(status))
+end
+
+--- Runs a command in a process group of its own and, past its bound, kills
+--- the whole group, so no child the command started holds its output open.
+--- The exit status is the command's, or 128 + SIGALRM past the bound.
+export const KILLER = table.concat(
+    {
+        "my $t = shift;",
+        "my $pid = fork;",
+        "die unless defined $pid;",
+        "if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127 }",
+        "setpgrp($pid, $pid);",
+        "$SIG{ALRM} = sub { kill \"KILL\", -$pid; exit 142 };",
+        "alarm $t;",
+        "waitpid($pid, 0);",
+        "exit($? & 127 ? 128 + ($? & 127) : $? >> 8);",
+    },
+    " "
+)
+
+--- `text` as one word of a POSIX shell command.
+export function quote(text: string): string
+    return "'" .. text:gsub("'", "'\\''") .. "'"
+end
+
+--- The bytes of the file at `path`, or nil when it cannot be opened.
+export function readFile(path: string): string?
+    local handle = io.open(path, "rb")
+    if not handle then
+        return nil
+    end
+    local text = handle:read("*a")
+    handle:close()
+
+    return text
+end
+
+--- During the native transition, either protected trunk can be the base of
+--- a checkout. Pick the comparison that includes the fewest new commits.
+export function closestTrunk(head: string?): string
+    local quotedHead = quote(head or "HEAD")
+    local base, distance = "origin/main", math.huge
+    for _, branch in ipairs({"origin/main", "origin/core-dev"}) do
+        local found = command("git merge-base " .. quote(branch) .. " " .. quotedHead .. " 2>/dev/null")
+        local mergeBase = found:match("%x+")
+        if mergeBase then
+            local commits = command("git rev-list --count " .. mergeBase .. ".." .. quotedHead .. " 2>/dev/null")
+            local count = tonumber(commits)
+            if count and count < distance then
+                base, distance = mergeBase, count
+            end
+        end
+    end
+
+    return base
+end
+
+local function atCommit(commit: string): function(path: string): string?
+    return function(path: string): string?
+        local text, ok = command("git show " .. quote(commit .. ":" .. path) .. " 2>/dev/null")
+        return ok and text or nil
+    end
+end
+
+--- The change from the merge base of `base` and `head` in the checkout at
+--- the current directory. With `head` a commit, as the pre-push hook gives
+--- the one it pushes, the change is that commit's and files are read from
+--- it. Without one, it runs to the working tree: tracked edits, staged or
+--- not, and untracked files git does not ignore. Nil and a message when git
+--- refuses.
+export function fromGit(base: string, head: string?): (Change?, string?)
+    local merged = command("git merge-base " .. quote(base) .. " " .. quote(head or "HEAD") .. " 2>/dev/null")
+    local mergeBase = merged:match("%x+")
+    if not mergeBase then
+        return nil, "no merge base with " .. base
+    end
+    local diff = command(
+        "git diff --no-color --no-ext-diff -M --unified=0 " .. mergeBase .. (head and " " .. quote(head) or "") .. " --"
+    )
+    local files = parse(diff)
+    if not head then
+        local untracked = command("git ls-files --others --exclude-standard")
+        for path in untracked:gmatch("[^\n]+") do
+            local text = readFile(path) or ""
+            local file: File = {path = path, status = "A", added = {}, removed = {}}
+            for n, line in ipairs(lines(text)) do
+                file.added[n] = {line = n, text = line}
+            end
+            files[#files + 1] = file
+        end
+    end
+    local change = new(files, head and atCommit(head) or readFile, atCommit(mergeBase))
+    change.mergeBase = mergeBase
+    change.commit = head
+    change.specs = function(): {string}
+        local listing = command(
+            head and "git ls-tree -r --name-only " .. quote(head) .. " -- specs/"
+            or "git ls-files --cached --others --exclude-standard -- specs/"
+        )
+        local paths: {string} = {}
+        for path in listing:gmatch("[^\n]+") do
+            -- The index still lists a file the working tree deleted.
+            if head or readFile(path) then
+                paths[#paths + 1] = path
+            end
+        end
+
+        return paths
+    end
+    if commit = head then
+        change.exists = function(path: string): boolean
+            local _, ok = command("git cat-file -e " .. quote(commit .. ":" .. path) .. " 2>/dev/null")
+            return ok
+        end
+    end
+
+    return change, nil
+end
+
+local function open(text: string): string
+    return (text:gsub("^(%s*%- )%[[xX]%]", "%1[ ]"))
+end
+
+--- The lines `file` added that are its own: not a removed line again, as a
+--- move or a ticked box leaves it, with ticks read as open. A problem on
+--- such a line was on the base.
+export function own(file: File): {Line}
+    local removed: {[string]: number} = {}
+    for _, entry in ipairs(file.removed) do
+        local key = open(entry.text)
+        removed[key] = (removed[key] or 0) + 1
+    end
+    local out: {Line} = {}
+    for _, entry in ipairs(file.added) do
+        local key = open(entry.text)
+        local count = removed[key] or 0
+        if count > 0 then
+            removed[key] = count - 1
+        else
+            out[#out + 1] = entry
+        end
+    end
+
+    return out
+end
+
+const MODIFIERS: {[string]: boolean} = {["sealed"] = true}
+
+--- The name an `export` declaration line declares, or nil: the word after
+--- its kind (`function`, `const`, `record`...), past modifiers such as
+--- `sealed`.
+export function exportName(line: string): string?
+    local rest = line:match("^export%s+(.*)$")
+    -- `export = value` and `export a.b.{x}` declare nothing on their line.
+    if not rest or rest:match("^=") or rest:match("^[%w_.]+%.{") then
+        return nil
+    end
+    local kind = false
+    for word in rest:gmatch("[%a_][%w_]*") do
+        if MODIFIERS[word] and not kind then
+            -- A modifier before the kind.
+        elseif not kind then
+            kind = true
+        else
+            return word
+        end
+    end
+
+    return nil
+end
+
+--- The names a file's `export a.b.{X, y}` statements publish, as a set. A
+--- statement can run over several lines, so this reads the whole text.
+export function publishedNames(text: string?): {[string]: boolean}
+    local names: {[string]: boolean} = {}
+    for braces in ("\n" .. (text or "")):gmatch("\nexport%s+[%w_.]+%.(%b{})") do
+        local bare = braces:gsub("%-%-[^\n]*", "")
+        for name in bare:gmatch("[%a_][%w_]*") do
+            names[name] = true
+        end
+    end
+
+    return names
+end
+
+--- The module a `.nupp` file under `src/` is: `src/os/path.nupp`
+--- is `os.path`, and an `init` file is its folder's.
+export function moduleName(path: string): string
+    local name = path:gsub("^src/", ""):gsub("%.nupp$", ""):gsub("/init$", "")
+
+    return (name:gsub("/", "."))
+end
+
+--- The output of `git grep FLAGS -- PATHSPEC` over the change's head: its
+--- commit, or the working tree. Each line is `PATH:LINE:TEXT` either way.
+export function grep(c: Change, run: Run, flags: string, pathspec: string): (string, boolean, boolean)
+    local commit = c.commit
+    local out, ok, stopped = run("git grep " .. flags .. (commit and " " .. quote(commit) or "") .. " -- " .. pathspec)
+    if commit then
+        local prefix = commit .. ":"
+        local kept: {string} = {}
+        for line in out:gmatch("[^\n]+") do
+            kept[#kept + 1] = line:sub(1, #prefix) == prefix and line:sub(#prefix + 1) or line
+        end
+        out = table.concat(kept, "\n")
+    end
+
+    return out, ok, stopped
+end

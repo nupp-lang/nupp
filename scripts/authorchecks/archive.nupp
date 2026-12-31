@@ -1,0 +1,115 @@
+-- Normalize relocated links only where the Markdown parser identifies a link.
+import scripts.authorchecks.change
+import scripts.authorchecks.change.{Context}
+
+--- Where a link's address goes: the key a moved target is compared by, or nil
+--- to leave the link as written.
+export type Destination = function(target: string): string?
+
+--- Reads spec lines with each link the parser found replaced by its
+--- destination's key.
+export type Reader = function(lines: {string}, destination: Destination): {string}
+
+local type Edit = {
+    first: integer,
+    last: integer,
+    key: string
+}
+
+const ENTITIES: {[string]: string} = {amp = "&", lt = "<", gt = ">", quot = "\"", apos = "'"}
+
+local function addressAt(link: string, target: string, title: string): integer?
+    if link:sub(1, 1) ~= "[" or link:sub(-1) ~= ")" then
+        return nil
+    end
+    local body = link:sub(1, -2):gsub("%s+$", "")
+    local titled = false
+    for _, quoted in ipairs({"\"" .. title .. "\"", "'" .. title .. "'", "(" .. title .. ")"}) do
+        if body:sub(-#quoted) == quoted then
+            local prefix = body:sub(1, -#quoted - 1)
+            if prefix:match("%s$") then
+                body, titled = prefix:gsub("%s+$", ""), true
+                break
+            end
+        end
+    end
+    if title ~= "" and not titled then
+        return nil
+    end
+    local angle = "<" .. target .. ">"
+    local bracketed = body:sub(-#angle) == angle
+    local raw = bracketed and angle or target
+    local prefix = #body - #raw
+    if body:sub(prefix + 1) == raw and body:sub(1, prefix):match("%]%(%s*$") then
+        return prefix + (bracketed and 2 or 1)
+    end
+
+    return nil
+end
+
+local function addresses(lines: {string}, xml: string, destination: Destination): {string}
+    local edits: {[integer]: {Edit}} = {}
+    for first, start, last, finish, escaped, title in xml:gmatch(
+        "<link sourcepos=\"(%d+):(%d+)%-(%d+):(%d+)\" destination=\"([^\"]*)\" title=\"([^\"]*)\""
+    ) do
+        local line = math.tointeger(tonumber(first)) or 0
+        local from, to = math.tointeger(tonumber(start)) or 0, math.tointeger(tonumber(finish)) or 0
+        local source = lines[line]
+        if first == last and source and from >= 1 and from <= to and to <= #source then
+            local link = source:sub(from, to)
+            local target = escaped:gsub("&(%a+);", ENTITIES)
+            local startAt = addressAt(link, target, (title:gsub("&(%a+);", ENTITIES)))
+            if startAt then
+                local key = destination(target)
+                if key then
+                    local list = edits[line] or {}
+                    edits[line] = list
+                    local begin = from + startAt - 1
+                    list[#list + 1] = {first = begin, last = begin + #target - 1, key = key}
+                end
+            end
+        end
+    end
+    local out: {string} = {}
+    for line, source in ipairs(lines) do
+        local parts: {string}, at = {}, 1
+        for _, edit in ipairs(edits[line] or {}) do
+            if edit.first < at then
+                error("overlapping Markdown link positions")
+            end
+            parts[#parts + 1] = (source:sub(at, edit.first - 1):gsub("%z", "\0\0"))
+            parts[#parts + 1] = "\0L" .. #edit.key .. ":" .. edit.key
+            at = edit.last + 1
+        end
+        parts[#parts + 1] = (source:sub(at):gsub("%z", "\0\0"))
+        out[line] = table.concat(parts)
+    end
+
+    return out
+end
+
+--- A per-check reader for the pinned Markdown parser. Only archive comparisons
+--- use it. Every parsed document keeps its original line numbers.
+export function reader(ctx: Context): Reader
+    local parser: string? = nil
+    return function(lines: {string}, destination: Destination): {string}
+        local command = parser
+        if not command then
+            -- A cold runner may have to download and build cmark first.
+            local prefix, ok = ctx.provision("sh scripts/toolchain cmark", 45)
+            assert(ok, "cannot provision the Markdown parser for a spec archive")
+            command = change.quote(prefix:gsub("%s+$", "") .. "/bin/cmark-gfm")
+            parser = command
+        end
+        @allow("deprecated")
+        local name = os.tmpname()
+        local source = assert(io.open(name, "wb"))
+        assert(source:write(table.concat(lines, "\n")))
+        source:close()
+        local xml, ok = ctx.run(command .. " --to xml --sourcepos " .. change.quote(name))
+        os.remove(name)
+        assert(ok, "cannot parse Markdown for a spec archive")
+
+        return addresses(lines, xml, destination)
+    end
+end

@@ -128,9 +128,49 @@ rust() {
     printf '%s\n' "$prefix/prefix"
 }
 
+# The LuaJIT wrk2 embeds for its request scripts. Nothing of Nupp runs on it.
+# LuaJIT compiles its module search path in, so it is installed straight under
+# its final prefix, and `.complete` is the last thing written there.
+luajit() {
+    prefix="$CACHE/luajit-$(short "$GATE_LUAJIT_SHA256")"
+    if [ ! -f "$prefix/.complete" ]; then
+        archive=$(fetch "$GATE_LUAJIT_URL" "$GATE_LUAJIT_SHA256")
+        stage=$(staging "$prefix")
+        tar -xf "$archive" -C "$stage" || die "cannot unpack LuaJIT"
+        source="$stage/LuaJIT-$GATE_LUAJIT_REV"
+        # LuaJIT refuses to guess an Apple deployment target.
+        if [ "$(uname -s)" = Darwin ] && [ -z "${MACOSX_DEPLOYMENT_TARGET:-}" ]; then
+            case "$(uname -m)" in
+                x86_64) MACOSX_DEPLOYMENT_TARGET=10.14 ;;
+                *) MACOSX_DEPLOYMENT_TARGET=11.0 ;;
+            esac
+            export MACOSX_DEPLOYMENT_TARGET
+        fi
+
+        rm -rf "$prefix"
+        make -C "$source" PREFIX="$prefix" CC="${CC:-cc}" HOST_CC="${CC:-cc}" XCFLAGS=-fPIC >&2
+        make -C "$source" PREFIX="$prefix" install >&2
+        # Upstream installs a versioned name and links the plain one only on
+        # some platforms.
+        if [ ! -x "$prefix/bin/luajit" ]; then
+            for candidate in "$prefix"/bin/luajit-*; do
+                [ -x "$candidate" ] || continue
+                ln -sf "$(basename "$candidate")" "$prefix/bin/luajit"
+                break
+            done
+        fi
+
+        [ -x "$prefix/bin/luajit" ] || die "LuaJIT installed no interpreter under $prefix/bin"
+        rm -rf "$stage"
+        printf 'done\n' > "$prefix/.complete"
+    fi
+
+    printf '%s\n' "$prefix"
+}
+
 # wrk2, built against the pinned LuaJIT, OpenSSL and zlib.
 loadgen() {
-    luajit=$(sh "$ROOT/scripts/toolchain" luajit)
+    luajit=$(luajit)
     openssl=$(sh "$ROOT/scripts/native-libraries" openssl | tail -n 1)
     zlib=$(sh "$ROOT/scripts/native-libraries" zlib | tail -n 1)
     key=$(printf '%s\n%s\n%s\n%s\n%s\n' "$GATE_WRK2_SHA256" "$(sha256 "$ROOT/bench/gates/wrk2.patch")" \

@@ -13,22 +13,6 @@
 # The external Clang used to measure the owned backend on the same graph.
 BACKEND_CLANG_VERSION=23.1.1
 
-# LuaJIT v2.1, at 2.1.1785763465: the interpreter LuaRocks runs on, and the
-# headers C rocks build against.
-LUAJIT_REV=1edc3e52b67eaf6ce5f809be8e17d6862594b8bc
-LUAJIT_SHA256=85497ea149d136afbe2d7ef222e08849248e52cecc6dc8deefd8588e551e4e00
-LUAJIT_URL='https://github.com/LuaJIT/LuaJIT/archive/${LUAJIT_REV}.tar.gz'
-LUAJIT_MARKER=src/lj_arch.h
-LUAJIT_DIRECTORY='LuaJIT-${LUAJIT_REV}'
-
-# The dependency resolver. It is a build tool rather than a runtime library,
-# but pinning it keeps documentation and release builds off the host image.
-LUAROCKS_VERSION=3.13.0
-LUAROCKS_SHA256=71adfead6966e2912034b8fb8103dd343c3adc6c91a276f1d209eebbaefe3a15
-LUAROCKS_URL='https://github.com/luarocks/luarocks/archive/refs/tags/v${LUAROCKS_VERSION}.tar.gz'
-LUAROCKS_MARKER=src/luarocks/core/cfg.lua
-LUAROCKS_DIRECTORY='luarocks-${LUAROCKS_VERSION}'
-
 # Uncrustify, which scripts/format-c runs after clang-format to place the
 # blank lines clang-format cannot (.uncrustify.cfg). Every machine that checks
 # C formatting needs this exact release, because another one places them

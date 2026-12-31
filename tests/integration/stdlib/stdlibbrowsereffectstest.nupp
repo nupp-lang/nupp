@@ -237,7 +237,7 @@ end
 
 function M.browserEffectsHandCancelledResourcesToTheirDiscard(): nil
     local effects = loader("nupp.runtime.browser.effects")
-    local json = loader("nupp.runtime.provider.lunajson")
+    local json = loader("nupp.runtime.provider.portablejson")
     local resumed, discarded = false, nil
     local shipped = coroutine.create(function()
         effects.park("browser file operation")
@@ -273,7 +273,7 @@ end
 
 function M.browserEffectsDropCancelledRequestsBeforeTheyShip(): nil
     local effects = loader("nupp.runtime.browser.effects")
-    local json = loader("nupp.runtime.provider.lunajson")
+    local json = loader("nupp.runtime.provider.portablejson")
     local discarded = false
     local cancel = effects.request(
         "files",
@@ -297,7 +297,7 @@ end
 
 function M.browserEffectsRejectMalformedResponsesBeforeDispatch(): nil
     local effects = loader("nupp.runtime.browser.effects")
-    local json = loader("nupp.runtime.provider.lunajson")
+    local json = loader("nupp.runtime.provider.portablejson")
     for _, malformed in ipairs(
         {
             "{",
@@ -337,7 +337,7 @@ end
 
 function M.browserEffectsFinishDispatchBeforeRaisingACallbackFailure(): nil
     local effects = loader("nupp.runtime.browser.effects")
-    local json = loader("nupp.runtime.provider.lunajson")
+    local json = loader("nupp.runtime.provider.portablejson")
     local failure: any = {}
     local second = false
     effects.request("test", {}, function()

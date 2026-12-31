@@ -40,7 +40,7 @@ def measure(root, servers, path, route, fixture, chunk, rounds):
     if path == "digest":
         inputs.append(hashlib.sha256(fixture.read_bytes()).hexdigest())
     result = subprocess.run(
-        [str(root / "bin/nupp"), "run", "bench/byte-paths/workload.lua", *inputs],
+        [str(root / "bin/nupp"), "run", "bench/byte-paths/workload.nupp", *inputs],
         cwd=root,
         capture_output=True,
         text=True,

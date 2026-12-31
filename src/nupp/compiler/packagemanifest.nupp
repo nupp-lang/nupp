@@ -16,6 +16,9 @@ no file, no clock and no environment, and why reading one costs a parse.
 
 `nupp.lua`, a Lua program that returns the same table, is read where there is
 no `package.nupp`. `nupp.tools.build.manifest` checks what either one says.
+
+`data` reads the same way a file that returns a plain table, which is what a
+template's `template.nupp` is.
 ]]
 import nupp.compiler.edition
 import nupp.compiler.fs
@@ -58,7 +61,10 @@ export type Refusal = {
 local type Reader = {
     --- What the names bound above the `return` stand for.
     names: {[string]: any},
-    positions: {[string]: Position}
+    positions: {[string]: Position},
+
+    --- What the file returns, as a message names it.
+    returns: string
 }
 
 -- What stops a read: raised as a table of its own, so an error of this module's
@@ -240,7 +246,10 @@ end
 local function bind(reader: Reader, statement: any): nil
     local values = statement.exprs or {}
     if statement.kind ~= "localStmt" or statement.pattern ~= nil or #statement.names ~= #values then
-        refuse(statement, "a manifest holds only `const NAME = value` lines and the `Manifest` it returns")
+        refuse(
+            statement,
+            "a manifest holds only `const NAME = value` lines and the " .. reader.returns .. " it returns"
+        )
     end
     for index, name in ipairs(statement.names) do
         reader.names[name.text] = evaluate(reader, values[index], name.text)
@@ -275,10 +284,28 @@ local function readTree(reader: Reader, statements: {any}): {[string]: any}
     return config
 end
 
---- What the manifest text `source` says, or why it is not one. A manifest that names no
---- edition is edition 2: the file came after edition 1, whose packages say `edition =
---- 1` in one.
-export function parse(source: string, path: string): (Read?, Refusal?)
+-- The table a file of data returns.
+local function readTable(reader: Reader, statements: {any}): {[string]: any}
+    for index = 1, #statements - 1 do
+        bind(reader, statements[index])
+    end
+    local statement = statements[#statements]
+    local value = statement ~= nil and statement.kind == "returnStmt" and #statement.exprs == 1 and statement.exprs[1]
+        or nil
+    if value == nil or value.kind ~= "tableExpr" then
+        refuse(statement, "a manifest ends in `return {...}`")
+    end
+
+    return tableValue(reader, value, "")
+end
+
+-- What `tree` reads from the statements of `source`, or why it could not.
+local function readWith(
+    source: string,
+    path: string,
+    returns: string,
+    tree: function(reader: Reader, statements: {any}): {[string]: any}
+): (Read?, Refusal?)
     local parsed = parser.parse(source, path)
     local problem = parsed.errors[1]
     if problem ~= nil then
@@ -290,8 +317,8 @@ export function parse(source: string, path: string): (Read?, Refusal?)
             statements[#statements + 1] = statement
         end
     end
-    local reader: Reader = {names = {}, positions = {}}
-    local ok, value = pcall(readTree, reader, statements)
+    local reader: Reader = {names = {}, positions = {}, returns = returns}
+    local ok, value = pcall(tree, reader, statements)
     if not ok then
         local raised: any = value
         if type(raised) == "table" and raised.refusal ~= nil then
@@ -299,12 +326,27 @@ export function parse(source: string, path: string): (Read?, Refusal?)
         end
         error(raised, 0)
     end
-    local config = value as {[string]: any}
-    if config.edition == nil then
-        config.edition = edition.LATEST
+
+    return {config = value as {[string]: any}, source = source, positions = reader.positions}
+end
+
+--- What the manifest text `source` says, or why it is not one. A manifest that names no
+--- edition is edition 2: the file came after edition 1, whose packages say `edition =
+--- 1` in one.
+export function parse(source: string, path: string): (Read?, Refusal?)
+    local result, refused = readWith(source, path, "`Manifest`", readTree)
+    if result ~= nil and result.config.edition == nil then
+        result.config.edition = edition.LATEST
     end
 
-    return {config = config, source = source, positions = reader.positions}
+    return result, refused
+end
+
+--- What `source` says when it is a manifest of another kind, written as the plain
+--- table it returns: `return {description = "a game"}`. It is read as a
+--- `package.nupp` is, so nothing in it is called, and it is given no edition.
+export function data(source: string, path: string): (Read?, Refusal?)
+    return readWith(source, path, "table", readTable)
 end
 
 -- The table a Lua manifest returns.

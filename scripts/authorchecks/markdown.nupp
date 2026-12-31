@@ -1,0 +1,191 @@
+-- The little of Markdown the author checks read: fences, headings and their
+-- anchors, links, code spans, and a list form spec's task items.
+
+--- A fenced block: its opening fence's line, its closing fence's or the last
+--- line, what follows the opening run, and its lines with the fence's indent
+--- taken off. `marker` is for the Doc examples row to fill.
+export type Block = {
+    line: integer,
+    last: integer,
+    info: string,
+    body: {string},
+    char: string,
+    length: integer,
+    indent: integer,
+    marker: string?
+}
+
+--- A task item of a list form spec.
+export type Task = {
+    slug: string,
+    line: integer,
+    last: integer,
+    ticked: boolean,
+    indent: integer,
+    block: string
+}
+
+--- Each line of `lines` with whether it sits in a fenced block, as a list of
+--- booleans. A fence closes on a run of its character at least as long, as
+--- CommonMark says.
+export function fenced(lines: {string}): {boolean}
+    local inside: {boolean} = {}
+    local char: string? = nil
+    local length = 0
+    for n, line in ipairs(lines) do
+        local run = line:match("^ *(```+)") or line:match("^ *(~~~+)")
+        if char == nil and run then
+            char, length = run:sub(1, 1), #run
+            inside[n] = true
+        elseif char ~= nil then
+            inside[n] = true
+            local close = line:match("^ *(" .. (char == "`" and "`" or "~") .. "+) *$")
+            if close and #close >= length then
+                char = nil
+            end
+        else
+            inside[n] = false
+        end
+    end
+
+    return inside
+end
+
+--- The fenced blocks of `lines`, by the rules `fenced` follows: each has
+--- `line` (its opening fence), `last` (its closing fence, or the last line),
+--- `info` (what follows the opening run) and `body`, its lines with the
+--- fence's indent taken off.
+export function blocks(lines: {string}): {Block}
+    local out: {Block} = {}
+    local open: Block? = nil
+    for n, line in ipairs(lines) do
+        if open then
+            local close = line:match("^ *(" .. (open.char == "`" and "`" or "~") .. "+) *$")
+            if close and #close >= open.length then
+                open.last = n
+                out[#out + 1] = open
+                open = nil
+            else
+                local strip = line:sub(1, open.indent):match("^ *$") and open.indent or #(line:match("^ *") or "")
+                open.body[#open.body + 1] = line:sub(strip + 1)
+            end
+        else
+            local indent, run, info = line:match("^( *)(```+)(.*)$")
+            if not run then
+                indent, run, info = line:match("^( *)(~~~+)(.*)$")
+            end
+            if run then
+                open = {
+                    line = n,
+                    last = n,
+                    info = info or "",
+                    body = {},
+                    char = run:sub(1, 1),
+                    length = #run,
+                    indent = #(indent or "")
+                }
+            end
+        end
+    end
+    if open then
+        open.last = #lines
+        out[#out + 1] = open
+    end
+
+    return out
+end
+
+--- GitHub's anchor for heading text: lower case, punctuation dropped, each
+--- space a hyphen. Bytes past ASCII stay, as GitHub keeps letters.
+export function slug(text: string): string
+    text = text:gsub("%[([^%]]*)%]%b()", "%1"):gsub("`", "")
+    text = text:lower():gsub("[^%w%-_ \128-\255]", "")
+
+    return (text:gsub(" ", "-"))
+end
+
+--- The anchors of `lines`: each heading's slug, numbered on a repeat as
+--- GitHub numbers them, and each `id` or `name` an HTML tag gives.
+export function anchors(lines: {string}): {[string]: boolean}
+    local set: {[string]: boolean}, seen: {[string]: integer} = {}, {}
+    local inside = fenced(lines)
+    for n, line in ipairs(lines) do
+        if not inside[n] then
+            local heading = line:match("^#+%s+(.-)%s*#*%s*$")
+            if heading then
+                local name = slug(heading)
+                local count = seen[name]
+                set[count and name .. "-" .. count or name] = true
+                seen[name] = (count or 0) + 1
+            end
+            for _, attribute in ipairs({"id", "name"}) do
+                for id in line:gmatch("<a%s[^>]-" .. attribute .. "=\"([^\"]+)\"") do
+                    set[id] = true
+                end
+            end
+        end
+    end
+
+    return set
+end
+
+--- The code spans of `line`, without their backticks.
+export function spans(line: string): {string}
+    local out: {string} = {}
+    for span in line:gmatch("`([^`]+)`") do
+        out[#out + 1] = span
+    end
+
+    return out
+end
+
+--- The targets of the inline links of `line`, outside code spans.
+export function links(line: string): {string}
+    local out: {string} = {}
+    local plain = line:gsub("`[^`]*`", "")
+    for target in plain:gmatch("%]%(<?([^%s%)>]+)>?[^%)]*%)") do
+        out[#out + 1] = target
+    end
+
+    return out
+end
+
+--- The task items of list form spec `lines`: each `slug`, its `line`, its
+--- `ticked` box, its `indent`, and `block`, the text of its item line and
+--- every deeper line under it.
+export function tasks(lines: {string}): {Task}
+    local out: {Task} = {}
+    local inside = fenced(lines)
+    for n, line in ipairs(lines) do
+        local indent, box, name = line:match("^(%s*)%- %[([ xX])%] `([^`]+)`")
+        if indent and name and not inside[n] then
+            local block: {string} = {line}
+            local stop = n
+            for k = n + 1, #lines do
+                local next = lines[k]
+                local depth = #(next:match("^(%s*)") or "")
+                if next:match("%S") and depth <= #indent then
+                    break
+                end
+                block[#block + 1] = next
+                stop = k
+            end
+            while #block > 1 and not block[#block]:match("%S") do
+                block[#block] = nil
+                stop = stop - 1
+            end
+            out[
+                #out + 1
+            ] = {
+                slug = name,
+                line = n,
+                last = stop,
+                ticked = box ~= " ",
+                indent = #indent,
+                block = table.concat(block, "\n")
+            }
+        end
+    end
+
+    return out
+end

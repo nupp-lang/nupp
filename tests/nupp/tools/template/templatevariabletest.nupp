@@ -7,7 +7,7 @@ import assert
 local M = {}
 
 local function manifest(text: string): template.Manifest
-    local read, problem = template.manifest(text, "template.lua")
+    local read, problem = template.manifest(text, "template.nupp")
     if read == nil then
         error("the manifest does not read: " .. tostring(problem))
     end

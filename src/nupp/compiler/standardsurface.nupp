@@ -223,7 +223,6 @@ local MODULES: {[string]: {
 }
 
 local BROWSER_IMPLEMENTATIONS = {
-    ["nupp.runtime.browser.crc"] = true,
     ["nupp.runtime.browser.system"] = true,
     ["nupp.runtime.browser.host"] = true,
     ["nupp.runtime.browser.webgpu.internal"] = true,
@@ -269,7 +268,6 @@ export function supports(moduleName: string, host: string?): boolean
         or moduleName == "nupp.runtime.workerlanes"
         or moduleName == "nupp.runtime.workerentry"
         or moduleName == "nupp.runtime.provider.suspension"
-        or moduleName == "nupp.codec.json.aot"
     then
         return selectedHost == "native"
     end

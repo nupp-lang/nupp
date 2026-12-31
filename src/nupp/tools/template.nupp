@@ -1,7 +1,7 @@
 --[[
 Turning a template into a project.
 
-A template is a directory tree with one `template.lua` at its root saying what
+A template is a directory tree with one `template.nupp` at its root saying what
 its variables are. That is the whole format, and it is the same format whether
 the tree is one this compiler carries, one on the user's disk, or one in a
 repository: where it came from is settled by `resolve` and forgotten, so
@@ -11,14 +11,15 @@ Two rules here are not conveniences and should not be relaxed without reading
 why they exist.
 
 The first is that scaffolding does not execute what it scaffolds.
-`template.lua` is loaded with no `io`, `os`, `package`, `require` or `load`
-reachable, so a template cannot act while being read. That sandbox is worth
-something only alongside the second rule, in `nupp.tools.cli.initcommand`:
-a remote template's post-init steps are dropped down to `git`. The generated
-project may carry a `nupp.lua`, which is ordinary unrestricted Lua --
+`template.nupp` is the table it returns, read from its syntax tree as a
+`package.nupp` is (`nupp.compiler.packagemanifest.data`): nothing in it is
+called, so a template cannot act while being read. That is worth something only
+alongside the second rule, in `nupp.tools.cli.initcommand`: a remote template's
+post-init steps are dropped down to `git`. The generated project may carry a
+`nupp.lua`, which is ordinary unrestricted Lua --
 `nupp.tools.build.manifest.load` runs it under a `pcall` -- so a fetched template allowed to ask
 for `check` could simply write its payload into the manifest it just wrote, and
-the sandbox around `template.lua` would be decoration. The boundary is what the
+reading `template.nupp` as data would be decoration. The boundary is what the
 tree came from, not what it asked for.
 
 The second is that the payload is a filesystem walk, not a Git question. Both
@@ -30,6 +31,7 @@ test comparing them is supposed to be able to catch. A shallow clone has no
 untracked files for the two definitions to disagree about anyway.
 ]]
 import nupp.compiler.fs
+import nupp.compiler.packagemanifest
 import nupp.compiler.process
 import nupp.runtime.standardos
 import nupp.compiler.bundledlist
@@ -42,6 +44,9 @@ local readFile, writeFile, exists = fs.readFile, fs.writeFile, fs.exists
 ----------------------------------------------------------------------------
 -- What a template is
 ----------------------------------------------------------------------------
+
+--- The file at a template's root that says what its variables are.
+const MANIFEST = "template.nupp"
 
 --- Where the built-in templates sit under the compiled modules.
 const BUILTIN_PREFIX = "/templates"
@@ -71,7 +76,7 @@ export record Source
     --- The built-in's name, for `kind == "builtin"`.
     name: string?
 
-    --- The directory holding `template.lua`. Filled in for a remote once its
+    --- The directory holding `template.nupp`. Filled in for a remote once its
     --- clone has landed, so reading a remote and reading a directory are the
     --- same code past that point.
     path: string?
@@ -104,7 +109,7 @@ export record Variable
     invalid: string?
 end
 
---- A whole `template.lua`, once it has been loaded and checked.
+--- A whole `template.nupp`, once it has been read and checked.
 export record Manifest
     description: string?
     variables: {[string]: Variable}
@@ -283,7 +288,7 @@ end
 --- a second, stricter walker, and changing the shared one is not the fix.
 
 ----------------------------------------------------------------------------
--- The manifest sandbox
+-- Reading the manifest
 ----------------------------------------------------------------------------
 
 local function walk(root: string): {string}?, string?
@@ -309,7 +314,7 @@ local function walk(root: string): {string}?, string?
                 end
 
             elseif kind == "file" then
-                if child ~= "template.lua" then
+                if child ~= MANIFEST then
                     found[#found + 1] = child
                 end
             end
@@ -320,119 +325,20 @@ local function walk(root: string): {string}?, string?
     return found
 end
 
-local function copyOf(library: {[string]: any}): {[string]: any}
-    local copy: {[string]: any} = {}
-    for key, value in pairs(library) do
-        copy[key] = value
-    end
-
-    return copy
-end
-
---- The sandbox a `template.lua` is read in.
+--- The table a `template.nupp` returns.
 ---
---- Deliberately closed, with no `__index` reaching `_G`. The comparable sandbox
---- in `nupp.compiler.LuaPattern` does fall through to `_G`, and that one is
---- loading this compiler's own generated source rather than somebody else's
---- repository; the difference is the whole point of this one.
----
---- What is left is what a data literal uses. A template that needs more than
---- this is computing, and a template that computes is not a template.
----
---- The libraries are copies. The live `string`, `table` and `math` tables are
---- shared with every chunk in this process, the planner that runs after the
---- template among them, so handing one over let a template rebind
---- `string.gmatch` and answer the planner's own containment check for it. A
---- template may rebind whatever it likes in its copies; nothing else reads them.
-local function sandbox(): {[string]: any}
-    return {
-        pairs = pairs,
-        ipairs = ipairs,
-        type = type,
-        tostring = tostring,
-        tonumber = tonumber,
-        select = select,
-        error = error,
-        string = copyOf(string as {[string]: any}),
-        table = copyOf(table as {[string]: any}),
-        math = copyOf(math as {[string]: any}),
-    }
-end
+--- Read as data rather than run: literals, tables of them, strings joined with
+--- `..` and names bound to those above the `return`. A template that needs more
+--- than this is computing, and a template that computes is not a template.
+local function readData(text: string, where: string): {[string]: any}?, string?
+    local read, refused = packagemanifest.data(text, where)
+    if read == nil then
+        local refusal = refused as packagemanifest.Refusal
 
---- Fails a chunk that does not return promptly. A template is a literal, so any
---- budget large enough to load one is large enough; this only has to stop a loop.
-const INSTRUCTION_BUDGET = 200000
-
-local function loadSandboxed(text: string, where: string): any?, string?
-    -- The sandbox is the chunk's environment from the start: `load`'s env
-    -- argument, which LuaJIT, the VM and the core share, where `setfenv` is
-    -- Lua 5.1's alone.
-    local chunk, loadErr = load(text, "=" .. where, "t", sandbox())
-    if not chunk then
-        return nil, where .. " does not parse: " .. tostring(loadErr)
-    end
-    local bounded = rawget(_G, "__nupp_with_instruction_budget")
-    if bounded then
-        local ok, result = pcall(bounded, chunk, INSTRUCTION_BUDGET)
-        if not ok then
-            if tostring(result):find("source chunk instruction limit exceeded", 1, true) then
-                return nil, where .. " runs too long to be a data literal"
-            end
-            return nil, where .. ": " .. tostring(result)
-        end
-        if type(result) ~= "table" then
-            return nil, where .. " must return a table"
-        end
-        return result
-    end
-    -- The budget is a count hook, and LuaJIT does not run hooks from compiled
-    -- code: `while true do end` becomes a trace that never checks, so a template
-    -- with a loop in it hung the command rather than being refused by it. Turning
-    -- the JIT off for this chunk and everything it defines keeps it interpreted,
-    -- which is where the hook is honoured. Guarded because a build without the
-    -- JIT still has to load templates.
-    local hostJit: any = rawget(_G, "jit")
-    if hostJit then
-        hostJit.off(chunk, true)
-    end
-    local hostDebug: any = debug
-    if hostDebug == nil or hostDebug.sethook == nil then
-        local ok, result = pcall(chunk)
-        if not ok then
-            return nil, where .. ": " .. tostring(result)
-        end
-        if type(result) ~= "table" then
-            return nil, where .. " must return a table"
-        end
-
-        return result
-    end
-    local hooked = false
-    -- The host may have a hook of its own -- a coverage run does -- so it is put
-    -- back afterwards rather than cleared.
-    local hostHook, hostMask, hostCount = (hostDebug.gethook as function(): (any, string?, integer?))()
-    hostDebug.sethook(
-        function()
-            hooked = true
-            error(where .. " did not finish loading", 0)
-        end,
-        "",
-        INSTRUCTION_BUDGET
-    )
-    local ok, result = pcall(chunk)
-    hostDebug.sethook(hostHook, hostMask, hostCount)
-    if not ok then
-        if hooked then
-            return nil, where .. " runs too long to be a data literal"
-        end
-
-        return nil, where .. ": " .. tostring(result)
-    end
-    if type(result) ~= "table" then
-        return nil, where .. " must return a table"
+        return nil, packagemanifest.described(where, refusal.message, text, refusal.at)
     end
 
-    return result
+    return read.config
 end
 
 local function stringList(value: any, label: string): {string}?, string?
@@ -529,11 +435,10 @@ local function readVariables(value: any): {[string]: Variable}?, string?
 end
 
 local function readManifest(text: string, where: string): Manifest?, string?
-    local loaded, loadErr = loadSandboxed(text, where)
-    if not loaded then
+    local table_, loadErr = readData(text, where)
+    if not table_ then
         return nil, loadErr
     end
-    local table_ = loaded as {[string]: any}
     for key in pairs(table_) do
         if key ~= "description" and key ~= "variables" and key ~= "raw" and key ~= "after" then
             return nil, where .. ": " .. tostring(key) .. " is not a template field"
@@ -574,17 +479,17 @@ end
 
 --- A built-in's own description, for the list `nupp init --list` prints.
 ---
---- Reads that template's `template.lua` and nothing else, so the list says what
+--- Reads that template's `template.nupp` and nothing else, so the list says what
 --- each template says about itself rather than what a table here remembers.
 ---
 --- @param name the built-in's name
 --- @return the description, or "" when it declares none or cannot be read
 export function builtinDescription(name: string): string
-    local text = bundledlist.source(BUILTIN_PREFIX .. "/" .. name .. "/template.lua")
+    local text = bundledlist.source(BUILTIN_PREFIX .. "/" .. name .. "/" .. MANIFEST)
     if not text then
         return ""
     end
-    local manifest = readManifest(text, name .. "/template.lua")
+    local manifest = readManifest(text, name .. "/" .. MANIFEST)
 
     return manifest and manifest.description or ""
 end
@@ -721,8 +626,8 @@ local function readTree(source: Source): {[string]: string}?, string?
         return files
     end
     local root = tostring(source.path)
-    if not exists(join(root, "template.lua")) then
-        return nil, root .. " has no template.lua, so it is not a template"
+    if not exists(join(root, MANIFEST)) then
+        return nil, root .. " has no " .. MANIFEST .. ", so it is not a template"
     end
     local paths, walkErr = walk(root)
     if not paths then
@@ -736,15 +641,15 @@ local function readTree(source: Source): {[string]: string}?, string?
         end
         files[relative] = text
     end
-    files["template.lua"] = readFile(join(root, "template.lua")) as string
+    files[MANIFEST] = readFile(join(root, MANIFEST)) as string
 
     return files
 end
 
 --- The primitive `componentsAreSafe` reads a path with, captured when this
---- module loads and so before any template has run. The check is the last word
---- on where a file goes, so it does not ask a string's metatable, which reaches
---- the shared `string` table, for it when it runs.
+--- module loads. The check is the last word on where a file goes, so it does
+--- not ask a string's metatable, which reaches the shared `string` table, for
+--- it when it runs.
 local byteAt = string.byte
 
 const SLASH, BACKSLASH, DOT, COLON = 47, 92, 46, 58
@@ -826,11 +731,11 @@ export function plan(source: Source, destination: string, opts: {
     if not tree then
         return nil, treeErr
     end
-    local manifestText = tree["template.lua"]
+    local manifestText = tree[MANIFEST]
     if not manifestText then
-        return nil, describe(source) .. " has no template.lua, so it is not a template"
+        return nil, describe(source) .. " has no " .. MANIFEST .. ", so it is not a template"
     end
-    local manifest, manifestErr = readManifest(manifestText, "template.lua")
+    local manifest, manifestErr = readManifest(manifestText, MANIFEST)
     if not manifest then
         return nil, manifestErr
     end
@@ -846,7 +751,7 @@ export function plan(source: Source, destination: string, opts: {
     local files: {File} = {}
     local sources: {string} = {}
     for relative in pairs(tree) do
-        if relative ~= "template.lua" then
+        if relative ~= MANIFEST then
             sources[#sources + 1] = relative
         end
     end
@@ -1003,8 +908,8 @@ export function fetch(source: Source, into: string): Source?, string?
     end
     source.commit = (head:gsub("%s+$", ""))
     source.path = source.subdir and join(checkout, source.subdir) or checkout
-    if not exists(join(source.path, "template.lua")) then
-        return nil, describe(source) .. " has no template.lua, so it is not a template"
+    if not exists(join(source.path, MANIFEST)) then
+        return nil, describe(source) .. " has no " .. MANIFEST .. ", so it is not a template"
     end
 
     return source
@@ -1036,7 +941,7 @@ export function step(step: string, destination: string, nupp: string, env: {[str
     return process.run(argv, {cwd = destination, env = env}) == 0
 end
 
---- Loads and validates one `template.lua`.
+--- Reads and validates one `template.nupp`.
 ---
 --- @param text the file's contents
 --- @param where the path to name in a complaint

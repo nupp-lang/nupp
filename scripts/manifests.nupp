@@ -1,0 +1,51 @@
+-- Writes the `nupp.lua` beside each package's `package.nupp`, for the pinned
+-- stage-zero compiler, which reads only `nupp.lua`:
+--
+--   scripts/manifests            write every nupp.lua
+--   scripts/manifests --check    name each one that is out of date
+--
+-- `package.nupp` is the file to edit. A manifest is data written in syntax the
+-- two files share, so the text is copied but for the `Manifest` call, `const`
+-- and the `edition` key, which the pinned compiler does not know. The author
+-- checks hold every pair a change touches to this
+-- (scripts/authorchecks/manifests.nupp) before any compiler is built, so this
+-- runs on the pinned seed (scripts/seed-run). Both go away once a pinned
+-- compiler reads `package.nupp`
+-- (specs/todo/language/editions-and-migration.md).
+
+import scripts.authorchecks.manifests
+
+local function read(path: string): string?
+    local file = io.open(path, "rb")
+    if not file then
+        return nil
+    end
+    local text: string = file:read("*a") or ""
+    file:close()
+
+    return (text:gsub("\r\n", "\n"))
+end
+
+local checking = io.cli.args[1] == "--check"
+local failed = false
+local seen: {[string]: boolean} = {}
+local listing = assert(io.popen("git ls-files -- package.nupp nupp.lua \"*/package.nupp\" \"*/nupp.lua\""))
+for path in listing:lines() do
+    local directory = path:match("^(.*/)") or ""
+    if manifests.isPaired(path) and not seen[directory] then
+        seen[directory] = true
+        local source, target = read(directory .. "package.nupp"), directory .. "nupp.lua"
+        if not checking and source and manifests.isManifest(source) then
+            local file = assert(io.open(target, "wb"))
+            file:write(manifests.generated(source, directory .. "package.nupp"))
+            file:close()
+        end
+        local problem = manifests.problem(directory, source, read(target))
+        if problem then
+            io.stderr:write(problem, "\n")
+            failed = true
+        end
+    end
+end
+listing:close()
+os.exit(failed and 1 or 0)

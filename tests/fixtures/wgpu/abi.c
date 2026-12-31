@@ -6,7 +6,7 @@
  * the size, alignment and field offsets of every wgpu-native structure the
  * runtime lays out for itself (nupp.runtime.provider.wgpumemory).
  * .github/scripts/test-wgpu-conformance.mjs compiles it against the exact
- * headers of the pinned release, and wgpu-conformance.lua then holds each of
+ * headers of the pinned release, and wgpu-conformance.nupp then holds each of
  * the runtime's layouts to what these headers say. The output is one object
  * keyed by the runtime's name for each layout:
  *

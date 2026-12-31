@@ -27,7 +27,6 @@
   "activationEvents": [
     "onLanguage:nupp",
     "onLanguage:lua",
-    "onCommand:nupp.migrateAnnotatedLua",
     "onCommand:nupp.restartLanguageServer",
     "onCommand:nupp.inspectCompiledFunction"
   ],
@@ -50,11 +49,6 @@
         "category": "Nupp"
       },
       {
-        "command": "nupp.migrateAnnotatedLua",
-        "title": "Nupp: Migrate Annotated Lua to Nupp",
-        "category": "Nupp"
-      },
-      {
         "command": "nupp.inspectCompiledFunction",
         "title": "Nupp: Inspect Compiled Output",
         "category": "Nupp"
@@ -62,11 +56,6 @@
     ],
     "menus": {
       "editor/context": [
-        {
-          "command": "nupp.migrateAnnotatedLua",
-          "when": "editorLangId == lua && resourceExtname == .lua",
-          "group": "1_modification@20"
-        },
         {
           "command": "nupp.inspectCompiledFunction",
           "when": "editorLangId == nupp",
@@ -186,18 +175,6 @@
           },
           "scope": "resource",
           "description": "Environment variables added to the language-server process. Values support ${workspaceFolder} and ${env:NAME}."
-        },
-        "nupp.luaMigrationDialect": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "luacats",
-            "emmy",
-            "luadoc"
-          ],
-          "default": "auto",
-          "scope": "resource",
-          "description": "Dialect hint used only by annotated Lua migration. Annotation ingestion itself is always enabled."
         },
         "nupp.syncArtifactScrolling": {
           "type": "boolean",

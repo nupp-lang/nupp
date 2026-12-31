@@ -47,10 +47,7 @@ return {
 An explicit `test` table requires a `build` table, and a manifest without one
 reports `test requires build configuration`. The command runs with the project
 root as its working directory, and anything you pass after `nupp test` is
-appended to the bundled runner or configured `argv`. The rock tree the built
-target depends on is added to `LUA_PATH` and `LUA_CPATH` for it, since the test
-command is a fresh process that has never heard of that tree. See [rock
-dependencies](build.md#rock-dependencies) for where that tree comes from.
+appended to the bundled runner or configured `argv`.
 
 ## Arguments
 
@@ -545,7 +542,7 @@ What moves to the harness with it:
   global `__nuppCoverage.hits` to the file named by
   `NUPP_COVERAGE_FILE`.
 
-What stays: the build, the working directory, `test.env`, and the rock paths.
+What stays: the build, the working directory, and `test.env`.
 
 ## Coverage
 

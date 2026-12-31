@@ -22,7 +22,6 @@ const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.core.optimize.builders
 @requires-dynamically nupp.core.optimize.compile
 @requires-dynamically nupp.core.optimize.construct
-@requires-dynamically nupp.core.optimize.handlercalls
 @requires-dynamically nupp.core.optimize.lower
 @requires-dynamically nupp.core.optimize.passes
 @requires-dynamically nupp.core.optimize.source

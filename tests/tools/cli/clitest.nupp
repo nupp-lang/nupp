@@ -548,80 +548,6 @@ function M.everyPublicCommandHelpHasExamples(): nil
     visit(root, "")
 end
 
-function M.migrateChecksThenAtomicallyRenamesAnnotatedLua(): nil
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(loader("nupp.compiler.fs").mkdir(dir))
-    local path = dir .. "/legacy.lua"
-    local source = assert(io.open(path, "wb"))
-    source:write(
-        "---@param value integer\n---@return integer\n" .. "local function keep(value) return value end\nreturn keep\n"
-    )
-    source:close()
-
-    local function exists(name: any): any
-        local file = io.open(name, "rb")
-        if not file then
-            return false
-        end
-        file:close()
-
-        return true
-    end
-
-    local preview, previewed = captureAt(dir, "migrate --dry-run legacy.lua")
-    assert(previewed, "migration preview succeeds: " .. preview)
-    assert(exists(path) and not exists(dir .. "/legacy.nupp"), "--dry-run changes neither source nor destination")
-    local planned = captureJsonAt(dir, "migrate --dry-run --json legacy.lua")
-    assert(planned:find("\"dryRun\":true", 1, true), "the JSON report says the run was a preview: " .. planned)
-    local _, refused = captureStatusAt(dir, "migrate --check legacy.lua")
-    assert(refused == 2, "--check is not a migrate option")
-
-    local output, migrated = captureAt(dir, "migrate legacy.lua")
-    assert(migrated, "migration succeeds: " .. output)
-    assert(not exists(path) and exists(dir .. "/legacy.nupp"), "the checked destination replaces the source")
-    local result = assert(io.open(dir .. "/legacy.nupp", "rb")):read("*a")
-    assert(
-        result:find("local function keep(value: integer): integer", 1, true),
-        "the written destination carries imported types"
-    )
-    loader("tests.helpers.scratchdir").remove(dir)
-end
-
-function M.migrationWritesAnAnnotatedClassWithoutMetatables(): nil
-    local plan = assert(
-        loader(
-            "nupp.tools.migrate"
-        ).plan(
-            table.concat(
-                {
-                    "---@class Thing",
-                    "---@field x number",
-                    "---@operator add(Thing): Thing",
-                    "local M = {}",
-                    "",
-                    "---@param thing Thing",
-                    "---@return Thing",
-                    "function M.twice(thing) return thing + thing end",
-                    "",
-                    "return M",
-                    "",
-                },
-                "\n"
-            ),
-            "thing.lua"
-        )
-    )
-    assert(plan.text:find("    __add: function(", 1, true), plan.text)
-    assert(not plan.text:find("metamethod", 1, true), plan.text)
-    local parsed = loader("nupp.compiler.syntax.parser").parse(plan.text, plan.destination)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
-    local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
-    for _, diagnostic in ipairs(loader("tests.helpers.fragment").check(parsed, plan.destination, env)) do
-        error(diagnostic.code .. ": " .. diagnostic.message .. "\n" .. plan.text)
-    end
-end
-
 function M.serializationMigrationChecksBeforeReplacingTheSource(): nil
     local dir = os.tmpname()
     os.remove(dir)
@@ -662,63 +588,42 @@ return serde.of(Value)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
-function M.migrateDoesNotClaimFilesItNeverTouched(): nil
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(loader("nupp.compiler.fs").mkdir(dir))
-    local annotated = "---@param value integer\n---@return integer\n"
-        .. "local function keep(value) return value end\nreturn keep\n"
-    for _, name in ipairs({"blocked.lua", "waiting.lua"}) do
-        local source = assert(io.open(dir .. "/" .. name, "wb"))
-        source:write(annotated)
-        source:close()
-    end
-    local occupied = assert(io.open(dir .. "/blocked.nupp", "wb"))
-    occupied:write("return false\n")
-    occupied:close()
-
-    local output, code = captureStatusAt(dir, "migrate blocked.lua waiting.lua")
-    assert(code ~= 0, "an occupied destination refuses the batch")
-    assert(output:find("blocked.nupp already exists", 1, true), "the planning failure is reported: " .. output)
-    assert(
-        not output:find("waiting.lua -> waiting.nupp", 1, true),
-        "an untouched later plan is not printed as a success: " .. output
-    )
-    local untouched = io.open(dir .. "/waiting.lua", "rb")
-    assert(untouched, "the later source remains where it was")
-    untouched:close()
-    loader("tests.helpers.scratchdir").remove(dir)
-end
-
 function M.migrateJsonListsEveryPlanAfterAFailure(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
-    local bad = assert(io.open(dir .. "/bad.lua", "wb"))
-    bad:write(
-        "---@param value integer\n---@return string\n" .. "local function bad(value) return value end\nreturn bad\n"
-    )
+    local source = [[
+local serde = require("serde")
+@derive(nupp.derive.Serde)
+local record Value
+    count: integer
+end
+return serde.of(Value)
+]]
+    local bad = assert(io.open(dir .. "/bad.nupp", "wb"))
+    bad:write("local invalid: integer = \"wrong\"\n" .. source)
     bad:close()
-    local waiting = assert(io.open(dir .. "/waiting.lua", "wb"))
-    waiting:write(
-        "---@param value integer\n---@return integer\n" .. "local function keep(value) return value end\nreturn keep\n"
-    )
+    local waiting = assert(io.open(dir .. "/waiting.nupp", "wb"))
+    waiting:write(source)
     waiting:close()
-    local report = json.decode(captureJsonAt(dir, "migrate --json bad.lua waiting.lua"))
+    local report = json.decode(captureJsonAt(dir, "migrate --json bad.nupp waiting.nupp"))
     assert(
         not report.ok and #report.diagnostics == 1,
         "the first migration fails its check: " .. json.encode(report.diagnostics)
     )
     local failure = report.diagnostics[1]
     assert(
-        failure.code:match("^NUPP2") and failure.file:match("bad%.g?%.?nupp$") and failure.range,
+        failure.code:match("^NUPP2") and failure.file:match("bad%.nupp$") and failure.range,
         "and the failure is the checker's own diagnostic, with its code and position: " .. json.encode(failure)
     )
     assert(#report.migrations == 2, "every plan is listed, the one that stopped the batch and the one it never reached")
     assert(
-        report.migrations[2].source == "waiting.lua" and report.migrations[2].written == false,
+        report.migrations[2].source == "waiting.nupp" and report.migrations[2].written == false,
         "the untouched plan is reported as not written"
     )
+    local kept = assert(io.open(dir .. "/waiting.nupp", "rb"))
+    assert(kept:read("*a") == source, "the later source remains as it was")
+    kept:close()
     loader("tests.helpers.scratchdir").remove(dir)
 end
 

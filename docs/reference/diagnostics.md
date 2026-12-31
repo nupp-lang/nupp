@@ -94,7 +94,6 @@ entry of its own can still be resolved this far.
 | `NUPP0002` | The project manifest could not be used. |
 | `NUPP0003` | A name the command was given names nothing here. |
 | `NUPP0004` | A tool the command depends on failed. |
-| `NUPP0005` | A type dependency's declaration file was not imported. |
 | `NUPP0006` | A build reaches a builtin it is built without. |
 | `NUPP0007` | A project dependency names no usable project. |
 | `NUPP0008` | Project dependencies form a cycle. |
@@ -105,7 +104,6 @@ entry of its own can still be resolved this far.
 | `NUPP1005` | Another syntax or recovery constraint failed. |
 | `NUPP1006` | Typed Nupp syntax appeared in plain Lua. |
 | `NUPP1007` | A docblock names a parameter that does not exist. |
-| `NUPP1008` | An annotated Lua type was recovered with reduced precision. |
 | `NUPP1010` | A docblock `@raises` line does not name a type. |
 | `NUPP2xxx` | Type, declaration, lint, FFI, or ownership diagnostics. |
 | `NUPP3xxx` | Code generation cannot represent a checked construct. |
@@ -135,7 +133,7 @@ that page:
 | Derives | [derives.md](derives.md) | `NUPP2810` |
 | Editions | [build.md](../learn/projects/build.md#editions) | `NUPP2152` through `NUPP2157` |
 | Effect contracts | [effects.md](../learn/language/effects.md) | `NUPP2112`, `NUPP2710`, `NUPP2711`, `NUPP2712` |
-| File types | [file-types.md](../learn/language/file-types.md) | `NUPP1006`, `NUPP1008`, `NUPP2105`, `NUPP2106` |
+| File types | [file-types.md](../learn/language/file-types.md) | `NUPP1006`, `NUPP2105`, `NUPP2106` |
 | Files | [](os.stat) | `NUPP2701` |
 | Formatter | [fmt.md](../learn/tooling/formatter.md) | `NUPP4001` |
 | Generics | [generics.md](../learn/language/types/generics.md) | `NUPP2003`, `NUPP2116`, `NUPP2122`, `NUPP2146`, `NUPP2148` |
@@ -272,7 +270,7 @@ without reading the message, and none has a `range`:
 | `NUPP0001` | a file could not be read or written |
 | `NUPP0002` | the project manifest exists and could not be used |
 | `NUPP0003` | a target, task, platform, triple, function or position it was given names nothing here |
-| `NUPP0004` | a tool it depends on failed: LuaRocks, a C preprocessor, a stage compiler |
+| `NUPP0004` | a tool it depends on failed: a C preprocessor, a stage compiler |
 | `NUPP0007` | a project dependency's directory has no usable manifest |
 | `NUPP0008` | the project dependency graph contains a cycle |
 

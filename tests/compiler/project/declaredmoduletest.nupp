@@ -1022,7 +1022,6 @@ function M.shippedImplementationModulesAreNotApplicationImports(): nil
             "nupp.compiler.syntax.lexer",
             "nupp.runtime.browser.effects",
             "nupp.codec.json.provider",
-            "nupp.codec.json.aot",
             "nupp.serde.internal.json.values",
             "nupp.io.net.internal",
             "nupp.gpu.internal",

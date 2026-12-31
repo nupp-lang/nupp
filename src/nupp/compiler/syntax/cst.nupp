@@ -58,10 +58,6 @@ export interface Hints
 
     foreignAnnotationsDecorated: boolean?
 
-    foreignInsertOffset: integer?
-
-    foreignRecoveryReported: boolean?
-
     --- This declaration is wrapped in a declared module's `export` statement.
     exported: boolean?
 

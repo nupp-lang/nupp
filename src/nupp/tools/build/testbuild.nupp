@@ -282,7 +282,7 @@ export function input(
         end
     end
     for _, dependency in pairs(state.dependencies or {}) do
-        for _, field in ipairs({"tree", "typeRoot", "typesRoot", "output", "binding", "staticOutput"}) do
+        for _, field in ipairs({"tree", "typeRoot", "output", "binding", "staticOutput"}) do
             if dependency[field] then
                 tree(dependency[field])
             end

@@ -537,7 +537,7 @@ return true
     ) do
         assert(type(codec[pair[1]]) == "function" and codec[pair[2]] == nil, pair[1])
     end
-    local provider = loader("nupp.runtime.provider.lunajson")
+    local provider = loader("nupp.runtime.provider.portablejson")
     for _, pair in ipairs(
         {
             {"arrayof", "arrayOf"},
