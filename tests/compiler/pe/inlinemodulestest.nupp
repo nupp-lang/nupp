@@ -53,7 +53,8 @@ end
 -- of the last one's errors, and the interface digest of the first.
 local function checked(sources: any): ...any
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
-    local declared = env.ensureProjectIndex(env).declaredModules
+    local registry = env.ensureProjectIndex(env)
+    local declared = registry.declaredModules
     local modules: any, messages: any, digest: any = {}, {}, nil
     for index, source in ipairs(sources) do
         local path = "=" .. source[1] .. ".nupp"
@@ -73,6 +74,7 @@ local function checked(sources: any): ...any
             end
         end
         declared[source[1]] = true
+        registry.modules[source[1]] = path
         env.loaded[source[1]] = {type = moduleType, exports = parsed.moduleExports}
         digest = digest or interfacehash.interfaceHash(moduleType, parsed.moduleExports, nil, nil, source[1])
         modules[index] = {name = source[1], path = path, parsed = parsed, diagnostics = diagnostics}
@@ -124,6 +126,23 @@ function M.noCallIsLeftInAnyFile(): nil
         end
     end
     test.eq(seen, 5)
+end
+
+function M.anImportOfWhatOnlyHoldsModulesLoadsNothing(): nil
+    local modules, messages = checked({
+        {"holding.shapes", (SHAPES:gsub("@inline\n", ""))},
+        {
+            "holding.main",
+            "import holding\nexport function through(value: integer): integer\n    return holding.shapes.scaled(value)\nend\n"
+        }
+    })
+    test.eq(messages, "")
+    local catalog = program.describe(recordfactory.inputs(modules, "holding.main"), "holding.main")
+    test.eq(called(catalog, "holding.main"), "scaled")
+    for _, required in ipairs(catalog.requires) do
+        assert(required.module ~= "holding", "the import loads what holds the module")
+    end
+    assert(program.compile(catalog, route.profile()) ~= nil)
 end
 
 function M.anImporterNeedsTheTreeOfTheModule(): nil
