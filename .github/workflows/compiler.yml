@@ -654,7 +654,7 @@ jobs:
           CHECK: ${{ matrix.check }}
         run: |
           set -o pipefail
-          ./bin/nupp run .github/scripts/run-compiler-check.lua "$CHECK" | tee -a "$GITHUB_STEP_SUMMARY"
+          ./bin/nupp run .github/scripts/run-compiler-check.nupp "$CHECK" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # One leg of one platform: its native gates, or a shard of one of its lanes
   # (`.github/scripts/compose-integration-matrix.nupp` is the list). A leg

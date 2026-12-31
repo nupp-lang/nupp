@@ -9,7 +9,7 @@ local test = require("assert")
 local M = {}
 
 local function runner(): any
-    return dofile(".github/scripts/run-compiler-check.lua")
+    return dofile(".github/scripts/run-compiler-check.nupp")
 end
 
 local function classifier(): any
@@ -191,7 +191,7 @@ function M.aCheckIsALegOfItsOwnByAddingItsFileAlone(): nil
         "tests/compiler/checks/example.json",
         "src/example/source.nupp",
         "tests/compiler/checks/budget.nupp",
-        ".github/scripts/run-compiler-check.lua",
+        ".github/scripts/run-compiler-check.nupp",
         "some/place/nobody/described.txt",
     }) do
         local selection = ci.classify({path}, nil, inventory)

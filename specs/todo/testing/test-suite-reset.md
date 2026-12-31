@@ -191,7 +191,7 @@ checker, project model and tooling move as they are. Checks of the core
 being replaced are rewritten by the member specs that build the new
 core, which list them.
 
-`.github/scripts/run-compiler-check.lua` starts a check's command, kills
+`.github/scripts/run-compiler-check.nupp` starts a check's command, kills
 it at 60 s and fails it when it was killed, exited non-zero, overran or
 completed fewer cases than its floor, listing the cases it did not
 reach. `tests/compiler/checks/budget.nupp` is the side inside the

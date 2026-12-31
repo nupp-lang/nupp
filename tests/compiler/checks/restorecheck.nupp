@@ -7,7 +7,7 @@
 -- records of only some of the functions, so walked and restored ones read each other.
 --
 -- `restorecheck.json` beside this is the check:
--- `.github/scripts/run-compiler-check.lua` runs it on a few small modules, since a
+-- `.github/scripts/run-compiler-check.nupp` runs it on a few small modules, since a
 -- hosted runner finished none of a random choice in 60 s, and holds it to all of them.
 -- Each module is a case of `budget.nupp`. NUPP_RESTORE_CHECK_FILES names the files to
 -- check, or `all` for every one; either has no time limit and goes on after a

@@ -564,7 +564,7 @@ classifier.jobs = {
 
 -- The files every compiler check runs through. A change to one selects every
 -- check, as a change to a check's own file selects that check.
-classifier.compilerCheckSupport = {"tests/compiler/checks/budget.nupp", ".github/scripts/run-compiler-check.lua"}
+classifier.compilerCheckSupport = {"tests/compiler/checks/budget.nupp", ".github/scripts/run-compiler-check.nupp"}
 
 local function whole(value: any): boolean
     return type(value) == "number" and value >= 1 and value % 1 == 0

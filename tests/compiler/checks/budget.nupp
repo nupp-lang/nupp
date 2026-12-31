@@ -1,7 +1,7 @@
 --[[
 A compiler check's cases against the time its command has.
 
-`.github/scripts/run-compiler-check.lua` starts a check's command, gives it 60 s for its
+`.github/scripts/run-compiler-check.nupp` starts a check's command, gives it 60 s for its
 cases, or the `limit` its file gives, and holds it to the floor in its file under
 `tests/compiler/checks/`. This is the side inside the command. The time starts when the
 check opens its budget, since loading the compiler takes most of a minute on a hosted
