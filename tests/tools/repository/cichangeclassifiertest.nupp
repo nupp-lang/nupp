@@ -458,7 +458,7 @@ function M.prebuiltGpuProviderSelectsBothAdapters(): nil
         "tests/tools/toolchain/wgpunativepintest.mjs",
         "tests/fixtures/wgpu/abi.c",
         "tests/fixtures/naga-panic.spv",
-        ".github/scripts/wgpu-conformance.lua",
+        ".github/scripts/wgpu-conformance.nupp",
         ".github/scripts/test-gpu-conformance.sh",
         ".github/scripts/test-gpu-conformance-windows.sh",
         ".github/scripts/test-wgpu-conformance.mjs"
