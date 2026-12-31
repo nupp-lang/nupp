@@ -4,6 +4,7 @@
 import compiler.edit.arrayabi
 import compiler.edit.coloring
 import compiler.edit.allocation
+import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.recovery
@@ -135,10 +136,12 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             if ins.kind == ir.CALL or ins.kind == ir.RETURN then
                 assert(s.left == A)
             end
-            if ins.kind == ir.CALL then
-                assert(s.dst == A)
+            if ins.kind == flow.BORROW then
+                assert(p.arrays[ins.owner] ~= nil, "borrow requires array storage")
+                assert(s.left == 0 and s.right == 0)
             end
             if machine.clobbers(ins.kind) then
+                assert(f.facts.calls and (ins.result < 0 or s.dst == A))
                 state[A], state[B] = nil, nil
                 for r = coloring.FIRST, coloring.PRESERVED - 1 do
                     state[r] = nil

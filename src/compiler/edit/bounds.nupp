@@ -188,6 +188,7 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         resize(s, owner, 0, flow.MAX_LENGTH)
     elseif k == flow.CLEAR or k == flow.PUSH then
         mutate(g, s, owner, k == flow.PUSH)
+        -- BORROW can only observe length. Ordinary calls may resize an alias.
     elseif k == ir.CALL then
         for id in ipairs(g.arrays or {}) do
             resize(s, id, 0, maxLength(g, id))
@@ -323,11 +324,12 @@ end
 
 -- Effects and array storage use the same certificate. Keep all owner
 -- identities stable across compaction, including accesses through aliases.
-export function failure(g: control.Graph, facts: Facts): integer?
+export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: boolean}?): integer?
     for i, op in ipairs(g.body.operations) do
         local k = op.kind
         if k == flow.BOUNDS and not facts.removed[i]
             or k == flow.ASSERT
+            or k == flow.BORROW and not (safeCalls and safeCalls[g.body.names[i]])
             or k == flow.PUSH
             or (k == flow.ADD or k == flow.SUB) and not facts.safe[i]
         then
@@ -387,6 +389,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
 
     return {
         body = out,
+        span = g.span,
         parameters = g.parameters,
         arguments = g.arguments,
         arrays = g.arrays,

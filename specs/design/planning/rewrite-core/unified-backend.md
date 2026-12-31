@@ -280,7 +280,8 @@ x64 (−0.5% to +1.0%). Both are within the 5% margin.
 
 ## Milestone 2 measurements
 
-Run `./bin/nupp run bench/first-edit/resume.nupp` on the MBP. The
+Run `./bin/nupp run bench/first-edit/resume.nupp` for transfer checks
+on the MBP. Set `RESUME_TIMINGS=1` for the full timing loop. The
 [driver](../../../../bench/first-edit/resume.nupp) builds two linked
 fragments from typed IR. Each loop trip yields, then calls a child
 that yields before a checked increment. The parent adds the induction
@@ -352,7 +353,7 @@ Run both drivers from the repository root.
 
 ```sh
 ALLOCATE=1 ./bin/nupp run bench/first-edit/machine.nupp
-ALLOCATE=1 ./bin/nupp run bench/first-edit/resume.nupp
+RESUME_TIMINGS=1 ALLOCATE=1 ./bin/nupp run bench/first-edit/resume.nupp
 ```
 
 ### Paired allocator comparison
@@ -760,6 +761,78 @@ intervals from 10,000 bootstrap resamples were 0.916 to 0.995 ms for the
 one-worker ARM64 edit and 0.989 to 1.078 ms on x64. Launch intervals
 for `modrm` were 5.359 to 5.999 ms and 11.837 to 12.896 ms, respectively.
 These intervals describe variation within one session.
+
+## Milestone 10. Borrowed calls
+
+[Recovery](../../../../src/compiler/edit/recovery.nupp) uses the
+[slot calculators](../../../../src/compiler/edit/resumeslots.nupp) to
+assign live values in forward or reverse order. The replacement compiles
+both calculators, their [generic helper](../../../../src/compiler/edit/live.nupp)
+and the [slot limits](../../../../src/compiler/edit/slots.nupp) from the
+checkout. The bootstrap host runs the compiler. The benchmark migrates
+the exported parameter and result types and constant annotations in memory.
+
+Each call infers `T = i64` from an `Array<i64>` argument. The resolver
+emits one `position<i64>` for both callers and skips unused templates.
+The declaration key includes the concrete type and referenced constants.
+Caller keys include the target name, signature, array arguments, effects
+and relative slot. Changing the limit from 8 to 7 reselects only the
+helper. Changing whether it can fail forces a new caller check, even
+if another operation in the caller can already fail.
+
+### Borrow and failure contracts
+
+The supported helper takes one `Span<T>`, reads its length synchronously
+and returns an `i64`. Only `i64` elements are supported. It cannot read
+an element, resize the array, store the view, forward it or suspend.
+Both the source checker and the IR verifier enforce that restriction.
+A borrow passes the address of the length word shared by inline arrays
+and descriptors. A general span requires a data pointer as well.
+
+The call clobbers volatile registers. The caller reloads its frame
+pointer and checks the returned status. The length facts used for bounds
+proofs remain valid through this read-only call. A call that could
+resize the array still invalidates them. The caller checks the helper's
+failure effect at `@noraise` boundaries.
+
+A failed borrow sets the high word of the failure site to 1. The low
+word retains the byte offset within the helper declaration. A caller
+currently supports one distinct failing span helper. The caller runs
+its own cleanup on either exit. The probe can increment a counter after
+the heap guard immediately before calling `free`. Normal builds omit it.
+
+| Live values | Forward | Reverse |
+| ---: | ---: | ---: |
+| 0 | 12 | 19 |
+| 7 | 19 | 12 |
+| 8 | Helper assertion | Helper assertion |
+
+Both native targets reported the assertion at byte 77 of the helper.
+A separate caller started with one inline element and pushed values.
+It called `free` zero times at length 1, once on success at length 7
+and once on failure at length 8. This counts explicit releases and
+excludes storage moved internally by `realloc`.
+
+### Measurements
+
+Run `BORROW_TIMINGS=1 ./bin/nupp run bench/first-edit/borrow.nupp`.
+The MBP used the same host and bootstrap bundle as milestone 9 on
+December 31, 2026, with base `425d8d975`. The three functions total
+320 ARM64 bytes and 294 x64 bytes before padding. The shared helper
+accounts for 64 and 68 bytes respectively.
+
+| Target | Fresh (ms) | Edit (ms) | Undo (ms) | Million calls (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 3.100 | 0.904 | 0.119 | 10.158 |
+| x64 under Rosetta | 3.127 | 0.919 | 0.121 | 18.522 |
+
+Compile medians use five fresh one-worker workspaces after a warmup.
+Source is in memory. Discovery, migration, linking and signing are
+outside the timer. Undo selected no functions. Launch medians use seven
+runs after a warmup. Each includes startup, a million forward assignments
+with three elements, frame and argument setup, reporting and exit.
+Launches ranged from 9.758 to 10.632 ms on ARM64 and 18.084 to 20.783 ms
+on x64. These samples describe this module on one machine.
 
 ## Evidence from the loop
 

@@ -23,6 +23,7 @@ export type Probe = {
     alias: boolean?,
     transfer: string?,
     report: boolean?,
+    countFrees: boolean?,
     iterations: integer?,
     mode: ("pause" | "resume" | "cancel" | "finish")?
 }
@@ -249,7 +250,7 @@ export function object(
     local names = "\0_main\0_write\0"
     if growth then
         local alloc: integer, free: integer = 0, 0
-        prefix, alloc, free = arrayruntime.prefix(target)
+        prefix, alloc, free = arrayruntime.prefix(target, probes[1].countFrees)
         -- Mach-O branch relocations are ordered by descending address.
         calls = words({free, 0x2d000003, alloc, 0x2d000002})
         imports = words({#names, 1, 0, 0, #names + 9, 1, 0, 0})

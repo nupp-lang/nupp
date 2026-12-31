@@ -301,6 +301,8 @@ export function check(g: control.Graph, facts: bounds.Facts): nil
     for at, op in ipairs(b.operations) do
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
+        elseif op.kind == flow.BORROW then
+            leaves[b.names[at]] = control.SPAN
         end
     end
     control.verify(g, leaves)

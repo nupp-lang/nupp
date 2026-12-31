@@ -1,0 +1,80 @@
+import compiler.edit.modules
+import compiler.edit.source
+
+local M = {}
+
+const TEMPLATE = [[import slots
+export function position<T>(values: Span<T>): i64
+    local n = #values
+    assert(n < slots.COUNT)
+    return n
+end]]
+
+const CALLERS = [[import live
+export function fromParam(values: Array<i64>): i64
+    local n = live.position(values)
+    return n
+end
+export function fromLocal(x: i64): i64
+    local values: Array<i64> = {x}
+    local alias = values
+    local typed: Array<i64> = alias
+    local n = live.position(typed)
+    return n
+end]]
+
+local function rejectUses(): nil
+    local header = "export function position<U>(xs: Span<U>): i64 "
+    for _, body in ipairs({
+        "return xs",
+        "return xs[0]",
+        "xs[0] = 0 return #xs",
+        "xs:clear() return #xs",
+        "xs:push(1) return #xs",
+        "local alias = xs return #alias",
+        "local alias: Array<i64> = xs alias:clear() return #xs",
+        "local n = helper(xs) return n",
+        "return helper(xs)"
+    }) do
+        assert(not pcall(source.parseModule, header .. body .. " end"), body)
+    end
+    assert(not pcall(source.parse, header .. "return #xs end"))
+    assert(not pcall(source.parseModule, "export function f<T>(xs: Span<i64>): i64 return #xs end"))
+    local files: modules.Sources = {live = TEMPLATE, slots = "export const COUNT: i64 = 8"}
+    for _, argument in ipairs({"x", "1", "#values", "values[0]"}) do
+        files.app = "import live export function run(x: i64, values: Array<i64>): i64 local n = live.position("
+            .. argument
+            .. ") return n end"
+        assert(not pcall(modules.resolve, "app", files), argument)
+    end
+end
+
+function M.inferredInstances(): nil
+    rejectUses()
+    local files: modules.Sources = {app = CALLERS, live = TEMPLATE, slots = "export const COUNT: i64 = 8"}
+    local first = modules.stage("app", files, {})
+    assert(#first.declarations == 3)
+    local instance = first.declarations[1]
+    assert(instance.name == "live.position<i64>" and instance.span and instance.arrayMask == 1)
+    assert(instance.generic == nil and table.concat(instance.inputs, ",") == "slots.COUNT=8,T=i64")
+    for i = 2, 3 do
+        local actions = first.declarations[i].actions
+        assert(actions[#actions].span and assert(actions[#actions].callee).text == instance.name)
+    end
+    files.slots = "export const COUNT: i64 = 9"
+    local edit = modules.stage("app", files, first.units)
+    assert(edit.units.app == first.units.app and edit.declarations[1].inputs[1] == "slots.COUNT=9")
+    assert(instance.inputs[1] == "slots.COUNT=8")
+    files.live = "export function position(values: i64): i64 return values end"
+    local ordinary = modules.stage("app", files, edit.units)
+    local action = ordinary.declarations[2].actions[1]
+    assert(not action.span and assert(action.callee).text == "live.position")
+    files.live = TEMPLATE
+    local restored = modules.stage("app", files, ordinary.units)
+    assert(restored.declarations[2].actions[1].span)
+    files.app = "import live export function run(x: i64): i64 return x end"
+    local unused = modules.stage("app", files, restored.units)
+    assert(#unused.declarations == 1 and unused.declarations[1].name == "app.run")
+end
+
+return M

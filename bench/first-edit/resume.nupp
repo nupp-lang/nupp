@@ -199,5 +199,7 @@ cross(arm, intel)
 cross(intel, arm)
 cross(arm, compile("x86_64", true, 0))
 cross(intel, compile("arm64", true, 0))
-measure(arm)
-measure(intel)
+if pilot or os.getenv("RESUME_TIMINGS") == "1" then
+    measure(arm)
+    measure(intel)
+end

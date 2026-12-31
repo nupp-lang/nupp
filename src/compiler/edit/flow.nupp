@@ -19,6 +19,7 @@ export const CLEAR = 76
 export const ASSERT = 77
 export const ARGARRAY = 78
 export const PUSH = 79
+export const BORROW = 80
 -- Eight bytes per element, keeping the byte count within signed i64.
 export const MAX_LENGTH: integer = 0xfffffffffffffff
 export const RELEASE = 84

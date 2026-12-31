@@ -45,7 +45,7 @@ export function lower(d: source.Declaration): control.Graph
         framed = true,
         first = d.first
     }
-    local g: control.Graph = {body = b, parameters = {}, arguments = {}}
+    local g: control.Graph = {span = d.span, body = b, parameters = {}, arguments = {}}
     local scope: Scope = {order = {}, values = {}, arrays = {}}
     local arrays: {integer} = {}
     local borrowed: {[integer]: integer} = {}
@@ -265,7 +265,17 @@ export function lower(d: source.Declaration): control.Graph
         elseif kind == "bind" or kind == "alias" then
             local e, callee = a.args[1], a.callee
             local alias = e.op == "" and not callee and s.arrays[e.left.text] or nil
-            if alias ~= nil and not a.scalar then
+            if a.span then
+                local target = assert(callee)
+                if e.op ~= "" or e.left.bracket or s.values[target.text] or s.arrays[target.text] then
+                    source.reject(d.source, target.at, "expected a borrowed array argument")
+                end
+                local owner = array(s, e.left.text, e.left.at)
+                local result = emit(flow.BORROW, -1, -1, target.text, target.at)
+                b.numbers[#b.operations] = owner
+                s.order[#s.order + 1] = key
+                s.values[key] = result
+            elseif alias ~= nil and not a.scalar then
                 s.arrays[key] = alias
             elseif kind == "alias" then
                 source.reject(d.source, e.left.at, "expected an array alias")

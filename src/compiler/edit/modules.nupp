@@ -5,13 +5,15 @@ import compiler.edit.source
 export type Sources = {[string]: string}
 local type Scope = {
     constants: {[string]: string},
-    functions: {[string]: string}
+    functions: {[string]: string},
+    generics: {[string]: string}
 }
 
 local type Unit = {
     text: string,
     syntax: source.Module,
     public: Scope,
+    requests: {[string]: boolean},
     declarations: {source.Declaration}
 }
 export type Cache = {[string]: Unit}
@@ -38,11 +40,16 @@ export function equal(a: Sources, b: Sources): boolean
 end
 
 local function scope(): Scope
-    return {constants = {}, functions = {}}
+    return {constants = {}, functions = {}, generics = {}}
 end
 
 -- Keep the parser's tokens for later bindings when imported constants change.
-local function bind(raw: source.Declaration, names: Scope, path: string): source.Declaration
+local function bind(
+    raw: source.Declaration,
+    names: Scope,
+    path: string,
+    requests: {[string]: boolean}
+): source.Declaration
     local d: source.Declaration = table.clone(raw)
     d.name = path .. "." .. raw.name
     d.inputs = table.clone(raw.inputs)
@@ -53,16 +60,20 @@ local function bind(raw: source.Declaration, names: Scope, path: string): source
         parameters[p] = 1 << (i - 1)
     end
 
+    local locals: {[string]: string} = {}
+
     local function arrayParameter(name: string): boolean
         return (parameters[name] or 0) & mask ~= 0
     end
 
-    local locals: {[string]: boolean} = {}
+    local function array(name: string): boolean
+        return locals[name] == "array" or arrayParameter(name)
+    end
 
     local function resolveScalar(t: source.IndexOperand): string
         local length = t.text:match("^#([%a_][%w_]*)$")
         if length then
-            if not locals[length] and not arrayParameter(length) then
+            if not locals[length] and not arrayParameter(length) and not (d.generic and length == d.parameters[1]) then
                 source.reject(d.source, t.at, "unknown array " .. length)
             end
 
@@ -106,9 +117,23 @@ local function bind(raw: source.Declaration, names: Scope, path: string): source
         return {at = t.at, text = value}
     end
 
-    local function call(t: source.Token): source.Token
-        local fn = names.functions[t.text]
+    local function call(t: source.Token, action: source.Action?): source.Token
         local root = t.text:match("^([^.]+)") or ""
+        local generic = names.generics[t.text]
+        if generic and not parameters[root] and not locals[root] then
+            if not action or action.kind ~= "bind" then
+                source.reject(d.source, t.at, "expected a borrowed span call in a local binding")
+            end
+            local argument = action.args[1].left
+            if not array(argument.text) then
+                source.reject(d.source, argument.at, "expected an Array<i64> argument for Span")
+            end
+            action.span = true
+            requests[generic] = true
+
+            return {text = generic .. "<i64>", at = t.at}
+        end
+        local fn = names.functions[t.text]
         if fn == nil or parameters[root] or locals[root] then
             source.reject(d.source, t.at, "unknown function " .. t.text)
         end
@@ -133,7 +158,7 @@ local function bind(raw: source.Declaration, names: Scope, path: string): source
             else
                 local callee = action.callee
                 if callee then
-                    action.callee = call(callee)
+                    action.callee = call(callee, action)
                 end
                 if action.key.index then
                     action.key = resolve(action.key)
@@ -150,7 +175,12 @@ local function bind(raw: source.Declaration, names: Scope, path: string): source
                 local kind = action.kind
                 if kind == "bind" or kind == "alias" or kind == "list" or kind == "struct" or kind == "record" then
                     added[#added + 1] = action.key.text
-                    locals[action.key.text] = true
+                    local alias = (kind == "bind" or kind == "alias")
+                        and not callee
+                        and not action.scalar
+                        and action.args[1].op == ""
+                        and array(action.args[1].left.text)
+                    locals[action.key.text] = (kind == "list" or alias) and "array" or "value"
                 end
                 i += 1
             end
@@ -190,6 +220,9 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         for name, fn in pairs(api.functions) do
             names.functions[prefix .. name] = fn
         end
+        for name, fn in pairs(api.generics) do
+            names.generics[prefix .. name] = fn
+        end
     end
     for _, item in ipairs(syntax.constants) do
         local value = tostring(source.integerValue(text, item.value))
@@ -199,21 +232,54 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         end
     end
     local declarations: {source.Declaration} = {}
+    local requests: {[string]: boolean} = {}
     for i, raw in ipairs(syntax.functions) do
-        local d = bind(raw, names, path)
+        local d = bind(raw, names, path, requests)
         declarations[i] = d
-        names.functions[raw.name] = d.name
+        local visible = raw.generic and names.generics or names.functions
+        visible[raw.name] = d.name
         if raw.public then
-            public.functions[raw.name] = d.name
+            local exported = raw.generic and public.generics or public.functions
+            exported[raw.name] = d.name
         end
     end
     -- Identity represents the exact surface used by binding. The session
     -- checks call signatures and effects against this revision separately.
-    if old and equal(old.public.constants, public.constants) and equal(old.public.functions, public.functions) then
+    if old
+        and equal(old.public.constants, public.constants)
+        and equal(old.public.functions, public.functions)
+        and equal(old.public.generics, public.generics)
+    then
         public = old.public
     end
 
-    return {text = text, syntax = syntax, public = public, declarations = declarations}
+    return {text = text, syntax = syntax, public = public, declarations = declarations, requests = requests}
+end
+
+-- Merge demand across reachable callers, including cached callers. Emit
+-- once at the template's declaration slot, before any of its callers.
+local function specialize(result: Resolution): nil
+    local requested: {[string]: boolean} = {}
+    for _, unit in pairs(result.units) do
+        for name in pairs(unit.requests) do
+            requested[name] = true
+        end
+    end
+    local emitted: {source.Declaration} = {}
+    for _, d in ipairs(result.declarations) do
+        local parameter = d.generic
+        if not parameter then
+            emitted[#emitted + 1] = d
+        elseif requested[d.name] then
+            local instance: source.Declaration = table.clone(d)
+            instance.generic, instance.span, instance.arrayMask = nil, true, 1
+            instance.name = d.name .. "<i64>"
+            instance.inputs = table.clone(d.inputs)
+            instance.inputs[#instance.inputs + 1] = parameter .. "=i64"
+            emitted[#emitted + 1] = instance
+        end
+    end
+    result.declarations = emitted
 end
 
 export function stage(root: string, files: Sources, previous: Cache, checkpoint: (function(): nil)?): Resolution
@@ -267,6 +333,7 @@ export function stage(root: string, files: Sources, previous: Cache, checkpoint:
     end
 
     visit(root)
+    specialize(result)
 
     return result
 end

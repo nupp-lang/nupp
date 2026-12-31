@@ -1,5 +1,7 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
+import tests.compiler.ir.borrowcases
+import tests.compiler.ir.spanbinding
 import tests.compiler.ir.fieldcases
 import tests.compiler.ir.bitops
 import tests.compiler.ir.moduleedits
@@ -1028,6 +1030,10 @@ M.sourceLoopReuse = sourceloops.reuse
 M.boundedIdentities = moduleedits.boundedIdentities
 M.moduleReuse = moduleedits.reuseAndEviction
 M.transactionalRebinding = moduleedits.transactionalRebinding
+M.inferredInstances = spanbinding.inferredInstances
+M.resumeSlots = borrowcases.resumeSlots
+M.borrowProofs = borrowcases.borrowProofs
+M.noRaiseBorrow = borrowcases.noRaiseBorrow
 M.registerPairs = fieldcases.registerPairs
 M.scalarBits = bitops.scalarValues
 M.shiftChecks = bitops.invalidShiftsAndMetadata

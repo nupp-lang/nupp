@@ -20,6 +20,7 @@ import compiler.edit.x64fields
 const word = binary.word
 const byte = string.char
 const FINISH = -2
+const BORROW_FAILURE = -3
 const FAILURE = -100
 const FAILURE_SITE = -2000
 const PUSH_ENTRY = "$array.push"
@@ -227,6 +228,9 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += ins.site > 0 and (arm and 12 or 10) or (arm and 4 or 3)
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
                 size += arm and 8 or 5
+            elseif ins.kind == flow.BORROW then
+                -- Descriptor, call, frame reload, status test and branch.
+                size += arm and 24 or 22
             elseif ins.owner > 0 then
                 size += arm and 4 or 5
             elseif ins.kind == ir.CALL then
@@ -303,6 +307,7 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     end
     put(arraycode.zeroHeap(f.target, p.arrays, p.owned))
     local runtime = false
+    local borrowedCall = false
     local writer: resumecode.Writer? = nil
     local point: integer = 0
 
@@ -349,17 +354,33 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
                 patch(0, "", false, PUSH_ENTRY)
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, task.ALLOCATION, "eq", false)
-            elseif ins.owner > 0 then
-                put(array(f, p, ins, step))
-            elseif ins.kind == ir.CALL then
-                if not arm then
+            elseif ins.kind == flow.BORROW or ins.kind == ir.CALL then
+                if ins.kind == flow.BORROW then
+                    -- A length-only helper reads the first word of either
+                    -- a fixed local array or a full descriptor.
+                    put(arraycode.descriptor(arm, p.arrays[ins.owner], borrowed(f, ins.owner), arm and 0 or 7))
+                elseif not arm then
                     put(byte(0x48, 0x89, 0xc7))
                 end
                 patch(0, "", false, ins.name)
                 put(stack(arm, p.words, 2, true))
+                if ins.kind == flow.BORROW then
+                    borrowedCall = true
+                    tests += 1
+                    -- The callee published its status in the shared task frame.
+                    put(
+                        arm and binary.words({
+                            0xf9400041,
+                            0xf100003f | (task.DONE << 10)
+                        }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, task.DONE)
+                    )
+                    patch(BORROW_FAILURE, "ne", false, "")
+                end
+            elseif ins.owner > 0 then
+                put(array(f, p, ins, step))
             elseif ins.kind == ir.RETURN then
                 put(native.load(f.target, arm and 1 or 6, task.DONE))
-                if id < #f.blocks or #split > 0 or writer or #failures > 0 then
+                if id < #f.blocks or #split > 0 or writer or borrowedCall or #failures > 0 then
                     patch(FINISH, "", false, "")
                 end
             elseif ins.kind == ir.BRANCH then
@@ -402,6 +423,16 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     end
     if writer then
         resumecode.exits(writer)
+    end
+    if borrowedCall then
+        labels[BORROW_FAILURE] = #parts + 1
+        -- Increment the high half of the little-endian site word. The
+        -- low half still identifies the failing operation in the helper.
+        put(arm and binary.words({0xb9402449, 0x11000529, 0xb9002449}) or byte(0xff, 0x42, 36))
+        put(native.load(f.target, 0, 0))
+        if #failures > 0 then
+            patch(FINISH, "", false, "")
+        end
     end
     local lastStatus: integer = 0
     for _, fail in ipairs(failures) do

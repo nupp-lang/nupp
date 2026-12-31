@@ -4,16 +4,18 @@ import compiler.edit.binary
 import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
+import compiler.edit.resumeslots
+import compiler.edit.slots
 import compiler.edit.task
 
-export const WORDS = 20
+export const WORDS = slots.WORDS
 export const POINT = 5
 export const COMMITS = 6
 export const MASK = 7
 export const FIELD = 8
 export const OWNER = 9
 export const TRACE = 10
-export const FIRST = 12
+export const FIRST = slots.FIRST
 export type Point = {
     id: integer,
     dest: integer,
@@ -90,15 +92,15 @@ export function build(g: control.Graph, facts: control.Facts, reverse: boolean, 
                 assert(called.arity == 1 and called.child == "" and (child == "" or child == called.revision))
                 child = called.revision
             end
-            local values: {integer}, slots: {integer} = {}, {}
+            local values: {integer}, locations: {integer} = {}, {}
             for v = 0, #g.body.types - 1 do
                 if facts.incoming[dest] & (1 << v) ~= 0 and facts.literals[v] == nil then
                     local j = #values + 1
-                    assert(j <= WORDS - FIRST)
-                    values[j], slots[j] = v, reverse and WORDS - j or FIRST + j - 1
+                    locations[j] = reverse and resumeslots.reverse(values) or resumeslots.forward(values)
+                    values[j] = v
                 end
             end
-            points[#points + 1] = {id = w.point, wait = w, dest = dest, values = values, slots = slots}
+            points[#points + 1] = {id = w.point, wait = w, dest = dest, values = values, slots = locations}
         end
     end
 

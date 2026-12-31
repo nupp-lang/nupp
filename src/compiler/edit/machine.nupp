@@ -29,7 +29,7 @@ export type Function = {
 }
 
 export function clobbers(kind: integer): boolean
-    return kind == ir.CALL or kind == flow.PUSH
+    return kind == ir.CALL or kind == flow.BORROW or kind == flow.PUSH
 end
 
 -- x64 overwrites the left operand of these operations.
@@ -92,6 +92,8 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     if k ~= flow.LOAD then
                         ins.y = op.y
                     end
+                elseif k == flow.BORROW then
+                    ins.name, ins.owner, ins.result = b.names[i], b.numbers[i], op.result
                 elseif k == ir.CALL then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
                 elseif k == ir.RETURN then
@@ -161,6 +163,8 @@ export function listing(f: Function): string
                 s = "bounds " .. x .. ", " .. y .. " @" .. tostring(ins.site)
             elseif ins.kind == flow.ASSERT then
                 s = "assert." .. ins.name .. " " .. x .. ", " .. y .. " @" .. tostring(ins.site)
+            elseif ins.kind == flow.BORROW then
+                s ..= "borrow " .. ins.name .. "(array" .. tostring(ins.owner) .. ")"
             elseif ins.owner > 0 then
                 local name = ins.kind == flow.LIST and "list"
                     or ins.kind == flow.CLEAR and "clear"

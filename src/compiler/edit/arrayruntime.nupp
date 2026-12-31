@@ -10,7 +10,7 @@ const words = binary.words
 
 -- ARM64 passes the descriptor in x0 and the new value in x1. Save the
 -- task frame in x2 across libSystem. The fast path makes no call.
-local function arm64(): (string, integer, string, integer)
+local function arm64(countFrees: boolean): (string, integer, string, integer)
     local push = words({
         -- len < capacity goes straight to the store. Reject MAX_LENGTH.
         0xa9402408,
@@ -69,7 +69,10 @@ local function arm64(): (string, integer, string, integer)
         0xd2800000,
         0xd65f03c0
     })
-    local release = words({0xf9400c09, 0xb4000149, 0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xf90013e2, 0xf9400800})
+    -- Probe-only accounting, after the heap guard and just before free.
+    local counter = countFrees and words({0xf9400449, 0x91000529, 0xf9000449}) or ""
+    local skip = 0xb4000149 + ((#counter // 4) << 5)
+    local release = words({0xf9400c09, skip, 0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xf90013e2, 0xf9400800}) .. counter
     local free = #release
     release ..= words({0x94000000, 0xf94013e2, 0xa94107e0, 0xa8c37bfd, 0xd65f03c0})
 
@@ -78,7 +81,7 @@ end
 
 -- System V passes the descriptor in rdi and the item in rsi. The five
 -- pushes align the stack for realloc and preserve the task frame in rdx.
-local function x64(): (string, integer, string, integer)
+local function x64(countFrees: boolean): (string, integer, string, integer)
     local push = byte(0x4c, 0x8b, 7, 0x4c, 0x3b, 0x47, 8, 0x0f, 0x82) .. binary.word(140)
     push ..= byte(0x49, 0xba) .. binary.wide(0xfffffffffffffff)
     push ..= byte(0x4d, 0x39, 0xd0, 0x0f, 0x83) .. binary.word(138)
@@ -96,7 +99,23 @@ local function x64(): (string, integer, string, integer)
     push ..= byte(0x4c, 0x89, 0x4f, 8, 0x48, 0x89, 0x47, 16, 0x48, 0xc7, 0x47, 24, 1, 0, 0, 0)
     -- Store, increment length, return 1. A failed allocation returns 0.
     push ..= byte(0x4c, 0x8b, 0x4f, 16, 0x4b, 0x89, 0x34, 0xc1, 0x48, 0xff, 7, 0xb8, 1, 0, 0, 0, 0xc3, 0x31, 0xc0, 0xc3)
-    local release = byte(0x48, 0x83, 0x7f, 24, 0, 0x74, 15, 0x52, 0x56, 0x50, 0x48, 0x8b, 0x7f, 16, 0xe8)
+    local counter = countFrees and byte(0x48, 0xff, 0x42, 8) or ""
+    local release = byte(
+        0x48,
+        0x83,
+        0x7f,
+        24,
+        0,
+        0x74,
+        15 + #counter,
+        0x52,
+        0x56,
+        0x50,
+        0x48,
+        0x8b,
+        0x7f,
+        16
+    ) .. counter .. byte(0xe8)
     local free = #release
     release ..= byte(0, 0, 0, 0, 0x58, 0x5e, 0x5a, 0xc3)
 
@@ -105,9 +124,9 @@ end
 
 -- Relative to the start of the entry probe. A fixed layout keeps patches
 -- to an array user independent of other functions in the image.
-export function prefix(target: native.Target): (string, integer, integer, integer)
+export function prefix(target: native.Target, countFrees: boolean?): (string, integer, integer, integer)
     local emit = target == "arm64" and arm64 or x64
-    local push, alloc, release, free = emit()
+    local push, alloc, release, free = emit(countFrees == true)
     local distance = arrayabi.FREE - arrayabi.PUSH
     local text = binary.pad(push, distance) .. binary.pad(release, -arrayabi.FREE)
 
