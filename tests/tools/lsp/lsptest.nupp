@@ -4632,8 +4632,8 @@ function M.codeActionAddsTheMissingRequire(): nil
     assert(actions[1].diagnostics[1].code == "NUPP2120", "the fix carries the diagnostic it discharges")
     assertContains(
         rewritten,
-        "local helper = require(\"lib.mathutil\")\nimport lib.mathutil",
-        "the import joins the requires already there"
+        "import lib.mathutil\n\nlocal helper = require(\"lib.mathutil\")",
+        "the import stands above the statements already there"
     )
     assert(rewritten:match("^%-%-%- Uses the math helpers%."), "the header comment still opens the file")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")

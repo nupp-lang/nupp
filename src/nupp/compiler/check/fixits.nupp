@@ -255,7 +255,9 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
                     -- name.
                     local last = parts[#parts]
                     local whole = names ~= nil and #names == 1 and names[1].text == last
-                    found[#found + 1] = {stat = stat, name = whole and last or nil, module = table.concat(parts, ".")}
+                    found[
+                        #found + 1
+                    ] = {stat = stat, name = whole and last or nil, module = table.concat(parts, "."), isImport = true}
                     continue
                 end
                 local exprs = local_ and syntaxfields.LocalStmt.exprs(view, stat) or nil
@@ -294,8 +296,14 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
             return nil
         end
         local line = "import " .. moduleName
-        local requires = topLevelRequires()
-        local after = requires[#requires]
+        -- An import stands above every other statement, so it joins the imports and
+        -- not the requires below them.
+        local after: any = nil
+        for _, entry in ipairs(topLevelRequires()) do
+            if entry.isImport then
+                after = entry
+            end
+        end
         if after then
             local tok = syntaxview.lastToken(view, after.stat)
             if not tok then
