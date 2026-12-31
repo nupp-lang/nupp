@@ -72,7 +72,7 @@ export interface ScalarReader is own.Closeable
     --- @param count how many to discard
     --- @return this reader
     --- @raises string when there are not that many
-    skip: function(borrows self, count: integer): ScalarReader borrows (self)
+    skip: function(borrows self: ScalarReader, count: integer): ScalarReader borrows (self)
 
     --- Reads bytes as they are.
     --- @param self this reader
@@ -250,61 +250,61 @@ export interface ScalarWriter is own.Closeable
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    writeuint8: function(borrows self, value: uint32): ScalarWriter borrows (self)
+    writeuint8: function(borrows self: ScalarWriter, value: uint32): ScalarWriter borrows (self)
 
     --- Writes a signed 8-bit integer.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    writeint8: function(borrows self, value: int32): ScalarWriter borrows (self)
+    writeint8: function(borrows self: ScalarWriter, value: int32): ScalarWriter borrows (self)
 
     --- Writes an unsigned 16-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    writeuint16: function(borrows self, value: uint32): ScalarWriter borrows (self)
+    writeuint16: function(borrows self: ScalarWriter, value: uint32): ScalarWriter borrows (self)
 
     --- Writes a signed 16-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    writeint16: function(borrows self, value: int32): ScalarWriter borrows (self)
+    writeint16: function(borrows self: ScalarWriter, value: int32): ScalarWriter borrows (self)
 
     --- Writes an unsigned 32-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    writeuint32: function(borrows self, value: uint32): ScalarWriter borrows (self)
+    writeuint32: function(borrows self: ScalarWriter, value: uint32): ScalarWriter borrows (self)
 
     --- Writes a signed 32-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    writeint32: function(borrows self, value: int32): ScalarWriter borrows (self)
+    writeint32: function(borrows self: ScalarWriter, value: int32): ScalarWriter borrows (self)
 
     --- Writes an unsigned 64-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    writeuint64: function(borrows self, value: uint64): ScalarWriter borrows (self)
+    writeuint64: function(borrows self: ScalarWriter, value: uint64): ScalarWriter borrows (self)
 
     --- Writes a signed 64-bit integer in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    writeint64: function(borrows self, value: int64): ScalarWriter borrows (self)
+    writeint64: function(borrows self: ScalarWriter, value: int64): ScalarWriter borrows (self)
 
     --- Writes a 32-bit float in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    writefloat32: function(borrows self, value: float): ScalarWriter borrows (self)
+    writefloat32: function(borrows self: ScalarWriter, value: float): ScalarWriter borrows (self)
 
     --- Writes a 64-bit float in the machine's byte order.
     --- @param self this writer
     --- @param value the number to write
     --- @return this writer
-    writefloat64: function(borrows self, value: number): ScalarWriter borrows (self)
+    writefloat64: function(borrows self: ScalarWriter, value: number): ScalarWriter borrows (self)
 
     --- Flushes the destination, when there is one to flush.
     ---
