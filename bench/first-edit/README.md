@@ -24,6 +24,26 @@ array bounds cases on each target, with sharing off and on. The test suite
 also opens the new writer's image in the existing portable IR verifier and
 interpreter. The replacement imports neither.
 
+## Check a rewrite edit
+
+Run [the focused check](verify) from the repository root on the MBP.
+
+```sh
+./bench/first-edit/verify --plan
+./bench/first-edit/verify
+```
+
+For a rewrite-only edit the command checks the rewrite modules, runs
+the first-edit and heap inventory tests with fresh results, then runs
+the source loops and cross-architecture restore drivers with short inputs.
+Use the full drivers for timing. The check includes staged, unstaged and
+untracked paths. It compares commits since the common ancestor with
+`origin/main` by default. Pass a different base as the last argument.
+
+Other paths route to `scripts/test-changed`. Use `--plan` to see which
+route applies without starting a compiler. Before landing, run the normal
+change checks and pinned-seed fixpoint.
+
 ## Declaration reuse
 
 Changing the negative result in `sign` from -7 to -18 leaves the parameter

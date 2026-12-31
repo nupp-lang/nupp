@@ -1,0 +1,40 @@
+#!/bin/sh
+# Fast feedback for the isolated rewrite on the MBP. The normal landing
+# checks and pinned-seed fixpoint remain independent.
+set -eu
+cd "$(dirname "$0")/../.."
+plan=no
+if [ "${1:-}" = --plan ]; then plan=yes; shift; fi
+if [ "$#" -gt 1 ]; then
+    echo "usage: bench/first-edit/verify [--plan] [BASE]" >&2
+    exit 2
+fi
+base=$(git merge-base "${1:-origin/main}" HEAD)
+paths=$(mktemp)
+trap 'rm "$paths"' EXIT
+# Include both sides of renames, deleted files and untracked inputs.
+# Git quotes paths containing newlines. They take the ordinary route.
+git diff --name-only --no-renames "$base" HEAD >"$paths"
+git diff --name-only --no-renames --cached >>"$paths"
+git diff --name-only --no-renames >>"$paths"
+git ls-files --others --exclude-standard >>"$paths"
+while IFS= read -r path; do
+    case "$path" in
+        src/compiler/edit/*.nupp|bench/first-edit/*|tests/compiler/ir/firstedittest.nupp|tests/compiler/ir/sourceloops.nupp|tests/compiler/check/effects/nogclibrary.txt) ;;
+        specs/design/planning/rewrite-core/*.md) ;;
+        *)
+            echo "Running scripts/test-changed because of $path"
+            if [ "$plan" = yes ]; then exit 0; fi
+            ./scripts/test-changed "$base"
+            exit 0 ;;
+    esac
+done <"$paths"
+echo "Checking the rewrite, heap inventory, source loops and cross-target restore"
+if [ "$plan" = yes ]; then exit 0; fi
+export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=1
+./bin/nupp --version
+./bin/nupp check src/compiler/edit/*.nupp tests/compiler/ir/firstedittest.nupp \
+    tests/compiler/ir/sourceloops.nupp bench/first-edit/sourceloops.nupp
+./bin/nupp test --fresh --jobs=2 firstedittest nogclibrarytest
+PILOT=1 ./bin/nupp run bench/first-edit/sourceloops.nupp
+PILOT=1 ./bin/nupp run bench/first-edit/resume.nupp
