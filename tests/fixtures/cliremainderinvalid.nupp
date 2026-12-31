@@ -1,4 +1,4 @@
-import io
+import io.cli
 
 @derive(cli.arguments)
 local record Misordered

@@ -333,7 +333,7 @@ function M.keepsInnerAnnotationsBeforeImports(): nil
 end
 
 function M.keepsDirectBuiltinTypeAliases(): nil
-    local source = "local type Bytes = bytes.span.Span\nlocal function count(values: Bytes<uint8>): integer\nreturn #values\nend\nreturn count\n"
+    local source = "local type Bytes = bytes.span.Span<uint8>\nlocal function count(values: Bytes): integer\nreturn #values\nend\nreturn count\n"
     assert(#diagnostics(source) == 0)
     compile(source)
 end
