@@ -400,6 +400,46 @@ a distinct implementation when a concrete type removes dispatch or changes
 layout. Record the reason and bytes for every specialization. Refuse a
 fallback which silently changes static operations into dynamic ones.
 
+### Bounds checks and proofs
+
+Implement this with source loops and variable indexing. The hand-built
+backend loops do not start this work. Follow
+[Predicate refinements](language-core.md#predicate-refinements).
+
+1. Lower every indexed read and write, including a constant index, to an
+   explicit `BOUNDS` operation at the original access. Keep its source
+   site, failure edge and cleanup order. Lowering never elides a check.
+2. Maintain one set of facts per function in typed SSA. Track integer
+   ranges, lengths and linear comparisons such as `i < #xs` at each
+   program point. Learn from loop guards, branch edges, successful
+   assertions and earlier checks on their success paths. At a join keep
+   only what holds on every incoming path. Revisit loop back edges.
+3. Invalidate a length and every fact that depends on it when an operation
+   might change that length, including through aliases or a call with
+   unknown effects. A fresh length read after a possible resize cannot
+   reuse the old bound.
+4. In a separate pass remove `BOUNDS` only with evidence for both
+   `0 <= i` and `i < #xs` for this array and its current length. Record
+   the operation ID and the facts that discharged it. In tests, independently
+   check each removal against the original graph, including dominance,
+   edge conditions and invalidation. Exercise interpreted and native code.
+5. Effects and ownership query the same facts. Cache obligations by function
+   revision and dependencies. Use deterministic abstract interpretation
+   with a fixed work budget per function and conservative widening. Use no
+   external or embedded solver. Unknown facts or exhausted work leave the
+   runtime check in place. Diagnose an unmet proof only where the language
+   requires one, such as a possible escaping failure in `@noraise`.
+6. Start within a single function. Leave a way to seed entry facts from
+   signatures later. Defer propagation between functions and introduce
+   no `requires` or `ensures` syntax.
+
+| Acceptance case | Required result |
+| --- | --- |
+| Iterate from zero while `i < #xs` with stable length | No bounds check in the loop body |
+| Read or write at an unknown index | Keep the runtime check |
+| Shrink the array between the guard and access, directly or through a possible call | Keep the check against the new length |
+| Access outside the valid range | Trap at the original access after the same prior effects, with the same cleanup |
+
 ### Incrementality
 
 A declaration has a stable key in its package. A revision has dense local
