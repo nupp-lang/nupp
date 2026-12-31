@@ -795,10 +795,9 @@ proofs remain valid through this read-only call. A call that could
 resize the array still invalidates them. The caller checks the helper's
 failure effect at `@noraise` boundaries.
 
-A failed borrow sets the high word of the failure site to 1. The low
-word retains the byte offset within the helper declaration. A caller
-currently supports one distinct failing span helper. The caller runs
-its own cleanup on either exit. The probe can increment a counter after
+A failed borrow reports the slot distance to the helper in the high
+word of its failure site. The low word retains the byte offset within
+the failing declaration. The caller runs its own cleanup on either exit. The probe can increment a counter after
 the heap guard immediately before calling `free`. Normal builds omit it.
 
 | Live values | Forward | Reverse |
@@ -1442,10 +1441,17 @@ intervening operation, a mismatched signature or a second read.
 The callee returns its first value in the result register. Check the
 frame status before loading the second from the saved slot. An unused
 second result costs no load. Even if both values are dead the call can
-still fail. When the failure crosses a frame, increment the high half
-of the site word. The low half retains the offset in the failing body.
-The current representation allows one distinct failing helper per
-caller. The diagnostic follows that chain in the current revision.
+still fail. On failure the caller adds the distance in slots to its
+callee to the high half of the site word. The low half retains the
+offset in the failing body. A call from slot 8 to 6 to 1 adds 2 and 5,
+so the diagnostic looks up slot 8 − 7 in the same revision. The
+development image orders callees before callers. Moving both by the
+same amount leaves the code valid. A changed relative distance is
+already part of the caller's incremental key.
+
+Calls to the same destination share the instruction sequence that
+adjusts the site. All these sequences branch to one failure exit for
+the function. The extra instructions run only on failure.
 
 Signed ARM64 and Rosetta x64 probes exercise two calls with the first
 length still live, both results discarded and a failure two calls deep.
@@ -1500,9 +1506,18 @@ reduction. Signed ARM64 and Rosetta x64 probes check the two returned
 words and presence separately. After capture migration the editor and
 linker closure has 21 accepted roots out of 62, seven without code.
 The 32 emitted function variants take 5,516 ARM64 bytes and 5,362 x64
-bytes. Neither root builds yet. The full decoder still needs paired
-call results and a validated conversion from a buffer to an owned
-string.
+bytes at that point in the migration.
+
+The combined escape reader now calls either the two-digit reader or the
+braced Unicode reader. Both return an optional code and an offset.
+The caller reads the presence flag and the offset before branching.
+An absent code still has a valid offset for the diagnostic. The verifier
+checks the two result shapes independently. The full decoder still needs
+a validated conversion from a buffer to an owned string. The combined
+reader adds 388 ARM64 bytes and 381 x64 bytes to the literals root. The census now counts
+33 native function variants after migration, totaling 5,904 ARM64 and
+5,744 x64 bytes across 21 accepted roots in the 63-module closure.
+Both top-level roots still depend on the seed.
 
 ### Nested integer expressions
 

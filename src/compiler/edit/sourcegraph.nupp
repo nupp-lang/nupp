@@ -54,6 +54,7 @@ export function lower(d: source.Declaration): control.Graph
     }
     local recordWidths, recordFields = d.recordWidths, d.recordFields
     local g: control.Graph = {
+        slot = d.slot,
         recordWidths = recordWidths,
         byteSpan = d.byteSpan,
         byteMask = d.byteMask,
@@ -513,6 +514,14 @@ export function lower(d: source.Declaration): control.Graph
         local payload = emit(flow.SCAN, offset, 1, callee.text, callee.at, ir.I64)
         b.numbers[#b.operations] = 1
         local flag = emit(flow.PRESENCE, -1, -1, "", callee.at, ir.I64)
+        local extra = a.unpack
+        if extra then
+            if extra.text == key or s.values[extra.text] ~= nil or s.arrays[extra.text] ~= nil then
+                tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
+            end
+            local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
+            s.order[#s.order + 1], s.values[extra.text] = extra.text, second
+        end
         local test = emit(ir.COMPARE, flag, zero, "eq", miss.at)
         emit(ir.BRANCH, test, #b.edges, "", miss.at)
         local absent, present = edge(), edge()

@@ -54,6 +54,7 @@ export type RecordField = {
     offset: integer
 }
 export type Declaration = {
+    slot: integer?,
     recordWidths: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     recordFields: {[string]: RecordField}?,
@@ -297,6 +298,39 @@ local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
     return {kind = kind, key = constructor, constructor = constructor, fields = fields, args = args}
 end
 
+local function callArguments(c: Cursor, action: Action): nil
+    local argument = expression(c)
+    action.args[1] = argument
+    if take(c, ",") then
+        if action.kind ~= "bind" or argument.op ~= "" or not argument.left.text:match("^[%a_][%w_]*$") then
+            reject(c.source, argument.left.at, "expected a byte array name as the first argument")
+        end
+        action.scan = argument.left.text == c.byteSpan or nil
+        if action.unpack and not action.scan then
+            reject(c.source, argument.left.at, "expected the borrowed byte span in a two-argument pair call")
+        end
+        action.byteCall = not action.scan or nil
+        action.args[2] = expression(c)
+    end
+    expect(c, ")")
+    if action.scan then
+        local key = action.key
+        if action.scalar then
+            reject(c.source, key.at, "cannot assign an optional result to i64")
+        end
+        local at = tokens.scanGuard(c, key.text)
+        local first, second = returnValues(c)
+        if tokens.references(first.left, key.text)
+            or tokens.references(first.right, key.text)
+            or second and tokens.references(second, key.text)
+        then
+            reject(c.source, at, "cannot use an absent scan result")
+        end
+        expect(c, "end")
+        action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
+    end
+end
+
 local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     local binding = take(c, "local")
     local scalar, byteArray = false, false
@@ -322,10 +356,9 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
                 callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
             end
             expect(c, "(")
-            local argument = expression(c)
-            expect(c, ")")
-
-            return {kind = "bind", key = key, unpack = second, callee = callee, fields = {}, args = {argument}}
+            local result: Action = {kind = "bind", key = key, unpack = second, callee = callee, fields = {}, args = {}}
+            callArguments(c, result)
+            return result
         end
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
@@ -426,32 +459,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
             reject(c.source, args[1].left.at, "cannot call a converted byte")
         end
         result.callee = args[1].left
-        local argument = expression(c)
-        args[1] = argument
-        if take(c, ",") then
-            if kind ~= "bind" or argument.op ~= "" or not argument.left.text:match("^[%a_][%w_]*$") then
-                reject(c.source, argument.left.at, "expected a byte array name as the first argument")
-            end
-            result.scan = argument.left.text == c.byteSpan or nil
-            result.byteCall = not result.scan or nil
-            args[2] = expression(c)
-        end
-        expect(c, ")")
-        if result.scan then
-            if scalar then
-                reject(c.source, key.at, "cannot assign an optional result to i64")
-            end
-            local at = tokens.scanGuard(c, key.text)
-            local first, second = returnValues(c)
-            if tokens.references(first.left, key.text)
-                or tokens.references(first.right, key.text)
-                or second and tokens.references(second, key.text)
-            then
-                reject(c.source, at, "cannot use an absent scan result")
-            end
-            expect(c, "end")
-            result.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
-        end
+        callArguments(c, result)
     end
 
     return result

@@ -148,7 +148,7 @@ local function compare(files: modules.Sources, revision: session.Revision): nil
         if origin then
             local saved = assert(revision.origins[name])
             assert(saved.name == origin.name and saved.source == origin.source and saved.first == origin.first)
-            assert(saved.forward == origin.forward and saved.borrowed == origin.borrowed)
+            assert(saved.forward == origin.forward)
         else
             assert(not revision.origins[name])
         end

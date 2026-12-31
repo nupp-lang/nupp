@@ -33,7 +33,6 @@ export type Entry = {
 }
 local type Origin = {
     forward: string?,
-    borrowed: string?,
     name: string,
     source: string,
     first: integer
@@ -80,9 +79,15 @@ export function failure(r: Revision, entry: string, site: integer): string
     while d.forward do
         d = assert(r.origins[assert(d.forward)])
     end
-    while site >= control.BORROW_SITE do
-        d = assert(r.origins[assert(d.borrowed)])
-        site -= control.BORROW_SITE
+    -- Checked calls add their relative slot distance on unwind. The
+    -- distances telescope, so one lookup finds the original failure
+    -- even across several frames and different callees at each level.
+    if site >= control.BORROW_SITE then
+        local slot = assert(assert(r.index).byName[d.name])
+        local origin = slot - (site >> 32)
+        assert(origin >= 1 and origin < slot)
+        d = assert(r.origins[r.entries[origin].name])
+        site = site & 0xffffffff
     end
     local at = d.first + site - 1
     local op = d.source:sub(at, at)
@@ -132,11 +137,10 @@ local function summary(
     effects: {[string]: integer},
     known: ir.Signatures,
     masks: {[string]: integer}
-): (integer, boolean, string?)
+): (integer, boolean)
     if d.generic then
         tokens.reject(d.source, d.first, "expected a concrete specialization")
     end
-    local borrowed: string? = nil
     local growth = false
     local flags = (d.structured or #d.actions > 0) and FRAMED or 0
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
@@ -150,8 +154,10 @@ local function summary(
             local called = effects[name] or 0
             local synchronous = called & (FRAMED | SUSPENDS) == FRAMED
             if a.scan then
-                if not d.byteSpan or not synchronous or known[name] ~= control.SCAN then
-                    tokens.reject(d.source, callee.at, "expected a (Span<u8>, i64) helper returning i64?")
+                local signature = a.unpack and control.SCAN_PAIR or control.SCAN
+                if not d.byteSpan or not synchronous or known[name] ~= signature then
+                    local returns = a.unpack and "(i64?, i64)" or "i64?"
+                    tokens.reject(d.source, callee.at, "expected a (Span<u8>, i64) helper returning " .. returns)
                 end
             elseif a.byteCall then
                 if d.suspended or not synchronous or known[name] ~= 2 or masks[name] ~= FIRST_BYTE_ARRAY then
@@ -166,10 +172,6 @@ local function summary(
                 tokens.reject(d.source, callee.at, "expected a synchronous span helper " .. name)
             end
             if called & FAILS ~= 0 then
-                if borrowed and borrowed ~= name then
-                    tokens.reject(d.source, callee.at, "only one failing helper per caller is supported")
-                end
-                borrowed = name
                 flags = flags | FAILS
             end
         elseif callee
@@ -224,7 +226,7 @@ local function summary(
         end
     end
 
-    return flags, growth, borrowed
+    return flags, growth
 end
 
 local function identity(
@@ -242,7 +244,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v6" or "edition2-i64-frame-v9",
+        d.structured and "edition2-loop-v7" or "edition2-i64-frame-v9",
         target,
         tostring(share),
         tostring(flags),
@@ -559,10 +561,10 @@ local function compileBodies(
             checkpoint()
         end
         local unaryPair = d.pairResult and not d.byteSpan and #d.parameters == 1
-        local scan = d.byteSpan and d.optionalResult and not d.pairResult and #d.parameters == 2
+        local scan = d.byteSpan and d.optionalResult and #d.parameters == 2
         local signature = d.span and control.SPAN
             or unaryPair and control.PAIR
-            or scan and control.SCAN
+            or scan and (d.pairResult and control.SCAN_PAIR or control.SCAN)
             or #d.parameters
         local i = position
         if reuse then
@@ -598,7 +600,7 @@ local function compileBodies(
                 scalarCall(index, d.source, called)
             end
         end
-        local flags, growth, borrowed = summary(d, effects, known, masks)
+        local flags, growth = summary(d, effects, known, masks)
         if not reuse then
             masks[d.name] = arraySignature(d)
             if d.structInputs or d.textInput or d.byteSpan or d.recordWidths then
@@ -650,7 +652,6 @@ local function compileBodies(
                 name = d.name,
                 source = d.source,
                 first = d.first,
-                borrowed = borrowed,
                 forward = first.op == "call" and first.left.text or nil
             }
         end

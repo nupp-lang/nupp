@@ -33,6 +33,7 @@ function M.resumeSlots(): nil
     local xs: {integer} = {}
     local forward = sourcegraph.lower(declarations[2])
     local reverse = sourcegraph.lower(declarations[3])
+    assert(helper.slot == 1 and forward.slot == 2 and reverse.slot == 3)
     for _, g in ipairs({forward, reverse}) do
         assert(control.verify(g, contract).calls)
         assert(not pcall(control.verify, g, {[POSITION] = 1}))
@@ -42,7 +43,7 @@ function M.resumeSlots(): nil
         local b, y = control.evaluate(reverse, 0, 0, noLeaf, {xs}, helpers)
         assert(#xs == count)
         if count == 8 then
-            assert(a == 0 and b == 0 and x == control.BORROW_SITE + at and x == y)
+            assert(a == 0 and b == 0 and x == control.BORROW_SITE + at and y == 2 * control.BORROW_SITE + at)
             local expected = session.failure(r, POSITION, at)
             assert(expected:find("assertion failed in " .. POSITION, 1, true))
             assert(session.failure(r, ROOT .. ".forward", x) == expected)

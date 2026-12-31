@@ -288,6 +288,14 @@ local function bind(
 
     local function bindRange(first: integer, finish: integer): nil
         local added: {string} = {}
+
+        local function bindExtra(extra: tokens.Token): nil
+            if parameters[extra.text] or locals[extra.text] then
+                tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
+            end
+            added[#added + 1], locals[extra.text] = extra.text, "value"
+        end
+
         local i = first
         while i < finish do
             local action: source.Action = table.clone(raw.actions[i])
@@ -355,7 +363,11 @@ local function bind(
                     action.second = resolve(action.second)
                 end
                 local miss = action.scanMiss
+                local extra = action.unpack
                 if miss then
+                    if extra then
+                        bindExtra(extra)
+                    end
                     local first = miss.first and table.clone(miss.first)
                     if first then
                         first.left = resolve(first.left)
@@ -380,12 +392,8 @@ local function bind(
                         bytes[action.key.text] = true
                     end
                 end
-                local extra = action.unpack
-                if extra then
-                    if parameters[extra.text] or locals[extra.text] then
-                        tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
-                    end
-                    added[#added + 1], locals[extra.text] = extra.text, "value"
+                if extra and not miss then
+                    bindExtra(extra)
                 end
                 i += 1
             end
@@ -797,5 +805,12 @@ export function stage(
 end
 
 export function resolve(root: string, files: Sources): {source.Declaration}
-    return stage(root, files, {}).declarations
+    local declarations = stage(root, files, {}).declarations
+    for slot, d in ipairs(declarations) do
+        local portable: source.Declaration = table.clone(d)
+        portable.slot = slot
+        declarations[slot] = portable
+    end
+
+    return declarations
 end

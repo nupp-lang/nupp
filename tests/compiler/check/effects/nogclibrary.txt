@@ -21,6 +21,7 @@ compiler.edit.limits budget
 compiler.edit.limits workers
 compiler.edit.literals chunkEnd
 compiler.edit.literals decimalEnd
+compiler.edit.literals escapedCode
 compiler.edit.literals hex
 compiler.edit.literals hexByte
 compiler.edit.literals integer

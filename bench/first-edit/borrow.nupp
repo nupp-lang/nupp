@@ -2,7 +2,6 @@
 -- array caller on Darwin. BORROW_TIMINGS=1 adds refresh and launch samples.
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.control
 import compiler.edit.binary
 import compiler.edit.link
 import compiler.edit.macho
@@ -35,11 +34,12 @@ local function site(files: modules.Sources): integer
     local first = assert(text:find("export function position", 1, true))
     local at = assert(text:find("assert(", first, true))
 
-    return control.BORROW_SITE + at - first + 1
+    return at - first + 1
 end
 
 local function result(r: session.Revision, caller: string, value: integer, failure: integer, frees: integer): string
     if failure ~= 0 then
+        failure = arrayprobes.routedSite(r, caller, POSITION, failure)
         local message = session.failure(r, caller, failure)
         assert(message:find("assertion failed in " .. POSITION, 1, true), message)
     end

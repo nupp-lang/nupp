@@ -19,6 +19,7 @@ export const SPAN: integer = -1
 export const PAIR: integer = -2
 export const BYTE_CALL: integer = -3
 export const SCAN: integer = -4
+export const SCAN_PAIR: integer = -5
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -28,6 +29,7 @@ export type Wait = {
     field: integer
 }
 export type Graph = {
+    slot: integer?,
     byteMask: integer?,
     byteArrays: {[integer]: boolean}?,
     byteSpan: boolean?,
@@ -97,6 +99,12 @@ export function scalarPair(g: Graph): boolean
         and not g.arrayParams
         and not g.recordWidths
         and not g.waits
+end
+
+-- The flag always comes first. A paired reader also writes a cursor,
+-- including when the optional payload is absent.
+local function scanPair(b: rows.Body, at: integer): boolean
+    return b.operations[at + 2].kind == flow.UNPACK
 end
 
 -- A use propagates backward on every predecessor until it meets its
@@ -346,10 +354,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == flow.SCAN then
                 use(op.x)
                 use(op.y)
-                assert(g.byteSpan and op.y == 1 and b.numbers[cursor] == 1 and leaves[b.names[cursor]] == SCAN)
-                assert(j + 3 == block.count)
-                local flag, test = b.operations[cursor + 1], b.operations[cursor + 2]
-                assert(flag.kind == flow.PRESENCE and test.kind == ir.COMPARE and b.names[cursor + 2] == "eq")
+                assert(g.byteSpan and op.y == 1 and b.numbers[cursor] == 1 and j + 3 <= block.count)
+                local pair = scanPair(b, cursor)
+                assert(leaves[b.names[cursor]] == (pair and SCAN_PAIR or SCAN))
+                assert(j + (pair and 4 or 3) == block.count)
+                local compare = block.first + block.count - 1
+                local flag, test = b.operations[cursor + 1], b.operations[compare]
+                assert(flag.kind == flow.PRESENCE and test.kind == ir.COMPARE and b.names[compare] == "eq")
                 assert(test.x == flag.result and literals[test.y] == 0)
                 calls = true
             elseif k == flow.PRESENCE then
@@ -360,7 +371,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(j < block.count and b.operations[cursor + 1].kind == flow.UNPACK)
                 calls = true
             elseif k == flow.UNPACK then
-                assert(op.x == -1 and op.y == -1 and j > 1 and b.operations[cursor - 1].kind == flow.PAIR_CALL)
+                assert(op.x == -1 and op.y == -1 and j > 1)
+                local previous = b.operations[cursor - 1].kind
+                assert(previous == flow.PAIR_CALL or previous == flow.PRESENCE)
             elseif k == ir.CALL then
                 use(op.x)
                 assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")
@@ -470,7 +483,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     if g.byteSpan and calls then
         for i, op in ipairs(b.operations) do
             if op.kind == flow.SCAN then
-                local miss = b.operations[i + 3].y + 1
+                local miss = b.operations[i + (scanPair(b, i) and 4 or 3)].y + 1
                 local target = b.edges[miss] + 1
                 local block = b.blocks[target]
                 assert(b.operations[block.first + block.count].kind == ir.RETURN)
@@ -486,6 +499,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
 end
 
 -- Test oracle over portable operations, independent of selection and layout.
+local function helperSite(caller: Graph, callee: Graph, site: integer): integer
+    local distance = assert(caller.slot, "missing caller slot") - assert(callee.slot, "missing helper slot")
+    assert(distance > 0, "expected a helper before its caller")
+    return distance * BORROW_SITE + site
+end
+
 local function interpret(
     g: Graph,
     x: integer,
@@ -525,7 +544,7 @@ local function interpret(
         end
     end
     local arrays: {{integer}} = {}
-    local second: integer, pending: integer = 0, 0
+    local second: integer, pending: integer, presence: integer = 0, 0, 0
     local id: integer = 1
     for step = 1, 100000 do
         local block = b.blocks[id]
@@ -595,12 +614,21 @@ local function interpret(
                 values[v] = result
             elseif k == flow.SCAN then
                 local child = assert(assert(helpers)[b.names[i]])
-                assert(child.byteSpan and child.optionalResult and not child.pairResult and child.body.arity == 3)
-                local result, site, present = interpret(child, 0, 0, leaf, {arrays[1]}, helpers, values[op.x + 1])
+                assert(child.byteSpan and child.optionalResult and child.body.arity == 3)
+                assert((child.pairResult == true) == scanPair(b, i), "wrong scan result arity")
+                local result, site, present, extra = interpret(
+                    child,
+                    0,
+                    0,
+                    leaf,
+                    {arrays[1]},
+                    helpers,
+                    values[op.x + 1]
+                )
                 if site ~= 0 then
-                    return 0, BORROW_SITE + site, false, 0
+                    return 0, helperSite(g, child, site), false, 0
                 end
-                values[v], pending = result, present and 1 or 0
+                values[v], presence, pending = result, present and 1 or 0, extra
             elseif k == flow.BORROW or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
                 local child = assert(assert(helpers)[b.names[i]])
                 local pair = k == flow.PAIR_CALL
@@ -616,10 +644,12 @@ local function interpret(
                 local data = not pair and {arrays[owner]} or nil
                 local result, site, _, extra = interpret(child, a, c, leaf, data, helpers)
                 if site ~= 0 then
-                    return 0, BORROW_SITE + site, false, 0
+                    return 0, helperSite(g, child, site), false, 0
                 end
                 values[v], pending = result, extra
-            elseif k == flow.UNPACK or k == flow.PRESENCE then
+            elseif k == flow.PRESENCE then
+                values[v] = presence
+            elseif k == flow.UNPACK then
                 values[v] = pending
             elseif k == ir.CALL then
                 values[v] = leaf(b.names[i], values[op.x + 1])

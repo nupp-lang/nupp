@@ -10,6 +10,18 @@ import compiler.edit.workspace
 const ROOT = "compiler.edit.utf8encode"
 const PACK = "compiler.edit.utf8encode.pack"
 const APP = realmodules.PAIR_CLIENT
+    .. [[
+
+local function checked(code: i64): (i64, i64)
+    assert(code <= 10)
+    return code, code
+end
+
+export function both(code: i64, other: i64): i64
+    local packed, size = encode(code)
+    local first, second = checked(other)
+    return size + second
+end]]
 
 local function noLeaf(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
@@ -32,7 +44,7 @@ export function importedPair(): nil
     local files = realmodules.capture(ROOT)
     files.app = APP
     local ds = modules.resolve("app", files)
-    assert(#ds == 6 and ds[1].name == PACK and ds[2].name == "app.sum" and ds[3].name == "app.twice")
+    assert(#ds == 8 and ds[1].name == PACK and ds[2].name == "app.sum" and ds[3].name == "app.twice")
     local pack, sum, twice = sourcegraph.lower(ds[1]), sourcegraph.lower(ds[2]), sourcegraph.lower(ds[3])
     local leaves: ir.Signatures = {[PACK] = control.PAIR}
     local helpers: {[string]: control.Graph} = {[PACK] = pack}
@@ -59,7 +71,7 @@ export function importedPair(): nil
     assert(value == 0 and site == control.BORROW_SITE + failAt)
     assert(session.failure(base, "app.sum", site) == session.failure(base, PACK, failAt))
     value, site = control.evaluate(twice, 0x41, 0xd800, noLeaf, nil, helpers)
-    assert(value == 0 and site == control.BORROW_SITE + surrogateAt)
+    assert(value == 0 and site == 2 * control.BORROW_SITE + surrogateAt)
     assert(session.failure(base, "app.twice", site) == session.failure(base, PACK, surrogateAt))
 
     local relay = sourcegraph.lower(ds[5])
@@ -71,8 +83,22 @@ export function importedPair(): nil
     value, site = control.evaluate(width, 0x1f30d, 0, noLeaf, nil, helpers)
     assert(value == 4 and site == 0)
     value, site = control.evaluate(width, -1, 0, noLeaf, nil, helpers)
-    assert(value == 0 and site == 2 * control.BORROW_SITE + failAt)
+    assert(value == 0 and site == 5 * control.BORROW_SITE + failAt)
     assert(session.failure(base, "app.width", site) == session.failure(base, PACK, failAt))
+
+    local checked, both = sourcegraph.lower(ds[7]), sourcegraph.lower(ds[8])
+    helpers["app.checked"], leaves["app.checked"] = checked, control.PAIR
+    control.verify(checked, {})
+    control.verify(both, leaves)
+    value, site = control.evaluate(both, 0x1f30d, 10, noLeaf, nil, helpers)
+    assert(value == 14 and site == 0)
+    value, site = control.evaluate(both, -1, 11, noLeaf, nil, helpers)
+    assert(value == 0 and site == 7 * control.BORROW_SITE + failAt)
+    assert(session.failure(base, "app.both", site) == session.failure(base, PACK, failAt))
+    local checkAt = assert(ds[7].text:find("assert(code <= 10)", 1, true))
+    value, site = control.evaluate(both, 0x41, 11, noLeaf, nil, helpers)
+    assert(value == 0 and site == control.BORROW_SITE + checkAt)
+    assert(session.failure(base, "app.both", site) == session.failure(base, "app.checked", checkAt))
 
     local badFiles = table.clone(files)
     badFiles.badlib = [[export function optional(code: i64): i64? return nil end

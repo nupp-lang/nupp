@@ -335,7 +335,12 @@ local function checked(g: control.Graph, arity: integer): {control.Graph}
     assert(not facts.exhausted)
     boundscheck.check(g, facts)
     local reduced = bounds.reduce(g, facts)
-    control.verify(reduced, {[DIGIT] = 1, [ROOT .. ".hex"] = control.SCAN})
+    control.verify(reduced, {
+        [DIGIT] = 1,
+        [ROOT .. ".hex"] = control.SCAN,
+        [ROOT .. ".hexByte"] = control.SCAN_PAIR,
+        [ROOT .. ".unicode"] = control.SCAN_PAIR
+    })
 
     return {g, reduced}
 end
@@ -492,6 +497,56 @@ end]]
     assert(realmodules.migrate(reader .. caller):find("use(s: Span<u8>", 1, true))
     assert(realmodules.migrate(caller):find("use(s: string", 1, true))
     assert(realmodules.migrate(reader .. "local read = other " .. caller):find("use(s: string", 1, true))
+end
+
+export function pairedReaders(): nil
+    local graphs = captureGraphs()
+    local leaf = digitCall(assert(graphs[DIGIT]), DIGIT)
+    local plans = checked(assert(graphs[ROOT .. ".escapedCode"]), 3)
+    local signatures = {[ROOT .. ".hexByte"] = control.SCAN_PAIR, [ROOT .. ".unicode"] = control.SCAN_PAIR}
+    for _, g in ipairs(plans) do
+        control.verify(g, signatures)
+        assert(
+            not pcall(control.verify, g, {
+                [ROOT .. ".hexByte"] = control.SCAN,
+                [ROOT .. ".unicode"] = control.SCAN_PAIR
+            })
+        )
+    end
+
+    local function check(text: string, at: integer, expected: integer?, after: integer): nil
+        local code, position = literals.escapedCode(text, at)
+        assert(code == expected and position == after)
+        local data = bytes(text)
+        for _, g in ipairs(plans) do
+            local n, cursor, site = control.evaluatePair(g, data, leaf, at, nil, graphs)
+            assert(n == expected and cursor == after and site == 0, text)
+        end
+    end
+
+    check("x00", 0, 0, 3)
+    check("!xff", 1, 255, 4)
+    check("!xa?", 1, nil, 3)
+    check("x", 0, nil, 1)
+    check("!u{1f30d}!", 1, 0x1f30d, 9)
+    check("u{0}", 0, 0, 4)
+    check("u{d800}", 0, nil, 6)
+    check("u{1", 0, nil, 3)
+    check("Xaa", 0, nil, 0)
+    check("u{1}", math.mininteger, nil, math.mininteger)
+    check("", math.maxinteger, nil, math.maxinteger)
+    local reader = [[export function read(t: Span<u8>, i: i64): (i64?, i64) return nil, i end
+export function use(t: Span<u8>, i: i64): (i64?, i64)
+    local x, after = read(t, i)
+    if x == nil then return nil, after end
+    return x, after end]]
+    local ds = modules.resolve("app", {app = reader})
+    local g = sourcegraph.lower(ds[2])
+    control.verify(g, {["app.read"] = control.SCAN_PAIR})
+    for _, bad in ipairs({"x", "x + 1", "i64(t[x])", "missing"}) do
+        local invalid = reader:gsub("nil, after", "nil, " .. bad)
+        assert(not pcall(modules.resolve, "app", {app = invalid}), bad)
+    end
 end
 
 export function unicodePairs(): nil

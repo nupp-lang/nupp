@@ -215,18 +215,31 @@ local function plainReader(items: {Token}, name: string, declaration: integer): 
     return true
 end
 
-local function forwarded(items: {Token}, at: integer, readers: {[string]: integer}): integer?
-    local arity = readers[tokenText(items, at - 2)]
-    if arity == nil
-        or tokenText(items, at - 1) ~= "("
-        or tokenText(items, at - 3) ~= "="
-        or not identifier(tokenText(items, at - 4))
-        or tokenText(items, at - 5) ~= "local"
-    then
+local type Reader = {
+    arity: integer,
+    pair: boolean
+}
+
+local function forwarded(items: {Token}, at: integer, readers: {[string]: Reader}): integer?
+    local reader = readers[tokenText(items, at - 2)]
+    local last = tokenText(items, at - 4)
+    if reader == nil or tokenText(items, at - 1) ~= "(" or tokenText(items, at - 3) ~= "=" or not identifier(last) then
+        return nil
+    end
+    if reader.pair then
+        local first = tokenText(items, at - 6)
+        if tokenText(items, at - 5) ~= ","
+            or not identifier(first)
+            or first == last
+            or tokenText(items, at - 7) ~= "local"
+        then
+            return nil
+        end
+    elseif tokenText(items, at - 5) ~= "local" then
         return nil
     end
     local nextAt: integer = at + 1
-    for _ = 1, arity do
+    for _ = 1, reader.arity do
         local operand = tokenText(items, nextAt + 1)
         if tokenText(items, nextAt) ~= ","
             or operand == items[at].text
@@ -245,7 +258,7 @@ local function byteDeclaration(
     text: string,
     items: {Token},
     first: integer,
-    readers: {[string]: integer}
+    readers: {[string]: Reader}
 ): (integer?, Rewrites)
     local edits: Rewrites = {}
     local param = tokenText(items, first + 4)
@@ -319,8 +332,8 @@ local function byteDeclaration(
                 if read then
                     edits[first + 6], edits[result] = "Span<u8>", "i64"
                     local name = tokenText(items, first + 2)
-                    if not paired and plainReader(items, name, first + 2) then
-                        readers[name] = (close - first - 7) // 4
+                    if (not paired or tokenText(items, result + 1) == "?") and plainReader(items, name, first + 2) then
+                        readers[name] = {arity = (close - first - 7) // 4, pair = paired}
                     end
                     return at, edits
                 end
@@ -416,7 +429,7 @@ end
 export function migrate(text: string): string
     local items = tokens(text)
     local canBorrow = plainAssert(items)
-    local readers: {[string]: integer} = {}
+    local readers: {[string]: Reader} = {}
     local result: {string} = {}
     local at: integer, copied: integer = 1, 1
     while at <= #items do

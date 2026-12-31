@@ -212,3 +212,30 @@ export function unicode(text: string, at: integer): (integer?, integer)
 
     return nil, at
 end
+
+-- Dispatch a hexadecimal or braced Unicode escape from its marker.
+export function escapedCode(text: string, at: integer): (integer?, integer)
+    if at < 0 then
+        return nil, at
+    end
+    if at >= #text then
+        return nil, at
+    end
+    local kind = assert(text:byte(at + 1))
+    local start = at + 1
+    if kind == 120 then
+        local value, nextAt = hexByte(text, start)
+        if value == nil then
+            return nil, nextAt
+        end
+        return value, nextAt
+    elseif kind == 117 then
+        local value, nextAt = unicode(text, start)
+        if value == nil then
+            return nil, nextAt
+        end
+        return value, nextAt
+    end
+
+    return nil, at
+end

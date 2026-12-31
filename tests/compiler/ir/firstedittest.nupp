@@ -1099,6 +1099,7 @@ M.literalInputs = literalcases.nativeInputs
 M.byteOffsets = literalcases.byteOffsets
 M.hexBytePairs = literalcases.hexBytePairs
 M.scanGuards = literalcases.scanGuards
+M.pairedReaders = literalcases.pairedReaders
 M.unicodePairs = literalcases.unicodePairs
 M.resultPairs = literalcases.resultPairs
 M.scalarPairs = literalcases.scalarPairs
