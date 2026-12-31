@@ -798,7 +798,7 @@ local writeAt: function(exclusive self: Buffer, bytes: string, offset: integer?)
 --- @export
 export sealed interface Buffer is own.Closeable
     --- Creates growable byte storage from bytes or a starting capacity.
-    create: function(initial: integer | string?, allocator: allocatorcontract.Allocator?): affine(Buffer)
+    create: function(initial: integer | string?, allocator: allocation.Allocator?): affine(Buffer)
 
     metamethod __len: function(borrows self: Buffer): integer
     metamethod __tostring: function(borrows self: Buffer): string

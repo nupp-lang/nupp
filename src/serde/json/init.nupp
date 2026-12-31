@@ -631,7 +631,7 @@ export interface Writer is json.Writer
     --- @param out the output storage borrowed until the writer closes
     --- @param nullvalue the value to encode as JSON null
     --- @return the incremental JSON writer
-    of: function(exclusive out: internal.bytes.Buffer, nullvalue: any?): affine(Writer) borrows (out)
+    of: function(exclusive out: byteapi.Buffer, nullvalue: any?): affine(Writer) borrows (out)
 end
 
 @default
