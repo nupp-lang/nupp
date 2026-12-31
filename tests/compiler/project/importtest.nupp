@@ -293,6 +293,27 @@ function M.anImportOfNoModuleIsReported(): nil
     reported({["src/app.nupp"] = "import missing.part\n\nexport const SIZE = 1\n"}, "app", "NUPP2167")
 end
 
+function M.aModuleThatImportsItselfIsRefused(): nil
+    -- The file of a folder's own module, reaching the module below it by the folder's
+    -- name.
+    reported(
+        {
+            ["src/app/inner.nupp"] = "export const SIZE = 1\n",
+            ["src/app/init.nupp"] = "import app\n\nexport const SIZE = 1\n"
+        },
+        "app",
+        "NUPP2167",
+        "import the module below it that is meant"
+    )
+    clean(
+        {
+            ["src/app/inner.nupp"] = "export const SIZE = 1\n",
+            ["src/app/init.nupp"] = "import app.inner\n\nexport const SIZE = inner.SIZE\n"
+        },
+        "app"
+    )
+end
+
 function M.anImportOfABuiltInLibraryIsRefused(): nil
     -- A package may hold modules below a built-in name, as the standard library does
     -- below `io`. The import still names no module, and would hide the library.

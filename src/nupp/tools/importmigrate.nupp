@@ -90,6 +90,7 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         return nil, result.errors[1].message, result.errors[1]
     end
     check.check(result, path, env)
+    local own: string? = result.moduleName or result.declaredModuleName
     local warnings: {diagnostic.Diagnostic} = {}
     local edits: {migrate.Edit} = {}
 
@@ -322,6 +323,10 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         -- that.
         if BUILT_IN[module] then
             return not declared[module] and module or nil
+        end
+        -- A file never imports its own module, and so reaches nothing through it.
+        if module == own or parentOf(module) == own and taken[lastPart(module)] then
+            return nil
         end
         local name = lastPart(module)
         -- The `assert` module is the `assert` every file has, with members: it is
