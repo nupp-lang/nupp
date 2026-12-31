@@ -1104,6 +1104,8 @@ M.stringDependencies = stringabi.dependencies
 M.stringDecisions = stringabi.comparisons
 M.stringRefusals = stringabi.rejections
 M.structArguments = layoutcases.structArguments
+M.recordArguments = layoutcases.recordArguments
+M.recordArgumentEdits = layoutcases.recordArgumentEdits
 M.layoutAliases = layoutcases.aliases
 M.layoutEdits = layoutcases.edits
 M.layoutResolution = layoutcases.resolution
@@ -1113,5 +1115,6 @@ M.registerPairs = fieldcases.registerPairs
 M.scalarBits = bitops.scalarValues
 M.shiftChecks = bitops.invalidShiftsAndMetadata
 M.bitSelection = bitops.nativeSelection
+M.wideScalarInputs = bitops.wideInputs
 
 return M

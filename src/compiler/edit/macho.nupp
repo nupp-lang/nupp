@@ -27,6 +27,8 @@ export type Probe = {
     optionalResult: boolean?,
     xs: {integer}?,
     ys: {integer}?,
+    recordX: {integer}?,
+    recordY: {integer}?,
     alias: boolean?,
     transfer: string?,
     report: boolean?,
@@ -110,6 +112,25 @@ local function stackStore(arm: boolean, at: integer, reg: integer): string
     return byte(reg >= 8 and 0x4c or 0x48, 0x89, 0x84 | ((reg & 7) << 3), 0x24) .. word(at)
 end
 
+local function recordAddress(arm: boolean, at: integer, reg: integer): string
+    if arm then
+        return word(0x910003e0 | (at << 10) | reg)
+    end
+
+    return byte(0x48, 0x8d, 0x84 | (reg << 3), 0x24) .. word(at)
+end
+
+local function recordArgument(target: native.Target, items: {integer}, at: integer, reg: integer): string
+    local arm = target == "arm64"
+    local scratch = arm and 9 or 0
+    local code = ""
+    for i, value in ipairs(items) do
+        code ..= native.load(target, scratch, value) .. stackStore(arm, at + (i - 1) * 8, scratch)
+    end
+
+    return code .. recordAddress(arm, at, reg)
+end
+
 -- Three words: presence (2 means malformed), byte length, padded prefix.
 -- Validate the entire returned range against the callee slot before reading it.
 local function captureText(target: native.Target, slot: integer, pc: integer, at: integer, optional: boolean): string
@@ -182,6 +203,24 @@ end
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
+        if probe.recordX or probe.recordY then
+            assert(
+                probe.mode == "finish"
+                and not probe.transfer
+                and not probe.countFrees
+                and probe.z == nil
+                and probe.w == nil
+                and probe.text == nil
+                and probe.byteSpan == nil
+                and not probe.xs
+                and not probe.ys
+                and not probe.textResult
+                and (not probe.recordX or (#probe.recordX > 0 and probe.x == 0))
+                and (not probe.recordY or (#probe.recordY > 0 and probe.y == 0))
+                and (not probe.alias or (probe.recordX and not probe.recordY and probe.y == 0)),
+                "invalid record probe"
+            )
+        end
         if probe.textResult then
             assert(
                 not probe.mode
@@ -225,8 +264,16 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         assert(probe.w == nil or probe.z ~= nil, "the fourth argument requires a third")
         assert(
             probe.z == nil
-            or (not probe.mode and not probe.transfer and not probe.xs and not probe.ys and not probe.alias),
-            "extra arguments require a scalar leaf"
+            or (
+                (not probe.mode or probe.mode == "finish")
+                and not probe.transfer
+                and not probe.xs
+                and not probe.ys
+                and not probe.alias
+                and not probe.recordX
+                and not probe.recordY
+            ),
+            "extra arguments require a synchronous scalar entry"
         )
     end
     -- The borrowed bytes live at the back of the entry slot. The addresses
@@ -250,7 +297,8 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         if probe.iterations then
             repeated = true
         end
-        storage = math.max(storage, space(probe.xs) + space(probe.ys))
+        local records = (probe.recordX and #probe.recordX or 0) + (probe.recordY and #probe.recordY or 0)
+        storage = math.max(storage, space(probe.xs) + space(probe.ys) + records)
         if probe.textResult then
             size += 24
         else
@@ -318,6 +366,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         local second = first + space(xs)
         local a, b = native.parameterRegister(target, 1), native.parameterRegister(target, 2)
         local payload = probe.text or probe.byteSpan
+        local recordX, recordY = probe.recordX, probe.recordY
         if payload ~= nil then
             local displacement = nextBuffer - #code
             if arm then
@@ -327,6 +376,15 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             end
             code ..= native.load(target, b, #payload)
             nextBuffer += #payload
+        elseif recordX or recordY then
+            local firstByte = first * 8
+            code ..= recordX and recordArgument(target, recordX, firstByte, a) or native.load(target, a, probe.x)
+            if probe.alias then
+                code ..= recordAddress(arm, firstByte, b)
+            else
+                local secondByte = firstByte + (recordX and #recordX * 8 or 0)
+                code ..= recordY and recordArgument(target, recordY, secondByte, b) or native.load(target, b, probe.y)
+            end
         else
             code ..= xs and argument(target, xs, first, a) or native.load(target, a, probe.x)
             if probe.alias then
@@ -338,10 +396,12 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         end
         local z, w = probe.z, probe.w
         if z ~= nil then
-            code ..= native.load(target, native.parameterRegister(target, 3), z)
+            local reg = probe.mode and (arm and 3 or 1) or native.parameterRegister(target, 3)
+            code ..= native.load(target, reg, z)
         end
         if w ~= nil then
-            code ..= native.load(target, native.parameterRegister(target, 4), w)
+            local reg = probe.mode and (arm and 4 or 9) or native.parameterRegister(target, 4)
+            code ..= native.load(target, reg, w)
         end
         local dest = assert(slots[probe.name])
         code ..= native.jump(target, dest - #code, true)

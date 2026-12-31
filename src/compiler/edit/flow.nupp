@@ -19,6 +19,8 @@ export const ASSERT: integer = 77
 export const ARGARRAY: integer = 78
 export const PUSH: integer = 79
 export const BORROW: integer = 80
+export const GETFIELD: integer = 81
+export const SETFIELD: integer = 82
 -- Eight bytes per element, keeping the byte count within signed i64.
 export const MAX_LENGTH: integer = 0xfffffffffffffff
 export const RELEASE: integer = 84

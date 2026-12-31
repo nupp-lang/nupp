@@ -1,0 +1,14 @@
+-- Disjoint 20-bit fields retain all three IDs, even on a bucket collision.
+export function triple(tag: integer, x: integer, y: integer): integer
+    assert(tag >= 0)
+    assert(tag < 1048576)
+    assert(x >= 0)
+    assert(x < 1048576)
+    assert(y >= 0)
+    assert(y < 1048576)
+    local high = tag << 40
+    local middle = x << 20
+    local prefix = high | middle
+
+    return prefix | y
+end

@@ -22,6 +22,7 @@ export const ABSENT: integer = 2
 export const I64: integer = 0
 export const BOOL: integer = 1
 export const TEXT: integer = 4
+export const RECORD: integer = 5
 
 local type Operation = rows.Operation
 local type Body = rows.Body

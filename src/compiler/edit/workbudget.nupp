@@ -1,0 +1,7 @@
+-- A single budget follows a sharing pass through all its tables.
+export type Budget = {left: integer}
+
+export function consume(b: Budget): integer
+    b.left -= 1
+    return b.left
+end

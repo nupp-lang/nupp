@@ -1,7 +1,10 @@
+import compiler.edit.control
+import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.modules
 import compiler.edit.layouts
 import compiler.edit.source
+import compiler.edit.sourcegraph
 import compiler.edit.workspace
 
 local function resolve(path: string, text: string, names: layouts.Scope): layouts.Scope
@@ -279,7 +282,9 @@ export function same(x: model.Index): model.Index return x end]]
     workspace.close(w)
 
     for _, bad in ipairs({
-        "local record P x: i64 end local function f(p: P): i64 return p.x end",
+        "local record P x: i64 end local function f(p: P): i64 return p end",
+        "local record P x: i64 end local function f(p: P): i64 return p.y end",
+        "local record P x: boolean end local function f(p: P): i64 return p.x end",
         "local struct P x: boolean end local function f(p: P): i64 return p.x end",
         "local struct P x: i64 end local function f(p: P): i64 return p end",
         "local struct P x: i64 end local function f(p: P): i64 return p.y end",
@@ -305,8 +310,103 @@ export function same(x: model.Index): model.Index return x end]]
     local aggregate = "local struct Box x: i64 end export function read(b: Box): i64 return b.x end"
     local calls = workspace.open("caller", "x86_64", 1)
     local cold = assert(workspace.refresh(calls, {fn = scalar, caller = caller}))
-    local ok, problem = pcall(workspace.edit, calls, "fn", aggregate)
-    assert(not ok and tostring(problem):find("cannot pass scalar arguments", 1, true), tostring(problem))
-    assert(calls.current == cold)
+    local borrowed = "local record Box x: i64 end export function read(b: Box): i64 return b.x end"
+    for _, changedType in ipairs({aggregate, borrowed}) do
+        local ok, problem = pcall(workspace.edit, calls, "fn", changedType)
+        assert(not ok and tostring(problem):find("cannot pass scalar arguments", 1, true), tostring(problem))
+        assert(calls.current == cold)
+    end
     workspace.close(calls)
+end
+
+const MODEL = "export record Cell tag: i64 value: i64 end export type Ref = Cell"
+const BORROW = [[import model
+export function change(a: model.Cell, b: model.Ref): i64
+    local old = a.value
+    a.value = 7
+    b.value += 1
+    return old + b.value
+end
+export function add(delta: i64, row: model.Cell): i64
+    row.value += delta
+    return row.value
+end
+export function identity(x: i64): i64 return x end]]
+
+local function noCall(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function recordArguments(): nil
+    local declarations = modules.resolve("app", {model = MODEL, app = BORROW})
+    local graph = sourcegraph.lower(declarations[1])
+    control.verify(graph, {})
+    local body = graph.body
+    assert(body.types[1] == ir.RECORD and body.types[2] == ir.RECORD)
+    local a, b = {91, 3}, {92, 10}
+    local value, site = control.evaluate(graph, 0, 0, noCall, {a, b})
+    assert(value == 14 and site == 0)
+    assert(a[1] == 91 and a[2] == 7 and b[1] == 92 and b[2] == 11)
+
+    -- The value copied before the write stays 3. The second parameter
+    -- reads 7 through the alias and increments it to 8.
+    a[2] = 3
+    value, site = control.evaluate(graph, 0, 0, noCall, {a, a})
+    assert(value == 11 and site == 0 and a[1] == 91 and a[2] == 8)
+
+    a[2], b[2] = 3, math.maxinteger
+    value, site = control.evaluate(graph, 0, 0, noCall, {a, b})
+    assert(value == 0 and site == assert(BORROW:find("+=", 1, true)) - declarations[1].first + 1)
+    assert(a[2] == 7 and b[2] == math.maxinteger)
+    assert(not pcall(control.evaluate, graph, 0, 0, noCall, {a, {1}}))
+
+    local mixed = sourcegraph.lower(declarations[2])
+    control.verify(mixed, {})
+    value, site = control.evaluate(mixed, -9, 0, noCall, {{}, a})
+    assert(value == -2 and site == 0 and a[2] == -2)
+
+    local returned = body.operations[#body.operations]
+    local result = returned.x
+    returned.x = 0
+    assert(not pcall(control.verify, graph, {}))
+    returned.x = result
+    for i, op in ipairs(body.operations) do
+        if op.kind == flow.GETFIELD or op.kind == flow.SETFIELD then
+            assert(body.numbers[i] == 1)
+            body.numbers[i] = 2
+            assert(not pcall(control.verify, graph, {}))
+            body.numbers[i] = 1
+            if op.kind == flow.SETFIELD then
+                local scalar = op.y
+                op.y = 1
+                assert(not pcall(control.verify, graph, {}))
+                op.y = scalar
+            end
+        end
+    end
+    control.verify(graph, {})
+end
+
+export function recordArgumentEdits(): nil
+    local w = workspace.open("app", "arm64", 1)
+    local cold = assert(workspace.refresh(w, {model = MODEL, app = BORROW}))
+    local swapped = MODEL:gsub("tag: i64 value: i64", "value: i64 tag: i64")
+    local changed = assert(workspace.edit(w, "model", swapped))
+    assert(table.concat(changed.checked, ",") == "app.change,app.add")
+    for i = 1, 2 do
+        assert(changed.entries[i].key ~= cold.entries[i].key and changed.entries[i].code ~= cold.entries[i].code)
+    end
+    assert(changed.entries[3].key == cold.entries[3].key)
+    local row = {3, 91}
+    local graph = sourcegraph.lower(assert(w.units.app).declarations[1])
+    assert(control.evaluate(graph, 0, 0, noCall, {row, row}) == 11)
+    assert(row[1] == 8 and row[2] == 91)
+    assert(not pcall(workspace.edit, w, "model", (MODEL:gsub("value: i64", "value: string"))))
+    assert(w.current == changed)
+    local restored = assert(workspace.edit(w, "model", MODEL))
+    assert(#restored.selected == 0)
+    for i, entry in ipairs(restored.entries) do
+        assert(entry.key == cold.entries[i].key and entry.code == cold.entries[i].code)
+    end
+    workspace.close(w)
 end

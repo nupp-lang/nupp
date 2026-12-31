@@ -41,7 +41,14 @@ export type Action = {
     args: {Expression}
 }
 local type Layouts = {[string]: typesyntax.Layout}
+export type RecordField = {
+    parameter: integer,
+    offset: integer
+}
 export type Declaration = {
+    recordWidths: {[integer]: integer}?,
+    recordKeys: {[integer]: string}?,
+    recordFields: {[string]: RecordField}?,
     byteSpan: boolean?,
     optionalResult: boolean?,
     textInput: boolean?,
@@ -189,7 +196,8 @@ local function statement(
         if not ORDERS[c.token.text] then
             reject(c.source, c.token.at, "expected a signed comparison")
         end
-        item.op = advance(c).text
+        local op = advance(c)
+        item.op, item.operatorAt = op.text, op.at
         item.right = parameter and c.token.literal ~= nil and advance(c) or operand(c)
         if parameter then
             textComparison(c, item, parameter)
@@ -396,8 +404,8 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         }
     elseif c.token.text == "+=" or c.token.text == "-=" then
         local op = advance(c)
-        if not key.text:match("^[%a_][%w_]*$") then
-            reject(c.source, key.at, "expected a scalar assignment")
+        if not key.text:match("^[%a_][%w_]*$") and not key.text:match("^[%a_][%w_]*%.[%a_][%w_]*$") then
+            reject(c.source, key.at, "expected a scalar or field assignment")
         end
         args[1] = {left = key, right = operand(c), op = op.text:sub(1, 1), operatorAt = op.at}
     else
@@ -504,6 +512,37 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
     end
 
     return structured
+end
+
+const SCALAR_ACTIONS: {
+    [string]: boolean
+} = {bind = true, write = true, call = true, assert = true, ["if"] = true, ["while"] = true, ["return"] = true}
+
+export function requireWideGraph(d: Declaration): nil
+    if d.arrayMask
+        or d.byteSpan
+        or d.recordWidths
+        or d.structInputs
+        or d.textInput
+        or d.textResult
+        or d.boolMask
+        or d.boolResult
+        or d.generic
+        or d.suspended
+        or d.optionalResult
+    then
+        reject(d.source, d.first, "expected a synchronous scalar graph with i64 inputs and result")
+    end
+    for _, a in ipairs(d.actions) do
+        if not SCALAR_ACTIONS[a.kind] or a.span then
+            reject(d.source, a.key.at, "expected a scalar statement in a wide graph")
+        end
+    end
+    for _, step in ipairs(d.body) do
+        if step.op == "call" then
+            reject(d.source, step.left.at, "a wide scalar graph cannot tail transfer")
+        end
+    end
 end
 
 export function requireDecision(d: Declaration): nil
@@ -780,6 +819,7 @@ export function parseModule(text: string): Module
         local body: {tokens.Statement} = {}
         local actions: {Action}, inputs: {string} = {}, {}
         local structured = false
+        local wide = #params > 2
         c.byteSpan = byteSpan
         if booleanResult then
             body = predicates.parse(c, params, boolMask)
@@ -796,6 +836,7 @@ export function parseModule(text: string): Module
             end
             structured = structured
                 or bitwise.classify(s.op) ~= nil
+                or wide and binaryOperator(s.op)
                 or structuredOperand(s.left)
                 or structuredOperand(s.right)
         end
@@ -804,7 +845,10 @@ export function parseModule(text: string): Module
             structured = true
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
-        structured = structured or byteSpan ~= nil or arrayMask ~= 0 and not forwarding
+        structured = structured
+            or byteSpan ~= nil
+            or arrayMask ~= 0 and not forwarding
+            or wide and (#actions > 0 or suspended)
         if (structured or noraise or #actions > 0) and (#body ~= 1 or body[1].op == "call") then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
@@ -836,8 +880,11 @@ export function parseModule(text: string): Module
             inputs = inputs,
             first = first
         }
-        if #params > 2 or booleanResult or textInput or optionalResult and not byteSpan then
-            requireDecision(result[#result])
+        local d = result[#result]
+        if wide and d.structured then
+            requireWideGraph(d)
+        elseif wide or booleanResult or textInput or optionalResult and not byteSpan then
+            requireDecision(d)
         end
     end
 

@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 58
-modules. Eighteen compile as roots after the measurement harness migrates
+as a prerequisite to milestone 17. The editor and linker reach 60
+modules. Twenty compile as roots after the measurement harness migrates
 supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
@@ -593,7 +593,9 @@ also runs natively with a borrowed UTF-8 string and an
 The [integer literal parser](unified-backend.md#integer-literal-parser),
 [UTF-8 scanner](unified-backend.md#utf-8-scanner) and
 [simple escape decoder](unified-backend.md#static-string-results)
-run on both targets. The seed still drives compilation and linking.
+run on both targets. The [hash-consing helpers](unified-backend.md#borrowed-records-and-wider-scalar-arguments)
+exercise an aliased record update and a three-argument key. The seed
+still drives compilation and linking.
 
 - [ ] **16. Migrate the complete compiler.** The resolver now handles
   imported layouts and aliases, callback fields, flat integer struct
@@ -603,8 +605,8 @@ run on both targets. The seed still drives compilation and linking.
   borrowed byte spans and checked multiplication. The simple escape lookup
   returns an optional static string. Next, compile the complete
   string literal decoder, the hash-consing index and the binary writer.
-  Implement general argument and result types, record parameters,
-  calls with struct values, function
+  Borrowed records currently hold only integer fields. Add general
+  argument and result types, managed fields, calls with struct values, function
   values, optional narrowing and operations on strings, bytes and maps. Extend
   exact constants to the remaining numeric operators and types.
   Move one-based storage and pattern uses to the adopted collection

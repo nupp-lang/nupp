@@ -2,6 +2,7 @@
 -- enter the ordered decision diagram. A call is an opaque terminal.
 import compiler.edit.rows
 import compiler.edit.cons
+import compiler.edit.nodekey
 import compiler.edit.ir
 import compiler.edit.capacity
 import compiler.edit.limits
@@ -108,7 +109,7 @@ local function selectNode(o: Owner, test: integer, yes: integer, no: integer): i
     end
     -- The unique table shares the result. This separate computed table
     -- avoids expanding an identical if-then-else subproblem twice.
-    local key = cons.triple(test, yes, no)
+    local key = nodekey.triple(test, yes, no)
     local cached = o.computed[key]
     if cached then
         return cached
