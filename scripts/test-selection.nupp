@@ -116,9 +116,44 @@ const BROAD: {
     "packaging",
 }
 
+-- The replacement is an application of the frozen compiler. Its modules
+-- are loaded by firstedittest and the native benchmarks. They do not
+-- ship in the bootstrap compiler. Any unrelated change keeps normal
+-- selection, including the bootstrap checks for compiler changes.
+local function rewriteSuites(paths: {string}): {string}?
+    local code = false
+    local inventory = false
+    for _, path in ipairs(paths) do
+        if path:match("^src/compiler/edit/[%w_]+%.nupp$")
+            or path:match("^bench/first%-edit/[%w_]+%.nupp$")
+            or path:match("^bench/first%-edit/edition/[%w_]+%.nupp$")
+            or path == "bench/first-edit/verify"
+            or path == "tests/compiler/ir/firstedittest.nupp"
+            or path == "tests/compiler/ir/sourceloops.nupp"
+        then
+            code = true
+        elseif path == "tests/compiler/check/effects/nogclibrary.txt" then
+            inventory = true
+        elseif not path:match("^specs/design/planning/rewrite%-core/[^/]+%.md$")
+            and not path:match("^bench/first%-edit/[^/]+%.md$")
+        then
+            return nil
+        end
+    end
+    if not code then
+        return nil
+    end
+
+    return inventory and {"firstedittest", "nogclibrarytest"} or {"firstedittest"}
+end
+
 function M.select(paths: {string}, suites: {[string]: string}?): Choice
     if #paths == 0 then
         return {groups = {}}
+    end
+    local rewrite = rewriteSuites(paths)
+    if rewrite then
+        return {groups = {}, suites = rewrite}
     end
     -- A suite file reaches only itself and the suites that require it.
     local reached = M.suitesReached(paths, suites)

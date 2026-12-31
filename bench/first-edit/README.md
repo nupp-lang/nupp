@@ -29,21 +29,20 @@ interpreter. The replacement imports neither.
 Run [the focused check](verify) from the repository root on the MBP.
 
 ```sh
-./bench/first-edit/verify --plan
 ./bench/first-edit/verify
 ```
 
-For a rewrite-only edit the command checks the rewrite modules, runs
-the first-edit and heap inventory tests in process with fresh results,
-and stops before native benchmarks. Keep repeated timing, linked program
-launches and cross-architecture file transfers in the nightly run or an
-explicit measurement. The check includes staged, unstaged and
-untracked paths. It compares commits since the common ancestor with
-`origin/main` by default. Pass a different base as the last argument.
+This checks the rewrite modules and runs `firstedittest` in process with
+fresh results. For repeated edits to the rewrite alone, run
+`NUPP_CORE_AUTO_REBUILD=0 ./bench/first-edit/verify` to reuse the installed
+bootstrap compiler. The suite loads the edited rewrite modules from disk.
+Use the default command after changing the host compiler. Repeated timing,
+native launches and cross-architecture transfers run nightly or during
+an explicit measurement.
 
-Other paths route to `scripts/test-changed`. Use `--plan` to see which
-route applies without starting a compiler. Before landing, run the normal
-change checks and pinned-seed fixpoint.
+For edits confined to the rewrite, `scripts/test-changed` selects
+`firstedittest`. It adds `nogclibrarytest` when the heap inventory changes
+with the rewrite. Changes outside these paths keep the usual selection.
 
 ## Declaration reuse
 
