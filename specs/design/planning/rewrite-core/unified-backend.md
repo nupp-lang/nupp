@@ -1573,6 +1573,22 @@ and none on empty input. The caller owns the destination throughout.
 This exercises the storage and error paths of a decoder. The compiler
 still builds the final string using the seed.
 
+### Calling an offset reader
+
+A call on the input span and a byte offset can return an integer, an
+optional integer or an optional integer paired with the next offset.
+The session checks the full signature after binding. An optional call
+needs an immediate nil guard. A plain call has no presence word, so a
+comparison such as `if after == 0` is an ordinary following statement.
+All three keep the input length live across the call.
+
+The compiler's escape reader calls `skipSpace` for `\z` and consumes
+up to three decimal digits for a byte. It returns the first unconsumed
+offset on success. For `\256` it points at the 6, the first digit that
+made the value exceed 255. The tests cover all 256 decimal byte values
+before and after bounds reduction. Native probes check that `\195\z   \169`
+produces the two UTF-8 bytes of é in a caller's array.
+
 ## Evidence from the loop
 
 ### What the original listings establish

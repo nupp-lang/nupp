@@ -616,6 +616,8 @@ now unpacks that pair and appends the bytes to a
   The UTF-8 validator can read a packed array as a borrowed span.
   A [decoder](unified-backend.md#decoding-into-a-byte-array) can
   grow a separate destination without invalidating input bounds.
+  The [offset reader](unified-backend.md#calling-an-offset-reader)
+  supports whitespace skips and decimal byte escapes.
   Publish an owned string after validation succeeds. Use these
   operations to compile the complete string literal decoder, the
   hash-consing index and the binary writer.
