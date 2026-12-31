@@ -12,6 +12,7 @@ import nupp.runtime.vm.heap
 import nupp.runtime.vm.values
 import nupp.runtime.core.context
 import nupp.runtime.core.frames
+import nupp.runtime.core.framedestinations
 import nupp.runtime.core.guestscope
 import nupp.runtime.core.guestvalues
 import nupp.runtime.core.guestmeta
@@ -74,7 +75,7 @@ local function convert(ctx: voidptr, value: uint64): uint64
         if child == 0ULL then
             return 0ULL
         end
-        if frames.reportresult(s, intrinsics.pointer(child)) ~= 1ULL
+        if framedestinations.reportresult(s, intrinsics.pointer(child)) ~= 1ULL
             or frames.publish(s, frame, intrinsics.pointer(child), NEVER_RESUMED) ~= 1ULL
         then
             frames.abortPrepared(s, frame, intrinsics.pointer(child))
@@ -128,7 +129,7 @@ local function handle(ctx: voidptr): uint64
                 local pc = intrinsics.pointer(frameaccess.code(s, frame))
                 local child = guestops.metaPrepare(ctx, frame, pc, base, ARGUMENTS, base)
                 if child ~= 0ULL then
-                    if frames.handlerresult(s, intrinsics.pointer(child)) == 1ULL
+                    if framedestinations.handlerresult(s, intrinsics.pointer(child)) == 1ULL
                         and frames.publish(
                             s,
                             frame,

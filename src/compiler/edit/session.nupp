@@ -1,6 +1,7 @@
 -- Only a callee's signature, frame requirements and relative slot enter
 -- the caller key. A body change can change suspension without a type edit.
 import compiler.edit.flow
+import compiler.edit.sourcegraph
 import compiler.edit.binary
 import compiler.edit.selection
 import compiler.edit.ir
@@ -51,9 +52,13 @@ export function failure(r: Revision, entry: string, site: integer): string
     return source.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
 end
 
-local function summary(d: source.Declaration, effects: {[string]: integer}): integer
+local function summary(d: source.Declaration, effects: {[string]: integer}, known: ir.Signatures): integer
     local flags = #d.actions > 0 and FRAMED or 0
     for _, a in ipairs(d.actions) do
+        local callee = a.callee
+        if callee and (known[callee.text] ~= 1 or effects[callee.text] ~= 0) then
+            source.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
+        end
         if a.kind == "yield" then
             flags = flags | SUSPENDS
         end
@@ -91,16 +96,36 @@ local function identity(
     share: boolean,
     effects: integer
 ): string
-    local parts: {string} = {"edition2-i64-frame-v8", target, tostring(share), tostring(effects), d.text}
+    local parts: {
+        string
+    } = {
+        d.structured and "edition2-loop-v1" or "edition2-i64-frame-v8",
+        target,
+        tostring(share),
+        tostring(effects),
+        d.text
+    }
     for _, input in ipairs(d.inputs) do
         parts[#parts + 1] = input
     end
+
+    local function dependency(name: string): nil
+        parts[#parts + 1] = name
+        parts[#parts + 1] = tostring(known[name])
+        parts[#parts + 1] = tostring((slots[name] or 0) - base)
+    end
+
+    if d.structured then
+        for _, action in ipairs(d.actions) do
+            local callee = action.callee
+            if callee then
+                dependency(callee.text)
+            end
+        end
+    end
     for _, s in ipairs(d.body) do
         if s.op == "call" then
-            local name = s.left.text
-            parts[#parts + 1] = name
-            parts[#parts + 1] = tostring(known[name])
-            parts[#parts + 1] = tostring((slots[name] or 0) - base)
+            dependency(s.left.text)
         end
     end
 
@@ -184,7 +209,7 @@ export function compileDeclarations(
             checkpoint()
         end
         local base = i * macho.SLOT
-        local flags = summary(d, effects)
+        local flags = summary(d, effects, known)
         effects[d.name] = flags
         if flags & FAILS ~= 0 then
             local first = d.body[1]
@@ -197,18 +222,31 @@ export function compileDeclarations(
         local key = identity(d, known, slots, base, target, share, flags)
         local code = cache.entries[key] or cache.lookup(key)
         if code == nil then
-            local body = ir.check(d.source, d, known)
-            ir.verify(body, known)
-            revision.checked[#revision.checked + 1] = d.name
             local calls: native.Slots = {}
-            for _, s in ipairs(d.body) do
-                if s.op == "call" then
-                    calls[s.left.text] = assert(slots[s.left.text])
+            local job: selection.Job
+            if d.structured then
+                local graph = sourcegraph.lower(d)
+                local leaves: ir.Signatures = {}
+                for _, action in ipairs(d.actions) do
+                    local callee = action.callee
+                    if callee then
+                        calls[callee.text] = assert(slots[callee.text])
+                        leaves[callee.text] = assert(known[callee.text])
+                    end
                 end
+                job = {graph = graph, leaves = leaves, target = target, base = base, slots = calls, share = share}
+            else
+                local body = ir.check(d.source, d, known)
+                ir.verify(body, known)
+                for _, s in ipairs(d.body) do
+                    if s.op == "call" then
+                        calls[s.left.text] = assert(slots[s.left.text])
+                    end
+                end
+                job = {body = body, target = target, base = base, slots = calls, share = share}
             end
-            work[
-                #work + 1
-            ] = {index = i, job = {body = body, target = target, base = base, slots = calls, share = share}}
+            revision.checked[#revision.checked + 1] = d.name
+            work[#work + 1] = {index = i, job = job}
             revision.selected[#revision.selected + 1] = d.name
         else
             store.remember(cache, key, code)

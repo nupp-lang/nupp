@@ -1080,7 +1080,9 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                     end
 
                     local own = apiidentity.isOwn(c, modname) == true
-                    local portableEffect = not own and standardsurface.requireModule(c, modname, tok) or nil
+                    if not own then
+                        standardsurface.requireModule(c, modname, tok)
+                    end
                     node.requiredModule = modname
                     local modulePath = c.env.findModulePath and c.env.findModulePath(c.env, modname) or nil
                     local canonical = modulePath
@@ -1103,7 +1105,7 @@ export function install(c: check.state.Checker): check.state.ExprHandlers
                         node.requiredModule = canonical
                         modname = canonical
                     end
-                    local effect = portableEffect or not own and native.forModule(modname) or nil
+                    local effect = not own and native.forModule(modname) or nil
                     local typeOnly = node.typeOnlyRequire == true
                     if effect and c.recordEffect and not typeOnly then
                         (node as any).compilerFeatureEffect = effect

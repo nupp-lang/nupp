@@ -6,6 +6,7 @@
 import nupp.runtime.vm.heap
 import nupp.runtime.vm.values
 import nupp.runtime.core.frames
+import nupp.runtime.core.framedestinations
 import nupp.runtime.core.context
 import nupp.runtime.core.guestscope
 import nupp.runtime.core.stacks
@@ -140,7 +141,7 @@ export function begin(ctx: voidptr, frame: voidptr, pc: voidptr, target: uint64,
     then
         child = frames.prepareFixed(state, frame, info, values.NIL, slot, 0ULL, slot, plan)
     end
-    if child == 0ULL or frames.moduleresult(state, intrinsics.pointer(child)) ~= 1ULL then
+    if child == 0ULL or framedestinations.moduleresult(state, intrinsics.pointer(child)) ~= 1ULL then
         return 0ULL
     end
     local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))

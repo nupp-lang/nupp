@@ -3,6 +3,7 @@ compiler.edit.cons charge grows 1
 compiler.edit.cons triple
 compiler.edit.encoding minimum
 compiler.edit.flow arithmetic
+compiler.edit.ir comparison
 compiler.edit.ir evaluate
 compiler.edit.limits budget
 compiler.edit.limits workers

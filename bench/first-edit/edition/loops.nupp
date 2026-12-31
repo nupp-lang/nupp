@@ -1,0 +1,45 @@
+import weights
+
+export function total(n: i64, k: i64): i64
+    local sum: i64 = 0
+    local i = 0
+    while i < n do
+        if i == k then
+            local term = weights.weight(i)
+            sum += term
+        else
+            sum += i
+        end
+        i += 1
+    end
+
+    return sum
+end
+
+export function frequent(n: i64, bias: i64): i64
+    local sum = 0
+    local i = 0
+    while i < n do
+        sum += bias
+        local term = weights.weight(i)
+        sum += term
+        i += 1
+    end
+
+    return sum
+end
+
+-- The next term is evaluated only when the caller still needs it.
+export function fibonacci(n: i64): i64
+    local prev = 1
+    local current = 0
+    local remaining = n
+    while remaining > 0 do
+        local nextTerm = prev + current
+        prev = current
+        current = nextTerm
+        remaining -= 1
+    end
+
+    return current
+end

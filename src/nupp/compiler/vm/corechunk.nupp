@@ -394,6 +394,7 @@ local function recordOpening(text: string): (string, string)
         name = "__nupp_record_factory" .. tostring(suffix)
     end
     local parts = {"local function " .. name .. "(owner: any, spec: any): any "}
+    local primitives: {[string]: boolean} = {}
     for _, primitive in ipairs({
         "type",
         "select",
@@ -407,13 +408,32 @@ local function recordOpening(text: string): (string, string)
         "tostring",
         "require"
     }) do
+        primitives[primitive] = true
         parts[#parts + 1] = "local " .. primitive .. " = " .. BUILTINS .. "[" .. string.format("%q", primitive) .. "]"
     end
     local tokens = lexer.lex(source)
     local exported = false
     for _, block in ipairs(tree.root.blocks) do
         for _, stat in ipairs(block.stats) do
-            if stat.kind ~= "moduleStmt" then
+            local imported: any = stat.kind == "localStmt" and stat.importPath ~= nil and stat or nil
+            if imported then
+                -- `import a.b.m` is the constant a `require` of `a.b.m` initializes,
+                -- and is written as that one: an import stands above every
+                -- statement of its file, and this text is inside a function. The
+                -- name is that function's own, so it hides none of the module's.
+                -- An import of types by name has no such form, and the checker
+                -- alone knows a folder import from a module's, so neither is taken.
+                assert(not imported.pattern and #imported.names == 1, "record factory source imports types by name")
+                local path: {string} = {}
+                for index, token in ipairs(imported.importPath) do
+                    path[index] = token.text
+                end
+                local bound: string = imported.names[1].text
+                assert(not primitives[bound], "record factory import hides a primitive")
+                parts[
+                    #parts + 1
+                ] = "local " .. bound .. " = require(" .. string.format("%q", table.concat(path, ".")) .. ")"
+            elseif stat.kind ~= "moduleStmt" then
                 local actual: any = stat.kind == "exportStmt" and stat.stat or stat
                 assert(
                     actual and (actual.kind == "localFuncStmt" or actual.kind == "funcStmt"),

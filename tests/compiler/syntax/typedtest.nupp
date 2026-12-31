@@ -5,8 +5,8 @@ local cst: any = loader("nupp.compiler.syntax.cst")
 local fmt: any = loader("nupp.tools.fmt")
 
 -- Parses src, asserts clean parse + byte round-trip, returns the result.
-local function clean(src: any, filename: string?): any
-    local result = parser.parse(src, filename)
+local function clean(src: any): any
+    local result = parser.parse(src)
     testAssert.eq(
         #result.errors,
         0,
@@ -19,8 +19,8 @@ local function clean(src: any, filename: string?): any
     return result
 end
 
-local function firstStat(src: any, filename: string?): any
-    return clean(src, filename).root.blocks[1].stats[1]
+local function firstStat(src: any): any
+    return clean(src).root.blocks[1].stats[1]
 end
 
 -- Dump of the type annotation on `local x: <TYPE>`.
@@ -169,15 +169,11 @@ function M.declarationVisibility(): nil
 end
 
 function M.contextualKeywordsStayNames(): nil
-    -- [CS-5]: none of the introducers are reserved words. `global` and `struct`
-    -- are names only in a .lua file [CS-27].
     testAssert.eq(firstStat("local record = 5").kind, "localStmt")
     testAssert.eq(firstStat("local def = 1").kind, "localStmt")
     testAssert.eq(firstStat("local type = 1").kind, "localStmt")
     testAssert.eq(firstStat("local newtype = 1").kind, "localStmt")
-    testAssert.eq(firstStat("global = 1", "plain.lua").kind, "assignStmt")
     testAssert.eq(firstStat("type(x)").kind, "callStmt")
-    testAssert.eq(firstStat("local x = struct", "plain.lua").kind, "localStmt")
     testAssert.eq(firstStat("local read = 1").kind, "localStmt")
     testAssert.eq(firstStat("local write = 1").kind, "localStmt")
     testAssert.eq(firstStat("local readonly = 1").kind, "localStmt")

@@ -214,6 +214,8 @@ checked arithmetic and its overflow branch indivisible until encoding.
    both directions across architectures using the logical resume schema.
 3. Allocate across blocks. Measure register allocation, loop rotation,
    range proofs and block placement separately before switching over.
+4. Compile source loops through the workspace. Verify calls, joins,
+   failure sites, private edits and deterministic parallel selection.
 
 The [first measurements](unified-backend.md#milestone-1-measurements)
 cover all three loops on ARM64 and x64 under Rosetta. The worked loop
@@ -223,8 +225,10 @@ execution stayed within 5% of the frame path. The [suspension measurements](unif
 cover both file transfer directions and reversed frame slots. The [allocator comparison](unified-backend.md#milestone-3-measurements)
 reduced the ordinary loop path from 24 instructions to nine on both
 targets. Keep the block allocator as a size reference and the common
-checker on every selected plan. The next step is broader typed source
-coverage, including the bounds work below.
+checker on every selected plan. The [source measurements](unified-backend.md#milestone-4-measurements)
+show the same fragment sizes and nine-instruction ordinary path from
+edition 2 source. The two modules compile in under 5 ms at the median.
+Next, add variable indexing with the bounds work below.
 
 ### Reducing native code size
 

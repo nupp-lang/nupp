@@ -6,6 +6,7 @@ import nupp.runtime.core.servicescope
 import nupp.runtime.core.context
 import nupp.runtime.vm.values
 import nupp.runtime.core.frames
+import nupp.runtime.core.framedestinations
 import nupp.runtime.core.librarylayouts
 import nupp.runtime.core.guestscope
 import nupp.runtime.core.guesterrors
@@ -604,7 +605,7 @@ export function handled(ctx: voidptr, answer: uint64, answered: boolean): uint64
         ) == frames.PROTECTED_PACK_DESTINATION then
             result = guestscope.failedvalues(ctx, answer)
         end
-        local parent = frames.recover(state, result)
+        local parent = framedestinations.recover(state, result)
         if parent == 0ULL then
             return 0ULL
         end
@@ -631,7 +632,7 @@ export function takehandled(ctx: voidptr): boolean
 end
 
 -- After a guest error stops the handlers: unwinds it to the nearest protected
--- call (frames.recover) and answers the pc to resume at, or 0 when the stop
+-- call (framedestinations.recover) and answers the pc to resume at, or 0 when the stop
 -- was not a guest error (a refusal, budget or cancellation is not one) or no
 -- protected call is on the stack. The error's value is what error() raised,
 -- else a runtime error message.
@@ -882,7 +883,7 @@ export function recoverEntry(ctx: voidptr): uint64
             then
                 result = guestscope.failedvalues(ctx, value)
             end
-            parent = frames.recover(state, result)
+            parent = framedestinations.recover(state, result)
         end
         -- The runtime's own raise that no protected call takes ends the
         -- program as any error does, reported (guestuncaught) with the text

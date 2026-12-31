@@ -426,24 +426,3 @@ export function wordSet(count: uint64): uint64
         end
     end
 end
-
--- Allocation alone, for a smoke number: `count` objects of one class and
--- each freed again, in nanoseconds per pair.
-local function allocFreeNanos(count: int64, inline: uint64): uint64
-    @unsafe do
-        do
-            local a = arena.openGrowable(65536);
-            local h = heap.create(a)
-            local started = os.monotonicNanos()
-            local i: int64 = 0
-            while i < count do
-                heap.reclaim(h, heap.allocRaw(h, heap.KIND_STR, inline))
-                i = i + 1
-            end
-            local elapsed = os.monotonicNanos() - started
-            heap.destroy(h)
-
-            return elapsed // intrinsics.word(count)
-        end
-    end
-end

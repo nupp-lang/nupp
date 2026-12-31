@@ -1,0 +1,245 @@
+-- Structured scalar source to typed block arguments. Only bindings
+-- assigned in the loop get header parameters. A branch joins distinct
+-- definitions once for each ordered pair of incoming values.
+import compiler.edit.cons
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.rows
+import compiler.edit.source
+
+local type Scope = {
+    order: {string},
+    values: {[string]: integer}
+}
+
+local function fork(scope: Scope): Scope
+    local copy: Scope = {order = {}, values = {}}
+    for i, key in ipairs(scope.order) do
+        copy.order[i], copy.values[key] = key, assert(scope.values[key])
+    end
+
+    return copy
+end
+
+export function lower(d: source.Declaration): control.Graph
+    assert(d.structured)
+    if #d.actions > 256 then
+        source.reject(d.source, d.actions[257].key.at, "too many scalar statements")
+    end
+    local b: rows.Body = {
+        arity = #d.parameters,
+        types = {},
+        blocks = {},
+        operations = {},
+        numbers = {},
+        names = {},
+        positions = {},
+        edges = {},
+        framed = true,
+        first = d.first
+    }
+    local g: control.Graph = {body = b, parameters = {}, arguments = {}}
+    local scope: Scope = {order = {}, values = {}}
+    local literals: {[integer]: integer} = {}
+    local at = d.first
+
+    local function value(ty: integer): integer
+        local id = #b.types
+        if id >= flow.MAX_VALUES then
+            source.reject(d.source, at, "too many graph values")
+        end
+        b.types[id + 1] = ty
+
+        return id
+    end
+
+    local function open(params: {integer}): nil
+        if #b.blocks >= 32 then
+            source.reject(d.source, at, "too many graph blocks")
+        end
+        b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
+        g.parameters[#b.blocks] = params
+        literals = {}
+    end
+
+    local function emit(kind: integer, x: integer, y: integer, name: string, position: integer): integer
+        local result = kind < ir.BRANCH and value(kind == ir.COMPARE and ir.BOOL or ir.I64) or 0
+        local i = #b.operations + 1
+        b.operations[i] = {kind = kind, result = result, x = x, y = y}
+        b.positions[i], b.names[i] = position, name
+        b.blocks[#b.blocks].count += 1
+
+        return result
+    end
+
+    local function read(s: Scope, t: source.Token): integer
+        local id = s.values[t.text]
+        if id ~= nil then
+            return id
+        end
+        if not t.text:match("^%-?%d+$") then
+            source.reject(d.source, t.at, "unknown integer " .. t.text)
+        end
+        local n = source.integerValue(d.source, t)
+        local prior = literals[n]
+        if prior ~= nil then
+            return prior
+        end
+        local v = emit(ir.CONSTANT, 0, 0, "", t.at)
+        b.numbers[#b.operations], literals[n] = n, v
+
+        return v
+    end
+
+    local function evaluate(s: Scope, e: source.Expression): integer
+        local x = read(s, e.left)
+        if e.op == "" then
+            return x
+        end
+        if e.op ~= "+" and e.op ~= "-" then
+            source.reject(d.source, assert(e.operatorAt), "expected checked addition or subtraction in scalar graph")
+        end
+
+        return emit(flow.arithmetic(e.op), x, read(s, e.right), e.op, assert(e.operatorAt))
+    end
+
+    local function edge(): integer
+        local e = #b.edges + 1
+        b.edges[e], g.arguments[e] = -1, {}
+        return e
+    end
+
+    local function jump(): integer
+        emit(control.JUMP, 0, #b.edges, "", at)
+        return edge()
+    end
+
+    local function branch(s: Scope, test: source.Expression): (integer, integer)
+        local name, x, y, flip = ir.comparison(test.op, read(s, test.left), read(s, test.right))
+        local v = emit(ir.COMPARE, x, y, name, assert(test.operatorAt))
+        emit(ir.BRANCH, v, #b.edges, "", at)
+        local yes = edge()
+        local no = edge()
+
+        return flip and no or yes, flip and yes or no
+    end
+
+    local function assign(s: Scope, a: source.Action): nil
+        local key = a.key.text
+        if a.kind == "bind" then
+            if s.values[key] ~= nil then
+                source.reject(d.source, at, "duplicate local " .. key)
+            end
+            s.order[#s.order + 1] = key
+        elseif a.kind ~= "write" or s.values[key] == nil then
+            source.reject(d.source, at, "expected a scalar binding or assignment")
+        end
+        local callee = a.callee
+        if callee and s.values[callee.text] ~= nil then
+            source.reject(d.source, callee.at, "cannot call an integer")
+        end
+        local x = evaluate(s, a.args[1])
+        s.values[key] = callee and emit(ir.CALL, x, 1, callee.text, callee.at) or x
+    end
+
+    local function join(s: Scope, left: Scope, right: Scope, a: integer, z: integer): nil
+        b.edges[a], b.edges[z] = #b.blocks, #b.blocks
+        local params: {integer} = {}
+        local index = cons.new({left = 1024}, false)
+        for _, key in ipairs(s.order) do
+            local x, y = assert(left.values[key]), assert(right.values[key])
+            if x == y then
+                s.values[key] = x
+            else
+                local id = cons.intern(index, 0, x, y, #b.types)
+                if id == #b.types then
+                    local j = #params + 1
+                    params[j] = value(ir.I64)
+                    g.arguments[a][j], g.arguments[z][j] = x, y
+                end
+                s.values[key] = id
+            end
+        end
+        open(params)
+    end
+
+    local function sequence(s: Scope, first: integer, finish: integer): nil
+        local i = first
+        while i < finish do
+            local a = d.actions[i]
+            local region = a.region
+            at = a.key.at
+            if not region then
+                assign(s, a)
+                i += 1
+            elseif a.kind == "while" then
+                local written: {[string]: boolean} = {}
+                for j = i + 1, region.finish - 1 do
+                    local item = d.actions[j]
+                    if item.kind == "write" then
+                        written[item.key.text] = true
+                    end
+                end
+                local header = #b.blocks
+                local incoming = jump()
+                b.edges[incoming] = header
+                local params: {integer}, carried: {string} = {}, {}
+                for _, key in ipairs(s.order) do
+                    if written[key] then
+                        local j = #params + 1
+                        carried[j], g.arguments[incoming][j] = key, assert(s.values[key])
+                        params[j] = value(ir.I64)
+                        s.values[key] = params[j]
+                    end
+                end
+                open(params)
+                local yes, no = branch(s, region.test)
+                b.edges[yes] = #b.blocks
+                open({})
+                local body = fork(s)
+                sequence(body, i + 1, region.finish)
+                local back = jump()
+                b.edges[back] = header
+                for j, key in ipairs(carried) do
+                    g.arguments[back][j] = assert(body.values[key])
+                end
+                b.edges[no] = #b.blocks
+                open({})
+                i = region.finish
+            else
+                local yes, no = branch(s, region.test)
+                local left, right = fork(s), fork(s)
+                b.edges[yes] = #b.blocks
+                open({})
+                sequence(left, i + 1, region.alternate)
+                local aEdge = jump()
+                b.edges[no] = #b.blocks
+                open({})
+                sequence(right, region.alternate, region.finish)
+                local bEdge = jump()
+                join(s, left, right, aEdge, bEdge)
+                i = region.finish
+            end
+        end
+    end
+
+    local args: {integer} = {}
+    for i, key in ipairs(d.parameters) do
+        args[i] = value(ir.I64)
+        scope.order[i], scope.values[key] = key, args[i]
+    end
+    open(args)
+    sequence(scope, 1, #d.actions + 1)
+    local ret = d.body[1]
+    at = ret.left.at
+    local x = evaluate(scope, {
+        left = ret.left,
+        right = ret.right,
+        operatorAt = ret.operatorAt,
+        op = ret.op == "return" and "" or ret.op
+    })
+    emit(ir.RETURN, x, 0, "", at)
+
+    return g
+end

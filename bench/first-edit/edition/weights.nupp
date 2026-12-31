@@ -1,0 +1,7 @@
+export function weight(i: i64): i64
+    if i == 7 then
+        return 14
+    end
+
+    return i
+end

@@ -101,7 +101,7 @@ export record HashSet<T> is Set<T>, Ordered
 end
 
 --- An empty set.
-function HashSet.__literal(count: integer): HashSet<T>
+function HashSet.__literal<T>(count: integer): HashSet<T>
     return HashSet<T>(slots = hashentries.empty())
 end
 

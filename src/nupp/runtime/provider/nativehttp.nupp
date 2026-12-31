@@ -20,26 +20,23 @@ support must be packaged for the target. Resource methods call the retained
 transport directly and do not revisit the service registry.
 ]]
 
-local byteapi = require("nupp.io.internal.bytes")
+import nupp.suspension
+import nupp.runtime.operations
+import bytes.span
+import nupp.internal.metatable
+import io.internal.uri
+import nupp.io.http.messages
+import nupp.io.http.contracts
+import nupp.io.http.internal.transport
+import nupp.io.internal.bytes
+import nupp.runtime.storage
 
-local suspension = require("nupp.suspension")
-const operations = require("nupp.runtime.operations")
-local tasks = require("coroutine")
-local io = require("io")
+-- Kept as a require: an import of nupp.io would bind `io`, the built-in library's name.
 local privateIo = require("nupp.io")
-local span = require("bytes.span")
-local metatable = require("nupp.internal.metatable")
-local spanText: function(
-    borrows source: const uint8[?],
-    count: integer
-): string = require("nupp.runtime.storage").string as any
-local uri = require("io.internal.uri")
-const messages = require("nupp.io.http.messages")
-local contracts = require("nupp.io.http.contracts")
+local spanText: function(borrows source: const uint8[?], count: integer): string = storage.string as any
 local http = {}
 local redirectState: any = metatable.weak("k")
 
-const transport = require("nupp.io.http.internal.transport")
 local type NativeTransfer = transport.NativeTransfer
 local type NativeClient = transport.NativeClient
 const newClient = transport.newClient
@@ -126,11 +123,16 @@ local function canonicalHost(text: string, level: integer): string
         error("nupp: HTTP insecureHosts entries must be exact host names or IP literals", level)
     end
     local spelling = text:sub(-1) == "." and text:sub(1, -2) or text
-    local uri = uri.newuri("https://" .. spelling .. "/")
-    if uri == nil or uri:username() ~= "" or uri:password() ~= nil or uri:port() ~= nil or uri:path() ~= "/" then
+    local parsed = uri.newuri("https://" .. spelling .. "/")
+    if parsed == nil
+        or parsed:username() ~= ""
+        or parsed:password() ~= nil
+        or parsed:port() ~= nil
+        or parsed:path() ~= "/"
+    then
         error("nupp: HTTP insecureHosts entries must not contain a scheme, port, path, or user information", level)
     end
-    local host = uri:host()
+    local host = parsed:host()
     if host == nil or host == "" then
         error("nupp: HTTP insecureHosts entry is not a host", level)
     end
@@ -394,6 +396,7 @@ record http.Body is io.Reader
     --- @param self this body
     @private release: function(self: http.Body): nil
 
+    drop: @nosuspend function(takes self: http.Body): nil
 end
 
 --- Reads up to `count` bytes, suspending until some arrive.
@@ -416,7 +419,7 @@ function http.Body.readspan(exclusive self, exclusive destination: span.ByteWrit
     if chunk == nil then
         return nil, reason
     end
-    byteapi.copyStringToSpan(destination, chunk)
+    bytes.copyStringToSpan(destination, chunk)
 
     return #chunk
 end
@@ -436,7 +439,7 @@ end
 ---     body
 function http.Body.readinto(
     exclusive self,
-    exclusive destination: byteapi.Buffer,
+    exclusive destination: bytes.Buffer,
     offset: integer?,
     count: integer?
 ): (integer?, string?)
@@ -449,10 +452,10 @@ function http.Body.readinto(
     if #chunk == 0 then
         return 0
     end
-    local lease = require("nupp.io.internal.bytes").reserveAt(destination, at, #chunk)
+    local lease = bytes.reserveAt(destination, at, #chunk)
     do
         local output = lease:span()
-        byteapi.copyStringToSpan(output, chunk)
+        bytes.copyStringToSpan(output, chunk)
         own.drop(output)
     end
     lease:commit(#chunk)
@@ -545,7 +548,7 @@ function http.Body.release(self: http.Body): nil
     self._transfer:close()
 end
 
-function http.Body.drop(takes self): nil
+function http.Body.drop(takes self: http.Body): nil
     -- The transfer holds the resource, and closing it is what `close` does too;
     -- done directly so this stays non-suspending, which the terminal is not
     -- declared to be.
@@ -562,8 +565,8 @@ local function makeBody(client: BodyClient, transfer: NativeTransfer): http.Body
     return http.Body(_client = client, _transfer = transfer, _closed = false, _reading = false)
 end
 
-local function u32(bytes: string, at: integer): integer
-    local a, b, c, d = bytes:byte(at, at + 3)
+local function u32(packed: string, at: integer): integer
+    local a, b, c, d = packed:byte(at, at + 3)
     if d == nil then
         error("nupp: malformed packed HTTP response headers", 0)
     end
@@ -571,35 +574,35 @@ local function u32(bytes: string, at: integer): integer
     return ((a or 0) + (b or 0) * 256 + (c or 0) * 65536 + (d or 0) * 16777216) as integer
 end
 
-local function packedHeader(bytes: string, wanted: string): string?
-    local count = u32(bytes, 1)
+local function packedHeader(packed: string, wanted: string): string?
+    local count = u32(packed, 1)
     local tableEnd = 4 + count * 16
-    if tableEnd > #bytes then
+    if tableEnd > #packed then
         return nil
     end
     for index = 0, count - 1 do
         local at = 5 + index * 16
-        local nameAt, nameLength = u32(bytes, at), u32(bytes, at + 4)
-        local valueAt, valueLength = u32(bytes, at + 8), u32(bytes, at + 12)
+        local nameAt, nameLength = u32(packed, at), u32(packed, at + 4)
+        local valueAt, valueLength = u32(packed, at + 8), u32(packed, at + 12)
         if nameAt < tableEnd
             or valueAt < tableEnd
-            or nameAt + nameLength > #bytes
-            or valueAt + valueLength > #bytes
+            or nameAt + nameLength > #packed
+            or valueAt + valueLength > #packed
         then
             return nil
         end
-        if bytes:sub(nameAt + 1, nameAt + nameLength):lower() == wanted then
-            return bytes:sub(valueAt + 1, valueAt + valueLength)
+        if packed:sub(nameAt + 1, nameAt + nameLength):lower() == wanted then
+            return packed:sub(valueAt + 1, valueAt + valueLength)
         end
     end
 
     return nil
 end
 
-local function origin(uri: uri.URI): string
-    local scheme = uri:scheme()
-    local port = uri:port() or (scheme == "https" and 443 or 80)
-    return scheme .. "://" .. (uri:host() or ""):lower() .. ":" .. port
+local function origin(of: uri.URI): string
+    local scheme = of:scheme()
+    local port = of:port() or (scheme == "https" and 443 or 80)
+    return scheme .. "://" .. (of:host() or ""):lower() .. ":" .. port
 end
 
 ----------------------------------------------------------------------------
@@ -638,6 +641,7 @@ record http.Response is contracts.Response
     @private _closed: boolean
 
     @private _decode: function(self: http.Response): nil
+    drop: @nosuspend function(takes self: http.Response): nil
 end
 
 --- Whether the status is in the 2xx range.
@@ -756,7 +760,7 @@ function http.Response._decode(self: http.Response): nil
     self._values = values
 end
 
-function http.Response.drop(takes self): nil
+function http.Response.drop(takes self: http.Response): nil
     -- The body's own drop is what guards a repeated call, so it runs on every
     -- path and the field is discharged on each.
     @nosuspend do
@@ -885,11 +889,11 @@ function http.Client._releaseSource(self: http.Client): nil
     end
 end
 
-require("nupp.io.internal.bytes").readercompat(http.Body as table)
+bytes.readercompat(http.Body as table)
 
 local function readUpload(
     borrows source: io.Reader,
-    exclusive destination: byteapi.Buffer,
+    exclusive destination: bytes.Buffer,
     offset: integer,
     count: integer
 ): (integer?, string?)
@@ -897,12 +901,7 @@ local function readUpload(
     local reason: string?
     -- Lua readers supplied by applications keep their ordinary method entry.
     local legacy: (
-        function(
-            borrows source: io.Reader,
-            exclusive destination: byteapi.Buffer,
-            integer,
-            integer
-        ): (integer?, string?)
+        function(borrows source: io.Reader, exclusive destination: bytes.Buffer, integer, integer): (integer?, string?)
     )? = (source as any).readinto as any
     if legacy ~= nil then
         got, reason = legacy(source, destination, offset, count)
@@ -968,6 +967,8 @@ function http.Client.send(self, borrows request: http.Request): (http.Response?,
             bodyKind = BODY_INLINE
             bodyLength = concrete:len()
             body = concrete:tostring()
+            -- Kept as a require: an import of nupp.mem.span would bind `span`, which
+            -- bytes.span has.
         elseif (require("nupp.mem.span") as any).__sharedRef(concrete) ~= nil then
             local source = concrete as span.Span<uint8>
             bodyKind = BODY_INLINE
@@ -1073,24 +1074,24 @@ function http.Client.send(self, borrows request: http.Request): (http.Response?,
         local uploadTransfer = transfer
         local fileRemaining = file ~= nil and file.size or 0
 
-        local function fill(exclusive destination: byteapi.Buffer, offset: integer, count: integer): (integer?, string?)
+        local function fill(exclusive destination: bytes.Buffer, offset: integer, count: integer): (integer?, string?)
             if file == nil then
                 return readUpload((request.body as messages.ReaderBody).reader, destination, offset, count)
             end
             if fileRemaining == 0 then
                 return 0, nil
             end
-            local bytes, failure = file.read(math.min(count, fileRemaining) as integer)
-            if bytes == nil then
+            local piece, failure = file.read(math.min(count, fileRemaining) as integer)
+            if piece == nil then
                 return nil, failure
             end
-            fileRemaining = fileRemaining - #bytes
-            if #bytes ~= 0 then
-                destination:resize(offset + #bytes)
-                destination:writestring(offset, bytes)
+            fileRemaining = fileRemaining - #piece
+            if #piece ~= 0 then
+                destination:resize(offset + #piece)
+                destination:writestring(offset, piece)
             end
 
-            return #bytes, nil
+            return #piece, nil
         end
 
         local function failed(message: string): any
@@ -1102,7 +1103,7 @@ function http.Client.send(self, borrows request: http.Request): (http.Response?,
         end
 
         local function uploadAndWait(): any
-            local scratch = byteapi.Buffer.create(UPLOAD_SIZE)
+            local scratch = bytes.Buffer.create(UPLOAD_SIZE)
             while true do
                 scratch:reset()
                 local got, failure = fill(scratch, 0, UPLOAD_SIZE)
@@ -1142,7 +1143,7 @@ function http.Client.send(self, borrows request: http.Request): (http.Response?,
         end
 
         local ok, value = pcall(function(): any
-            local answer = tasks.race({
+            local answer = coroutine.race({
                 uploadAndWait,
                 function(): any
                     return waitHead(self, transfer, false)

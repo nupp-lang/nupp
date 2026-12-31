@@ -89,7 +89,7 @@ export record Array<T>
 end
 
 --- An empty array for `count` elements to be pushed into.
-function Array.__literal(count: integer): Array<T>
+function Array.__literal<T>(count: integer): Array<T>
     return Array(items = {}, count = 0, inline = false)
 end
 

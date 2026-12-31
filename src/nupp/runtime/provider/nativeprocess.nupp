@@ -1,9 +1,7 @@
-import bytes.span
-import nupp.vm.process
-import io.internal.process.types
-import nupp.io.internal
-import nupp.vm.clock
-
+local host = require("nupp.vm.process")
+local shared = require("io.internal.process.types")
+const byteio = require("nupp.io.internal.bytes")
+const span = require("bytes.span")
 const SIGNAL_BASE = 128
 const INT32_MIN = -2147483648
 const INT32_MAX = 2147483647
@@ -16,9 +14,9 @@ const WINDOWS_PROGRAM_NOT_FOUND = "program not found"
 
 -- Older VM hosts report a failed start by its reason alone; the core also
 -- returns the platform error code.
-export function spawn(_: any, options: types.SpawnOptions): (any?, any?, any?, any?, integer, string?, integer?)
+export function spawn(_: any, options: shared.SpawnOptions): (any?, any?, any?, any?, integer, string?, integer?)
     -- Public option names stop here; the frozen host consumes this private descriptor.
-    local child, input, output, errors, pid, problem, code = process.spawn({
+    local child, input, output, errors, pid, problem, code = host.spawn({
         args = options.args,
         cwd = options.cwd,
         env = options.env,
@@ -42,8 +40,8 @@ export function spawn(_: any, options: types.SpawnOptions): (any?, any?, any?, a
     return child, input, output, errors, pid, problem, code
 end
 
-export function poll(_: any, child: any): types.Exit?
-    local code, killed, signal = process.poll(child)
+export function poll(_: any, child: any): shared.Exit?
+    local code, killed, signal = host.poll(child)
     if code ~= nil then
         -- The frozen Unix host encodes a signal as 128 plus its number.
         if signal == nil and killed and package.config:sub(1, 1) ~= "\\" and code >= SIGNAL_BASE then
@@ -54,43 +52,43 @@ export function poll(_: any, child: any): types.Exit?
 end
 
 export function kill(_: any, child: any, force: boolean): nil
-    process.kill(child, force)
+    host.kill(child, force)
 end
 
 export function read(_: any, stream: any, count: integer): string?
-    return process.read(stream, count)
+    return host.read(stream, count)
 end
 
 export function readspan(_: any, stream: any, exclusive destination: span.ByteWriteSpan): integer?
-    local direct = process.readSpan
+    local direct = host.readSpan
     if direct ~= nil then
         return direct(stream, destination)
     end
-    local bytes = process.read(stream, #destination)
+    local bytes = host.read(stream, #destination)
     if bytes == nil then
         return nil
     end
-    internal.bytes.copyStringToSpan(destination, bytes)
+    byteio.copyStringToSpan(destination, bytes)
 
     return #bytes
 end
 
 export function write(_: any, stream: any, bytes: string): (integer, boolean)
-    return process.write(stream, bytes)
+    return host.write(stream, bytes)
 end
 
 export function closestream(_: any, stream: any): (boolean, string?)
-    return process.closeStream(stream)
+    return host.closeStream(stream)
 end
 
 export function reap(_: any, child: any): (boolean, string?)
-    return process.reap(child)
+    return host.reap(child)
 end
 
 export function now(_: any): number
-    return clock.now()
+    return require("nupp.vm.clock").now()
 end
 
-export function waitready(_: any, interest: types.Interest, milliseconds: number): integer
-    return process.waitReady(interest, milliseconds)
+export function waitready(_: any, interest: shared.Interest, milliseconds: number): integer
+    return host.waitReady(interest, milliseconds)
 end

@@ -29,7 +29,6 @@ local cache = require("nupp.tools.build.cache")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
 local progress = require("nupp.tools.build.progress")
-local constspecialize = require("nupp.compiler.constspecialize")
 local native = require("nupp.compiler.native")
 local moduleTargets = require("nupp.compiler.standardsurface")
 local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
@@ -456,24 +455,6 @@ local function runtimeImports(name: string, code: string, config: Config, target
     return jsonArray(unique)
 end
 
---- The names of the native const-generic families a lowered module declares.
-local function aotFamilies(path: string, checked: any): {string}?
-    local candidates, plans = {}, {}
-    constspecialize.collectCandidates(checked, path, candidates, plans)
-    local names: {string} = {}
-    for _, plan in ipairs(plans) do
-        if plan.gpuKernel then
-            names[#names + 1] = plan.name
-        end
-    end
-    if #names == 0 then
-        return nil
-    end
-    table.sort(names)
-
-    return jsonArray(names)
-end
-
 --- A checked module, and what a build needs to say about it.
 export type CompileJob = {
     name: string,
@@ -499,11 +480,6 @@ export type CompileJob = {
     --- policy took from the file as written instead.
     rewritten: boolean,
     authoredLints: {any}?,
-
-    --- What lowering refuses, and the key a lowered module is recorded under. A
-    --- build without an ahead-of-time policy refuses nothing.
-    aotRefusals: function(name: string, path: string, checked: any): ({any}, boolean),
-    aotKey: function(): string,
 
     compilerRuntime: boolean?,
     contentDigest: function(string): string,
@@ -580,19 +556,6 @@ export function compileChecked(job: CompileJob): Compiled
     for _, diag in ipairs(checkedDiags) do
         mine[#mine + 1] = diag
     end
-    -- Lowered only once the checker is satisfied, as a build lowers only a source
-    -- that checks: a refusal about a program already refused says nothing new.
-    local refusals = jsonArray({} as {any})
-    local aotKey: string? = nil
-    local families: {string}? = nil
-    if not fatal and not external then
-        local found, lowered = job.aotRefusals(name, path, result.result)
-        for _, diag in ipairs(found) do
-            refusals[#refusals + 1] = diag
-        end
-        aotKey = lowered and job.aotKey() or nil
-        families = lowered and aotFamilies(path, result.result) or nil
-    end
     local depNames = inc.moduleDependencies(path)
     local effectNames: {string} = {}
     if fatal or job.checkOnly or external then
@@ -651,9 +614,6 @@ export function compileChecked(job: CompileJob): Compiled
         -- Only what checking found.
         diags = jsonArray(checkedDiags),
         gpuKernels = gpuKernels,
-        aotRefusals = refusals,
-        aotKey = aotKey,
-        aotFamilies = families,
         coverage = coverage,
         materializations = jsonArray(facts.materializations),
         derives = jsonArray(result.result and result.result.deriveObservations or {}),
@@ -1274,20 +1234,6 @@ local function buildModules(root: string, outDir: string, config: Config, target
     end
     linkFeatureRuntime(configuredEffects)
 
-    -- A note or a warning is said and stepped over. Only an error stops the build, and
-    -- only an error withholds the file's generated Lua: advice about a program is not a
-    -- reason to refuse to compile it.
-    -- Ahead-of-time refusals were asked of a target under an `aot` policy;
-    -- kernels now lower through the typed graph with the rest of the module,
-    -- so a check has nothing separate to refuse.
-    local function aotRefusals(name: string, path: string, checked: any): ({any}, boolean)
-        return {}, false
-    end
-
-    local function currentAotKey(): string
-        return ""
-    end
-
     -- Links what one compiled module requires, from its record.
     local linkCompiled: function(name: string, record: any): nil
 
@@ -1311,8 +1257,6 @@ local function buildModules(root: string, outDir: string, config: Config, target
             specializationHash = specializationHashes[normalize(path)] or emptySpecializationHash,
             rewritten = substituted[normalize(path)] ~= nil,
             authoredLints = authoredLints[normalize(path)],
-            aotRefusals = aotRefusals,
-            aotKey = currentAotKey,
             compilerRuntime = packagedRuntimeModules[name],
             contentDigest = contentDigest,
             generating = function(generatingName: string): nil
@@ -1394,8 +1338,6 @@ local function buildModules(root: string, outDir: string, config: Config, target
                     and type(previous.effects) == "table"
                     and type(previous.runtimeModules) == "table"
                     and type(previous.diags) == "table"
-                    and type(previous.aotRefusals) == "table"
-                    and (previous.aotKey == nil or previous.aotKey == currentAotKey())
                     and type(previous.materializations) == "table"
                     and type(previous.derives) == "table"
                 if usable and previous then

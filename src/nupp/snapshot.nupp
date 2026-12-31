@@ -174,6 +174,7 @@ export record Prepared is own.Closeable
     @private _staged: {any}
     @private _resources: {Resource}?
     @private _open: boolean
+    close: @nosuspend function(takes self: Prepared): nil
 end
 
 --- The unpublished candidate, for inspection before publication.
@@ -189,7 +190,7 @@ function Prepared.publish(takes self): any
     return state._value
 end
 
-function Prepared.close(takes self): nil
+function Prepared.close(takes self: Prepared): nil
     local state = @unsafe own.release(self)
     if not state._open then
         return

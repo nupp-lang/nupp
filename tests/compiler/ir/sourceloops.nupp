@@ -1,0 +1,137 @@
+import compiler.edit.control
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+import compiler.edit.workspace
+
+local function files(): modules.Sources
+    return {
+        loops = link.read("bench/first-edit/edition/loops.nupp"),
+        weights = link.read("bench/first-edit/edition/weights.nupp")
+    }
+end
+
+local function weight(name: string, i: integer): integer
+    assert(name == "weights.weight")
+    return i == 7 and 14 or i
+end
+
+export function values(): nil
+    local ds = modules.resolve("loops", files())
+    local total = sourcegraph.lower(ds[2])
+    local frequent = sourcegraph.lower(ds[3])
+    local fib = sourcegraph.lower(ds[4])
+    for _, g in ipairs({total, frequent, fib}) do
+        control.verify(g, {["weights.weight"] = 1})
+    end
+    assert(#total.parameters[2] == 2 and #total.parameters[6] == 1)
+    for n = -1, 12 do
+        local count = math.max(0, n)
+        local sum = count * (count - 1) // 2
+        for k = -1, 8 do
+            assert(control.evaluate(total, n, k, weight) == sum + (n > 7 and k == 7 and 7 or 0))
+            assert(control.evaluate(frequent, n, k, weight) == sum + count * k + (n > 7 and 7 or 0))
+        end
+    end
+    local max, ok = control.evaluate(fib, 92, 0, weight)
+    assert(max == 7540113804746346429 and ok == 0)
+    local _, site = control.evaluate(fib, 93, 0, weight)
+    assert(site == ds[4].text:find("+", 1, true))
+end
+
+local function graph(text: string): control.Graph
+    local d = source.parse(text)[1]
+    local g = sourcegraph.lower(d)
+    control.verify(g, {})
+    return g
+end
+
+export function joins(): nil
+    local g = graph(
+        [[export function pair(x: i64, y: i64): i64
+        local a = x
+        local b = y
+        if x >= y then a = x b = x else a = y b = y end
+        return a + b
+    end]]
+    )
+    assert(#g.parameters[4] == 1)
+    assert(control.evaluate(g, 2, 3, weight) == 6 and control.evaluate(g, 7, 6, weight) == 14)
+    local leading = graph(
+        [[export function f(x: i64, y: i64): i64
+        if x <= y then x = y end
+        return x
+    end]]
+    )
+    assert(control.evaluate(leading, -2, -3, weight) == -2 and control.evaluate(leading, -3, -2, weight) == -2)
+    local nested = [[export function count(n: i64, m: i64): i64
+        local total = 0
+        while n > 0 do
+            local j = m
+            while j > 0 do
+                if j ~= 2 then total += 1 end
+                j -= 1
+            end
+            n -= 1
+        end
+        return total
+    end]]
+    g = graph(nested)
+    assert(control.evaluate(g, 3, 5, weight) == 12 and control.evaluate(g, 0, 5, weight) == 0)
+    local cache = store.new()
+    local wrong = [[local struct Pair x: i64 end
+        export function f(x: i64): i64
+            local y: i64 = Pair(x = x)
+            return y.x
+        end]]
+    assert(not pcall(session.compile, wrong, "arm64", cache, nil, true))
+    assert(#session.compile(nested, "arm64", cache, nil, true).checked == 1)
+    assert(#session.compile(nested, "x86_64", cache, nil, true).checked == 1)
+    for _, bad in ipairs({"return j", "return unknown", "return total * 2"}) do
+        local text = nested:gsub("return total", bad)
+        assert(not pcall(session.compile, text, "arm64", cache, nil, true))
+    end
+end
+
+local function edits(target: native.Target): nil
+    local w = workspace.open("loops", target, 4)
+    local f = files()
+    local cold = assert(workspace.refresh(w, f))
+    assert(#cold.selected == 4 and cold.effects["loops.total"] == session.FRAMED | session.FAILS)
+    local helper = assert(f.weights)
+    f.weights = helper:gsub("return 14", "return 15")
+    local direct = assert(workspace.refresh(w, f))
+    assert(table.concat(direct.selected) == "weights.weight" and #direct.changed == 1)
+    -- Even with a cached caller a changed calling convention must be rejected.
+    for _, bad in ipairs({
+        "export function weight(i: i64): i64 return i + 1 end",
+        "export function weight(i: i64, y: i64): i64 return y end"
+    }) do
+        f.weights = bad
+        assert(not pcall(workspace.refresh, w, f) and w.current == direct)
+    end
+    f.weights = helper
+    f.loops = assert(f.loops):gsub("i == k", "i <= k")
+    local changed = assert(workspace.refresh(w, f))
+    assert(table.concat(changed.selected) == "loops.total")
+    local clean = assert(workspace.refresh(workspace.open("loops", target, 1), f))
+    for i, entry in ipairs(changed.entries) do
+        assert(entry.code == clean.entries[i].code)
+    end
+    local pos = assert(f.loops):find("export function fibonacci", 1, true)
+    local start = assert(pos)
+    local site = assert(assert(f.loops):find("+", start, true)) - start + 1
+    local before = session.failure(changed, "loops.fibonacci", site)
+    f.loops = "\n" .. assert(f.loops)
+    local moved = assert(workspace.refresh(w, f))
+    assert(#moved.checked == 0 and session.failure(moved, "loops.fibonacci", site) ~= before)
+end
+
+export function reuse(): nil
+    edits("arm64")
+    edits("x86_64")
+end

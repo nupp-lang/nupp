@@ -700,9 +700,10 @@ end
 local record Temporary is own.Closeable
     @private _path: string
     @private _active: boolean
+    close: @nosuspend function(takes self: Temporary): nil
 end
 
-function Temporary.close(takes self): nil
+function Temporary.close(takes self: Temporary): nil
     local state = @unsafe own.release(self)
     if state._active then
         state._active = false

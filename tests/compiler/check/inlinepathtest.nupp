@@ -279,10 +279,9 @@ function M.theFixWritesFormattedSource(): nil
     end)
 end
 
-function M.skipsPlainLuaAndGeneratedFiles(): nil
+function M.skipsGeneratedFiles(): nil
     withUserModules(function(env)
         local source = "return app.files.read(\"a\")\n"
-        assert(#diagnostics(source, env, "example.lua") == 0)
         local declared = "local read: function(string): (string?, string?) = app.files.read\n"
         assert(#diagnostics(declared, env, "ambient.nupp") > 0)
         local retired = parser.parse(declared, "ambient.d.nupp")

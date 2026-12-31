@@ -79,7 +79,7 @@ export record HashMap<K, V> is Map<K, V>, Ordered
 end
 
 --- An empty map.
-function HashMap.__literal(count: integer): HashMap<K, V>
+function HashMap.__literal<K, V>(count: integer): HashMap<K, V>
     return HashMap<K, V>(slots = hashentries.empty())
 end
 

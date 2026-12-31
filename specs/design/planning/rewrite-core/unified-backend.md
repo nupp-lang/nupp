@@ -168,7 +168,7 @@ A job owns one function. Record every consumed callee summary, including effects
 
 Use stable tie breaks for block order, physical register preferences and spill choices. Compare one and four workers byte for byte. Bound per-function work and keep a verified fallback. Price the entire fragment after branch relaxation, including constants, helpers, veneers, exit data and alignment. The development slot is currently 1,024 bytes. Define a checked overflow strategy before larger functions depend on it.
 
-## Three milestones
+## Backend milestones
 
 ### 1. Prove ordinary control flow and measure compiler cost
 
@@ -189,6 +189,12 @@ Do this before tuning the allocator. A new obligation discovered here can change
 Keep the block allocator as a reference using the same interface and checker. Coalesce compatible edge moves, choose which values to preserve across calls and measure spills, reloads, moves, hot branches, bytes, build latency and execution. Evaluate loop rotation, redundant-check elimination and block placement independently. Do not credit the allocator for a changed loop shape.
 
 Switch over after verifying semantics, bounded work and deterministic output on current fixtures and the new acceptance cases. Investigate any size regression with the instruction trace. Retain the prior smaller encoding during migration where needed. Delete duplicated selection logic once the common path meets the agreed requirements. Avoid a third encoder.
+
+### 4. Compile source loops through the workspace
+
+Lower scalar source to the same graph. Check nested scopes, join arguments
+and overflow locations. Compare a clean compile with a one-declaration
+edit and undo. Measure both loop workloads from files.
 
 ## Milestone 1 measurements
 
@@ -425,6 +431,81 @@ took 3.20 and 3.36 ms. The two-million-trip suspension run took 21.56
 and 30.10 ms. These are absolute measurements. The graph fixtures
 still precede general frontend support and the old source paths remain
 in service for operations outside the graph subset.
+
+## Milestone 4 measurements
+
+The [source driver](../../../../bench/first-edit/sourceloops.nupp) reads
+[two loop workloads and Fibonacci](../../../../bench/first-edit/edition/loops.nupp)
+and an [imported helper](../../../../bench/first-edit/edition/weights.nupp).
+It passes both files to the rewrite workspace. The frontend resolves the
+import, checks the helper's calling convention and builds the typed graph
+from the source. No benchmark code supplies blocks, edges or link slots.
+
+```sh
+./bin/nupp run bench/first-edit/sourceloops.nupp
+```
+
+Use [93bb529bb](https://github.com/nupp-lang/nupp/commit/93bb529bba26e37e4c868c449b3e793ce9dc9fde)
+on the same MBP and pinned seed as milestone 3. The compiler runs on
+ARM64 for both targets. The x64 programs run under Rosetta. After a warmup,
+take the median of 24 rounds. Each compile sample averages eight fresh
+workspaces with one worker. Input buffers are already in memory. The timer
+covers opening the workspace, resolving both files and producing all four
+native fragments. Linking, signing and execution are separate.
+
+| Target | Empty fragment cache, ms | One declaration edited, ms | Undo, ms |
+| --- | ---: | ---: | ---: |
+| ARM64 | 4.56 (4.50–4.60) | 3.86 (3.83–3.89) | 3.48 (3.48–3.50) |
+| x64 | 4.43 (4.39–4.48) | 3.86 (3.85–3.87) | 3.49 (3.48–3.50) |
+
+Both timing tables report 95% percentile intervals from 10,000 bootstrap
+resamples of the 24 rounds after rebuilding the compiler.
+
+The edit changes `i == k` to `i <= k`. Only `total` is selected and
+patched. Undo reuses every fragment. Both edits still parse the files,
+resolve names and compute declaration keys. Those steps deserve a profile
+before another allocator experiment. Milestone 3 timed a single job
+starting at a hand-built graph, so its compile time has a different scope.
+
+| Declaration | ARM64 bytes | x64 bytes |
+| --- | ---: | ---: |
+| Imported helper | 20 | 16 |
+| Weighted loop | 176 | 178 |
+| Call on every trip | 164 | 171 |
+| Fibonacci | 104 | 94 |
+| Total | 464 | 459 |
+
+Counts exclude the probe and unused space in each 1,024-byte slot. The
+signed executables occupied 51,344 and 30,896 bytes. Both timed loops
+matched the milestone 3 fragment sizes. The ordinary path through
+`total` still has nine instructions and no stack accesses on either target.
+
+| Workload | ARM64, ms | x64 under Rosetta, ms |
+| --- | ---: | ---: |
+| One helper call per run | 13.67 (13.27–13.98) | 19.25 (18.40–19.68) |
+| One helper call per iteration | 18.29 (17.93–18.59) | 26.86 (26.65–27.34) |
+
+Each execution sample includes launch and output for 20 million iterations.
+The driver alternates the order of the two launches, checks the results
+and compares the code from one and four workers. A separate native run
+checks the original output, the patched output and undo. Fibonacci succeeds
+at 92 and reports the original addition at 93. Checked subtraction reports
+the correct arm even at the signed limits.
+
+### Source coverage
+
+The current graph path handles scalar `i64` locals, assignments, nested
+`while` loops, signed comparisons, branch joins, checked addition and
+subtraction, calls to unframed unary helpers and a final scalar return.
+A loop carries only bindings assigned in its body. At a branch join, names
+with the same ordered pair of incoming definitions share a block parameter.
+A helper body edit can reuse callers at unchanged slots. A changed signature
+or frame requirement is checked before a cache hit.
+
+The existing selectors still handle return trees and straight-line ownership.
+The parser does not yet combine these loops with suspension or variable
+indexing. Add the explicit bounds operations and proof pass together with
+variable indices as specified in [Bounds checks and proofs](compiler-reset.md#bounds-checks-and-proofs).
 
 ## Evidence from the loop
 

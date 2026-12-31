@@ -84,7 +84,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
     end
     for _, block in ipairs(f.blocks) do
         for _, ins in ipairs(block) do
-            if ins.kind == flow.ADD then
+            if ins.kind == flow.ADD or ins.kind == flow.SUB then
                 combine(ins.result, ins.x)
             end
         end

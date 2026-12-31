@@ -163,8 +163,8 @@ print(witness, alignment, little)
 end
 
 function M.tlsOverviewExampleChecksAgainstItsPublicApi(): nil
-    local source = assert(loader("nupp.compiler.bundled").source("/io/net/init.nupp"))
-    local example = assert(source:match("## TLS.-```nupp\n(.-)\n```"))
+    local source = assert(loader("nupp.compiler.bundled").source("/io/net/tls.nupp"))
+    local example = assert(source:match("```nupp\n(.-)\n```"))
     testAssert.eq(diagsUnderPrelude(example), "")
 end
 

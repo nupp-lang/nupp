@@ -71,6 +71,7 @@ local constructions = require("nupp.compiler.vm.construction")
 local graph = require("nupp.compiler.vm.graph")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
+local membermodule = require("nupp.compiler.syntax.membermodule")
 local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
 local namedarguments = require("nupp.compiler.vm.namedarguments")
@@ -236,6 +237,10 @@ local function newState(): any
         byName = {},
         records = {},
         modules = {},
+        -- By the name it binds, the path of each import that only holds other
+        -- modules, and by path, each module a function reads through one.
+        parents = {},
+        reached = {},
         owner = nil
     }
 end
@@ -407,6 +412,32 @@ local function expressions(st: any, nodes: {any}?): {any}
     end
 
     return out
+end
+
+-- The module the dot read `node` reaches through an imported parent
+-- (`core.claims.queueOf` under `import nupp.runtime.core`), when it reads one
+-- member of it. The checker read the whole path and left the parent's name
+-- without a definition, so the import is found by that name.
+local function reachedModule(st: any, node: any): string?
+    if not membermodule.through(node) then
+        return nil
+    end
+    local root = node.obj
+    while root.kind == "dotIndex" do
+        root = root.obj
+    end
+    local parent = st.parents[root.token.text]
+    local definition = root.token.definition
+    local path: string = node.qualifiedModule
+    if parent == nil
+        or definition ~= nil and definition.requiredModule ~= parent
+        or path:sub(1, #parent + 1) ~= parent .. "."
+    then
+        return nil
+    end
+    st.reached[path] = true
+
+    return path
 end
 
 local function name(st: any, node: any): any
@@ -776,6 +807,14 @@ local function written(st: any, node: any): any
         return expressionNode(node, {
             kind = "member",
             module = expression(st, node.obj).name,
+            name = node.name.text,
+            definition = node.name.definition
+        })
+    elseif kind == "dotIndex" and reachedModule(st, node) then
+        -- The same, of a module reached through its imported parent.
+        return expressionNode(node, {
+            kind = "member",
+            module = reachedModule(st, node),
             name = node.name.text,
             definition = node.name.definition
         })
@@ -2774,7 +2813,16 @@ export function desugar(
         for _, item in ipairs(part.stats) do
             -- An exported declaration is desugared as the local it exports.
             local stat = item.kind == "exportStmt" and item.stat or item
-            if stat and stat.kind == "localStmt" then
+            if stat and stat.kind == "localStmt" and stat.namespaceOnly then
+                -- An import of a path with modules below it and none of its
+                -- own: no module to require and no state, only a name the
+                -- paths through it start with.
+                local path: {string} = {}
+                for index, token in ipairs(stat.importPath) do
+                    path[index] = token.text
+                end
+                st.parents[stat.names[1].text] = table.concat(path, ".")
+            elseif stat and stat.kind == "localStmt" then
                 declareConstant(st, stat)
                 declareState(st, stat)
             end
@@ -2863,6 +2911,9 @@ export function desugar(
         if bound.kind == "module" then
             requires[#requires + 1] = bound.name
         end
+    end
+    for path in pairs(st.reached) do
+        requires[#requires + 1] = path
     end
     table.sort(requires)
     -- The initializer last, so the variables it declares are its own and no

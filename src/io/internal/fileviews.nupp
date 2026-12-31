@@ -31,6 +31,7 @@ end
 local record FileReader is bytes.Reader
     @private @readonly anchor: any
     @private _closed: boolean
+    close: @nosuspend function(takes self: FileReader): nil
 end
 
 function FileReader.read(exclusive self, wanted: integer): (string?, string?)
@@ -103,7 +104,7 @@ function FileReader.isreleased(borrows self): boolean
     return self._closed or parentClosed(self.anchor)
 end
 
-function FileReader.close(takes self): nil
+function FileReader.close(takes self: FileReader): nil
     local state = @unsafe own.release(self)
     state._closed = true
 end
@@ -114,6 +115,7 @@ local record FileWriter is bytes.Writer
 
     -- Whether this writer took the file, so closing it closes the file too.
     @private @readonly _owns: boolean
+    close: @nosuspend function(takes self: FileWriter): nil
 end
 
 function FileWriter.write(exclusive self, text: string): (boolean, string?)
@@ -167,7 +169,7 @@ function FileWriter.isreleased(borrows self): boolean
     return self._closed or parentClosed(self.anchor)
 end
 
-function FileWriter.close(takes self): nil
+function FileWriter.close(takes self: FileWriter): nil
     local state = @unsafe own.release(self)
     if state._closed then
         return

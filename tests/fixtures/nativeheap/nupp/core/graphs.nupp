@@ -35,13 +35,6 @@ local function link(h: heap.Heap*, parent: uint64, slot: uint64, child: uint64):
     end
 end
 
-local function slotOf(parent: uint64, slot: uint64): uint64
-    @unsafe do
-        local o = heap.objectHeader(parent)
-        return intrinsics.load64(intrinsics.pointer(o.auxPtr), intrinsics.index(slot * 8))
-    end
-end
-
 -- Survivors, or minus a billion times the oracle's disagreements.
 local function verdict(h: heap.Heap*): int64
     @unsafe do
@@ -529,53 +522,6 @@ export function paced(count: uint64, keep: uint64): int64
             end
             heap.destroy(h)
             return answer
-        end
-    end
-end
-
--- Smoke numbers. Allocation through the collector's safepoint with pacing
--- on, every object garbage: nanoseconds per thousand allocations.
-local function allocNanos(count: uint64, slots: uint64): uint64
-    @unsafe do
-        do
-            local a = arena.openGrowable(65536);
-            local h = heap.create(a)
-            local started = os.monotonicNanos()
-            local i: uint64 = 0
-            while i < count do
-                node(h, slots)
-                i = i + 1
-            end
-            local elapsed = os.monotonicNanos() - started
-            heap.destroy(h)
-            return elapsed * 1000 // count
-        end
-    end
-end
-
--- A whole cycle over `live` reachable nodes in lists and as many garbage
--- ones: nanoseconds per thousand objects marked or swept.
-local function collectNanos(live: uint64): uint64
-    @unsafe do
-        do
-            local a = arena.openGrowable(65536);
-            local h = heap.create(a)
-            h.automatic = false
-            local roots = rootsIn(a, 64)
-            collector.register(h, roots, 64)
-            local i: uint64 = 0
-            while i < live do
-                local n = node(h, 2)
-                link(h, n, 0, getRoot(roots, i % 64))
-                setRoot(roots, i % 64, n)
-                node(h, 2)
-                i = i + 1
-            end
-            local started = os.monotonicNanos()
-            collector.fullCycle(h)
-            local elapsed = os.monotonicNanos() - started
-            heap.destroy(h)
-            return elapsed * 1000 // (2 * live)
         end
     end
 end

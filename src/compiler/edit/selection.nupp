@@ -15,7 +15,9 @@ import compiler.edit.frame
 import compiler.edit.expressions
 
 export type Job = {
-    body: rows.Body,
+    graph: control.Graph?,
+    leaves: ir.Signatures?,
+    body: rows.Body?,
     target: native.Target,
     base: integer,
     slots: native.Slots,
@@ -26,40 +28,6 @@ export type Result = {
     optimizeMs: number,
     encodeMs: number
 }
-
-export function selectBody(job: Job): Result
-    local started = os.monotonic()
-    if job.body.framed then
-        local body = job.share and expressions.reduce(job.body, false, capacity.WORK) or job.body
-        local ready = os.monotonic()
-        local code = frame.selectFrame(job.target, body, job.share)
-        if body ~= job.body then
-            local baseline = frame.selectFrame(job.target, job.body, job.share)
-            if #baseline.code <= #code.code then
-                code = baseline
-            end
-        end
-        return {fragment = code, optimizeMs = ready - started, encodeMs = os.monotonic() - ready}
-    end
-    local plan = decisions.reduce(job.body, job.share, false, capacity.WORK)
-    -- A fixed order can duplicate entire subgraphs. Price both layouts
-    -- after branch relaxation and flag reuse, before slot padding.
-    local original: decisions.Plan? = nil
-    if job.share and not plan.exhausted and plan.nodes[plan.root].yes ~= 0 then
-        original = decisions.reduce(job.body, false, false, 0)
-    end
-    local selected = os.monotonic()
-    local fragment = native.encode(job.target, plan, job.base, job.slots)
-
-    if original then
-        local baseline = native.encode(job.target, original, job.base, job.slots)
-        if #baseline.code <= #fragment.code then
-            fragment = baseline
-        end
-    end
-
-    return {fragment = fragment, optimizeMs = selected - started, encodeMs = os.monotonic() - selected}
-end
 
 export type Timings = {
     layout: recovery.Layout?,
@@ -141,4 +109,50 @@ export function selectGraph(job: GraphJob): Timings
         checkMs = checkMs,
         encodeMs = encodeMs
     }
+end
+
+export function selectBody(job: Job): Result
+    local started = os.monotonic()
+    local graph = job.graph
+    if graph then
+        local t = selectGraph({
+            graph = graph,
+            target = job.target,
+            base = job.base,
+            slots = job.slots,
+            leaves = assert(job.leaves)
+        })
+        return {fragment = t.fragment, optimizeMs = os.monotonic() - started - t.encodeMs, encodeMs = t.encodeMs}
+    end
+    local input = assert(job.body)
+    if input.framed then
+        local body = job.share and expressions.reduce(input, false, capacity.WORK) or input
+        local ready = os.monotonic()
+        local code = frame.selectFrame(job.target, body, job.share)
+        if body ~= input then
+            local baseline = frame.selectFrame(job.target, input, job.share)
+            if #baseline.code <= #code.code then
+                code = baseline
+            end
+        end
+        return {fragment = code, optimizeMs = ready - started, encodeMs = os.monotonic() - ready}
+    end
+    local plan = decisions.reduce(input, job.share, false, capacity.WORK)
+    -- A fixed order can duplicate entire subgraphs. Price both layouts
+    -- after branch relaxation and flag reuse, before slot padding.
+    local original: decisions.Plan? = nil
+    if job.share and not plan.exhausted and plan.nodes[plan.root].yes ~= 0 then
+        original = decisions.reduce(input, false, false, 0)
+    end
+    local selected = os.monotonic()
+    local fragment = native.encode(job.target, plan, job.base, job.slots)
+
+    if original then
+        local baseline = native.encode(job.target, original, job.base, job.slots)
+        if #baseline.code <= #fragment.code then
+            fragment = baseline
+        end
+    end
+
+    return {fragment = fragment, optimizeMs = selected - started, encodeMs = os.monotonic() - selected}
 end

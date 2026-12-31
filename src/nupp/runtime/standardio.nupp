@@ -52,8 +52,9 @@ import nupp.internal.metatable
 import nupp
 import io.internal.pathtypes
 import io.internal.uritypes
-import io.internal.process
-import io.internal.process.{Options}
+
+-- Only the types: an import would load the process module in every program.
+const {type Process as ChildProcess, type Options as ProcessOptions} = require("io.internal.process")
 
 --- An immutable absolute URI with normalized components.
 export type URI = uritypes.URI
@@ -213,7 +214,7 @@ export const Writer = nupp.io.Writer
 
 export const Error = nupp.io.Error
 
-export type Process = process.Process
+export type Process = ChildProcess
 
 local original: any = rawget(_G, "io")
 local luaOpen = original.open
@@ -549,7 +550,7 @@ end
 --- @return the operating-system error code, when available
 export const popen = openProcess as function(
     command: string | {string},
-    options: (Options | string)?
+    options: (ProcessOptions | string)?
 ): (affine(Process)?, string?, integer?)
 
 local function closeFile(value: any): ...any

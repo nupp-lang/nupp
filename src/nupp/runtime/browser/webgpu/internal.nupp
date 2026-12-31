@@ -18,22 +18,21 @@ The browser application must install WebGPU effects and memory before using
 [](io.gpu). Its facade binds `open` directly; dispatch and cleanup use
 retained context state without service lookups.
 ]]
-import nupp.runtime.browser.response
-import nupp.suspension.cancellation
-import nupp.runtime.browser.effects
-import nupp.runtime.storage
-import nupp.array
-import nupp.gpu.api
-import nupp.gpu.operations
-import nupp.runtime.restorepolicies
-import nupp.gpu.types
-import nupp.gpu.layoutfacts
-import nupp.runtime.browser
-import bytes.span.{Span, WriteSpan}
-import nupp.array.{Scalar}
 
+local response = require("nupp.runtime.browser.response")
+local cancellation = require("nupp.suspension.cancellation")
+local effects = require("nupp.runtime.browser.effects")
 local requestNosuspend = effects.request as @nosuspend function(string, any, function(any): nil): function()
-local memory = browser.memory as any
+local memory = require("nupp.runtime.browser.memory") as any
+local storage = require("nupp.runtime.storage")
+local array = require("nupp.array")
+local {type Span, type WriteSpan} = require("bytes.span")
+local shared = require("nupp.gpu.types")
+local api = require("nupp.gpu.api")
+local operations = require("nupp.gpu.operations")
+local restorepolicies = require("nupp.runtime.restorepolicies")
+local {type Scalar} = require("nupp.array")
+local layoutFacts = require("nupp.gpu.layoutfacts").layoutFacts
 local gpu = {}
 
 --- @internal
@@ -41,7 +40,7 @@ record gpu.Binding is api.Binding
     @readonly _anchor: any
 
     --- The kernel's state, which the binding reads but does not own.
-    @readonly _kernel: types.KernelView
+    @readonly _kernel: shared.KernelView
 
     @readonly _read: {integer}
     @readonly _write: {integer}
@@ -136,7 +135,7 @@ local function contextdestroy(state: any): nil
     if state._closed then
         return
     end
-    types.markClosed(state)
+    shared.markClosed(state)
     requestNosuspend(
         "gpu",
         {operation = "runtime-close", buffers = state._buffers, kernels = state._kernels,},
@@ -176,7 +175,7 @@ function gpu.Context._allocate<T>(
     count: integer,
     dimensions: {integer}?,
     strides: {integer}?
-): affine(types.Buffer<T>) borrows (self)
+): affine(shared.Buffer<T>) borrows (self)
     local width = storage.sizeOf(element)
     live(self)
     if count < 1 or count > 268435456 // width or count % 1 ~= 0 then
@@ -191,12 +190,12 @@ function gpu.Context._allocate<T>(
     local handle = answerHandle(answer, "buffer")
     rememberHandle(self._buffers, handle, "buffer")
 
-    return types.Buffer<T>(
+    return shared.Buffer<T>(
         _elementType = nil,
         _anchor = self,
         _context = self,
         _width = width,
-        _state = types.Allocation(
+        _state = shared.Allocation(
             context = self,
             handle = handle,
             bytes = count * width,
@@ -255,7 +254,7 @@ function gpu.Context.compilegenerated(
     local handle = answerHandle(answer, "kernel")
     rememberHandle(self._kernels, handle, "kernel")
 
-    return types.Kernel(
+    return shared.Kernel(
         _anchor = self,
         _handle = handle,
         _readonlyBuffers = readonlybuffers,
@@ -290,7 +289,7 @@ function gpu.Binding.setread<T>(
     borrows bufferValue: api.Buffer<T>,
     matchcount: boolean
 ): nil
-    local buffer = own.borrow(bufferValue as types.Buffer<T>)
+    local buffer = own.borrow(bufferValue as shared.Buffer<T>)
     if self._released or self._kernel._released then
         error("nupp: browser GPU binding or kernel was released", 2)
     end
@@ -301,7 +300,7 @@ function gpu.Binding.setread<T>(
     then
         error("nupp: browser GPU read binding is invalid", 2)
     end
-    local _, extent, dense = layoutfacts.layoutFacts(buffer._shape, buffer._strides, 2)
+    local _, extent, dense = layoutFacts(buffer._shape, buffer._strides, 2)
     if matchcount and (not dense or extent ~= self.count) then
         error("nupp: browser GPU dispatch-indexed buffer has the wrong count", 2)
     end
@@ -318,7 +317,7 @@ function gpu.Binding.setwrite<T>(
     borrows bufferValue: api.Buffer<T>,
     matchcount: boolean
 ): nil
-    local buffer = own.borrow(bufferValue as types.Buffer<T>)
+    local buffer = own.borrow(bufferValue as shared.Buffer<T>)
     if self._released or self._kernel._released then
         error("nupp: browser GPU binding or kernel was released", 2)
     end
@@ -329,7 +328,7 @@ function gpu.Binding.setwrite<T>(
     then
         error("nupp: browser GPU write binding is invalid", 2)
     end
-    local _, extent, dense, injective = layoutfacts.layoutFacts(buffer._shape, buffer._strides, 2)
+    local _, extent, dense, injective = layoutFacts(buffer._shape, buffer._strides, 2)
     if not injective or extent ~= buffer.count then
         error("nupp: browser GPU writable buffer is not a disjoint span", 2)
     end
@@ -391,7 +390,7 @@ function gpu.Binding.dispatchwords(borrows self, scalars: {uint32}): nil
 end
 
 function gpu.Context.upload<T>(borrows self, borrows bufferValue: api.Buffer<T>, borrows source: Span<T>): nil
-    local buffer = own.borrow(bufferValue as types.Buffer<T>)
+    local buffer = own.borrow(bufferValue as shared.Buffer<T>)
     live(self)
     local pointer, count = source:ref()
     if buffer._context ~= self or buffer._state.released or not buffer:isdense() then
@@ -416,7 +415,7 @@ function gpu.Context.upload<T>(borrows self, borrows bufferValue: api.Buffer<T>,
 end
 
 function gpu.Context.enqueuedownload<T>(borrows self, borrows bufferValue: api.Buffer<T>): nil
-    local buffer = own.borrow(bufferValue as types.Buffer<T>)
+    local buffer = own.borrow(bufferValue as shared.Buffer<T>)
     live(self)
     if buffer._context ~= self or buffer._state.released or not buffer:isdense() then
         error("nupp: browser GPU download buffer is unavailable in this context", 2)
@@ -439,7 +438,7 @@ function gpu.Context.readdownloaded<T>(
     borrows bufferValue: api.Buffer<T>,
     exclusive destination: WriteSpan<T>
 ): nil
-    local buffer = own.borrow(bufferValue as types.Buffer<T>)
+    local buffer = own.borrow(bufferValue as shared.Buffer<T>)
     live(self)
     local pointer, count = destination:ref()
     if buffer._context ~= self or buffer._state.released or not buffer:isdense() then
@@ -458,7 +457,7 @@ function gpu.Context.download<T>(
     borrows bufferValue: api.Buffer<T>,
     exclusive destination: WriteSpan<T>
 ): nil
-    local buffer = own.borrow(bufferValue as types.Buffer<T>)
+    local buffer = own.borrow(bufferValue as shared.Buffer<T>)
     self:enqueuedownload(buffer)
     self:synchronize()
     self:readdownloaded(buffer, destination)
@@ -503,7 +502,7 @@ function gpu.Context.bindkernel(
     borrows kernelValue: api.Kernel,
     count: integer
 ): api.Binding borrows (self)
-    local kernel = kernelValue as types.Kernel
+    local kernel = kernelValue as shared.Kernel
     live(self)
     if kernel._anchor ~= self then
         error("nupp: browser GPU kernel belongs to another context", 2)
@@ -519,7 +518,7 @@ function gpu.Context.bindkernel(
         _context = self,
         _uniformBytes = kernel._uniformBytes,
         _readonlyBuffers = kernel._readonlyBuffers,
-        _kernel = kernel as any as types.KernelView,
+        _kernel = kernel as any as shared.KernelView,
         _read = {},
         _write = {},
         _readCounts = {},

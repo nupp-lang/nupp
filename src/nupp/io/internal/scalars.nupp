@@ -71,6 +71,7 @@ local record Scalars is ScalarReader
     @private _reader: any
     @private _closed: boolean
 
+    close: @nosuspend function(takes self: Scalars): nil
 end
 
 function Scalars.remaining(self): integer?
@@ -90,6 +91,7 @@ local record ScalarSink is ScalarWriter
     @private _writer: any
     @private _closed: boolean
 
+    close: @nosuspend function(takes self: ScalarSink): nil
 end
 
 function ScalarSink.writebytes(borrows self, bytes: string): ScalarWriter borrows (self)
@@ -100,7 +102,7 @@ function ScalarSink.flush(self): (boolean, string?)
     return flush(self)
 end
 
-function Scalars.close(takes self): nil
+function Scalars.close(takes self: Scalars): nil
     local state = @unsafe own.release(self)
     local reader = state._reader
     state._closed = true
@@ -111,7 +113,7 @@ function Scalars.close(takes self): nil
     end
 end
 
-function ScalarSink.close(takes self): nil
+function ScalarSink.close(takes self: ScalarSink): nil
     local state = @unsafe own.release(self)
     local writer = state._writer
     state._closed = true
