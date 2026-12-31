@@ -17,7 +17,7 @@ local function signature(line: string): string
     return line
 end
 
-local function read(path: string): string
+export function read(path: string): string
     assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
     local text = link.read("src/" .. stem .. ".nupp")

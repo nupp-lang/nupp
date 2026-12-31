@@ -960,6 +960,121 @@ series. The earlier single observations cannot establish a precise
 speedup. This driver times compilation only and compares every
 fragment against a clean one-worker reference.
 
+## Milestone 13. Signed page updates
+
+On Darwin the [development linker](../../../../src/compiler/edit/link.nupp)
+clones the live image to a private inode. Before writing, it compares the
+entire clone with the last published snapshot, including the bytes about
+to change. It sorts the changed slots and pads a shrinking function to
+erase its old tail. The [ad hoc signer](../../../../src/compiler/edit/adhoc.nupp)
+hashes each affected page once, after all its changes. It recognizes only
+the thin development image with a single SHA-256 CodeDirectory version
+`0x20400` and the expected identifier and layout. The system signer handles
+other layouts and cold links. The system verifier must accept a new image
+before publication by rename.
+
+Run the [launch benchmark](../../../../bench/first-edit/README.md#signed-edits-replay-and-bootstrap-coverage)
+on the MBP. These observations compare `2e009a465` with the changed
+linker and digest implementation on December 31, 2026, on an Apple M5 Pro
+running macOS 26.6 with the same bootstrap bundle as milestone 9.
+x64 runs under Rosetta. With 128 unrelated modules and one worker,
+each sample changes a literal and launches the resulting executable
+twice. Each column reports the median of five runs in milliseconds
+after warmup. Total starts at the in-memory edit and ends after checking
+the first output. It excludes the repeat. Column medians need not add up.
+
+| Target | Build | Compile | Patch | Sign and verify | First launch | Repeat | Total |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | Before | 0.522 | 5.210 | 15.72 | 120.22 | 4.72 | 141.76 |
+| ARM64 | After | 0.173 | 0.789 | 9.38 | 143.64 | 8.01 | 153.74 |
+| x64 | Before | 0.511 | 5.450 | 15.88 | 232.95 | 11.30 | 254.92 |
+| x64 | After | 0.160 | 0.723 | 8.75 | 252.91 | 13.08 | 262.55 |
+
+| Target | Copy slot references | Clone | Check base | Write | Compute page hashes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 0.0031 | 0.153 | 0.428 | 0.168 | 0.235 |
+| x64 | 0.0027 | 0.144 | 0.380 | 0.168 | 0.193 |
+
+Page hashing counts toward signing. The linker reads one full image
+instead of two, 182,672 bytes on ARM64 and 162,992 on x64, excluding
+external tool I/O. It writes 8 and 6 code bytes respectively plus one
+32-byte digest. A separate run compares complete signed images with
+clean links for single changes, undo and three simultaneous edits. It
+also checks rejection of a modified base.
+
+Compilation and linking improved while total time increased in these
+separate runs. First launch dominates. It includes process startup and
+the output check. The experiment cannot attribute the delay to signing,
+the OS or the generated code. Within the second run, 10,000 bootstrap
+resamples give 95% intervals of 0.156–0.183 ms and 0.148–0.170 ms for
+the median compilation time and 139–167 ms and 245–272 ms for first
+launch on ARM64 and x64 respectively. These intervals omit variation
+between sessions.
+
+## Milestone 14. Edit correctness
+
+Compare incremental results with clean compilation on each target.
+The [in-process cases](../../../../tests/compiler/ir/localedits.nupp)
+exercise layout changes, calls, suspension, imported constants used in
+bounds proofs, cancellation, undo and cache restoration. Check the
+recorded proof against the typed operations independently.
+
+In the [seven-function program](../../../../bench/first-edit/closure.nupp)
+a constant edit selected one function. A body or layout edit also selected
+one. Changing suspension selected the callee and both callers. Undo
+selected none. A second process opened the mapped cache with empty
+in-memory state and selected zero functions on open and on repeat.
+The results held at worker limits of one and four on both targets.
+
+## Milestone 15. Editor and task lifetimes
+
+A weak handle in the task interpreter holds a frame identity and an
+object ID. It cannot retain the object or read through another frame.
+Destroying a suspended task runs cancellation cleanup once. These checks
+cover straight-line frames with unique allocation IDs. General weak
+fields and arbitrary foreign calls remain open.
+
+The [lifetime run](../../../../bench/first-edit/lifetime.nupp) kept
+older snapshots live across editor close and checked that released
+leases refused access. After ten warmups and two batches of 300 cycles
+all 1,223 leases had been released. Each batch reached 108,392 cache
+bytes. The collected bootstrap heap ended both batches at 267,365,940
+bytes. This measures the guest heap only. Native allocations and
+process resident memory need separate measurements.
+
+The [patched replay run](../../../../bench/first-edit/resume.nupp)
+crossed from ARM64 to x64 and back in separate cases. Each case made
+four signed updates. It resumed a compatible frame, refused a nested
+save after the invoked child changed and migrated an earlier checkpoint
+before that call. The single-writer journal grew from 32 to 48 bytes
+exactly once. This tests one explicit migration policy. Durable replay
+for arbitrary programs still requires a runtime contract.
+
+## Milestone 16. Compile the branch encoders
+
+The host and replacement share five [branch encoders](../../../../src/compiler/edit/branches.nupp).
+The [native driver](../../../../bench/first-edit/selfhost.nupp) checked
+22 valid and invalid inputs per target against the evaluator and known
+instruction values or failures. It took the jump produced by the native
+encoder, installed it as the transfer into that encoder in a second
+executable and ran it again. Both generations agreed on a four-byte
+ARM64 jump over −5,120 bytes and a five-byte x64 jump over −3,072 bytes.
+
+The [census](../../../../bench/first-edit/bootstrap.nupp) follows imports
+from the editor and linker to 45 modules containing 336 named function
+definitions. It tries each module as a separate root with its dependencies.
+None compiled verbatim. After migrating the limited set of exported
+annotations, nine roots compiled. Five emitted no concrete bodies.
+The union contained 13 distinct function variants totaling 1,248 ARM64
+bytes and 1,162 x64 bytes before linking.
+
+The first rejection in each remaining root involved a type declaration
+in 15 cases, an exported constant in nine, a constant initializer in eight,
+a numeric annotation in two and a foreign declaration in two. Later
+errors are hidden by the first rejection. Neither editor nor linker
+builds independently. Follow the [bootstrap gates](compiler-reset.md#independent-bootstrap-and-removal-gates)
+before changing defaults or removing the current host.
+
 ## Evidence from the loop
 
 ### What the original listings establish

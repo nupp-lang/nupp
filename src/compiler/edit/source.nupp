@@ -549,12 +549,8 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
     end
 end
 
-export function parseModule(text: string): Module
-    local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
-    local known: {[string]: boolean} = {}
-    local layouts: Layouts = {}
-    local result: {Declaration} = {}
-    local imports: {Import}, constants: {Constant} = {}, {}
+local function readImports(c: Cursor, known: {[string]: boolean}): {Import}
+    local imports: {Import} = {}
     advance(c)
     while take(c, "import") do
         local alias = name(c)
@@ -564,11 +560,28 @@ export function parseModule(text: string): Module
             path ..= "." .. alias.text
         end
         if known[alias.text] then
-            reject(text, alias.at, "duplicate import name " .. alias.text)
+            reject(c.source, alias.at, "duplicate import name " .. alias.text)
         end
         known[alias.text] = true
         imports[#imports + 1] = {path = path, alias = alias}
     end
+
+    return imports
+end
+
+-- The bootstrap inventory still needs the dependencies of modules
+-- whose declarations the replacement cannot yet parse.
+export function dependencies(text: string): {Import}
+    return readImports({source = text, next = 1, token = {text = "", at = 1}}, {})
+end
+
+export function parseModule(text: string): Module
+    local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
+    local known: {[string]: boolean} = {}
+    local layouts: Layouts = {}
+    local result: {Declaration} = {}
+    local constants: {Constant} = {}
+    local imports = readImports(c, known)
     while c.token.text ~= "" do
         local first = c.token.at
         local noraise = take(c, "@")

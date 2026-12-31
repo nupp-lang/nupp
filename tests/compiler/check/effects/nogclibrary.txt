@@ -1,6 +1,11 @@
 compiler.edit.allocation home
 compiler.edit.bitwise contains
 compiler.edit.bounds failure
+compiler.edit.branches armConditional
+compiler.edit.branches armTransfer
+compiler.edit.branches x64Conditional
+compiler.edit.branches x64Short
+compiler.edit.branches x64Transfer
 compiler.edit.cons charge grows 1
 compiler.edit.cons triple
 compiler.edit.encoding minimum
@@ -15,6 +20,7 @@ compiler.edit.modules equal
 compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.task compute
+compiler.edit.task readWeak
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm
 compiler.edit.x64fields rex

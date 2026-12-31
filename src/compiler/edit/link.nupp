@@ -1,11 +1,23 @@
 -- Development linking on Darwin. Never modify a live executable. Clone its
 -- inode, replace the changed ranges, sign and verify, then publish by rename.
+import compiler.edit.adhoc
 import compiler.edit.binary
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.session
 
+cdef function clonefile(source: string, target: string, flags: uint32): int32
+
+local type Costs = {
+    cloneMs: number,
+    checkMs: number,
+    writeMs: number,
+    sealMs: number,
+    hashBytes: integer
+}
+
 export type Executable = {
+    costs: Costs,
     path: string,
     contents: string,
     start: integer,
@@ -86,26 +98,45 @@ local function cold(
     return first - 1 - macho.SLOT, #fragments * macho.SLOT, #text
 end
 
-local function patch(r: session.Revision, base: Executable, path: string): integer
-    shell("/bin/cp -c " .. base.path .. " " .. path)
+local function patch(r: session.Revision, base: Executable, path: string, costs: Costs): (integer, string?)
+    local changes: {adhoc.Range} = {}
+    local written: integer = 0
+    for _, i in ipairs(r.changed) do
+        local bytes_ = r.entries[i].code
+        local extent = math.max(#base.revision.entries[i].code, #bytes_)
+        changes[#changes + 1] = {at = base.start + i * macho.SLOT, data = binary.pad(bytes_, extent)}
+        written += extent
+    end
+    table.sort(changes, function(a: adhoc.Range, b: adhoc.Range): boolean
+        return a.at < b.at
+    end)
+    local sealing = os.monotonic()
+    local contents = adhoc.sign(base.contents, changes)
+    local cloning = os.monotonic()
+    costs.sealMs = cloning - sealing
+    costs.hashBytes = (#changes - #r.changed) * 32
+
+    -- APFS gives us a private inode and fails if the destination exists.
+    -- Never truncate a leftover or a symlink at the staging path.
+    assert(clonefile(base.path, path, 0) == 0, "cannot clone development image")
+    local checking = os.monotonic()
+    costs.cloneMs = checking - cloning
     local file = assert(io.open(path, "r+b"))
-    -- Check the exact inode we will patch, including the bytes we replace.
     if file:read("*a") ~= base.contents then
         file:close()
         os.remove(path)
         error("executable changed since linking")
     end
-    local written: integer = 0
-    for _, i in ipairs(r.changed) do
-        local bytes_ = r.entries[i].code
-        local extent = math.max(#base.revision.entries[i].code, #bytes_)
-        assert(file:seek("set", base.start + i * macho.SLOT))
-        assert(file:write(binary.pad(bytes_, extent)))
-        written += extent
+    local writing = os.monotonic()
+    costs.checkMs = writing - checking
+    for _, change in ipairs(changes) do
+        assert(file:seek("set", change.at))
+        assert(file:write(change.data))
     end
     assert(file:close())
+    costs.writeMs = os.monotonic() - writing
 
-    return written
+    return written, contents
 end
 
 local function argumentKey(items: {integer}?): string
@@ -159,6 +190,8 @@ end
 
 export function update(path: string, r: session.Revision, probes: {macho.Probe}, base: Executable?): Executable
     assert(path:match("^[%w_./]+$"), "expected a simple development path")
+    local costs: Costs = {cloneMs = 0, checkMs = 0, writeMs = 0, sealMs = 0, hashBytes = 0}
+    local contents: string? = nil
     local began = os.monotonic()
     local key, growth = probeKey(probes, r)
     local start: integer, written: integer, bytesRead: integer = 0, 0, 0
@@ -171,6 +204,7 @@ export function update(path: string, r: session.Revision, probes: {macho.Probe},
         if #r.changed == 0 then
             verify(base)
             return {
+                costs = costs,
                 path = path,
                 contents = base.contents,
                 start = start,
@@ -182,22 +216,33 @@ export function update(path: string, r: session.Revision, probes: {macho.Probe},
                 signMs = 0
             }
         end
-        written = patch(r, base, pending)
+        written, contents = patch(r, base, pending, costs)
     end
     local signing = os.monotonic()
-    shell("/usr/bin/codesign -f -s - -i nupp.edit " .. pending .. " && /usr/bin/codesign --verify " .. pending)
-    local contents = read(pending)
+    local command = "/usr/bin/codesign --verify " .. pending
+    if not contents then
+        command = "/usr/bin/codesign -f -s - -i nupp.edit " .. pending .. " && " .. command
+    end
+    if os.execute(command) ~= 0 then
+        os.remove(pending)
+        error("could not sign or verify development image")
+    end
+    if not contents then
+        contents = read(pending)
+        bytesRead += #contents
+    end
     assert(os.rename(pending, path))
 
     return {
+        costs = costs,
         path = path,
         contents = contents,
         start = start,
         probes = key,
         revision = r,
         written = written,
-        bytesRead = bytesRead + #contents,
-        linkMs = signing - began,
-        signMs = os.monotonic() - signing
+        bytesRead = bytesRead,
+        linkMs = signing - began - costs.sealMs,
+        signMs = os.monotonic() - signing + costs.sealMs
     }
 end

@@ -1,7 +1,10 @@
 import compiler.edit.modules
+import compiler.edit.native
 import compiler.edit.session
+import compiler.edit.sourcegraph
 import compiler.edit.store
 import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
 
 local M = {}
 
@@ -127,6 +130,119 @@ function M.selectionBatches(): nil
     end
     local warm = session.compile(text, "arm64", parallel, four, true, 4)
     assert(warm.tasks == 0 and #warm.selected == 0 and #warm.changed == 0)
+end
+
+-- Compile from the requested buffers, independently of the published
+-- cache. A forwarded failure or retained guard may change without a patch.
+local function compare(files: modules.Sources, revision: session.Revision): nil
+    local declarations = modules.resolve("app", files)
+    local clean = session.compileDeclarations(declarations, revision.target, store.new(), nil, true)
+    assert(#clean.entries == #revision.entries)
+    for i, entry in ipairs(clean.entries) do
+        local actual = revision.entries[i]
+        local name = entry.name
+        assert(actual.name == name and actual.key == entry.key and actual.code == entry.code)
+        assert(actual.arrayMask == entry.arrayMask and actual.growth == entry.growth)
+        assert(revision.effects[name] == clean.effects[name])
+        local origin = clean.origins[name]
+        if origin then
+            local saved = assert(revision.origins[name])
+            assert(saved.name == origin.name and saved.source == origin.source and saved.first == origin.first)
+            assert(saved.forward == origin.forward and saved.borrowed == origin.borrowed)
+        else
+            assert(not revision.origins[name])
+        end
+        local facts = clean.proofs[name]
+        if facts then
+            local retained = assert(revision.proofs[name])
+            local graph = sourcegraph.lower(declarations[i])
+            boundscheck.check(graph, retained)
+            assert(retained.exhausted == facts.exhausted)
+            for at in ipairs(graph.body.operations) do
+                assert(retained.safe[at] == facts.safe[at])
+                assert((retained.removed[at] == nil) == (facts.removed[at] == nil))
+            end
+        else
+            assert(not revision.proofs[name])
+        end
+    end
+end
+
+local function trace(target: native.Target): nil
+    local library = [[import config
+local record Cell<T>
+    value: T
+end
+export function work(x: i64) yields() resumes(): i64
+    local cell = Cell(value = x)
+    coroutine.yield()
+    return cell.value + 1
+end
+export function read(x: i64): i64
+    local xs: Array<i64> = {x, 7}
+    local i = config.INDEX + 0
+    return xs[i]
+end]]
+    local config = "export const INDEX: i64 = 1"
+    local files: modules.Sources = {
+        lib = library,
+        config = config,
+        app = [[import lib
+export function run(x: i64) yields() resumes(): i64 return lib.work(x) end
+export function lookup(x: i64): i64 return lib.read(x) end]]
+    }
+    local w = workspace.open("app", target, 1)
+    local first = assert(workspace.refresh(w, files))
+    local proof = assert(first.proofs["lib.read"])
+    assert(next(proof.removed) and next(proof.safe))
+    assert(assert(first.effects["app.run"]) & session.SUSPENDS ~= 0)
+
+    local function edit(path: string, text: string, selected: string): session.Revision
+        files[path] = text
+        local r = assert(workspace.edit(w, path, text))
+        assert(table.concat(r.selected, ",") == selected)
+        compare(files, r)
+
+        return r
+    end
+
+    local wider = library:gsub("value: T", "value: T\n    extra: T")
+        :gsub("Cell%(value = x%)", "Cell(value = x, extra = 2)")
+    edit("lib", wider, "lib.work")
+    edit("lib", library, "")
+    local synchronous = library:gsub("coroutine.yield%(%)", "")
+    local sync = edit("lib", synchronous, "lib.work,app.run")
+    assert(assert(sync.effects["app.run"]) & session.SUSPENDS == 0)
+    edit("lib", library, "")
+
+    local unsafe = "export const INDEX: i64 = 2"
+    local before, snapshot = w.current, store.snapshot(w.cache)
+    local polls: integer = 0
+    local cancelled = workspace.edit(w, "config", unsafe, function(): boolean
+        polls += 1
+        return polls == 5
+    end)
+    assert(cancelled == nil and w.current == before and w.files.config == config)
+    assert(store.snapshot(w.cache) == snapshot and assert(w.current).proofs["lib.read"] == proof)
+    local guarded = edit("config", unsafe, "lib.read,app.lookup")
+    assert(not next(assert(guarded.proofs["lib.read"]).removed))
+    local site = assert(library:find("[i]", 1, true)) - assert(library:find("export function read", 1, true)) + 1
+    assert(session.failure(guarded, "app.lookup", site):find("array index out of bounds in lib.read", 1, true))
+    assert(edit("config", config, "").proofs["lib.read"] == proof)
+
+    local restored = store.restore(store.snapshot(w.cache))
+    assert(next(restored.proofs) == nil)
+    workspace.close(w)
+    w = workspace.open("app", target, 1, restored)
+    local reopened = assert(workspace.refresh(w, files))
+    assert(#reopened.selected == 0 and reopened.proofs["lib.read"] ~= proof)
+    compare(files, reopened)
+    edit("config", unsafe, "")
+end
+
+function M.editEquivalence(): nil
+    trace("arm64")
+    trace("x86_64")
 end
 
 return M

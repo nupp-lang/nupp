@@ -1,6 +1,7 @@
 -- Leaf ABI: x0/x1 -> x0 or rdi/rsi -> rax. Literals use caller-saved
 -- x9/x10 or rax/rcx. A direct tail transfer preserves the incoming ABI.
 import compiler.edit.binary
+import compiler.edit.branches
 import compiler.edit.decisions
 
 export type Target = "arm64" | "x86_64"
@@ -93,12 +94,12 @@ local function give(target: Target, value: decisions.Input): string
 end
 
 export function jump(target: Target, distance: integer, call: boolean): string
+    local link = call and 1 or 0
     if target == "arm64" then
-        assert(distance % 4 == 0 and distance >= -134217728 and distance < 134217728)
-        return word((call and 0x94000000 or 0x14000000) | ((distance // 4) & 0x3ffffff))
+        return word(branches.armTransfer(distance, link))
     else
-        assert(distance - 5 >= -2147483648 and distance - 5 < 2147483648)
-        return byte(call and 0xe8 or 0xe9) .. word(distance - 5)
+        local instruction = branches.x64Transfer(distance, link)
+        return byte(instruction & 255) .. word(instruction >> 8)
     end
 end
 
@@ -123,12 +124,11 @@ local function branch(target: Target, distance: integer, order: string, invert: 
     local arm = target == "arm64"
     local cc = condition(arm, order) ~ (invert and 1 or 0)
     if arm then
-        assert(distance % 4 == 0 and distance >= -1048576 and distance < 1048576)
-        return word(0x54000000 | (((distance // 4) & 0x7ffff) << 5) | cc)
-    else
-        assert(distance - 6 >= -2147483648 and distance - 6 < 2147483648)
-        return byte(0x0f, 0x80 + cc) .. word(distance - 6)
+        return word(branches.armConditional(distance, cc))
     end
+    local instruction = branches.x64Conditional(distance, cc)
+
+    return byte(instruction & 255, (instruction >> 8) & 255) .. word(instruction >> 16)
 end
 
 export type Patch = {
@@ -140,11 +140,12 @@ export type Patch = {
     call: boolean?
 }
 
-local function shortBranch(p: Patch, displacement: integer): string
-    assert(displacement >= -128 and displacement <= 127)
+local function shortBranch(p: Patch, distance: integer): string
     local op = p.order == "" and 0xeb or (0x70 + (condition(false, p.order) ~ (p.invert and 1 or 0)))
 
-    return byte(op, displacement & 255)
+    local instruction = branches.x64Short(distance, op)
+
+    return byte(instruction & 255, instruction >> 8)
 end
 
 -- Start local x64 edges short. Widening one can move another out of
@@ -174,7 +175,7 @@ export function resolve(
                 local distance = positions[assert(labels[p.to])] - at
                 local short = #parts[p.index] == 2
                 if short and round < 5 and distance - 2 >= -128 and distance - 2 <= 127 then
-                    parts[p.index] = shortBranch(p, distance - 2)
+                    parts[p.index] = shortBranch(p, distance)
                 else
                     changed = changed or short
                     parts[p.index] = p.order == "" and jump(target, distance, false)
@@ -194,13 +195,13 @@ end
 export function encode(target: Target, plan: decisions.Plan, base: integer, slots: Slots): Fragment
     local labels: {[integer]: integer} = {}
     local parts: {string}, patches: {Patch} = {}, {}
-    local count: integer, tests: integer, branches: integer = 0, 0, 0
+    local count: integer, tests: integer, branchCount: integer = 0, 0, 0
 
     local function patch(to: integer, order: string, invert: boolean, callee: string): nil
         local index = #parts + 1
         patches[#patches + 1] = {index = index, to = to, order = order, invert = invert, callee = callee}
         if callee == "" then
-            branches += 1
+            branchCount += 1
         end
         parts[index] = string.rep("\0", target == "arm64" and 4 or (callee == "" and 2 or 5))
     end
@@ -261,7 +262,7 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
         nodes = count,
         tests = tests,
         comparisons = comparisons,
-        branches = branches,
+        branches = branchCount,
         exhausted = plan.exhausted
     }
 end

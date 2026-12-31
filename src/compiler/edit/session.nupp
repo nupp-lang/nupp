@@ -41,6 +41,7 @@ export type Revision = {
     index: Index?,
     keyCount: integer?,
     tasks: integer?,
+    slotCopyMs: number?,
     proofs: {[string]: bounds.Facts},
     origins: {[string]: Origin},
     parent: {Entry}?,
@@ -423,7 +424,9 @@ local function compileBodies(
     if reuse and previous then
         -- The slot array is a shallow snapshot. Never edit a published
         -- entry, even if selection fails or the request is cancelled.
+        local copying = os.monotonic()
         revision.entries = table.clone(previous.entries)
+        revision.slotCopyMs = os.monotonic() - copying
         effects = previous.effects
         revision.effects = effects
         revision.origins = previous.origins

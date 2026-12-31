@@ -93,6 +93,43 @@ task counts for those three operations. This mode checks all fragments
 against one-worker builds. See the
 [worker measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-12-selection-batches).
 
+## Signed edits, replay and bootstrap coverage
+
+Run the following from the repository root on the MBP. Run the two
+closure commands in order. The second starts with an empty in-memory
+cache and opens the first process's mapped file.
+
+```sh
+SCALE_LAUNCH=1 ./bin/nupp run bench/first-edit/scaling.nupp
+./bin/nupp run bench/first-edit/closure.nupp
+REOPEN=1 ./bin/nupp run bench/first-edit/closure.nupp
+./bin/nupp run bench/first-edit/lifetime.nupp
+PATCH_ONLY=1 ./bin/nupp run bench/first-edit/resume.nupp
+./bin/nupp run bench/first-edit/selfhost.nupp
+./bin/nupp run bench/first-edit/bootstrap.nupp
+```
+
+The [scaling driver](scaling.nupp) reports two launches of the same
+newly patched program per sample. In `launch` rows, the target and round
+precede times for compilation, patching, signing and verification,
+first launch, second launch and total time through the first output
+check. The `parts` rows give slot copy, clone, base comparison, write and
+page signing times, followed by bytes read, function bytes written and
+signature bytes written. Times are in milliseconds. Run without flags
+for the separate cold-image, undo, grouped patch and tamper checks.
+
+The [lifetime driver](lifetime.nupp) tracks explicitly released leases,
+task cleanup and the bootstrap host's heap. The [replay driver](resume.nupp)
+checks a compatible patch, a refused migration and replay from an earlier
+checkpoint in each direction. It records effects in a single-writer file.
+
+The [encoder driver](selfhost.nupp) runs the production branch encoders
+and builds a second executable from the emitted jump. The
+[bootstrap census](bootstrap.nupp) then tries every replacement module as
+a root, first verbatim and then with the measured annotation migration.
+The census counts type and constant modules separately from roots that
+emit code. A successful encoder run alone cannot establish self-hosting.
+
 ## Borrowed calls and resume slots
 
 The [borrow driver](borrow.nupp) compiles the resume slot functions and
