@@ -151,7 +151,8 @@ the signed minimum or another input. Each optional result writes its
 payload followed by the presence flag. See the [calling convention](../../specs/design/planning/rewrite-core/unified-backend.md#borrowed-string-input).
 
 The [loop driver](sourceloops.nupp) checks the production integer literal
-parser, multiplication overflow and read-only byte spans. Use a small
+parser, the UTF-8 scanner, multiplication overflow and read-only byte
+spans. Use a small
 run on the MacBook Pro to include timing of the decimal limits group.
 
 ```sh

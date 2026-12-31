@@ -8,7 +8,7 @@ import compiler.edit.binary
 import compiler.edit.native
 import compiler.edit.frame
 import compiler.edit.recovery
-import compiler.edit.textliteral
+import compiler.edit.utf8scan
 
 const words = binary.words
 const word = binary.word
@@ -124,7 +124,10 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             if probe.byteSpan ~= nil then
                 assert(probe.text == nil and probe.mode == "finish", "invalid byte span probe")
             else
-                assert(not probe.mode and not probe.report and textliteral.valid(payload), "invalid text probe")
+                assert(
+                    not probe.mode and not probe.report and utf8scan.invalidOffset(payload) == #payload,
+                    "invalid text probe"
+                )
             end
             buffers[#buffers + 1] = payload
         end

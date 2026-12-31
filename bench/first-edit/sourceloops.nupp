@@ -9,6 +9,7 @@ import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.session
 import compiler.edit.task
+import compiler.edit.utf8scan
 import compiler.edit.workspace
 
 local pilot = os.getenv("PILOT") ~= nil
@@ -214,20 +215,26 @@ local type LiteralCase = {
     expected: integer?
 }
 
-local function nativeLiterals(path: string, target: native.Target): nil
-    local root = "compiler.edit.literals"
+local function compileBytes(root: string, target: native.Target, label: string): session.Revision
     local began = os.monotonic()
     local captured = realmodules.capture(root)
     local w = workspace.open(root, target, 1)
     local constructed = os.monotonic()
     local revision = assert(workspace.refresh(w, captured))
     local compiled = os.monotonic()
-    print("literal-capture", target, constructed - began)
-    print("literal-compile", target, compiled - constructed)
+    print(label .. "-capture", target, constructed - began)
+    print(label .. "-compile", target, compiled - constructed)
     for _, entry in ipairs(revision.entries) do
-        print("literal-size", target, entry.name, #entry.code)
+        print(label .. "-size", target, entry.name, #entry.code)
     end
+    workspace.close(w)
 
+    return revision
+end
+
+local function nativeLiterals(path: string, target: native.Target): nil
+    local root = "compiler.edit.literals"
+    local revision = compileBytes(root, target, "literal")
     local groups: {
         {LiteralCase}
     } = {
@@ -303,7 +310,44 @@ local function nativeLiterals(path: string, target: native.Target): nil
             #cases * (probes[1].iterations or 1)
         )
     end
-    workspace.close(w)
+end
+
+local function nativeUtf8(path: string, target: native.Target): nil
+    local root = "compiler.edit.utf8scan"
+    local name = root .. ".invalidOffset"
+    local revision = compileBytes(root, target, "utf8")
+    local entry = revision.entries[1]
+    assert(#revision.entries == 1 and entry.name == name)
+    assert(entry.byteSpan and entry.arity == 1 and entry.arrayMask == 1 and not entry.optionalResult)
+    assert((revision.effects[name] or 0) & (session.FRAMED | session.SUSPENDS) == session.FRAMED)
+    local probes: {macho.Probe} = {}
+    local reference = ""
+
+    local function check(input: string, expected: integer): nil
+        assert(utf8scan.invalidOffset(input) == expected)
+        probes[#probes + 1] = {name = name, x = 0, y = 0, byteSpan = input, mode = "finish", report = true}
+        reference ..= record(expected, 0)
+    end
+
+    local function run(suffix: string): nil
+        local exe = link.update(path .. suffix, revision, probes, nil)
+        link.verify(exe)
+        launch(exe.path, reference)
+        probes, reference = {}, ""
+    end
+
+    local bytes = string.char
+    check("", 0)
+    check(bytes(0, 127, 0xc2, 0x80, 0xe0, 0xa0, 0x80), 7)
+    check(bytes(0xed, 0x9f, 0xbf, 0xf4, 0x8f, 0xbf, 0xbf), 7)
+    check("ok" .. bytes(0xe2, 0x82, 0xac, 0x80) .. "z", 5)
+    run("_mixed")
+
+    check("a" .. bytes(0xf0, 0x90, 0x80), 1)
+    check(bytes(0xed, 0xa0, 0x80), 0)
+    check("ok" .. bytes(0xf4, 0x90, 0x80, 0x80), 2)
+    check(bytes(0xe0, 0x9f, 0xbf), 0)
+    run("_invalid")
 end
 
 local function measure(target: native.Target): nil
@@ -312,6 +356,7 @@ local function measure(target: native.Target): nil
     multiplication(root .. "_mul", target)
     byteSpans(root .. "_span", target)
     nativeLiterals(root .. "_literal", target)
+    nativeUtf8(root .. "_utf8", target)
     local w = workspace.open("loops", target, 4)
     local cold = assert(workspace.refresh(w, files))
     validate(root .. "_check", w, cold)

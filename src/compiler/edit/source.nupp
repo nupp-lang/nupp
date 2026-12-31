@@ -4,6 +4,7 @@ import compiler.edit.bitwise
 import compiler.edit.consteval
 import compiler.edit.literals
 import compiler.edit.tokens
+import compiler.edit.typesyntax
 import compiler.edit.predicates
 
 local type Cursor = tokens.Cursor
@@ -39,17 +40,7 @@ export type Action = {
     fields: {string},
     args: {Expression}
 }
-export type Layout = {
-    alias: string?,
-    name: tokens.Token,
-    public: boolean,
-    kind: string,
-    generic: string?,
-    fields: {string},
-    types: {string},
-    positions: {integer}
-}
-local type Layouts = {[string]: Layout}
+local type Layouts = {[string]: typesyntax.Layout}
 export type Declaration = {
     byteSpan: boolean?,
     optionalResult: boolean?,
@@ -93,7 +84,7 @@ export type Constant = {
     value: tokens.Token
 }
 export type Module = {
-    layouts: {Layout},
+    layouts: {typesyntax.Layout},
     imports: {Import},
     constants: {Constant},
     functions: {Declaration}
@@ -449,7 +440,7 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
         if depth == 0 and (kind == "return" or (kind == "if" and not c.byteSpan and #actions == 0 and returns(c))) then
             break
         end
-        if depth > 0 and (kind == "else" or kind == "end") then
+        if depth > 0 and (kind == "else" or kind == "elseif" or kind == "end") then
             break
         end
         if kind == "return" and depth > 0 then
@@ -459,26 +450,33 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
                 args[1] = expression(c)
             end
             actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args}
-            if c.token.text ~= "else" and c.token.text ~= "end" then
+            if c.token.text ~= "else" and c.token.text ~= "elseif" and c.token.text ~= "end" then
                 reject(c.source, c.token.at, "unreachable statement after return")
             end
             return true
         end
         if kind == "while" or kind == "if" then
-            if depth >= 16 then
-                reject(c.source, token.at, "control nesting exceeds 16")
-            end
-            advance(c)
-            local test = comparison(c)
-            expect(c, kind == "while" and "do" or "then")
-            local region: Region = {test = test, alternate = 0, finish = 0}
-            actions[#actions + 1] = {kind = kind, key = token, fields = {}, args = {}, region = region}
-            sequence(c, layouts, inputs, actions, depth + 1)
-            region.alternate = #actions + 1
+            -- An elseif opens a nested false arm but shares the final end.
+            local chain: {Region} = {}
+            repeat
+                local header = advance(c)
+                if depth + #chain >= 16 then
+                    reject(c.source, header.at, "control nesting exceeds 16")
+                end
+                local test = comparison(c)
+                expect(c, kind == "while" and "do" or "then")
+                local region: Region = {test = test, alternate = 0, finish = 0}
+                chain[#chain + 1] = region
+                actions[#actions + 1] = {kind = kind, key = header, fields = {}, args = {}, region = region}
+                sequence(c, layouts, inputs, actions, depth + #chain)
+                region.alternate = #actions + 1
+            until kind ~= "if" or c.token.text ~= "elseif"
             if kind == "if" and take(c, "else") then
-                sequence(c, layouts, inputs, actions, depth + 1)
+                sequence(c, layouts, inputs, actions, depth + #chain)
             end
-            region.finish = #actions + 1
+            for _, region in ipairs(chain) do
+                region.finish = #actions + 1
+            end
             expect(c, "end")
             structured = true
         else
@@ -504,71 +502,6 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
     return structured
 end
 
--- Inside nested type arguments the scanner's shift token closes two lists.
-local function closeType(c: Cursor): nil
-    if c.token.text == ">>" then
-        c.token = {text = ">", at = c.token.at + 1}
-    else
-        expect(c, ">")
-    end
-end
-
-local function fieldType(c: Cursor, depth: integer): string
-    if depth > 32 then
-        reject(c.source, c.token.at, "field type nesting exceeds 32")
-    end
-    if take(c, "function") then
-        expect(c, "(")
-        local parameters: {string} = {}
-        if not take(c, ")") then
-            repeat
-                parameters[#parameters + 1] = fieldType(c, depth + 1)
-            until not take(c, ",")
-            expect(c, ")")
-        end
-        expect(c, ":")
-        local result = take(c, "nil") and "nil" or fieldType(c, depth + 1)
-        return "function(" .. table.concat(parameters, ",") .. "):" .. result
-    end
-    local text = name(c).text
-    if text == "Array" or text == "Map" then
-        expect(c, "<")
-        local args = fieldType(c, depth + 1)
-        if text == "Map" then
-            expect(c, ",")
-            args ..= "," .. fieldType(c, depth + 1)
-        end
-        closeType(c)
-        text ..= "<" .. args .. ">"
-    elseif take(c, ".") then
-        text ..= "." .. name(c).text
-    end
-
-    return take(c, "?") and text .. "?" or text
-end
-
-local function builtin(word: string): boolean
-    return word == "i64"
-        or word == "string"
-        or word == "boolean"
-        or word == "Array"
-        or word == "Map"
-        or word == "Span"
-        or word == "bytes"
-end
-
-local function namedType(c: Cursor): tokens.Token
-    local key = name(c)
-    if builtin(key.text) or key.text == "integer" or key.text == "number" then
-        reject(c.source, key.at, "unsupported signature type " .. key.text)
-    end
-    if take(c, ".") then
-        return {text = key.text .. "." .. name(c).text, at = key.at}
-    end
-
-    return key
-end
-
 export function requireDecision(d: Declaration): nil
     if d.structured or #d.actions > 0 or d.arrayMask or d.generic or d.suspended then
         reject(d.source, d.first, "expected a pure scalar decision")
@@ -581,59 +514,6 @@ export function requireDecision(d: Declaration): nil
             reject(d.source, step.left.at, "expected a pure scalar decision")
         end
     end
-end
-
-local function layout(c: Cursor, kind: string, key: tokens.Token, public: boolean): Layout
-    if kind == "type" then
-        expect(c, "=")
-        local at = c.token.at
-        return {
-            name = key,
-            public = public,
-            kind = "alias",
-            alias = fieldType(c, 0),
-            fields = {},
-            types = {},
-            positions = {at}
-        }
-    end
-    local generic: string? = nil
-    if take(c, "<") then
-        local binder = name(c)
-        if builtin(binder.text) then
-            reject(c.source, binder.at, "expected a type parameter")
-        end
-        generic = binder.text
-        expect(c, ">")
-    end
-    local fields: {string}, types: {string}, positions: {integer} = {}, {}, {}
-    local used: {[string]: boolean} = {}
-    repeat
-        local field = name(c)
-        if used[field.text] then
-            reject(c.source, field.at, "duplicate field")
-        end
-        used[field.text] = true
-        fields[#fields + 1] = field.text
-        expect(c, ":")
-        positions[#positions + 1] = c.token.at
-        if generic then
-            expect(c, generic)
-            types[#types + 1] = generic
-        else
-            types[#types + 1] = fieldType(c, 0)
-        end
-    until take(c, "end")
-
-    return {
-        name = key,
-        public = public,
-        kind = kind,
-        generic = generic,
-        fields = fields,
-        types = types,
-        positions = positions
-    }
 end
 
 -- A template must type-check before its element type is known. Only
@@ -723,7 +603,7 @@ export function parseModule(text: string): Module
     local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
     local known: {[string]: boolean} = {}
     local layouts: Layouts = {}
-    local ordered: {Layout} = {}
+    local ordered: {typesyntax.Layout} = {}
     local result: {Declaration} = {}
     local constants: {Constant} = {}
     local imports = readImports(c, known)
@@ -783,14 +663,14 @@ export function parseModule(text: string): Module
             end
             local kind = advance(c).text
             local key = name(c)
-            if builtin(key.text) then
+            if typesyntax.builtin(key.text) then
                 reject(text, key.at, "reserved type " .. key.text)
             end
             if known[key.text] then
                 reject(text, key.at, "duplicate type " .. key.text)
             end
             known[key.text] = true
-            local item = layout(c, kind, key, public)
+            local item = typesyntax.layout(c, kind, key, public)
             layouts[key.text] = item
             ordered[#ordered + 1] = item
             continue
@@ -804,7 +684,7 @@ export function parseModule(text: string): Module
         local generic: string? = nil
         if take(c, "<") then
             local binder = name(c)
-            if builtin(binder.text) then
+            if typesyntax.builtin(binder.text) then
                 reject(text, binder.at, "expected a type parameter")
             end
             generic = binder.text
@@ -845,7 +725,7 @@ export function parseModule(text: string): Module
                 arrayMask = arrayMask | (1 << (#params - 1))
             elseif not take(c, "i64") then
                 parameterTypes = parameterTypes or {}
-                parameterTypes[#params] = namedType(c)
+                parameterTypes[#params] = typesyntax.namedType(c)
             end
         until not take(c, ",")
         expect(c, ")")
@@ -861,7 +741,7 @@ export function parseModule(text: string): Module
         local booleanResult = take(c, "boolean")
         local resultType: tokens.Token? = nil
         if not booleanResult and not take(c, "i64") then
-            resultType = namedType(c)
+            resultType = typesyntax.namedType(c)
         end
         local optionalResult = not booleanResult and take(c, "?")
         if byteSpan then

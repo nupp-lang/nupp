@@ -3,7 +3,7 @@
 -- back-edge verifier in control checks uses of dominating definitions.
 import compiler.edit.source
 import compiler.edit.tokens
-import compiler.edit.textliteral
+import compiler.edit.utf8scan
 import compiler.edit.rows
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -247,7 +247,7 @@ export function verify(b: Body, known: Signatures): nil
             elseif kind == TEXT_EQ then
                 local literal = b.names[nextOp]
                 assert(stringLeaf and kindOfResult == BOOL and op.x == 0 and op.y == 0)
-                assert(type(literal) == "string" and textliteral.valid(literal))
+                assert(type(literal) == "string" and utf8scan.invalidOffset(literal) == #literal)
             elseif kind == COMPARE then
                 assert(valid(op.x) and valid(op.y) and j + 1 == block.count and kindOfResult == BOOL)
                 assert(b.types[op.x + 1] == b.types[op.y + 1])
@@ -373,7 +373,7 @@ export function evaluateOptional(b: Body, x: integer, y: integer, z: integer?, w
 end
 
 local function runText(b: Body, text: string, optional: boolean): integer?
-    assert(not b.framed and b.types[1] == TEXT and textliteral.valid(text))
+    assert(not b.framed and b.types[1] == TEXT and utf8scan.invalidOffset(text) == #text)
     verify(b, {})
     return run(b, {}, text, optional, 0, 0)
 end

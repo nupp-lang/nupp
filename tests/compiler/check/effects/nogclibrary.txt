@@ -27,7 +27,7 @@ compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.task compute
 compiler.edit.task readWeak
-compiler.edit.textliteral valid
+compiler.edit.utf8scan invalidOffset
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm
 compiler.edit.x64fields rex

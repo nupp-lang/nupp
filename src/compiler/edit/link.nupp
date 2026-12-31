@@ -5,7 +5,7 @@ import compiler.edit.binary
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.session
-import compiler.edit.textliteral
+import compiler.edit.utf8scan
 
 cdef function clonefile(source: string, target: string, flags: uint32): int32
 
@@ -193,7 +193,7 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             and not p.alias,
             "wrong text arguments for " .. p.name
         )
-        assert(textliteral.valid(text), "invalid UTF-8 argument for " .. p.name)
+        assert(utf8scan.invalidOffset(text) == #text, "invalid UTF-8 argument for " .. p.name)
         return "text" .. binary.word(#text) .. text
     end
     assert(text == nil, "unexpected text argument for " .. p.name)

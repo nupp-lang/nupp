@@ -1085,6 +1085,7 @@ M.operatorMap = predicatecases.operatorMap
 M.compiledPredicates = predicatecases.predicates
 M.sharedPredicates = predicatecases.sharing
 M.predicateRejections = predicatecases.rejections
+M.utf8Validation = textcases.validation
 M.stringLiterals = textcases.scan
 M.stringConstants = textcases.bindings
 M.constantArithmetic = literalcases.arithmetic

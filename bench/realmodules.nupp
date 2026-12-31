@@ -214,19 +214,18 @@ local function byteDeclaration(text: string, items: {Token}, first: integer): (i
         or tokenText(items, first + 7) ~= ")"
         or tokenText(items, first + 8) ~= ":"
         or tokenText(items, first + 9) ~= "integer"
-        or tokenText(items, first + 10) ~= "?"
     then
         return nil, edits
     end
-    local header = items[first + 10]
-    if text:sub(items[first].first, header.last):find("\n", 1, true)
-        or not endsDeclaration(text, items, first + 10) then
+    local last = tokenText(items, first + 10) == "?" and first + 10 or first + 9
+    local header = items[last]
+    if text:sub(items[first].first, header.last):find("\n", 1, true) or not endsDeclaration(text, items, last) then
         return nil, edits
     end
 
     local depth: integer = 1
     local indexed = false
-    local at = first + 11
+    local at = last + 1
     while at <= #items do
         local word = items[at].text
         if word == "integer" and tokenText(items, at - 1) == ":" and tokenText(items, at - 3) == "local" then

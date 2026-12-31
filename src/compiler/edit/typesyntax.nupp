@@ -1,0 +1,138 @@
+-- Parse type declarations without resolving names. The module binder
+-- resolves aliases and imported field types against the current revision.
+import compiler.edit.tokens
+
+local type Cursor = tokens.Cursor
+const take = tokens.take
+const name = tokens.name
+const expect = tokens.expect
+const reject = tokens.reject
+
+export type Layout = {
+    alias: string?,
+    name: tokens.Token,
+    public: boolean,
+    kind: string,
+    generic: string?,
+    fields: {string},
+    types: {string},
+    positions: {integer}
+}
+
+-- Inside nested type arguments the scanner's shift token closes two lists.
+local function closeType(c: Cursor): nil
+    if c.token.text == ">>" then
+        c.token = {text = ">", at = c.token.at + 1}
+    else
+        expect(c, ">")
+    end
+end
+
+local function fieldType(c: Cursor, depth: integer): string
+    if depth > 32 then
+        reject(c.source, c.token.at, "field type nesting exceeds 32")
+    end
+    if take(c, "function") then
+        expect(c, "(")
+        local parameters: {string} = {}
+        if not take(c, ")") then
+            repeat
+                parameters[#parameters + 1] = fieldType(c, depth + 1)
+            until not take(c, ",")
+            expect(c, ")")
+        end
+        expect(c, ":")
+        local result = take(c, "nil") and "nil" or fieldType(c, depth + 1)
+        return "function(" .. table.concat(parameters, ",") .. "):" .. result
+    end
+    local text = name(c).text
+    if text == "Array" or text == "Map" then
+        expect(c, "<")
+        local args = fieldType(c, depth + 1)
+        if text == "Map" then
+            expect(c, ",")
+            args ..= "," .. fieldType(c, depth + 1)
+        end
+        closeType(c)
+        text ..= "<" .. args .. ">"
+    elseif take(c, ".") then
+        text ..= "." .. name(c).text
+    end
+
+    return take(c, "?") and text .. "?" or text
+end
+
+export function builtin(word: string): boolean
+    return word == "i64"
+        or word == "string"
+        or word == "boolean"
+        or word == "Array"
+        or word == "Map"
+        or word == "Span"
+        or word == "bytes"
+end
+
+export function namedType(c: Cursor): tokens.Token
+    local key = name(c)
+    if builtin(key.text) or key.text == "integer" or key.text == "number" then
+        reject(c.source, key.at, "unsupported signature type " .. key.text)
+    end
+    if take(c, ".") then
+        return {text = key.text .. "." .. name(c).text, at = key.at}
+    end
+
+    return key
+end
+
+export function layout(c: Cursor, kind: string, key: tokens.Token, public: boolean): Layout
+    if kind == "type" then
+        expect(c, "=")
+        local at = c.token.at
+        return {
+            name = key,
+            public = public,
+            kind = "alias",
+            alias = fieldType(c, 0),
+            fields = {},
+            types = {},
+            positions = {at}
+        }
+    end
+    local generic: string? = nil
+    if take(c, "<") then
+        local binder = name(c)
+        if builtin(binder.text) then
+            reject(c.source, binder.at, "expected a type parameter")
+        end
+        generic = binder.text
+        expect(c, ">")
+    end
+    local fields: {string}, types: {string}, positions: {integer} = {}, {}, {}
+    local used: {[string]: boolean} = {}
+    repeat
+        local field = name(c)
+        if used[field.text] then
+            reject(c.source, field.at, "duplicate field")
+        end
+        used[field.text] = true
+        fields[#fields + 1] = field.text
+        expect(c, ":")
+        positions[#positions + 1] = c.token.at
+        if generic then
+            expect(c, generic)
+            types[#types + 1] = generic
+        else
+            types[#types + 1] = fieldType(c, 0)
+        end
+    until take(c, "end")
+
+    return {
+        name = key,
+        public = public,
+        kind = kind,
+        generic = generic,
+        fields = fields,
+        types = types,
+        positions = positions
+    }
+end

@@ -1271,6 +1271,43 @@ existing task header. Both a missing value and a failed access have a
 zero payload and a clear presence flag. The task status distinguishes
 them. A valid zero has its presence flag set.
 
+The [loop driver](../../../../bench/first-edit/sourceloops.nupp)
+compared 22 decimal, hexadecimal and malformed inputs with explicit
+answers and the seed. Both functions come from one source file. Compile time is a single fresh workspace
+refresh after capture. Code sizes exclude slot padding.
+
+| Target | Compile | Parser | Digit helper | 100,000 parses |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 10.98 ms | 764 bytes | 104 bytes | 12.23 ms |
+| x64 under Rosetta | 10.61 ms | 959 bytes | 96 bytes | 27.02 ms |
+
+The last column is the median of three warm launches. Each executable
+parses the minimum and maximum signed decimal integers and the two
+values just outside that range 25,000 times each. The time includes
+launch, frame setup and the final output. This measures a small native
+workload, and the seed still runs the compiler.
+
+### UTF-8 scanner
+
+The [scanner](../../../../src/compiler/edit/utf8scan.nupp) returns the
+zero-based start of the first invalid scalar, or the buffer length on
+success. The literal decoder maps that offset to its source escape.
+The IR verifier and native probe writer can validate bytes without
+importing the literal decoder. The scanner uses nested loops and an
+`elseif` chain to exclude overlong sequences, surrogates and code points
+above U+10FFFF.
+
+The signed probes exercised eight inputs on each target. They include
+invalid sequences after valid multibyte text, a truncated scalar and
+the highest valid code point. One fresh refresh took 6.49 ms on ARM64
+and 6.46 ms for x64. The scanner occupied 372 and 419 bytes respectively.
+
+The editor and linker now reach 401 definitions in 57 modules, including
+the scanner and the separate type parser. After capture migration 17
+roots compile, seven without bodies. The 22 distinct variants occupy
+3,096 ARM64 bytes and 3,103 x64 bytes. Neither the editor nor the linker
+compiles. The decoder still needs a map of strings and string construction.
+
 ## Evidence from the loop
 
 ### What the original listings establish
