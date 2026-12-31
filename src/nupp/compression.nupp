@@ -351,7 +351,7 @@ function Writer.close(takes self): nil
     error("nupp: compression writer was closed without finish", 2)
 end
 
-drain = function(exclusive self: Writer, count: integer): (boolean, string?)
+function drain(exclusive self: Writer, count: integer): (boolean, string?)
     if count == 0 then
         return true, nil
     end
@@ -580,7 +580,7 @@ end
 
 require("nupp.io.internal.bytes").readercompat(Reader as table)
 
-refill = function(borrows self: Reader): (boolean?, string?)
+function refill(borrows self: Reader): (boolean?, string?)
     local writable = span.writecarray(self.input, self.capacity)
     local count, reason = self.source:readspan(writable)
     own.drop(writable)
@@ -596,7 +596,7 @@ refill = function(borrows self: Reader): (boolean?, string?)
     return count > 0, nil
 end
 
-account = function(borrows self: Reader, consumed: integer, written: integer): string?
+function account(borrows self: Reader, consumed: integer, written: integer): string?
     self.inputTotal = self.inputTotal + consumed
     self.outputTotal = self.outputTotal + written
     if self.maxOutputBytes ~= nil and self.outputTotal > self.maxOutputBytes then
