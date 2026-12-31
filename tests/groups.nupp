@@ -1029,10 +1029,11 @@ local processes = {
         libcurlpintest = "stdout and stderr",
         pedifferentialtest = "stdout and stderr",
         pehandlertest = "stdout and stderr",
+        -- Its calls are only checked, never run.
+        processcompat_test = "stdout and stderr",
         sqliteclosuretest = "stdout and stderr",
         testcachetest = "stdout and stderr",
         uritest = "stdout and stderr",
-        windowtest = "stdout and stderr",
         -- A child is killed or times out.
         parallelchecktest = "signals",
         projectprocesstest = "signals",
