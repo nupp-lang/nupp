@@ -651,7 +651,8 @@ local function moveBytes(p: any, root: any, env: any, parents: {[any]: any}, sou
         rewritten[made] = true
     end)
     if needsImport and module then
-        local line = ("local %s = require(\"bytes\")"):format(module as string)
+        -- An import binds the module's own name; any other name needs the older form.
+        local line = module == "bytes" and "import bytes" or ("local %s = require(\"bytes\")"):format(module as string)
         if moduleStmt then
             p.append(moduleStmt, "\n\n" .. line)
         elseif first then
