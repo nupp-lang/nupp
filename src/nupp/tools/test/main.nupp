@@ -31,7 +31,6 @@ const _CARRIED: {
     any
 } = {
     terminal.style,
-    math,
     math.Random,
     table.Pool,
     os.randombytes,
