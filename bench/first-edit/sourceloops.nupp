@@ -605,9 +605,63 @@ local function scalarUtf8(target: native.Target): nil
     workspace.close(work)
 end
 
+local function nativeByteArrays(target: native.Target): nil
+    local root = "bytearrays"
+    local sources = realmodules.capture("compiler.edit.utf8encode")
+    local program = link.read("bench/first-edit/edition/bytearrays.nupp")
+    sources[root] = program
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local probes: {macho.Probe} = {}
+    local reference = ""
+
+    local function check(name: string, x: integer, y: integer, result: integer, status: integer?, marker: string?): nil
+        local entry = root .. "." .. name
+        local site: integer = 0
+        if marker then
+            local start = assert(program:find("export function " .. name .. "(", 1, true))
+            site = assert(program:find(marker, start, true)) - start + 1
+        end
+        probes[#probes + 1] = {name = entry, x = x, y = y, mode = "finish", report = true}
+        reference ..= arrayprobes.record(result, status or task.DONE, site)
+    end
+
+    local function run(group: string): nil
+        local exe = link.update(".nupp/source_" .. target .. "_bytearrays_" .. group, revision, probes, nil)
+        link.verify(exe)
+        launch(exe.path, reference)
+        probes, reference = {}, ""
+    end
+
+    check("packedByte", 0, 0, 0)
+    check("packedByte", 0x1f30d, 0, 0xf0)
+    check("packedByte", 0x1f30d, 3, 0x8d)
+    check("packedByte", 0x1f30d, 4, 0, task.BOUNDS, "[at]")
+    run("packed")
+
+    check("grow", 2, 0, 65537)
+    check("grow", 140, 1, 65792)
+    check("grow", 140, 130, 65665)
+    check("grow", 140, 139, 65792)
+    run("growth")
+
+    check("narrow", 255, 0, 255)
+    check("narrow", -1, 0, 0, task.ASSERTION, "u8(value)")
+    check("narrow", 256, 0, 0, task.ASSERTION, "u8(value)")
+    run("narrow")
+
+    check("grow", 140, 140, 0, task.BOUNDS, "[at]")
+    check("cleared", 140, -1, 0)
+    check("cleared", 140, 0, 0, task.BOUNDS, "[at]")
+    run("bounds")
+    workspace.close(work)
+end
+
 if os.getenv("SCALAR_UTF8") == "1" then
     scalarUtf8("arm64")
     scalarUtf8("x86_64")
+    nativeByteArrays("arm64")
+    nativeByteArrays("x86_64")
 elseif os.getenv("BYTE_OFFSETS") == "1" then
     local function verifyOffsets(target: native.Target): nil
         local revision = compileBytes("compiler.edit.literals", target, nil)

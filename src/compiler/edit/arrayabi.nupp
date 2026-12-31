@@ -6,4 +6,5 @@ export const HEAP: integer = 3
 export const WORDS: integer = 4
 
 export const PUSH: integer = -1024
+export const PUSH_BYTE: integer = -768
 export const FREE: integer = -512

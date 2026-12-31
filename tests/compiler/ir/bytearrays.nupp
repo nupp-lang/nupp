@@ -1,0 +1,119 @@
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.workspace
+import compiler.edit.sourcegraph
+import tests.compiler.ir.boundscheck
+
+const PACK = "compiler.edit.utf8encode.pack"
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+export function localBytes(): nil
+    local files = realmodules.capture("compiler.edit.utf8encode")
+    files.app = link.read("bench/first-edit/edition/bytearrays.nupp")
+    local declarations = modules.resolve("app", files)
+    assert(#declarations == 5 and declarations[1].name == PACK)
+    local pack = sourcegraph.lower(declarations[1])
+    local helpers: {[string]: control.Graph} = {[PACK] = pack}
+    local leaves: ir.Signatures = {[PACK] = control.PAIR}
+    local original: {[integer]: control.Graph}, reduced: {[integer]: control.Graph} = {}, {}
+    for i = 2, #declarations do
+        local g = sourcegraph.lower(declarations[i])
+        control.verify(g, leaves)
+        local facts = bounds.analyze(g, 8192)
+        boundscheck.check(g, facts)
+        original[i], reduced[i] = g, bounds.reduce(g, facts)
+        control.verify(assert(reduced[i]), leaves)
+    end
+
+    local function check(index: integer, x: integer, y: integer, expected: integer, marker: string?): nil
+        local d = declarations[index]
+        local optimized = assert(reduced[index])
+        local site: integer = 0
+        if marker then
+            site = assert(d.text:find(marker, 1, true))
+            if marker:sub(1, 1) == "[" then
+                local checked = false
+                for i, op in ipairs(optimized.body.operations) do
+                    if op.kind == flow.BOUNDS and optimized.body.positions[i] - d.first + 1 == site then
+                        checked = true
+                    end
+                end
+                assert(checked, "expected a bounds guard at " .. marker)
+            end
+        end
+        for _, variant in ipairs({assert(original[index]), optimized}) do
+            local value, failure = control.evaluate(variant, x, y, noLeaf, nil, helpers)
+            assert(value == expected and failure == site, d.name .. " at " .. tostring(failure))
+        end
+    end
+
+    check(2, 0, 0, 0)
+    check(2, 0x1f30d, 0, 0xf0)
+    check(2, 0x1f30d, 3, 0x8d)
+    check(2, 0x1f30d, 4, 0, "[at]")
+    check(3, 2, 0, 65537)
+    check(3, 140, 0, 65537)
+    check(3, 140, 1, 65792)
+    check(3, 140, 130, 65665)
+    check(3, 140, 139, 65792)
+    check(3, 140, 140, 0, "[at]")
+    check(4, 255, 0, 255)
+    check(4, -1, 0, 0, "u8(value)")
+    check(4, 256, 0, 0, "u8(value)")
+    check(5, 140, -1, 0)
+    check(5, 140, 0, 0, "[at]")
+
+    -- The IR verifier must not allow a backend store to truncate
+    -- silently if either guard is missing or applied to another value.
+    local g = assert(original[4])
+    local guards = 0
+    for i, op in ipairs(g.body.operations) do
+        if op.kind == flow.ASSERT then
+            local saved = g.body.names[i]
+            g.body.names[i] = "ne"
+            assert(not pcall(control.verify, g, {}))
+            g.body.names[i] = saved
+            guards += 1
+        end
+    end
+    assert(guards == 2)
+    control.verify(g, {})
+end
+
+export function byteTypes(): nil
+    local work = workspace.open("app", "arm64", 1)
+    local valid = [[export function read(n: i64): i64
+    local xs: Array<u8> = {0xff, u8(n)}
+    return i64(xs[1])
+end]]
+    local revision = assert(workspace.refresh(work, {app = valid}))
+    local site = assert(valid:find("u8(n)", 1, true))
+    assert(session.failure(revision, "app.read", site):find("integer out of range for u8", 1, true))
+    for _, body in ipairs({
+        "local xs: Array<u8> = {-1} return 0",
+        "local xs: Array<u8> = {256} return 0",
+        "local xs: Array<u8> = {n} return 0",
+        "local xs: Array<u8> = {1} return xs[0]",
+        "local xs: Array<u8> = {1} xs[0] = n return 0",
+        "local xs: Array<u8> = {} xs:push(n) return 0",
+        "local xs: Array<i64> = {u8(n)} return 0",
+        "local xs: Array<i64> = {1} return i64(xs[0])",
+        "local xs: Array<i64> = {} local ys: Array<u8> = xs return 0",
+        "local xs: Array<u8> = {} local ys: Array<i64> = xs return 0",
+        "local u8 = n local xs: Array<u8> = {u8(n)} return 0"
+    }) do
+        local bad = "export function read(n: i64): i64 " .. body .. " end"
+        assert(not pcall(workspace.edit, work, "app", bad), body)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end

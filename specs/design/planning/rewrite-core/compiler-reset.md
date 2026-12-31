@@ -599,7 +599,9 @@ still drives compilation and linking. The [byte scans](unified-backend.md#byte-o
 now handle the literal decoder's escape digits, whitespace and delimiters.
 The [Unicode decoder](unified-backend.md#two-return-values) returns a
 scalar or nil alongside the next byte offset. Its encoder returns up
-to four packed bytes and their length.
+to four packed bytes and their length. A [native caller](unified-backend.md#calling-a-two-result-helper)
+now unpacks that pair and appends the bytes to a
+[local byte array](unified-backend.md#local-byte-arrays).
 
 - [ ] **16. Migrate the complete compiler.** The resolver now handles
   imported layouts and aliases, callback fields, flat integer struct
@@ -607,7 +609,9 @@ to four packed bytes and their length.
   constants and [constant map lookups](unified-backend.md#constant-map-lookups)
   in the bitwise classifier. The integer parser exercises early returns,
   borrowed byte spans and checked multiplication. The simple escape lookup
-  returns an optional static string. Next, compile the complete
+  returns an optional static string. Pass byte arrays across calls,
+  consume optional results and validate an owned string from a
+  completed buffer. Use these operations to compile the complete
   string literal decoder, the hash-consing index and the binary writer.
   Borrowed records currently hold only integer fields. Add general
   argument and result types, managed fields, calls with struct values, function

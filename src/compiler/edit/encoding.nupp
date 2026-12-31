@@ -27,6 +27,7 @@ const CALLEE_FAILURE = -3
 const FAILURE = -100
 const FAILURE_SITE = -2000
 const PUSH_ENTRY = "$array.push"
+const PUSH_BYTE_ENTRY = "$array.pushByte"
 const FREE_ENTRY = "$array.free"
 
 local type Failure = {
@@ -206,6 +207,11 @@ local function borrowed(f: machine.Function, owner: integer): boolean
     return params ~= nil and params[owner] ~= nil
 end
 
+local function byteArray(f: machine.Function, owner: integer): boolean
+    local packed = f.graph.byteArrays
+    return packed ~= nil and packed[owner] == true
+end
+
 local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instruction, step: allocation.Step): string
     local arm = f.target == "arm64"
     local slot = p.arrays[ins.owner]
@@ -233,7 +239,7 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     local index = register(arm, step.left)
     local value = register(arm, load and step.dst or step.right)
 
-    return arraycode.cell(arm, slot, fromArgument, owns, index, value, load)
+    return arraycode.cell(arm, slot, fromArgument, owns, index, value, load, byteArray(f, ins.owner))
 end
 
 -- Intern edge programs by destination and exact ordered moves. The
@@ -447,7 +453,7 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
                 tests += 1
                 put(moveRegister(arm, register(arm, step.left), arm and 1 or 6))
                 put(arraycode.descriptor(arm, p.arrays[ins.owner], borrowed(f, ins.owner), arm and 0 or 7))
-                patch(0, "", false, PUSH_ENTRY)
+                patch(0, "", false, byteArray(f, ins.owner) and PUSH_BYTE_ENTRY or PUSH_ENTRY)
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, task.ALLOCATION, "eq", false)
             elseif ins.kind == flow.BORROW or machine.scalarCall(ins.kind) then
@@ -580,7 +586,11 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
     put(leave)
     local destinations = slots
     if runtime then
-        destinations = {[PUSH_ENTRY] = arrayabi.PUSH, [FREE_ENTRY] = arrayabi.FREE}
+        destinations = {
+            [PUSH_ENTRY] = arrayabi.PUSH,
+            [PUSH_BYTE_ENTRY] = arrayabi.PUSH_BYTE,
+            [FREE_ENTRY] = arrayabi.FREE
+        }
         for name, offset in pairs(slots) do
             destinations[name] = offset
         end

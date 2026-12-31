@@ -240,7 +240,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local n = assert(g.arrays)[owner]
             setRange(s, -owner, n, n)
         end
-    elseif k == flow.LOAD and g.byteSpan and b.numbers[at] == 1 then
+    elseif k == flow.LOAD and (g.byteSpan and b.numbers[at] == 1 or g.byteArrays and g.byteArrays[b.numbers[at]]) then
         setRange(s, v, 0, 255)
     elseif k == flow.CLEAR or k == flow.PUSH then
         checkMutation(g, s, b.numbers[at], k == flow.PUSH)

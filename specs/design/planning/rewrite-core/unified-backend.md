@@ -1451,6 +1451,34 @@ Signed ARM64 and Rosetta x64 probes exercise two calls with the first
 length still live, both results discarded and a failure two calls deep.
 The last case returns the same assertion offset as a direct call.
 
+### Local byte arrays
+
+The [byte array program](../../../../bench/first-edit/edition/bytearrays.nupp)
+calls the compiler's encoder. It unpacks the result and appends one
+byte at a time to a local `Array<u8>`. For U+1F30D the first byte
+is 240 and the fourth is 141. Reading a fifth byte fails at the
+subscript. A NUL occupies one byte.
+
+Each element occupies one byte in memory. The frame allocator still
+reserves a word per inline element. On growth the allocator requests
+one byte per capacity unit and copies the initialized bytes. The
+integer and byte push routines fit in the existing 1,024-byte runtime
+prefix and share one relocation for `realloc` and the same cleanup
+routine. Aliases see the new data pointer after a move.
+
+Literal elements must fit. For a dynamic element the conversion
+`u8(value)` checks both limits before the write. Both failed limits
+report the conversion position. The verifier rejects a missing
+guard. Loads widen with zero extension. The bounds pass and its
+independent test checker use the range 0 through 255 on these loads.
+A store or load still starts with an explicit bounds operation.
+
+Signed ARM64 and Rosetta x64 probes cover both widths in one program,
+growth from inline storage to 140 bytes, checked mutation and a failed
+read after clearing the array. This step covers local arrays. Passing a
+byte buffer across calls and validating it into an owned string remain
+open.
+
 ## Evidence from the loop
 
 ### What the original listings establish

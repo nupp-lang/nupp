@@ -91,6 +91,9 @@ export function failure(r: Revision, entry: string, site: integer): string
     if site > 0 and d.source:sub(at, at + 5) == "assert" then
         return tokens.diagnostic(d.source, at, "assertion failed in " .. d.name)
     end
+    if site > 0 and d.source:sub(at, at + 1) == "u8" then
+        return tokens.diagnostic(d.source, at, "integer out of range for u8 in " .. d.name)
+    end
     if site > 0 and d.source:sub(at, at + 3) == "push" then
         return tokens.diagnostic(d.source, at, "array growth failed in " .. d.name)
     end

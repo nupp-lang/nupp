@@ -188,7 +188,23 @@ local function bind(
         return value
     end
 
+    local function checkConversion(kind: string, position: integer): nil
+        if parameters[kind]
+            or locals[kind]
+            or names.functions[kind]
+            or names.constants[kind]
+            or names.strings[kind]
+            or names.generics[kind]
+            or names.maps[kind]
+        then
+            tokens.reject(d.source, position, kind .. " conversion is shadowed by a local value")
+        end
+    end
+
     local function resolve(t: tokens.Token): tokens.Token
+        if t.widenByte then
+            checkConversion("i64", t.at)
+        end
         local index = t.index
         if index then
             local root = assert(t.text:match("^([%a_][%w_]*)"))
@@ -298,6 +314,9 @@ local function bind(
                 for j, original in ipairs(raw.actions[i].args) do
                     local arg: source.Expression = table.clone(original)
                     action.args[j] = arg
+                    if arg.narrowAt then
+                        checkConversion("u8", arg.narrowAt)
+                    end
                     arg.left = resolve(arg.left)
                     if arg.op ~= "" then
                         arg.right = resolve(arg.right)
