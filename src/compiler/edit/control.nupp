@@ -625,7 +625,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert(op.x == 1)
                     use(1)
                 else
-                    assert(op.x == -1 and immutable[input] and pushed[input])
+                    -- The input and output have distinct element types. A
+                    -- synchronous reader borrows these bytes only for the call.
+                    assert(op.x == -1 and input > 1 and input <= allocated)
+                    assert(byteArrays[input] and not paramsByOwner[input] and filled[input] == arrays[input])
+                    assert(not immutable[input] or pushed[input])
                 end
                 assert(output > 1 and output <= allocated and filled[output] == assert(arrays[output]))
                 assert((paramsByOwner[output] or growing[output]) and not byteArrays[output])

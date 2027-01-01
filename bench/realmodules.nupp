@@ -592,6 +592,8 @@ const BYTE_RESULTS: {
 } = {
     ["compiler.edit.storage"] = 1,
     ["compiler.edit.packedfields"] = 3,
+    ["compiler.edit.objectheader"] = 1,
+    ["compiler.edit.objectrows"] = 1,
     ["compiler.edit.branchbytes"] = 5,
     ["compiler.edit.registerbytes"] = 8,
     ["compiler.edit.digestruntime"] = 2,
@@ -612,8 +614,15 @@ export function read(path: string): string
         local fields, count = migrate(text):gsub("export record Position", "export struct Position")
         assert(count == 1)
         return buffers(fields, true, nil)
-    elseif path == "compiler.edit.sourceprefix" then
-        return buffers(text, true, "ranges", true)
+    elseif path == "compiler.edit.sourcetokens" then
+        -- The seed packs its byte tables into strings. The scanner lends
+        -- the scratch buffer directly to both readers for one call.
+        local direct, imports = text:gsub("import compiler%.edit%.storage\n", "")
+        local cleared, calls = direct:gsub("table%.clear%(output%)", "output:clear()")
+        local borrowed, views = cleared:gsub("storage%.pack%(output%)", "output")
+        local typed, pools = borrowed:gsub("local pool: {integer}", "local pool: Array<i64>")
+        assert(imports == 1 and calls == 2 and views == 2 and pools == 1)
+        return buffers(typed, true, "ranges", true)
     elseif path == "compiler.edit.sourceinput" then
         local unbound, count = text:gsub("import compiler%.edit%.seedfile%s+const sourcefile = seedfile%.provider", "")
         assert(count == 1)
@@ -636,9 +645,11 @@ export function read(path: string): string
             text = unbound
         end
         local result, signatures = text:gsub("%): string", "): bytes")
-        local packedFields = path == "compiler.edit.packedfields"
+        local wordInput = path == "compiler.edit.packedfields"
+            or path == "compiler.edit.objectheader"
+            or path == "compiler.edit.objectrows"
         assert(signatures == BYTE_RESULTS[path])
-        return buffers(result, true, packedFields and "values" or nil)
+        return buffers(result, true, wordInput and "values" or nil)
     elseif path == "compiler.edit.literalbytes"
         or path == "compiler.edit.escaped"
         or path == "compiler.edit.rawliteral"

@@ -23,6 +23,7 @@ import tests.compiler.ir.registercases
 import tests.compiler.ir.releasecases
 import tests.compiler.ir.prefixcases
 import tests.compiler.ir.digeststubs
+import tests.compiler.ir.objectcases
 
 const PAYLOAD = 6 * 8
 const ROOT = "compiler.edit.branches"
@@ -62,6 +63,60 @@ local function installedPrefix(exe: link.Executable, arm: boolean, count: intege
     arrayprobes.installed(exe, arrayabi.PUSH, raw, alloc, free)
 end
 
+local function window(name: string, parameters: string, call: string, first: string, width: integer): string
+    return (
+        [[export function %s(%s): bytes
+    local output: Array<u8> = {}
+    local code: bytes = %s
+    local i: i64 = %s
+    while i < %s + %d do
+        local octet = i64(code[i])
+        output:push(u8(octet))
+        i += 1
+    end
+    return bytes(output)
+end]]
+    ):format(name, parameters, call, first, first, width)
+end
+
+-- A byte result admits one borrowed word array. Specialize the offset
+-- in the caller so each probe passes the writer's unchanged input.
+local function object(path: string, target: native.Target, header: boolean): nil
+    local root = header and objectcases.HEADER or objectcases.ROWS
+    local values = header and objectcases.header(target) or objectcases.rows()
+    local raw = header and objectcases.expectedHeader(target) or objectcases.expectedRows()
+    local call = header and "objectheader.encode(values)" or "objectrows.encode(values)"
+    local files = realmodules.capture(root)
+    local body = {"import " .. root}
+    local probes: {macho.Probe} = {}
+    local expected: {string} = {}
+    local width = arraycode.CAPTURE_LIMIT
+    for first = 0, #raw - 1, width do
+        local bytes_ = raw:sub(first + 1, first + width)
+        local name = "window" .. tostring(first)
+        body[#body + 1] = window(name, "values: Array<i64>", call, tostring(first), #bytes_)
+        local probe = result("driver." .. name, 0, 0, #bytes_)
+        probe.xs = values
+        probes[#probes + 1] = probe
+        expected[#expected + 1] = report(bytes_, 2)
+    end
+    files.driver = table.concat(body, "\n")
+    local work = workspace.open("driver", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    for i = 1, #probes, 2 do
+        local pair = {probes[i]}
+        local output = expected[i]
+        if i < #probes then
+            pair[2] = probes[i + 1]
+            output ..= expected[i + 1]
+        end
+        local exe = link.update(path .. (header and "_header_" or "_rows_") .. tostring(i), revision, pair, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, output)
+    end
+    workspace.close(work)
+end
+
 -- The prefix spans several reports. Release its temporary buffer in
 -- the caller and the returned window in the entry probe.
 local function runtime(path: string, target: native.Target, digest: boolean): nil
@@ -69,20 +124,9 @@ local function runtime(path: string, target: native.Target, digest: boolean): ni
     local files = realmodules.capture(root)
     local arm = target == "arm64"
     local width = arraycode.CAPTURE_LIMIT
-    files.driver = (
-        [[import %s
-export function window(value: i64, first: i64): bytes
-    local output: Array<u8> = {}
-    local code: bytes = %s.%s(value)
-    local i = first
-    while i < first + %d do
-        local octet = i64(code[i])
-        output:push(u8(octet))
-        i += 1
-    end
-    return bytes(output)
-end]]
-    ):format(root, digest and "digestruntime" or "arrayruntime", arm and "arm" or "x64", width)
+    local module = digest and "digestruntime" or "arrayruntime"
+    local call = module .. (arm and ".arm(value)" or ".x64(value)")
+    files.driver = "import " .. root .. "\n" .. window("window", "value: i64, first: i64", call, "first", width)
     local work = workspace.open("driver", target, 1)
     local revision = assert(workspace.refresh(work, files))
     local start = digest and 1 or 0
@@ -227,6 +271,8 @@ local function build(target: native.Target): nil
     local path = ".nupp/selfhost_" .. target
     runtime(path, target, false)
     runtime(path, target, true)
+    object(path, target, true)
+    object(path, target, false)
     releases(path, target)
     local files = realmodules.capture(branchcases.ROOT)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"

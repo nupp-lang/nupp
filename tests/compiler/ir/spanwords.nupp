@@ -4,6 +4,7 @@ import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.modules
+import compiler.edit.native
 import compiler.edit.sourcegraph
 import compiler.edit.workspace
 import tests.compiler.ir.boundscheck
@@ -41,7 +42,57 @@ local function unused(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
 end
 
+local function localBuffers(): nil
+    local text = [[export function remember(input: Span<u8>, words: Array<i64>): i64
+    local n = #input
+    words:clear()
+    if n > 0 then
+        words:push(i64(input[0]))
+    end
+    return n
+end
+
+export function borrow(input: Span<u8>, words: Array<i64>): i64
+    local fixed: Array<u8> = {7, 8}
+    local work: Array<u8> = {}
+    work:push(9)
+    local n = remember(fixed, words)
+    local before = words[0]
+    local m = remember(work, words)
+    work:clear()
+    work:push(11)
+    local after = words[0]
+    local k = remember(work, words)
+    return n * 10000 + m * 1000 + before * 100 + after * 10 + words[0]
+end]]
+    local files: modules.Sources = {scratch = text}
+    local signatures: {[string]: integer} = {}
+    local helpers: {[string]: control.Graph} = {}
+    for _, d in ipairs(modules.resolve("scratch", files)) do
+        signatures[d.name] = callabi.classify(d)
+        local g = sourcegraph.lower(d, signatures)
+        control.verify(g, signatures)
+        helpers[d.name] = g
+    end
+    local g = assert(helpers["scratch.borrow"])
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts, signatures)
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        control.verify(graph, signatures)
+        local words: {integer} = {99}
+        local n, site = evaluator.evaluate(graph, 0, 0, unused, {{}, words}, helpers)
+        assert(site == 0 and n == 21801 and #words == 1 and words[1] == 11)
+    end
+    for _, arch in ipairs({"arm64", "x86_64"}) do
+        local work = workspace.open("scratch", arch as native.Target, 1)
+        local revision = assert(workspace.refresh(work, files))
+        assert(#revision.entries == 2)
+        workspace.close(work)
+    end
+end
+
 export function adoption(): nil
+    localBuffers()
     local files: modules.Sources = {words = PROGRAM}
     local declarations = modules.resolve("words", files)
     for _, d in ipairs(declarations) do
