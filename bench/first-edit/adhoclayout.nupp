@@ -1,0 +1,136 @@
+-- Verify the production signing gate and SHA-256 page helper on both targets.
+import bench.arrayprobes
+import bench.decoderprobes
+import bench.realmodules
+import compiler.edit.adhocdigest
+import compiler.edit.adhoclayout
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.commandcases
+
+const GATE = "compiler.edit.adhoclayout"
+const DIGEST = "compiler.edit.adhocdigest"
+const IMAGE = "adhocsigningprobe"
+const CLIENT = "import " .. GATE .. "\nimport " .. DIGEST
+
+local function gateProbe(data: string): macho.Probe
+    return {
+        name = GATE .. ".locate",
+        x = 0,
+        y = 0,
+        byteSpan = data,
+        mode = "finish",
+        report = true,
+        optionalResult = true,
+        pairResult = true
+    }
+end
+
+local function digestProbe(data: string, first: integer, last: integer): macho.Probe
+    return {
+        name = DIGEST .. ".page",
+        x = 0,
+        y = 0,
+        z = first,
+        w = last,
+        byteSpan = data,
+        arrayResult = "bytes",
+        mode = "finish",
+        report = true,
+        reportBytes = true
+    }
+end
+
+local function sizes(entries: {session.Entry}): (integer, integer)
+    local gate: integer = 0
+    local digest: integer = 0
+    for _, entry in ipairs(entries) do
+        if entry.name == GATE .. ".locate" then
+            gate = #entry.code
+        elseif entry.name == DIGEST .. ".page" then
+            digest = #entry.code
+        end
+    end
+    assert(gate > 0 and digest > 0)
+
+    return gate, digest
+end
+
+local function run(target: native.Target, base: string): nil
+    local work = workspace.open(IMAGE, target, 1)
+    local files = realmodules.captureAll({GATE, DIGEST})
+    files[IMAGE] = CLIENT
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local elapsed = os.monotonic() - start
+    local image, code = commandcases.signingFixture()
+    local count: integer = 0
+
+    local function check(probes: {macho.Probe}, expected: string): nil
+        count += 1
+        local exe = link.update(base .. "_" .. tostring(count), revision, probes, nil)
+        local got = arrayprobes.capture({exe.path})
+        assert(
+            got == expected,
+            string.format("%s signing batch %d, got %d expected %d", target, count, #got, #expected)
+        )
+    end
+
+    for _, data in ipairs({image, image .. "\0", image:sub(1, #image - 1)}) do
+        local limit, page = adhoclayout.locate(data)
+        assert((limit == nil) == (data ~= image))
+        assert(limit == nil or limit == #code and page == 4096)
+        check({gateProbe(data)}, decoderprobes.pairRecord(limit or 0, task.DONE, 0, 0, limit and 1 or 0, page))
+    end
+
+    local text = "zero\0ébinary\255"
+    local probe: {macho.Probe} = {}
+    local expected = ""
+    for _, range in ipairs({
+        {1, 4},
+        {2, #text - 1},
+        {#text + 1, #text},
+        {1, 0},
+        {0, 2},
+        {math.mininteger, 0},
+        {3, 1},
+        {1, #text + 1}
+    }) do
+        local first, last = range[1], range[2]
+        probe[#probe + 1] = digestProbe(text, first, last)
+        if first < 1 or last < first - 1 or last > #text then
+            expected ..= arrayprobes.record(0, task.BOUNDS, 1) .. string.rep("\0", 40)
+        else
+            local hash = bytes.digest("sha256"):compute(text:sub(first, last))
+            assert(adhocdigest.page(text, first, last) == hash)
+            expected ..= arrayprobes.record(#hash, task.DONE, 0) .. packedfields.wide(assert(hash:byte(1))) .. hash
+        end
+        if #probe == 2 then
+            check(probe, expected)
+            probe, expected = {}, ""
+        end
+    end
+    workspace.close(work)
+    local gate, digest = sizes(revision.entries)
+    print(
+        string.format(
+            "%s: signing gate %d bytes, range digest %d bytes, cold refresh %.2f ms",
+            target,
+            gate,
+            digest,
+            elapsed
+        )
+    )
+end
+
+commandcases.adoption()
+local scratch = assert(os.mktempdir("adhoclayout", nil, ".nupp"))
+local root = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+run("arm64", root .. "/arm64")
+run("x86_64", root .. "/x86_64")
+scratch:close()

@@ -687,7 +687,7 @@ export function bind(
                 tokens.reject(d.source, s.left.at, "source reading is reserved for the compiler source loader")
             end
             checkBuiltin("sourcefile", s.left.at)
-        elseif s.op == "publish" or s.op == "digest" then
+        elseif s.op == "publish" or s.op == "digest" or s.op == "digestRange" then
             checkBuiltin("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then
             if not d.optionalResult and not d.nilResult then

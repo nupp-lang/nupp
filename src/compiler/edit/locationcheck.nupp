@@ -544,12 +544,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                             and j == #block
                             and terminator.kind == flow.SPAN_PROVIDER
                         )
-                        assert(
-                            ins.x == -1
-                            and ins.name == (g.digest and "sha256" or "readSource")
-                            and ins.edge == 0
-                            and ins.result == -1
-                        )
+                        assert(ins.x == -1 and ins.name == g.body.names[2] and ins.edge == 0 and ins.result == -1)
                         assert(valueset.isEmpty(ins.after) and #p.owned == 0)
                     elseif ins.kind == flow.FORWARD_BYTES then
                         assert(j == #block and terminator.kind == flow.FORWARD_BYTES)
@@ -727,7 +722,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         assert((packed == true) == (ins.kind == flow.VIEW) and ins.x == -1 and s.left == 0)
                     end
                 elseif ins.kind == flow.SPAN_PROVIDER then
-                    assert(s.left == 0, "whole-span provider has no scalar offset")
+                    assert(s.left == 0, "span provider uses the incoming arguments")
                 elseif ins.kind ~= flow.OWNED_RECORD_CALL then
                     if ins.kind == flow.BYTE_CALL then
                         assert(assert(g.byteArrays)[ins.owner] and (params[ins.owner] or growing[ins.owner]))

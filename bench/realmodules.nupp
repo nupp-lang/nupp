@@ -680,7 +680,7 @@ const BYTE_RESULTS: {
     ["compiler.edit.branchbytes"] = 5,
     ["compiler.edit.registerbytes"] = 8,
     ["compiler.edit.digestruntime"] = 2,
-    ["compiler.edit.digestrange"] = 2,
+    ["compiler.edit.digestrange"] = 3,
     ["compiler.edit.sourcefileruntime"] = 2,
     ["compiler.edit.publishbytes"] = 2,
     ["compiler.edit.growthbytes"] = 2,
@@ -715,6 +715,19 @@ export function read(path: string): string
         local result, outputs = input:gsub("%): string", "): bytes")
         assert(inputs == 1 and outputs == 1)
         return result
+    elseif path == "compiler.edit.adhocdigest" then
+        local unbound, imports = text:gsub("import compiler%.edit%.seeddigest\n", "")
+        assert(imports == 1)
+        local view, count = unbound:gsub("import bytes%.span\n(.-)    local view = span%.fromstring%(data%)\n", "%1")
+        assert(count == 1)
+        local direct, receivers = view:gsub(
+            "seeddigest%.computeSpan%(view:slice",
+            [[bytes.digest("sha256"):compute(data:slice]]
+        )
+        assert(receivers == 1)
+        local result, signatures = direct:gsub("%): string", "): bytes")
+        assert(signatures == 1)
+        return buffers(result, true, nil)
     elseif path == "compiler.edit.binary" then
         local unbound, count = text:gsub("import compiler%.edit%.seeddigest%s+const bytes = seeddigest%.provider", "")
         assert(count == 1)
@@ -757,6 +770,7 @@ export function read(path: string): string
         or path == "compiler.edit.nameguards"
         or path == "compiler.edit.digitspan"
         or path == "compiler.edit.fieldreader"
+        or path == "compiler.edit.adhoclayout"
         or path == "compiler.edit.signaturecommand"
         or path == "compiler.edit.entrycommand"
         or path == "compiler.edit.loadcommand"
