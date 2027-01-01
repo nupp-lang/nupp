@@ -40,7 +40,7 @@ Read at `main` `3f8f2608`.
 
 | Part | Where | State |
 | --- | --- | --- |
-| New emitter | `src/compiler/gpu/` (`lane`, `wgsl`, `evaluate`) | Emits WGSL for kernel bodies built by hand, and evaluates the same bodies on the CPU. Integers and booleans. Nothing lowers to it from source yet |
+| New emitter | `src/compiler/gpu/` (`lane`, `wgsl`, `evaluate`) | Emits WGSL for kernel bodies built by hand, and evaluates the same bodies on the CPU: integers, booleans, `f32` and the float vectors. Nothing lowers to it from source yet |
 | Old emitter | `src/nupp/compiler/gpu/` (`lower`, `kernels`, `map`, `profile`, `verify`, `wgsl`) | Works for `@gpu` map functions on the old compiler. It cannot be reused: it reads the evaluator's graph. Its element table (`profile.nupp`) and its tests carry over as the contract |
 | Runtime | `src/nupp/gpu/`, `src/nupp/runtime/provider/wgpu*.nupp`, `io.gpu` | Contexts, resident buffers, `bind`, `dispatch`, `download`, snapshots. Library code, kept as it is |
 | Types in the new compiler | `typesyntax.nupp` | `i64`, `u8`, `boolean`, `string`, `Array`, `Map`, `HashMap`, `Span`, `bytes`, records and structs. No `i32`, `u32`, floats, vectors or matrices |
@@ -256,6 +256,11 @@ exact results. The compiler itself never reassociates or contracts a
 float operation on either route. The harness compares `f32` results
 within a tolerance named for each operation, and bit for bit where the
 operation is a copy, a comparison, a lane read or a construction.
+
+A saturating conversion from `f32` is emitted with its own tests. WGSL's
+conversion stops at the largest `f32` below the integer's top, and a
+device may assume a comparison never sees a NaN, so the NaN test reads
+the value's bits.
 
 A differential test runs every kernel, routine and shader function both
 ways and compares every output element.

@@ -30,6 +30,7 @@ local function start(name: string, parameters: {lane.Parameter}, gather: boolean
         numbers = {},
         names = {},
         proved = {},
+        operands = {},
         edges = {},
         arguments = {},
         params = {},
@@ -107,6 +108,20 @@ local function connect(k: lane.Lane, edge: integer, target: integer, arguments: 
     k.arguments[edge] = arguments
 end
 
+-- Runs an integer kernel: its scalars in declaration order, and its
+-- spans by parameter position.
+local function run(k: lane.Lane, scalars: {integer}, integers: {[integer]: {integer}}): nil
+    local byPosition: {[integer]: integer} = {}
+    local nextScalar: integer = 1
+    for i, p in ipairs(k.parameters) do
+        if not p.span then
+            byPosition[i] = scalars[nextScalar]
+            nextScalar += 1
+        end
+    end
+    evaluate.run(k, {integers = integers, floats = {}, scalars = byPosition, reals = {}})
+end
+
 local function has(text: string, needle: string): nil
     assert(text:find(needle, 1, true), "expected to find: " .. needle .. "\nin:\n" .. text)
 end
@@ -171,14 +186,14 @@ function M.additionThatCanTrapNeedsAProof(): nil
     checked.proved[2] = true
     has(wgsl.emit(checked).text, "  v3 = v2 + v1;\n")
     local out: {integer} = {0, 0}
-    evaluate.run(checked, {10}, {[1] = out, [2] = {1, 4294967285}})
+    run(checked, {10}, {[1] = out, [2] = {1, 4294967285}})
     assert.eq(out[1], 11)
     assert.eq(out[2], 4294967295)
 end
 
 function M.wrappingAdditionWrapsOnTheCpu(): nil
     local out: {integer} = {0, 0, 0}
-    evaluate.run(brighten(lane.WRAPADD), {10}, {[1] = out, [2] = {1, 4294967295, 4294967290}})
+    run(brighten(lane.WRAPADD), {10}, {[1] = out, [2] = {1, 4294967295, 4294967290}})
     assert.eq(out[1], 11)
     assert.eq(out[2], 9)
     assert.eq(out[3], 4)
@@ -217,7 +232,7 @@ function M.aBranchJoinsThroughAParameter(): nil
     has(text, "  if (v3) {\n    v4 = v2;\n  } else {\n    v4 = v1;\n  }\n")
     has(text, "  storage_1[uniforms.offset_1 + v0] = v4;\n")
     local out: {integer} = {0, 0, 0}
-    evaluate.run(clamp(), {5}, {[1] = out, [2] = {-7, 5, 9}})
+    run(clamp(), {5}, {[1] = out, [2] = {-7, 5, 9}})
     assert.eq(out[1], -7)
     assert.eq(out[2], 5)
     assert.eq(out[3], 5)
@@ -261,7 +276,7 @@ function M.aLoopCopiesItsParametersInParallel(): nil
         "    {\n      let t1 = v9;\n      let t2 = v6;\n      let t3 = v8;\n      v4 = t1;\n      v5 = t2;\n      v6 = t3;\n    }\n  }\n"
     )
     local out: {integer} = {0, 0, 0, 0}
-    evaluate.run(fibonacci(), {}, {[1] = out, [2] = {0, 1, 10, 48}})
+    run(fibonacci(), {}, {[1] = out, [2] = {0, 1, 10, 48}})
     assert.eq(out[1], 0)
     assert.eq(out[2], 1)
     assert.eq(out[3], 55)
@@ -296,7 +311,7 @@ function M.aGatherKernelReadsByAComputedIndex(): nil
     end
     classes[0x41 + 1], classes[0x20 + 1] = 2, 1
     local out: {integer} = {0, 0, 0}
-    evaluate.run(classify(true), {}, {[1] = out, [2] = {0x41, 0x20, 0x141}, [3] = classes})
+    run(classify(true), {}, {[1] = out, [2] = {0x41, 0x20, 0x141}, [3] = classes})
     assert.eq(out[1], 2)
     assert.eq(out[2], 1)
     assert.eq(out[3], 2)
@@ -322,10 +337,10 @@ function M.signedDivisionFloors(): nil
     has(text, "  v3 = floor_div(v2, v1);\n")
     assert(not wgsl.emit(divide(lane.DIV, lane.U32)).text:find("floor_div", 1, true))
     local out: {integer} = {0, 0}
-    evaluate.run(divide(lane.DIV, lane.I32), {2}, {[1] = out, [2] = {-7, 7}})
+    run(divide(lane.DIV, lane.I32), {2}, {[1] = out, [2] = {-7, 7}})
     assert.eq(out[1], -4)
     assert.eq(out[2], 3)
-    evaluate.run(divide(lane.MOD, lane.I32), {-3}, {[1] = out, [2] = {-7, 7}})
+    run(divide(lane.MOD, lane.I32), {-3}, {[1] = out, [2] = {-7, 7}})
     assert.eq(out[1], -1)
     assert.eq(out[2], -2)
 end
@@ -340,29 +355,187 @@ function M.shiftsMeanWhatTheLanguageSays(): nil
     has(wgsl.emit(divide(lane.SHL, lane.U32)).text, "  v3 = select(0u, v2 << (v1 & 31u), v1 < 32u);\n")
     local out: {integer} = {0, 0}
     -- A logical shift of a negative i32 brings zeros in at the top.
-    evaluate.run(divide(lane.SHR, lane.I32), {1}, {[1] = out, [2] = {-8, 8}})
+    run(divide(lane.SHR, lane.I32), {1}, {[1] = out, [2] = {-8, 8}})
     assert.eq(out[1], 2147483644)
     assert.eq(out[2], 4)
-    evaluate.run(divide(lane.ASHR, lane.I32), {1}, {[1] = out, [2] = {-8, 8}})
+    run(divide(lane.ASHR, lane.I32), {1}, {[1] = out, [2] = {-8, 8}})
     assert.eq(out[1], -4)
     assert.eq(out[2], 4)
-    evaluate.run(divide(lane.SHL, lane.I32), {31}, {[1] = out, [2] = {1, 2}})
+    run(divide(lane.SHL, lane.I32), {31}, {[1] = out, [2] = {1, 2}})
     assert.eq(out[1], -2147483648)
     assert.eq(out[2], 0)
     -- A count at or past the width is not the count modulo 32. A logical
     -- shift gives 0 and an arithmetic one the sign in every bit.
-    evaluate.run(divide(lane.SHR, lane.I32), {32}, {[1] = out, [2] = {-8, 8}})
+    run(divide(lane.SHR, lane.I32), {32}, {[1] = out, [2] = {-8, 8}})
     assert.eq(out[1], 0)
     assert.eq(out[2], 0)
-    evaluate.run(divide(lane.ASHR, lane.I32), {32}, {[1] = out, [2] = {-8, 8}})
+    run(divide(lane.ASHR, lane.I32), {32}, {[1] = out, [2] = {-8, 8}})
     assert.eq(out[1], -1)
     assert.eq(out[2], 0)
-    evaluate.run(divide(lane.ASHR, lane.I32), {40}, {[1] = out, [2] = {-2147483648, 2147483647}})
+    run(divide(lane.ASHR, lane.I32), {40}, {[1] = out, [2] = {-2147483648, 2147483647}})
     assert.eq(out[1], -1)
     assert.eq(out[2], 0)
-    evaluate.run(divide(lane.ASHR, lane.U32), {1}, {[1] = out, [2] = {4294967288, 8}})
+    run(divide(lane.ASHR, lane.U32), {1}, {[1] = out, [2] = {4294967288, 8}})
     assert.eq(out[1], 2147483644)
     assert.eq(out[2], 4)
+end
+
+-- out[i] = a * x[i] + y[i]
+local function saxpy(): lane.Lane
+    local k = start(
+        "saxpy",
+        {span("out", lane.F32, true), span("x", lane.F32, false), span("y", lane.F32, false), scalar("a", lane.F32)},
+        false
+    )
+    open(k, {})
+    local x = access(k, lane.LOAD, 2, lane.F32, 0, 0)
+    local y = access(k, lane.LOAD, 3, lane.F32, 0, 0)
+    local scaled = emit(k, lane.MUL, lane.F32, 1, x)
+    local sum = emit(k, lane.ADD, lane.F32, scaled, y)
+    access(k, lane.STORE, 1, lane.F32, 0, sum)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.floatArithmeticRoundsToBinary32(): nil
+    local text = wgsl.emit(saxpy()).text
+    has(text, "@group(0) @binding(2) var<storage, read_write> storage_1: array<f32>;\n")
+    has(text, "  param_4: f32,\n")
+    has(text, "  v4 = v1 * v2;\n  v5 = v4 + v3;\n")
+    local out: {number} = {0, 0, 0}
+    evaluate.run(saxpy(), {
+        integers = {},
+        floats = {[1] = out, [2] = {1, 2, 0.2}, [3] = {0.25, -4, 0.2}},
+        scalars = {},
+        reals = {[4] = 0.5}
+    })
+    assert.eq(out[1], 0.75)
+    assert.eq(out[2], -3)
+    -- 0.5 * f32(0.2) + f32(0.2) in binary32, which is not the double's sum.
+    assert.eq(out[3], math.f32.narrow(0.3))
+    assert(out[3] ~= 0.2 * 0.5 + 0.2)
+end
+
+-- out[i] = f32x3(p.x * s, p.y, -p.z) + splat(s)
+local function stretch(): lane.Lane
+    local k = start(
+        "stretch",
+        {span("out", lane.F32X3, true), span("points", lane.F32X3, false), scalar("s", lane.F32)},
+        false
+    )
+    open(k, {})
+    local point = access(k, lane.LOAD, 2, lane.F32X3, 0, 0)
+    local x = emit(k, lane.EXTRACT, lane.F32, point, 0)
+    local y = emit(k, lane.EXTRACT, lane.F32, point, 1)
+    local z = emit(k, lane.EXTRACT, lane.F32, point, 2)
+    local wide = emit(k, lane.MUL, lane.F32, x, 1)
+    local down = emit(k, lane.NEG, lane.F32, z, 0)
+    local built = emit(k, lane.VECTOR, lane.F32X3, 0, 0)
+    k.operands[#k.operations] = {wide, y, down}
+    local all = emit(k, lane.SPLAT, lane.F32X3, 1, 0)
+    local moved = emit(k, lane.ADD, lane.F32X3, built, all)
+    access(k, lane.STORE, 1, lane.F32X3, 0, moved)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.vectorsAreBuiltReadAndAddedByLane(): nil
+    local text = wgsl.emit(stretch()).text
+    has(text, "var<storage, read> storage_2: array<vec3<f32>>;\n")
+    has(text, "  var v8: vec3<f32>;\n")
+    has(text, "  v3 = v2.x;\n  v4 = v2.y;\n  v5 = v2.z;\n")
+    has(text, "  v8 = vec3<f32>(v6, v4, v7);\n  v9 = vec3<f32>(v1);\n  v10 = v8 + v9;\n")
+    local out: {number} = {0, 0, 0, 0, 0, 0}
+    evaluate.run(stretch(), {
+        integers = {},
+        floats = {[1] = out, [2] = {1, 2, 3, -4, 0.5, 0}},
+        scalars = {},
+        reals = {[3] = 2}
+    })
+    assert.eq(table.concat(out, " "), table.concat({4.0, 4.0, -1.0, -6.0, 2.5, 2.0}, " "))
+end
+
+-- out[i] = a[i] == b[i] and 1 or 0
+local function same(): lane.Lane
+    local k = start(
+        "same",
+        {span("out", lane.U32, true), span("a", lane.F32X2, false), span("b", lane.F32X2, false)},
+        false
+    )
+    open(k, {})
+    local a = access(k, lane.LOAD, 2, lane.F32X2, 0, 0)
+    local b = access(k, lane.LOAD, 3, lane.F32X2, 0, 0)
+    local equal = compare(k, "eq", a, b)
+    local one = constant(k, lane.U32, 1)
+    local zero = constant(k, lane.U32, 0)
+    local fork = leave(k, lane.BRANCH, equal)
+    local yes = open(k, {})
+    local toJoin = leave(k, lane.JUMP, 0)
+    local chosen = value(k, lane.U32)
+    local join = open(k, {chosen})
+    access(k, lane.STORE, 1, lane.U32, 0, chosen)
+    leave(k, lane.RETURN, 0)
+    connect(k, fork + 1, yes, {})
+    connect(k, fork + 2, join, {zero})
+    connect(k, toJoin + 1, join, {one})
+    k.regions[1] = {kind = lane.IF, header = 1, alternate = 3, finish = 3}
+
+    return k
+end
+
+function M.wholeVectorsCompareEqual(): nil
+    local text = wgsl.emit(same()).text
+    has(text, "  v3 = all(v1 == v2);\n")
+    has(text, "  if (v3) {\n    v6 = v4;\n  } else {\n    v6 = v5;\n  }\n")
+    local out: {integer} = {0, 0, 0}
+    evaluate.run(same(), {
+        integers = {[1] = out},
+        floats = {[2] = {1, 2, 1, 2, 0, 0}, [3] = {1, 2, 1, 3, 0, -0.0}},
+        scalars = {},
+        reals = {}
+    })
+    assert.eq(out[1], 1)
+    assert.eq(out[2], 0)
+    assert.eq(out[3], 1)
+end
+
+-- out[i] = the conversion of input[i] to i32 that the caller names
+local function toInteger(kind: integer): lane.Lane
+    local k = start("toInteger", {span("out", lane.I32, true), span("input", lane.F32, false)}, false)
+    open(k, {})
+    local item = access(k, lane.LOAD, 2, lane.F32, 0, 0)
+    local whole = emit(k, kind, lane.I32, item, 0)
+    access(k, lane.STORE, 1, lane.I32, 0, whole)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.aFloatBecomesAnIntegerTowardZero(): nil
+    assert.eq(
+        (lane.verify(toInteger(lane.CONVERT))),
+        "a shader cannot trap: prove the value fits or use the wrapping or saturating conversion"
+    )
+    has(
+        wgsl.emit(toInteger(lane.SATURATE)).text,
+        "  v2 = select(select(i32(v1), 2147483647i, v1 >= 2147483648.0f), 0i, (bitcast<u32>(v1) & 0x7fffffffu) > 0x7f800000u);\n"
+    )
+    local out: {integer} = {0, 0, 0, 0, 0, 0}
+    local nan = 0.0 / 0.0
+    evaluate.run(toInteger(lane.SATURATE), {
+        integers = {[1] = out},
+        floats = {[2] = {-1.5, 2.75, 3e9, -3e9, nan, 2147483520}},
+        scalars = {},
+        reals = {}
+    })
+    assert.eq(out[1], -1)
+    assert.eq(out[2], 2)
+    assert.eq(out[3], 2147483647)
+    assert.eq(out[4], -2147483648)
+    assert.eq(out[5], 0)
+    assert.eq(out[6], 2147483520)
 end
 
 function M.theVerifierRefusesWhatAShaderCannotDo(): nil
