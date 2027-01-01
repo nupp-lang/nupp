@@ -10,14 +10,20 @@ The doctrine is structural for shape and nominal for provenance. It is gradual:
 `any` is compatible in both directions.
 ]]
 
-local apiidentity = require("nupp.compiler.apiidentity")
-local T = require("nupp.compiler.types")
-local members = require("nupp.compiler.types.members")
-local fixedWidth = require("nupp.compiler.types.fixedwidth")
-local equalities = require("nupp.compiler.types.equalities")
-local metatable = require("nupp.internal.metatable")
-local flatTypes = require("nupp.compiler.types.flat")
-local revisions = require("nupp.compiler.types.revisions")
+import nupp.compiler.apiidentity
+import nupp.compiler.types
+import nupp.compiler.types.members
+import nupp.compiler.types.fixedwidth
+import nupp.compiler.types.equalities
+import nupp.internal.metatable
+import nupp.compiler.types.flat
+import nupp.compiler.types.revisions
+import nupp.compiler.types.associated
+import nupp.compiler.types.generics
+
+local T = types
+local fixedWidth = fixedwidth
+local flatTypes = flat
 
 local rigidBinders: {[T.Type]: boolean} = metatable.weak("k") as {[T.Type]: boolean}
 
@@ -391,7 +397,6 @@ end
 --- Required lazily, as the generic path below is: `associated` reaches this module
 --- through `generics`.
 local function associatedAnswersFit(a: Type, b: Type): boolean, string?
-    local associated = require("nupp.compiler.types.associated")
     local owed = associated.requirementNames(b)
     if #owed == 0 then
         return true, nil
@@ -737,7 +742,7 @@ export function packIsA(have: T.Pack, want: T.Pack): boolean, string?
         return true
     end
     if (have.tail and have.tail.kind == "computed") or (want.tail and want.tail.kind == "computed") then
-        local generic = require("nupp.compiler.types.generics")
+        local generic = generics
         local expandedHave, haveError = generic.expandComputedPack(have)
         local expandedWant, wantError = generic.expandComputedPack(want)
         if haveError or wantError then
@@ -869,7 +874,7 @@ local function memberFitsSelf(have: Type, want: Type, source: PropertyType, owne
     if target.tag ~= "nominal" or (target as T.Nominal).selfType == nil then
         return false
     end
-    local generic = require("nupp.compiler.types.generics")
+    local generic = generics
     local specialized = generic.specializeSelf(target, want, source)
 
     return specialized ~= want and memberIsA(have, specialized, owner, target)
@@ -1122,7 +1127,7 @@ local function check(a: Type, b: Type): boolean, string?
         -- reducible. Generic declarations commonly retain binders while their keys
         -- and aggregate shape are already closed, so normalize before deciding that a
         -- term is genuinely blocked.
-        local generic = require("nupp.compiler.types.generics")
+        local generic = generics
         local reducedA = atag == "neutral" and generic.normalize(a).type or a
         local reducedB = btag == "neutral" and generic.normalize(b).type or b
         if reducedA ~= a or reducedB ~= b then
@@ -1484,7 +1489,7 @@ local function check(a: Type, b: Type): boolean, string?
     -- A generic declaration's own `self` is the bare declaration, and is the
     -- application to its own binders that its body writes out.
     if atag == "nominal" and btag == "nominal" and (a.origin == b or b.origin == a) then
-        local generic = require("nupp.compiler.types.generics")
+        local generic = generics
         if a.origin == b and generic.ownInstance(b) == a or b.origin == a and generic.ownInstance(a) == b then
             return true
         end
@@ -1629,7 +1634,7 @@ local function check(a: Type, b: Type): boolean, string?
         -- rebinding `self` to a concrete receiver is what makes one reducible, so this
         -- is the first point that can know: `Lines.Item` is `string` here, not an
         -- opaque name.
-        local generic = require("nupp.compiler.types.generics")
+        local generic = generics
         local reducedA = atag == "projection" and generic.normalize(a).type or a
         local reducedB = btag == "projection" and generic.normalize(b).type or b
         if reducedA ~= a or reducedB ~= b then
@@ -1637,7 +1642,6 @@ local function check(a: Type, b: Type): boolean, string?
         end
     end
     if atag == "projection" then
-        local associated = require("nupp.compiler.types.associated")
         local bound = associated.effectiveBound(a as T.Projection)
         if bound and isAssignable(bound, b) then
             return true
@@ -1981,7 +1985,7 @@ local function check(a: Type, b: Type): boolean, string?
             then
                 return false, ("%s is not a %s (generic parameter count)"):format(T.tostring(a), T.tostring(b))
             end
-            local generic = require("nupp.compiler.types.generics")
+            local generic = generics
             local map = {}
             for index, variable in ipairs(a.packParams or {}) do
                 map[variable] = T.pack({}, {kind = "generic", var = (b.packParams or {})[index]})
@@ -2036,7 +2040,7 @@ local function check(a: Type, b: Type): boolean, string?
             and #(b.typeParams or {}) == 0
             and #(b.packParams or {}) == 0
         then
-            local generic = require("nupp.compiler.types.generics")
+            local generic = generics
             local map = {}
             generic.unifyPack(a.paramPack, b.paramPack, map)
             for j, tv in ipairs(a.typeParams or {}) do
@@ -2053,7 +2057,7 @@ local function check(a: Type, b: Type): boolean, string?
             return isAssignable(concrete, b)
         end
         if a.equalities ~= nil or b.equalities ~= nil then
-            const generic = require("nupp.compiler.types.generics")
+            const generic = generics
             const groups, conflict = equalities.extend(equalities.current(), b.equalities or {})
             if conflict ~= nil then
                 return fail(a, b)
@@ -2075,7 +2079,7 @@ local function check(a: Type, b: Type): boolean, string?
         -- from that way.
         local aParamTail, bParamTail = a.paramPack.tail, b.paramPack.tail
         if (aParamTail and aParamTail.kind == "computed") or (bParamTail and bParamTail.kind == "computed") then
-            local generic = require("nupp.compiler.types.generics")
+            local generic = generics
             local expandedA, aWhy = generic.expandFunctionPacks(a)
             local expandedB, bWhy = generic.expandFunctionPacks(b)
             if not aWhy and not bWhy and (expandedA ~= a or expandedB ~= b) then
@@ -2462,7 +2466,6 @@ end
 --- @param head what the projection is reached through
 --- @param name the associated member
 export function associatedLookup(head: T.Type, name: string): T.AssociatedLookup
-    local associated = require("nupp.compiler.types.associated")
     local found = associated.lookup(head, name)
     if found.reason == nil and found.resolved and found.bound and not isAssignable(found.resolved, found.bound) then
         found.reason = "unfit"
