@@ -2179,6 +2179,21 @@ covers a different set of inputs from the earlier experiment.
 | ARM64 | 57,112 | 177,152 | 658 ms | 811 ms |
 | x64 | 59,620 | 179,200 | 682 ms | 813 ms |
 
+A later run on `0e9506e05` with the slot padding change, before
+removing the editor's writer import, found 136 roots. One compiled
+unchanged. After translation, 74 compiled and eight of those emitted
+no bodies. Together they produced 209 functions, totaling 84,760
+ARM64 bytes and 89,464 x64 bytes.
+
+To measure progress toward deleting the seed, match the editor and
+linker roots by module path against the earlier run. Of the 63 roots
+blocked on `563ea7f4d`, 61 still failed. The digest runtime compiled
+after translation and the seed padding module left the graph.
+All 62 previously accepted roots still compiled. Eleven of the
+twelve new roots compiled after translation. Both entry points
+remained blocked. Counting newly extracted helpers as previously
+blocked roots would overstate progress toward a self-hosted build.
+
 ### Returning text in a record
 
 The [parser](../../../../src/compiler/edit/tokens.nupp) and the
@@ -2828,8 +2843,10 @@ string. An empty interval inside a multibyte character still fails.
 A synchronous string reader receives a validated span and up to two
 integer arguments. A local string can own the result of a slice and
 lend its bytes to another reader. The [name client](../../../../tests/compiler/ir/textkeys.nupp)
-interns the slice, then the input, then the slice again. A repeated
-key keeps its ID. The dictionary may grow while the borrowed text
+checks that the slice is absent, interns the slice and the input,
+then looks up the slice again. A lookup never inserts into the
+[completed dictionary](incremental-compiler.md#revision-owned-tokens).
+The dictionary may grow while the borrowed text
 remains stable. The IR verifier checks the two operands and the
 bounds pass invalidates the dictionary length after the call.
 

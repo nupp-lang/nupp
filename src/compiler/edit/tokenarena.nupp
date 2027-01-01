@@ -51,17 +51,21 @@ local function scan(text: string, at: integer): (integer, integer, integer, stri
     return tokenrows.PUNCTUATION, start, stop, nil
 end
 
-local function append(a: Arena, kind: integer, start: integer, stop: integer, literal: string?): integer
-    local name: integer = 0
-    if kind == tokenrows.WORD then
-        local value = nametext.range(a.text, start, stop)
-        name = names.intern(value, a.pool)
-        assert(name > 0)
-        if name > #a.values then
-            a.values[name] = value
-        end
+local function appendWord(a: Arena, start: integer, stop: integer, value: string): integer
+    local id = names.intern(value, a.pool)
+    assert(id > 0)
+    if id > #a.values then
+        a.values[id] = value
     end
-    local ordinal = tokenrows.append(a.rows, kind, start, stop, name)
+
+    return tokenrows.append(a.rows, tokenrows.WORD, start, stop, id)
+end
+
+local function append(a: Arena, kind: integer, start: integer, stop: integer, literal: string?): integer
+    if kind == tokenrows.WORD then
+        return appendWord(a, start, stop, nametext.range(a.text, start, stop))
+    end
+    local ordinal = tokenrows.append(a.rows, kind, start, stop, 0)
     if literal ~= nil then
         a.literals[ordinal] = literal
     end
@@ -222,14 +226,9 @@ export function edit(old: Arena, text: string): Arena
         local nextAt = rows.stops[suffix] + delta
         if at == nextAt then
             -- Convergence proves the suffix is identical, including EOF.
-            -- Check for deleted words as well as newly scanned ones.
-            if not private then
-                for i = prefix + 1, suffix do
-                    if rows.nameIds[i] ~= 0 then
-                        materialize()
-                        break
-                    end
-                end
+            -- A deleted first use could renumber the whole suffix.
+            if not private and tokenrows.missingName(rows, prefix, suffix, prefixNames) ~= 0 then
+                materialize()
             end
             if not private then
                 a.pool, a.values = old.pool, old.values
@@ -240,14 +239,30 @@ export function edit(old: Arena, text: string): Arena
             return a
         elseif at < nextAt then
             local kind, start, stop, literal = scan(text, at)
-            if kind == tokenrows.WORD or kind >= tokenrows.EOF then
-                materialize()
+            if kind == tokenrows.WORD and not private then
+                local word = nametext.range(text, start, stop)
+                local id = names.lookup(word, old.pool)
+                -- The next new name may keep its old ID only if all
+                -- earlier IDs have already appeared in this revision.
+                if id > 0 and id <= prefixNames + 1 then
+                    tokenrows.append(a.rows, kind, start, stop, id)
+                    if id > prefixNames then
+                        prefixNames = id
+                    end
+                else
+                    materialize()
+                    appendWord(a, start, stop, word)
+                end
+            else
+                if kind >= tokenrows.EOF then
+                    materialize()
+                end
+                append(a, kind, start, stop, literal)
+                if kind >= tokenrows.EOF then
+                    return a
+                end
             end
-            local row = append(a, kind, start, stop, literal)
-            if kind >= tokenrows.EOF then
-                return a
-            end
-            at = a.rows.stops[row]
+            at = stop
         else
             suffix += 1
         end

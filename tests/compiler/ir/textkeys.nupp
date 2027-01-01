@@ -110,9 +110,11 @@ import compiler.edit.names
 export function intern(input: string, first: i64, stop: i64): i64
     local key: string = nametext.range(input, first, stop)
     local pool = names.new()
+    local missing = names.lookup(key, pool)
+    assert(missing == 0)
     local a = names.intern(key, pool)
     local b = names.intern(input, pool)
-    local c = names.intern(key, pool)
+    local c = names.lookup(key, pool)
     return a * 100 + b * 10 + c + #key * 1000
 end]]
 
@@ -190,7 +192,7 @@ export function calls(): nil
             op.y = output
         end
     end
-    assert(count == 3)
+    assert(count == 4, "expected two lookups and two insertions")
     control.verify(graph, signatures)
     for _, invalid in ipairs({"pool, key", "input, input", "input, key", "input, 0"}) do
         local bad = CLIENT_SOURCE:gsub("key, pool", invalid, 1)
