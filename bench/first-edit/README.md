@@ -67,6 +67,21 @@ five samples per compile and seven launches per target and entry point.
 Each timed launch makes one million calls. See the
 [measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-9-compiler-modules).
 
+## Reachable functions in the source scanner
+
+Run `./bin/nupp run bench/first-edit/sourcetokens.nupp` to compile and
+sign the scanner for ARM64 and x64. The three entry points read a file,
+walk the token ranges and check literal decoding. The driver checks
+four results, including the failure site of a missing file.
+
+Set `NUPP_COMPARE_ENTRIES=1` to alternate six pairs of cold builds
+with and without reachability. Each `build` row gives the target,
+whether the entry set was closed, declarations checked, functions
+selected, body bytes, milliseconds to parse and bind, and milliseconds
+to compile the bound declarations. Each `signed` row gives the path,
+file size and milliseconds from launch through exit. The driver runs
+each final executable once.
+
 ## One-buffer edits
 
 Run `./bin/nupp run bench/first-edit/lexedits.nupp` to edit a comparison
