@@ -1,3 +1,5 @@
+import compiler.edit.bounds
+import tests.compiler.ir.boundscheck
 import bench.realmodules
 import compiler.edit.callabi
 import compiler.edit.control
@@ -14,6 +16,13 @@ export const HEAD = ROOT .. ".head"
 export const PREFIX = ROOT .. ".prefix"
 export const NAME = ROOT .. ".root"
 export const ENTRY = ROOT .. ".slice"
+export const WIDTH = ROOT .. ".width"
+const WIDTH_SOURCE = [[
+export function width(input: string): i64
+    local prefix: string = head(input)
+    local part: string = head(prefix)
+    return #part
+end]]
 const SLICE = [[export function slice(text: string, first: i64, last: i64): string
     return text:sub(first, last)
 end]]
@@ -29,7 +38,7 @@ export type Case = {
 
 export function sources(): modules.Sources
     local files = realmodules.capture(ROOT)
-    files[ROOT] = assert(files[ROOT]) .. "\n" .. SLICE
+    files[ROOT] = assert(files[ROOT]) .. "\n" .. SLICE .. "\n" .. WIDTH_SOURCE
 
     return files
 end
@@ -151,5 +160,40 @@ export function adoption(): nil
         assert(not pcall(workspace.edit, work, ROOT, invalid), invalid)
         assert(work.current == revision)
     end
+    local reader = assert(graphs[WIDTH])
+    assert(reader.textReader and signatures[HEAD] == control.TEXT_UNARY)
+    local facts = bounds.analyze(reader, 8192)
+    boundscheck.check(reader, facts, signatures)
+    for _, g in ipairs({reader, bounds.reduce(reader, facts)}) do
+        for _, text in ipairs({"", ".name", "abc.", "é.root", "a\0b.c", "🌍"}) do
+            local data: {integer} = {}
+            for i = 1, #text do
+                data[i] = assert(text:byte(i))
+            end
+            local width, site = evaluator.evaluate(g, 0, 0, leaf, {data}, graphs)
+            assert(site == 0 and width == #nametext.head(text))
+        end
+        assert(not pcall(evaluator.evaluate, g, 0, 0, leaf, {{255}}, graphs))
+    end
+    reader.textReader = nil
+    assert(not pcall(control.verify, reader, signatures))
+    reader.textReader = true
+    control.verify(reader, signatures)
+    local original = assert(files[ROOT])
+    for _, bad in ipairs({
+        "local value: string = prefix(s) return #value",
+        "local value: string = slice(s) return #value",
+        "local value: bytes = head(s) return #value",
+        "local value: string = head(s) value:push(0) return #value",
+        "local value: string = head(s) return i64(value[0])",
+        "local value: string = head(s) return i64(s[0])"
+    }) do
+        local invalid = original .. "\nexport function invalid(s: string): i64 " .. bad .. " end"
+        assert(not pcall(workspace.edit, work, ROOT, invalid), invalid)
+        assert(work.current == revision)
+    end
+    local raw = original .. "\nexport function raw(s: Span<u8>): i64 local value: string = head(s) return #value end"
+    assert(not pcall(workspace.edit, work, ROOT, raw))
+    assert(work.current == revision)
     workspace.close(work)
 end

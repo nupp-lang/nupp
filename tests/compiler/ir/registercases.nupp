@@ -1,0 +1,74 @@
+import bench.realmodules
+import compiler.edit.evaluator
+import compiler.edit.registerbytes
+import compiler.edit.storage
+import tests.compiler.ir.instructiongraphs
+
+export const ROOT = "compiler.edit.registerbytes"
+export type Case = {
+    name: string,
+    x: integer,
+    y: integer,
+    bytes_: string
+}
+
+-- Assembled with clang for arm64 and x86_64. Exercise each REX extension
+-- independently and both sides of the signed displacement boundary.
+export function cases(): {Case}
+    local byte = string.char
+    return {
+        {name = "armMove", x = 1, y = 0, bytes_ = byte(0xe0, 3, 1, 0xaa)},
+        {name = "armMove", x = 29, y = 30, bytes_ = byte(0xfe, 3, 0x1d, 0xaa)},
+        {name = "armCompare", x = 0, y = 1, bytes_ = byte(0x1f, 0, 1, 0xeb)},
+        {name = "armCompare", x = 29, y = 30, bytes_ = byte(0xbf, 3, 0x1e, 0xeb)},
+        {name = "armCompareImmediate", x = 0, y = 0, bytes_ = byte(0x1f, 0, 0, 0xf1)},
+        {name = "armCompareImmediate", x = 30, y = 4095, bytes_ = byte(0xdf, 0xff, 0x3f, 0xf1)},
+        {name = "x64Compare", x = 0, y = 7, bytes_ = byte(0x48, 0x39, 0xf8)},
+        {name = "x64Compare", x = 0, y = 8, bytes_ = byte(0x4c, 0x39, 0xc0)},
+        {name = "x64Compare", x = 8, y = 0, bytes_ = byte(0x49, 0x39, 0xc0)},
+        {name = "x64Compare", x = 14, y = 15, bytes_ = byte(0x4d, 0x39, 0xfe)},
+        {name = "x64CompareImmediate", x = 8, y = -128, bytes_ = byte(0x49, 0x83, 0xf8, 0x80)},
+        {name = "x64CompareImmediate", x = 7, y = 127, bytes_ = byte(0x48, 0x83, 0xff, 0x7f)},
+        {name = "armTextByte", x = 0, y = 0, bytes_ = byte(9, 0, 0x40, 0x39, 0x3f, 1, 0, 0x71)},
+        {name = "armTextByte", x = 4095, y = 255, bytes_ = byte(9, 0xfc, 0x7f, 0x39, 0x3f, 0xfd, 3, 0x71)},
+        {name = "x64Move", x = 7, y = 0, bytes_ = byte(0x48, 0x89, 0xf8)},
+        {name = "x64Move", x = 8, y = 0, bytes_ = byte(0x4c, 0x89, 0xc0)},
+        {name = "x64Move", x = 0, y = 8, bytes_ = byte(0x49, 0x89, 0xc0)},
+        {name = "x64Move", x = 15, y = 14, bytes_ = byte(0x4d, 0x89, 0xfe)},
+        {name = "x64TextByte", x = 0, y = 0, bytes_ = byte(0x80, 0x3f, 0)},
+        {name = "x64TextByte", x = 1, y = 128, bytes_ = byte(0x80, 0x7f, 1, 0x80)},
+        {name = "x64TextByte", x = 127, y = 255, bytes_ = byte(0x80, 0x7f, 127, 255)},
+        {name = "x64TextByte", x = 128, y = 1, bytes_ = byte(0x80, 0xbf, 128, 0, 0, 0, 1)},
+        {name = "x64TextByte", x = 4095, y = 0, bytes_ = byte(0x80, 0xbf, 255, 15, 0, 0, 0)}
+    }
+end
+
+const ENCODERS: {
+    [string]: function(integer, integer): string
+} = {
+    armMove = registerbytes.armMove,
+    armCompare = registerbytes.armCompare,
+    armCompareImmediate = registerbytes.armCompareImmediate,
+    x64Compare = registerbytes.x64Compare,
+    x64CompareImmediate = registerbytes.x64CompareImmediate,
+    x64Move = registerbytes.x64Move,
+    armTextByte = registerbytes.armTextByte,
+    x64TextByte = registerbytes.x64TextByte
+}
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local graphs = instructiongraphs.lower(ROOT, realmodules.capture(ROOT))
+    for _, case in ipairs(cases()) do
+        local name = ROOT .. "." .. case.name
+        local graph = assert(graphs[name])
+        assert(graph.arrayResult == "bytes" and graph.body.arity == 2)
+        local write = assert(ENCODERS[case.name])
+        assert(write(case.x, case.y) == case.bytes_, name)
+        local out, site = evaluator.evaluateArray(graph, case.x, case.y, unreachable, nil, graphs)
+        assert(site == 0 and storage.pack(out) == case.bytes_, name)
+    end
+end

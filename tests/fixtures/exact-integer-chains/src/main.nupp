@@ -1,49 +1,64 @@
-local function mulAdd(a: integer, b: integer, c: integer): integer
+local function mulAdd(a: i64, b: i64, c: i64): i64
     return a * b + c
 end
 
-local function unsignedDivShift(a: uint64, b: uint64, c: uint64): uint64
+local function unsignedDivShift(a: u64, b: u64, c: u64): u64
     return a // b >> c
 end
 
-local function sum(a: integer, b: integer, c: integer): integer
+local function sum(a: i64, b: i64, c: i64): i64
     return a + (b + c)
 end
 
-local function logical(a: integer, b: integer, c: integer): integer
+local function logical(a: i64, b: i64, c: i64): i64
     return (a >> b) | c
 end
 
-local function arithmeticShift(a: integer, b: integer, c: integer): integer
+local function arithmeticShift(a: i64, b: i64, c: i64): i64
     return (a ~>> b) + c
 end
 
-local function floorMod(a: integer, b: integer, c: integer): integer
+local function floorMod(a: i64, b: i64, c: i64): i64
     return a % b + c
 end
 
-local function crossing(a: integer, b: integer, opaque: function(any): any): integer
+local function crossing(a: i64, b: i64, opaque: function(any): any): i64
     local carried = (a * b + 17) as any
     collectgarbage("collect")
-    return opaque(carried) as integer
+    return opaque(carried) as i64
 end
 
-assert(mulAdd(100000000, 100000000, 7) == 10000000000000007LL, "mulAdd exact")
+assert(mulAdd(100000000, 100000000, 7) == 10000000000000007, "mulAdd exact")
 assert(mulAdd(0, 10, 0) == 0, "mulAdd zero")
-assert(unsignedDivShift(18446744073709551615ULL, 3ULL, 1ULL) == 3074457345618258602ULL, "unsigned division")
+const maximum: u64 = 18446744073709551615
+const quotient: u64 = 3074457345618258602
+assert(unsignedDivShift(maximum, 3, 1) == quotient, "unsigned division")
 assert(logical(-1, 64, 17) == 17, "large shift")
 assert(logical(1, -3, 1) == 9, "negative shift")
 assert(arithmeticShift(-8, 65, 10) == 6, "arithmetic shift")
 assert(floorMod(-7, 3, 9) == 11, "floor modulo")
 local ok, problem = pcall(floorMod, 9, 0, 4)
-assert(not ok and tostring(problem):find("n%0", 1, true) ~= nil, "zero divisor")
-ok, problem = pcall(sum, 9223372036854775807LL, 0, 1)
-assert(not ok and tostring(problem):find("integer overflow", 1, true) ~= nil, "sum overflow")
+assert(not ok and tostring(problem):find("n%0", 0, true) ~= nil, "zero divisor")
+ok, problem = pcall(sum, 9223372036854775807, 0, 1)
+assert(not ok and tostring(problem):find("integer overflow", 0, true) ~= nil, "sum overflow")
+
+local function opaqueProduct(opaque: function(): any): i64
+    local a = opaque() as i64
+    return a * 3 + 11
+end
+
+assert(
+    opaqueProduct(function(): any
+        return 10000000000000000
+    end) == 30000000000000011,
+    "opaque integer product"
+)
+
 local observed = 0
 local record Alternate
 end
 
-function Alternate.__mul(self, b: integer): integer
+function Alternate.__mul(self, b: i64): i64
     observed = observed + 1
 
     return b + 22
@@ -51,8 +66,8 @@ end
 
 local alternate = Alternate()
 
-local function dynamic(opaque: function(): any): integer
-    local a = opaque() as integer
+local function dynamic(opaque: function(): any): i64
+    local a = opaque() as Alternate
     return a * 3 + 11
 end
 
@@ -60,12 +75,12 @@ assert(
     dynamic(function(): any
         return alternate
     end) == 36 and observed == 1,
-    "dynamic metamethod"
+    "record multiplication"
 )
 assert(
     crossing(100000000, 100000000, function(value: any): any
         assert(math.type(value) == "integer", "integer subtype")
         return value
-    end) == 10000000000000017LL,
+    end) == 10000000000000017,
     "generic boundary"
 )

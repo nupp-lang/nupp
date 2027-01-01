@@ -177,11 +177,60 @@ position. A lexical fault or EOF ends the array, even if later reads
 ask for a larger ordinal.
 
 [Name IDs](../../../../src/compiler/edit/names.nupp) start at one in
-first-use order. Zero means the token has no name. A dictionary uses
-the entire byte string as a key. The fixed-width keys and work budget
-used for optimization graphs cannot represent arbitrary source names.
+first-use order. Zero means the token has no name. The
+[packed dictionary](../../../../src/compiler/edit/textmap.nupp)
+stores the byte length, complete key and ID in an insertion log.
+A hash match only identifies a candidate. Compare every byte, including
+zeros and the final partial word. Composed and decomposed Unicode
+sequences can therefore have different IDs. Slots contain offsets
+into the log. Growth can move those offsets but preserves every ID.
+The parser keeps the reverse lookup in the token arena.
+
+[Token rows](../../../../src/compiler/edit/tokenrows.nupp) keep four
+integer columns for kind, start, exclusive end and name ID. The byte
+offsets start at zero. A lookup returns the requested row if it exists,
+zero when scanning must continue or the last row if the cursor has
+already reached EOF or a lexical error. Looking ahead cannot add a
+second terminal row. Quoted values and the source text still live in
+the enclosing arena.
 A failed edit discards the new arena. Unchanged dependencies keep their
 own arenas. Neither an ID nor its numeric order carries across edits.
+
+The [scanner edit](../../../../bench/first-edit/lexedits.nupp) changed
+one comparison in `commentEnd`. On the MacBook Pro the parser reused
+699 of 700 token rows. Across nine alternating pairs, the median parse
+took 4.1 ms with reuse and 11.8 ms from scratch. Only the edited
+function needed selection. Undo reused all six fragments on each target.
+
+A separate cold type check of the same 113 modules by the seed took
+213 seconds with structural types, 86 seconds after naming the module
+and workspace records, and 29 seconds with nominal syntax records too.
+These single measurements exclude loading the seed. They measure the
+cost of developing the compiler with the seed.
+
+For a single-buffer edit, the lexer compares the old and new source
+to find an unchanged prefix and suffix. The prefix includes a byte of
+lookahead. Editing the second minus of a comment, for example, can
+change how the first minus is read. Reuse resumes only when the scanner
+reaches an old token boundary with identical bytes left, including
+whitespace and comments. A replacement quote can move that boundary
+or prevent a match entirely.
+
+The new arena copies the unchanged rows and adjusts suffix offsets.
+It remaps each previous name ID on first use, so inserting a word can
+renumber names without changing the original revision. This saves
+scanning, decoding and repeated dictionary probes. Copying rows and
+parsing the edited module still take time proportional to its length.
+
+The parser saves the last byte of each declared signature. The
+[single-buffer path](../../../../src/compiler/edit/modules.nupp)
+compares those signatures and everything between declarations. A
+change from one named type to another with equal width still takes
+the full binding path. A change to whitespace inside a signature also
+takes that path. A comment between the signature and the first
+statement belongs to the body. The binder separately checks the body
+properties that affect the calling convention and the published
+producer summaries.
 
 For scalar infix expressions the parser also builds
 [postorder rows](../../../../src/compiler/edit/postorder.nupp).
@@ -201,8 +250,8 @@ locations stay intact. Type checking and lowering read the bound
 operands in source evaluation order.
 
 The seed still uses integer arrays. Statement and declaration storage,
-mapped 32-bit columns and compilation of these storage modules through
-the new front end remain open.
+mapped 32-bit columns and compilation of the complete token arena
+through the new front end remain open.
 
 On the MacBook Pro, parsing 19 module inputs from the name, immediate,
 literal and sharing fixtures averaged 61.2 ms before token storage and

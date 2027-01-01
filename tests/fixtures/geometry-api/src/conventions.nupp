@@ -7,24 +7,24 @@ import example.geometry.f64
 
 local Vec3, Quat, Mat4, Aabb3 = f64.Vec3, f64.Quat, f64.Mat4, f64.Aabb3
 
-local function near(got: number, want: number, label: string)
+local function near(got: f64, want: f64, label: string)
     assert(math.abs(got - want) <= 1e-15, ("%s: want %.17g, got %.17g"):format(label, want, got))
 end
 
-local function vec(v: f64.Vec3, x: number, y: number, z: number, label: string)
+local function vec(v: f64.Vec3, x: f64, y: f64, z: f64, label: string)
     assert(
         v.x == x and v.y == y and v.z == z,
         ("%s: want (%.17g, %.17g, %.17g), got (%.17g, %.17g, %.17g)"):format(label, x, y, z, v.x, v.y, v.z)
     )
 end
 
-local function vecNear(v: f64.Vec3, x: number, y: number, z: number, label: string)
+local function vecNear(v: f64.Vec3, x: f64, y: f64, z: f64, label: string)
     near(v.x, x, label .. ".x")
     near(v.y, y, label .. ".y")
     near(v.z, z, label .. ".z")
 end
 
-local function nan(x: number): boolean
+local function nan(x: f64): boolean
     return x ~= x
 end
 
@@ -204,7 +204,8 @@ function M.slerpShortestPath()
     const sh = math.sin(h)
     const ch = math.cos(h)
     const close = Quat(0.0, 0.0, sh, ch)
-    for _, t in ipairs({0.21, 0.79}) do
+    const samples: Array<f64> = {0.21, 0.79}
+    for _, t in samples do
         Quat.slerpInto(a, id, close, t)
         const z = a.z
         const angle = 2.0 * math.asin(z)
@@ -242,14 +243,14 @@ function M.precisionFamilies()
     const narrow = f32.Vec3.narrow(wide)
     assert(narrow.x == math.f32.narrow(0.1), "narrowed component")
     const d32, d64 = f32.Vec3.dot(narrow, narrow), f64.Vec3.dot(wide, wide)
-    assert(d32 == math.f32.narrow(d32), "a binary32 result")
+    assert(d32 == (math.f32.narrow(d32) as f64), "a binary32 result")
     assert(d32 ~= d64, "binary32 and binary64 differ")
     const back = f32.Vec3.widen(narrow)
-    assert(back.x == narrow.x and back.x ~= wide.x, "widening is exact")
+    assert(back.x == (narrow.x as f64) and back.x ~= wide.x, "widening is exact")
 end
 
 --- Runs every worked example, in order, and answers how many ran.
-export function run(): integer
+export function run(): i64
     const examples = {
         M.columnMajorTranslation,
         M.productAppliesRightFirst,
@@ -268,7 +269,7 @@ export function run(): integer
         M.bounds,
         M.precisionFamilies
     }
-    for _, example in ipairs(examples) do
+    for _, example in examples do
         example()
     end
 

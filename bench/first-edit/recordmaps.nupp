@@ -6,6 +6,7 @@ import compiler.edit.packedfields
 import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.mapinputs
+import tests.compiler.ir.mapfields
 import tests.compiler.ir.recordmaps
 
 local function report(value: integer, frees: integer): string
@@ -82,6 +83,31 @@ export function run(target: native.Target): nil
     end
     local missing: macho.Probe = {name = recordmaps.LOOKUP, x = 0, y = 0, recordX = {4, 0}, mode = "finish"}
     assert(not pcall(link.update, path .. "_invalid", revision, {missing}, nil))
+    revision = assert(workspace.refresh(work, mapfields.sources()))
+    check(
+        "_direct_miss",
+        {name = recordmaps.LOOKUP, x = 0, y = 8, recordX = {11, 0}, arraysX = {[field] = data}},
+        -19,
+        0
+    )
+    check(
+        "_direct_zero",
+        {name = mapfields.INTERN, x = 0, y = math.mininteger, recordX = {11, 0}, arraysX = {[field] = data}},
+        0,
+        0
+    )
+    check(
+        "_direct_insert",
+        {name = mapfields.INTERN, x = 0, y = 8, recordX = {11, 0}, arraysX = {[field] = data}},
+        11,
+        1
+    )
+    check(
+        "_direct_alias",
+        {name = mapfields.UPDATE, x = 0, y = 0, recordX = {4, 0}, arraysX = {[field] = data}, alias = true},
+        0,
+        0
+    )
     workspace.close(work)
 end
 

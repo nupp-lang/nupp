@@ -1,37 +1,31 @@
 -- Resolve a closed set of source buffers. Names in IR and native slots
 -- are package qualified. Only referenced constant values enter body keys.
-import compiler.edit.arguments
+import compiler.edit.declarationbinding
 import compiler.edit.constantbindings
-import compiler.edit.digitspan
 import compiler.edit.layouts
-import compiler.edit.localmaps
 import compiler.edit.mapruntime
-import compiler.edit.nameguards
-import compiler.edit.nametext
 import compiler.edit.source
-import compiler.edit.statements
-import compiler.edit.infix
 import compiler.edit.tokens
 
 export type Sources = {[string]: string}
 local type Scope = constantbindings.Scope
 
-local type Unit = {
-    helpers: {tokens.Token}?,
-    text: string,
-    syntax: source.Module,
-    public: Scope,
-    requests: {[string]: boolean},
+export record Unit
+    helpers: {tokens.Token}?
+    text: string
+    syntax: source.Module
+    public: Scope
+    requests: {[string]: boolean}
     declarations: {source.Declaration}
-}
+end
 export type Cache = {[string]: Unit}
-export type Resolution = {
-    visited: integer,
-    units: Cache,
-    declarations: {source.Declaration},
-    parsed: {string},
+export record Resolution
+    visited: integer
+    units: Cache
+    declarations: {source.Declaration}
+    parsed: {string}
     bound: {string}
-}
+end
 
 export function equal(a: Sources, b: Sources): boolean
     for path, text in pairs(a) do
@@ -46,618 +40,6 @@ export function equal(a: Sources, b: Sources): boolean
     end
 
     return true
-end
-
--- Keep the parser's tokens for later bindings when imported constants change.
-local function bind(
-    raw: source.Declaration,
-    names: Scope,
-    path: string,
-    requests: {[string]: boolean}
-): source.Declaration
-    local d: source.Declaration = table.clone(raw)
-    d.name = path .. "." .. raw.name
-    d.inputs = table.clone(raw.inputs)
-    local aggregates = arguments.expand(d, names.types)
-    local actions = raw.actions
-    if d.recordMaps then
-        local fields: {[string]: boolean} = {}
-        for name, field in pairs(assert(d.recordFields)) do
-            if field.map then
-                fields[name] = true
-            end
-        end
-        actions = table.clone(actions)
-        if localmaps.lower(d.source, d.parameters, actions, d.body, nil, fields) then
-            d.localMaps = true
-        end
-    end
-    if d.localMaps
-        and (d.arrayResult or d.structResult or d.pairResult or d.optionalResult or d.boolResult or d.textResult)
-    then
-        tokens.reject(d.source, d.first, "expected an i64 return type for a function with local maps")
-    end
-    local body = d.body
-    d.body, d.actions = {}, {}
-    if body[1] and body[1].op == "lookup" then
-        constantbindings.lookup(d, body[1], names)
-        return d
-    end
-    local parameters: {[string]: integer} = {}
-    local records: {[string]: boolean} = {}
-    local recordWidths, recordFields = d.recordWidths, d.recordFields
-    local mask, byteMask = d.arrayMask or 0, d.byteMask or 0
-    local bytes: {[string]: boolean} = {}
-    for i, p in ipairs(d.parameters) do
-        local bit = 1 << (i - 1)
-        parameters[p] = bit
-        if byteMask & bit ~= 0 then
-            bytes[p] = true
-        end
-        if recordWidths and recordWidths[i] then
-            records[p] = true
-        end
-    end
-
-    local locals: {[string]: string} = {}
-    local ownedKeys: {[string]: string} = {}
-
-    local function arrayParameter(name: string): boolean
-        local field = recordFields and recordFields[name]
-        if field and field.array and not field.map then
-            field.borrowed = true
-            return true
-        end
-
-        return (parameters[name] or 0) & mask ~= 0
-    end
-
-    local function array(name: string): boolean
-        return locals[name] == "array" or arrayParameter(name)
-    end
-
-    local function checkReturn(t: tokens.Token): nil
-        local field = recordFields and recordFields[t.text]
-        if field and field.flag and not d.boolResult then
-            tokens.reject(d.source, t.at, "cannot use a boolean field as an integer")
-        elseif field and field.array then
-            tokens.reject(d.source, t.at, "expected a local borrow of the array field")
-        end
-    end
-
-    local function resolveScalar(t: tokens.IndexOperand): string
-        local length = t.text:sub(1, 1) == "#" and t.text:sub(2) or nil
-        if length and nameguards.qualified(length) then
-            local prefix = nametext.head(length)
-            local literal = names.strings[length]
-            if literal ~= nil and not locals[prefix] and not parameters[prefix] then
-                local size = tostring(#literal)
-                d.inputs[#d.inputs + 1] = t.text .. "=" .. size
-                return size
-            end
-            if locals[length] == "ownedRecord"
-                or not locals[length] and not arrayParameter(length) and not (d.generic and length == d.parameters[1])
-            then
-                tokens.reject(d.source, t.at, "unknown array " .. length)
-            end
-
-            return t.text
-        end
-        local root = nametext.prefix(t.text) or ""
-        if locals[root] == "ownedRecord" then
-            if locals[t.text] ~= "ownedField" then
-                tokens.reject(d.source, t.at, "expected a declared owned record field")
-            end
-            return t.text
-        end
-        if records[root] then
-            local field = recordFields and recordFields[t.text]
-            if not field then
-                tokens.reject(d.source, t.at, "expected a declared record field, got " .. t.text)
-            end
-            if field.array then
-                field.borrowed = true
-            end
-            return t.text
-        end
-        if locals[root] and nameguards.nested(t.text) then
-            tokens.reject(d.source, t.at, "expected a borrowed record field, got " .. t.text)
-        end
-        if locals[root] or parameters[t.text] or digitspan.decimal(t.text, 0) >= 0 then
-            return t.text
-        end
-        local head = nametext.head(t.text)
-        if aggregates and aggregates[head] then
-            tokens.reject(d.source, t.at, "expected a declared struct field, got " .. t.text)
-        end
-        local value = names.constants[t.text]
-        if value == nil or parameters[head] then
-            tokens.reject(d.source, t.at, "unknown integer " .. t.text)
-        end
-        source.integerValue(d.source, {text = value, at = t.at})
-        d.inputs[#d.inputs + 1] = t.text .. "=" .. value
-
-        return value
-    end
-
-    local function checkConversion(kind: string, position: integer): nil
-        if parameters[kind]
-            or locals[kind]
-            or names.functions[kind]
-            or names.constants[kind]
-            or names.strings[kind]
-            or names.generics[kind]
-            or names.maps[kind]
-        then
-            tokens.reject(d.source, position, kind .. " conversion is shadowed by a local value")
-        end
-    end
-
-    local function resolveOperand(t: tokens.Token): tokens.Token
-        if t.internal and locals[t.text] then
-            return t
-        end
-        if t.widenByte then
-            checkConversion("i64", t.at)
-        end
-        local index = t.index
-        if index then
-            local root = index.path
-            if locals[root] == "ownedRecord" or not locals[root] and not arrayParameter(root) then
-                tokens.reject(d.source, t.at, "unknown array " .. root)
-            end
-            local left = resolveScalar(index.left)
-            local right = index.right
-            local value = right and resolveScalar(right)
-            if left == index.left.text and (not right or value == right.text) then
-                return t
-            end
-            local copy: tokens.Token = table.clone(t)
-            local subscript: tokens.Index = table.clone(index)
-            copy.index = subscript
-            subscript.left = {text = left, at = index.left.at}
-            if right then
-                subscript.right = {text = assert(value), at = right.at}
-            end
-
-            return copy
-        end
-        local value = resolveScalar({text = t.text, at = t.at})
-        if value == t.text then
-            return t
-        end
-
-        return {at = t.at, text = value}
-    end
-
-    local function resolve(t: tokens.Token): tokens.Token
-        local terms = t.infix
-        if not terms then
-            return resolveOperand(t)
-        end
-        -- Bind only changed operands. A different revision can resolve
-        -- the same syntax against different imported constants.
-        local overrides: {[integer]: tokens.Term}? = nil
-        for id = terms.first, terms.last do
-            if terms.syntax.nodes.children[id] == 0 then
-                local operand = tokens.term(terms, id)
-                local bound = resolveOperand(operand)
-                if bound ~= operand then
-                    if not overrides then
-                        local prior = terms.overrides
-                        overrides = prior and table.clone(prior) or {}
-                    end
-                    overrides[id] = bound
-                end
-            end
-        end
-        if not overrides then
-            return t
-        end
-        local copy: tokens.Token = table.clone(t)
-        copy.infix = {syntax = terms.syntax, first = terms.first, last = terms.last, overrides = overrides}
-
-        return copy
-    end
-
-    local function bindStructItems(items: {tokens.StructItem}, at: integer): {tokens.StructItem}
-        if d.managedResult then
-            return items
-        end
-        arguments.checkStructItems(d, items, at)
-        local resolved: {tokens.StructItem} = {}
-        for i, item in ipairs(items) do
-            resolved[i] = {key = item.key, value = resolve(item.value)}
-        end
-
-        return resolved
-    end
-
-    local function call(t: tokens.Token, action: statements.Action?): tokens.Token
-        local root = nametext.head(t.text)
-        if not (action and action.mapHelper) and (records[root] or aggregates and aggregates[root]) then
-            tokens.reject(d.source, t.at, "cannot call an aggregate parameter")
-        end
-        if action and action.decode then
-            local target = action.args[2].left
-            if not bytes[target.text] then
-                tokens.reject(d.source, target.at, "expected an Array<u8> decoder destination")
-            end
-        end
-        if action and action.wordPair then
-            local first = action.args[1]
-            local input = not first.left.index and not first.left.widenByte and statements.arrayName(first)
-            if not input or not array(input) or bytes[input] or d.byteSpan and input == d.parameters[1] then
-                tokens.reject(d.source, first.left.at, "expected an Array<i64> argument for a word pair call")
-            end
-            if action.mapHelper then
-                -- Only compiler-generated calls can name the implicit dependency.
-                return t
-            end
-        end
-        if action and action.byteCall then
-            local first = action.args[1]
-            local input = not first.left.index and not first.left.widenByte and statements.arrayName(first)
-            if input and bytes[input] then
-                local second = action.args[2]
-                local buffer = not second.left.index and not second.left.widenByte and statements.arrayName(second)
-                if buffer and (bytes[buffer] or d.byteSpan and buffer == d.parameters[1]) then
-                    tokens.reject(d.source, second.left.at, "expected an i64 or Array<i64> argument")
-                end
-            end
-        end
-        local generic = names.generics[t.text]
-        if generic and not parameters[root] and not locals[root] then
-            if d.structured and #d.parameters + (d.byteSpan and 1 or 0) > 2 then
-                tokens.reject(d.source, t.at, "a wide scalar graph cannot forward a frame to a span helper")
-            end
-            if not action or action.kind ~= "bind" or action.unpack or action.byteCall or action.scan then
-                tokens.reject(d.source, t.at, "expected a borrowed span call in a local binding")
-            end
-            local argument = action.args[1].left
-            if not array(argument.text) or bytes[argument.text] then
-                tokens.reject(d.source, argument.at, "expected an Array<i64> argument for Span")
-            end
-            action.span = true
-            requests[generic] = true
-
-            return {text = generic .. "<i64>", at = t.at}
-        end
-        -- Array<u8> coerces to a read-only Span<u8> for a synchronous
-        -- reader. Check its complete result and parameter shape in session.
-        if action and action.kind == "bind" and not action.unpack and #action.args == 1 then
-            local arg = action.args[1]
-            if arg.op == "" and not arg.left.bracket and bytes[arg.left.text] then
-                action.byteView = true
-            end
-        end
-        local fn = names.functions[t.text]
-        if fn == nil or parameters[root] or locals[root] then
-            tokens.reject(d.source, t.at, "unknown function " .. t.text)
-        end
-
-        local result = names.arrayProducers[fn]
-        local record = names.recordProducers[fn]
-        if record then
-            local managed = record.managed
-            local empty = managed and managed.child == 0
-            if not action
-                or action.kind ~= (empty and "arrayCall" or "bind")
-                or empty and action.byteArray ~= nil
-                or action.scalar
-                or action.unpack
-                or action.scan
-                or action.byteView
-                or #action.args ~= (empty and 0 or managed and 2 or 1)
-            then
-                tokens.reject(d.source, t.at, "expected an inferred local binding for the owned record")
-            end
-            if empty then
-                action.managedResult = managed
-            elseif managed then
-                local child, flag = action.args[1], action.args[2]
-                if statements.arrayName(child) == nil
-                    or child.left.index
-                    or child.left.infix
-                    or child.left.widenByte
-                    or ownedKeys[child.left.text] ~= managed.key
-                then
-                    tokens.reject(
-                        d.source,
-                        child.left.at,
-                        "expected an owned child record of the constructor's nominal type"
-                    )
-                end
-                if flag.op ~= "" or flag.left.text ~= "true" and flag.left.text ~= "false" then
-                    tokens.reject(
-                        d.source,
-                        flag.left.at,
-                        "expected a boolean literal for the managed record constructor"
-                    )
-                end
-                action.managedResult, action.byteCall = managed, nil
-            end
-            action.kind, action.recordResult, action.recordSize = "arrayCall", record.key, record.width
-            action.fields = record.fields
-            d.structured = true
-        elseif result == "bytes-pair" then
-            if not action or action.kind ~= "bind" or not action.unpack or action.scan or #action.args ~= 1 then
-                tokens.reject(d.source, t.at, "expected a two-local binding for the bytes pair")
-            end
-            action.kind, action.byteArray, action.immutable = "arrayCall", true, true
-        elseif action and action.kind == "arrayCall" and #action.args == 0 then
-            if not result or action.byteArray ~= nil and action.byteArray ~= (result == "u8") then
-                tokens.reject(d.source, t.at, "expected a nullary producer of the declared array type")
-            end
-            action.byteArray = result == "u8"
-        end
-
-        return {text = fn, at = t.at}
-    end
-
-    local function bindRange(first: integer, finish: integer): nil
-        local added: {string} = {}
-
-        local function bindExtra(extra: tokens.Token): nil
-            if parameters[extra.text] or locals[extra.text] then
-                tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
-            end
-            added[#added + 1], locals[extra.text] = extra.text, "value"
-        end
-
-        local i = first
-        while i < finish do
-            local action: statements.Action = table.clone(actions[i])
-            d.actions[i] = action
-            local region = action.region
-            if region then
-                local test: infix.Expression = table.clone(region.test)
-                if test.op == "predicate" then
-                    local target = call(assert(action.callee), action)
-                    action.callee = target
-                    test.left, test.right = target, target
-                    action.args = {}
-                    for j, original in ipairs(actions[i].args) do
-                        local operand: infix.Expression = table.clone(original)
-                        operand.left = resolve(operand.left)
-                        if operand.op ~= "" then
-                            operand.right = resolve(operand.right)
-                        end
-                        action.args[j] = operand
-                    end
-                else
-                    test.left = resolve(test.left)
-                    if test.op ~= "nil" then
-                        test.right = resolve(test.right)
-                    elseif locals[test.left.text] ~= "presence" then
-                        tokens.reject(d.source, test.left.at, "expected a pending decoder result for a nil test")
-                    end
-                end
-                action.region = statements.bindRegion(region, test, resolve)
-                bindRange(i + 1, region.alternate)
-                bindRange(region.alternate, region.finish)
-                i = region.finish
-            else
-                if recordWidths and action.kind == "yield" then
-                    tokens.reject(d.source, action.key.at, "borrowed record parameters require a synchronous function")
-                elseif action.kind == "assert" and records[action.key.text] then
-                    tokens.reject(d.source, action.key.at, "cannot call a borrowed record parameter")
-                end
-                local ctor = action.constructor
-                if ctor then
-                    local ref = names.types[ctor.text]
-                    local prefix = nametext.head(ctor.text)
-                    if not ref
-                        or (ref.kind ~= "record" and ref.kind ~= "struct")
-                        or locals[prefix]
-                        or parameters[prefix]
-                    then
-                        tokens.reject(d.source, ctor.at, "unknown constructor " .. ctor.text)
-                    end
-                    if #ref.fields ~= #action.fields then
-                        tokens.reject(d.source, ctor.at, "wrong field count for " .. ctor.text)
-                    end
-                    for j, field in ipairs(ref.fields) do
-                        if action.fields[j] ~= field then
-                            tokens.reject(d.source, ctor.at, "expected field " .. field .. " in " .. ctor.text)
-                        end
-                        if ref.types[j] ~= "i64" then
-                            tokens.reject(d.source, ctor.at, "only i64 field initializers are supported")
-                        end
-                    end
-                    action.kind = ref.kind
-                    d.inputs[#d.inputs + 1] = ref.key
-                end
-                local annotation = action.arrayType
-                if annotation then
-                    action.byteArray = arguments.bindArrayAnnotation(d, names.types, annotation)
-                    action.arrayType = nil
-                end
-                local callee = action.callee
-                if callee then
-                    action.callee = call(callee, action)
-                end
-                local target = nametext.prefix(action.key.text) or ""
-                if statements.arrayMethod(action.kind) and target ~= action.key.text then
-                    if not arrayParameter(action.key.text) then
-                        tokens.reject(d.source, action.key.at, "expected an array field")
-                    end
-                elseif action.key.index
-                    or action.kind == "write" and (records[target] or locals[target] == "ownedRecord")
-                then
-                    action.key = resolve(action.key)
-                elseif action.kind == "write" and action.key.text ~= target then
-                    if not locals[target] or nameguards.nested(action.key.text) then
-                        tokens.reject(d.source, action.key.at, "expected a writable field, got " .. action.key.text)
-                    end
-                end
-                action.args = {}
-                for j, original in ipairs(actions[i].args) do
-                    local arg: infix.Expression = table.clone(original)
-                    action.args[j] = arg
-                    if action.kind == "return" then
-                        checkReturn(arg.left)
-                    end
-                    if arg.narrowAt then
-                        checkConversion("u8", arg.narrowAt)
-                    end
-                    local borrowed = d.recordArguments
-                    if action.kind == "bind"
-                        and j == 1
-                        and callee
-                        and not action.unpack
-                        and (#actions[i].args == 1 or #actions[i].args == 5)
-                        and arg.op == ""
-                        and not arg.left.index
-                        and not arg.left.infix
-                        and not arg.left.widenByte
-                        and locals[arg.left.text] == "ownedRecord"
-                    then
-                        action.recordCall, action.ownedRecordCall = true, true
-                    elseif borrowed
-                        and action.kind == "bind"
-                        and callee
-                        and not action.unpack
-                        and j == 1
-                        and (#actions[i].args == 1 or #actions[i].args == 5)
-                        and arg.op == ""
-                        and not arg.left.index
-                        and not arg.left.infix
-                        and not arg.left.widenByte
-                        and borrowed[arg.left.text]
-                    then
-                        action.recordCall = true
-                    elseif not action.managedResult then
-                        arg.left = resolve(arg.left)
-                    end
-                    if arg.op ~= "" then
-                        arg.right = resolve(arg.right)
-                    end
-                end
-                if action.second then
-                    action.second = resolve(action.second)
-                end
-                local items = action.structItems
-                if items then
-                    action.structItems = bindStructItems(items, action.key.at)
-                end
-                local miss = action.scanMiss
-                local extra = action.unpack
-                if miss then
-                    if extra then
-                        bindExtra(extra)
-                    end
-                    local first = miss.first and table.clone(miss.first)
-                    if first then
-                        first.left = resolve(first.left)
-                        first.right = first.op == "" and first.left or resolve(first.right)
-                    end
-                    local second = miss.second
-                    action.scanMiss = {first = first, second = second and resolve(second) or nil, at = miss.at}
-                end
-                local kind = action.kind
-                local ownedArray = kind == "list" or kind == "arrayCall"
-                if kind == "bind" or kind == "alias" or ownedArray or kind == "struct" or kind == "record" then
-                    if records[action.key.text] then
-                        tokens.reject(d.source, action.key.at, "cannot shadow a borrowed record parameter")
-                    end
-                    if kind == "arrayCall" and extra and (parameters[action.key.text] or locals[action.key.text]) then
-                        tokens.reject(d.source, action.key.at, "duplicate local " .. action.key.text)
-                    end
-                    added[#added + 1] = action.key.text
-                    local alias = (kind == "bind" or kind == "alias")
-                        and not callee
-                        and not action.scalar
-                        and action.args[1].op == ""
-                        and (array(action.args[1].left.text) or source.recordArrayField(d, action.args[1].left) ~= nil)
-                    locals[action.key.text] = action.recordResult and "ownedRecord"
-                        or (ownedArray or alias) and "array"
-                        or action.decode and not miss and "presence"
-                        or "value"
-                    if action.recordResult then
-                        ownedKeys[action.key.text] = action.recordResult
-                        local managed = action.managedResult
-                        local hidden = managed and tokens.hiddenFields(managed) or 0
-                        for i, member in ipairs(action.fields) do
-                            if hidden & (1 << (i - 1)) == 0 then
-                                local field = action.key.text .. "." .. member
-                                locals[field] = "ownedField"
-                                added[#added + 1] = field
-                            end
-                        end
-                    end
-                    if ownedArray and action.byteArray or alias and bytes[action.args[1].left.text] then
-                        bytes[action.key.text] = true
-                    end
-                end
-                if extra and not miss then
-                    bindExtra(extra)
-                end
-                i += 1
-            end
-        end
-        if first > 1 then
-            for _, key in ipairs(added) do
-                locals[key], bytes[key], ownedKeys[key] = nil, nil, nil
-            end
-        end
-    end
-
-    local function bindText(t: tokens.Token): tokens.Token
-        if t.literal ~= nil then
-            return t
-        end
-        local prefix = nametext.prefix(t.text) or ""
-        local value = names.strings[t.text]
-        if value == nil or t.index or locals[prefix] or parameters[prefix] then
-            tokens.reject(d.source, t.at, "expected a string constant, got " .. t.text)
-        end
-        d.inputs[#d.inputs + 1] = t.text .. "=" .. tostring(#value) .. ":" .. value
-
-        return {text = t.text, at = t.at, literal = value}
-    end
-
-    bindRange(1, #actions + 1)
-    for i, statement in ipairs(body) do
-        local s: tokens.Statement = table.clone(statement)
-        d.body[i] = s
-        if s.op == "call" then
-            s.left = call(s.left)
-        elseif s.op == "forwardBytes" or s.op == "forwardWords" then
-            s.left, s.right = call(s.left), resolve(s.right)
-            if s.op == "forwardWords" then
-                s.arguments = {resolve(s.arguments[1])}
-            end
-        elseif s.structItems then
-            s.structItems = bindStructItems(s.structItems, s.left.at)
-        elseif s.op == "slice" then
-            s.arguments = {resolve(s.arguments[1]), resolve(s.arguments[2])}
-        elseif s.op == "publish" or s.op == "digest" then
-            checkConversion("bytes", s.left.at)
-        elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then
-            if not d.optionalResult and not d.nilResult then
-                tokens.reject(d.source, s.left.at, "nil requires an optional result")
-            end
-        elseif s.op == "return" and d.textResult then
-            s.left = bindText(s.left)
-            s.right = s.left
-        elseif d.textInput and s.op ~= "return" then
-            s.right = bindText(s.right)
-        else
-            if s.op == "return" then
-                checkReturn(s.left)
-            end
-            s.left = resolve(s.left)
-            if s.op ~= "return" then
-                s.right = resolve(s.right)
-            end
-        end
-        if s.second then
-            s.second = resolve(s.second)
-        end
-    end
-
-    return d
 end
 
 local function bindModule(path: string, text: string, syntax: source.Module, units: Cache, old: Unit?): Unit
@@ -684,12 +66,23 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
 
     for i, raw in ipairs(syntax.functions) do
         constantsBefore(raw.first)
-        local d = bind(raw, names, path, requests)
+        local d = declarationbinding.bind(raw, names, path, requests)
         declarations[i] = d
         local visible = raw.generic and names.generics or names.functions
         visible[raw.name] = d.name
         local result = d.arrayResult
-        local producer = d.pairResult and not d.optionalResult and result == "bytes" and "bytes-pair"
+        -- Only a checked, effect-free conversion of the sole argument can
+        -- be substituted at a caller. This fact is part of the public API.
+        local conversion = d.body[1]
+        local copy = result == "bytes"
+            and #d.parameters == 1
+            and d.byteMask == 1
+            and #d.actions == 0
+            and #d.body == 1
+            and conversion.op == "publish"
+            and conversion.arguments[1].text == d.parameters[1]
+        local producer = copy and "byte-copy"
+            or d.pairResult and not d.optionalResult and result == "bytes" and "bytes-pair"
             or #d.parameters == 0 and not d.recordResult and result
             or nil
         if producer then
@@ -732,14 +125,14 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         public = old.public
     end
 
-    return {
+    return Unit(
         text = text,
         syntax = syntax,
         public = public,
         declarations = declarations,
         requests = requests,
         helpers = mapruntime.uses(declarations)
-    }
+    )
 end
 
 -- Merge demand across reachable callers, including cached callers. Emit
@@ -770,12 +163,12 @@ end
 
 -- A full traversal can still consume the parse and binding if selection
 -- discovers that a caller needs to be reconsidered.
-export type Edit = {
-    path: string,
-    syntax: source.Module,
-    unit: Unit?,
+export record Edit
+    path: string
+    syntax: source.Module
+    unit: Unit?
     changes: {source.Declaration}?
-}
+end
 
 local function sameOutline(old: Unit, text: string, syntax: source.Module): boolean
     if #old.declarations ~= #syntax.functions then
@@ -784,35 +177,17 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
     local left, right = 1, 1
     for i, d in ipairs(syntax.functions) do
         local before = old.syntax.functions[i]
-        -- Everything between functions, including imports, layouts and
-        -- constant declarations, must match the last completed revision.
-        if old.text:sub(left, before.first - 1) ~= text:sub(right, d.first - 1)
-            or before.name ~= d.name
-            or before.public ~= d.public
+        -- Compare the complete declared signature, including nominal
+        -- types, alongside the imports and declarations between bodies.
+        -- The calling convention can also depend on the body itself.
+        if old.text:sub(left, before.signatureEnd) ~= text:sub(right, d.signatureEnd)
             or before.generic
             or d.generic
-            or before.noraise ~= d.noraise
-            or before.boolMask ~= d.boolMask
-            or before.boolResult ~= d.boolResult
-            or before.optionalResult ~= d.optionalResult
-            or before.arrayResult ~= d.arrayResult
             or before.digest ~= d.digest
-            or before.pairResult ~= d.pairResult
             or before.textSlice ~= d.textSlice
-            or before.textInput ~= d.textInput
-            or before.textResult ~= d.textResult
-            or before.byteSpan ~= d.byteSpan
-            or before.arrayMask ~= d.arrayMask
-            or before.wordMapMask ~= d.wordMapMask
-            or before.byteMask ~= d.byteMask
-            or #before.parameters ~= #d.parameters
+            or before.textReader ~= d.textReader
         then
             return false
-        end
-        for j, name in ipairs(d.parameters) do
-            if name ~= before.parameters[j] then
-                return false
-            end
         end
         left, right = before.first + #before.text, d.first + #d.text
     end
@@ -822,8 +197,8 @@ end
 
 export function prepareEdit(path: string, text: string, previous: Cache): Edit
     local old = assert(previous[path])
-    local syntax = source.parseModule(text)
-    local edit: Edit = {path = path, syntax = syntax}
+    local syntax = source.parseModule(text, old.syntax.arena)
+    local edit = Edit(path = path, syntax = syntax)
     if not sameOutline(old, text, syntax) then
         return edit
     end
@@ -836,7 +211,7 @@ export function prepareEdit(path: string, text: string, previous: Cache): Edit
         mapruntime.check(text, helpers, assert(previous[mapruntime.PATH]).declarations)
     end
     edit.unit = unit
-    if next(old.requests) or next(unit.requests) then
+    if old.public ~= unit.public or next(old.requests) or next(unit.requests) then
         return edit
     end
     local changes: {source.Declaration} = {}
@@ -872,7 +247,7 @@ export function stage(
     checkpoint: (function(): nil)?,
     edit: Edit?
 ): Resolution
-    local result: Resolution = {visited = 0, units = {}, declarations = {}, parsed = {}, bound = {}}
+    local result = Resolution(visited = 0, units = {}, declarations = {}, parsed = {}, bound = {})
     local loading: {[string]: boolean} = {}
 
     local function visit(path: string): Scope

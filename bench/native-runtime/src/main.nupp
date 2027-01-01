@@ -14,25 +14,25 @@ const LARGE_HTTP_BYTES = 4 * 1024 * 1024
 
 -- The Windows bridge maps getpid to GetCurrentProcessId, so the resource
 -- probe sees the same process that PowerShell started.
-cdef function getpid(): int32
+cdef function getpid(): i32
 
-local function nativeProcessId(): integer
+local function nativeProcessId(): i64
     local processId = getpid()
     if processId < 1 then
         error("native runtime benchmark received an invalid process ID")
     end
 
-    return processId
+    return i64(processId)
 end
 
-local function median(values: {number}): number
-    table.sort(values)
+local function median(values: Array<f64>): f64
+    values:sort()
 
-    return values[assert(math.tointeger(math.ceil(#values / 2)))] as number
+    return values[(#values - 1) // 2]
 end
 
-local function readExactly(exclusive stream: net.Stream, wanted: integer): nil
-    local received: integer = 0
+local function readExactly(exclusive stream: net.Stream, wanted: i64): nil
+    local received: i64 = 0
     while received < wanted do
         const chunk, why = stream:read(wanted - received)
         if chunk == nil then
@@ -41,19 +41,19 @@ local function readExactly(exclusive stream: net.Stream, wanted: integer): nil
         if #chunk == 0 then
             error("network peer ended before the expected bytes arrived")
         end
-        received = received + (#chunk as integer)
+        received = received + #chunk
     end
 end
 
-local function networkLatency(): number
+local function networkLatency(): f64
     local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
     local client = assert(net.connect({host = "127.0.0.1", port = listener:port(), sendhighwater = CHUNK_BYTES}))
     local served = assert(listener:accept())
     assert(client:setnodelay(true))
     assert(served:setnodelay(true))
-    local samples: {number} = {}
+    local samples: Array<f64> = {}
     for sample = 1, SAMPLES + WARMUPS do
-        const started = os.monotonic()
+        const started = f64(os.monotonic())
         for _ = 1, NET_LATENCY_ROUNDS do
             assert(client:write("q"))
             readExactly(served, 1)
@@ -61,7 +61,7 @@ local function networkLatency(): number
             readExactly(client, 1)
         end
         if sample > WARMUPS then
-            samples[#samples + 1] = os.monotonic() - started
+            samples:push(f64(os.monotonic()) - started)
         end
     end
     served:close()
@@ -71,23 +71,23 @@ local function networkLatency(): number
     return median(samples) * 1000 / NET_LATENCY_ROUNDS
 end
 
-local function networkThroughput(): number
+local function networkThroughput(): f64
     local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
     local client = assert(net.connect({host = "127.0.0.1", port = listener:port(), sendhighwater = CHUNK_BYTES}))
     local served = assert(listener:accept())
-    const first = ("abcdefgh"):rep(CHUNK_BYTES / 8)
-    const second = ("hgfedcba"):rep(CHUNK_BYTES / 8)
-    local samples: {number} = {}
+    const first = ("abcdefgh"):rep(CHUNK_BYTES // 8)
+    const second = ("hgfedcba"):rep(CHUNK_BYTES // 8)
+    local samples: Array<f64> = {}
     for sample = 1, SAMPLES + WARMUPS do
-        const started = os.monotonic()
+        const started = f64(os.monotonic())
         for chunk = 1, NET_THROUGHPUT_CHUNKS do
             const payload = chunk % 2 == 0 and first or second
             assert(client:write(payload))
-            readExactly(served, #payload as integer)
+            readExactly(served, #payload)
         end
-        const elapsed = os.monotonic() - started
+        const elapsed = f64(os.monotonic()) - started
         if sample > WARMUPS then
-            samples[#samples + 1] = CHUNK_BYTES * NET_THROUGHPUT_CHUNKS / elapsed / 1048.576
+            samples:push(CHUNK_BYTES * NET_THROUGHPUT_CHUNKS / elapsed / 1048.576)
         end
     end
     served:close()
@@ -97,34 +97,34 @@ local function networkThroughput(): number
     return median(samples)
 end
 
-local function httpPort(): integer
-    const port = tonumber(os.getenv("NUPP_BENCH_HTTP_PORT") or "")
+local function httpPort(): i64
+    const port = math.tointeger(tonumber(os.getenv("NUPP_BENCH_HTTP_PORT") or ""))
     if port == nil then
         error("NUPP_BENCH_HTTP_PORT is required")
     end
 
-    return port as integer
+    return port
 end
 
-local function netPort(): integer
-    const port = tonumber(os.getenv("NUPP_BENCH_NET_PORT") or "")
+local function netPort(): i64
+    const port = math.tointeger(tonumber(os.getenv("NUPP_BENCH_NET_PORT") or ""))
     if port == nil then
         error("NUPP_BENCH_NET_PORT is required")
     end
 
-    return port as integer
+    return port
 end
 
-local function httpLatency(port: integer): number
+local function httpLatency(port: i64): f64
     local client = http.Client.create({proxy = "", maxconnections = 1, maxconnectionsperhost = 1})
     const target = assert(uri.URI.of(("http://127.0.0.1:%d/small"):format(port)))
-    local samples: {number} = {}
+    local samples: Array<f64> = {}
     for sample = 1, SAMPLES + WARMUPS do
-        const started = os.monotonic()
+        const started = f64(os.monotonic())
         for _ = 1, HTTP_LATENCY_REQUESTS do
             local request = http.Request(url = target)
             local response = assert(client:send(request))
-            local received: integer = 0
+            local received: i64 = 0
             while true do
                 const chunk, why = response.body:read(CHUNK_BYTES)
                 if chunk == nil then
@@ -133,7 +133,7 @@ local function httpLatency(port: integer): number
                 if #chunk == 0 then
                     break
                 end
-                received = received + (#chunk as integer)
+                received = received + #chunk
             end
             if received ~= 64 then
                 error("small HTTP response had the wrong length")
@@ -141,7 +141,7 @@ local function httpLatency(port: integer): number
             response:close()
         end
         if sample > WARMUPS then
-            samples[#samples + 1] = os.monotonic() - started
+            samples:push(f64(os.monotonic()) - started)
         end
     end
     client:close()
@@ -149,16 +149,16 @@ local function httpLatency(port: integer): number
     return median(samples) * 1000 / HTTP_LATENCY_REQUESTS
 end
 
-local function httpThroughput(port: integer): number
+local function httpThroughput(port: i64): f64
     local client = http.Client.create({proxy = "", maxconnections = 1, maxconnectionsperhost = 1})
     const target = assert(uri.URI.of(("http://127.0.0.1:%d/large"):format(port)))
-    local samples: {number} = {}
+    local samples: Array<f64> = {}
     for sample = 1, SAMPLES + WARMUPS do
-        const started = os.monotonic()
+        const started = f64(os.monotonic())
         for _ = 1, HTTP_THROUGHPUT_REQUESTS do
             local request = http.Request(url = target)
             local response = assert(client:send(request))
-            local received: integer = 0
+            local received: i64 = 0
             while true do
                 const chunk, why = response.body:read(CHUNK_BYTES)
                 if chunk == nil then
@@ -167,16 +167,16 @@ local function httpThroughput(port: integer): number
                 if #chunk == 0 then
                     break
                 end
-                received = received + (#chunk as integer)
+                received = received + #chunk
             end
             if received ~= LARGE_HTTP_BYTES then
                 error("large HTTP response had the wrong length")
             end
             response:close()
         end
-        const elapsed = os.monotonic() - started
+        const elapsed = f64(os.monotonic()) - started
         if sample > WARMUPS then
-            samples[#samples + 1] = LARGE_HTTP_BYTES * HTTP_THROUGHPUT_REQUESTS / elapsed / 1048.576
+            samples:push(LARGE_HTTP_BYTES * HTTP_THROUGHPUT_REQUESTS / elapsed / 1048.576)
         end
     end
     client:close()
@@ -189,7 +189,7 @@ local function netSlowReader(): never
     local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
     local client = assert(net.connect({host = "127.0.0.1", port = listener:port(), sendhighwater = CHUNK_BYTES}))
     local served = assert(listener:accept())
-    const payload = ("abcdefgh"):rep(CHUNK_BYTES / 8)
+    const payload = ("abcdefgh"):rep(CHUNK_BYTES // 8)
     print("READY net-slow-reader")
     while true do
         assert(client:write(payload))
@@ -200,7 +200,7 @@ local function netSlowReader(): never
     error("unreachable")
 end
 
-local function netSlowWriter(port: integer): never
+local function netSlowWriter(port: i64): never
     io.stdout:setvbuf("no")
     local stream = assert(net.connect({host = "127.0.0.1", port = port, receiveHighWater = CHUNK_BYTES}))
     local reader = stream:asreader()
@@ -219,7 +219,7 @@ local function netSlowWriter(port: integer): never
     error("unreachable")
 end
 
-local function httpSlowReader(port: integer): nil
+local function httpSlowReader(port: i64): nil
     io.stdout:setvbuf("no")
     local client = http.Client.create({proxy = "", maxconnections = 1, maxconnectionsperhost = 1})
     local request = http.Request(url = assert(uri.URI.of(("http://127.0.0.1:%d/slow-reader"):format(port))))
@@ -230,7 +230,7 @@ local function httpSlowReader(port: integer): nil
     client:close()
 end
 
-local function httpSlowWriter(port: integer): nil
+local function httpSlowWriter(port: i64): nil
     io.stdout:setvbuf("no")
     local client = http.Client.create({proxy = "", maxconnections = 1, maxconnectionsperhost = 1})
     local request = http.Request(url = assert(uri.URI.of(("http://127.0.0.1:%d/slow-writer"):format(port))))
@@ -252,7 +252,7 @@ end
 io.stdout:setvbuf("no")
 print(("NUPP_BENCH_PID %d"):format(nativeProcessId()))
 
-const mode = io.cli.args[1] or "benchmark"
+const mode = io.cli.args[0] or "benchmark"
 if mode == "net-slow-reader" then
     netSlowReader()
 elseif mode == "net-slow-writer" then

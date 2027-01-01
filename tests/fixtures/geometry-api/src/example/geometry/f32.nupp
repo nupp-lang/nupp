@@ -7,36 +7,36 @@
 import example.geometry.f64
 
 export struct Vec2
-    x: float32
-    y: float32
+    x: f32
+    y: f32
 end
 
 export struct Vec3
-    x: float32
-    y: float32
-    z: float32
+    x: f32
+    y: f32
+    z: f32
 end
 
 export struct Vec4
-    x: float32
-    y: float32
-    z: float32
-    w: float32
+    x: f32
+    y: f32
+    z: f32
+    w: f32
 end
 
 export struct Quat
-    x: float32
-    y: float32
-    z: float32
-    w: float32
+    x: f32
+    y: f32
+    z: f32
+    w: f32
 end
 
 export struct Mat3
-    m: float32[9]
+    m: f32[9]
 end
 
 export struct Mat4
-    m: float32[16]
+    m: f32[16]
 end
 
 export struct Transform3
@@ -64,8 +64,8 @@ function Vec3.addInto(exclusive out: Vec3, borrows a: Vec3, borrows b: Vec3): ni
 end
 
 --- Rounds each product and each sum: `(a.x * b.x + a.y * b.y) + a.z * b.z`.
-function Vec3.dot(borrows a: Vec3, borrows b: Vec3): number
-    return math.f32.add(math.f32.add(math.f32.mul(a.x, b.x), math.f32.mul(a.y, b.y)), math.f32.mul(a.z, b.z))
+function Vec3.dot(borrows a: Vec3, borrows b: Vec3): f64
+    return math.f32.add(math.f32.add(math.f32.mul(a.x, b.x), math.f32.mul(a.y, b.y)), math.f32.mul(a.z, b.z)) as f64
 end
 
 function Vec3.cross(borrows a: Vec3, borrows b: Vec3): Vec3
@@ -84,5 +84,5 @@ end
 
 --- The explicit conversion to the f64 family, which is exact.
 function Vec3.widen(borrows v: Vec3): f64.Vec3
-    return f64.Vec3(v.x, v.y, v.z)
+    return f64.Vec3(v.x as f64, v.y as f64, v.z as f64)
 end

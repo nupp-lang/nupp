@@ -62,6 +62,76 @@ local function frameWord(arm: boolean, index: integer, reg: integer, read: boole
         or byte(x64fields.rex(reg, 2), read and 0x8b or 0x89, 0x40 | modrm(reg, 2), index * 8)
 end
 
+export function recordWord(arm: boolean, read: boolean, base: integer, value: integer, field: integer): string
+    if arm then
+        return word((read and 0xf9400000 or 0xf9000000) | (base << 5) | armfields.scaled(field, value))
+    end
+
+    -- r12 requires a SIB and r13 needs a displacement even at offset zero.
+    local offset = field * 8
+    local mode = offset == 0 and base & 7 ~= 5 and 0 or offset < 128 and 0x40 or 0x80
+    local code = byte(x64fields.rex(value, base), read and 0x8b or 0x89, mode | modrm(value, base))
+    if base & 7 == 4 then
+        code ..= byte(0x24)
+    end
+    if mode ~= 0 then
+        code ..= mode == 0x40 and byte(offset) or word(offset)
+    end
+
+    return code
+end
+
+-- Only after allocation can pointers into the payload be installed.
+-- Descriptor storage follows the logical fields in declaration order.
+local function installFields(arm: boolean, width: integer, arrays: integer): string
+    local base = scratch(arm)
+    local code = ""
+    local offset = width * 8
+    for field = 0, width - 1 do
+        if arrays & (1 << field) ~= 0 then
+            -- ADD x0,x9,#offset or LEA rax,[rcx+offset].
+            code ..= arm and word(0x91000120 | armfields.scaled(offset, 0)) or byte(0x48, 0x8d, 0x81) .. word(offset)
+            code ..= recordWord(arm, false, base, 0, field)
+            offset += arrayabi.WORDS * 8
+        end
+    end
+
+    return code
+end
+
+-- A constructor with earlier owned inputs publishes its local descriptor
+-- through the common result transfer after installing all field pointers.
+export function finishRecord(target: native.Target, slot: integer, width: integer, arrays: integer): string
+    local arm = target == "arm64"
+    local code = stack(arm, slot + arrayabi.DATA, scratch(arm), true)
+    code ..= installFields(arm, width, arrays)
+    code ..= native.load(target, 0, width)
+
+    return code .. stack(arm, slot + arrayabi.LENGTH, 0, false)
+end
+
+-- Empty columns have no fallible work after allocation. The scratch
+-- register holds the payload address, so publish it before reusing it.
+export function publishRecord(
+    target: native.Target,
+    dest: integer,
+    width: integer,
+    total: integer,
+    arrays: integer
+): string
+    local arm = target == "arm64"
+    local base = scratch(arm)
+    local code = installFields(arm, width, arrays)
+    code ..= frameWord(arm, dest + arrayabi.DATA, base, false)
+    code ..= native.load(target, base, total)
+    code ..= frameWord(arm, dest + arrayabi.CAPACITY, base, false)
+    code ..= native.load(target, base, width)
+    code ..= frameWord(arm, dest + arrayabi.LENGTH, base, false)
+    code ..= native.load(target, base, 1)
+
+    return code .. frameWord(arm, dest + arrayabi.HEAP, base, false)
+end
+
 -- The task frame belongs to the caller. Only a successful return
 -- moves ownership. Clearing the local flag leaves failure cleanup intact.
 export function result(target: native.Target, dest: integer, slot: integer?): string

@@ -23,6 +23,7 @@ export type Entry = {
     boolMask: integer?,
     textInput: boolean?,
     textSlice: boolean?,
+    textReader: boolean?,
     textResult: boolean?,
     pairResult: boolean?,
     byteSpan: boolean?,
@@ -51,6 +52,7 @@ export type Entry = {
 local type Origin = {
     messages: {[integer]: string}?,
     digestAt: integer?,
+    sliceSite: integer?,
     forward: string?,
     name: string,
     source: string,
@@ -120,6 +122,9 @@ export function failure(r: Revision, entry: string, site: integer): string
         return tokens.diagnostic(d.source, d.digestAt, "digest failed in " .. d.name)
     end
     local at = d.first + site - 1
+    if site == d.sliceSite then
+        return tokens.diagnostic(d.source, at, "string slice failed in " .. d.name)
+    end
     local op = d.source:sub(at, at)
     if site > 0 and op == "[" then
         return tokens.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
@@ -177,7 +182,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v7" or "edition2-i64-frame-v9",
+        d.structured and "edition2-loop-v11" or "edition2-i64-frame-v10",
         target,
         tostring(share),
         tostring(flags),
@@ -195,13 +200,16 @@ local function identity(
         parts[#parts + 1] = "sha256-span-v1"
     end
     if d.recordResult then
-        parts[#parts + 1] = "owned-record-v1:" .. d.recordResult .. ":" .. tostring(d.recordSize)
+        local version = d.managedResult and d.managedResult.child == 0 and "empty-columns-v1:" or "owned-record-v1:"
+        parts[#parts + 1] = version .. d.recordResult .. ":" .. tostring(d.recordSize)
     end
     if d.arrayResult then
         parts[#parts + 1] = "owned-array-v1:" .. d.arrayResult
         parts[#parts + 1] = "runtime:" .. tostring(base)
     end
-    if d.textSlice then
+    if d.textReader then
+        parts[#parts + 1] = "text-reader-v1"
+    elseif d.textSlice then
         parts[#parts + 1] = d.optionalResult and "optional-slice-v1" or "text-slice-v1"
     elseif d.textResult then
         parts[#parts + 1] = d.optionalResult and "optional-utf8-v1" or "static-utf8-v1"
@@ -295,7 +303,14 @@ local function needsProofs(d: source.Declaration): boolean
         return true
     end
     for _, a in ipairs(d.actions) do
-        if a.kind == "list" or a.kind == "arrayCall" or a.kind == "assert" or a.unpack or a.byteCall or a.byteView then
+        if a.kind == "list"
+            or a.kind == "arrayCall"
+            or a.kind == "assert"
+            or a.kind == "while" and not d.suspended
+            or a.unpack
+            or a.byteCall
+            or a.byteView
+        then
             return true
         end
     end
@@ -480,6 +495,9 @@ local function compileBodies(
     assert(limit > 0, "invalid worker count")
     local index = reuse or newIndex()
     local known, slots, masks = index.known, index.slots, index.masks
+    -- A callee always precedes its callers. When there is no batch to
+    -- dispatch, its final address is known before any caller needs it.
+    local streaming = not reuse and not batchselect.canDispatch(limit, #declarations)
     local work: {batchselect.Work} = {}
     local effects: {[string]: integer} = {}
     local revision: Revision = {
@@ -517,8 +535,7 @@ local function compileBodies(
         end
         local signature, trackFailure = callabi.classify(d)
         local recordInput = d.recordResult
-        if signature == control.RECORD_CALL
-            or signature == control.WIDE_RECORD_CALL
+        if control.takesRecord(signature)
             or signature == callabi.RECORD_PREDICATE
             or signature == callabi.OPTIONAL_RECORD
         then
@@ -533,8 +550,10 @@ local function compileBodies(
             i = slot
         end
         local base = reuse and assert(slots[d.name]) or nextBase
-        local estimate = layout and layout[i]
-        nextBase += estimate and extent(estimate.code) or macho.SLOT
+        if not streaming and not reuse then
+            local estimate = layout and layout[i]
+            nextBase += estimate and extent(estimate.code) or macho.SLOT
+        end
         if reuse
             and (
                 index.nonIntegerResults[
@@ -552,6 +571,7 @@ local function compileBodies(
                     d.name
                 ] ~= (d.structInputs or d.textInput or d.byteSpan or (d.recordWidths or d.wordMapMask) and true)
                 or revision.entries[i].textSlice ~= d.textSlice
+                or revision.entries[i].textReader ~= d.textReader
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
                 or revision.entries[i].pairResult ~= d.pairResult
@@ -578,12 +598,12 @@ local function compileBodies(
                     tokens.reject(d.source, called.at, "cannot use a nil result as a value")
                 end
                 if slot and revision.entries[slot].nilResult
-                    or known[called.text] == control.RECORD_CALL
-                    or known[called.text] == control.WIDE_RECORD_CALL
+                    or control.takesRecord(known[called.text])
                     or action.region
                     or action.unpack
                     or action.scan
                     or action.byteView
+                    or known[called.text] == control.SPAN_WRITE
                 then
                     checkArrayCall(index, d.source, called)
                 else
@@ -670,14 +690,15 @@ local function compileBodies(
                 source = d.source,
                 first = d.first,
                 digestAt = d.digest and first.left.at or nil,
+                sliceSite = d.textSlice and first.left.at - d.first + 1 or nil,
                 messages = assertionMessages(d),
                 forward = first and first.op == "call" and first.left.text or nil
             }
         end
+        local job: selection.Job? = nil
         if code == nil then
-            local job = selectionJob(d, prepared, index, i, target, base, share)
+            job = selectionJob(d, prepared, index, i, target, base, share)
             revision.checked[#revision.checked + 1] = d.name
-            work[#work + 1] = {index = i, job = job}
             revision.selected[#revision.selected + 1] = d.name
         else
             store.remember(cache, key, code)
@@ -704,6 +725,7 @@ local function compileBodies(
             arity = #d.parameters,
             textInput = d.textInput,
             textSlice = d.textSlice,
+            textReader = d.textReader,
             textResult = d.textResult,
             pairResult = d.pairResult,
             byteSpan = d.byteSpan,
@@ -723,6 +745,19 @@ local function compileBodies(
             recordSize = d.recordSize,
             boolMask = d.boolMask
         }
+        if job then
+            if streaming then
+                accept(revision, cache, i, selection.selectBody(job))
+                if checkpoint then
+                    checkpoint()
+                end
+            else
+                work[#work + 1] = {index = i, job = job}
+            end
+        end
+        if streaming then
+            nextBase += extent(revision.entries[i].code)
+        end
     end
     local results, tasks = batchselect.schedule(work, limit, checkpoint)
     revision.tasks = tasks
@@ -771,6 +806,9 @@ export function compileDeclarations(
 
     local estimate = previous and previous.entries
     local initial = place(estimate)
+    if not batchselect.canDispatch(workers or 1, #declarations) then
+        return initial
+    end
     for i, entry in ipairs(initial.entries) do
         local old = estimate and estimate[i]
         if extent(entry.code) ~= (old and extent(old.code) or macho.SLOT) then

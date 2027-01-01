@@ -585,11 +585,10 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 113
-modules. One compiles unchanged as a root. After capture translates
-supported seed declarations and storage operations, 50 compile as
-roots on both targets. Seven emit no functions. Neither top-level
-root compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
+as a prerequisite to milestone 17. Count roots that compile unchanged
+separately from those that need seed translation. Report empty roots,
+distinct bodies, emitted bytes and whether the editor and linker entry
+points compile. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
 The [arithmetic classifier](unified-backend.md#borrowed-string-input)
 also runs natively with a borrowed UTF-8 string and an
@@ -655,6 +654,8 @@ now unpacks that pair and appends the bytes to a
   A bucket helper can mutate a borrowed array and return two integers.
   [Integer maps](unified-backend.md#integer-map-storage) support
   insertion, updates and guarded lookups on local and borrowed maps.
+  A [map field](../../../../tests/compiler/ir/mapfields.nupp) accepts
+  a key directly. A lookup can return early on a hit, including zero.
   The [index](unified-backend.md#compiling-the-hash-consing-index)
   uses an integer map of bucket heads and a flat array of entries.
   Lookup, insertion, exact comparison and budget exhaustion compile
@@ -681,8 +682,11 @@ now unpacks that pair and appends the bytes to a
   three set predicates and the budgeted bucket update compile with the
   adopted array syntax. Both [immediate encoders](unified-backend.md#emitting-a-load-for-the-next-image)
   now publish a register load from two integer inputs. A second signed
-  image executes that instruction sequence. The seed still links both
-  images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  image executes that instruction sequence. The five [branch writers](unified-backend.md#milestone-16-compile-the-branch-encoders)
+  publish complete instructions. The next executable uses their bytes
+  to transfer control to the displacement encoder. The [x64 layout
+  pass](unified-backend.md#choosing-short-x64-branches) settles local
+  branch widths before emission. The seed still links both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
   reuse a borrowed input or transfer a new array. Keep the distinction
   when adding internal callers that retain a possibly borrowed result.
   [Byte publication](unified-backend.md#publishing-immutable-bytes)
@@ -692,7 +696,10 @@ now unpacks that pair and appends the bytes to a
   [digest entry](unified-backend.md#hashing-binary-input) uses the
   Darwin provider for a whole byte span. The native
   [load command reader](unified-backend.md#locating-the-signing-directory)
-  locates the signing directory. The UTF-8 reader borrows the snapshot.
+  locates the signing directory and validates the development layout
+  for both page sizes. The UTF-8 reader borrows the snapshot.
+  [Zero-based iteration](unified-backend.md#zero-based-iteration)
+  covers integer ranges and index and element pairs from word arrays.
   Add general argument and result types, managed fields, calls with
   struct values, function values, optional narrowing and operations on
   strings, bytes and maps. Extend
@@ -708,12 +715,24 @@ now unpacks that pair and appends the bytes to a
   and name IDs. Scalar infix expressions now use postorder rows and
   sparse bindings for resolved operands. The three [postorder storage](unified-backend.md#postorder-syntax-storage)
   functions compile together on both targets after the seed migration.
-  The workspace and linker closure accepts 51 of 113 modules after
-  translation, including seven with no emitted functions. Only one
-  module compiles unchanged. Both entry points still need work.
+  An all-array constructor reserves the complete payload once and
+  transfers its descriptors directly to the caller.
+  A [parser client](../../../../tests/compiler/ir/recordprocedures.nupp)
+  now constructs, fills and truncates the tree through synchronous
+  calls. The [name dictionary](../../../../src/compiler/edit/textmap.nupp)
+  interns exact keys in a packed insertion log. The
+  [token columns](../../../../src/compiler/edit/tokenrows.nupp)
+  share the same terminal row across repeated lookahead.
+  The [parser client census](unified-backend.md#parser-client-census)
+  on `bc374037a` accepted 55 of the 117 modules reachable from the editor and linker
+  after translation, including seven that emit no code. One root
+  compiles unchanged. Neither entry point compiles yet.
+  Single-buffer edits now reuse token rows across the changed region
+  when both byte content and token boundaries match. The
+  [name client](unified-backend.md#consuming-owned-text-and-bytes)
+  passes an owned token slice to the native dictionary.
   Move statement and declaration nodes to the same storage.
-  Consume owned text results inside the
-  compiler and return token records that include strings.
+  Return token records that include strings.
   Move remaining one-based storage and substring operations to the
   adopted collection and text APIs. Finish file access, hash calls on
   byte ranges and signing in the replacement runtime.

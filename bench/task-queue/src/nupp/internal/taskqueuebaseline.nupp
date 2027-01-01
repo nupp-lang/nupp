@@ -1,101 +1,94 @@
 import nupp.internal.taskqueuejobs
 import nupp.runtime.provider.corewakes
-
-local type WakeSource = {
-    descriptor: function(): integer,
-    listen: function(function(): boolean, function(): nil): nil,
-    rearm: function(): nil
-}
-const wakes = corewakes as WakeSource
-const reactor = require("nupp.runtime.reactor") as {wait: function(number): integer}
+import nupp.runtime.reactor
 
 local type Observation = {
-    tenant: integer,
-    submitted: number,
-    observed: number,
+    tenant: i64,
+    submitted: f64,
+    observed: f64,
     timing: taskqueuejobs.Timing
 }
 
 const args = io.cli.args
-const scenario = assert(args[1], "pass mixed, tenant, scopes or cancel")
-const parent = assert(args[2], "pass poll, park or compute")
-const count = assert(math.tointeger(tonumber(args[3] or "80")), "pass an integer job count")
-const activity = assert(math.tointeger(tonumber(args[4] or "20")), "pass an integer parent interval")
+const scenario = assert(args[0], "pass mixed, tenant, scopes or cancel")
+const parent = assert(args[1], "pass poll, park or compute")
+const count = assert(math.tointeger(tonumber(args[2] or "80")), "pass an integer job count")
+const activity = assert(math.tointeger(tonumber(args[3] or "20")), "pass an integer parent interval")
 const SHORT = 20000
 const LONG = 2000000
-const HOLD_MS = 2500
+const HOLD_MS = 2500.0
 
 assert(parent == "poll" or parent == "park" or parent == "compute", "unknown parent action")
 assert(count >= 2 and count <= 4096 and activity >= 0, "invalid job count or parent interval")
 assert(scenario ~= "scopes" or count % 2 == 0, "pass an even count for paired request scopes")
-assert(wakes.descriptor() >= 0, "this fixture measures the native reactor wake descriptor")
+assert(corewakes.descriptor() >= 0, "this fixture measures the native reactor wake descriptor")
 
 local measuring = true
-local wakeups: integer = 0
+local wakeups: i64 = 0
 local submittedJobs = 0
-local parentStarted: number = 0
-local parentFinished: number = 0
-local parentWakeups: integer = 0
-local runnableDelay: number? = nil
-local observations: {Observation} = {}
-local queuedCancellation: number? = nil
-local runningCancellation: number? = nil
-wakes.listen(
+local parentStarted: f64 = 0
+local parentFinished: f64 = 0
+local parentWakeups: i64 = 0
+local runnableDelay: f64? = nil
+local observations: Array<Observation> = {}
+local queuedCancellation: f64? = nil
+local runningCancellation: f64? = nil
+corewakes.listen(
     function(): boolean
         return measuring
     end,
     function(): nil
         if measuring then
-            wakeups = (wakeups + 1) as integer
+            wakeups = wakeups + 1
         end
     end
 )
 
-local function observeRunnable(submitted: number): nil
-    runnableDelay = os.monotonic() - submitted
+local function observeRunnable(submitted: f64): nil
+    runnableDelay = f64(os.monotonic()) - submitted
 end
 
 local function parentActivity(borrows scope: coroutine.Scope): nil
-    parentStarted = os.monotonic()
+    parentStarted = f64(os.monotonic())
     const previousWakes = wakeups
-    const stop = parentStarted + activity
-    local checksum: integer = 0
+    const stop = parentStarted + f64(activity)
+    local checksum: i64 = 0
     scope:spawn(parentStarted, observeRunnable)
     if parent == "park" then
         coroutine.sleep(activity)
     else
-        while os.monotonic() < stop do
+        while f64(os.monotonic()) < stop do
             if parent == "poll" then
-                reactor.wait(os.monotonic())
+                reactor.wait(f64(os.monotonic()))
                 coroutine.checkpoint()
             else
-                checksum = (checksum ~ taskqueuejobs.cpu(checksum, SHORT).checksum) as integer
+                checksum = checksum ~ taskqueuejobs.cpu(checksum, SHORT).checksum
             end
         end
     end
     assert(checksum >= 0)
-    parentFinished = os.monotonic()
-    parentWakeups = (wakeups - previousWakes) as integer
+    parentFinished = f64(os.monotonic())
+    parentWakeups = wakeups - previousWakes
 end
 
-local function observe(result: taskqueuejobs.Timing, id: integer, tenant: integer, submitted: number): nil
-    const observed = os.monotonic()
+local function observe(result: taskqueuejobs.Timing, id: i64, tenant: i64, submitted: f64): nil
+    const observed = f64(os.monotonic())
     assert(result.id == id and result.entered >= submitted)
     assert(observed >= result.finished and result.finished >= result.entered)
-    observations[#observations + 1] = {tenant = tenant, submitted = submitted, observed = observed, timing = result}
+    observations:push({tenant = tenant, submitted = submitted, observed = observed, timing = result})
 end
 
-local function waitForSubmissions(expected: integer): nil
-    const deadline = os.monotonic() + 30000
+local function waitForSubmissions(expected: i64): nil
+    const deadline = f64(os.monotonic()) + 30000
     while submittedJobs < expected do
-        assert(os.monotonic() < deadline, "worker submissions did not reach the benchmark barrier")
+        assert(f64(os.monotonic()) < deadline, "worker submissions did not reach the benchmark barrier")
         coroutine.sleep(1)
     end
 end
 
-local function runJob(id: integer, tenant: integer, iterations: integer): nil
+local function runJob(id: i64, tenant: i64, iterations: i64): nil
     local scope = coroutine.scope()
-    const submitted = os.monotonic()
+    const submitted = f64(os.monotonic())
     const worker = scope:work(id, iterations, taskqueuejobs.cpu)
     submittedJobs = submittedJobs + 1
     observe(worker:await(), id, tenant, submitted)
@@ -113,13 +106,13 @@ local function batch(): nil
     parentActivity(scope)
 end
 
-local function oneRequest(id: integer): nil
+local function oneRequest(id: i64): nil
     local scope = coroutine.scope()
     const firstId = id * 2 - 1
     const secondId = id * 2
-    const firstSubmitted = os.monotonic()
+    const firstSubmitted = f64(os.monotonic())
     const first = scope:work(firstId, LONG, taskqueuejobs.cpu)
-    const secondSubmitted = os.monotonic()
+    const secondSubmitted = f64(os.monotonic())
     const second = scope:work(secondId, SHORT, taskqueuejobs.cpu)
     submittedJobs = submittedJobs + 2
     observe(first:await(), firstId, id, firstSubmitted)
@@ -135,9 +128,9 @@ local function requestScopes(): nil
     parentActivity(scope)
 end
 
-local function holdSlot(id: integer): nil
+local function holdSlot(id: i64): nil
     local scope = coroutine.scope()
-    const submitted = os.monotonic()
+    const submitted = f64(os.monotonic())
     const worker = scope:work(id, HOLD_MS, taskqueuejobs.hold)
     submittedJobs = submittedJobs + 1
     observe(worker:await(), id, 1, submitted)
@@ -169,22 +162,25 @@ local function stopWorkers(): nil
     assert(last:status() == "cancelled" and first:status() == "cancelled")
     const queued = last:inspect()
     const running = first:inspect()
-    queuedCancellation = assert(queued.settled) - assert(queued.cancellationTime)
-    runningCancellation = assert(running.settled) - assert(running.cancellationTime)
+    queuedCancellation = f64(assert(queued.settled)) - f64(assert(queued.cancellationTime))
+    runningCancellation = f64(assert(running.settled)) - f64(assert(running.cancellationTime))
 end
 
-const scenarios: {
-    [string]: function(): nil
-} = {mixed = batch, tenant = batch, scopes = requestScopes, cancel = stopWorkers,}
+const scenarios: Map<string, function(): nil> = {
+    mixed = batch,
+    tenant = batch,
+    scopes = requestScopes,
+    cancel = stopWorkers,
+}
 const run = assert(scenarios[scenario], "unknown task queue scenario " .. scenario)
 collectgarbage("collect")
-const initialKiB = collectgarbage("count") as number
-const started = os.monotonic()
+const initialKiB = collectgarbage("count") as f64
+const started = f64(os.monotonic())
 run()
-const elapsed = os.monotonic() - started
+const elapsed = f64(os.monotonic()) - started
 measuring = false
-wakes.rearm()
-for _, observation in ipairs(observations) do
+corewakes.rearm()
+for _, observation in observations do
     const timing = observation.timing
     print(
         (
@@ -201,12 +197,12 @@ for _, observation in ipairs(observations) do
     )
 end
 if queuedCancellation ~= nil and runningCancellation ~= nil then
-    print(("cancel\tqueued\t%.6f"):format(queuedCancellation as number))
-    print(("cancel\trunning\t%.6f"):format(runningCancellation as number))
+    print(("cancel\tqueued\t%.6f"):format(queuedCancellation as f64))
+    print(("cancel\trunning\t%.6f"):format(runningCancellation as f64))
 end
 observations = {}
 collectgarbage("collect")
-const finalKiB = collectgarbage("count") as number
+const finalKiB = collectgarbage("count") as f64
 print(("memory\t%.6f\t%.6f"):format(initialKiB, finalKiB))
 print(("runnable\t%.6f"):format(assert(runnableDelay)))
 print(("parent\t%.6f\t%.6f\t%d"):format(parentStarted, parentFinished, parentWakeups))

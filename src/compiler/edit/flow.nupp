@@ -69,6 +69,17 @@ export const OWNED_SET: integer = 112
 export const MANAGED_CALL: integer = 113
 export const DIGEST: integer = 114
 export const POP: integer = 115
+-- x is the borrowed byte span owner. y is the optional scalar input.
+export const SPAN_PRODUCER: integer = 116
+export const TEXT_PRODUCER: integer = 117
+-- Borrow a read-only byte sequence and a distinct, mutable word descriptor.
+export const SPAN_WRITE: integer = 118
+-- A range always borrows the leading string. Both operands are SSA indices.
+export const TEXT_RANGE: integer = 119
+
+export function spanProducer(kind: integer): boolean
+    return kind == SPAN_PRODUCER or kind == TEXT_PRODUCER or kind == TEXT_RANGE
+end
 
 export function wordProducer(kind: integer): boolean
     return kind == WORD_PRODUCER or kind == WORD_UPDATE

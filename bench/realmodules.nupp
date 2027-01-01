@@ -519,6 +519,10 @@ local function buffers(text: string, packed: boolean, wordArray: string?, binary
         elseif name == "{" and matches({"{", "integer", "}"}) then
             local bytes = packed and (wordArray == nil or tokenText(items, i - 2) ~= wordArray)
             replace(i + 2, bytes and "Array<u8>" or "Array<i64>")
+        elseif name == "ipairs" and wordArray and matches({"ipairs", "(", wordArray, ")"}) then
+            -- The seed's one-based index is discarded. Only elements cross editions.
+            assert(tokenText(items, i - 4) == "_" and tokenText(items, i - 1) == "in")
+            replace(i + 3, wordArray)
         elseif name == "assert" and tokenText(items, i + 3) == ":" then
             local input, index = tokenText(items, i + 2), tokenText(items, i + 6)
             assert(identifier(input) and identifier(index))
@@ -582,6 +586,17 @@ local function textRanges(text: string): string
     return migrate(table.concat(result))
 end
 
+const BYTE_RESULTS: {
+    [string]: integer
+} = {
+    ["compiler.edit.storage"] = 1,
+    ["compiler.edit.packedfields"] = 3,
+    ["compiler.edit.branchbytes"] = 5,
+    ["compiler.edit.registerbytes"] = 8,
+    ["compiler.edit.immediates"] = 2,
+    ["compiler.edit.padding"] = 1
+}
+
 export function read(path: string): string
     assert(path == "bench.probe" or path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
@@ -598,19 +613,17 @@ export function read(path: string): string
         local result, signatures = unbound:gsub("%): string", "): bytes")
         assert(signatures == 1)
         return buffers(result, true, nil)
-    elseif path == "compiler.edit.storage"
-        or path == "compiler.edit.packedfields"
-        or path == "compiler.edit.immediates"
-        or path == "compiler.edit.padding"
-    then
-        -- Strip only the frozen seed binding. The constructor and its
-        -- argument must come from the actual source being compiled.
-        local unbound, count = text:gsub("import compiler%.edit%.seedbytes%s+const bytes = seedbytes%.copy", "")
-        assert(count == 1)
-        local result, signatures = unbound:gsub("%): string", "): bytes")
+    elseif BYTE_RESULTS[path] then
+        -- Only the constructor bridges the seed's unvalidated string type.
+        -- Its clients retain their imports and calls.
+        if path == "compiler.edit.storage" then
+            local unbound, count = text:gsub("import compiler%.edit%.seedbytes%s+const bytes = seedbytes%.copy", "")
+            assert(count == 1)
+            text = unbound
+        end
+        local result, signatures = text:gsub("%): string", "): bytes")
         local packedFields = path == "compiler.edit.packedfields"
-        local expected = packedFields and 3 or path == "compiler.edit.immediates" and 2 or 1
-        assert(signatures == expected)
+        assert(signatures == BYTE_RESULTS[path])
         return buffers(result, true, packedFields and "values" or nil)
     elseif path == "compiler.edit.literalbytes"
         or path == "compiler.edit.escaped"
@@ -630,14 +643,20 @@ export function read(path: string): string
         or path == "compiler.edit.signaturecommand"
     then
         return buffers(text, true, nil)
-    elseif path == "compiler.edit.postorder" then
-        -- Row IDs stay one-based. Translate only the storage index.
+    elseif path == "compiler.edit.postorder" or path == "compiler.edit.tokenrows" then
+        -- Row IDs stay one-based. Translate only the storage operations.
         local rows = migrate(text)
-        local reads, count = rows:gsub("nodes%.first%[child%]", "nodes.first[child - 1]")
-        local writes, pushes = reads:gsub("nodes%.(%a+)%[row%] = (%a+)", "nodes.%1:push(%2)")
-        local result, pops = writes:gsub("table%.remove%(nodes%.(%a+)%)", "nodes.%1:pop()")
-        assert(count == 1 and pushes == 3 and pops == 3)
-
+        local postorder = path == "compiler.edit.postorder"
+        local columns = postorder and "nodes" or "rows"
+        local index = postorder and "child" or "count"
+        local reads, count = rows:gsub(columns .. "%.(%a+)%[" .. index .. "%]", columns .. ".%1[" .. index .. " - 1]")
+        local writes, pushes = reads:gsub(columns .. "%.(%a+)%[row%] = (%a+)", columns .. ".%1:push(%2)")
+        local result, pops = writes:gsub("table%.remove%(" .. columns .. "%.(%a+)%)", columns .. ".%1:pop()")
+        if postorder then
+            assert(count == 1 and pushes == 3 and pops == 3)
+        else
+            assert(count == 3 and pushes == 4 and pops == 0)
+        end
         return result
     elseif path == "compiler.edit.interning" then
         -- The constructor owns a concrete hash map, never an interface.
@@ -647,7 +666,10 @@ export function read(path: string): string
     elseif path == "compiler.edit.fieldwriter" then
         return buffers(text, true, "fields")
     elseif path == "bench.probe"
+        or path == "compiler.edit.names"
+        or path == "compiler.edit.textmap"
         or path == "compiler.edit.wordmap"
+        or path == "compiler.edit.branchlayout"
         or path == "compiler.edit.valuewords"
         or path == "compiler.edit.valuepredicates"
         or path == "compiler.edit.setupdates"

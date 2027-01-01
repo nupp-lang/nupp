@@ -58,7 +58,7 @@ export function parse(c: tokens.Cursor): tokens.Token
     if first == last then
         return value
     end
-    local range: tokens.Range = {syntax = c.syntax, first = first, last = last}
+    local range = tokens.Range(syntax = c.syntax, first = first, last = last)
 
     return {text = "@infix", at = at, infix = range}
 end
@@ -86,8 +86,8 @@ export function structuredOperand(t: tokens.Token): boolean
         or index ~= nil and (index.op ~= nil or nameguards.start(index.left.text))
 end
 
-export function binaryOperator(op: string): boolean
-    return PRECEDENCE[op] ~= nil
+export function precedence(op: string): integer
+    return PRECEDENCE[op] or 0
 end
 
 export const ORDERS: {
@@ -228,12 +228,17 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
         local look = tokens.lookahead(c)
         advance(look)
         local op = look.token
-        if (c.byteSpan or c.localMaps) and op.text == "==" then
+        if (c.byteSpan or c.localMaps) and op.text == "==" or c.localMaps and op.text == "~=" then
             advance(look)
             if look.token.text == "nil" then
                 local absent = advance(look)
                 tokens.accept(c, look)
-                return {left = left, right = absent, op = "nil", operatorAt = op.at}, nil, nil
+                return {
+                    left = left,
+                    right = absent,
+                    op = op.text == "==" and "nil" or "present",
+                    operatorAt = op.at
+                }, nil, nil
             end
         else
             local target = left
@@ -301,6 +306,7 @@ local function decisionPrefix(c: Cursor): boolean
         local test, callee = guard(peek)
         if callee
             or test.op == "nil"
+            or test.op == "present"
             or test.op == "boolean" and test.left.text:find(".", 1, true)
             or guardJoin(peek.token.text)
         then

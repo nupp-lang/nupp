@@ -1,0 +1,184 @@
+-- The header holds size, seed, slot count and committed end. Open
+-- addressing indexes the insertion log by offset, never by address.
+-- Each log entry owns its key as hash, byte count, value and packed
+-- words. The final partial word has no padding in the comparison.
+local function reserve(cells: {integer}, capacity: integer, hash: integer): (integer, integer)
+    local sizeAt: integer = 0
+    local capacityAt: integer = 2
+    local endAt: integer = 3
+    local count = cells[sizeAt + 1]
+    local limit: integer = cells[endAt + 1]
+    local slots: integer = capacity
+    if count + count >= capacity then
+        slots = capacity + capacity
+        if slots == 0 then
+            slots = 8
+        end
+        local delta = slots - capacity
+        local first = 4 + capacity
+        local endNew = limit + delta
+        while #cells < endNew do
+            cells[#cells + 1] = 0
+        end
+        local cursor: integer = limit
+        while cursor > first do
+            cursor -= 1
+            local dest = cursor + delta
+            cells[dest + 1] = cells[cursor + 1]
+        end
+        local base = 4 + slots
+        cursor = 4
+        while cursor < base do
+            cells[cursor + 1] = 0
+            cursor += 1
+        end
+        while cursor < endNew do
+            local oldHash = cells[cursor + 1]
+            local pos: integer = 4 + (oldHash & (slots - 1))
+            local probes: integer = 0
+            while cells[pos + 1] ~= 0 do
+                assert(probes < slots)
+                probes += 1
+                pos += 1
+                if pos == base then
+                    pos = 4
+                end
+            end
+            cells[pos + 1] = cursor
+            local lengthAt = cursor + 1
+            local length = cells[lengthAt + 1]
+            cursor += 3 + ((length + 7) >> 3)
+        end
+        cells[capacityAt + 1] = slots
+        cells[endAt + 1] = endNew
+        limit = endNew
+    end
+    local slot: integer = 4 + (hash & (slots - 1))
+    local stop = 4 + slots
+    local probes: integer = 0
+    while cells[slot + 1] ~= 0 do
+        assert(probes < slots)
+        probes += 1
+        slot += 1
+        if slot == stop then
+            slot = 4
+        end
+    end
+
+    return slot, limit
+end
+
+-- Return a value offset and whether it was already present. Only
+-- insertion can grow the array. The offset is consumed before any
+-- subsequent mutation can move the log.
+export function locate(key: string, cells: {integer}, create: integer): (integer?, integer)
+    local sizeAt: integer = 0
+    local seedAt: integer = 1
+    local capacityAt: integer = 2
+    local endAt: integer = 3
+    if #cells < 4 then
+        if create == 0 then
+            return nil, 0
+        end
+        while #cells < 4 do
+            cells[#cells + 1] = 0
+        end
+        cells[endAt + 1] = 4
+    end
+    local length = #key
+    local hash: integer = cells[seedAt + 1] & 4294967295
+    local i: integer = 0
+    while i < length do
+        local byte = assert(key:byte(i + 1))
+        hash = (hash * 65599 + byte) & 4294967295
+        i += 1
+    end
+    local capacity = cells[capacityAt + 1]
+    if capacity > 0 then
+        local slot: integer = 4 + (hash & (capacity - 1))
+        local endSlots = 4 + capacity
+        local probes: integer = 0
+        while cells[slot + 1] ~= 0 do
+            assert(probes < capacity)
+            probes += 1
+            local entry = cells[slot + 1]
+            local lengthAt = entry + 1
+            if cells[entry + 1] == hash and cells[lengthAt + 1] == length then
+                local word: integer = 0
+                local j: integer = 0
+                local data: integer = entry + 3
+                local equal: integer = 1
+                while j < length and equal == 1 do
+                    local byte = assert(key:byte(j + 1))
+                    word = (word << 8) | byte
+                    j += 1
+                    local rest = j & 7
+                    if rest == 0 or j == length then
+                        if word ~= cells[data + 1] then
+                            equal = 0
+                        end
+                        data += 1
+                        word = 0
+                    end
+                end
+                if equal == 1 then
+                    return entry + 2, 1
+                end
+            end
+            slot += 1
+            if slot == endSlots then
+                slot = 4
+            end
+        end
+    end
+    if create == 0 then
+        return nil, 0
+    end
+    local target, start = reserve(cells, capacity, hash)
+    local finish = start + 3 + ((length + 7) >> 3)
+    while #cells < finish do
+        cells[#cells + 1] = 0
+    end
+    local lenAt = start + 1
+    local out: integer = start + 3
+    cells[start + 1] = hash
+    cells[lenAt + 1] = length
+    local packed: integer = 0
+    i = 0
+    while i < length do
+        local byte = assert(key:byte(i + 1))
+        packed = (packed << 8) | byte
+        i += 1
+        local rest = i & 7
+        if rest == 0 or i == length then
+            cells[out + 1] = packed
+            out += 1
+            packed = 0
+        end
+    end
+    cells[endAt + 1] = finish
+    cells[target + 1] = start
+    cells[sizeAt + 1] = cells[sizeAt + 1] + 1
+
+    return start + 2, 0
+end
+
+export function find(key: string, cells: {integer}): (integer?, integer)
+    local at, present = locate(key, cells, 0)
+    if at == nil then
+        return nil, 0
+    end
+
+    return cells[at + 1], present
+end
+
+export function put(key: string, cells: {integer}, value: integer): (integer?, integer)
+    local at, present = locate(key, cells, 1)
+    if at == nil then
+        return nil, 0
+    end
+    local prior = cells[at + 1]
+    cells[at + 1] = value
+
+    return prior, present
+end

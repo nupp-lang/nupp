@@ -21,8 +21,7 @@ export function resolve(
         masks[d.name] = callabi.parameterMask(d)
         if d.recordResult then
             records[d.name] = assert(d.recordResult)
-        elseif leaves[d.name] == control.RECORD_CALL
-            or leaves[d.name] == control.WIDE_RECORD_CALL
+        elseif control.takesRecord(leaves[d.name])
             or leaves[d.name] == callabi.RECORD_PREDICATE
             or leaves[d.name] == callabi.OPTIONAL_RECORD
         then

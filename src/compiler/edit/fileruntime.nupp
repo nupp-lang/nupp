@@ -1,0 +1,106 @@
+-- Bounded Darwin source reads. The caller supplies a NUL-terminated
+-- path and a writable buffer of limit + 1 bytes. The limit is at most
+-- 2,147,483,646 bytes. The sentinel distinguishes
+-- an exact fit from an oversized file without a stat/read race.
+import compiler.edit.machobject
+import compiler.edit.native
+import compiler.edit.packedfields
+
+const words = packedfields.words
+
+export const OPEN_FAILED: integer = -1
+export const IO_FAILED: integer = -2
+export const TOO_LARGE: integer = -3
+export const INVALID_LIMIT: integer = -4
+
+-- Both targets use the platform C ABI (path, buffer, limit). The code
+-- uses O_RDONLY | O_NONBLOCK | O_CLOEXEC and retries read on EINTR.
+-- After a successful open it closes exactly once, including on error.
+local function arm(): string
+    -- x19 through x22 preserve the descriptor, cursor, room and count.
+    local enter = words({
+        0xa9bd7bfd,
+        0x910003fd,
+        0xa90153f3,
+        0xa9025bf5,
+        0x321f77e8,
+        0xeb08005f,
+        0x540004a8,
+        0xaa0103f4,
+        0x91000455,
+        0xd2800016,
+        0x52800081,
+        0x72a02001,
+        0x94000000
+    })
+    local read = words({
+        0x7100001f,
+        0x540003eb,
+        0x2a0003f3,
+        0x2a1303e0,
+        0xaa1403e1,
+        0xaa1503e2,
+        0x94000000,
+        0xf100001f,
+        0x5400010b,
+        0x54000180,
+        0x8b000294,
+        0x8b0002d6,
+        0xeb0002b5,
+        0x54fffec1,
+        0x92800056,
+        0x14000006
+    })
+    local retry = words({0x94000000, 0xb9400008, 0x7100111f, 0x54fffe00, 0x92800036})
+    local close = words({
+        0x2a1303e0,
+        0x94000000,
+        0x7100001f,
+        0x54000080,
+        0xf10002df,
+        0x5400004b,
+        0x92800036,
+        0xaa1603e0,
+        0x14000004,
+        0x92800060
+    })
+    local leave = words({0x14000002, 0x92800000, 0xa9425bf5, 0xa94153f3, 0xa8c37bfd, 0xd65f03c0})
+
+    return enter .. read .. retry .. close .. leave
+end
+
+local function x64(): string
+    -- r12 through r15 preserve the descriptor, cursor, room and count.
+    local enter = "\x55\x48\x89\xe5\x41\x54\x41\x55\x41\x56\x41\x57\x48\x81\xfa\xfe"
+        .. "\xff\xff\x7f\x77\x74\x49\x89\xf5\x4c\x8d\x72\x01\x4d\x31\xff\xbe"
+        .. "\x04\x00\x00\x01\x31\xc0\xe8\x00\x00\x00\x00"
+    local read = "\x85\xc0\x78\x63\x41\x89\xc4\x44\x89\xe7\x4c\x89\xee\x4c\x89\xf2"
+        .. "\xe8\x00\x00\x00\x00\x48\x85\xc0\x78\x16\x74\x25\x49\x01\xc5\x49"
+        .. "\x01\xc7\x49\x29\xc6\x75\xe0\x49\xc7\xc7\xfd\xff\xff\xff\xeb\x11"
+    local retry = "\xe8\x00\x00\x00\x00\x83\x38\x04\x74\xcd\x49\xc7\xc7\xfe\xff\xff" .. "\xff"
+    local close = "\x44\x89\xe7\xe8\x00\x00\x00\x00\x85\xc0\x74\x0c\x4d\x85\xff\x78"
+        .. "\x07\x49\xc7\xc7\xfe\xff\xff\xff\x4c\x89\xf8\xeb\x10"
+    local leave = "\x48\xc7\xc0\xfc\xff\xff\xff\xeb\x07\x48\xc7\xc0\xff\xff\xff\xff"
+        .. "\x41\x5f\x41\x5e\x41\x5d\x41\x5c\x5d\xc3"
+
+    return enter .. read .. retry .. close .. leave
+end
+
+-- Calls are listed in descending relocation order. On x64 the relocation
+-- points at the displacement following CALL.
+export function entry(target: native.Target): (string, {machobject.Call})
+    if target == "arm64" then
+        return arm(), {
+            {at = 0x8c, symbol = 4},
+            {at = 0x74, symbol = 3},
+            {at = 0x4c, symbol = 2},
+            {at = 0x30, symbol = 1}
+        }
+    end
+
+    return x64(), {{at = 0x70, symbol = 4}, {at = 0x5c, symbol = 3}, {at = 0x3c, symbol = 2}, {at = 0x27, symbol = 1}}
+end
+
+export function imports(): {string}
+    return {"_open", "_read", "___error", "_close"}
+end

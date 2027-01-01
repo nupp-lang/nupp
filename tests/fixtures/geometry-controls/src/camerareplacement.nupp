@@ -7,21 +7,21 @@ local actual = camera.newCamera(0, 2, 6, math.pi / 3, 0.1, 1000)
 const worldToClip = actual.matrix
 const clipToWorld = actual.inverseMatrix
 
-local function compare(width: number, height: number): nil
+local function compare(width: f64, height: f64): nil
     camera.writeMatrices(expected, width, height)
     cameralibrary.writeMatrices(actual, width, height)
     assert(actual.matrix == worldToClip and actual.inverseMatrix == clipToWorld)
     for entry = 0, 15 do
-        const originalClip = expected.matrix[entry] as number
-        const originalWorld = expected.inverseMatrix[entry] as number
+        const originalClip = expected.matrix[entry] as f64
+        const originalWorld = expected.inverseMatrix[entry] as f64
         assert(
             math.abs(
-                (worldToClip[entry] as number) - originalClip
+                (worldToClip[entry] as f64) - originalClip
             ) <= CAMERA_TOLERANCE * math.max(1, math.abs(originalClip))
         )
         assert(
             math.abs(
-                (clipToWorld[entry] as number) - originalWorld
+                (clipToWorld[entry] as f64) - originalWorld
             ) <= CAMERA_TOLERANCE * math.max(1, math.abs(originalWorld))
         )
     end
