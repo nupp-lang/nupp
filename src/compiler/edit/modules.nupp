@@ -267,6 +267,12 @@ local function bind(
         if records[root] or aggregates and aggregates[root] then
             tokens.reject(d.source, t.at, "cannot call an aggregate parameter")
         end
+        if action and action.decode then
+            local target = action.args[2].left
+            if not bytes[target.text] then
+                tokens.reject(d.source, target.at, "expected an Array<u8> decoder destination")
+            end
+        end
         if action and action.byteCall then
             if not bytes[action.args[1].left.text] then
                 tokens.reject(d.source, action.args[1].left.at, "expected an Array<u8> argument")

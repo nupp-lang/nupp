@@ -240,6 +240,9 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local n = assert(g.arrays)[owner]
             setRange(s, -owner, n, n)
         end
+    elseif k == flow.DECODE then
+        invalidate(s, y, false, false)
+        setRange(s, -y, 0, maxLength(g, y))
     elseif k == flow.ARRAY_PRODUCER or k == flow.RESULT_CALL then
         local result = b.numbers[at]
         local params = g.arrayParams or {}
@@ -323,6 +326,8 @@ export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Sign
             leaves[b.names[at]] = 1
         elseif op.kind == flow.ARRAY_PRODUCER or op.kind == flow.RESULT_CALL then
             leaves[b.names[at]] = assert(assert(signatures)[b.names[at]])
+        elseif op.kind == flow.DECODE then
+            leaves[b.names[at]] = control.DECODE
         elseif op.kind == flow.SCAN_RANGE then
             leaves[b.names[at]] = control.SCAN_RANGE
         elseif op.kind == flow.SCAN then

@@ -28,6 +28,7 @@ export type ScanMiss = {
 }
 export type Action = {
     scan: boolean?,
+    decode: boolean?,
     scanMiss: ScanMiss?,
     byteCall: boolean?,
     byteView: boolean?,
@@ -131,13 +132,20 @@ local function callArguments(c: Cursor, action: Action): nil
         action.args[2] = expression(c)
         if action.scan and take(c, ",") then
             action.args[3] = expression(c)
+            if action.unpack then
+                local output = action.args[2]
+                if not arrayName(output) or output.left.index or output.left.widenByte then
+                    reject(c.source, output.left.at, "expected an Array<u8> destination name")
+                end
+                action.decode = true
+            end
         end
     end
     expect(c, ")")
     if action.scan then
         local key = action.key
         local at = tokens.scanGuard(c, key.text)
-        if action.args[3] and (at or action.unpack) then
+        if action.args[3] and not action.decode and (at or action.unpack) then
             reject(c.source, key.at, "expected one i64 result from a three-argument span helper")
         end
         if not at then

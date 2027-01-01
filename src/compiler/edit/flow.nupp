@@ -39,6 +39,8 @@ export const BUFFER_CALL: integer = 93
 export const RESULT_CALL: integer = 94
 -- The x operand names the source descriptor, not an SSA value.
 export const ARRAY_PRODUCER: integer = 95
+-- x is the source offset, y the separately owned destination array.
+export const DECODE: integer = 96
 export const YIELD: integer = 99
 export const MAX_VALUES: integer = 32
 export const MAX_FIELDS: integer = 24

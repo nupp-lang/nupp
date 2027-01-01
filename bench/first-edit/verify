@@ -7,6 +7,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
 ./bin/nupp check src/compiler/edit/*.nupp tests/compiler/ir/firstedittest.nupp \
     tests/compiler/ir/sourceloops.nupp tests/compiler/ir/boundscheck.nupp tests/compiler/ir/unpackcases.nupp \
     tests/compiler/ir/bytearrays.nupp tests/compiler/ir/byteparameters.nupp tests/compiler/ir/byteviews.nupp \
+    tests/compiler/ir/decoderclients.nupp bench/first-edit/decoderclients.nupp \
     tests/compiler/ir/decoderbuffers.nupp tests/compiler/ir/growthcases.nupp \
     tests/compiler/ir/growthproofs.nupp tests/compiler/ir/boundstestcases.nupp \
     tests/compiler/ir/literalbounds.nupp tests/compiler/ir/immutablebytes.nupp tests/compiler/ir/arrayproducers.nupp \

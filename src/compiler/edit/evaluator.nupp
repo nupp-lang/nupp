@@ -165,6 +165,25 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
+            elseif k == flow.DECODE then
+                local child = assert(assert(helpers)[b.names[i]])
+                assert(
+                    hasSpanDestination(child) and child.body.arity == 4 and child.optionalResult and child.pairResult
+                )
+                local result, site, present, extra = interpret(
+                    child,
+                    0,
+                    0,
+                    leaf,
+                    {arrays[1], arrays[op.y]},
+                    helpers,
+                    nil,
+                    values[op.x + 1]
+                )
+                if site ~= 0 then
+                    return 0, helperSite(g, child, site), false, 0
+                end
+                values[v], presence, pending = result, present and 1 or 0, extra
             elseif k == flow.SCAN or k == flow.SCAN_RANGE then
                 local child = assert(assert(helpers)[b.names[i]])
                 local range = k == flow.SCAN_RANGE

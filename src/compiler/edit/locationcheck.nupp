@@ -211,7 +211,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(j > 1)
                 local previous = block[j - 1].kind
                 if ins.kind == flow.PRESENCE then
-                    assert(previous == flow.SCAN)
+                    assert(previous == flow.SCAN or previous == flow.DECODE)
                 else
                     assert(previous == flow.PAIR_CALL or previous == flow.PRESENCE or previous == flow.ARRAY_PRODUCER)
                 end
@@ -241,11 +241,32 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
             if machine.arrayCall(ins.kind) then
                 assert(p.arrays[ins.owner] ~= nil, "borrow requires array storage")
-                if ins.kind == flow.SCAN or ins.kind == flow.SCAN_RANGE then
+                if ins.kind == flow.SCAN or ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
                     assert(g.byteSpan and not g.waits and ins.owner == 1 and params[1] == 1)
                     assert(ins.y == 1 and ins.immediate == nil and g.body.types[2] == ir.I64)
-                    if ins.kind == flow.SCAN_RANGE then
-                        assert(j > 1 and block[j - 1].kind == machine.RANGE_OFFSET and s.left ~= B)
+                    if ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
+                        assert(s.left ~= B, "fourth argument overlaps span length register")
+                    end
+                    if ins.kind == flow.DECODE then
+                        local output = assert(ins.secondOwner)
+                        assert(output > 1 and output <= allocated and (params[output] or growing[output]))
+                        local immutable = g.immutable
+                        assert(assert(g.byteArrays)[output] and not (immutable and immutable[output]))
+                        local source = g.body.blocks[i]
+                        local at = source.first + source.count - 4
+                        local op = g.body.operations[at]
+                        assert(op.kind == flow.DECODE and op.x == ins.x and op.y == output and op.result == ins.result)
+                        assert(ins.name == g.body.names[at] and ins.scanOptional)
+                        assert(j < #block and block[j + 1].kind == flow.PRESENCE)
+                        assert(block[j + 1].result == g.body.operations[at + 1].result)
+                        local cursor = g.body.operations[at + 2].result
+                        local unpacked = valuepredicates.has(f.facts.outgoing[i], cursor)
+                        assert(j + (unpacked and 3 or 2) == #block and block[#block].kind == ir.BRANCH)
+                        if unpacked then
+                            assert(block[j + 2].kind == flow.UNPACK and block[j + 2].result == cursor)
+                        end
+                    elseif ins.kind == flow.SCAN_RANGE then
+                        assert(j > 1 and block[j - 1].kind == machine.RANGE_OFFSET)
                     else
                         assert(j < #block and ins.scanOptional == (block[j + 1].kind == flow.PRESENCE))
                     end

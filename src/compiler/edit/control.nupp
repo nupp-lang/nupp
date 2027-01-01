@@ -51,6 +51,7 @@ export const U8_EMPTY: integer = -17
 export const I64_EMPTY: integer = -18
 export const BYTES_RESULT: integer = -19
 export const BYTES_PAIR: integer = -20
+export const DECODE: integer = -21
 
 export function nullaryProducerSignature(resultBytes: boolean): integer
     return resultBytes and U8_EMPTY or I64_EMPTY
@@ -619,19 +620,27 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(arithmetic.classify(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
-            elseif k == flow.SCAN or k == flow.SCAN_RANGE then
+            elseif k == flow.SCAN or k == flow.SCAN_RANGE or k == flow.DECODE then
                 use(op.x)
                 use(1)
                 assert(g.byteSpan and b.numbers[cursor] == 1)
                 if k == flow.SCAN_RANGE then
                     use(op.y)
                     assert(leaves[b.names[cursor]] == SCAN_RANGE)
-                elseif op.y == 0 then
+                elseif k == flow.SCAN and op.y == 0 then
                     assert(leaves[b.names[cursor]] == OFFSET, "expected a plain offset scan")
                 else
-                    assert(op.y == 1 and j + 3 <= block.count)
+                    assert(j + 3 <= block.count)
                     local pair = scanPair(b, cursor)
-                    assert(leaves[b.names[cursor]] == (pair and SCAN_PAIR or SCAN))
+                    if k == flow.DECODE then
+                        local dest = op.y
+                        assert(pair and leaves[b.names[cursor]] == DECODE and not g.waits)
+                        assert(dest > 1 and arrays[dest] ~= nil and filled[dest] == arrays[dest])
+                        assert(byteArrays[dest] and not immutable[dest] and (paramsByOwner[dest] or growing[dest]))
+                        pushed[dest] = true
+                    else
+                        assert(op.y == 1 and leaves[b.names[cursor]] == (pair and SCAN_PAIR or SCAN))
+                    end
                     assert(j + (pair and 4 or 3) == block.count)
                     local compare = block.first + block.count - 1
                     local flag, test = b.operations[cursor + 1], b.operations[compare]
@@ -642,7 +651,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == flow.PRESENCE then
                 assert(j > 1 and op.x == -1 and op.y == -1)
                 local scan = b.operations[cursor - 1]
-                assert(scan.kind == flow.SCAN and scan.y == 1)
+                assert(scan.kind == flow.DECODE or scan.kind == flow.SCAN and scan.y == 1)
             elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER then
                 local owner = b.numbers[cursor]
                 local inputBytes: boolean? = nil
@@ -783,7 +792,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     -- Include forwarded block arguments as well as direct uses.
     if g.byteSpan and calls then
         for i, op in ipairs(b.operations) do
-            if op.kind == flow.SCAN and op.y == 1 then
+            if op.kind == flow.DECODE or op.kind == flow.SCAN and op.y == 1 then
                 local miss = b.operations[i + (scanPair(b, i) and 4 or 3)].y + 1
                 local target = b.edges[miss] + 1
                 local block = b.blocks[target]

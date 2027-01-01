@@ -197,15 +197,19 @@ local function summary(
                 end
                 growth = true
             elseif a.scan then
-                local signature = a.args[3] and control.SCAN_RANGE
+                local signature = a.decode and control.DECODE
+                    or a.args[3] and control.SCAN_RANGE
                     or a.unpack and control.SCAN_PAIR
                     or a.scanMiss and control.SCAN
                     or control.OFFSET
                 if not d.byteSpan or not synchronous or known[name] ~= signature then
                     local returns = a.unpack and "(i64?, i64)" or a.scanMiss and "i64?" or "i64"
-                    local inputs = a.args[3] and "(Span<u8>, i64, i64)" or "(Span<u8>, i64)"
+                    local inputs = a.decode and "(Span<u8>, Array<u8>, i64)"
+                        or a.args[3] and "(Span<u8>, i64, i64)"
+                        or "(Span<u8>, i64)"
                     tokens.reject(d.source, callee.at, "expected a " .. inputs .. " helper returning " .. returns)
                 end
+                growth = growth or a.decode == true
             elseif a.byteView then
                 if wide and not d.byteSpan or d.suspended or not synchronous or known[name] ~= control.VIEW then
                     tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>) helper returning i64")
@@ -669,6 +673,12 @@ local function compileBodies(
         end
         local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
         local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask
+        local decode = d.byteSpan
+            and #d.parameters == 3
+            and d.arrayMask == 3
+            and d.byteMask == 2
+            and d.optionalResult
+            and d.pairResult
         local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
         local mask = parameterMask(d)
         local arrayHelper = d.arrayResult
@@ -689,6 +699,7 @@ local function compileBodies(
             or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
             or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
             or d.span and control.SPAN
+            or decode and control.DECODE
             or view and control.VIEW
             or d.byteSpan
             and #d.parameters == 3
@@ -781,6 +792,7 @@ local function compileBodies(
                 or unaryPair
                 or d.byteMask
                 or scan
+                or decode
                 or view
                 or arrayHelper
                 or d.arrayResult and #d.parameters == 0

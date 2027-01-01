@@ -53,6 +53,7 @@ export function arrayCall(kind: integer): boolean
         or kind == flow.ARRAY_PRODUCER
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
+        or kind == flow.DECODE
 end
 
 export function frameRead(kind: integer): boolean
@@ -141,6 +142,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     if k == flow.BUFFER_CALL or k == flow.ARRAY_PRODUCER then
                         -- Both operands name array owners, never SSA values.
                         ins.secondOwner, ins.x = op.x, -1
+                    elseif k == flow.DECODE then
+                        -- The destination is an owner. The live scalar inputs
+                        -- are the offset and the original byte span length.
+                        ins.secondOwner, ins.y, ins.scanOptional = op.y, 1, true
                     elseif k == flow.SCAN_RANGE then
                         ins.x, ins.y = op.y, 1
                     elseif k == flow.SCAN then
@@ -257,6 +262,10 @@ export function listing(f: Function): string
                 s = "setfield " .. x .. ", #" .. tostring(ins.field) .. ", " .. y
             elseif ins.kind == RANGE_OFFSET then
                 s = "range.offset " .. x
+            elseif ins.kind == flow.DECODE then
+                s ..= "decode " .. ins.name .. "(span1, " .. y .. ", array" .. tostring(
+                    ins.secondOwner
+                ) .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN_RANGE then
                 s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN then

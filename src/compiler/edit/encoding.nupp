@@ -454,17 +454,21 @@ export function encode(
             put(arraycode.view(arm, slot, fromArgument, growing ~= nil and growing[ins.owner] == true))
             return
         end
-        -- Move the offset before the length can overwrite it. The third
-        -- argument register x3/rcx is outside the allocator's register set.
+        -- The third argument register x3/rcx is outside the allocator.
         -- Reload the saved pointer last because x0 may hold either operand.
         if ins.kind == flow.BUFFER_CALL then
             local other = assert(ins.secondOwner)
             put(arraycode.descriptor(arm, p.arrays[other], borrowed(f, other), arm and 1 or 6))
-        elseif ins.kind == flow.SCAN_RANGE then
-            -- x3/rcx is staged. Read the length before overwriting a
-            -- possible r9 home. The second scalar cannot occupy B.
+        elseif ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
+            -- Read the length before overwriting a possible r9 home.
+            -- The fourth argument cannot occupy B. A range has already
+            -- staged its third argument. A decoder needs the descriptor.
             put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))
             put(moveRegister(arm, register(arm, step.left), arm and 4 or 9))
+            if ins.kind == flow.DECODE then
+                local output = assert(ins.secondOwner)
+                put(arraycode.descriptor(arm, p.arrays[output], borrowed(f, output), arm and 3 or 1))
+            end
         elseif ins.kind == flow.SCAN then
             put(moveRegister(arm, register(arm, step.left), arm and 3 or 1))
             put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))
