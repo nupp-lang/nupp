@@ -11,6 +11,7 @@ import nupp.compiler.vm.functioncleanup
 import nupp.internal.loading
 import nupp.compiler.hash
 import nupp.serde.internal.json.values
+const _LOADS_NUPP_COMPILER_VM_GRAPH = "@requires-dynamically nupp.compiler.vm.graph"
 
 local unit = nativeunit
 export const MAX_OWNERS: integer = 4096
@@ -3228,11 +3229,20 @@ export function retainRoots(ctx: any, node: any): nil
         "retention helper is absent"
     )
     local callee = need(item.state.owners[dest], "retention helper outside closed catalog")
-    -- Lazy require avoids a module import cycle; the declaration still follows
+    -- Loading it on use avoids a module import cycle; the declaration still follows
     -- the ordinary checked leaf signature and existing INTERNAL call path.
-    local decl = require(
+    local leaves = loading.image(
         "nupp.compiler.vm.graph"
-    ).nativeLeafDeclaration(dest, ctx.g.nativePhysical and ctx.g.nativePhysical.context, nil, nil, callee.signature)
+    ) as {
+        nativeLeafDeclaration: function(fn: any, context: any?, call: any?, caller: any?, serviceSignature: any?): any
+    }
+    local decl = leaves.nativeLeafDeclaration(
+        dest,
+        ctx.g.nativePhysical and ctx.g.nativePhysical.context,
+        nil,
+        nil,
+        callee.signature
+    )
     need(
         #decl.params == 1 and decl.params[1] == "voidptr" and decl.result == "nil",
         "retention helper signature changed"

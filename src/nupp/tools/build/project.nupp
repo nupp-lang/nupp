@@ -30,6 +30,7 @@ import nupp.tools.build.modules
 import nupp.tools.build.platform
 import nupp.tools.build.progress
 import nupp.compiler.project.incremental
+const _LOADS_NUPP_TOOLS_CLI_REPORT = "@requires-dynamically nupp.tools.cli.report"
 
 local buildPlatform = platform
 local libraryConfig = libraries
@@ -214,8 +215,10 @@ local function say(opts: {diagnostics: {any}?}?, code: string, text: string): ni
     local diagnosticsValue = (opts as {diagnostics: {any}?}).diagnostics as {any}
     diagnosticsValue[
         #diagnosticsValue + 1
-    ] = require(
-        "nupp.tools.cli.report"
+    ] = (
+        loading.image(
+            "nupp.tools.cli.report"
+        ) as {runDiagnostic: function(code: string, msg: string, help: string?, file: string?): any}
     ).runDiagnostic(code, message, nil, code == "NUPP0002" and packagemanifest.named(".") or nil)
 end
 
