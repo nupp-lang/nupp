@@ -147,13 +147,14 @@ import nupp.runtime.contracts
 import nupp.suspension.cancellation
 import nupp.suspension.internal.coroutines
 import coroutine.host
+import nupp.runtime.bindings
 
 -- Named by its whole path: the folder's own module is not loaded for it.
 const suspensionContracts = require("nupp.suspension.contracts")
 
 export nupp.runtime.contracts.{Late, Policy}
 
-local provider: contracts.HostProvider = require("nupp.runtime.bindings.host")
+local provider: contracts.HostProvider = bindings.host
 -- A plain thread rather than the VM's owned one: the pump keeps its parked
 -- task in a field across calls, which an affine thread cannot be stored in.
 
