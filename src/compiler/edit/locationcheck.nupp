@@ -100,6 +100,17 @@ export function check(f: machine.Function, p: allocation.Plan): nil
         end
     end
     assert(#p.owned == owned)
+    local results: {[integer]: integer} = {}
+    if owned > 0 then
+        for at, op in ipairs(g.body.operations) do
+            if op.kind == flow.RESULT_CALL then
+                local owner = g.body.numbers[at]
+                assert(not results[owner], "duplicate array result owner")
+                results[owner] = at
+            end
+        end
+    end
+    local allocated: integer = 0
     assert(p.bytes < 4096 and p.bytes == ((words + 1) // 2) * 16)
     if p.homes then
         for v, color in pairs(assert(p.homes)) do
@@ -167,13 +178,26 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             elseif ins.kind == ir.RETURN then
                 assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
             end
+            if ins.kind == flow.LIST or ins.kind == flow.ARGARRAY then
+                allocated += 1
+                assert(i == 1 and ins.owner == allocated and (params[allocated] ~= nil) == (ins.kind == flow.ARGARRAY))
+            end
             if ins.kind == machine.RANGE_OFFSET then
                 assert(j < #block and block[j + 1].kind == flow.SCAN_RANGE)
                 assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
                 assert(ins.owner == 0 and ins.immediate == nil)
-            elseif ins.kind == flow.PAIR_CALL then
+            elseif ins.kind == flow.PAIR_CALL or ins.kind == flow.RESULT_CALL then
                 assert(not g.waits and ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
                 assert(ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
+                if ins.kind == flow.RESULT_CALL then
+                    local owner = ins.owner
+                    assert(arrays[owner] == 0 and growing[owner] and not params[owner])
+                    assert(j > 1 and block[j - 1].kind == flow.LIST and block[j - 1].owner == owner)
+                    local at = assert(results[owner], "unexpected array result owner")
+                    local op = g.body.operations[at]
+                    assert(ins.name == g.body.names[at] and op.x == ins.x and op.result == ins.result)
+                    results[owner] = nil
+                end
             elseif machine.frameRead(ins.kind) then
                 assert(j > 1)
                 local previous = block[j - 1].kind
@@ -271,6 +295,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
         end
     end
+    assert(allocated == #arrays and next(results) == nil)
     if p.layout then
         assert(points == #assert(p.layout).points)
     end

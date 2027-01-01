@@ -1,0 +1,114 @@
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "arraycallers"
+export const MAKER = [[export function bytes(x: i64): Array<u8>
+    local data: Array<u8> = {}
+    local i = 0
+    while i < 140 do
+        data:push(255)
+        i += 1
+    end
+    assert(x >= 0)
+    return data
+end
+
+export function words(x: i64): Array<i64>
+    local data: Array<i64> = {}
+    local i = 0
+    while i < x do
+        data:push(-4294967297)
+        i += 1
+    end
+    return data
+end
+
+export function scalar(x: i64): i64
+    return x
+end]]
+
+export const CLIENT = [[import maker
+
+export function consume(x: i64): i64
+    local data: Array<u8> = maker.bytes(x)
+    assert(x < 2)
+    data:push(77)
+    return i64(data[0]) + i64(data[#data - 1])
+end
+
+export function relay(x: i64): Array<i64>
+    local data: Array<i64> = maker.words(x)
+    if x > 0 then
+        data:push(42)
+    end
+    return data
+end]]
+
+export function assertionSite(program: string, name: string): integer
+    local start = assert(program:find("export function " .. name, 1, true))
+    return assert(program:find("assert(", start, true)) - start + 1
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+export function adoption(): nil
+    local sources: modules.Sources = {arraycallers = CLIENT, maker = MAKER}
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, sources))
+    local leaves: ir.Signatures = {["maker.bytes"] = control.U8_RESULT, ["maker.words"] = control.I64_RESULT}
+    local graphs: {[string]: control.Graph} = {}
+    for slot, d in ipairs(modules.resolve(ROOT, sources)) do
+        if d.name ~= "maker.scalar" then
+            local graph = sourcegraph.lower(d)
+            assert(graph.slot == slot)
+            control.verify(graph, leaves)
+            graphs[d.name] = graph
+        end
+    end
+    local consume, relay = assert(graphs[ROOT .. ".consume"]), assert(graphs[ROOT .. ".relay"])
+    local maker = assert(graphs["maker.bytes"])
+    for _, graph in ipairs({consume, relay}) do
+        local calls: integer = 0
+        for i, op in ipairs(graph.body.operations) do
+            if op.kind == flow.RESULT_CALL then
+                local callee = graph == consume and "maker.bytes" or "maker.words"
+                assert(graph.body.names[i] == callee and graph.body.numbers[i] == 1)
+                calls += 1
+            end
+        end
+        assert(calls == 1)
+    end
+    local value, site = control.evaluate(consume, 1, 0, unreachable, nil, graphs)
+    assert(value == 332 and site == 0)
+    value, site = control.evaluate(consume, -1, 0, unreachable, nil, graphs)
+    assert(
+        value == 0
+        and site == assertionSite(MAKER, "bytes") + (assert(consume.slot) - assert(maker.slot)) * control.BORROW_SITE
+    )
+    value, site = control.evaluate(consume, 2, 0, unreachable, nil, graphs)
+    assert(value == 0 and site == assertionSite(CLIENT, "consume"))
+    local output, failure = control.evaluateArray(relay, 140, 0, unreachable, nil, graphs)
+    assert(failure == 0 and #output == 141 and output[141] == 42)
+    for i = 1, 140 do
+        assert(output[i] == -4294967297)
+    end
+    output, failure = control.evaluateArray(relay, 0, 0, unreachable, nil, graphs)
+    assert(failure == 0 and #output == 0)
+
+    for _, initialize in ipairs({
+        "local data: Array<u8> = maker.words(x)",
+        "local data: Array<i64> = maker.bytes(x)",
+        "local data: Array<i64> = maker.scalar(x)"
+    }) do
+        local bad = "import maker\nexport function bad(x: i64): i64\n    " .. initialize .. "\n    return #data\nend"
+        assert(not pcall(workspace.edit, work, ROOT, bad), initialize)
+        assert(work.current == original)
+    end
+    workspace.close(work)
+end

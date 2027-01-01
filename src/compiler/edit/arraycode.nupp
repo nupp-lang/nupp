@@ -55,6 +55,12 @@ export function init(target: native.Target, slot: integer, length: integer, grow
     return code
 end
 
+local function frameWord(arm: boolean, index: integer, reg: integer, read: boolean): string
+    assert(index >= 0 and index < 16)
+    return arm and word((read and 0xf9400040 or 0xf9000040) | armfields.scaled(index, reg))
+        or byte(x64fields.rex(reg, 2), read and 0x8b or 0x89, 0x40 | modrm(reg, 2), index * 8)
+end
+
 -- The task frame belongs to the caller. Only a successful return
 -- moves ownership. Clearing the local flag leaves failure cleanup intact.
 export function result(target: native.Target, dest: integer, slot: integer?): string
@@ -66,16 +72,26 @@ export function result(target: native.Target, dest: integer, slot: integer?): st
         if slot then
             code ..= stack(arm, slot + i, temp, true)
         end
-        local wordIndex = dest + i
-        assert(wordIndex < 16)
-        code ..= arm and word(0xf9000040 | armfields.scaled(wordIndex, temp))
-            or byte(x64fields.rex(temp, 2), 0x89, 0x40 | modrm(temp, 2), wordIndex * 8)
+        code ..= frameWord(arm, dest + i, temp, false)
     end
     if slot then
         code ..= zero .. stack(arm, slot + arrayabi.HEAP, temp, false)
     end
 
     return code
+end
+
+-- After DONE the new local owns the descriptor. Clear the shared result
+-- before any later failure can expose the caller's freed storage.
+export function takeResult(target: native.Target, src: integer, slot: integer): string
+    local arm = target == "arm64"
+    local temp = scratch(arm)
+    local code = ""
+    for i = 0, arrayabi.WORDS - 1 do
+        code ..= frameWord(arm, src + i, temp, true) .. stack(arm, slot + i, temp, false)
+    end
+
+    return code .. result(target, src)
 end
 
 export function zeroHeap(target: native.Target, slots: {integer}, owned: {integer}): string

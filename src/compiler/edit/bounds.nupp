@@ -190,6 +190,11 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     elseif k == flow.LIST then
         local size = assert(g.arrays)[owner]
         resize(s, owner, size, size)
+    elseif k == flow.RESULT_CALL then
+        -- A unary scalar callee receives no aliases. Only the fresh
+        -- destination changes length, replacing its empty initializer.
+        resize(s, owner, 0, maxLength(g, owner))
+        s.lo[v], s.hi[v], s.length[v] = 0, maxLength(g, owner), owner
     elseif k == flow.ARGARRAY then
         resize(s, owner, 0, maxLength(g, owner))
     elseif k == flow.LOAD and (g.byteSpan and owner == 1 or g.byteArrays and g.byteArrays[owner]) then
@@ -345,6 +350,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
             or (
                 k == flow.BORROW
                 or k == flow.PAIR_CALL
+                or k == flow.RESULT_CALL
                 or k == flow.BYTE_CALL
                 or k == flow.BUFFER_CALL
                 or k == flow.SCAN

@@ -401,7 +401,8 @@ local function bind(
                     action.scanMiss = {first = first, second = second and resolve(second) or nil, at = miss.at}
                 end
                 local kind = action.kind
-                if kind == "bind" or kind == "alias" or kind == "list" or kind == "struct" or kind == "record" then
+                local ownedArray = kind == "list" or kind == "arrayCall"
+                if kind == "bind" or kind == "alias" or ownedArray or kind == "struct" or kind == "record" then
                     if records[action.key.text] then
                         tokens.reject(d.source, action.key.at, "cannot shadow a borrowed record parameter")
                     end
@@ -411,8 +412,8 @@ local function bind(
                         and not action.scalar
                         and action.args[1].op == ""
                         and array(action.args[1].left.text)
-                    locals[action.key.text] = (kind == "list" or alias) and "array" or "value"
-                    if kind == "list" and action.byteArray or alias and bytes[action.args[1].left.text] then
+                    locals[action.key.text] = (ownedArray or alias) and "array" or "value"
+                    if ownedArray and action.byteArray or alias and bytes[action.args[1].left.text] then
                         bytes[action.key.text] = true
                     end
                 end

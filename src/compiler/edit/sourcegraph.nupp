@@ -348,7 +348,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
-        local arrayCall = kind == flow.BYTE_CALL or kind == flow.BUFFER_CALL
+        local arrayCall = kind == flow.BYTE_CALL or kind == flow.BUFFER_CALL or kind == flow.RESULT_CALL
 
         return emit(kind or ir.CALL, argument, arrayCall and -1 or 1, callee.text, callee.at)
     end
@@ -358,32 +358,40 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         if booleans[key] ~= nil then
             tokens.reject(d.source, a.key.at, "cannot shadow or assign a boolean parameter")
         end
-        if kind == "list" or kind == "bind" or kind == "alias" then
+        if kind == "list" or kind == "arrayCall" or kind == "bind" or kind == "alias" then
             if s.values[key] ~= nil or s.arrays[key] ~= nil then
                 tokens.reject(d.source, at, "duplicate local " .. key)
             end
         end
-        if kind == "list" then
+        if kind == "list" or kind == "arrayCall" then
             if not top or #b.blocks ~= 1 then
                 tokens.reject(d.source, at, "array literals must precede control flow")
             end
             if #arrays >= flow.MAX_FIELDS then
                 tokens.reject(d.source, at, "too many array owners")
             end
-            cells += #a.args
+            local initial = kind == "list" and #a.args or 0
+            cells += initial
             if cells > flow.MAX_FIELDS then
                 tokens.reject(d.source, at, "too many array cells")
             end
+            local argument = kind == "arrayCall" and evaluate(s, a.args[1]) or nil
             local owner = #arrays + 1
-            arrays[owner] = #a.args
+            arrays[owner] = initial
             if a.byteArray then
                 byteArrays[owner] = true
             end
             arrayOp(flow.LIST, owner, -1, -1, at)
-            for i, expression in ipairs(a.args) do
-                local index = readScalar(s, {text = tostring(i - 1), at = expression.left.at})
-                local item = element(s, owner, expression)
-                arrayOp(flow.INIT, owner, index, item, expression.left.at)
+            if argument then
+                call(s, assert(a.callee), argument, flow.RESULT_CALL)
+                b.numbers[#b.operations] = owner
+                growing[owner] = true
+            else
+                for i, expression in ipairs(a.args) do
+                    local index = readScalar(s, {text = tostring(i - 1), at = expression.left.at})
+                    local item = element(s, owner, expression)
+                    arrayOp(flow.INIT, owner, index, item, expression.left.at)
+                end
             end
             s.arrays[key] = owner
         elseif kind == "clear" then

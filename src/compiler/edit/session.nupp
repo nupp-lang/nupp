@@ -151,14 +151,25 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan) then
+        if callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan or a.kind == "arrayCall") then
             if wide and a.span then
                 tokens.reject(d.source, callee.at, "cannot forward a wide frame to a span helper")
             end
             local name = callee.text
             local called = effects[name] or 0
             local synchronous = called & (FRAMED | SUSPENDS) == FRAMED
-            if a.scan then
+            if a.kind == "arrayCall" then
+                local signature = a.byteArray and control.U8_RESULT or control.I64_RESULT
+                if d.suspended or not synchronous or known[name] ~= signature then
+                    local result = a.byteArray and "u8" or "i64"
+                    tokens.reject(
+                        d.source,
+                        callee.at,
+                        "expected a synchronous unary i64 helper returning Array<" .. result .. ">"
+                    )
+                end
+                growth = true
+            elseif a.scan then
                 local signature = a.args[3] and control.SCAN_RANGE
                     or a.unpack and control.SCAN_PAIR
                     or a.scanMiss and control.SCAN
@@ -436,7 +447,7 @@ local function needsProofs(d: source.Declaration): boolean
         return true
     end
     for _, a in ipairs(d.actions) do
-        if a.kind == "list" or a.kind == "assert" or a.unpack or a.byteCall or a.byteView then
+        if a.kind == "list" or a.kind == "arrayCall" or a.kind == "assert" or a.unpack or a.byteCall or a.byteView then
             return true
         end
     end
@@ -619,7 +630,17 @@ local function compileBodies(
         local unaryPair = d.pairResult and not d.byteSpan and #d.parameters == 1
         local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask
         local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
-        local signature = d.span and control.SPAN
+        local arrayHelper = d.arrayResult
+            and #d.parameters == 1
+            and parameterMask(d) == 0
+            and not d.span
+            and not d.byteSpan
+            and not d.textInput
+            and not d.structInputs
+            and not d.recordWidths
+            and not d.suspended
+        local signature = arrayHelper and (d.arrayResult == "u8" and control.U8_RESULT or control.I64_RESULT)
+            or d.span and control.SPAN
             or view and control.VIEW
             or d.byteSpan
             and #d.parameters == 3
@@ -664,7 +685,7 @@ local function compileBodies(
         end
         for _, action in ipairs(d.actions) do
             local called = action.callee
-            if called then
+            if called and action.kind ~= "arrayCall" then
                 if action.unpack or action.scan or action.byteView then
                     checkArrayCall(index, d.source, called)
                 else
@@ -708,7 +729,7 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if d.span or unaryPair or d.byteMask or scan or view then
+            if d.span or unaryPair or d.byteMask or scan or view or arrayHelper then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then

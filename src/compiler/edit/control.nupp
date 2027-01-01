@@ -26,6 +26,8 @@ export const VIEW: integer = -6
 export const OFFSET: integer = -7
 export const SCAN_RANGE: integer = -8
 export const BUFFER_CALL: integer = -9
+export const U8_RESULT: integer = -10
+export const I64_RESULT: integer = -11
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -174,9 +176,6 @@ local function hasSpanDestination(g: Graph): boolean
     return g.byteSpan == true and g.byteMask == 2
 end
 
--- A use propagates backward on every predecessor until it meets its
--- definition. With unique definitions and reachable blocks, a use that
--- reaches entry unsatisfied witnesses a path bypassing its definition.
 -- Low five bits select one of at most 24 payload words. Zero in
 -- the upper bits means the original record, otherwise follow one
 -- nonoptional reference at the indicated one-based field index.
@@ -193,6 +192,9 @@ export function checkField(g: Graph, arg: integer, path: integer): nil
     assert(offset < width and mask & (1 << offset) ~= 0, "not an i64 field")
 end
 
+-- A use propagates backward on every predecessor until it meets its
+-- definition. With unique definitions and reachable blocks, a use that
+-- reaches entry unsatisfied witnesses a path bypassing its definition.
 export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
     assert(b.framed and b.arity >= 1 and b.arity <= 4 and #g.parameters[1] == b.arity)
@@ -520,6 +522,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(j > 1 and op.x == -1 and op.y == -1)
                 local scan = b.operations[cursor - 1]
                 assert(scan.kind == flow.SCAN and scan.y == 1)
+            elseif k == flow.RESULT_CALL then
+                use(op.x)
+                local owner = b.numbers[cursor]
+                assert(not g.waits and op.y == -1 and j > 1 and i == 1)
+                assert(b.operations[cursor - 1].kind == flow.LIST and b.numbers[cursor - 1] == owner)
+                assert(growing[owner] and arrays[owner] == 0 and not paramsByOwner[owner])
+                assert(leaves[b.names[cursor]] == (byteArrays[owner] and U8_RESULT or I64_RESULT))
+                pushed[owner], calls = true, true
             elseif k == flow.PAIR_CALL then
                 use(op.x)
                 assert(not g.waits and op.y == 1 and leaves[b.names[cursor]] == PAIR)
@@ -823,6 +833,20 @@ local function interpret(
                 if optional then
                     presence, pending = present and 1 or 0, extra
                 end
+            elseif k == flow.RESULT_CALL then
+                local child = assert(assert(helpers)[b.names[i]])
+                assert(
+                    child.body.arity == 1 and not child.arrayParams and not child.recordWidths and not child.boolMask
+                )
+                local bytes = g.byteArrays and g.byteArrays[owner]
+                assert(child.arrayResult == (bytes and "u8" or "i64"))
+                local result: {{integer}} = {}
+                local length, site = interpret(child, values[op.x + 1], 0, leaf, nil, helpers, nil, nil, nil, result)
+                if site ~= 0 then
+                    return 0, helperSite(g, child, site), false, 0
+                end
+                assert(#result == 1 and #result[1] == length and #arrays[owner] == 0)
+                arrays[owner], values[v] = result[1], length
             elseif k == flow.BORROW
                 or k == flow.PAIR_CALL
                 or k == flow.BYTE_CALL

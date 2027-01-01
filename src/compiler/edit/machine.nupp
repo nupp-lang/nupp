@@ -36,7 +36,7 @@ export type Function = {
 }
 
 export function scalarCall(kind: integer): boolean
-    return kind == ir.CALL or kind == flow.PAIR_CALL
+    return kind == ir.CALL or kind == flow.PAIR_CALL or kind == flow.RESULT_CALL
 end
 
 export function arrayCall(kind: integer): boolean
@@ -143,6 +143,9 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif scalarCall(k) then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
+                    if k == flow.RESULT_CALL then
+                        ins.owner = b.numbers[i]
+                    end
                 elseif frameRead(k) then
                     ins.result = op.result
                 elseif k == flow.SECOND then
@@ -251,6 +254,8 @@ export function listing(f: Function): string
             elseif ins.kind == flow.SCAN then
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
+            elseif ins.kind == flow.RESULT_CALL then
+                s ..= "call.array " .. ins.name .. "(" .. x .. ") -> array" .. tostring(ins.owner)
             elseif ins.kind == flow.BUFFER_CALL then
                 s ..= "call.buffers " .. ins.name .. "(array" .. tostring(
                     ins.owner
