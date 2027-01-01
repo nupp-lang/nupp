@@ -189,7 +189,7 @@ export function adoption(): nil
             assert(caller.body.names[i] == NEW and caller.body.operations[i - 1].kind == flow.LIST)
             owner = caller.body.numbers[i]
             resultCalls += 1
-        elseif op.kind == flow.RECORD_CALL then
+        elseif op.kind == flow.OWNED_RECORD_CALL then
             assert(caller.body.names[i] == CONSUME)
             borrowedCalls += 1
         end

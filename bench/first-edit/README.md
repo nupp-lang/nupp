@@ -191,6 +191,8 @@ substituting the driver name for `NAME`.
 
 | Driver | What the executable checks |
 | --- | --- |
+| [recordresults](recordresults.nupp) | Record construction, nominal type and field order |
+| [recordclients](recordclients.nupp) | Repeated borrows, field updates and cleanup after overflow |
 | [interncases](interncases.nupp) | Exact keys, collisions, budget exhaustion and record mutation through calls |
 | [mapinputs](mapinputs.nupp) | Borrowed map probes, growth and malformed storage |
 | [maplocals](maplocals.nupp) | Local maps, overwrite and miss handling |
