@@ -117,10 +117,7 @@ export function intern(input: string, first: i64, stop: i64): i64
 end]]
 
 export function clients(): modules.Sources
-    local files = realmodules.capture("compiler.edit.names")
-    for name, body in pairs(realmodules.capture("compiler.edit.nametext")) do
-        files[name] = body
-    end
+    local files = realmodules.captureAll({"compiler.edit.names", "compiler.edit.nametext"})
     files[CLIENT] = CLIENT_SOURCE
 
     return files
