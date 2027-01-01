@@ -1,15 +1,19 @@
-local test = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local checker = require("nupp.compiler.check")
-local environment = require("nupp.compiler.project.env")
-local program = require("nupp.compiler.vm.programgraph")
-local route = require("nupp.compiler.pe.route")
-local executable = require("nupp.compiler.vm.coregraphexecutable")
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-local unit = require("nupp.compiler.vm.nativeunit")
+import tests.helpers.byname
+
+local loader: any = byname.load
+
+local test: any = loader("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local checker: any = loader("nupp.compiler.check")
+local environment: any = loader("nupp.compiler.project.env")
+local program: any = loader("nupp.compiler.vm.programgraph")
+local route: any = loader("nupp.compiler.pe.route")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
+local unit: any = loader("nupp.compiler.vm.nativeunit")
 local ROOT = assert(environment.compilerRoot())
 local M = {}
-local held
+local held: any = nil
 
 local function read(path)
     local file = assert(io.open(path, "rb"))
@@ -25,7 +29,7 @@ local function fixture()
     local env = environment.new(ROOT, {config = {include = {"src"}}})
 
     local function sourceModule(short)
-        return require("nupp.runtime.luaload").instance(ROOT .. "/src/nupp/core/" .. short .. ".nupp", _G)
+        return loader("nupp.runtime.luaload").instance(ROOT .. "/src/nupp/core/" .. short .. ".nupp", _G)
     end
 
     local name = "nupp.core.artifactcallfixture"
@@ -107,7 +111,7 @@ local function refuses(f, scopes, message)
     assert(tostring(problem):find(message, 1, true), tostring(problem))
 end
 
-function M.generatedSubjectFilesMatchTheCanonicalTable()
+function M.generatedSubjectFilesMatchTheCanonicalTable(): nil
     local f = fixture()
     test.eq(f.generator.source(), read(ROOT .. "/src/nupp/runtime/core/librarycalls.nupp"))
     test.eq(f.generator.subject("bits"), read(ROOT .. "/src/nupp/runtime/core/bitlibrary.nupp"))
@@ -116,9 +120,9 @@ function M.generatedSubjectFilesMatchTheCanonicalTable()
     test.eq(f.generator.subject("snapshots"), read(ROOT .. "/src/nupp/runtime/core/snapshotlibrary.nupp"))
 end
 
-function M.generatedLibraryNamesKeepEveryCanonicalTextId()
+function M.generatedLibraryNamesKeepEveryCanonicalTextId(): nil
     local texts = {}
-    for _, item in ipairs(require("nupp.compiler.vm.coretexts").all()) do
+    for _, item in ipairs(loader("nupp.compiler.vm.coretexts").all()) do
         texts[item.name] = item.id
     end
     local actual, total = {}, 0
@@ -140,16 +144,16 @@ function M.generatedLibraryNamesKeepEveryCanonicalTextId()
     test.eq(total, expected)
 end
 
-function M.olderNativeSeedsStillFindBitwiseCallIds()
+function M.olderNativeSeedsStillFindBitwiseCallIds(): nil
     local f = fixture()
     local previousOwner = f.scopes["nupp.runtime.core.librarycalls"]
-    local literal = require("nupp.compiler.backend.literal")
+    local literal: any = loader("nupp.compiler.backend.literal")
     for _, entry in ipairs(f.subjects.bits.calls) do
         test.eq(literal.integer(assert(previousOwner.exportedConstants[entry.name])), entry.id, entry.name)
     end
 end
 
-function M.issuedExecutableEncodesWithTheRealSplitCallScopes()
+function M.issuedExecutableEncodesWithTheRealSplitCallScopes(): nil
     local f = fixture()
     test.eq(f.subjects.storage.output, "storagelibrary")
     test.eq(f.subjects.views.output, nil)
@@ -158,7 +162,7 @@ function M.issuedExecutableEncodesWithTheRealSplitCallScopes()
     assert(packed.layouts.Function.size > 0)
 end
 
-function M.missingSplitScopeCannotFallBackToTheDefaultOwner()
+function M.missingSplitScopeCannotFallBackToTheDefaultOwner(): nil
     local f = fixture()
     local scopes, constants = changed(f, "librarycalls")
     for name, value in pairs(scopes["nupp.runtime.core.storagelibrary"].exportedConstants) do
@@ -168,7 +172,7 @@ function M.missingSplitScopeCannotFallBackToTheDefaultOwner()
     refuses(f, scopes, "guest library calls nupp.runtime.core.storagelibrary")
 end
 
-function M.splitCallsKeepTheirMissingAndMismatchRefusals()
+function M.splitCallsKeepTheirMissingAndMismatchRefusals(): nil
     local f = fixture()
     local entry = f.subjects.storage.calls[1]
     local scopes, constants = changed(f, f.subjects.storage.output)
@@ -179,7 +183,7 @@ function M.splitCallsKeepTheirMissingAndMismatchRefusals()
     refuses(f, scopes, "guest library call " .. entry.name .. " differs from corelibrary")
 end
 
-function M.storageNamedViewCallsStillRequireTheDefaultOwner()
+function M.storageNamedViewCallsStillRequireTheDefaultOwner(): nil
     local f = fixture()
     local entry = f.subjects.views.calls[1]
     assert(entry.name:match("^STORAGE_"))
@@ -193,7 +197,7 @@ function M.storageNamedViewCallsStillRequireTheDefaultOwner()
     refuses(f, scopes, "guest library call " .. entry.name)
 end
 
-function M.defaultCallsAndElementKindsStillRejectChangedConstants()
+function M.defaultCallsAndElementKindsStillRejectChangedConstants(): nil
     local f = fixture()
     local entry = f.subjects.views.calls[1]
     local scopes, constants = changed(f, "librarycalls")

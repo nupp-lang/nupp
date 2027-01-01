@@ -1,21 +1,25 @@
-local parser = require("nupp.compiler.syntax.parser")
-local checker = require("nupp.compiler.check")
-local environment = require("nupp.compiler.project.env")
-local trivia = require("nupp.compiler.syntax.triviaarena")
-local G = require("nupp.compiler.vm.graph")
-local profile = require("nupp.compiler.vm.nativegraph")
-local physical = require("nupp.compiler.vm.nativephysical")
-local units = require("nupp.compiler.pe.units")
-local clif = require("nupp.compiler.clif.graph")
-local T = require("nupp.compiler.types")
-local fs = require("nupp.compiler.fs")
+import tests.helpers.byname
+
+local loader: any = byname.load
+
+local parser: any = loader("nupp.compiler.syntax.parser")
+local checker: any = loader("nupp.compiler.check")
+local environment: any = loader("nupp.compiler.project.env")
+local trivia: any = loader("nupp.compiler.syntax.triviaarena")
+local G: any = loader("nupp.compiler.vm.graph")
+local profile: any = loader("nupp.compiler.vm.nativegraph")
+local physical: any = loader("nupp.compiler.vm.nativephysical")
+local units: any = loader("nupp.compiler.pe.units")
+local clif: any = loader("nupp.compiler.clif.graph")
+local T: any = loader("nupp.compiler.types")
+local fs: any = loader("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
 local TARGET = "aarch64-apple-darwin"
-local unitoptions = require("tests.helpers.unitoptions")
+local unitoptions: any = loader("tests.helpers.unitoptions")
 local M = {}
 
 local function checked(text)
-    trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
+    trivia.installDefault(loader("nupp.compiler.syntax.triviaarena.table"))
     local path = ROOT .. "/src/nupp/test/physicalgraph.nupp"
     local parsed = parser.parse("" .. text, path)
     assert(#parsed.errors == 0, "physical graph fixture parse")
@@ -112,7 +116,7 @@ local function mutation(g, object, key, value, fragment)
     G.verify(g)
 end
 
-function M.plainPointerViewIsFreshAndFieldOffsetComesFromCheckedLayout()
+function M.plainPointerViewIsFreshAndFieldOffsetComesFromCheckedLayout(): nil
     local g = compile(READ)
     local _, _, _, generic = operation(g, "NativePointer")
     local _, _, view, typed = operation(g, "NativePointerView")
@@ -138,7 +142,7 @@ function M.plainPointerViewIsFreshAndFieldOffsetComesFromCheckedLayout()
     )
 end
 
-function M.mutatedOffsetReceiverTargetMemberAndSidecarRefuse()
+function M.mutatedOffsetReceiverTargetMemberAndSidecarRefuse(): nil
     local g = compile(READ)
     local _, _, _, generic = operation(g, "NativePointer")
     local _, _, view, typed = operation(g, "NativePointerView")
@@ -193,7 +197,7 @@ function M.mutatedOffsetReceiverTargetMemberAndSidecarRefuse()
     mutation(g, field, 2, forged, "unknown physical field contract")
 end
 
-function M.pointerSidecarsFollowRealBlockParametersAndPruning()
+function M.pointerSidecarsFollowRealBlockParametersAndPruning(): nil
     local g = compile(
         [[
 local function read(address: uint64, flag: uint64): uint64
@@ -225,7 +229,7 @@ end
     assert(g.nativePhysical.values[field[1]] == field[2].receiver)
 end
 
-function M.physicalGraphsRefuseHandlerAndSupportRequests()
+function M.physicalGraphsRefuseHandlerAndSupportRequests(): nil
     local owners = checked(
         [[
 local function entry(pc: voidptr, regs: voidptr, ints: voidptr,
@@ -245,7 +249,7 @@ end
     mutation(g, g.native, "abi", "handler", "physical graphs require leaf ABI")
 end
 
-function M.existingBorrowedServicesAndTypedPointerBoundariesStillRefuse()
+function M.existingBorrowedServicesAndTypedPointerBoundariesStillRefuse(): nil
     local bodies = {
         [[local function read(words: heap.Words*): uint64 @unsafe do return words.base end end]],
         [[local function read(address: uint64): uint64
@@ -280,7 +284,7 @@ function M.existingBorrowedServicesAndTypedPointerBoundariesStillRefuse()
     )
 end
 
-function M.booleanLeafParametersAndCallsRetainExactCheckedKinds()
+function M.booleanLeafParametersAndCallsRetainExactCheckedKinds(): nil
     local source = [[
 local function choose(flag: boolean): boolean
     return flag
@@ -298,7 +302,7 @@ end
     assert(leaf.native.result == "boolean")
     local g = compile(source, "caller")
     local found, positive, negative = 0, false, false
-    local callArgs
+    local callArgs: any = nil
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             if op == "NativeBoolean" then
@@ -323,7 +327,7 @@ end
     G.verify(g)
 end
 
-function M.headerLoadsRetainProjectedKindsAndWritesRetainCheckedWidths()
+function M.headerLoadsRetainProjectedKindsAndWritesRetainCheckedWidths(): nil
     local g = compile(
         [[
 local function read(address: uint64, kind: uint64, epoch: uint64): uint64
@@ -368,7 +372,7 @@ end
     G.verify(g)
 end
 
-function M.fieldStoresRejectChangedOffsetsAndForgedOrReadContracts()
+function M.fieldStoresRejectChangedOffsetsAndForgedOrReadContracts(): nil
     local g = compile(
         [[
 local function read(address: uint64, value: uint64): uint64
@@ -401,7 +405,7 @@ end
     end
 end
 
-function M.parallelFieldsCaptureReceiversBeforeRhsAndStoreRightToLeft()
+function M.parallelFieldsCaptureReceiversBeforeRhsAndStoreRightToLeft(): nil
     local g = compile(
         [[
 local function read(first: uint64, second: uint64): uint64
@@ -435,7 +439,7 @@ end
     assert(tonumber(values[sum[2]]) == 33, "duplicate local retains its leftmost RHS")
 end
 
-function M.fieldReceiverAndEarlierCallRhsSurviveLaterShortCircuitJoin()
+function M.fieldReceiverAndEarlierCallRhsSurviveLaterShortCircuitJoin(): nil
     local g = compile(
         [[
 local function touch(address: uint64): uint64
@@ -469,7 +473,7 @@ end
     G.verify(g)
 end
 
-function M.localCursorFieldReceiverSurvivesNominalCopiesAndJoin()
+function M.localCursorFieldReceiverSurvivesNominalCopiesAndJoin(): nil
     local g = compile(
         [[
 local struct Cursor value: uint64 end
@@ -490,7 +494,7 @@ end
     G.verify(g)
 end
 
-function M.callableLocalStructIsTheSamePhysicalLocal()
+function M.callableLocalStructIsTheSamePhysicalLocal(): nil
     -- Calling the declaration builds the local `new` builds.
     local g = compile(
         [[
@@ -512,7 +516,7 @@ end
     G.verify(g)
 end
 
-function M.signedPhysicalLoadsRetainTheirProjectionAndDoNotWidenImplicitly()
+function M.signedPhysicalLoadsRetainTheirProjectionAndDoNotWidenImplicitly(): nil
     local g = compile(
         [[
 local struct SignedWords
@@ -558,7 +562,7 @@ end
     )
 end
 
-function M.rawConstructorStoresUseExistingNarrowMemoryContracts()
+function M.rawConstructorStoresUseExistingNarrowMemoryContracts(): nil
     local g = compile(
         [[
 local function read(address: uint64, kind: uint64, size: int64): uint64
@@ -583,7 +587,7 @@ end
     assert(widths[1] and widths[4] and widths[8])
 end
 
-function M.projectedIntegerConstantsAndResultTypesRemainBounded()
+function M.projectedIntegerConstantsAndResultTypesRemainBounded(): nil
     local g = compile(
         [[
 local function read(address: uint64): uint64
@@ -612,7 +616,7 @@ end
     assert(found)
 end
 
-function M.signedFieldComparisonsProjectCheckedNegativeLiterals()
+function M.signedFieldComparisonsProjectCheckedNegativeLiterals(): nil
     local source = [[
 local struct SignedWords
     word: int32
@@ -646,7 +650,7 @@ end
     end)
 end
 
-function M.narrowedRawReadsRetainCheckedUnsafeEvidence()
+function M.narrowedRawReadsRetainCheckedUnsafeEvidence(): nil
     local g = compile(
         [[
 local function read(address: uint64): uint64
@@ -727,7 +731,7 @@ local function read(seed: uint64): uint64
 end
 ]]
 
-function M.actualCursorDeclarationsRetainThreeIndependentLocalOrigins()
+function M.actualCursorDeclarationsRetainThreeIndependentLocalOrigins(): nil
     local g = compileLocal(CURSORS)
     local items = locals(g)
     assert(#items == 3)
@@ -753,7 +757,7 @@ function M.actualCursorDeclarationsRetainThreeIndependentLocalOrigins()
     )
 end
 
-function M.localLayoutAndSourceRecipesCannotBeReplacedByLookalikes()
+function M.localLayoutAndSourceRecipesCannotBeReplacedByLookalikes(): nil
     local g = compileLocal(CURSORS)
     local item = locals(g)[1]
     local contract = item.contract
@@ -790,7 +794,7 @@ function M.localLayoutAndSourceRecipesCannotBeReplacedByLookalikes()
     G.verify(g)
 end
 
-function M.positionalNarrowInitializationUsesFieldOrderAndExactWidths()
+function M.positionalNarrowInitializationUsesFieldOrderAndExactWidths(): nil
     local g = compileLocal(
         [[
 local struct Small
@@ -814,7 +818,7 @@ end
     end
 end
 
-function M.positionalInitializerCallsRunLeftToRightBeforeBinding()
+function M.positionalInitializerCallsRunLeftToRightBeforeBinding(): nil
     local g = compileLocal(
         [[
 local struct Pair
@@ -844,7 +848,7 @@ end
     assert(initialized and names[1] == "second" and names[2] == "first" and #names == 2)
 end
 
-function M.aggregateCopiesAndRepeatedConstructionSitesRefuse()
+function M.aggregateCopiesAndRepeatedConstructionSitesRefuse(): nil
     refuses(
         function()
             compileLocal(
@@ -880,7 +884,7 @@ end
     )
 end
 
-function M.localAddressCannotBecomeRawBitsOrMergeDifferentStorage()
+function M.localAddressCannotBecomeRawBitsOrMergeDifferentStorage(): nil
     refuses(
         function()
             compileLocal(
@@ -916,7 +920,7 @@ end
     )
 end
 
-function M.embeddedAndManagedFieldsAndImplicitNumericConversionsRefuse()
+function M.embeddedAndManagedFieldsAndImplicitNumericConversionsRefuse(): nil
     refuses(
         function()
             compileLocal(

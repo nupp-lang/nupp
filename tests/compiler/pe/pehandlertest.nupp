@@ -4,33 +4,37 @@
 -- unknown, calling the runtime's own guest-value operations under the
 -- runtime's service closure. It verifies; for the handlers that call nothing
 -- it is the graph the native build made of the shipped handler it replaced
--- (shippedhandlers.lua) up to value numbering; and its generated C leaves the
+-- (shippedhandlers.nupp) up to value numbering; and its generated C leaves the
 -- frame window, the context, the calls it makes, its result and its dispatch
 -- as the shipped handler's C did, on the same frames.
-local test = require("assert")
-local paths = require("tests.helpers.paths")
-local graph = require("nupp.compiler.vm.graph")
-local service = require("nupp.compiler.vm.nativeservice")
-local guestbuild = require("nupp.core.guestbuild")
-local guestlayout = require("nupp.core.guestlayout")
-local corebytecode = require("nupp.compiler.vm.corebytecode")
-local coreform = require("nupp.compiler.pe.coreform")
-local handlers = require("nupp.compiler.pe.handlers")
-local handlergraph = require("nupp.compiler.cemit.handlergraph")
-local fs = require("nupp.compiler.fs")
+import tests.helpers.byname
+
+local loader: any = byname.load
+
+local test: any = loader("assert")
+local paths: any = loader("tests.helpers.paths")
+local graph: any = loader("nupp.compiler.vm.graph")
+local service: any = loader("nupp.compiler.vm.nativeservice")
+local guestbuild: any = loader("nupp.core.guestbuild")
+local guestlayout: any = loader("nupp.core.guestlayout")
+local corebytecode: any = loader("nupp.compiler.vm.corebytecode")
+local coreform: any = loader("nupp.compiler.pe.coreform")
+local handlers: any = loader("nupp.compiler.pe.handlers")
+local handlergraph: any = loader("nupp.compiler.cemit.handlergraph")
+local fs: any = loader("nupp.compiler.fs")
 local M = {}
 
-local windows = package.config:sub(1, 1) == "\\"
+local windows = (os.getenv("OS") or ""):find("Windows", 1, true) ~= nil
 local SOURCE = paths.root .. "/src/"
 local DERIVED = {"Move", "Nil", "Not", "GetCell"}
 -- The handlers that call no runtime function, whose graphs match exactly.
 local STRAIGHT = {"Move", "Nil", "Not"}
 -- The shipped handlers of DERIVED, as the native build lowered them before
 -- the derived ones replaced them.
-local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
+local SHIPPED: any = loader("tests.compiler.pe.shippedhandlers")
 
 -- A value's text with tables by sorted key, functions and cycles left out:
--- how shippedhandlers.lua records a call's service declaration.
+-- how shippedhandlers.nupp records a call's service declaration.
 local function serialize(value, seen)
     local kind = type(value)
     if kind == "string" then
@@ -70,7 +74,7 @@ local function modulePath(name)
     return SOURCE .. name:gsub("%.", "/") .. ".nupp"
 end
 
-local runtimeCache
+local runtimeCache: any = nil
 
 -- The runtime's service closure as the native core build makes it: the step
 -- function a root with the handler ABI.
@@ -83,7 +87,7 @@ local function runtime()
     return runtimeCache
 end
 
-local cached
+local cached: any = nil
 
 -- The step function's core form, from the tree the runtime's session checked.
 local function step()
@@ -194,7 +198,7 @@ local function canonical(g, params)
     return table.concat(lines, "\n"), carried
 end
 
-function M.printGraphs()
+function M.printGraphs(): nil
     if os.getenv("PEHANDLER_PRINT") then
         local out = {}
         for _, name in ipairs(DERIVED) do
@@ -204,7 +208,7 @@ function M.printGraphs()
     end
 end
 
-function M.stepOpcodesAreTheTablesNumbers()
+function M.stepOpcodesAreTheTablesNumbers(): nil
     local s = step()
     local exported = coreform.exportedConstants(s.parsed.root)
     test.eq(exported.MOVE.value, opcode("Move"))
@@ -213,7 +217,7 @@ function M.stepOpcodesAreTheTablesNumbers()
     test.eq(exported.GET_CELL.value, opcode("GetCell"))
 end
 
-function M.moveDecodesWritesAdvancesAndDispatches()
+function M.moveDecodesWritesAdvancesAndDispatches(): nil
     local g = derive("Move")
     graph.verify(g)
     test.eq(g.native.abi, "handler")
@@ -232,7 +236,7 @@ end
 
 -- The evaluator's frames and safepoints name values the graph stage renumbers,
 -- so a handler graph that a compiler keeps or is sent carries none.
-function M.derivedGraphsKeepNoneOfTheEvaluatorsRecords()
+function M.derivedGraphsKeepNoneOfTheEvaluatorsRecords(): nil
     for _, name in ipairs({"GetIdx", "SetIdx", "Eq"}) do
         local g = derive(name)
         test.eq(g.safepoints, nil, name)
@@ -244,7 +248,7 @@ function M.derivedGraphsKeepNoneOfTheEvaluatorsRecords()
 end
 
 -- Move is the shipped handler's graph exactly, block parameters included.
-function M.derivedMoveIsTheShippedMove()
+function M.derivedMoveIsTheShippedMove(): nil
     test.eq(canonical(derive("Move"), true), SHIPPED.Move.exact)
 end
 
@@ -252,7 +256,7 @@ end
 -- the shipped handler's blocks. The builder threads only the values a block reads, so a
 -- derived handler carries no more block parameters, and fewer where the lowering
 -- threads every live binding (Not's branch).
-function M.straightHandlersAreTheShippedHandlersGraphs()
+function M.straightHandlersAreTheShippedHandlersGraphs(): nil
     for _, name in ipairs(STRAIGHT) do
         local derived = derive(name)
         graph.verify(derived)
@@ -307,7 +311,7 @@ end
 
 -- An opcode the step function has no arm for records the invalid
 -- instruction and fails, as the Invalid handler does.
-function M.anOpcodeWithoutAnArmFails()
+function M.anOpcodeWithoutAnArmFails(): nil
     local g = derive(unnamed())
     graph.verify(g)
     for _, block in ipairs(g.blocks) do
@@ -318,7 +322,7 @@ end
 
 -- Every dispatched handler but Invalid has an arm, and each derives and
 -- verifies as a graph the native service issued.
-function M.everyDispatchedHandlerDerives()
+function M.everyDispatchedHandlerDerives(): nil
     local covered = {}
     for _, byte in ipairs(handlers.covered(step().parsed)) do
         covered[byte] = true
@@ -346,7 +350,7 @@ end
 -- Each runtime takes a dispatched handler by name: the step function derived
 -- for that name's opcode, a core-only opcode's own id, and Invalid for a byte
 -- no arm takes. A name with no arm is refused.
-function M.everyDispatchedHandlerIsDerivedByName()
+function M.everyDispatchedHandlerIsDerivedByName(): nil
     for _, name in ipairs(dispatched()) do
         local byte = name == "Invalid" and unnamed() or opcode(name)
         local g = handlers.dispatched(runtime(), name)
@@ -366,7 +370,7 @@ end
 
 -- A derived handler verifies and calls the runtime operations the shipped one
 -- called, with the service declarations the shipped one's calls carried.
-function M.derivedHandlersCallTheRuntimesOperations()
+function M.derivedHandlersCallTheRuntimesOperations(): nil
     for _, name in ipairs(DERIVED) do
         local derived = derive(name)
         graph.verify(derived)
@@ -564,13 +568,13 @@ local function write(path, text)
     file:close()
 end
 
-function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
+function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo(): nil
     if windows then
         return
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local parts, derived, shippedNames, codes, declarations = {'#include "nuppcore.h"'}, {}, {}, {}, {}
     for _, name in ipairs(DERIVED) do
         parts[#parts + 1] = handlergraph.emit(derive(name), "derived_" .. name)
@@ -617,7 +621,7 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
     local ok = pipe:close()
     test(ok, output)
     test(output:find("failures 0", 1, true), output)
-    require("tests.helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- `session` with some of its functions replaced, for a runtime that differs from a built
@@ -649,7 +653,7 @@ end
 
 -- The typed step function takes over an instruction by having an arm of its number, once
 -- the step function has none, as LEN.V has for Len.
-function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
+function M.aTypedHandlerTakesANumberTheStepFunctionLeaves(): nil
     local names, held = guestbuild.dispatchedHandlers(runtime()), {}
     for _, name in ipairs(names) do
         held[name] = true
@@ -690,7 +694,7 @@ end
 
 -- A guest's entry installs the typed handlers beside the others: its program is typed
 -- wherever the compiler that built it is.
-function M.aGuestDispatchesTypedOpcodes()
+function M.aGuestDispatchesTypedOpcodes(): nil
     local typed = handlers.typedDispatch(runtime())
     local names = guestbuild.dispatchedHandlers(runtime())
     for name in pairs(typed) do
