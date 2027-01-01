@@ -13,7 +13,9 @@ cdef function nupp_core_mapped_bytes(borrows mapping: voidptr): int64
 export type Checked = {
     directRecord: boolean?,
     facts: bounds.Facts,
-    fails: boolean
+    fails: boolean,
+    -- The body keeps the length of every array it can reach.
+    keeps: boolean?
 }
 export type Cache = {
     identities: {[string]: string},
