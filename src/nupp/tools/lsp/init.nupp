@@ -2,7 +2,6 @@ import nupp.compiler.packagemanifest
 import nupp.compiler.project.incremental
 import nupp.compiler.fs
 import nupp.tools.fmt
-import nupp.compiler.syntax.lexer
 import nupp.compiler.syntax.syntaxtree
 import nupp.tools.lsp.text
 import nupp.tools.lsp.navigate
@@ -1476,7 +1475,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
     handlers["textDocument/rename"] = function(id, params)
         local newName = params and params.newName
-        if not newName or not newName:match("^[A-Za-z_][A-Za-z0-9_]*$") or lexer.KEYWORDS[newName] then
+        if type(newName) ~= "string" or not text.validRename(newName) then
             respondError(id, -32602, "new name is not a valid identifier")
             return
         end
