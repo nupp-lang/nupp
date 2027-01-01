@@ -1313,6 +1313,38 @@ The root count remains 15 of 55 after migration. The literal parser's
 optional result parses, but its local bindings and byte operations still
 need lowering.
 
+### Checked integer folding
+
+A synchronous scalar graph can also return `i64?`. The frame holds
+the presence flag separately from the payload, so an absent result
+and a present zero survive the same return sequence. The verifier
+checks the tag and requires a zero payload on the absent edge.
+A caller expecting a plain integer still rejects the optional result.
+
+The [folder](../../../../src/compiler/edit/arithmetic.nupp) serves
+constant binding, the e-graph, bounds analysis and both evaluators.
+An overflow returns `nil`. A failed fold leaves the checked operation
+at its original source position. Emitters read the status values
+from the [ABI](../../../../src/compiler/edit/taskabi.nupp) directly.
+Neither the editor nor the linker needs to import the task interpreter.
+
+Addition and subtraction compare against the remaining range before
+computing the result. For multiplication, handle zero and one first.
+The minimum signed integer has no positive magnitude and every other
+factor overflows when multiplied by it. Order the remaining magnitudes
+as x ≥ y. If x ≥ 2³² and y ≥ 2³¹, the only product that can fit has
+opposite signs and magnitude exactly 2⁶³. Otherwise split x at bit 31
+and multiply each part by y. If y fits in 31 bits, either part times
+y fits in 63 bits. If y needs 32 bits, the high part of x is one.
+Check the high product before adding the carry from the low product.
+Only multiply the signed inputs after proving the result fits.
+
+The [scalar cases](../../../../tests/compiler/ir/optionalcases.nupp)
+compare both operand orders before and after bounds reduction.
+The [native probes](../../../../bench/first-edit/stringabi.nupp)
+exercise both targets, including the exact negative boundary and the
+first square above the positive limit.
+
 ### Constant map lookups
 
 The [bitwise classifier](../../../../src/compiler/edit/bitwise.nupp)

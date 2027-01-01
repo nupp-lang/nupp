@@ -1,5 +1,6 @@
 compiler.edit.allocation home
 compiler.edit.arithmetic classify
+compiler.edit.arithmetic compute
 compiler.edit.armfields indexed
 compiler.edit.armfields scaled
 compiler.edit.batchselect canDispatch
@@ -91,7 +92,6 @@ compiler.edit.source markAliasResult grows 1
 compiler.edit.source recordArrayField
 compiler.edit.source wordWrapper
 compiler.edit.statements arrayMethod
-compiler.edit.task compute
 compiler.edit.task readWeak
 compiler.edit.textmap find grows 2
 compiler.edit.textmap locate grows 2

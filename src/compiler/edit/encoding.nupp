@@ -20,7 +20,7 @@ import compiler.edit.frame
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.native
-import compiler.edit.task
+import compiler.edit.taskabi
 import compiler.edit.textrecord
 import compiler.edit.resumecode
 import compiler.edit.x64fields
@@ -733,13 +733,13 @@ export function encode(
                 local product = ins.kind == arithmetic.MUL
                 put(product and multiply(arm, ins, step) or encodeArithmetic(arm, ins, step))
                 if ins.site > 0 then
-                    guard(ins, task.OVERFLOW, arm and product and "ne" or "overflow", false)
+                    guard(ins, taskabi.OVERFLOW, arm and product and "ne" or "overflow", false)
                 end
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
                 tests += 1
                 put(encodeCompare(arm, ins, step))
                 local bounds = ins.kind == flow.BOUNDS
-                guard(ins, bounds and task.BOUNDS or task.ASSERTION, ins.name, not bounds)
+                guard(ins, bounds and taskabi.BOUNDS or taskabi.ASSERTION, ins.name, not bounds)
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 put(recordField(arm, ins, step))
             elseif ins.kind == machine.RANGE_OFFSET or ins.kind == flow.CALL_INPUT then
@@ -758,7 +758,7 @@ export function encode(
                 patch(0, "", false, REALLOC_ENTRY)
                 put(stack(arm, p.words, 2, true))
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
-                guard(ins, task.ALLOCATION, "eq", false)
+                guard(ins, taskabi.ALLOCATION, "eq", false)
                 put(clearColumns(arm, width, total))
                 put(moveRegister(arm, 0, arm and 9 or 1))
                 put(arraycode.publishRecord(f.target, frame.ARRAY_RESULT, width, total, assert(constructor).arrays))
@@ -768,7 +768,7 @@ export function encode(
                 arrayArguments(ins, step)
                 patch(0, "", false, byteArray(f, ins.owner) and PUSH_BYTE_ENTRY or PUSH_ENTRY)
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
-                guard(ins, task.ALLOCATION, "eq", false)
+                guard(ins, taskabi.ALLOCATION, "eq", false)
             elseif ins.kind == flow.RESULT_CALL and localRecord(f, ins.owner) then
                 -- The argument has already been evaluated, including its checks.
                 -- A live producer result is the payload length, not its value.
@@ -814,8 +814,8 @@ export function encode(
                     put(
                         arm and packedfields.words({
                             0xf9400041,
-                            0xf100003f | (task.DONE << 10)
-                        }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, task.DONE)
+                            0xf100003f | (taskabi.DONE << 10)
+                        }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, taskabi.DONE)
                     )
                     patch(CALLEE_SITE - distance, "ne", false, "")
                     if ins.kind == flow.FORWARD_BYTES or machine.forwardWords(ins.kind) then
@@ -864,7 +864,7 @@ export function encode(
                     put(arraycode.result(f.target, frame.ARRAY_RESULT, p.arrays[resultOwner]))
                 end
                 presence(ins.returnTag == ir.PRESENT)
-                put(native.load(f.target, arm and 1 or 6, task.DONE))
+                put(native.load(f.target, arm and 1 or 6, taskabi.DONE))
                 if id < #f.blocks or #split > 0 or writer or #distances > 0 or #failures > 0 then
                     patch(FINISH, "", false, "")
                 end
@@ -928,7 +928,7 @@ export function encode(
     for _, fail in ipairs(failures) do
         lastStatus = math.max(lastStatus, fail.status)
     end
-    for _, status in ipairs({task.OVERFLOW, task.BOUNDS, task.ASSERTION, task.ALLOCATION}) do
+    for _, status in ipairs({taskabi.OVERFLOW, taskabi.BOUNDS, taskabi.ASSERTION, taskabi.ALLOCATION}) do
         local previous = false
         for i, fail in ipairs(failures) do
             if fail.status == status then

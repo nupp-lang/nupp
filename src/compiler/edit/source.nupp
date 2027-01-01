@@ -159,7 +159,7 @@ export function requireScalarGraph(d: Declaration): nil
         or d.boolResult and not d.arrayMask
         or d.generic
         or d.suspended
-        or d.optionalResult and not (d.recordWidths and #d.parameters == 5)
+        or d.optionalResult and (d.arrayMask or d.pairResult or d.recordWidths and #d.parameters ~= 5)
     then
         reject(d.source, d.first, "expected a synchronous scalar graph with i64 results")
     end
@@ -889,7 +889,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         markAliasResult(d)
         -- Named types can select a structured ABI after binding.
         if not parameterTypes and not resultType then
-            if booleanGuards or pairResult and not byteSpan and not bytesPair or wide and d.structured then
+            if booleanGuards
+                or pairResult and not byteSpan and not bytesPair
+                or (wide or optionalResult and not byteSpan and not arrayResult) and d.structured
+            then
                 requireScalarGraph(d)
             elseif wide or booleanResult and not arrayPredicate or textInput or optionalResult and not byteSpan then
                 requireDecision(d)
