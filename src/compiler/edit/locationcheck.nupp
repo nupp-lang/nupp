@@ -406,7 +406,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     else
                         assert(j < #block and ins.scanOptional == (block[j + 1].kind == flow.PRESENCE))
                     end
-                else
+                elseif ins.kind ~= flow.WORD_PAIR_CALL then
                     assert(ins.y == -1 and s.right == 0)
                 end
                 if ins.kind == flow.FORWARD_BYTES

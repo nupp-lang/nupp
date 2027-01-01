@@ -11,6 +11,7 @@ compiler.edit.branches x64Conditional
 compiler.edit.branches x64Short
 compiler.edit.branches x64Transfer
 compiler.edit.callabi parameterMask
+compiler.edit.callabi wordPairArity
 compiler.edit.control arrayPair
 compiler.edit.control bytesPair
 compiler.edit.control bytesSignature
@@ -54,6 +55,7 @@ compiler.edit.machine forwardWords
 compiler.edit.machine frameRead
 compiler.edit.machine resultCall
 compiler.edit.machine scalarCall
+compiler.edit.machine stagedCall
 compiler.edit.macho wideArray
 compiler.edit.modules equal
 compiler.edit.native parameterRegister

@@ -414,7 +414,7 @@ export function encode(
     -- x2/rdx holds the frame. Extra inputs arrive in x3/x4/x5 or
     -- rcx/r9/r8. The fifth input's home could be r9, so first save
     -- the fourth in rdi, freed when stackFrame moved input one to rax.
-    local fourthInput = 9
+    local fourthInput: integer = 9
     if not arm and f.graph.body.arity == 5 then
         enter ..= moveRegister(false, 9, 7)
         fourthInput = 7
