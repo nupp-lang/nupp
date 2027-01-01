@@ -107,15 +107,27 @@ local function recordFields(
 end
 
 local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.Layout}): nil
-    local wide = #d.parameters > 2
-    if #d.parameters > 5
+    local arity = #d.parameters
+    local wide = arity > 2
+    local first = bound[1]
+    local leading = first and first.kind == "record" and not bound[2]
+    local predicate = d.boolResult and leading and arity == 1 and not d.boolMask and not d.arrayResult
+    local optional = d.optionalResult
+        and leading
+        and arity == 5
+        and not d.boolMask
+        and not d.arrayResult
+        and not bound[3]
+        and not bound[4]
+        and not bound[5]
+    if arity > 5
         or wide and (d.boolMask or d.arrayResult or d.structResult)
         or d.arrayMask
         or d.byteSpan
         or d.textInput
         or d.suspended
-        or d.boolResult
-        or d.optionalResult
+        or d.boolResult and not predicate
+        or d.optionalResult and not optional
         or d.pairResult
         or d.body[1] and d.body[1].op == "call"
     then
@@ -442,7 +454,7 @@ local function bindPredicate(d: source.Declaration): nil
     if not d.boolResult then
         return
     end
-    if not d.arrayMask then
+    if not d.arrayMask and not d.recordWidths then
         source.requireDecision(d)
         return
     end
@@ -452,7 +464,8 @@ local function bindPredicate(d: source.Declaration): nil
     if not d.arrayPredicateBody then
         local literal = d.arrayPredicateLiteral
         if not literal then
-            tokens.reject(d.source, d.body[1].left.at, "array predicates must return true or false")
+            local kind = d.recordWidths and "record" or "array"
+            tokens.reject(d.source, d.body[1].left.at, kind .. " predicates must return true or false")
         end
         d.body = {{left = literal, right = literal, op = "return", yes = 0, no = 0, arguments = {}}}
     end
@@ -486,7 +499,6 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
             end
         end
     end
-    bindPredicate(d)
     local records = false
     for _, layout in pairs(bound) do
         records = records or layout.kind == "record"
@@ -494,11 +506,12 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
     if records then
         borrowRecords(d, bound)
     end
+    bindPredicate(d)
     if named and not d.byteSpan then
         local wide = #d.parameters > 2
         if d.boolMask and not d.boolResult or d.pairResult and d.arrayResult ~= "bytes" or wide and d.structured then
             source.requireScalarGraph(d)
-        elseif wide or d.textInput or d.optionalResult then
+        elseif wide or d.textInput or d.optionalResult and not d.recordWidths then
             source.requireDecision(d)
         end
     end

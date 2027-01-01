@@ -319,9 +319,15 @@ end
 
 -- Intern edge programs by destination and exact ordered moves. The
 -- offset keeps literal references and registers distinct from stack words.
-local function edgeKey(index: interning.Index, list: {allocation.Move}, dest: integer): integer
+local function edgeKey(index: interning.Index, list: {allocation.Move}, dest: integer): integer?
+    if index.budget.left < 0 then
+        return nil
+    end
     local id = cons.intern(index, 0, dest, 0, index.count + 1)
     for i = #list, 1, -1 do
+        if id == nil then
+            return nil
+        end
         local m = list[i]
         id = cons.intern(index, m.src + MOVE_KEY_BIAS, m.dst + MOVE_KEY_BIAS, id, index.count + 1)
     end
@@ -555,12 +561,20 @@ export function encode(
             return dest
         end
         local key = edgeKey(index, p.edges[e], dest)
-        if shared[key] == nil then
-            split[#split + 1] = e
-            shared[key] = #f.blocks + #split
+        if key ~= nil then
+            local existing = shared[key]
+            if existing ~= nil then
+                return existing
+            end
         end
 
-        return assert(shared[key])
+        split[#split + 1] = e
+        local label = #f.blocks + #split
+        if key ~= nil then
+            shared[key] = label
+        end
+
+        return label
     end
 
     if f.facts.calls then

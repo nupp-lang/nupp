@@ -13,7 +13,7 @@ import compiler.edit.limits
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.source
-import compiler.edit.statements
+import compiler.edit.calleffects
 import compiler.edit.tokens
 import compiler.edit.store
 
@@ -86,9 +86,9 @@ export type Revision = {
     encodeMs: number
 }
 
-export const FRAMED: integer = 1
-export const FAILS: integer = 2
-export const SUSPENDS: integer = 4
+export const FRAMED: integer = calleffects.FRAMED
+export const FAILS: integer = calleffects.FAILS
+export const SUSPENDS: integer = calleffects.SUSPENDS
 
 export function failure(r: Revision, entry: string, site: integer): string
     local d = assert(r.origins[entry])
@@ -129,281 +129,6 @@ export function failure(r: Revision, entry: string, site: integer): string
     return tokens.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
 end
 
-local function mayFail(t: tokens.Token?): boolean
-    if not t then
-        return false
-    end
-    local parts = t.infix
-    if parts then
-        for _, term in ipairs(parts) do
-            if term.bracket or arithmetic.classify(term.text) then
-                return true
-            end
-        end
-    end
-
-    return t.bracket ~= nil
-end
-
-local function callsBytesPair(action: statements.Action, known: ir.Signatures): boolean
-    local callee = action.callee
-    return callee ~= nil and action.unpack ~= nil and not action.scan and known[callee.text] == control.BYTES_PAIR
-end
-
-local function forwardEffects(
-    d: source.Declaration,
-    callee: tokens.Token,
-    known: ir.Signatures,
-    effects: {[string]: integer}
-): integer
-    local called = effects[callee.text] or 0
-    if d.arrayResult == "i64" then
-        local signature = known[callee.text]
-        if (signature ~= control.WORD_PRODUCER and signature ~= control.WORD_UPDATE)
-            or called & (FRAMED | SUSPENDS) ~= FRAMED
-        then
-            tokens.reject(d.source, callee.at, "expected a synchronous owned word producer")
-        end
-    elseif known[callee.text] ~= control.OPTIONAL_BYTES or called & (FRAMED | SUSPENDS) ~= FRAMED then
-        tokens.reject(d.source, callee.at, "expected a synchronous span reader returning (bytes?, i64)")
-    end
-
-    return called
-end
-
-local function summary(d: source.Declaration, effects: {[string]: integer}, index: Index): (integer, boolean)
-    local known, masks = index.known, index.masks
-    if d.generic then
-        tokens.reject(d.source, d.first, "expected a concrete specialization")
-    end
-    local growth = d.arrayResult ~= nil
-    local flags = (d.structured or #d.actions > 0) and FRAMED or 0
-    local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
-    for _, a in ipairs(d.actions) do
-        local callee = a.callee
-        if callee
-            and (known[callee.text] == control.RECORD_RESULT or known[callee.text] == control.MANAGED_RESULT)
-            and not a.recordResult
-        then
-            tokens.reject(d.source, callee.at, "owned records require an inferred local binding")
-        elseif callee and known[callee.text] == control.SPAN_BYTES then
-            tokens.reject(d.source, callee.at, "calls returning bytes from a span are unsupported")
-        elseif callee and a.region then
-            local signature = known[callee.text]
-            local called = effects[callee.text] or 0
-            if d.suspended
-                or (signature ~= control.WORD_TEST and signature ~= control.SET_TEST)
-                or called & (FRAMED | SUSPENDS) ~= FRAMED
-            then
-                tokens.reject(d.source, callee.at, "expected a synchronous word-array predicate")
-            end
-            flags = flags | called
-            growth = true
-        elseif callee
-            and (
-                a.recordCall
-                or known[callee.text] == control.RECORD_CALL
-                or known[callee.text] == control.WIDE_RECORD_CALL
-            )
-        then
-            local called = effects[callee.text] or 0
-            local wideRecord = #a.args == 5
-            local signature = wideRecord and control.WIDE_RECORD_CALL or control.RECORD_CALL
-            if not a.recordCall
-                or known[callee.text] ~= signature
-                or not a.ownedRecordCall and not d.recordKeys
-                or a.kind ~= "bind"
-                or a.unpack
-                or not wideRecord and #a.args ~= 1
-                or a.span
-                or a.byteView
-                or a.scan
-                or called & (FRAMED | SUSPENDS) ~= FRAMED
-            then
-                tokens.reject(d.source, callee.at, "expected a synchronous call with a borrowed record")
-            end
-            flags = flags | called
-        elseif callee and (a.kind == "forwardBytes" or a.kind == "forwardWords") then
-            flags = flags | forwardEffects(d, callee, known, effects)
-        elseif callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan or a.kind == "arrayCall") then
-            if wide and a.span then
-                tokens.reject(d.source, callee.at, "cannot forward a wide frame to a span helper")
-            end
-            local name = callee.text
-            local called = effects[name] or 0
-            local synchronous = called & (FRAMED | SUSPENDS) == FRAMED
-            local bytesPair = callsBytesPair(a, known)
-            if a.kind == "arrayCall" or bytesPair then
-                local signature = known[name]
-                local bytes = a.byteArray == true
-                if a.recordResult then
-                    if d.suspended
-                        or not synchronous
-                        or #a.args ~= (a.managedResult and 2 or 1)
-                        or a.unpack
-                        or signature ~= (a.managedResult and control.MANAGED_RESULT or control.RECORD_RESULT)
-                        or index.recordInputs[name] ~= a.recordResult
-                        or index.recordSizes[name] ~= a.recordSize
-                    then
-                        tokens.reject(d.source, callee.at, "expected a synchronous owned record producer")
-                    end
-                elseif a.immutable or bytesPair then
-                    local snapshot = signature == control.BYTES_RESULT
-                        or signature == control.WORD_BYTES
-                        or signature == control.SCALAR_BYTES
-                    if d.suspended
-                        or not synchronous
-                        or #a.args ~= 1
-                        or a.unpack and signature ~= control.BYTES_PAIR
-                        or not a.unpack and not snapshot
-                    then
-                        tokens.reject(d.source, callee.at, "expected a synchronous bytes producer")
-                    end
-                elseif #a.args == 2 then
-                    if d.suspended
-                        or not synchronous
-                        or bytes
-                        or (signature ~= control.WORD_PRODUCER and signature ~= control.WORD_UPDATE)
-                    then
-                        tokens.reject(d.source, callee.at, "expected a synchronous two-input Array<i64> producer")
-                    end
-                elseif #a.args == 0 then
-                    local expected = control.nullaryProducerSignature(bytes)
-                    local inferred = a.byteArray == nil and signature == control.U8_EMPTY
-                    if d.suspended or not synchronous or signature ~= expected and not inferred then
-                        tokens.reject(d.source, callee.at, "expected a synchronous nullary array producer")
-                    end
-                elseif d.suspended
-                    or not synchronous
-                    or signature ~= control.producerSignature(bytes, nil)
-                    and signature ~= control.producerSignature(bytes, false)
-                    and signature ~= control.producerSignature(bytes, true)
-                then
-                    local result = a.byteArray and "u8" or "i64"
-                    tokens.reject(
-                        d.source,
-                        callee.at,
-                        "expected a synchronous unary helper returning Array<" .. result .. ">"
-                    )
-                end
-                growth = true
-            elseif a.scan then
-                local signature = a.decode and control.DECODE
-                    or a.args[3] and control.SCAN_RANGE
-                    or a.unpack and control.SCAN_PAIR
-                    or a.scanMiss and control.SCAN
-                    or known[name] == control.STRUCT_PAIR and control.STRUCT_PAIR
-                    or control.OFFSET
-                if not d.byteSpan or not synchronous or known[name] ~= signature then
-                    local returns = a.unpack and "(i64?, i64)" or a.scanMiss and "i64?" or "i64"
-                    local inputs = a.decode and "(Span<u8>, Array<u8>, i64)"
-                        or a.args[3] and "(Span<u8>, i64, i64)"
-                        or "(Span<u8>, i64)"
-                    tokens.reject(d.source, callee.at, "expected a " .. inputs .. " helper returning " .. returns)
-                end
-                growth = growth or a.decode == true
-            elseif a.byteView then
-                if wide and not d.byteSpan or d.suspended or not synchronous or known[name] ~= control.VIEW then
-                    tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>) helper returning i64")
-                end
-            elseif a.wordPair then
-                local arity = callabi.wordPairArity(known[name])
-                if d.suspended or not synchronous or arity ~= #a.args or masks[name] ~= 1 then
-                    tokens.reject(
-                        d.source,
-                        callee.at,
-                        "expected a synchronous Array<i64> pair helper matching the arguments"
-                    )
-                end
-                growth = true
-            elseif a.byteCall then
-                local scalar = known[name] == 2 and masks[name] == callabi.FIRST_BYTE_ARRAY
-                local buffers = known[name] == control.BUFFER_CALL and masks[name] == callabi.BUFFER_ARRAYS
-                local values = known[name] == #a.args and (masks[name] or 0) & 255 == 0
-                if d.suspended or not synchronous or not (values or #a.args == 2 and (scalar or buffers)) then
-                    tokens.reject(
-                        d.source,
-                        callee.at,
-                        "expected a synchronous scalar helper or byte writer in " .. name
-                    )
-                end
-                growth = growth or scalar or buffers
-            elseif a.unpack then
-                if d.suspended or not synchronous or known[name] ~= control.PAIR or masks[name] ~= 0 then
-                    tokens.reject(d.source, callee.at, "expected a synchronous unary i64 pair helper " .. name)
-                end
-            elseif known[name] ~= control.SPAN or masks[name] ~= 1 or not synchronous then
-                tokens.reject(d.source, callee.at, "expected a synchronous span helper " .. name)
-            end
-            if called & FAILS ~= 0 then
-                flags = flags | FAILS
-            end
-        elseif callee
-            and (
-                known[callee.text] ~= 1
-                or (masks[callee.text] or 0) ~= 0
-                or effects[callee.text] ~= 0
-                and not (d.structured and (not wide or d.byteSpan) and effects[callee.text] == FRAMED)
-            )
-        then
-            tokens.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
-        end
-        if a.kind == "push" then
-            growth = true
-            flags = flags | FAILS
-        end
-        if a.kind == "yield" then
-            flags = flags | SUSPENDS
-        end
-        local region = a.region
-        if a.key.bracket
-            or a.kind == "assert"
-            or mayFail(a.second)
-            or region and (mayFail(region.test.left) or mayFail(region.test.right))
-        then
-            flags = flags | FAILS
-        end
-        for _, arg in ipairs(a.args) do
-            if arithmetic.classify(arg.op) ~= nil or mayFail(arg.left) or mayFail(arg.right) then
-                flags = flags | FAILS
-            end
-        end
-    end
-    for _, s in ipairs(d.body) do
-        if s.op == "publish"
-            or arithmetic.classify(s.op) ~= nil
-            or mayFail(s.left)
-            or mayFail(s.right)
-            or mayFail(s.second)
-        then
-            flags = flags | FRAMED | FAILS
-        end
-        if s.op == "forwardBytes" or s.op == "forwardWords" then
-            flags = flags | forwardEffects(d, s.left, known, effects)
-        elseif s.op == "call" then
-            -- Tail transfers forward the leading ABI arguments unchanged.
-            local prefix = (1 << #s.arguments) - 1
-            local target = masks[s.left.text] or 0
-            if (d.boolMask or 0) & prefix ~= target >> 8 then
-                tokens.reject(d.source, s.left.at, "boolean parameter mismatch in call to " .. s.left.text)
-            end
-            if callabi.parameterMask(d) & (prefix | (prefix << 4)) ~= target & 255 then
-                tokens.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
-            end
-            local called = effects[s.left.text] or 0
-            if called & FRAMED ~= 0 and (wide or (known[s.left.text] or 0) > 2) then
-                tokens.reject(d.source, s.left.at, "cannot tail transfer across the wide frame ABI")
-            end
-            if called ~= 0 and #d.body ~= 1 then
-                tokens.reject(d.source, s.left.at, "a framed call requires an unconditional tail transfer")
-            end
-            flags = flags | called
-        end
-    end
-
-    return flags, growth
-end
-
 local function identity(
     cache: store.Cache,
     d: source.Declaration,
@@ -430,7 +155,7 @@ local function identity(
         parts[#parts + 1] = "paired-i64-v1"
     end
     if d.boolResult and d.structured then
-        parts[#parts + 1] = "array-predicate-v1"
+        parts[#parts + 1] = d.recordWidths and "record-predicate-v1" or "array-predicate-v1"
     end
     if d.recordResult then
         parts[#parts + 1] = "owned-record-v1:" .. d.recordResult .. ":" .. tostring(d.recordSize)
@@ -488,7 +213,7 @@ local function identity(
                 or action.byteCall
                 or action.wordPair
                 or action.region and action.callee
-                or callsBytesPair(action, known)
+                or calleffects.callsBytesPair(action, known)
             then
                 parts[#parts + 1] = "runtime:" .. tostring(base)
             end
@@ -726,7 +451,11 @@ local function compileBodies(
         end
         local signature, trackFailure = callabi.classify(d)
         local recordInput = d.recordResult
-        if signature == control.RECORD_CALL or signature == control.WIDE_RECORD_CALL then
+        if signature == control.RECORD_CALL
+            or signature == control.WIDE_RECORD_CALL
+            or signature == callabi.RECORD_PREDICATE
+            or signature == callabi.OPTIONAL_RECORD
+        then
             recordInput = assert(assert(d.recordKeys)[1])
         end
         local i = position
@@ -771,7 +500,7 @@ local function compileBodies(
                 and action.kind ~= "arrayCall"
                 and action.kind ~= "forwardBytes"
                 and action.kind ~= "forwardWords"
-                and not callsBytesPair(action, known)
+                and not calleffects.callsBytesPair(action, known)
             then
                 if known[called.text] == control.RECORD_CALL
                     or known[called.text] == control.WIDE_RECORD_CALL
@@ -786,7 +515,7 @@ local function compileBodies(
                 end
             end
         end
-        local flags, growth = summary(d, effects, index)
+        local flags, growth = calleffects.summary(d, effects, index)
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
             if recordInput then

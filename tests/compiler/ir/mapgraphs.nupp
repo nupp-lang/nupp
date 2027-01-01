@@ -10,7 +10,7 @@ export function resolve(
     root: string,
     edition: modules.Sources,
     revision: session.Revision
-): ({[string]: control.Graph}, ir.Signatures)
+): ({[string]: control.Graph}, ir.Signatures, {[string]: string})
     local declarations = modules.resolve(root, edition)
     local leaves: ir.Signatures = {}
     local masks: {[string]: integer} = {}
@@ -21,7 +21,11 @@ export function resolve(
         masks[d.name] = callabi.parameterMask(d)
         if d.recordResult then
             records[d.name] = assert(d.recordResult)
-        elseif leaves[d.name] == control.RECORD_CALL or leaves[d.name] == control.WIDE_RECORD_CALL then
+        elseif leaves[d.name] == control.RECORD_CALL
+            or leaves[d.name] == control.WIDE_RECORD_CALL
+            or leaves[d.name] == callabi.RECORD_PREDICATE
+            or leaves[d.name] == callabi.OPTIONAL_RECORD
+        then
             records[d.name] = assert(assert(d.recordKeys)[1])
         end
     end
@@ -32,5 +36,5 @@ export function resolve(
         graphs[d.name] = graph
     end
 
-    return graphs, leaves
+    return graphs, leaves, records
 end

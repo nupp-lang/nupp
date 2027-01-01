@@ -250,13 +250,20 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
     elseif k == flow.DECODE then
         invalidate(s, y, false, false)
         setRange(s, -y, 0, maxLength(g, y))
-    elseif k == flow.ARRAY_PRODUCER or k == flow.RESULT_CALL or k == flow.WORD_PRODUCER or k == flow.WORD_UPDATE then
+    elseif k == flow.ARRAY_PRODUCER
+        or k == flow.RESULT_CALL
+        or k == flow.MANAGED_CALL
+        or k == flow.WORD_PRODUCER
+        or k == flow.WORD_UPDATE
+    then
         local result = b.numbers[at]
         local params = g.arrayParams or {}
         for owner in ipairs(g.arrays or {}) do
             local second = k == flow.WORD_PRODUCER
             local alias = (params[x] or second and params[y]) and params[owner] and not (g.byteSpan and owner == 1)
-            if owner == result or k ~= flow.RESULT_CALL and (owner == x or second and owner == y or alias) then
+            if owner == result
+                or k ~= flow.RESULT_CALL and k ~= flow.MANAGED_CALL and (owner == x or second and owner == y or alias)
+            then
                 invalidate(s, owner, false, false)
                 setRange(s, -owner, 0, maxLength(g, owner))
             end

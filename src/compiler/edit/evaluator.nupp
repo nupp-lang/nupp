@@ -759,6 +759,45 @@ export function evaluateOptional(
     return present and value or nil, site
 end
 
+export function evaluateOptionalRecord(
+    g: Graph,
+    record: {integer},
+    leaf: function(string, integer): integer,
+    y: integer,
+    z: integer,
+    w: integer,
+    fifth: integer,
+    helpers: {[string]: Graph}?,
+    children: {[integer]: {integer}}?,
+    recordArrays: {[integer]: {integer}}?
+): (integer?, integer)
+    local widths = assert(g.recordWidths, "expected a borrowed record")
+    assert(
+        g.optionalResult
+        and not g.pairResult
+        and not g.arrayResult
+        and g.body.arity == 5
+        and widths[1]
+        and not widths[2]
+    )
+    local value, site, present = interpret(
+        g,
+        0,
+        y,
+        leaf,
+        {record},
+        helpers,
+        z,
+        w,
+        children and {children} or nil,
+        nil,
+        fifth,
+        recordArrays and {recordArrays} or nil
+    )
+
+    return present and value or nil, site
+end
+
 export function evaluatePair(
     g: Graph,
     data: {integer},

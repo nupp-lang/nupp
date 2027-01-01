@@ -256,9 +256,12 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     local length = block[j - 1]
                     assert(length.kind == flow.LENGTH and length.owner == owner and length.result == ins.x)
                 end
-                if g.arrayResult then
+                if g.arrayResult or g.optionalResult or g.boolResult then
                     assert(terminator.kind == ir.RETURN and ins.returnTag == terminator.y and ins.x == terminator.x)
-                    if g.optionalResult then
+                    if g.boolResult then
+                        assert(f.facts.literals[ins.x] == 0 or f.facts.literals[ins.x] == 1)
+                    end
+                    if g.arrayResult and g.optionalResult then
                         if ins.returnTag == ir.ABSENT then
                             assert(f.facts.literals[ins.x] == 0)
                         else

@@ -166,27 +166,7 @@ export function lower(
             local operands: producerlower.Operands? = nil
             local record = a.recordResult
             if record then
-                local target = assert(a.callee)
-                local expected = recordInputs and recordInputs[target.text]
-                local managed = a.managedResult
-                local signature = managed and control.MANAGED_RESULT or control.RECORD_RESULT
-                if not leaves or leaves[target.text] ~= signature or expected ~= record then
-                    tokens.reject(d.source, target.at, "expected the nominal owned record producer")
-                end
-                if managed then
-                    local child = assert(ownedLocals[a.args[1].left.text])
-                    assert(assert(g.ownedRecords)[child] == managed.key)
-                    local flag = a.args[2].left
-                    local bit = sourceoperands.readScalar(operandContext, at, s, {
-                        text = flag.text == "true" and "1" or "0",
-                        at = flag.at
-                    })
-                    operands = {kind = flow.MANAGED_CALL, x = child, y = bit, bytes = false}
-                else
-                    local input = sourceoperands.evaluate(operandContext, at, s, a.args[1])
-                    operands = {kind = flow.RESULT_CALL, x = input, y = -1, bytes = false}
-                end
-                recordlower.register(g, target.text, record)
+                operands = sourceoperands.constructor(operandContext, g, s, a, at, leaves, recordInputs, ownedLocals)
             elseif kind == "arrayCall" then
                 operands = producerlower.operands(producers, s.arrays, a, frozen, bytesPair, function(
                     e: infix.Expression
@@ -225,17 +205,8 @@ export function lower(
                 end
             end
             if record then
-                local owned: {[integer]: string} = g.ownedRecords or {}
-                owned[owner] = record
-                g.ownedRecords = owned
-                local width = assert(a.recordSize)
-                assert(#a.fields == width)
-                local widths: {[integer]: integer} = g.ownedWidths or {}
-                local sizes: {[string]: integer} = g.recordSizes or {}
-                widths[owner], sizes[assert(a.callee).text] = width, width
-                g.ownedWidths, g.recordSizes = widths, sizes
                 ownedLocals[key] = owner
-                recordlower.bindFields(g, ownedFields, key, owner, record, a.fields, a.managedResult)
+                recordlower.bindFields(g, ownedFields, owner, a)
             else
                 s.arrays[key] = owner
             end
@@ -523,10 +494,14 @@ export function lower(
             if x == y then
                 s.values[key] = x
             else
-                local id = cons.intern(index, 0, x, y, #b.types)
-                if id == #b.types then
+                local id: integer? = nil
+                if index.budget.left >= 0 then
+                    id = cons.intern(index, 0, x, y, #b.types)
+                end
+                if id == nil or id == #b.types then
                     local j = #params + 1
-                    params[j] = value(ir.I64)
+                    local fresh = value(ir.I64)
+                    params[j], id = fresh, fresh
                     g.arguments[a][j], g.arguments[z][j] = x, y
                 end
                 s.values[key] = id
@@ -631,21 +606,8 @@ export function lower(
 
     local function finishStruct(s: Scope, items: {tokens.StructItem}): nil
         local fields = assert(d.structFields)
-        if d.managedResult then
-            local zero = sourceoperands.readScalar(operandContext, at, s, {text = "0", at = at})
-            local words = recordlower.initialWords(d.managedResult, #fields, zero)
-            graphbuilder.publishRecord(g, d.source, #constants, words, at)
-            return
-        elseif d.recordResult then
-            local values: {[string]: integer} = {}
-            for _, item in ipairs(items) do
-                values[item.key.text] = sourceoperands.read(operandContext, at, s, item.value)
-            end
-            local words: {integer} = {}
-            for i, field in ipairs(fields) do
-                words[i] = assert(values[field])
-            end
-            graphbuilder.publishRecord(g, d.source, #constants, words, at)
+        if d.recordResult then
+            sourceoperands.publish(operandContext, g, d, s, items, at)
             return
         end
         local first = sourceoperands.read(operandContext, at, s, items[1].value)

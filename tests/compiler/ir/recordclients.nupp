@@ -1,11 +1,10 @@
 import bench.realmodules
-import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.modules
-import compiler.edit.sourcegraph
+import tests.compiler.ir.mapgraphs
 import compiler.edit.workspace
 import tests.compiler.ir.recordcalls
 import tests.compiler.ir.recordresults
@@ -95,30 +94,6 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function resolve(edition: modules.Sources): ({[string]: control.Graph}, ir.Signatures, {[string]: string})
-    local declarations = modules.resolve(ROOT, edition)
-    local leaves: ir.Signatures = {}
-    local records: {[string]: string} = {}
-    local graphs: {[string]: control.Graph} = {}
-    for _, d in ipairs(declarations) do
-        leaves[d.name] = callabi.classify(d)
-        if d.recordResult then
-            records[d.name] = assert(d.recordResult)
-        elseif d.name == CONSUME or d.name == APPLY then
-            records[d.name] = assert(assert(d.recordKeys)[1])
-        end
-    end
-    assert(leaves[NEW] == control.RECORD_RESULT and leaves[CONSUME] == control.RECORD_CALL)
-    for slot, d in ipairs(declarations) do
-        local graph = sourcegraph.lower(d, leaves, nil, nil, records)
-        assert(graph.slot == slot)
-        control.verify(graph, leaves)
-        graphs[d.name] = graph
-    end
-
-    return graphs, leaves, records
-end
-
 local function fields(
     edition: modules.Sources,
     work: workspace.Workspace,
@@ -173,7 +148,7 @@ local function fields(
     assert(recordresults.entry(edited, PAIR).key ~= before.key)
     local changed = table.clone(edition)
     changed[MODEL] = SWAPPED
-    local updated = resolve(changed)
+    local updated = mapgraphs.resolve(ROOT, changed, edited)
     local updatedPair = assert(updated[PAIR])
     local value, site = evaluator.evaluate(updatedPair, 19, 0, unreachable, nil, updated)
     assert(site == 0 and value == 1919)
@@ -193,7 +168,8 @@ export function adoption(): nil
     local edition = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local original = assert(workspace.refresh(work, edition))
-    local graphs, leaves, records = resolve(edition)
+    local graphs, leaves, records = mapgraphs.resolve(ROOT, edition, original)
+    assert(leaves[NEW] == control.RECORD_RESULT and leaves[CONSUME] == control.RECORD_CALL)
     fields(edition, work, graphs, leaves)
     local wide = assert(graphs[WIDE])
     local wideCalls: integer = 0

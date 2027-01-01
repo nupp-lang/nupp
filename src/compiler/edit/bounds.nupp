@@ -307,7 +307,7 @@ local function outgoing(g: control.Graph, input: State, last: integer, n: intege
     return dest, s
 end
 
-local function solve(g: control.Graph, entry: State, budget: workbudget.Budget): Facts
+local function solve(g: control.Graph, entry: State, budget: workbudget.Budget): Facts?
     local entries: {State} = {entry}
     -- Keep source-order sweeps so a backedge is revisited next pass.
     local pending: {[integer]: boolean} = {[1] = true}
@@ -322,12 +322,16 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget):
                 local s = copy(entries[id], g)
                 local last = block.first + block.count
                 for i = block.first + 1, last do
-                    cons.charge(budget)
+                    if not cons.charge(budget) then
+                        return nil
+                    end
                     step(g, s, i, nil)
                 end
                 local k = b.operations[last].kind
                 for n = 1, k == ir.BRANCH and 2 or (k == control.JUMP and 1 or 0) do
-                    cons.charge(budget)
+                    if not cons.charge(budget) then
+                        return nil
+                    end
                     local dest, edge = outgoing(g, s, last, n)
                     local prior = entries[dest]
                     if not prior then
@@ -345,7 +349,9 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget):
     for id, block in ipairs(b.blocks) do
         local s = copy(entries[id], g)
         for i = block.first + 1, block.first + block.count do
-            cons.charge(budget)
+            if not cons.charge(budget) then
+                return nil
+            end
             step(g, s, i, facts)
         end
     end
@@ -362,14 +368,10 @@ export function analyze(g: control.Graph, limit: integer): Facts
     end
     local units = math.min(capacity.WORK, math.max(0, limit))
     local budget: workbudget.Budget = budgetfactory.new(units)
-    local ok, result = pcall(solve, g, state(), budget)
-    if not ok then
-        if result ~= "sharing budget" then
-            error(result, 0)
-        end
+    local facts = solve(g, state(), budget)
+    if not facts then
         return {entries = {}, removed = {}, safe = {}, work = units, exhausted = true}
     end
-    local facts = result as Facts
     facts.work = units - budget.left
 
     return facts

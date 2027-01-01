@@ -4,6 +4,8 @@ import compiler.edit.control
 
 -- Four bits each for descriptor, byte element and boolean positions.
 -- A scalar i64 call requires all three masks to be empty.
+export const RECORD_PREDICATE: integer = -41
+export const OPTIONAL_RECORD: integer = -42
 export const FIRST_BYTE_ARRAY: integer = 1 | (1 << 4)
 export const BUFFER_ARRAYS: integer = FIRST_BYTE_ARRAY | 2
 
@@ -79,6 +81,11 @@ export function classify(d: source.Declaration): (integer, boolean)
         inputBytes = mask == FIRST_BYTE_ARRAY
     end
     local predicate = d.boolResult and d.structured and #d.parameters == 2 and (mask == 1 or mask == 3)
+    -- A presence tag or boolean result is not the integer helper ABI.
+    if d.recordKeys and (d.boolResult or d.optionalResult) then
+        assert(mask == 0 and (d.boolResult and arity == 1 or d.optionalResult and arity == 5))
+        return d.boolResult and RECORD_PREDICATE or OPTIONAL_RECORD, true
+    end
     local record = d.recordKeys and #d.parameters == 1 and not d.arrayResult and not d.structResult
     local keys = d.recordKeys
     local wideRecord = keys

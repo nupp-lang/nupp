@@ -1,4 +1,5 @@
 import bench.realmodules
+import compiler.edit.budgetfactory
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
@@ -27,13 +28,17 @@ end]]
 
 export function sources(): modules.Sources
     local edition = realmodules.capture(FACTORY)
+    for name, text in pairs(realmodules.capture("compiler.edit.wordmap")) do
+        edition[name] = text
+    end
     edition["compiler.edit.budgetfactory"] = realmodules.read("compiler.edit.budgetfactory")
     edition[ROOT] = PROGRAM
+
     return edition
 end
 
 export function expected(limit: integer): integer
-    local budget = {left = limit}
+    local budget = budgetfactory.new(limit)
     local seen = indexfactory.new(budget, true)
     interning.intern(seen, 1, 2, 3, 41)
     interning.intern(seen, 4, 5, 6, 79)
@@ -61,6 +66,22 @@ export function adoption(): nil
         local result, site = evaluator.evaluate(caller, limit, 0, unreachable, nil, graphs)
         assert(site == 0 and result == expected(limit), "wrong managed result at " .. tostring(limit))
     end
+    local ops = producer.body.operations
+    local altered = false
+    for i, op in ipairs(ops) do
+        if op.kind == flow.PUSH and op.x == 0 then
+            -- A child pointer in an empty descriptor would be a bad free.
+            local descriptor = ops[i + 1]
+            assert(descriptor.kind == flow.PUSH)
+            local zero = descriptor.x
+            descriptor.x = op.x
+            assert(not pcall(control.verify, producer, leaves))
+            descriptor.x = zero
+            altered = true
+        end
+    end
+    assert(altered)
+    control.verify(producer, leaves)
     local checked = false
     for i, op in ipairs(caller.body.operations) do
         if op.kind == flow.MANAGED_CALL then
@@ -76,6 +97,16 @@ export function adoption(): nil
     for _, field in ipairs({"budget", "cells", "collide", "buckets"}) do
         local invalid = PROGRAM:gsub("seen.count", "seen." .. field, 1)
         assert(not pcall(workspace.edit, work, ROOT, invalid))
+        assert(work.current == revision)
+    end
+    local original = assert(edition[FACTORY])
+    for _, invalid in ipairs({
+        original:gsub("cells = {}", "cells = 0", 1),
+        original:gsub("collide = collide", "collide = true", 1),
+        (original:gsub("budget = budget", "budget = 0", 1))
+    }) do
+        assert(invalid ~= original)
+        assert(not pcall(workspace.edit, work, FACTORY, invalid))
         assert(work.current == revision)
     end
     workspace.close(work)

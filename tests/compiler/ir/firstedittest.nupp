@@ -16,6 +16,7 @@ import tests.compiler.ir.recordarrays
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.fiveinputs
 import tests.compiler.ir.indexclients
+import tests.compiler.ir.sharingresults
 import tests.compiler.ir.interncases
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
@@ -722,22 +723,39 @@ end
 
 function M.equalitySaturationRebuildsParentClasses(): nil
     local g = egraph.new({left = 8192}, true)
-    local x, y = egraph.input(g, 0), egraph.input(g, 1)
-    local twice = egraph.apply(g, arithmetic.MUL, x, egraph.literal(g, 2))
-    local sum = egraph.apply(g, arithmetic.ADD, x, x)
-    local left = egraph.apply(g, arithmetic.ADD, twice, y)
-    local right = egraph.apply(g, arithmetic.ADD, sum, y)
-    local reverse = egraph.apply(g, arithmetic.ADD, y, sum)
-    local other = egraph.apply(g, arithmetic.SUB, x, y)
-    local opposite = egraph.apply(g, arithmetic.SUB, y, x)
+    local x, y = assert(egraph.input(g, 0)), assert(egraph.input(g, 1))
+    local twice = assert(egraph.apply(g, arithmetic.MUL, x, assert(egraph.literal(g, 2))))
+    local sum = assert(egraph.apply(g, arithmetic.ADD, x, x))
+    local left = assert(egraph.apply(g, arithmetic.ADD, twice, y))
+    local right = assert(egraph.apply(g, arithmetic.ADD, sum, y))
+    local reverse = assert(egraph.apply(g, arithmetic.ADD, y, sum))
+    local other = assert(egraph.apply(g, arithmetic.SUB, x, y))
+    local opposite = assert(egraph.apply(g, arithmetic.SUB, y, x))
     assert(egraph.root(g, twice) ~= egraph.root(g, sum))
     assert(left ~= right and right ~= reverse)
-    egraph.saturate(g)
+    assert(egraph.saturate(g))
     assert(egraph.root(g, twice) == egraph.root(g, sum))
     assert(egraph.root(g, left) == egraph.root(g, right))
     assert(egraph.root(g, left) == egraph.root(g, reverse))
     assert(egraph.root(g, other) ~= egraph.root(g, opposite))
     assert(g.nodes[twice].kind == arithmetic.MUL and g.nodes[sum].kind == arithmetic.ADD)
+end
+
+function M.expressionExhaustionDiscardsPartialChoices(): nil
+    local g = egraph.new({left = 8192}, false)
+    for i = 1, 256 do
+        assert(egraph.input(g, i) == i)
+    end
+    assert(egraph.input(g, 1) == 1)
+    assert(egraph.literal(g, 0) == nil and g.literals[0] == nil and #g.nodes == 256)
+
+    -- Two inputs and a difference cost three insertions, one rewrite,
+    -- three rebuild insertions and three extraction visits.
+    local b = assert(checked("local function f(x: i64, y: i64): i64 return x - y end").f)
+    for limit = 0, 9 do
+        assert(expressions.reduce(b, false, limit) == b)
+    end
+    assert(expressions.reduce(b, false, 10) ~= b)
 end
 
 local function equivalent(b: rows.Body, reduced: rows.Body, x: integer, y: integer, cancel: boolean): integer
@@ -924,8 +942,8 @@ function M.fourBitRewriteDomains(): nil
         for x = -8, 7 do
             for y = -8, 7 do
                 local g = egraph.new({left = 8192}, false)
-                local id = egraph.apply(g, kind, egraph.literal(g, x), egraph.literal(g, y))
-                egraph.saturate(g, 4)
+                local id = assert(egraph.apply(g, kind, assert(egraph.literal(g, x)), assert(egraph.literal(g, y))))
+                assert(egraph.saturate(g, 4))
                 assert(g.values[egraph.root(g, id)] == four(kind, x, y))
             end
         end
@@ -1236,6 +1254,7 @@ M.borrowedRecordArrays = recordarrays.adoption
 M.borrowedRecordMaps = recordmaps.adoption
 M.fiveInputs = fiveinputs.adoption
 M.managedIndex = indexclients.adoption
+M.sharingResults = sharingresults.adoption
 M.packedInterning = interncases.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption

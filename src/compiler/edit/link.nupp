@@ -375,6 +375,9 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
     end
     local arity = assert(entry.arity)
     assert(keys and arity >= 1 and arity <= 5 and (widths[1] or widths[2]))
+    if entry.optionalResult then
+        assert(arity == 5 and widths[1] and not widths[2] and not entry.pairResult and not entry.arrayResult)
+    end
     for position in pairs(widths) do
         assert(position >= 1 and position <= 2 and position <= arity)
     end

@@ -1,0 +1,90 @@
+import bench.realmodules
+import compiler.edit.cons
+import compiler.edit.evaluator
+import compiler.edit.modules
+import compiler.edit.wordmap
+import compiler.edit.workspace
+import tests.compiler.ir.interncases
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "compiler.edit.cons"
+export const CHARGE = ROOT .. ".charge"
+export const INTERN = ROOT .. ".intern"
+
+export function sources(): modules.Sources
+    local edition = realmodules.capture(ROOT)
+    for name, text in pairs(realmodules.capture("compiler.edit.wordmap")) do
+        edition[name] = text
+    end
+
+    return edition
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local graphs = mapgraphs.resolve(ROOT, edition, revision)
+    local charge, intern = assert(graphs[CHARGE]), assert(graphs[INTERN])
+    assert(charge.boolResult and not charge.optionalResult)
+    assert(intern.optionalResult and not intern.pairResult and intern.body.arity == 5)
+
+    for _, left in ipairs({-7, 0, 1, math.maxinteger}) do
+        local host = {left = left}
+        local expected = cons.charge(host)
+        local words = {left}
+        local value, site = evaluator.evaluate(charge, 0, 0, unreachable, {words}, graphs)
+        assert(expected == (left > 0) and value == (expected and 1 or 0))
+        assert(site == 0 and host.left == left - 1 and words[1] == host.left)
+    end
+    assert(not pcall(evaluator.evaluateOptionalRecord, charge, {0}, unreachable, 0, 0, 0, 0, graphs))
+
+    local zero, exhausted = false, false
+    for _, case in ipairs(interncases.cases()) do
+        local host = interncases.seed(case)
+        local buckets, cells = interncases.packed(host), table.clone(host.cells)
+        local row, budget = {0, 0, host.count, host.collide and 1 or 0, 0}, {host.budget.left}
+        local query = case.query
+        local expected = cons.intern(host, query.tag, query.x, query.y, query.id)
+        if case.left < 0 then
+            assert(expected == nil)
+        else
+            assert(expected == case.result)
+        end
+        local actual, site = evaluator.evaluateOptionalRecord(
+            intern,
+            row,
+            unreachable,
+            query.tag,
+            query.x,
+            query.y,
+            query.id,
+            graphs,
+            {[interncases.BUDGET] = budget},
+            {[interncases.BUCKETS] = buckets, [interncases.CELLS] = cells}
+        )
+        assert(site == 0 and actual == expected)
+        if case.left < 0 then
+            assert(actual == nil)
+            exhausted = true
+        elseif case.result == 0 then
+            assert(actual == 0)
+            zero = true
+        end
+        assert(row[3] == case.count and budget[1] == case.left)
+        assert(table.concat(cells, ",") == table.concat(host.cells, ","))
+        local count: integer = 0
+        for hash, ordinal in pairs(host.buckets) do
+            local value, present = wordmap.find(buckets, hash, 0)
+            assert(value == ordinal and present == 1)
+            count += 1
+        end
+        assert((buckets[1] or 0) == count)
+    end
+    assert(zero and exhausted)
+    workspace.close(work)
+end

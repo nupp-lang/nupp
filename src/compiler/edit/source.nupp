@@ -141,7 +141,7 @@ export function requireScalarGraph(d: Declaration): nil
         or d.boolResult and not d.arrayMask
         or d.generic
         or d.suspended
-        or d.optionalResult
+        or d.optionalResult and not (d.recordWidths and #d.parameters == 5)
     then
         reject(d.source, d.first, "expected a synchronous scalar graph with i64 results")
     end
