@@ -1,7 +1,7 @@
 import bench.realmodules
 import compiler.edit.allocation
 import compiler.edit.modules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.cons
@@ -198,7 +198,7 @@ local function checkTarget(target: native.Target): nil
     local sign = expression("x >> 63")
     local selected = machine.select(sign, target, control.verify(sign, {}))
     local code = encoding.encode(selected, allocation.allocate(selected), 0, {}).code
-    local shift = target == "arm64" and binary.word(0xd37ffc00) or string.char(0x48, 0xc1, 0xe8, 63)
+    local shift = target == "arm64" and packedfields.word(0xd37ffc00) or string.char(0x48, 0xc1, 0xe8, 63)
     assert(code:find(shift, 1, true))
 end
 

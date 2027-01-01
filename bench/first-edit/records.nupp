@@ -2,7 +2,7 @@
 import bench.realmodules
 import bench.arrayprobes
 import compiler.edit.link
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.task
@@ -188,9 +188,11 @@ local function bucketSearch(target: native.Target): nil
             pairResult = true,
             countFrees = true
         }
-        expected ..= binary.wide(
+        expected ..= packedfields.wide(
             result
-        ) .. binary.wide(task.DONE) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(0) .. binary.wide(rest)
+        ) .. packedfields.wide(
+            task.DONE
+        ) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(0) .. packedfields.wide(rest)
     end
 
     check(11, 0, 0, -1, 0)

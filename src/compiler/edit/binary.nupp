@@ -1,10 +1,4 @@
--- Little-endian fields shared by the object and portable image writers.
-import compiler.edit.packedfields
-
-export const word = packedfields.word
-export const wide = packedfields.wide
-export const words = packedfields.words
-
+-- Padding and digests for object and portable image writers.
 export function pad(s: string, size: integer): string
     assert(#s <= size, "fragment outgrew its development slot")
     return s .. string.rep("\0", size - #s)

@@ -4,8 +4,8 @@ import compiler.edit.control
 
 -- Four bits each for descriptor, byte element and boolean positions.
 -- A scalar i64 call requires all three masks to be empty.
-export const FIRST_BYTE_ARRAY = 1 | (1 << 4)
-export const BUFFER_ARRAYS = FIRST_BYTE_ARRAY | 2
+export const FIRST_BYTE_ARRAY: integer = 1 | (1 << 4)
+export const BUFFER_ARRAYS: integer = FIRST_BYTE_ARRAY | 2
 
 export function parameterMask(d: source.Declaration): integer
     return (d.arrayMask or 0) | ((d.byteMask or 0) << 4) | ((d.boolMask or 0) << 8)

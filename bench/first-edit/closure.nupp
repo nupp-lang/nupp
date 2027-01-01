@@ -1,7 +1,7 @@
 -- Differential execution through the production import resolver, selector
 -- and development linker using target-edition source buffers.
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.ir
 import compiler.edit.link
 import compiler.edit.macho
@@ -66,15 +66,15 @@ local function expected(cases: {macho.Probe}): string
             if frame.status == task.WAITING and p.mode ~= "pause" then
                 task.step(frame, p.mode == "cancel")
             end
-            out ..= binary.wide(
+            out ..= packedfields.wide(
                 frame.result
-            ) .. binary.wide(frame.status) .. binary.wide(frame.drops) .. binary.wide(frame.discarded)
+            ) .. packedfields.wide(frame.status) .. packedfields.wide(frame.drops) .. packedfields.wide(frame.discarded)
             if frame.status == task.WAITING then
                 task.step(frame, true)
             end
             assert(next(frame.objects) == nil)
         else
-            out ..= binary.wide(ir.evaluate(program, p.name, p.x, p.y))
+            out ..= packedfields.wide(ir.evaluate(program, p.name, p.x, p.y))
         end
     end
 

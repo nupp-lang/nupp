@@ -1,6 +1,7 @@
 -- A map belongs to one artifact. Only the revision, point and typed
 -- logical payload go on disk. Each frame has room for eight live i64s.
 import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -37,7 +38,7 @@ export type Ticket = {
 }
 
 local function ids(values: {integer}): string
-    return binary.word(#values) .. binary.words(values)
+    return packedfields.word(#values) .. packedfields.words(values)
 end
 
 -- Include the called revision and continuation obligations. A changed
@@ -46,22 +47,22 @@ local function identity(g: control.Graph, child: string): string
     local b = g.body
     local parts = {
         "resume-v1",
-        binary.word(#child),
+        packedfields.word(#child),
         child,
         ids(b.types),
         ids(b.edges),
-        binary.words({
+        packedfields.words({
             b.arity,
             #b.blocks
         })
     }
     for i, block in ipairs(b.blocks) do
-        parts[#parts + 1] = ids(g.parameters[i]) .. binary.word(block.count)
+        parts[#parts + 1] = ids(g.parameters[i]) .. packedfields.word(block.count)
         local w = assert(g.waits)[i]
         if w then
-            parts[#parts + 1] = binary.words({w.point, w.pending, w.owner, w.field, #w.callee}) .. w.callee
+            parts[#parts + 1] = packedfields.words({w.point, w.pending, w.owner, w.field, #w.callee}) .. w.callee
         else
-            parts[#parts + 1] = binary.word(0)
+            parts[#parts + 1] = packedfields.word(0)
         end
     end
     for _, args in ipairs(g.arguments) do
@@ -70,11 +71,11 @@ local function identity(g: control.Graph, child: string): string
     for i, op in ipairs(b.operations) do
         assert(op.kind ~= ir.CALL, "resume requires explicit call dependencies")
         local name = b.names[i] or ""
-        parts[#parts + 1] = binary.words({op.kind, op.result, op.x, op.y, #name}) .. name
+        parts[#parts + 1] = packedfields.words({op.kind, op.result, op.x, op.y, #name}) .. name
         if op.kind == ir.CONSTANT then
-            parts[#parts + 1] = binary.wide(b.numbers[i])
+            parts[#parts + 1] = packedfields.wide(b.numbers[i])
         elseif op.kind >= arithmetic.ADD and op.kind <= arithmetic.MUL then
-            parts[#parts + 1] = binary.wide(flow.site(b, i))
+            parts[#parts + 1] = packedfields.wide(flow.site(b, i))
         end
     end
 
@@ -136,12 +137,12 @@ local function saveFrame(layout: Layout, frame: string, at: integer): (string, b
     local p = lookup(layout, read(frame, at + POINT))
     local count, mask = read(frame, at + COMMITS), read(frame, at + MASK)
     validate(p, count, mask)
-    local body = layout.revision .. binary.wide(p.id) .. binary.wide(count) .. binary.wide(mask)
+    local body = layout.revision .. packedfields.wide(p.id) .. packedfields.wide(count) .. packedfields.wide(mask)
     if mask == 1 then
-        body ..= binary.wide(read(frame, at + FIELD)) .. binary.wide(read(frame, at + OWNER))
+        body ..= packedfields.wide(read(frame, at + FIELD)) .. packedfields.wide(read(frame, at + OWNER))
     end
     for i, v in ipairs(p.values) do
-        body ..= binary.words({v, ir.I64}) .. binary.wide(read(frame, at + p.slots[i]))
+        body ..= packedfields.words({v, ir.I64}) .. packedfields.wide(read(frame, at + p.slots[i]))
     end
 
     return body, p.wait.callee ~= ""
@@ -172,7 +173,7 @@ export function restore(layout: Layout, child: Layout?, ticket: Ticket): string
     local cursor = 9 + n
     local out: {string} = {}
     for i = 1, 2 * WORDS do
-        out[i] = binary.wide(0)
+        out[i] = packedfields.wide(0)
     end
 
     local function take(): integer
@@ -189,17 +190,17 @@ export function restore(layout: Layout, child: Layout?, ticket: Ticket): string
         local count = take()
         local mask = take()
         validate(p, count, mask)
-        out[base] = binary.wide(task.WAITING)
-        out[base + POINT] = binary.wide(p.id)
-        out[base + COMMITS] = binary.wide(count)
-        out[base + MASK] = binary.wide(mask)
+        out[base] = packedfields.wide(task.WAITING)
+        out[base + POINT] = packedfields.wide(p.id)
+        out[base + COMMITS] = packedfields.wide(count)
+        out[base + MASK] = packedfields.wide(mask)
         if mask == 1 then
-            out[base + FIELD] = binary.wide(take())
-            out[base + OWNER] = binary.wide(take())
+            out[base + FIELD] = packedfields.wide(take())
+            out[base + OWNER] = packedfields.wide(take())
         end
         for i, v in ipairs(p.values) do
             assert(take() == v, "wrong value or type")
-            out[base + p.slots[i]] = binary.wide(take())
+            out[base + p.slots[i]] = packedfields.wide(take())
         end
 
         return p.wait.callee ~= ""

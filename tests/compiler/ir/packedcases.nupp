@@ -1,5 +1,5 @@
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.ir
@@ -70,10 +70,10 @@ export function adoption(): nil
     for _, n in ipairs(values) do
         local written, site = evaluator.evaluateArray(word, n, 0, unexpected, nil, graphs)
         local expected = little(n, 4)
-        assert(site == 0 and #written == 4 and storage.pack(written) == expected and binary.word(n) == expected)
+        assert(site == 0 and #written == 4 and storage.pack(written) == expected and packedfields.word(n) == expected)
         written, site = evaluator.evaluateArray(wide, n, 0, unexpected, nil, graphs)
         expected = little(n, 8)
-        assert(site == 0 and #written == 8 and storage.pack(written) == expected and binary.wide(n) == expected)
+        assert(site == 0 and #written == 8 and storage.pack(written) == expected and packedfields.wide(n) == expected)
         local value, after = evaluator.evaluate(afterWord, n, 0, unexpected, nil, graphs)
         assert(after == 0 and value == 1024 + ((n >> 24) & 255))
     end
@@ -90,7 +90,7 @@ export function adoption(): nil
         local expected = table.concat(fragments)
         local written, site = evaluator.evaluateArray(words, 0, 0, unexpected, {input}, graphs)
         assert(site == 0 and #written == #input * 4 and storage.pack(written) == expected)
-        assert(binary.words(input) == expected)
+        assert(packedfields.words(input) == expected)
         local initial = expected:byte(1) or 0
         local result, failure = evaluator.evaluate(afterWords, 0, 0, unexpected, {input}, graphs)
         assert(failure == 0 and result == #expected * 256 + initial)

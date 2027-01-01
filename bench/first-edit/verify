@@ -8,7 +8,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/sourceloops.nupp tests/compiler/ir/boundscheck.nupp tests/compiler/ir/unpackcases.nupp \
     tests/compiler/ir/bytearrays.nupp tests/compiler/ir/byteparameters.nupp tests/compiler/ir/byteviews.nupp \
     tests/compiler/ir/escapedcases.nupp bench/first-edit/escapedcases.nupp \
-    tests/compiler/ir/packedfields.nupp bench/first-edit/packedfields.nupp \
+    tests/compiler/ir/packedcases.nupp bench/first-edit/packedfields.nupp \
     tests/compiler/ir/locationcases.nupp bench/first-edit/locations.nupp \
     tests/compiler/ir/decoderclients.nupp bench/first-edit/decoderclients.nupp \
     tests/compiler/ir/decoderbuffers.nupp tests/compiler/ir/growthcases.nupp \

@@ -1,12 +1,12 @@
 -- Native array storage. Scratch x9/rcx is excluded from the allocator.
 import compiler.edit.armfields
 import compiler.edit.arrayabi
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.native
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 
-const word = binary.word
+const word = packedfields.word
 const byte = string.char
 const stack = resumecode.stack
 const modrm = x64fields.modrm

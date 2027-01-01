@@ -1,5 +1,5 @@
 import bench.arrayprobes
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -8,7 +8,9 @@ import compiler.edit.workspace
 import tests.compiler.ir.arraycallers
 
 local function record(value: integer, status: integer, frees: integer, site: integer): string
-    return binary.wide(value) .. binary.wide(status) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(site)
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(status) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(site)
 end
 
 local function run(target: native.Target): nil
@@ -52,7 +54,12 @@ local function run(target: native.Target): nil
     check(
         "_relay",
         {{name = relay, x = 140, y = 0, arrayResult = "i64"}, {name = relay, x = 0, y = 0, arrayResult = "i64"}},
-        record(141, task.DONE, 1, 0) .. binary.wide(-4294967297) .. record(0, task.DONE, 0, 0) .. binary.wide(0)
+        record(
+            141,
+            task.DONE,
+            1,
+            0
+        ) .. packedfields.wide(-4294967297) .. record(0, task.DONE, 0, 0) .. packedfields.wide(0)
     )
 
     local invalid: macho.Probe = {name = relay, x = 1, y = 0, arrayResult = "u8", mode = "finish", report = true}

@@ -2,7 +2,7 @@
 -- array caller on Darwin. BORROW_TIMINGS=1 adds refresh and launch samples.
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.modules
@@ -45,7 +45,9 @@ local function result(r: session.Revision, caller: string, value: integer, failu
     end
     local status = failure == 0 and task.DONE or task.ASSERTION
 
-    return binary.wide(value) .. binary.wide(status) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(failure)
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(status) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(failure)
 end
 
 local function validate(path: string, r: session.Revision, at: integer): nil

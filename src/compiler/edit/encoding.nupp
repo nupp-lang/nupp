@@ -4,7 +4,7 @@ import compiler.edit.allocation
 import compiler.edit.armfields
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.coloring
 import compiler.edit.capacity
 import compiler.edit.control
@@ -20,7 +20,7 @@ import compiler.edit.task
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 
-const word = binary.word
+const word = packedfields.word
 const byte = string.char
 const FINISH = -2
 const CALLEE_FAILURE = -3
@@ -96,7 +96,7 @@ local function stackFrame(arm: boolean, bytes_: integer, calls: boolean, hasInpu
     -- ARM64 uses unshifted immediate SP adjustments and frame addresses.
     assert(bytes_ >= 0 and bytes_ < FRAME_LIMIT and bytes_ % 16 == 0)
     if arm then
-        local enter = calls and binary.words({0xa9bf7bfd, 0x910003fd}) or ""
+        local enter = calls and packedfields.words({0xa9bf7bfd, 0x910003fd}) or ""
         local leave = calls and word(0xa8c17bfd) or ""
         if bytes_ > 0 then
             enter ..= word(0xd10003ff | (bytes_ << 10))
@@ -608,7 +608,7 @@ export function encode(
                     tests += 1
                     -- The callee published its status in the shared task frame.
                     put(
-                        arm and binary.words({
+                        arm and packedfields.words({
                             0xf9400041,
                             0xf100003f | (task.DONE << 10)
                         }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, task.DONE)
@@ -729,7 +729,7 @@ export function encode(
         end
     end
     labels[FINISH] = #parts + 1
-    put(arm and binary.words({0xf9000c40, 0xf9000041}) or byte(0x48, 0x89, 0x42, 24, 0x48, 0x89, 0x32))
+    put(arm and packedfields.words({0xf9000c40, 0xf9000041}) or byte(0x48, 0x89, 0x42, 24, 0x48, 0x89, 0x32))
     for _, owner in ipairs(p.owned) do
         runtime = true
         put(arraycode.descriptor(arm, p.arrays[owner], false, arm and 0 or 7))

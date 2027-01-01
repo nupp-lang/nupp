@@ -3,7 +3,7 @@
 import bench.arrayprobes
 import bench.realmodules
 import bench.decoderprobes
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.literals
 import compiler.edit.macho
@@ -253,7 +253,7 @@ local function nativeByteOffsets(path: string, revision: session.Revision): nil
         }
         reference ..= record(expected or 0, 0)
         if optional then
-            reference ..= binary.wide(expected == nil and 0 or 1)
+            reference ..= packedfields.wide(expected == nil and 0 or 1)
         end
     end
 
@@ -278,7 +278,10 @@ local function nativeByteOffsets(path: string, revision: session.Revision): nil
             mode = "finish",
             report = true
         }
-        reference ..= record(expected or 0, 0) .. binary.wide(expected == nil and 0 or 1) .. binary.wide(after)
+        reference ..= record(
+            expected or 0,
+            0
+        ) .. packedfields.wide(expected == nil and 0 or 1) .. packedfields.wide(after)
     end
 
     check("hex", "0f?", 0, 0)
@@ -410,7 +413,7 @@ end]]
             pairResult = true,
             report = true
         }
-        expected ..= record(0, failure, task.ASSERTION) .. binary.wide(0) .. binary.wide(0)
+        expected ..= record(0, failure, task.ASSERTION) .. packedfields.wide(0) .. packedfields.wide(0)
     end
     local exe = link.update(".nupp/source_" .. target .. "_scan_failures", revision, probes, nil)
     link.verify(exe)
@@ -466,7 +469,7 @@ local function nativeLiterals(path: string, target: native.Target): nil
                 mode = "finish",
                 report = true
             }
-            reference ..= record(value or 0, 0) .. binary.wide(value == nil and 0 or 1)
+            reference ..= record(value or 0, 0) .. packedfields.wide(value == nil and 0 or 1)
         end
         -- Time just the decimal limits group, including both invalid neighbors.
         -- The native loop resets the task frame before every invocation.
@@ -615,7 +618,7 @@ local function scalarUtf8(target: native.Target): nil
             site = assert(program:find("assert(" .. condition .. ")", start, true)) - start + 1
             assert(session.failure(revision, name, site):find("assertion failed", 1, true))
         end
-        reference ..= record(payload, site, task.ASSERTION) .. binary.wide(length)
+        reference ..= record(payload, site, task.ASSERTION) .. packedfields.wide(length)
     end
 
     local function run(suffix: string): nil
@@ -744,9 +747,9 @@ local function nativeByteParameters(target: native.Target): nil
         probe.name = root .. "." .. probe.name
         probe.mode, probe.report, probe.countFrees = "finish", true, true
         probes[#probes + 1] = probe
-        reference ..= binary.wide(
+        reference ..= packedfields.wide(
             result
-        ) .. binary.wide(status) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(site)
+        ) .. packedfields.wide(status) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(site)
     end
 
     local function run(group: string): nil
