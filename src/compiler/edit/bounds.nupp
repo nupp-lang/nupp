@@ -473,6 +473,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         callMasks = g.callMasks,
         boolResult = g.boolResult,
         recordLinks = g.recordLinks,
+        wordMapMask = g.wordMapMask,
         recordArrays = g.recordArrays,
         recordScalars = g.recordScalars,
         recordFlags = g.recordFlags,

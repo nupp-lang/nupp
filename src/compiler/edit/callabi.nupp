@@ -22,6 +22,11 @@ export function wordPairArity(signature: integer?): integer?
 end
 
 export function classify(d: source.Declaration): (integer, boolean)
+    -- A map borrows a descriptor but does not accept a raw word array.
+    if d.wordMapMask then
+        assert(d.wordMapMask == 1 and d.arrayMask == 1 and (#d.parameters == 1 or #d.parameters == 2))
+        return #d.parameters == 1 and control.WORD_MAP or control.WORD_MAP_KEY, true
+    end
     local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
     local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask
     local decode = d.byteSpan

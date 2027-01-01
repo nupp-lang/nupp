@@ -131,8 +131,17 @@ local function narrow(text: string, actions: {statements.Action}, i: integer, na
     return flag
 end
 
-export function lower(text: string, parameters: {string}, actions: {statements.Action}, body: {tokens.Statement}): nil
+export function lower(
+    text: string,
+    parameters: {string},
+    actions: {statements.Action},
+    body: {tokens.Statement},
+    borrowed: tokens.Token?
+): nil
     local maps: Maps = {}
+    if borrowed then
+        maps[borrowed.text] = {storage = hidden("map", 0, borrowed.at), declared = true}
+    end
     for i, a in ipairs(actions) do
         if a.kind == "localMap" then
             local name = a.key.text
@@ -142,9 +151,12 @@ export function lower(text: string, parameters: {string}, actions: {statements.A
             maps[name] = {storage = hidden("map", i, a.key.at), declared = false}
         end
     end
-    for _, name in ipairs(parameters) do
-        if maps[name] then
-            tokens.reject(text, assert(maps[name]).storage.at, "cannot shadow a parameter with a local map")
+    for i, name in ipairs(parameters) do
+        local binding = maps[name]
+        if borrowed and i == 1 then
+            parameters[i] = assert(binding).storage.text
+        elseif binding then
+            tokens.reject(text, binding.storage.at, "cannot shadow a parameter with a local map")
         end
     end
 

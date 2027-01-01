@@ -146,6 +146,14 @@ export function name(c: Cursor): Token
     return advance(c)
 end
 
+export function wordMapType(c: Cursor): nil
+    expect(c, "<")
+    expect(c, "i64")
+    expect(c, ",")
+    expect(c, "i64")
+    expect(c, ">")
+end
+
 export function arrayType(c: Cursor): boolean
     expect(c, "Array")
     expect(c, "<")

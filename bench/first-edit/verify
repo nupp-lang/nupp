@@ -18,6 +18,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/bucketcalls.nupp bench/first-edit/bucketcalls.nupp \
     tests/compiler/ir/wordmapcases.nupp bench/first-edit/wordmapcases.nupp \
     tests/compiler/ir/maplocals.nupp bench/first-edit/maplocals.nupp \
+    tests/compiler/ir/mapinputs.nupp bench/first-edit/mapinputs.nupp \
     bench/first-edit/arrayproducers.nupp bench/first-edit/bytecopy.nupp bench/first-edit/valuewords.nupp \
     tests/compiler/ir/wordpredicates.nupp bench/first-edit/wordpredicates.nupp \
     tests/compiler/ir/wordguards.nupp bench/first-edit/wordguards.nupp \

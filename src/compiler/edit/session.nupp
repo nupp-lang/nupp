@@ -33,6 +33,7 @@ export type Entry = {
     optionalResult: boolean?,
     arrayResult: string?,
     arrayMask: integer?,
+    wordMapMask: integer?,
     byteMask: integer?,
     growth: boolean?,
     key: string,
@@ -413,6 +414,9 @@ local function identity(
     elseif d.optionalResult then
         parts[#parts + 1] = "optional-i64-v1"
     end
+    if d.wordMapMask then
+        parts[#parts + 1] = "word-map-v1:" .. tostring(d.wordMapMask)
+    end
     if d.recordWidths then
         parts[#parts + 1] = "borrowed-record-v2"
     end
@@ -707,7 +711,9 @@ local function compileBodies(
                 or revision.entries[i].arrayResult ~= d.arrayResult
                 or index.structResults[d.name] ~= d.structResult
                 or index.recordInputs[d.name] ~= recordInput
-                or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan or d.recordWidths and true)
+                or index.aggregates[
+                    d.name
+                ] ~= (d.structInputs or d.textInput or d.byteSpan or (d.recordWidths or d.wordMapMask) and true)
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
                 or revision.entries[i].pairResult ~= d.pairResult
@@ -755,7 +761,7 @@ local function compileBodies(
             if d.arrayResult then
                 index.arrayResults[d.name] = d.arrayResult
             end
-            if d.structInputs or d.textInput or d.byteSpan or d.recordWidths then
+            if d.structInputs or d.textInput or d.byteSpan or d.recordWidths or d.wordMapMask then
                 index.aggregates[d.name] = true
             end
             if d.boolResult or d.optionalResult or d.textResult or d.pairResult then
@@ -831,6 +837,7 @@ local function compileBodies(
             key = key,
             code = code or "",
             arrayMask = d.arrayMask,
+            wordMapMask = d.wordMapMask,
             byteMask = d.byteMask,
             growth = growth,
             arity = #d.parameters,

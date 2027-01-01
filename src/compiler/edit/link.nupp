@@ -463,8 +463,19 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
     local extended = false
     for i, p in ipairs(probes) do
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
-        local mask = ((p.xs or p.byteSpan) and 1 or 0) | ((p.ys or (p.alias and not p.recordX)) and 2 or 0)
+        local mask = ((p.wordMap or p.xs or p.byteSpan) and 1 or 0) | ((p.ys or (p.alias and not p.recordX)) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
+        assert((entry.wordMapMask or 0) == (p.wordMap and 1 or 0), "wrong borrowed map ABI for " .. p.name)
+        if p.wordMap then
+            macho.requireWordMap(p, growth)
+            assert(
+                (entry.arity == 2 or entry.arity == 1 and p.y == 0)
+                and (entry.boolMask or 0) == 0
+                and not entry.byteSpan
+                and not entry.textInput,
+                "expected a borrowed HashMap<i64, i64> and at most one i64 for " .. p.name
+            )
+        end
         local bytes_ = p.byteMask or 0
         assert(bytes_ == (entry.byteMask or 0) and bytes_ & mask == bytes_, "wrong byte array ABI for " .. p.name)
         assert(not p.alias or bytes_ == 0 or bytes_ == 3, "cannot alias arrays of different widths")
@@ -544,7 +555,9 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             )
             extra = "text result" .. extra
         end
-        if bytes_ ~= 0 then
+        if p.wordMap then
+            extra = "word map" .. packedfields.word(assert(entry.arity))
+        elseif bytes_ ~= 0 then
             extra = "byte arrays" .. packedfields.word(bytes_) .. extra
         end
         if extra ~= "" then
@@ -553,7 +566,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         parts[
             i + 1
         ] = argumentKey(
-            p.xs
+            p.wordMap or p.xs
         ) .. argumentKey(
             p.ys
         ) .. (

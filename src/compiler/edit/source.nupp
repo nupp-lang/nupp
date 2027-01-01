@@ -54,6 +54,7 @@ export type Declaration = {
     arrayResult: string?,
     aliasResult: boolean?,
     localMaps: boolean?,
+    wordMapMask: integer?,
     pairResult: boolean?,
     textInput: boolean?,
     textResult: boolean?,
@@ -364,12 +365,16 @@ export function parseModule(text: string): Module
         local parameterTypes: {[integer]: tokens.Token}? = nil
         local arrayMask: integer, byteMask: integer, boolMask: integer = 0, 0, 0
         local textInput: string? = nil
+        local borrowedMap: tokens.Token? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
         while c.token.text ~= ")" do
             local param = name(c)
             if seen[param.text] then
                 reject(text, param.at, "expected distinct parameters")
+            end
+            if borrowedMap and #params >= 2 then
+                reject(text, param.at, "expected at most one i64 parameter after a HashMap")
             end
             if #params == 5 then
                 reject(text, param.at, "expected at most five parameters")
@@ -389,12 +394,23 @@ export function parseModule(text: string): Module
             seen[param.text] = true
             params[#params + 1] = param.text
             expect(c, ":")
-            if generic then
+            if borrowedMap then
+                expect(c, "i64")
+            elseif generic then
                 expect(c, "Span")
                 expect(c, "<")
                 expect(c, generic)
                 expect(c, ">")
                 break
+            elseif take(c, "HashMap") then
+                if #params ~= 1 then
+                    reject(text, param.at, "HashMap must be the first parameter")
+                end
+                tokens.wordMapType(c)
+                borrowedMap = param
+                arrayMask = 1
+            elseif c.token.text == "Map" then
+                reject(text, c.token.at, "borrowed word maps require concrete HashMap<i64, i64>")
             elseif take(c, "Span") then
                 if #params ~= 1 then
                     reject(text, param.at, "Span<u8> must be the first parameter")
@@ -486,6 +502,11 @@ export function parseModule(text: string): Module
         if textInput and (#params ~= 1 or booleanResult) or textResult and not textInput then
             reject(text, fn.at, "expected a single string parameter and an i64 or string result")
         end
+        if borrowedMap
+            and (suspended or pairResult or optionalResult or booleanResult or textResult or arrayResult or resultType)
+        then
+            reject(text, fn.at, "borrowed word maps require a synchronous i64 result")
+        end
         local booleanGuards = boolMask ~= 0 and not booleanResult
         local body: {tokens.Statement} = {}
         local actions: {Action}, inputs: {string} = {}, {}
@@ -501,6 +522,7 @@ export function parseModule(text: string): Module
             and (arrayResult == "i64" or resultType ~= nil)
         c.forwardWords = wordBody or nil
         c.structReturn = resultType ~= nil or nil
+        c.localMaps = borrowedMap ~= nil or nil
         if booleanGuards then
             if pairResult or optionalResult or textResult or resultType then
                 reject(text, fn.at, "boolean guards require i64 and boolean inputs and an i64 result")
@@ -541,13 +563,14 @@ export function parseModule(text: string): Module
             if suspended or generic or pairResult or optionalResult or booleanResult or textResult or arrayResult then
                 reject(text, fn.at, "local word maps require a synchronous i64 result")
             end
-            localmaps.lower(text, params, actions, body)
+            localmaps.lower(text, params, actions, body, borrowedMap)
             structured = true
         end
-        if byteMask ~= 0 or arrayPredicate then
+        if byteMask ~= 0 or arrayPredicate or borrowedMap then
             for _, a in ipairs(actions) do
                 if a.kind == "yield" then
-                    local message = arrayPredicate and "array predicates must be synchronous"
+                    local message = borrowedMap and "borrowed word maps require a synchronous function"
+                        or arrayPredicate and "array predicates must be synchronous"
                         or "Array<u8> parameters require a synchronous function"
                     reject(text, a.key.at, message)
                 end
@@ -635,6 +658,7 @@ export function parseModule(text: string): Module
             optionalResult = optionalResult or nil,
             arrayResult = arrayResult,
             localMaps = maps or nil,
+            wordMapMask = borrowedMap and 1 or nil,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
             resultType = resultType,

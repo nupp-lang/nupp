@@ -67,6 +67,8 @@ export const WORD_BYTES: integer = -31
 export const RECORD_CALL: integer = -32
 export const WORD_PAIR_THREE: integer = -33
 export const WORD_PAIR_FOUR: integer = -34
+export const WORD_MAP: integer = -35
+export const WORD_MAP_KEY: integer = -36
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -107,6 +109,7 @@ export type Graph = {
     pairResult: boolean?,
     span: boolean?,
     arrays: {integer}?,
+    wordMapMask: integer?,
     arrayParams: {[integer]: integer}?,
     arrayFields: {[integer]: integer}?,
     arrayResult: string?,
@@ -353,6 +356,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local growing = g.growing or {}
     local pushed: {[integer]: boolean} = {}
     local borrowed = graphinputs.verify(g, b.arity, g.waits ~= nil)
+    if g.wordMapMask then
+        assert(g.wordMapMask == 1 and (b.arity == 1 or b.arity == 2))
+        assert(paramsByOwner[1] == 1 and not paramsByOwner[2] and (g.byteMask or 0) == 0)
+        assert(not g.span and not g.byteSpan and not g.recordWidths and not g.waits)
+        assert(not g.optionalResult and not g.pairResult and not g.arrayResult and not g.boolResult)
+    end
     local widths = g.recordWidths or {}
     local arrayFields = g.arrayFields or {}
     local byteArrays = g.byteArrays or {}

@@ -229,11 +229,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         scalar = annotated and take(c, "i64")
         if annotated and not scalar then
             if take(c, "Map") or take(c, "HashMap") then
-                expect(c, "<")
-                expect(c, "i64")
-                expect(c, ",")
-                expect(c, "i64")
-                expect(c, ">")
+                tokens.wordMapType(c)
                 expect(c, "=")
                 expect(c, "{")
                 expect(c, "}")
