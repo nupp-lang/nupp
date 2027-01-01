@@ -1,0 +1,163 @@
+import compiler.edit.bounds
+import compiler.edit.callabi
+import compiler.edit.ir
+import tests.compiler.ir.boundscheck
+import bench.realmodules
+import compiler.edit.session
+import compiler.edit.tokenvalue
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "tokenspan"
+export const NAME = ROOT .. ".stop"
+export const TEXT = [[export record Token
+    at: i64
+    text: string
+end
+
+export function stop(t: Token): i64
+    return t.at + #t.text
+end]]
+
+local function unreachable(name: string, _: integer): integer
+    error(name)
+end
+
+export function adoption(): nil
+    local files = {[ROOT] = TEXT}
+    local d = modules.resolve(ROOT, files)[1]
+    local g = sourcegraph.lower(d, {})
+    control.verify(g, {})
+
+    local function read(data: {integer}): integer
+        local result, site = evaluator.evaluate(g, 0, 0, unreachable, {{7, 0}}, nil, nil, nil, nil, nil, {{[2] = data}})
+        assert(site == 0)
+        return result
+    end
+
+    assert(read({}) == 7 and read({0, 195, 169}) == 10)
+    assert(not pcall(read, {195, 42}))
+    local flags = assert(g.immutable)
+    flags[1] = nil
+    assert(not pcall(control.verify, g, {}))
+    flags[1] = true
+    local strings = assert(g.recordStrings)
+    strings[1] = 1
+    assert(not pcall(control.verify, g, {}))
+    strings[1] = 2
+    control.verify(g, {})
+
+    local w = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(w, files))
+    for _, body in ipairs({"return t.text", "return t.text[0]", "local data = t.text data:clear() return 0"}) do
+        local wrong = TEXT:gsub("return t.at . #t.text", body)
+        assert(wrong ~= TEXT and not pcall(workspace.edit, w, ROOT, wrong), body)
+        assert(w.current == revision)
+    end
+    workspace.close(w)
+end
+
+export const FACTORY = "compiler.edit.tokenvalue"
+export const SWAPPED = [[export record Value
+    text: string
+    at: i64
+end
+
+export function new(text: string, at: i64): Value
+    return {at = at, text = text}
+end]]
+
+export function factory(): nil
+    local original = realmodules.read(FACTORY)
+    local work = workspace.open(FACTORY, "arm64", 1)
+    local revision = assert(workspace.refresh(work, {[FACTORY] = original}))
+    for field = 1, 2 do
+        local text = field == 1 and SWAPPED or original
+        local d = modules.resolve(FACTORY, {[FACTORY] = text})[1]
+        local graph = sourcegraph.lower(d, {})
+        control.verify(graph, {})
+        assert(graph.textField == field)
+        local result = assert(workspace.edit(work, FACTORY, text))
+        assert(result.entries[1].textField == field)
+        local at = assert(text:find("{", d.first, true)) - d.first + 1
+        assert(session.failure(result, d.name, at):find("record allocation failed", 1, true))
+        local data = {0, 195, 169, 33}
+        local seed = tokenvalue.new("\0é!", math.mininteger)
+        local record, bytes = evaluator.evaluateTextRecord(graph, data, seed.at)
+        data[1] = 4
+        assert(record[3 - field] == seed.at and #bytes == #seed.text and bytes[1] == 0)
+        for i = 1, #bytes do
+            assert(bytes[i] == seed.text:byte(i))
+        end
+        assert(not pcall(evaluator.evaluateTextRecord, graph, {195}, 4))
+        graph.textField = 3
+        assert(not pcall(control.verify, graph, {}))
+        graph.textField = field
+        graph.body.operations[2].x = 1
+        assert(not pcall(control.verify, graph, {}))
+    end
+    assert(work.current and work.current.entries[1].code == revision.entries[1].code)
+    for _, wrong in ipairs({"text = at", "text = text + 1", "text = 3", "at = at"}) do
+        local bad = SWAPPED:gsub("text = text", wrong)
+        assert(not pcall(workspace.edit, work, FACTORY, bad))
+    end
+    workspace.close(work)
+end
+
+export const CALLER = "tokenclient"
+export const ENTRY = CALLER .. ".call"
+export const READER = CALLER .. ".stop"
+export const SOURCE = [[import compiler.edit.tokenvalue
+
+export function stop(t: tokenvalue.Value): i64
+    return t.at + #t.text
+end
+
+export function call(text: string, at: i64): i64
+    local t = tokenvalue.new(text, at)
+    local result = stop(t)
+    return result
+end]]
+
+export function sources(): modules.Sources
+    return {[FACTORY] = realmodules.read(FACTORY), [CALLER] = SOURCE}
+end
+
+export function caller(): nil
+    local files = sources()
+    local work = workspace.open(CALLER, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local index = assert(revision.index)
+    local graphs: {[string]: control.Graph} = {}
+    local signatures: ir.Signatures = {}
+    for _, d in ipairs(modules.resolve(CALLER, files)) do
+        signatures[d.name] = callabi.classify(d)
+        local graph = sourcegraph.lower(d, signatures, index.structures, index.masks, index.recordInputs)
+        control.verify(graph, signatures)
+        graph.slot = assert(index.byName[d.name])
+        graphs[d.name] = graph
+    end
+    local graph = assert(graphs[ENTRY])
+    local facts = bounds.analyze(graph, 8192)
+    boundscheck.check(graph, facts, signatures)
+    local value, site = evaluator.evaluate(graph, 0, 0, unreachable, {{0, 195, 169}}, graphs, 7)
+    assert(value == 10 and site == 0)
+    local _, failure = evaluator.evaluate(graph, 0, 0, unreachable, {{65}}, graphs, math.maxinteger)
+    assert(failure > 0 and session.failure(revision, ENTRY, failure):find(READER, 1, true))
+    local text = assert(graph.ownedText)
+    assert(text[2] == 2)
+    text[2] = 1
+    assert(not pcall(control.verify, graph, signatures))
+    local wrong = SOURCE:gsub("new%(text, at%)", "new(at, text)")
+    assert(not pcall(workspace.edit, work, CALLER, wrong))
+    local swapped = assert(workspace.edit(work, FACTORY, SWAPPED))
+    assert(swapped.entries[1].textField == 1)
+    local restored = assert(workspace.edit(work, FACTORY, assert(files[FACTORY])))
+    for i, entry in ipairs(restored.entries) do
+        assert(entry.code == revision.entries[i].code)
+    end
+    workspace.close(work)
+end

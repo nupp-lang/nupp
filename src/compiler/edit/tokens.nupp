@@ -8,16 +8,13 @@ import compiler.edit.keywords
 import compiler.edit.lexeme
 import compiler.edit.literals
 import compiler.edit.tokenarena
+import compiler.edit.tokenvalue
 import compiler.edit.postorder
 
-export type IndexOperand = {
-    text: string,
-    at: integer
-}
 export type Index = {
     path: string,
-    left: IndexOperand,
-    right: IndexOperand?,
+    left: tokenvalue.Value,
+    right: tokenvalue.Value?,
     op: string?,
     operatorAt: integer?
 }
@@ -305,7 +302,7 @@ export function member(c: Cursor, first: Token): Token
     return {text = table.concat(path, "."), at = first.at}
 end
 
-local function indexOperand(c: Cursor): IndexOperand
+local function indexOperand(c: Cursor): tokenvalue.Value
     local index = scalarOperand(c)
     if nameguards.start(index.text) and take(c, ".") then
         index = member(c, index)
@@ -317,7 +314,7 @@ local function indexOperand(c: Cursor): IndexOperand
         index.text = value == "" and "0" or sign .. value
     end
 
-    return {text = index.text, at = index.at}
+    return tokenvalue.new(index.text, index.at)
 end
 
 local function access(c: Cursor, first: Token): Token

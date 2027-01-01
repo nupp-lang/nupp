@@ -2116,6 +2116,56 @@ The times exclude source capture, linking and launch. Compiling roots
 separately produced 141 distinct code variants per target because call
 distances can differ. Neither count estimates the final compiler size.
 
+### Returning text in a record
+
+The [parser](../../../../src/compiler/edit/tokens.nupp) and the
+[binder](../../../../src/compiler/edit/declarationbinding.nupp) both use
+the [index operand constructor](../../../../src/compiler/edit/tokenvalue.nupp).
+The capture step translates the seed's table type to a nominal record
+and `integer` to `i64`. The function body stays the same.
+
+The current constructor takes one string and one integer and returns
+both in a two-field record. One allocation holds two field words, a
+four-word string descriptor and the UTF-8 bytes. The descriptor borrows
+the trailing bytes. Only the outer record owns memory. The input can
+change immediately after return. An empty string reads no input.
+The copy checks for overflow before adding the 48-byte header.
+
+A caller can borrow the record for a synchronous call. The callee can
+read the integer and the string's byte length. The signature identifies
+which slot contains the string, so exchanging the two fields changes
+the call contract. Neither a scalar write nor a mutable array borrow
+can expose the descriptor. The [signed client](../../../../bench/first-edit/recordtext.nupp)
+checks release counts on success and overflow, including after a layout
+edit. The overflow belongs to the addition in the reader.
+
+For strings of at least 32 bytes the encoder copies the final block
+first. The forward loop reads only complete blocks. Its last write
+can overlap the saved tail because both writes copy identical bytes
+from a separate allocation. Small strings use a byte loop on ARM64
+and `rep movsb` on x64. This increased the constructor from 188 to
+236 bytes on ARM64 and from 173 to 247 on x64.
+
+| Target | Input bytes | Original ns | Block copy ns | Clang ns |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 8 | 23.38 | 23.13 | 21.98 |
+| ARM64 | 32 | 30.87 | 20.88 | 22.68 |
+| ARM64 | 256 | 120.47 | 23.82 | 23.32 |
+| ARM64 | 1,024 | 360.57 | 29.77 | 31.05 |
+| x64 under Rosetta | 8 | 25.21 | 25.37 | 25.75 |
+| x64 under Rosetta | 32 | 33.27 | 22.80 | 27.89 |
+| x64 under Rosetta | 256 | 149.23 | 51.77 | 56.82 |
+| x64 under Rosetta | 1,024 | 358.00 | 32.34 | 40.82 |
+
+A development harness linked both versions with a C implementation
+using `memcpy` built by Apple Clang 21 at `-O2` without LTO. Each time
+is the median of 21 batches of 10,000 calls on the MacBook Pro, rotating
+the three implementations after warmup. The clock covers allocation,
+copy and release. It excludes process startup. The harness checked each
+length from 0 through 4,096, overwrote the original buffer, and injected
+allocation and size failures. The pinned compiler reproduced the block
+copy bytes on both targets. These results describe one constructor.
+
 ### Integer map storage
 
 A [local keyed literal](../../../../tests/compiler/ir/maplocals.nupp)

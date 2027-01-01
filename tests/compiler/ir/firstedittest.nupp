@@ -31,6 +31,7 @@ import tests.compiler.ir.recordcalls
 import tests.compiler.ir.recordresults
 import tests.compiler.ir.recordclients
 import tests.compiler.ir.recordarrays
+import tests.compiler.ir.recordtext
 import tests.compiler.ir.fieldindexes
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.mapfields
@@ -1292,6 +1293,9 @@ M.borrowedRecordCalls = recordcalls.adoption
 M.ownedRecordResults = recordresults.adoption
 M.ownedRecordClients = recordclients.adoption
 M.borrowedRecordArrays = recordarrays.adoption
+M.borrowedRecordText = recordtext.adoption
+M.ownedRecordText = recordtext.factory
+M.recordTextCaller = recordtext.caller
 M.fieldIndexes = fieldindexes.adoption
 M.borrowedRecordMaps = recordmaps.adoption
 M.mapFields = mapfields.adoption

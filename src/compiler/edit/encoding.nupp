@@ -21,6 +21,7 @@ import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.native
 import compiler.edit.task
+import compiler.edit.textrecord
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 import compiler.edit.valuepredicates
@@ -366,7 +367,7 @@ end
 
 export function minimum(f: machine.Function, p: allocation.Plan): integer
     assert(not p.homes)
-    if f.graph.digest then
+    if f.graph.digest or f.graph.textField then
         return f.target == "arm64" and 4 or 5
     end
     local arm = f.target == "arm64"
@@ -495,6 +496,10 @@ export function encode(
     distancesByName: native.Slots?
 ): native.Fragment
     local arm = f.target == "arm64"
+    if f.graph.textField then
+        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_RECORD)
+        return textrecord.encode(f.target, base, f.graph.textField, flow.site(f.graph.body, 2))
+    end
     if f.graph.digest then
         -- The verifier proves a single tail transfer with the incoming
         -- span and task frame unchanged. No frame or spills survive it.

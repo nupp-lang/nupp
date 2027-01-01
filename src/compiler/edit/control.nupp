@@ -85,6 +85,8 @@ export const TEXT_READER: integer = -54
 export const TEXT_UNARY: integer = -55
 export const SPAN_WRITE: integer = -56
 export const TEXT_RANGE: integer = -57
+const TEXT_FIRST = -58
+const TEXT_SECOND = -59
 
 -- Keep the receiver in the signature. A two-word record procedure and
 -- a pair of scalars have different ownership, mutation and failure rules.
@@ -106,15 +108,24 @@ export function takesRecord(signature: integer?): boolean
         or signature ~= nil and signature >= RECORD_FOUR and signature <= RECORD_TWO
 end
 
-export function recordSignature(layout: tokens.Managed?): integer
+export function recordSignature(layout: tokens.Managed?, textField: integer?): integer
+    if textField then
+        assert(not layout and (textField == 1 or textField == 2))
+        return textField == 1 and TEXT_FIRST or TEXT_SECOND
+    end
     if not layout then
         return RECORD_RESULT
     end
+
     return layout.child == 0 and EMPTY_RECORD or MANAGED_RESULT
 end
 
 export function recordProducer(signature: integer?): boolean
-    return signature == RECORD_RESULT or signature == MANAGED_RESULT or signature == EMPTY_RECORD
+    return signature == RECORD_RESULT
+        or signature == MANAGED_RESULT
+        or signature == EMPTY_RECORD
+        or signature == TEXT_FIRST
+        or signature == TEXT_SECOND
 end
 
 export function bytesSignature(inputBytes: boolean?): integer
@@ -356,6 +367,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     k == JUMP
                     or k == ir.BRANCH
                     or k == ir.RETURN
+                    or k == flow.TEXT_RECORD
                     or k == flow.DIGEST
                     or k == flow.FORWARD_BYTES
                     or k == flow.FORWARD_UPDATE
@@ -405,7 +417,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(not mapOwners[owner] or k == flow.LIST or k == flow.ARGARRAY, "raw array access to map")
                 if immutable[owner] then
                     assert(
-                        k == flow.LIST or k == flow.LENGTH or k == flow.BOUNDS or k == flow.LOAD or k == flow.VIEW,
+                        k == flow.ARGARRAY
+                        or k == flow.LIST
+                        or k == flow.LENGTH
+                        or k == flow.BOUNDS
+                        or k == flow.LOAD
+                        or k == flow.VIEW,
                         "cannot mutate or lend mutable access to bytes"
                     )
                 end
@@ -702,7 +719,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(growing[owner] and arrays[owner] == 0 and not paramsByOwner[owner] and not mapOwners[owner])
                 local bytes = byteArrays[owner] == true
                 local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, packed)
-                if flow.spanProducer(k) then
+                if k == flow.TEXT_RECORD_CALL then
+                    assert(g.textReader and op.x == 1 and op.y >= 0 and owned[owner])
+                    assert(not bytes and not immutable[owner] and g.ownedText and g.ownedText[owner])
+                    signature = recordSignature(nil, assert(g.ownedText)[owner])
+                elseif flow.spanProducer(k) then
                     assert(bytes and immutable[owner] and not owned[owner])
                     if k == flow.TEXT_RANGE then
                         signature = TEXT_RANGE
@@ -876,6 +897,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert(leaves[b.names[cursor]] == WORD_UPDATE)
                 end
                 calls, forwarded = true, true
+            elseif k == flow.TEXT_RECORD then
+                assert(g.textField and allocated == 1 and op.x == 2 and op.y == 1 and v == -1)
+                assert(b.numbers[cursor] == 1 and b.names[cursor] == g.recordResult)
+                use(1)
+                use(2)
+                calls = true
             elseif k == flow.DIGEST then
                 assert(g.digest and allocated == 1 and op.x == -1 and op.y == 1 and v == -1)
                 assert(b.numbers[cursor] == 1 and b.names[cursor] == "sha256")

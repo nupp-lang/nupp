@@ -732,7 +732,11 @@ now unpacks that pair and appends the bytes to a
   [name client](unified-backend.md#consuming-owned-text-and-bytes)
   passes an owned token slice to the native dictionary.
   Move statement and declaration nodes to the same storage.
-  Return token records that include strings.
+  The parser now builds an [index operand](../../../../src/compiler/edit/tokenvalue.nupp)
+  with text and a byte position. Its [native constructor](unified-backend.md#returning-text-in-a-record)
+  copies the text and returns one owned allocation. A caller can lend
+  the record to a reader and release it on either exit. Extend this to
+  optional decoded literals and the expression ranges in a full token.
   Move remaining one-based storage and substring operations to the
   adopted collection and text APIs. Finish file access, hash calls on
   byte ranges and signing in the replacement runtime.

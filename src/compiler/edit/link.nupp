@@ -9,6 +9,7 @@ import compiler.edit.flow
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.session
+import compiler.edit.storage
 import compiler.edit.utf8scan
 
 cdef function clonefile(source: string, target: string, flags: uint32): int32
@@ -253,7 +254,7 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
         else
             trailing = extraKey(p, logical + 1)
         end
-        if entry.textReader then
+        if entry.textReader or entry.textField then
             assert(utf8scan.invalidOffset(span) == #span, "invalid UTF-8 argument for " .. p.name)
         end
         local tag = entry.textReader and "text reader" or entry.textSlice and "text slice" or "byte span"
@@ -326,7 +327,8 @@ local function recordArraysKey(
     arrays: macho.Children?,
     width: integer,
     mask: integer,
-    maps: integer
+    maps: integer,
+    strings: integer
 ): string
     if not arrays then
         assert(mask == 0, "missing record arrays for " .. name)
@@ -337,7 +339,7 @@ local function recordArraysKey(
         assert(math.type(field) == "integer" and field >= 1 and field <= width)
         assert(mask & (1 << (field - 1)) ~= 0, "unexpected array field for " .. name)
     end
-    local data = packedfields.word(mask) .. packedfields.word(maps)
+    local data = packedfields.word(mask) .. packedfields.word(maps) .. packedfields.word(strings)
     for field = 1, width do
         if mask & (1 << (field - 1)) ~= 0 then
             local items = assert(arrays[field], "missing array field for " .. name)
@@ -351,6 +353,10 @@ local function recordArraysKey(
                     assert(math.type(items[i]) == "integer", "expected an i64 element for " .. name)
                 end
             end
+            if strings & (1 << (field - 1)) ~= 0 then
+                validateBytes(items, name)
+                assert(utf8scan.invalidOffset(storage.pack(items)) == #items, "invalid UTF-8 field for " .. name)
+            end
             data ..= argumentKey(items)
         end
     end
@@ -361,6 +367,13 @@ end
 local function recordKey(p: macho.Probe, entry: session.Entry): string
     local widths, keys, links = entry.recordWidths, entry.recordKeys, entry.recordLinks
     local flags, arrayMasks = entry.recordFlags, entry.recordArrays
+    local strings = entry.recordStrings or {}
+    assert(p.stringsX == strings[1] and p.stringsY == (not p.alias and strings[2] or nil), "wrong string fields")
+    assert(not p.alias or strings[1] == strings[2], "incompatible string field aliases")
+    for position, mask in pairs(strings) do
+        assert(mask > 0 and mask & assert(assert(arrayMasks)[position]) == mask)
+        assert((entry.recordMaps and entry.recordMaps[position] or 0) & mask == 0)
+    end
     local bools = entry.boolMask or 0
     assert(not (p.childrenX or p.arraysX) or p.recordX, "unexpected first record children for " .. p.name)
     assert(
@@ -446,7 +459,9 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
             parts[#parts + 1] = packedfields.word(#key) .. key .. recordWords(p.name, items, width, mask, fieldsMask)
             local arrayMask = arrayMasks and arrayMasks[position] or 0
             assert((mask | fieldsMask) & arrayMask == 0, "array overlaps scalar field")
-            parts[#parts + 1] = recordArraysKey(p.name, arrays, width, arrayMask, maps[position] or 0)
+            parts[
+                #parts + 1
+            ] = recordArraysKey(p.name, arrays, width, arrayMask, maps[position] or 0, strings[position] or 0)
             local fields = links and links[position]
             assert((fields ~= nil) == (children ~= nil), "wrong record children for " .. p.name)
             if fields and children then
@@ -535,11 +550,19 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             validateBytes(p.ys, p.name)
         end
         assert(
-            not entry.managedRecord and p.recordResult == entry.recordResult and p.recordSize == entry.recordSize,
+            not entry.managedRecord
+            and p.recordResult == entry.recordResult
+            and p.recordSize == entry.recordSize
+            and p.textField == entry.textField,
             "wrong record result ABI for " .. p.name
         )
         if p.recordResult then
-            assert(entry.arrayResult == "i64" and entry.arity == 1 and (entry.boolMask or 0) == 0)
+            assert(
+                entry.arrayResult == "i64"
+                and entry.arity == (entry.textField and 2 or 1)
+                and (entry.boolMask or 0) == 0
+            )
+            assert((entry.textField ~= nil) == (p.byteSpan ~= nil))
         else
             assert(not p.recordSize and p.arrayResult == entry.arrayResult, "wrong array result ABI for " .. p.name)
         end
@@ -566,6 +589,9 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         if p.recordResult then
             macho.requireArrayResult(p, growth)
             extra = "record result:" .. packedfields.word(assert(p.recordSize)) .. assert(p.recordResult)
+            if entry.textField then
+                extra ..= packedfields.word(entry.textField) .. scalarKey(p, entry)
+            end
         elseif p.arrayResult then
             macho.requireArrayResult(p, growth)
             if entry.byteSpan then

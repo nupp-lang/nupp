@@ -200,6 +200,7 @@ substituting the driver name for `NAME`.
 | Driver | What the executable checks |
 | --- | --- |
 | [namekeys](namekeys.nupp) | Intern full names and token slices across collisions, growth, invalid UTF-8 boundaries and private edits |
+| [recordtext](recordtext.nupp) | Return an owned string field, borrow it across a call and verify cleanup and overflow after a layout edit |
 | [recordprocedures](recordprocedures.nupp) | Append and truncate parser rows, reuse terminal tokens, trap on a stale index and release all storage |
 | [arrayrecords](arrayrecords.nupp) | Empty array fields, growth through a borrow and cleanup after overflow |
 | [recordresults](recordresults.nupp) | Record construction, nominal type and field order |

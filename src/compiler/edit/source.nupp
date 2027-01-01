@@ -40,6 +40,7 @@ export type RecordField = {
     borrowed: boolean?,
     array: boolean?,
     map: boolean?,
+    stringField: boolean?,
     flag: boolean?,
     parameter: integer,
     offset: integer
@@ -51,6 +52,7 @@ export type Declaration = {
     recordFlags: {[integer]: integer}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
+    recordStrings: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: RecordLink}}?,
     recordKeys: {[integer]: string}?,
     recordFields: {[string]: RecordField}?,
@@ -72,6 +74,7 @@ export type Declaration = {
     parameterTypes: {[integer]: tokens.Token}?,
     resultType: tokens.Token?,
     structInputs: boolean?,
+    textField: integer?,
     recordResult: string?,
     recordSize: integer?,
     managedResult: tokens.Managed?,
@@ -230,7 +233,14 @@ end
 export function recordArrayField(d: Declaration, t: tokens.Token): RecordField?
     local fields = d.recordFields
     local field = fields and fields[t.text]
-    if field and field.array and not t.index and not t.infix and not t.widenByte and not t.literal then
+    if field
+        and field.array
+        and not field.stringField
+        and not t.index
+        and not t.infix
+        and not t.widenByte
+        and not t.literal
+    then
         return field
     end
 
@@ -554,7 +564,9 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
             byteSpan, arrayMask = textInput, 1
             textInput, textResult = nil, false
         end
-        if textInput and #params ~= 1 or textResult and not textInput then
+        if textInput and #params ~= 1 and not (resultType and #params == 2 and c.token.text == "return")
+            or textResult and not textInput
+        then
             reject(text, fn.at, "expected a single string parameter and an i64, boolean or string result")
         end
         if borrowedMap

@@ -4,6 +4,7 @@ import compiler.edit.nameguards
 import compiler.edit.bitwise
 import compiler.edit.infix
 import compiler.edit.tokens
+import compiler.edit.tokenvalue
 import compiler.edit.typesyntax
 
 local type Cursor = tokens.Cursor
@@ -67,6 +68,7 @@ export type Action = {
     mapHit: string?,
     recordCall: boolean?,
     ownedRecordCall: boolean?,
+    textField: integer?,
     recordResult: string?,
     recordSize: integer?,
     managedResult: tokens.Managed?,
@@ -578,7 +580,7 @@ local function iteration(c: Cursor, actions: {Action}): (Region, Action)
     end
     if element and element.text ~= "_" then
         local path = input.text
-        local left: tokens.IndexOperand = {text = counter.text, at = at}
+        local left = tokenvalue.new(counter.text, at)
         bind(element, {text = path, at = input.at, internal = true, bracket = at, index = {path = path, left = left}})
     end
     local one: tokens.Token = {text = "1", at = at}
