@@ -1,0 +1,77 @@
+-- Run the production signature tail splice through the replacement and check
+-- all returned bytes from signed ARM64 and x86-64 probes.
+import assert
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.adhoctail
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.task
+import compiler.edit.workspace
+
+const ROOT = "compiler.edit.adhoctail"
+const ENTRY = ROOT .. ".finish"
+
+local function run(target: native.Target, path: string, data: string, slots: {integer}, expected: string): nil
+    local work = workspace.open(ROOT, target, 1)
+    local files = realmodules.capture(ROOT)
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local elapsed = os.monotonic() - start
+    local size: integer = 0
+    for _, entry in ipairs(revision.entries) do
+        if entry.name == ENTRY then
+            size = #entry.code
+        end
+    end
+    assert(size > 0)
+    local probe: macho.Probe = {
+        name = ENTRY,
+        x = 0,
+        y = 0,
+        byteSpan = data,
+        ys = slots,
+        arrayResult = "bytes",
+        mode = "finish",
+        report = true,
+        reportSize = #expected
+    }
+    local image = link.update(path, revision, {probe}, nil)
+    local header = arrayprobes.record(#expected, task.DONE, 0)
+    local padding = (8 - #expected % 8) % 8
+    assert(
+        arrayprobes.capture({
+            image.path
+        }) == header .. packedfields.wide(assert(expected:byte(1))) .. expected .. string.rep("\0", padding),
+        target
+    )
+    workspace.close(work)
+    print(string.format("%s: tail assembler %d bytes, cold refresh %.2f ms", target, size, elapsed))
+end
+
+local prefix, gap, ending = "h\0", "!", "end"
+local old = string.rep("o", 32)
+local first, last = string.rep("A\0", 16), string.rep("B\255", 16)
+local tail = prefix .. old .. gap .. old .. ending
+local data = tail .. first .. last
+local slots = {#tail, #prefix, #prefix + 32 + #gap}
+local expected = prefix .. first .. gap .. last .. ending
+assert(adhoctail.finish(data, slots) == expected)
+assert(adhoctail.finish(tail, {#tail}) == tail)
+assert(adhoctail.finish("", {0}) == "")
+for _, invalid in ipairs({{}, {-1}, {#data + 1}, {#tail, -1, 0}, {#tail, 2, 33}, {#tail, 2, 39}}) do
+    assert.raises(function()
+        adhoctail.finish(data, invalid)
+    end)
+end
+assert.raises(function()
+    adhoctail.finish(data:sub(1, #data - 1), slots)
+end)
+
+local scratch = assert(os.mktempdir("adhoctail", nil, ".nupp"))
+local path = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+run("arm64", path .. "/arm64", data, slots, expected)
+run("x86_64", path .. "/x86_64", data, slots, expected)
+scratch:close()

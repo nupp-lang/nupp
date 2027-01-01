@@ -692,6 +692,40 @@ const BYTE_RESULTS: {
     ["compiler.edit.padding"] = 1
 }
 
+-- Adapt the seed's bulk slices to the replacement's typed byte buffer.
+local function signatureTail(text: string): string
+    local output, init = text:gsub("local parts: {string} = {}", "local output: {integer} = {}")
+    local index: integer = 0
+    local ranges, slices = output:gsub("parts%[#parts %+ 1%] = data:sub%((%w+) %+ 1, (%w+)%)", function(
+        start: string,
+        stop: string
+    ): string
+        index += 1
+        local cursor = "sourceAt" .. tostring(index)
+        return "local "
+            .. cursor
+            .. ": integer = "
+            .. start
+            .. "\n        while "
+            .. cursor
+            .. " < "
+            .. stop
+            .. " do"
+            .. "\n            local octet = assert(data:byte("
+            .. cursor
+            .. " + 1))"
+            .. "\n            output[#output + 1] = octet"
+            .. "\n            "
+            .. cursor
+            .. " += 1\n        end"
+    end)
+    local finish, publication = ranges:gsub("return table%.concat%(parts%)", "return storage.pack(output)")
+    local typed, signatures = finish:gsub("%): string", "): bytes")
+    assert(init == 1 and slices == 3 and publication == 1 and signatures == 1)
+
+    return buffers("import compiler.edit.storage\n" .. typed, false, "output")
+end
+
 export function read(path: string): string
     assert(path == "bench.probe" or path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
@@ -717,6 +751,8 @@ export function read(path: string): string
         local result, outputs = input:gsub("%): string", "): bytes")
         assert(inputs == 1 and outputs == 1)
         return result
+    elseif path == "compiler.edit.adhoctail" then
+        return signatureTail(text)
     elseif path == "compiler.edit.adhocdigest" then
         local unbound, imports = text:gsub("import compiler%.edit%.seeddigest\n", "")
         assert(imports == 1)

@@ -1,0 +1,29 @@
+-- Copy the signature tail and replace ordered 32-byte hash slots. The data
+-- contains the original tail followed by one digest per patch. The metadata
+-- contains the tail length and the zero-based destination of each digest.
+export function finish(data: string, slots: {integer}): string
+    local parts: {string} = {}
+    assert(#slots >= 1)
+    local header: integer = 0
+    local tail = slots[header + 1]
+    assert(tail >= 0 and tail <= #data)
+    local count = #slots - 1
+    assert(count <= ((#data - tail) >> 5))
+    assert(#data - tail == count * 32)
+    local cursor: integer = 0
+    local payload = tail
+    local i: integer = 1
+    while i < #slots do
+        local at = slots[i + 1]
+        assert(at >= cursor and at <= tail - 32)
+        parts[#parts + 1] = data:sub(cursor + 1, at)
+        local nextPayload = payload + 32
+        parts[#parts + 1] = data:sub(payload + 1, nextPayload)
+        payload = nextPayload
+        cursor = at + 32
+        i += 1
+    end
+    parts[#parts + 1] = data:sub(cursor + 1, tail)
+
+    return table.concat(parts)
+end
