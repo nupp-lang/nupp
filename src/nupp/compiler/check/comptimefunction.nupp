@@ -14,6 +14,8 @@ import nupp.compiler.check.state
 import nupp.compiler.types
 import nupp.compiler.syntax.syntaxfields
 
+import nupp.compiler.comptime
+
 --- Checks a declaration around the ordinary function-statement handler.
 ---
 --- @param c the run's state
@@ -70,9 +72,12 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
         return
     end
 
-    local sealedProgram = require(
-        "nupp.compiler.comptime"
-    ).sealTypeFunction(helper, c.comptimeFunctions, helper.comptimeSignature, helper.comptimeDefinition)
+    local sealedProgram = comptime.sealTypeFunction(
+        helper,
+        c.comptimeFunctions,
+        helper.comptimeSignature,
+        helper.comptimeDefinition
+    )
     local deriveNamespace = c.env and c.env.globalTypes and apiidentity.lookup(c.env.globalTypes, "types.derive")
     local infoType = deriveNamespace and deriveNamespace.nestedTypes and deriveNamespace.nestedTypes.Info
     local resultType = deriveNamespace and deriveNamespace.nestedTypes and deriveNamespace.nestedTypes.Result

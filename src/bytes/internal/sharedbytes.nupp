@@ -5,27 +5,27 @@
 A region's block is an immutable storage allocation the VM shares by
 reference: `copy` copies a string into one, and a region crossing into a worker carries
 the same block, whatever its size.]]
+import bytes.span
+import nupp.internal.metatable
+import nupp.vm.files
+import assert
+import bytes.internal.bytestypes
+import nupp.mem
+import bytes._representation
 
-const assert2 = require("assert")
-
-local span = require("bytes.span")
-local byteTypes = require("bytes.internal.bytestypes")
-local metatable = require("nupp.internal.metatable")
-export type SharedBytes = byteTypes.SharedBytes
-export const SharedBytes = byteTypes.SharedBytes
-local spanImplementation = require("nupp.mem.span")
-local files = require("nupp.vm.files")
-local storage: any = assert2(
-    require("bytes._representation").storage,
+export type SharedBytes = bytestypes.SharedBytes
+export const SharedBytes = bytestypes.SharedBytes
+local storage: any = assert(
+    _representation.storage,
     "bytes.internal.sharedbytes: no storage implementation is available for the target"
 )
 
 local foreignByteSpan = rawget(
-    spanImplementation as table,
+    mem.span as table,
     "__foreignByteSpan"
 ) as @nosuspend function(borrows anchor: any, any, integer, integer): span.Span<uint8> borrows (anchor)
 local foreignSpan = rawget(
-    spanImplementation as table,
+    mem.span as table,
     "__foreignSpan"
 ) as function<T>(
     borrows anchor: any,
@@ -51,7 +51,7 @@ local function newBlock(data: any): Block
 end
 
 local function block(borrows value: SharedBytes): Block
-    return byteTypes.regionHandle(value) as Block
+    return bytestypes.regionHandle(value) as Block
 end
 
 -- A storage view `by` elements past `view`. Both operands stay dynamic so the
@@ -82,7 +82,7 @@ local function wrap(handle: Block, offset: integer, count: integer): SharedBytes
 end
 
 function SharedBytes:len(): integer
-    return byteTypes.regionLength(self)
+    return bytestypes.regionLength(self)
 end
 
 -- Whether `count` bytes from `offset` lie inside `length`. A NaN fails every
@@ -94,54 +94,54 @@ end
 
 --- @raises string when the extent falls outside the region
 function SharedBytes:slice(offset: integer, count: integer): SharedBytes
-    if not inside(byteTypes.regionLength(self), offset, count) then
+    if not inside(bytestypes.regionLength(self), offset, count) then
         error("nupp: a region slice is out of bounds", 2)
     end
 
-    return wrap(block(self), byteTypes.regionOffset(self) + offset, count)
+    return wrap(block(self), bytestypes.regionOffset(self) + offset, count)
 end
 
 --- @raises string when the extent falls outside the region
 function SharedBytes:view(offset: integer?, count: integer?): span.Span<uint8> borrows (self)
     local from = offset == nil and 0 or offset as integer
-    local taking = count == nil and byteTypes.regionLength(self) - from or count as integer
-    if not inside(byteTypes.regionLength(self), from, taking) then
+    local taking = count == nil and bytestypes.regionLength(self) - from or count as integer
+    if not inside(bytestypes.regionLength(self), from, taking) then
         error("nupp: a region view is out of bounds", 2)
     end
 
-    return foreignByteSpan(self, block(self).data, byteTypes.regionOffset(self) - 1 + from, taking)
+    return foreignByteSpan(self, block(self).data, bytestypes.regionOffset(self) - 1 + from, taking)
 end
 
 --- @raises string when the region is not aligned or is not a whole number of elements
 function SharedBytes:viewas<T>(element: ctype<T>): span.Span<T> borrows (self)
     local width = storage.sizeof(element) as integer
     local alignment = (element as any).alignment as integer
-    local byteOffset = byteTypes.regionOffset(self) - 1
-    if width < 1 or byteTypes.regionLength(self) % width ~= 0 then
+    local byteOffset = bytestypes.regionOffset(self) - 1
+    if width < 1 or bytestypes.regionLength(self) % width ~= 0 then
         error("nupp: a typed region view must contain complete elements", 2)
     end
     -- A block starts at the widest alignment storage gives any element, so the
     -- offset into it is what decides whether the view is aligned.
-    if byteTypes.regionLength(self) > 0 and byteOffset % alignment ~= 0 then
+    if bytestypes.regionLength(self) > 0 and byteOffset % alignment ~= 0 then
         error("nupp: a typed region view is not suitably aligned", 2)
     end
 
     @unsafe do
         local start = borrowFrom(bytesAt(block(self), byteOffset) as voidptr, self)
-        return foreignSpan(self, start, 0, byteTypes.regionLength(self) // width, element)
+        return foreignSpan(self, start, 0, bytestypes.regionLength(self) // width, element)
     end
 end
 
 function SharedBytes:tostring(): string
     local data = block(self).data
-    local offset = byteTypes.regionOffset(self)
+    local offset = bytestypes.regionOffset(self)
     if type(data) == "string" then
-        return (data as string):sub(offset, offset + byteTypes.regionLength(self) - 1)
+        return (data as string):sub(offset, offset + bytestypes.regionLength(self) - 1)
     end
 
     @unsafe do
         local start = (byteView(data) as const uint8*) + (offset - 1)
-        return byteString(start, byteTypes.regionLength(self))
+        return byteString(start, bytestypes.regionLength(self))
     end
 end
 

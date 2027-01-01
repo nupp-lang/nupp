@@ -10,8 +10,9 @@ import nupp.compiler.pe.handlers
 import nupp.compiler.cemit.types
 import nupp.compiler.vm.nativeservice
 
+import nupp.compiler.cemit
+
 -- Named by its whole path: the folder's own module is not loaded for it.
-const cemitNames = require("nupp.compiler.cemit.names")
 
 const HANDLER_PARAMETERS = 6
 
@@ -127,7 +128,7 @@ export function load(root: string): (any, any)
         end
     end
     state.moduleNames = requiredModules(state, moduleNames)
-    state.prefixes = cemitNames.prefixes(state.moduleNames)
+    state.prefixes = cemit.names.prefixes(state.moduleNames)
     for _, name in ipairs(state.moduleNames) do
         state.modules[
             name
@@ -165,7 +166,7 @@ export function load(root: string): (any, any)
         if m.scope.exports[fn.name] then
             state.functionC[fn] = m.prefix .. "_" .. fn.name
         else
-            state.functionC[fn] = cemitNames.localName(fn.name)
+            state.functionC[fn] = cemit.names.localName(fn.name)
         end
     end
     -- The C name of every function by its qualified name, for the calls a
