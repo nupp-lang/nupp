@@ -592,6 +592,8 @@ const BYTE_RESULTS: {
 } = {
     ["compiler.edit.storage"] = 1,
     ["compiler.edit.packedfields"] = 3,
+    ["compiler.edit.objectheader"] = 1,
+    ["compiler.edit.objectrows"] = 1,
     ["compiler.edit.branchbytes"] = 5,
     ["compiler.edit.registerbytes"] = 8,
     ["compiler.edit.digestruntime"] = 2,
@@ -636,9 +638,11 @@ export function read(path: string): string
             text = unbound
         end
         local result, signatures = text:gsub("%): string", "): bytes")
-        local packedFields = path == "compiler.edit.packedfields"
+        local wordInput = path == "compiler.edit.packedfields"
+            or path == "compiler.edit.objectheader"
+            or path == "compiler.edit.objectrows"
         assert(signatures == BYTE_RESULTS[path])
-        return buffers(result, true, packedFields and "values" or nil)
+        return buffers(result, true, wordInput and "values" or nil)
     elseif path == "compiler.edit.literalbytes"
         or path == "compiler.edit.escaped"
         or path == "compiler.edit.rawliteral"

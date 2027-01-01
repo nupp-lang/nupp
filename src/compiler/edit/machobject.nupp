@@ -1,9 +1,6 @@
 -- A Darwin text atom with one entry point and external direct calls.
-import compiler.edit.packedfields
-import compiler.edit.padding
-
-const words = packedfields.words
-const pad = padding.pad
+import compiler.edit.objectheader
+import compiler.edit.objectrows
 
 export type Call = {
     at: integer,
@@ -11,81 +8,18 @@ export type Call = {
 }
 
 export function write(arm: boolean, text: string, entry: integer, symbols_: {string}, calls: {Call}): string
-    assert(entry >= 0 and entry < #text)
+    local rows: {integer} = {#text, entry, #symbols_}
+    for _, call in ipairs(calls) do
+        rows[#rows + 1] = call.at
+        rows[#rows + 1] = call.symbol
+    end
     local names = "\0_main\0"
-    local imports = ""
     for _, name in ipairs(symbols_) do
         assert(#name > 0 and name:find("\0", 1, true) == nil)
-        imports ..= words({#names, 1, 0, 0})
+        rows[#rows + 1] = #names
         names ..= name .. "\0"
     end
-    local rows = ""
-    local previous = #text
-    for _, call in ipairs(calls) do
-        -- Mach-O branch relocations are ordered by descending address.
-        assert(call.at >= 0 and call.at < previous and call.at + 4 <= #text)
-        assert(call.symbol > 0 and call.symbol <= #symbols_)
-        rows ..= words({call.at, 0x2d000000 | call.symbol})
-        previous = call.at
-    end
-    local count, relocations = #symbols_, #calls
-    local commands = 152 + 24 + 24 + 80
-    local offset = 32 + commands
-    local reloc = offset + #text
-    local header = words({0xfeedfacf, arm and 0x100000c or 0x1000007, arm and 0 or 3, 1, 4, commands, 0, 0})
-    local segment = words({
-        0x19,
-        152
-    }) .. pad("", 16) .. words({
-        0,
-        0,
-        #text,
-        0,
-        offset,
-        0,
-        #text,
-        0,
-        7,
-        7,
-        1,
-        0
-    }) .. pad("__text", 16) .. pad("__TEXT", 16) .. words({
-        0,
-        0,
-        #text,
-        0,
-        offset,
-        3,
-        reloc,
-        relocations,
-        0x80000400,
-        0,
-        0,
-        0
-    })
-    local build = words({0x32, 24, 1, 0x0d0000, 0x0d0000, 0})
-    local symoff = reloc + 8 * relocations
-    local symbols = words({
-        2,
-        24,
-        symoff,
-        count + 1,
-        symoff + 16 * (count + 1),
-        #names
-    }) .. pad(
-        words({
-            11,
-            80,
-            0,
-            0,
-            0,
-            1,
-            1,
-            count
-        }),
-        80
-    )
-    rows ..= words({1, 0x10f, entry, 0}) .. imports
+    local header = objectheader.encode({arm and 1 or 0, #text, #calls, #symbols_, #names})
 
-    return header .. segment .. build .. symbols .. text .. rows .. names
+    return header .. text .. objectrows.encode(rows) .. names
 end
