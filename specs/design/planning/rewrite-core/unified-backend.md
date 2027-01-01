@@ -1300,11 +1300,19 @@ strings. The second pointer and byte count occupy `x2` and `x3` on ARM64,
 empty strings without a load and then compares bytes until a mismatch
 or the end. Both inputs remain available to later guards.
 
-The [selector](../../../../src/compiler/edit/decisions.nupp) uses the
-second pointer's argument position in both the interned predicate and
-its ordering key. This keeps `left == right` distinct from `left == ""`
-even though neither contributes literal bytes. Swapping the two input
-names in an equality uses the same predicate. Inequality swaps its exits.
+Either input can be compared with a literal or a string constant.
+The [selector](../../../../src/compiler/edit/decisions.nupp) includes the
+argument position in the predicate identity and the ordering key. In
+`left == ""`, `left == right` and `right == ""`, the right operand uses
+word 1, 2 and 3 respectively. These are the first length, the second
+pointer and the second length. All three tests have zero literal bytes
+but must remain distinct. Swapping the inputs in a pair comparison uses
+the same predicate. Inequality swaps its exits.
+
+The [instruction encoders](../../../../src/compiler/edit/registerbytes.nupp)
+take the offset, literal value and base register. A length mismatch
+skips all reads. On a match the encoder compares complete four-byte
+words and then any remaining bytes, using the selected input throughout.
 
 The direct equality and inequality functions each occupy 64 bytes on
 ARM64 and 45 on x64. Adding `or left == ""` to equality produces 76 and

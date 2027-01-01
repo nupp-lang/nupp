@@ -11,6 +11,7 @@ export type Case = {
     name: string,
     x: integer,
     y: integer,
+    base: integer?,
     bytes_: string
 }
 
@@ -31,32 +32,63 @@ export function cases(): {Case}
         {name = "x64Compare", x = 14, y = 15, bytes_ = byte(0x4d, 0x39, 0xfe)},
         {name = "x64CompareImmediate", x = 8, y = -128, bytes_ = byte(0x49, 0x83, 0xf8, 0x80)},
         {name = "x64CompareImmediate", x = 7, y = 127, bytes_ = byte(0x48, 0x83, 0xff, 0x7f)},
-        {name = "armTextByte", x = 0, y = 0, bytes_ = byte(9, 0, 0x40, 0x39, 0x3f, 1, 0, 0x71)},
-        {name = "armTextByte", x = 4095, y = 255, bytes_ = byte(9, 0xfc, 0x7f, 0x39, 0x3f, 0xfd, 3, 0x71)},
+        {name = "armTextByte", base = 0, x = 0, y = 0, bytes_ = byte(9, 0, 0x40, 0x39, 0x3f, 1, 0, 0x71)},
+        {name = "armTextByte", base = 0, x = 4095, y = 255, bytes_ = byte(9, 0xfc, 0x7f, 0x39, 0x3f, 0xfd, 3, 0x71)},
         {
             name = "armTextWord",
+            base = 0,
             x = 0,
             y = 0xa9c30061,
             bytes_ = byte(9, 0, 0x40, 0xb9, 0x2a, 0x0c, 0x80, 0x52, 0x6a, 0x38, 0xb5, 0x72, 0x3f, 1, 0x0a, 0x6b)
         },
         {
             name = "armTextWord",
+            base = 0,
             x = 4092,
             y = 0xffffffff,
             bytes_ = byte(9, 0xfc, 0x4f, 0xb9, 0xea, 0xff, 0x9f, 0x52, 0xea, 0xff, 0xbf, 0x72, 0x3f, 1, 0x0a, 0x6b)
+        },
+        {name = "armTextByte", x = 4095, y = 255, base = 2, bytes_ = byte(0x49, 0xfc, 0x7f, 0x39, 0x3f, 0xfd, 3, 0x71)},
+        {
+            name = "armTextWord",
+            x = 4092,
+            y = 0xffffffff,
+            base = 2,
+            bytes_ = byte(0x49, 0xfc, 0x4f, 0xb9, 0xea, 0xff, 0x9f, 0x52, 0xea, 0xff, 0xbf, 0x72, 0x3f, 1, 0x0a, 0x6b)
+        },
+        {name = "x64TextByte", x = 0, y = 255, base = 2, bytes_ = byte(0x80, 0x3a, 255)},
+        {name = "x64TextByte", x = 127, y = 255, base = 2, bytes_ = byte(0x80, 0x7a, 127, 255)},
+        {
+            name = "x64TextWord",
+            x = 128,
+            y = 0x81020304,
+            base = 2,
+            bytes_ = byte(0x81, 0xba, 128, 0, 0, 0, 4, 3, 2, 0x81)
         },
         {name = "x64Move", x = 7, y = 0, bytes_ = byte(0x48, 0x89, 0xf8)},
         {name = "x64Move", x = 8, y = 0, bytes_ = byte(0x4c, 0x89, 0xc0)},
         {name = "x64Move", x = 0, y = 8, bytes_ = byte(0x49, 0x89, 0xc0)},
         {name = "x64Move", x = 15, y = 14, bytes_ = byte(0x4d, 0x89, 0xfe)},
-        {name = "x64TextByte", x = 0, y = 0, bytes_ = byte(0x80, 0x3f, 0)},
-        {name = "x64TextByte", x = 1, y = 128, bytes_ = byte(0x80, 0x7f, 1, 0x80)},
-        {name = "x64TextByte", x = 127, y = 255, bytes_ = byte(0x80, 0x7f, 127, 255)},
-        {name = "x64TextByte", x = 128, y = 1, bytes_ = byte(0x80, 0xbf, 128, 0, 0, 0, 1)},
-        {name = "x64TextByte", x = 4095, y = 0, bytes_ = byte(0x80, 0xbf, 255, 15, 0, 0, 0)},
-        {name = "x64TextWord", x = 0, y = 0xa9c30061, bytes_ = byte(0x81, 0x3f, 0x61, 0, 0xc3, 0xa9)},
-        {name = "x64TextWord", x = 127, y = 0x51525354, bytes_ = byte(0x81, 0x7f, 127, 0x54, 0x53, 0x52, 0x51)},
-        {name = "x64TextWord", x = 128, y = 0x81020304, bytes_ = byte(0x81, 0xbf, 128, 0, 0, 0, 4, 3, 2, 0x81)}
+        {name = "x64TextByte", base = 7, x = 0, y = 0, bytes_ = byte(0x80, 0x3f, 0)},
+        {name = "x64TextByte", base = 7, x = 1, y = 128, bytes_ = byte(0x80, 0x7f, 1, 0x80)},
+        {name = "x64TextByte", base = 7, x = 127, y = 255, bytes_ = byte(0x80, 0x7f, 127, 255)},
+        {name = "x64TextByte", base = 7, x = 128, y = 1, bytes_ = byte(0x80, 0xbf, 128, 0, 0, 0, 1)},
+        {name = "x64TextByte", base = 7, x = 4095, y = 0, bytes_ = byte(0x80, 0xbf, 255, 15, 0, 0, 0)},
+        {name = "x64TextWord", base = 7, x = 0, y = 0xa9c30061, bytes_ = byte(0x81, 0x3f, 0x61, 0, 0xc3, 0xa9)},
+        {
+            name = "x64TextWord",
+            base = 7,
+            x = 127,
+            y = 0x51525354,
+            bytes_ = byte(0x81, 0x7f, 127, 0x54, 0x53, 0x52, 0x51)
+        },
+        {
+            name = "x64TextWord",
+            base = 7,
+            x = 128,
+            y = 0x81020304,
+            bytes_ = byte(0x81, 0xbf, 128, 0, 0, 0, 4, 3, 2, 0x81)
+        }
     }
 end
 
@@ -68,7 +100,12 @@ const ENCODERS: {
     armCompareImmediate = registerbytes.armCompareImmediate,
     x64Compare = registerbytes.x64Compare,
     x64CompareImmediate = registerbytes.x64CompareImmediate,
-    x64Move = registerbytes.x64Move,
+    x64Move = registerbytes.x64Move
+}
+
+const TEXT: {
+    [string]: function(integer, integer, integer): string
+} = {
     armTextByte = registerbytes.armTextByte,
     x64TextByte = registerbytes.x64TextByte,
     armTextWord = registerbytes.armTextWord,
@@ -112,10 +149,16 @@ export function adoption(): nil
     for _, case in ipairs(cases()) do
         local name = ROOT .. "." .. case.name
         local graph = assert(graphs[name])
-        assert(graph.arrayResult == "bytes" and graph.body.arity == 2)
-        local write = assert(ENCODERS[case.name])
-        assert(write(case.x, case.y) == case.bytes_, name)
-        local out, site = evaluator.evaluateArray(graph, case.x, case.y, unreachable, nil, graphs)
+        local base = case.base
+        assert(graph.arrayResult == "bytes" and graph.body.arity == (base and 3 or 2))
+        if base then
+            local write = assert(TEXT[case.name])
+            assert(write(case.x, case.y, base) == case.bytes_, name)
+        else
+            local write = assert(ENCODERS[case.name])
+            assert(write(case.x, case.y) == case.bytes_, name)
+        end
+        local out, site = evaluator.evaluateArray(graph, case.x, case.y, unreachable, nil, graphs, base)
         assert(site == 0 and storage.pack(out) == case.bytes_, name)
     end
 end
