@@ -41,6 +41,12 @@ sendable-callables` is the whole rule, and
 import nupp.workers.contracts
 import nupp.runtime.target
 import nupp.runtime.workersprovider
+import nupp.internal.loading
+
+const _LOADED_REQUIRES = [[
+@requires-dynamically nupp.runtime.provider.workers
+@requires-dynamically nupp.runtime.browser.workers
+]]
 
 local provider: contracts.Provider = workersprovider.provider ?? do
     if target.host == "native" then
@@ -48,13 +54,13 @@ local provider: contracts.Provider = workersprovider.provider ?? do
             package.preload["nupp.workers.native"] ~= nil or package.loaded["nupp.workers.native"] ~= nil,
             "nupp.workers: no worker provider is available"
         )
-        yield _G.require("nupp.runtime.provider.workers") as contracts.Provider
+        yield loading.image("nupp.runtime.provider.workers") as contracts.Provider
     end
     assert(
         target.host == "browser" and rawget(_G, "__nuppBrowser") ~= nil,
         "nupp.workers: no worker provider is available"
     )
-    yield _G.require("nupp.runtime.browser.workers") as contracts.Provider
+    yield loading.image("nupp.runtime.browser.workers") as contracts.Provider
 end
 local workers = {}
 

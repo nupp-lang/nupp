@@ -13,6 +13,7 @@ import nupp.runtime.stringhelpers
 import nupp.runtime.debugcalls
 import nupp.runtime.tableprotocol
 import nupp.runtime.setoperators
+import nupp.internal.loading
 
 -- `metatable` is a local name below.
 const metatables = require("nupp.internal.metatable")
@@ -42,7 +43,7 @@ end
 --- program's `require`, it never looks for a file.
 --- @raises string when the image has no such module, or the module raises
 export function imageModule(name: string): any
-    return require(name)
+    return loading.image(name)
 end
 
 -- The options debug.getinfo answers when it is given none: every field
@@ -270,7 +271,7 @@ export const functions: {[string]: any} = {
             return settle(name, preload(name, PRELOAD)), PRELOAD
         end
 
-        return require(name)
+        return loading.image(name)
     end,
     tostring = function(...: any): string
         present(select("#", ...), 1, "tostring")

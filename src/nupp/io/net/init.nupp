@@ -41,6 +41,9 @@ import nupp.io.net.types
 import nupp.io.{Reader, Writer}
 import nupp.io.internal.bytes.{Buffer}
 import io.internal.files.path.{Path}
+import nupp.internal.loading
+
+const _LOADED_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativenet"
 
 -- Its own modules, whose names this file uses for something else.
 local internalModule = require("nupp.io.net.internal")
@@ -58,7 +61,7 @@ end
 
 local provider: contracts.Provider = do
     assert(target.host == "native", "nupp.io.net: no implementation is available")
-    yield _G.require("nupp.runtime.provider.nativenet") as contracts.Provider
+    yield loading.image("nupp.runtime.provider.nativenet") as contracts.Provider
 end
 
 ----------------------------------------------------------------------------

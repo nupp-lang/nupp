@@ -53,6 +53,7 @@ import nupp.internal.metatable
 import nupp
 import io.internal.pathtypes
 import io.internal.uritypes
+import nupp.internal.loading
 
 -- Only the types: an import would load the process module in every program.
 const {type Process as ChildProcess, type Options as ProcessOptions} = require("io.internal.process")
@@ -252,7 +253,7 @@ local uris: any = nil
 
 local function uriImplementation(name: string): any
     if uris == nil then
-        uris = require(name)
+        uris = loading.image(name)
     end
     return uris
 end
@@ -270,7 +271,7 @@ local paths: any = nil
 
 local function pathImplementation(name: string): any
     if paths == nil then
-        paths = require(name)
+        paths = loading.image(name)
     end
     return paths
 end
@@ -302,7 +303,7 @@ local portableFiles: any = nil
 
 local function views(name: string): any
     if fileViews == nil then
-        fileViews = require(name)
+        fileViews = loading.image(name)
     end
     return fileViews
 end
@@ -317,7 +318,7 @@ end
 
 local function portableFileImplementation(name: string): any
     if portableFiles == nil then
-        portableFiles = require(name)
+        portableFiles = loading.image(name)
     end
     return portableFiles
 end

@@ -3,6 +3,7 @@ import nupp.digest.internal.catalog
 import nupp.digest.internal.macprovider
 import bytes.span.{Span}
 import nupp.digest.internal.contracts.{Digest}
+import nupp.internal.loading
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.mac"
 
@@ -93,7 +94,7 @@ local function initialize(providerName: string): nil
     if initialized then
         return
     end
-    local selected = require(providerName) as macprovider.Provider
+    local selected = loading.image(providerName) as macprovider.Provider
     validate(selected)
     catalog.populate(selected.algorithms, available, names, descriptor)
     initialized = true

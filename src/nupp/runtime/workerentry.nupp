@@ -17,6 +17,7 @@ learns it has.
 import nupp.runtime.scheduler
 import nupp.runtime.workerlanes
 import nupp.runtime.provider.corechannels
+import nupp.internal.loading
 
 local request = workerlanes.requested()
 if request ~= nil and rawget(_G, "__nuppWorkerEntered") == nil then
@@ -26,7 +27,7 @@ if request ~= nil and rawget(_G, "__nuppWorkerEntered") == nil then
         local ok, result = pcall(function(): string
             -- Only an application using snapshots carries this provider.
             local name = "nupp.vm.snapshot"
-            return _G.require(name).durableScratch(request)
+            return loading.image(name).durableScratch(request)
         end)
         reply = (ok and "\1" or "\0") .. tostring(result)
     else

@@ -1,0 +1,37 @@
+@!internal
+
+--[[
+Loading a module by a name known only as the program runs.
+
+An `import` names its module in the source. A module chosen as the program runs, such
+as a host's provider, is loaded through here, and nowhere else. The caller says which
+modules it may load in a `@requires-dynamically` line, which is what a build carries
+them by.
+
+A module loaded from its source, rather than from the image, is answered by
+`nupp.runtime.luaload`'s stand-in for this one, whose `image` looks for sources too.
+]]
+const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"
+
+--- Module `name` of the program's own image, loaded now if it hasn't been. It never
+--- looks for a file, and never reads `package.loaded`.
+---
+--- @param name the module's name
+--- @return what the module answers
+--- @raises string when the image has no such module, or the module raises
+export function image(name: string): any
+    return require(name)
+end
+
+--- Module `name` as the program's `require` answers it: what `package.loaded` or
+--- `package.preload` holds, then the image's module, then a file where the program can
+--- load one.
+---
+--- @param name the module's name
+--- @return what the module answers
+--- @raises string when no such module is found, or the module raises
+export function program(name: string): any
+    local loader: function(string): any = require
+
+    return loader(name)
+end
