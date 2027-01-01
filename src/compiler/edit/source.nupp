@@ -420,17 +420,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             if noraise then
                 reject(text, first, "expected @noraise on a function")
             end
-            local kind = advance(c).text
-            local key = name(c)
-            if typesyntax.builtin(key.text) then
-                reject(text, key.at, "reserved type " .. key.text)
-            end
-            if known[key.text] then
-                reject(text, key.at, "duplicate type " .. key.text)
-            end
-            known[key.text] = true
-            local item = typesyntax.layout(c, kind, key, public)
-            layouts[key.text] = item
+            local item = typesyntax.layout(c, known, public)
+            layouts[item.name.text] = item
             ordered[#ordered + 1] = item
             continue
         end
@@ -453,15 +444,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         if #result > 0 then
             c.syntax = tokens.expressions()
         end
-        local generic: string? = nil
-        if take(c, "<") then
-            local binder = name(c)
-            if typesyntax.builtin(binder.text) then
-                reject(text, binder.at, "expected a type parameter")
-            end
-            generic = binder.text
-            expect(c, ">")
-        end
+        local generic = typesyntax.parameter(c)
         expect(c, "(")
         local params: {string} = {}
         local parameterTypes: {[integer]: tokens.Token}? = nil
