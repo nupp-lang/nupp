@@ -1,0 +1,126 @@
+-- Construct typed control graphs and place shared constants at entry.
+import compiler.edit.control
+import compiler.edit.ir
+import compiler.edit.rows
+import compiler.edit.source
+import compiler.edit.tokens
+
+export function start(d: source.Declaration): (control.Graph, integer)
+    assert(d.structured)
+    if not d.byteSpan and (#d.parameters > 2 or d.pairResult and d.arrayResult ~= "bytes" or d.boolMask) then
+        source.requireScalarGraph(d)
+    end
+    if #d.actions > 256 then
+        tokens.reject(d.source, d.actions[257].key.at, "too many scalar statements")
+    end
+    local lengthWord = d.byteSpan and 1 or 0
+    local b: rows.Body = {
+        arity = #d.parameters + lengthWord,
+        types = {},
+        blocks = {},
+        operations = {},
+        numbers = {},
+        names = {},
+        positions = {},
+        edges = {},
+        framed = true,
+        first = d.first
+    }
+    local g: control.Graph = {
+        slot = d.slot,
+        recordLinks = d.recordLinks,
+        recordScalars = d.recordScalars,
+        recordWidths = d.recordWidths,
+        byteSpan = d.byteSpan,
+        byteMask = d.byteMask,
+        boolMask = d.boolMask,
+        boolResult = d.boolResult,
+        optionalResult = d.optionalResult,
+        arrayResult = d.arrayResult,
+        aliasResult = d.aliasResult,
+        pairResult = d.pairResult,
+        span = d.span,
+        body = b,
+        parameters = {},
+        arguments = {}
+    }
+
+    return g, lengthWord
+end
+
+export function value(b: rows.Body, text: string, at: integer, ty: integer): integer
+    local id = #b.types
+    if id >= control.VALUES then
+        tokens.reject(text, at, "too many graph values")
+    end
+    b.types[id + 1] = ty
+
+    return id
+end
+
+export function open(g: control.Graph, text: string, at: integer, params: {integer}): nil
+    local b = g.body
+    if #b.blocks >= control.BLOCKS then
+        tokens.reject(text, at, "too many graph blocks")
+    end
+    b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
+    g.parameters[#b.blocks] = params
+end
+
+export function emit(
+    b: rows.Body,
+    text: string,
+    pending: integer,
+    kind: integer,
+    x: integer,
+    y: integer,
+    name: string,
+    position: integer,
+    resultType: integer?
+): integer
+    local result: integer = 0
+    if resultType ~= nil then
+        result = resultType < 0 and -1 or value(b, text, position, resultType)
+    elseif kind < ir.BRANCH then
+        result = value(b, text, position, kind == ir.COMPARE and ir.BOOL or ir.I64)
+    end
+    local i = #b.operations + 1
+    if i + pending > control.OPERATIONS then
+        tokens.reject(text, position, "too many graph operations")
+    end
+    b.operations[i] = {kind = kind, result = result, x = x, y = y}
+    b.positions[i], b.names[i] = position, name
+    b.blocks[#b.blocks].count += 1
+
+    return result
+end
+
+export function finish(
+    g: control.Graph,
+    constants: {integer},
+    offsets: {integer},
+    literals: {[integer]: integer}
+): control.Graph
+    local b = g.body
+    -- Define each exact integer once in the entry block. It dominates
+    -- every use, even when the first mention was in a conditional arm.
+    -- The allocator rematerializes literals without reserving a home.
+    local count = #constants
+    if count == 0 then
+        return g
+    end
+    for i = #b.operations, 1, -1 do
+        b.operations[i + count] = b.operations[i]
+        b.numbers[i + count], b.positions[i + count], b.names[i + count] = b.numbers[i], b.positions[i], b.names[i]
+    end
+    for i, n in ipairs(constants) do
+        b.operations[i] = {kind = ir.CONSTANT, result = assert(literals[n]), x = 0, y = 0}
+        b.numbers[i], b.positions[i], b.names[i] = n, offsets[i], ""
+    end
+    b.blocks[1].count += count
+    for i = 2, #b.blocks do
+        b.blocks[i].first += count
+    end
+
+    return g
+end

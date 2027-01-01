@@ -1,26 +1,9 @@
 -- Little-endian fields shared by the object and portable image writers.
-import compiler.edit.fieldwriter
-import compiler.edit.storage
+import compiler.edit.packedfields
 
-export function word(n: integer): string
-    return string.char(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255)
-end
-
-export function wide(n: integer): string
-    return word(n) .. word(n >> 32)
-end
-
-export function words(values: {integer}): string
-    if #values == 0 then
-        return ""
-    elseif #values == 1 then
-        return word(values[1])
-    elseif #values == 2 then
-        return word(values[1]) .. word(values[2])
-    end
-
-    return storage.pack(fieldwriter.encode(values))
-end
+export const word = packedfields.word
+export const wide = packedfields.wide
+export const words = packedfields.words
 
 export function pad(s: string, size: integer): string
     assert(#s <= size, "fragment outgrew its development slot")

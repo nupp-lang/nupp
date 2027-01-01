@@ -306,6 +306,7 @@ local function interpret(
                 local paired = b.operations[i + 1].kind == flow.UNPACK
                 assert(paired == (child.pairResult == true))
                 assert(not paired or frozen and control.bytesPair(child))
+                assert(not child.aliasResult, "a borrowed result is not a fresh allocation")
                 assert(child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
                 local length, site, _, extra = interpret(

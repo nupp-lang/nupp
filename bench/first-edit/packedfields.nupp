@@ -1,0 +1,76 @@
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+
+const ROOT = "compiler.edit.packedfields"
+const CLIENT = [[import compiler.edit.packedfields
+
+export function word(n: i64): i64
+    local data: bytes = packedfields.word(n)
+    return i64(data[3])
+end
+
+export function wide(n: i64): i64
+    local data: bytes = packedfields.wide(n)
+    return i64(data[7])
+end
+
+export function words(values: Array<i64>): i64
+    local data: bytes = packedfields.words(values)
+    return i64(data[5])
+end]]
+
+local function report(value: integer, frees: integer): string
+    return binary.wide(value) .. binary.wide(task.DONE) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(0)
+end
+
+local function run(target: native.Target): nil
+    local sources = realmodules.capture(ROOT)
+    sources.fieldclient = CLIENT
+    local work = workspace.open("fieldclient", target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local path = ".nupp/packedfields_" .. target
+
+    local function check(name: string, x: integer, xs: {integer}?, size: integer, first: integer, other: integer?): nil
+        local inputs: {macho.Probe} = {{name = ROOT .. "." .. name, x = x, y = 0, xs = xs, arrayResult = "bytes"}}
+        local expected = report(size, size == 0 and 0 or 1) .. binary.wide(first)
+        if other ~= nil then
+            inputs[2] = {name = "fieldclient." .. name, x = x, y = 0, xs = xs}
+            expected ..= report(other, 1)
+        end
+        for _, p in ipairs(inputs) do
+            p.mode, p.report, p.countFrees = "finish", true, true
+        end
+        local image = link.update(path .. "_" .. name, revision, inputs, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    check("word", -0x7fffff01, nil, 4, 255, 128)
+    check("wide", -0x0123456789abcdf0, nil, 8, 0x10, 0xfe)
+    check("words", 0, {}, 0, 0)
+    check("words", 0, {-1, 0xc0de, 0}, 12, 255, 0xc0)
+
+    local wrong: macho.Probe = {
+        name = ROOT .. ".word",
+        x = 0,
+        y = 0,
+        mode = "finish",
+        report = true,
+        arrayResult = "u8"
+    }
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    wrong.arrayResult, wrong.xs = "bytes", {}
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    wrong.name, wrong.byteMask = ROOT .. ".words", 1
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

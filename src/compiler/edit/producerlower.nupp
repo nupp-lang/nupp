@@ -132,10 +132,14 @@ export function operands(
     end
     local signature = control.producerSignature(bytes, inputBytes)
     if frozen then
-        if inputBytes ~= true then
-            tokens.reject(ctx.source, first.left.at, "expected an Array<u8> argument for a bytes producer")
+        if pair then
+            if inputBytes ~= true then
+                tokens.reject(ctx.source, first.left.at, "expected an Array<u8> argument for a bytes pair")
+            end
+            signature = control.BYTES_PAIR
+        else
+            signature = control.bytesSignature(inputBytes)
         end
-        signature = pair and control.BYTES_PAIR or control.BYTES_RESULT
     end
     if leaves and actual ~= signature then
         tokens.reject(ctx.source, first.left.at, "array producer argument type mismatch")

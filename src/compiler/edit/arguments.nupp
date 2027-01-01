@@ -310,8 +310,15 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
             if not d.pairResult or not d.byteSpan or #d.parameters ~= 2 or d.arrayMask ~= 1 or d.byteMask then
                 tokens.reject(d.source, d.first, "expected (Span<u8>, i64) for an optional bytes result")
             end
-        elseif d.arrayMask ~= 1 or d.byteMask ~= 1 or d.parameterTypes then
-            tokens.reject(d.source, d.first, "expected one Array<u8> parameter for bytes conversion")
+        elseif d.pairResult then
+            if d.arrayMask ~= 1 or d.byteMask ~= 1 or d.parameterTypes then
+                tokens.reject(d.source, d.first, "expected one Array<u8> parameter for a bytes pair")
+            end
+        else
+            local parameter = bound[1]
+            if #d.parameters ~= 1 or d.byteSpan or d.suspended or parameter and parameter.name ~= "i64" then
+                tokens.reject(d.source, d.first, "expected one i64 or array parameter for bytes conversion")
+            end
         end
     end
     bindPredicate(d)

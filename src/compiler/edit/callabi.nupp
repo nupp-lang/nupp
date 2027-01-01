@@ -49,7 +49,11 @@ export function classify(d: source.Declaration): (integer, boolean)
         or predicate and (mask == 1 and control.WORD_TEST or control.SET_TEST)
         or d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
         or d.arrayResult == "bytes"
-        and (d.optionalResult and control.OPTIONAL_BYTES or d.pairResult and control.BYTES_PAIR or control.BYTES_RESULT)
+        and (
+            d.optionalResult and control.OPTIONAL_BYTES
+            or d.pairResult and control.BYTES_PAIR
+            or control.bytesSignature(inputBytes)
+        )
         or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
         or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
         or wordHelper and d.aliasResult and (mask == 3 and control.SHARED_WORDS or control.SHARED_UPDATE)

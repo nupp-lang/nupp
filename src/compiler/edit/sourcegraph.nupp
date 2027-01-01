@@ -9,7 +9,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.lexicalscope
 import compiler.edit.producerlower
-import compiler.edit.rows
+import compiler.edit.graphbuilder
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
@@ -19,45 +19,9 @@ local type Scope = lexicalscope.Scope
 const fork = lexicalscope.fork
 
 export function lower(d: source.Declaration, leaves: ir.Signatures?, structures: {[string]: {string}}?): control.Graph
-    assert(d.structured)
-    if not d.byteSpan and (#d.parameters > 2 or d.pairResult and d.arrayResult ~= "bytes" or d.boolMask) then
-        source.requireScalarGraph(d)
-    end
-    if #d.actions > 256 then
-        tokens.reject(d.source, d.actions[257].key.at, "too many scalar statements")
-    end
-    local lengthWord = d.byteSpan and 1 or 0
-    local b: rows.Body = {
-        arity = #d.parameters + lengthWord,
-        types = {},
-        blocks = {},
-        operations = {},
-        numbers = {},
-        names = {},
-        positions = {},
-        edges = {},
-        framed = true,
-        first = d.first
-    }
+    local g, lengthWord = graphbuilder.start(d)
+    local b = g.body
     local recordWidths, recordFields = d.recordWidths, d.recordFields
-    local g: control.Graph = {
-        slot = d.slot,
-        recordLinks = d.recordLinks,
-        recordScalars = d.recordScalars,
-        recordWidths = recordWidths,
-        byteSpan = d.byteSpan,
-        byteMask = d.byteMask,
-        boolMask = d.boolMask,
-        boolResult = d.boolResult,
-        optionalResult = d.optionalResult,
-        arrayResult = d.arrayResult,
-        aliasResult = d.aliasResult,
-        pairResult = d.pairResult,
-        span = d.span,
-        body = b,
-        parameters = {},
-        arguments = {}
-    }
     local scope = lexicalscope.empty()
     local booleans: {[string]: integer} = {}
     local arrays: {integer} = {}
@@ -83,21 +47,11 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
     }
 
     local function value(ty: integer): integer
-        local id = #b.types
-        if id >= control.VALUES then
-            tokens.reject(d.source, at, "too many graph values")
-        end
-        b.types[id + 1] = ty
-
-        return id
+        return graphbuilder.value(b, d.source, at, ty)
     end
 
     local function open(params: {integer}): nil
-        if #b.blocks >= control.BLOCKS then
-            tokens.reject(d.source, at, "too many graph blocks")
-        end
-        b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
-        g.parameters[#b.blocks] = params
+        graphbuilder.open(g, d.source, at, params)
     end
 
     local function emit(
@@ -108,21 +62,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
         position: integer,
         resultType: integer?
     ): integer
-        local result: integer = 0
-        if resultType ~= nil then
-            result = resultType < 0 and -1 or value(resultType)
-        elseif kind < ir.BRANCH then
-            result = value(kind == ir.COMPARE and ir.BOOL or ir.I64)
-        end
-        local i = #b.operations + 1
-        if i + #constants > control.OPERATIONS then
-            tokens.reject(d.source, position, "too many graph operations")
-        end
-        b.operations[i] = {kind = kind, result = result, x = x, y = y}
-        b.positions[i], b.names[i] = position, name
-        b.blocks[#b.blocks].count += 1
-
-        return result
+        return graphbuilder.emit(b, d.source, #constants, kind, x, y, name, position, resultType)
     end
 
     local function array(s: Scope, name: string, at: integer): integer
@@ -620,6 +560,16 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
         b.numbers[#b.operations] = 0
     end
 
+    local function finishOwned(owner: integer): nil
+        if g.resultOwner and g.resultOwner ~= owner then
+            tokens.reject(d.source, at, "all returns must transfer the same array owner")
+        end
+        g.resultOwner = owner
+        growing[owner] = true
+        local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+        emit(ir.RETURN, length, 0, "", at)
+    end
+
     local function finishWith(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
         local result = d.arrayResult
         if result then
@@ -661,13 +611,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
             if (byteArrays[owner] == true) ~= (result == "u8") then
                 tokens.reject(d.source, at, "expected an owned Array<" .. result .. "> result")
             end
-            if g.resultOwner and g.resultOwner ~= owner then
-                tokens.reject(d.source, at, "all returns must transfer the same array owner")
-            end
-            g.resultOwner = owner
-            growing[owner] = true
-            local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
-            emit(ir.RETURN, length, 0, "", at)
+            finishOwned(owner)
             return
         end
         assert((second ~= nil) == (d.pairResult == true))
@@ -939,8 +883,24 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
     end
 
     local function publish(ret: tokens.Statement): nil
-        local input = array(scope, ret.arguments[1].text, at)
-        assert(b.arity == 1 and borrowed[input] == 1 and byteArrays[input])
+        if bound(scope, "bytes") then
+            tokens.reject(d.source, at, "bytes conversion is shadowed by a local value")
+        end
+        local buffer = ret.arguments[1]
+        local input = array(scope, buffer.text, buffer.at)
+        if not byteArrays[input] or immutable[input] then
+            tokens.reject(d.source, buffer.at, "expected a mutable Array<u8> buffer")
+        end
+        if not borrowed[input] then
+            if arrays[input] ~= 0 then
+                tokens.reject(d.source, buffer.at, "expected an initially empty local Array<u8> buffer")
+            end
+            finishOwned(input)
+            return
+        end
+        if #d.actions ~= 0 or b.arity ~= 1 or borrowed[input] ~= 1 or buffer.text ~= d.parameters[1] then
+            tokens.reject(d.source, buffer.at, "borrowed bytes conversion must directly copy the sole Array<u8> input")
+        end
         local output = #arrays + 1
         arrays[output], byteArrays[output], growing[output] = 0, true, true
         g.resultOwner = output
@@ -1034,25 +994,5 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
         g.immutable = immutable
     end
 
-    -- Define each exact integer once in the entry block. It dominates
-    -- every use, even when the first mention was in a conditional arm.
-    -- The allocator rematerializes literals without reserving a home.
-    local count = #constants
-    if count == 0 then
-        return g
-    end
-    for i = #b.operations, 1, -1 do
-        b.operations[i + count] = b.operations[i]
-        b.numbers[i + count], b.positions[i + count], b.names[i + count] = b.numbers[i], b.positions[i], b.names[i]
-    end
-    for i, n in ipairs(constants) do
-        b.operations[i] = {kind = ir.CONSTANT, result = assert(literals[n]), x = 0, y = 0}
-        b.numbers[i], b.positions[i], b.names[i] = n, offsets[i], ""
-    end
-    b.blocks[1].count += count
-    for i = 2, #b.blocks do
-        b.blocks[i].first += count
-    end
-
-    return g
+    return graphbuilder.finish(g, constants, offsets, literals)
 end

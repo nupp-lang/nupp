@@ -200,8 +200,15 @@ local function summary(
                 local signature = known[name]
                 local bytes = a.byteArray == true
                 if a.immutable or bytesPair then
-                    local expected = a.unpack and control.BYTES_PAIR or control.BYTES_RESULT
-                    if d.suspended or not synchronous or signature ~= expected or #a.args ~= 1 then
+                    local snapshot = signature == control.BYTES_RESULT
+                        or signature == control.WORD_BYTES
+                        or signature == control.SCALAR_BYTES
+                    if d.suspended
+                        or not synchronous
+                        or #a.args ~= 1
+                        or a.unpack and signature ~= control.BYTES_PAIR
+                        or not a.unpack and not snapshot
+                    then
                         tokens.reject(d.source, callee.at, "expected a synchronous bytes producer")
                     end
                 elseif #a.args == 2 then
