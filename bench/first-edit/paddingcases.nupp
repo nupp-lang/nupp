@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.seedpad
@@ -61,7 +62,9 @@ export function run(target: native.Target): nil
         mode = "finish",
         report = true
     }
-    assert(not pcall(link.update, path .. "_missing_size", revision, {wrong}, nil))
+    assert.raises(function()
+        link.update(path .. "_missing_size", revision, {wrong}, nil)
+    end)
     workspace.close(work)
 end
 

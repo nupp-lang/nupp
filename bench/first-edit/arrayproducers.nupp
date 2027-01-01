@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import compiler.edit.packedfields
 import compiler.edit.link
@@ -67,7 +68,9 @@ local function run(target: native.Target): nil
         }
     }
     for _, probe in ipairs(invalid) do
-        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+        assert.raises(function()
+            link.update(path .. "_invalid", revision, {probe}, nil)
+        end)
     end
     workspace.close(work)
 end

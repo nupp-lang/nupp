@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -51,7 +52,9 @@ export function importedPair(): nil
     local helpers: {[string]: control.Graph} = {[PACK] = pack}
     control.verify(pack, {})
     assert(control.verify(sum, leaves).calls and control.verify(twice, leaves).calls)
-    assert(not pcall(control.verify, twice, {[PACK] = 1}))
+    assert.raises(function()
+        control.verify(twice, {[PACK] = 1})
+    end)
     checkOps(sum, 1)
     checkOps(twice, 2)
 
@@ -117,7 +120,9 @@ export function scalar(code: i64): i64 return code end]]
     local x, y, z = utf8encode.pack(code) return x + y end]]
     }) do
         badFiles.app = text
-        assert(not pcall(workspace.refresh, work, badFiles), text)
+        assert.raises(function()
+            workspace.refresh(work, badFiles)
+        end)
         assert(work.current == base and work.files.app == APP)
     end
     local safe = [[local function split(x: i64): (i64, i64) return x, 0 end

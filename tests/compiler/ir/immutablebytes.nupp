@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.session
@@ -78,7 +79,9 @@ local function publication(): nil
     assert(secondSite == 0 and #second == 770 and second[1] == 5 and second[256] == 6 and second[770] == 8)
     local empty, emptySite = evaluator.evaluateArray(graph, 0, 0, unreachable, {{}})
     assert(emptySite == 0 and #empty == 0)
-    assert(not pcall(evaluator.evaluateArray, graph, 0, 0, unreachable, {{256}}))
+    assert.raises(function()
+        evaluator.evaluateArray(graph, 0, 0, unreachable, {{256}})
+    end)
 
     for _, bad in ipairs({
         "export function pack(output: Array<i64>): bytes return bytes(output) end",
@@ -98,7 +101,9 @@ end]],
     return bytes(data)
 end]]
     }) do
-        assert(not pcall(workspace.edit, work, root, bad), bad)
+        assert.raises(function()
+            workspace.edit(work, root, bad)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)
@@ -147,14 +152,18 @@ end]]
         local frozen = assert(plan.immutable)
         assert(frozen[2] and not frozen[1])
         plan.immutable = nil
-        assert(not pcall(control.verify, plan, leaves))
+        assert.raises(function()
+            control.verify(plan, leaves)
+        end)
         plan.immutable = frozen
         local redirected = false
         for i, op in ipairs(plan.body.operations) do
             if op.kind == flow.PUSH then
                 assert(plan.body.numbers[i] == 1)
                 plan.body.numbers[i] = 2
-                assert(not pcall(control.verify, plan, leaves))
+                assert.raises(function()
+                    control.verify(plan, leaves)
+                end)
                 plan.body.numbers[i] = 1
                 redirected = true
             end
@@ -173,7 +182,9 @@ end]]
         "local data: bytes = storage.pack(output) local other: bytes = storage.pack(data) return #other"
     }) do
         local bad = imports .. "export function run(output: Array<u8>): i64 " .. body .. " end"
-        assert(not pcall(workspace.edit, client, clientRoot, bad), body)
+        assert.raises(function()
+            workspace.edit(client, clientRoot, bad)
+        end)
         assert(client.current == baseline)
     end
     local forwarded = imports
@@ -181,13 +192,17 @@ end]]
     local data: bytes = storage.pack(output)
     return data
 end]]
-    assert(not pcall(workspace.edit, client, clientRoot, forwarded))
+    assert.raises(function()
+        workspace.edit(client, clientRoot, forwarded)
+    end)
     local wrong = imports
         .. [[export function run(output: Array<i64>): i64
     local data: bytes = storage.pack(output)
     return #data
 end]]
-    assert(not pcall(workspace.edit, client, clientRoot, wrong))
+    assert.raises(function()
+        workspace.edit(client, clientRoot, wrong)
+    end)
     assert(client.current == baseline)
     workspace.close(client)
 end
@@ -230,15 +245,21 @@ local function checkedPublication(): nil
         data[1] = 33
         assert(storage.pack(snapshot) == original)
     end
-    assert(not pcall(evaluator.evaluateBytesPair, checked, {256}, unreachable, graphs))
-    assert(not pcall(evaluator.evaluateArray, checked, 0, 0, unreachable, {{}}, graphs))
+    assert.raises(function()
+        evaluator.evaluateBytesPair(checked, {256}, unreachable, graphs)
+    end)
+    assert.raises(function()
+        evaluator.evaluateArray(checked, 0, 0, unreachable, {{}}, graphs)
+    end)
 
     local checkedSecond = false
     for _, op in ipairs(checked.body.operations) do
         if op.kind == flow.SECOND then
             local old = op.x
             op.x = -1
-            assert(not pcall(control.verify, checked, leaves))
+            assert.raises(function()
+                control.verify(checked, leaves)
+            end)
             op.x = old
             checkedSecond = true
         end
@@ -267,7 +288,9 @@ end]],
     return data
 end]]
     }) do
-        assert(not pcall(workspace.edit, work, root, imports .. bad), bad)
+        assert.raises(function()
+            workspace.edit(work, root, imports .. bad)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)
@@ -319,7 +342,9 @@ end]]
         "local data, invalid = literalbytes.checked(output) return data"
     }) do
         local bad = imports .. "export function inspect(output: Array<u8>): i64 " .. body .. " end"
-        assert(not pcall(workspace.edit, work, root, bad), body)
+        assert.raises(function()
+            workspace.edit(work, root, bad)
+        end)
         assert(work.current == revision)
     end
     local wrong = imports
@@ -327,10 +352,14 @@ end]]
     local data, invalid = literalbytes.checked(output)
     return #data + invalid
 end]]
-    assert(not pcall(workspace.edit, work, root, wrong))
+    assert.raises(function()
+        workspace.edit(work, root, wrong)
+    end)
 
     local scalar = "export function checked(output: Array<u8>): bytes return bytes(output) end"
-    assert(not pcall(workspace.edit, work, provider, scalar))
+    assert.raises(function()
+        workspace.edit(work, provider, scalar)
+    end)
     assert(work.current == revision)
     local compatible: modules.Sources = table.clone(edition)
     compatible[provider] = scalar

@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -36,7 +37,9 @@ local function mutations(helpers: Graphs, surrogate: integer, revision: session.
     assert(value == 0 and site == 0 and #xs == 0)
     for _, invalid in ipairs({-1, 256}) do
         xs[1] = invalid
-        assert(not pcall(evaluator.evaluate, append, 0, 65, noLeaf, {xs}, helpers))
+        assert.raises(function()
+            evaluator.evaluate(append, 0, 65, noLeaf, {xs}, helpers)
+        end)
         assert(#xs == 1 and xs[1] == invalid)
     end
 end
@@ -52,7 +55,9 @@ local function aliases(helpers: Graphs, access: integer): nil
     assert(table.concat(xs, ",") == "240,159,140,141,240,159,140,141")
     value, site = evaluator.evaluate(through, 0, 0, noLeaf, {ys, ys}, helpers)
     assert(value == 141 and site == 0 and table.concat(ys, ",") == "1,2,3,4,240,159,140,141")
-    assert(not pcall(evaluator.evaluate, mixed, 0, 0, noLeaf, {ys, ys}, helpers))
+    assert.raises(function()
+        evaluator.evaluate(mixed, 0, 0, noLeaf, {ys, ys}, helpers)
+    end)
     assert(#ys == 8)
     value, site = evaluator.evaluate(mixed, 0, 0, noLeaf, {ys, {-2000}}, helpers)
     assert(value == -1935 and site == 0 and #ys == 9 and ys[9] == 65)
@@ -94,15 +99,21 @@ export function borrowedBytes(): nil
 
     local mixed = assert(original["byteparameters.mixed"])
     assert(mixed.byteMask == 1)
-    assert(not pcall(control.verify, mixed, {[APPEND] = control.SPAN}))
+    assert.raises(function()
+        control.verify(mixed, {[APPEND] = control.SPAN})
+    end)
     mixed.byteMask = 3
-    assert(not pcall(control.verify, mixed, leaves))
+    assert.raises(function()
+        control.verify(mixed, leaves)
+    end)
     mixed.byteMask = 1
     for i, op in ipairs(mixed.body.operations) do
         if op.kind == flow.BYTE_CALL then
             assert(mixed.body.numbers[i] == 1)
             mixed.body.numbers[i] = 2
-            assert(not pcall(control.verify, mixed, leaves))
+            assert.raises(function()
+                control.verify(mixed, leaves)
+            end)
             mixed.body.numbers[i] = 1
         end
     end

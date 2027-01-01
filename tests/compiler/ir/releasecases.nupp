@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.arrayabi
 import compiler.edit.arrayruntime
@@ -100,6 +101,8 @@ export function adoption(): nil
     macho.requireArrayResult(p, true)
     for _, invalid in ipairs({0, 65}) do
         p.reportSize = invalid
-        assert(not pcall(macho.requireArrayResult, p, true))
+        assert.raises(function()
+            macho.requireArrayResult(p, true)
+        end)
     end
 end

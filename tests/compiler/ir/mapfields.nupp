@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.wordmap
@@ -99,7 +100,9 @@ export function adoption(): nil
         "return index.buckets"
     }) do
         local bad = IMPORT .. "export function run(index: model.Index, key: i64): i64 " .. body .. " end"
-        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == original)
     end
     workspace.close(work)

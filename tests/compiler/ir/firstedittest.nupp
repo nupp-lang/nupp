@@ -1,3 +1,4 @@
+import assert
 import tests.compiler.ir.procedures
 import tests.compiler.ir.recordprocedures
 import tests.compiler.ir.arraypop
@@ -250,18 +251,26 @@ end
 
 function M.rejectsUnsupportedTextAndBadGraphs(): nil
     for _, fragment in ipairs({"missing", "12 / 3", "9223372036854775808", "-9223372036854775809", "false"}) do
-        local ok, reason = pcall(checked, "local function f(x: i64): i64\n  return " .. fragment .. "\nend")
-        assert(not ok and tostring(reason):match("^2:%d+:"))
+        local reason = assert.raises(function()
+            checked("local function f(x: i64): i64\n  return " .. fragment .. "\nend")
+        end)
+        assert(tostring(reason):match("^2:%d+:"))
     end
     local b = assert(checked(PROGRAM).sign)
     b.edges[1] = 0
-    assert(not pcall(ir.verify, b, {}))
+    assert.raises(function()
+        ir.verify(b, {})
+    end)
     b = assert(checked(PROGRAM).sign)
     b.operations[2].x = #b.types
-    assert(not pcall(ir.verify, b, {}))
+    assert.raises(function()
+        ir.verify(b, {})
+    end)
     b = assert(checked(PROGRAM).sign)
     b.types[1] = ir.BOOL
-    assert(not pcall(ir.verify, b, {}))
+    assert.raises(function()
+        ir.verify(b, {})
+    end)
 end
 
 function M.declarationKeysAndCorruption(): nil
@@ -276,7 +285,9 @@ function M.declarationKeysAndCorruption(): nil
     local undo = session.compile(PROGRAM, "arm64", c, again, true)
     assert(#undo.checked == 0 and undo.entries[1].code == cold.entries[1].code)
     local wrong = PROGRAM:gsub("sign%(x: i64%)", "sign(x: i64, y: i64)")
-    assert(not pcall(session.compile, wrong, "arm64", c, undo, true))
+    assert.raises(function()
+        session.compile(wrong, "arm64", c, undo, true)
+    end)
     local saved = store.snapshot(c)
     local restored = store.restore(saved)
     assert(#session.compile(edited, "arm64", restored, nil, true).selected == 0)
@@ -307,12 +318,18 @@ function M.variableSizeCachedFragments(): nil
     local file = assert(io.open(path, "wb"))
     assert(file:write(saved))
     assert(file:close())
-    local mapped: string? = nil
-    local reads = store.withMapped(path, function(cache: store.Cache): nil
-        mapped = cache.lookup(key)
-    end)
+    local cache, reads = store.mapped(path)
+    assert(reads.mapped == 0 and reads.touched == 0)
+    assert(cache.lookup(key) == code and reads.mapped == #saved)
+    for _, bad in ipairs({saved:sub(1, 8), saved:sub(1, -2), saved:sub(1, -2) .. "!"}) do
+        local replacement = assert(io.open(path, "wb"))
+        assert(replacement:write(bad))
+        assert(replacement:close())
+        assert(cache.lookup(key) == nil)
+        assert(#store.restore(bad).order == 0)
+    end
     scratch:close()
-    assert(reads.mapped == #saved and mapped == code)
+    assert(cache.lookup(key) == nil)
 end
 
 function M.transitiveImportsAndConstantReads(): nil
@@ -347,11 +364,17 @@ end]]
     files["query.kinds"] = assert(files["query.kinds"]):gsub("COUNT: i64 = 7", "COUNT: i64 = 8")
     assert(table.concat(build(cold).checked) == "driver.kind")
     files["query.kinds"] = "const COUNT: i64 = 7"
-    assert(not pcall(build, cold))
+    assert.raises(function()
+        build(cold)
+    end)
     files["query.kinds"] = "import driver"
-    assert(not pcall(build, cold))
+    assert.raises(function()
+        build(cold)
+    end)
     files["query.kinds"] = "import missing"
-    assert(not pcall(build, cold))
+    assert.raises(function()
+        build(cold)
+    end)
 end
 
 function M.editionTwoArrayContract(): nil
@@ -369,15 +392,21 @@ function M.editionTwoArrayContract(): nil
     assert(run.status == task.DONE and run.result == 6 and run.drops == 1)
     for _, retired in ipairs({"integer", "int64", "number"}) do
         local old = text:gsub("i64", retired)
-        assert(not pcall(checked, old))
+        assert.raises(function()
+            checked(old)
+        end)
     end
     local old = text:gsub("Array<i64>", "{i64}")
-    assert(not pcall(checked, old))
+    assert.raises(function()
+        checked(old)
+    end)
     local positional = [[local struct Pair left: i64 right: i64 end
         export function f(x: i64, y: i64): i64
             local pair = Pair(x, y)
             return pair.left end]]
-    assert(not pcall(checked, positional))
+    assert.raises(function()
+        checked(positional)
+    end)
 end
 
 function M.boundsTrapRespectsEarlierEffects(): nil
@@ -420,7 +449,9 @@ function M.boundsTrapRespectsEarlierEffects(): nil
     for _, op in ipairs(b.operations) do
         if op.kind == flow.BOUNDS then
             op.y = 0
-            assert(not pcall(flow.verify, b))
+            assert.raises(function()
+                flow.verify(b)
+            end)
             return
         end
     end
@@ -514,7 +545,10 @@ function M.weakFrameObjects(): nil
     assert(second.drops == 2 and second.status == task.DONE)
     local unopened = task.start(body, 11, 3)
     task.destroy(unopened)
-    assert(unopened.drops == 0 and not pcall(task.step, unopened, false))
+    assert(unopened.drops == 0)
+    assert.raises(function()
+        task.step(unopened, false)
+    end)
 end
 
 function M.digestMatchesPortable(): nil
@@ -536,7 +570,10 @@ function M.ownedValuesEndOnEveryExit(): nil
             task.step(execution, cancel)
         end
         assert(execution.status == status and execution.drops == 2 and execution.discarded == discarded)
-        assert(next(execution.objects) == nil and not pcall(task.step, execution, false))
+        assert(next(execution.objects) == nil)
+        assert.raises(function()
+            task.step(execution, false)
+        end)
 
         return execution.result
     end
@@ -547,17 +584,23 @@ function M.ownedValuesEndOnEveryExit(): nil
     finish(0, math.mininteger, false, task.OVERFLOW, 0)
     finish(math.mininteger, 2, false, task.OVERFLOW, 0)
     local invalid = text:gsub("coroutine.yield%(%)", "own.drop(numbers)")
-    local ok, reason = pcall(checked, invalid)
-    assert(not ok and tostring(reason):find("use after drop", 1, true))
+    local reason = assert.raises(function()
+        checked(invalid)
+    end)
+    assert(tostring(reason):find("use after drop", 1, true))
     local invalidAlias = text:gsub("alias.value = copied.left", "own.drop(alias)")
-    assert(not pcall(checked, invalidAlias))
+    assert.raises(function()
+        checked(invalidAlias)
+    end)
     for _, drops in pairs(assert(b.cleanup)) do
         if #drops > 0 then
             table.remove(drops)
             break
         end
     end
-    assert(not pcall(ir.verify, b, {}))
+    assert.raises(function()
+        ir.verify(b, {})
+    end)
 end
 
 function M.cancelDoesNotPublishOrEvict(): nil
@@ -578,6 +621,15 @@ export function run(x: i64): i64 return job.get(x) end]],
         return polls == 5
     end
 
+    -- A panic from the client is never a cancellation request.
+    assert.raises(
+        function()
+            workspace.refresh(w, files, function(): boolean
+                error("edit cancelled", 0)
+            end)
+        end,
+        "edit cancelled"
+    )
     assert(workspace.refresh(w, files, cancel) == nil and polls == 5)
     assert(w.current == initial and store.snapshot(w.cache) == snapshot)
     assert(#w.cache.inputs == 2)
@@ -588,7 +640,9 @@ export function run(x: i64): i64 return job.get(x) end]],
     local stable = assert(workspace.refresh(w, files))
     assert(stable.entries == suspended.entries and #stable.selected == 0)
     files.job = "export function get(x: i64): i64 return missing end"
-    assert(not pcall(workspace.refresh, w, files))
+    assert.raises(function()
+        workspace.refresh(w, files)
+    end)
     assert(w.current == suspended)
     workspace.close(w)
     assert(w.current == nil and w.cache.size == 0 and next(w.files) == nil)
@@ -1015,10 +1069,16 @@ function M.loopDominanceAndSimultaneousBindings(): nil
     local _, second = evaluator.evaluate(frequent, 3, math.maxinteger // 3, weight)
     assert(first == 1 and second == 2)
     total.arguments[8][1] = 8
-    assert(not pcall(control.verify, total, {weight = 1}))
+    assert.raises(function()
+        control.verify(total, {weight = 1})
+    end)
     swap.arguments[4][1] = 7
-    assert(not pcall(control.verify, swap, {}))
-    assert(not pcall(control.verify, frequent, {weight = 2}))
+    assert.raises(function()
+        control.verify(swap, {})
+    end)
+    assert.raises(function()
+        control.verify(frequent, {weight = 2})
+    end)
 end
 
 local function allocated(g: control.Graph, target: native.Target): (machine.Function, allocation.Plan)
@@ -1033,26 +1093,36 @@ local function checkMachine(target: native.Target): nil
     local f, p = allocated(g, target)
     assert(machine.listing(f):find("checked.add v4, #1 overflow@3", 1, true))
     p.blocks[6][1].dst = machine.B
-    assert(not pcall(locationcheck.check, f, p))
+    assert.raises(function()
+        locationcheck.check(f, p)
+    end)
     local swap, cycle = allocated(loopexamples.swap(), target)
     assert(cycle.words == #swap.graph.body.types + 1)
     table.remove(cycle.edges[4])
-    assert(not pcall(locationcheck.check, swap, cycle))
+    assert.raises(function()
+        locationcheck.check(swap, cycle)
+    end)
     local call, spill = allocated(loopexamples.frequent(), target)
     local moves = spill.blocks[3][2].moves
     assert(moves[1].dst == 6)
     table.remove(moves, 1)
-    assert(not pcall(locationcheck.check, call, spill))
+    assert.raises(function()
+        locationcheck.check(call, spill)
+    end)
     local tied = flow.lower(source.parse("export function f(x: i64): i64 local a = x + 1 return a + x end")[1])
     local reuse, preserve = allocated(control.straight(tied), target)
     table.remove(preserve.blocks[1][1].moves, 1)
-    assert(not pcall(locationcheck.check, reuse, preserve))
+    assert.raises(function()
+        locationcheck.check(reuse, preserve)
+    end)
     local dead = flow.lower(source.parse("export function f(x: i64, y: i64): i64 local a = x + 1 return y end")[1])
     local unused, drop = allocated(control.straight(dead), target)
     assert(drop.words == 0 and unused.blocks[1][1].site == flow.site(dead, 2))
     local plan = allocation.allocate(call)
     plan.bytes -= 8
-    assert(not pcall(locationcheck.check, call, plan))
+    assert.raises(function()
+        locationcheck.check(call, plan)
+    end)
     for _, graph in ipairs({g, loopexamples.swap(), loopexamples.frequent()}) do
         local job: selection.GraphJob = {
             graph = graph,
@@ -1090,27 +1160,43 @@ function M.suspendedLocationsAndSchema(): nil
     words[recovery.POINT + 1] = packedfields.wide(11)
     words[recovery.COMMITS + 1] = packedfields.wide(1)
     words[recovery.FIRST + 1] = packedfields.wide(math.mininteger)
-    assert(not pcall(recovery.save, layout, inner, table.concat(words)))
+    assert.raises(function()
+        recovery.save(layout, inner, table.concat(words))
+    end)
     words[recovery.MASK + 1] = packedfields.wide(1)
     local data = recovery.save(layout, inner, table.concat(words))
     local ticket: recovery.Ticket = {bytes = data:sub(1, -2), consumed = false}
-    assert(not pcall(recovery.restore, other, inner, ticket) and not ticket.consumed)
+    assert.raises(function()
+        recovery.restore(other, inner, ticket)
+    end)
+    assert(not ticket.consumed)
     ticket.bytes = data
-    assert(not pcall(recovery.restore, inner, nil, ticket) and not ticket.consumed)
+    assert.raises(function()
+        recovery.restore(inner, nil, ticket)
+    end)
+    assert(not ticket.consumed)
     local restored = recovery.restore(other, inner, ticket)
     assert(recovery.read(restored, recovery.WORDS - 1) == math.mininteger)
     assert(recovery.save(other, inner, restored) == data)
-    assert(not pcall(recovery.restore, other, inner, ticket))
+    assert.raises(function()
+        recovery.restore(other, inner, ticket)
+    end)
     local point = layout.points[1]
     point.slots[2] = point.slots[1]
-    assert(not pcall(locationcheck.check, f, plan))
+    assert.raises(function()
+        locationcheck.check(f, plan)
+    end)
     plan.layout = other
     table.remove(other.points[1].slots)
     table.remove(other.points[1].values)
-    assert(not pcall(locationcheck.check, f, plan))
+    assert.raises(function()
+        locationcheck.check(f, plan)
+    end)
     local waits = assert(g.waits)
     assert(waits[3]).owner = 8
-    assert(not pcall(control.verify, g, {}))
+    assert.raises(function()
+        control.verify(g, {})
+    end)
 end
 
 local function checkColors(target: native.Target): nil
@@ -1121,11 +1207,15 @@ local function checkColors(target: native.Target): nil
     assert(whole.words == 0 and whole.saved == 4 and #whole.edges[8] == 0)
     assert(allocation.home(whole, 4) == allocation.home(whole, 12))
     whole.saved = 3
-    assert(not pcall(locationcheck.check, f, whole))
+    assert.raises(function()
+        locationcheck.check(f, whole)
+    end)
     local corrupt = allocation.allocate(f, 4)
     local homes = assert(corrupt.homes)
     homes[3] = assert(homes[4])
-    assert(not pcall(locationcheck.check, f, corrupt))
+    assert.raises(function()
+        locationcheck.check(f, corrupt)
+    end)
     local calls = loopexamples.frequent()
     local frequent = machine.select(calls, target, control.verify(calls, {weight = 1}))
     local pressure = allocation.allocate(frequent, 2)
@@ -1138,7 +1228,9 @@ local function checkColors(target: native.Target): nil
     local first = volatile.blocks[3][1]
     first.dst = coloring.FIRST + 3
     volatile.blocks[3][3].left = first.dst
-    assert(not pcall(locationcheck.check, frequent, volatile))
+    assert.raises(function()
+        locationcheck.check(frequent, volatile)
+    end)
     for _, graph in ipairs({g, loopexamples.swap(), calls, loopexamples.total(true, true)}) do
         local job: selection.GraphJob = {
             graph = graph,

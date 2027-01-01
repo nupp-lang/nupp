@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -44,7 +45,9 @@ end]]
     assert(changed.entries[1].code == original.entries[1].code)
     assert(session.failure(original, "app.run", site) == first)
     local invalid = text:gsub("\"small.-\"", "x")
-    assert(not pcall(workspace.edit, work, "app", invalid))
+    assert.raises(function()
+        workspace.edit(work, "app", invalid)
+    end)
     assert(work.current == changed)
     workspace.close(work)
 end
@@ -112,5 +115,7 @@ export function adoption(): nil
     local suffix = ") return x end"
     local terms = string.rep("x == 1 or ", 31) .. "x == 2"
     check(lower(prefix .. terms .. suffix), 2, 0, 2, 0)
-    assert(not pcall(lower, prefix .. "x == 0 or " .. terms .. suffix))
+    assert.raises(function()
+        lower(prefix .. "x == 0 or " .. terms .. suffix)
+    end)
 end

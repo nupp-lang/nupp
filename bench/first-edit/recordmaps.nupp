@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import compiler.edit.link
 import compiler.edit.macho
@@ -79,10 +80,14 @@ export function run(target: native.Target): nil
             arraysX = {[field] = invalid},
             mode = "finish"
         }
-        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+        assert.raises(function()
+            link.update(path .. "_invalid", revision, {probe}, nil)
+        end)
     end
     local missing: macho.Probe = {name = recordmaps.LOOKUP, x = 0, y = 0, recordX = {4, 0}, mode = "finish"}
-    assert(not pcall(link.update, path .. "_invalid", revision, {missing}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {missing}, nil)
+    end)
     revision = assert(workspace.refresh(work, mapfields.sources()))
     check(
         "_direct_miss",

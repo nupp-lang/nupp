@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bitwise
 import compiler.edit.decisions
@@ -47,10 +48,18 @@ export function predicates(): nil
     for kind = bitwise.BAND - 1, bitwise.SHR + 1 do
         assert(ir.evaluate(program, "contains", kind, 0) == (bitwise.contains(kind) and 1 or 0))
     end
-    assert(not pcall(ir.evaluate, program, "range", -1, 2, 3, 2))
-    assert(not pcall(ir.evaluate, program, "range", 0, 1, 2))
-    assert(not pcall(ir.evaluate, program, "contains", 12, 0, 1))
-    assert(not pcall(image.write, {contains = contains}))
+    assert.raises(function()
+        ir.evaluate(program, "range", -1, 2, 3, 2)
+    end)
+    assert.raises(function()
+        ir.evaluate(program, "range", 0, 1, 2)
+    end)
+    assert.raises(function()
+        ir.evaluate(program, "contains", 12, 0, 1)
+    end)
+    assert.raises(function()
+        image.write({contains = contains})
+    end)
     local pick = single(
         [[export function pick(a: i64, b: i64, c: i64, d: i64): i64
         if a < b then return c end
@@ -59,7 +68,9 @@ export function predicates(): nil
     )
     assert(ir.evaluate({pick = pick}, "pick", 2, 3, 4, 5) == 4)
     assert(ir.evaluate({pick = pick}, "pick", 3, 2, 4, 5) == 5)
-    assert(not pcall(image.write, {pick = pick}))
+    assert.raises(function()
+        image.write({pick = pick})
+    end)
 end
 
 export function sharing(): nil
@@ -86,7 +97,9 @@ export function rejections(): nil
         "local function f(x: i64): boolean return x < 0 end export function g(x: i64): i64 return f(x) end",
         "local function f(x: i64): i64 return x end export function g(a: i64, b: i64, c: i64): i64 return f(a) end"
     }) do
-        assert(not pcall(session.compile, text, "arm64", store.new(), nil, true, 1), text)
+        assert.raises(function()
+            session.compile(text, "arm64", store.new(), nil, true, 1)
+        end)
     end
     local b = single("export function f(x: i64): boolean return x < 0 end")
     local found = false
@@ -97,7 +110,10 @@ export function rejections(): nil
             break
         end
     end
-    assert(found and not pcall(ir.verify, b, {}))
+    assert(found)
+    assert.raises(function()
+        ir.verify(b, {})
+    end)
 end
 
 export function operatorMap(): nil
@@ -116,7 +132,11 @@ export function operatorMap(): nil
     files[root] = text:gsub("%[\"&\"%] = BAND, %[\"|\"%] = BOR", "[\"|\"] = BOR, [\"&\"] = BAND")
     assert(assert(modules.stage(root, files, stage.units).units[root]).public ~= api)
     files[root] = text:gsub(" = BAND,", " = MISSING,")
-    assert(not pcall(modules.resolve, root, files))
+    assert.raises(function()
+        modules.resolve(root, files)
+    end)
     files[root] = text:gsub("%[\"&\"%]", "[\"|\"]")
-    assert(not pcall(modules.resolve, root, files))
+    assert.raises(function()
+        modules.resolve(root, files)
+    end)
 end

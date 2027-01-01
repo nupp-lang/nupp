@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.branchbytes
 import compiler.edit.evaluator
@@ -80,7 +81,9 @@ export function adoption(): nil
             assert(site == 0 and storage.pack(out) == bytes_, name)
             assert(write(case.distance, case.field) == bytes_, name)
         else
-            assert(not pcall(write, case.distance, case.field))
+            assert.raises(function()
+                write(case.distance, case.field)
+            end)
             assert(site > 0 and #out == 0, name)
             assert(session.failure(revision, name, site):find("assertion failed", 1, true))
         end

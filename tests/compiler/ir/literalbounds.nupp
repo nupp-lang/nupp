@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.source
@@ -11,7 +12,9 @@ export function certificates(): nil
     local d = source.parse(text)[1]
     local raw = flow.lower(d)
     flow.verify(raw, true)
-    assert(not pcall(flow.verify, raw))
+    assert.raises(function()
+        flow.verify(raw)
+    end)
     local body = ir.check(text, d, {})
     flow.verify(body)
     local proofs = assert(body.literalProofs)

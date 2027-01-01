@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -76,7 +77,9 @@ export function adoption(): nil
     assert(at ~= 0 and failed == at and #xs == 0)
     for _, edit in ipairs({"setupdates.add(xs, ys)", "setupdates.union(xs, 1)", "setupdates.union(xs)"}) do
         local invalid = SOURCE:gsub("setupdates%.union%(xs, ys%)", edit)
-        assert(not pcall(workspace.edit, work, ROOT, invalid))
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)
