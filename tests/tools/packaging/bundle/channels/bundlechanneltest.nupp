@@ -486,7 +486,7 @@ do
     do local writing = buffer:write(); writing[1] = 23 end
     local raw: any = @unsafe own.release(buffer)
     local status, unsent = sender:trysend(raw)
-    assert(status == "full" and raw.closed)
+    assert(status == "full" and raw._closed)
     assert(unsent:read():get(1) == 23)
     assert(receiver:receive() == "value")
     assert(sender:trysend(unsent) == "sent" and unsent.closed)
