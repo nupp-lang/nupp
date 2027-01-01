@@ -2835,14 +2835,15 @@ up from 10.57 ms. The overall saving comes from avoiding separate
 padded snapshots and concatenation. Both comparisons used six paired
 runs in alternating order. Outputs and offsets matched before timing.
 
-The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
+With these writers on `8d855bf33`, the
+[editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
 accepts 66 of 130 module roots after capture, including eight roots
 with no machine code. Only the keyword root compiles unchanged.
 Compiling the accepted roots together selects 177 functions once.
 Their bodies occupy 64,596 bytes on ARM64 and 67,711 bytes on x64.
 Compiling each root separately produces 213 distinct variants,
 totaling 78,832 bytes on ARM64 and 82,210 bytes on x64.
-The original source contains 807 named functions. Neither the editor
+The original source contains 808 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop
