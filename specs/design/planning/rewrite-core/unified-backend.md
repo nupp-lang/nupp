@@ -2592,6 +2592,21 @@ It reads each distinct literal once, recovers names from the snapshot
 and adds a single EOF row. The next edit can reuse this arena.
 The parser and development driver still run on the seed.
 
+### Locating the executable entry
+
+The [command walker](../../../../src/compiler/edit/loadcommand.nupp)
+validates the full command table and requires a single match. The
+[entry reader](../../../../src/compiler/edit/entrycommand.nupp)
+checks the executable type, the width of LC_MAIN and both words of
+the entry offset. The cold linker uses that offset to find `_main`
+and verifies each padded fragment at its assigned slot. Repeated
+instruction bytes elsewhere in the image cannot select another slot.
+
+The native entry reader and its helpers occupy 2,040 bytes on ARM64
+and 2,338 on x64. The signed probes exercise 15 images per target,
+including embedded headers, a duplicate entry, a malformed later
+command and offsets beyond the end of the image.
+
 ### Locating the signing directory
 
 The [load command reader](../../../../src/compiler/edit/signaturecommand.nupp)
@@ -2953,15 +2968,15 @@ compiler, building 400 three-import objects on alternating targets
 took 41.08 ms of median CPU time, down from 58.05 ms. Six paired runs
 alternated which writer ran first.
 
-With these writers on `be6691cdc`, the
+With the command readers on `7cf993074`, the
 [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 69 of 133 module roots after capture, including 8 roots
+accepts 71 of 135 module roots after capture, including eight roots
 with no machine code. Only the keyword root compiles unchanged.
-Compiling the accepted roots together selects 189 functions once.
-Their bodies occupy 70,888 bytes on ARM64 and 74,621 bytes on x64.
-Compiling each root separately produces 225 distinct variants,
-totaling 85,124 bytes on ARM64 and 89,105 bytes on x64.
-The original source contains 824 named functions. Neither the editor
+Compiling the accepted roots together selects 192 functions once.
+Their bodies occupy 71,708 bytes on ARM64 and 75,269 bytes on x64.
+Compiling each root separately produces 228 distinct variants,
+totaling 85,944 bytes on ARM64 and 89,746 bytes on x64.
+The original source contains 827 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

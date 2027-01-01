@@ -2,6 +2,7 @@
 -- inode, replace the changed ranges, sign and verify, then publish by rename.
 import compiler.edit.nameguards
 import compiler.edit.adhoc
+import compiler.edit.entrycommand
 import compiler.edit.binary
 import compiler.edit.seedpad
 import compiler.edit.packedfields
@@ -122,10 +123,15 @@ local function cold(
         .. ".o"
     )
     local text = read(path)
-    local first = assert(text:find(table.concat(fragments), 1, true))
-    assert(first > macho.SLOT)
+    local start = entrycommand.locate(text, 0)
+    assert(start >= 0, "missing or invalid development entry")
+    local at = start + macho.SLOT
+    for _, fragment in ipairs(fragments) do
+        assert(text:sub(at + 1, at + #fragment) == fragment, "linked fragment differs from its slot")
+        at += #fragment
+    end
 
-    return first - 1 - macho.SLOT, written, #text
+    return start, written, #text
 end
 
 local function patch(r: session.Revision, base: Executable, path: string, costs: Costs): (integer, string?)
