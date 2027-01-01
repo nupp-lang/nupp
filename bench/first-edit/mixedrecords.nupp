@@ -2,7 +2,6 @@ import bench.arrayprobes
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
-import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.mixedrecords
 
@@ -35,23 +34,7 @@ local function run(target: native.Target): nil
         }
     }
 
-    local function check(image: link.Executable, other: integer): nil
-        link.verify(image)
-        arrayprobes.launch(
-            image.path,
-            arrayprobes.record(math.mininteger, task.DONE, 0) .. arrayprobes.record(other, task.DONE, 0)
-        )
-    end
-
-    local initial = link.update(path, cold, probes, nil)
-    check(initial, 45)
-    local changed = assert(workspace.edit(work, "model", mixedrecords.editedModel()))
-    assert(table.concat(changed.selected) == name)
-    local patched = link.update(path, changed, probes, initial)
-    check(patched, math.maxinteger)
-    local restored = assert(workspace.edit(work, "model", mixedrecords.MODEL))
-    check(link.update(path, restored, probes, patched), 45)
-
+    local restored = arrayprobes.reorder(work, path, cold, probes, mixedrecords.MODEL, mixedrecords.editedModel())
     local invalid: {
         macho.Probe
     } = {
