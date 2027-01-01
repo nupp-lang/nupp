@@ -1,0 +1,383 @@
+-- Fixed Darwin publication instructions. The checked byte positions
+-- keep every local branch and external call at its prescribed offset.
+import compiler.edit.storage
+import compiler.edit.fieldwriter
+import compiler.edit.x64writer
+
+const word = fieldwriter.append
+const instruction = x64writer.instruction
+
+-- Validate the basename and open its containing directory.
+local function armCheck(output: {integer}, stop: integer): integer
+    local _at000 = word(output, 0xa9ba7bfd)
+    local _at004 = word(output, 0x910003fd)
+    local _at008 = word(output, 0xa90153f3)
+    local _at00c = word(output, 0xa9025bf5)
+    local _at010 = word(output, 0xa90363f7)
+    local _at014 = word(output, 0xd10043ff)
+    local _at018 = word(output, 0x12b00008)
+    local _at01c = word(output, 0xeb08007f)
+    local _at020 = word(output, 0x54000e68)
+    local _at024 = word(output, 0xb4000e40)
+    local _at028 = word(output, 0xb4000e21)
+    local _at02c = word(output, 0xb4000043)
+    local _at030 = word(output, 0xb4000de2)
+    local _at034 = word(output, 0x39400028)
+    local _at038 = word(output, 0x34000da8)
+    local _at03c = word(output, 0x7100b91f)
+    local _at040 = word(output, 0x540000e1)
+    local _at044 = word(output, 0x39400428)
+    local _at048 = word(output, 0x34000d28)
+    local _at04c = word(output, 0x7100b91f)
+    local _at050 = word(output, 0x54000061)
+    local _at054 = word(output, 0x39400828)
+    local _at058 = word(output, 0x34000ca8)
+    local _at05c = word(output, 0xd2800008)
+    local _at060 = word(output, 0x38686829)
+    local _at064 = word(output, 0x340000e9)
+    local _at068 = word(output, 0x7100bd3f)
+    local _at06c = word(output, 0x54000c00)
+    local _at070 = word(output, 0x91000508)
+    local _at074 = word(output, 0xf104011f)
+    local _at078 = word(output, 0x54ffff43)
+    local _at07c = word(output, 0x1400005c)
+    local _at080 = word(output, 0xaa0103f4)
+    local _at084 = word(output, 0xaa0203f5)
+    local _at088 = word(output, 0xaa0303f6)
+    local _at08c = word(output, 0x52a02201)
+    local _at090 = word(output, 0x94000000)
+    local _at094 = word(output, 0x37f80a80)
+    local _at098 = word(output, 0x2a0003f3)
+    local _at09c = word(output, 0x52800118)
+    assert(#output == stop)
+
+    return #output
+end
+
+-- Choose an exclusive stage distinct from the destination. Try at most eight names.
+local function armStage(output: {integer}, mode: integer): integer
+    local _at0a0 = word(output, 0x94000000)
+    local _at0a4 = word(output, 0x528dc5c8)
+    local _at0a8 = word(output, 0x72ae0ea8)
+    local _at0ac = word(output, 0xb90053e8)
+    local _at0b0 = word(output, 0x5285ae08)
+    local _at0b4 = word(output, 0x7900abe8)
+    local _at0b8 = word(output, 0x91015be9)
+    local _at0bc = word(output, 0x5280010a)
+    local _at0c0 = word(output, 0x12000c08)
+    local _at0c4 = word(output, 0x7100291f)
+    local _at0c8 = word(output, 0x54000043)
+    local _at0cc = word(output, 0x11009d08)
+    local _at0d0 = word(output, 0x1100c108)
+    local _at0d4 = word(output, 0x38001528)
+    local _at0d8 = word(output, 0x53047c00)
+    local _at0dc = word(output, 0x7100054a)
+    local _at0e0 = word(output, 0x54ffff01)
+    local _at0e4 = word(output, 0x3900013f)
+    local _at0e8 = word(output, 0x910143e0)
+    local _at0ec = word(output, 0xaa1403e1)
+    local _at0f0 = word(output, 0x94000000)
+    local _at0f4 = word(output, 0x340001e0)
+    local _at0f8 = word(output, 0x2a1303e0)
+    local _at0fc = word(output, 0x910143e1)
+    local _at100 = word(output, 0x52814022)
+    local _at104 = word(output, 0x72a02002)
+    local permissions = 0x52800008 | (mode << 5)
+    local _permissions = word(output, permissions)
+    local _at10c = word(output, 0xb90003e8)
+    assert(#output == 0x110)
+
+    return #output
+end
+
+-- Open the stage and consume the entire span, retrying interrupted writes.
+local function armWrite(output: {integer}, stop: integer): integer
+    local _at110 = word(output, 0x94000000)
+    local _at114 = word(output, 0x36f80160)
+    local _at118 = word(output, 0x94000000)
+    local _at11c = word(output, 0xb9400008)
+    local _at120 = word(output, 0x7100451f)
+    local _at124 = word(output, 0x54000060)
+    local _at128 = word(output, 0x7100111f)
+    local _at12c = word(output, 0x54000061)
+    local _at130 = word(output, 0x71000718)
+    local _at134 = word(output, 0x54fffb61)
+    local _at138 = word(output, 0x92800038)
+    local _at13c = word(output, 0x14000027)
+    local _at140 = word(output, 0x2a0003f7)
+    local _at144 = word(output, 0xb4000236)
+    local _at148 = word(output, 0x2a1703e0)
+    local _at14c = word(output, 0xaa1503e1)
+    local _at150 = word(output, 0xaa1603e2)
+    assert(#output == stop)
+
+    return #output
+end
+
+-- Close before rename. A close failure also goes through cleanup.
+local function armClose(output: {integer}, stop: integer): integer
+    local _at154 = word(output, 0x94000000)
+    local _at158 = word(output, 0xb7f800a0)
+    local _at15c = word(output, 0xb4000100)
+    local _at160 = word(output, 0x8b0002b5)
+    local _at164 = word(output, 0xcb0002d6)
+    local _at168 = word(output, 0x17fffff7)
+    local _at16c = word(output, 0x94000000)
+    local _at170 = word(output, 0xb9400008)
+    local _at174 = word(output, 0x7100111f)
+    local _at178 = word(output, 0x54fffe60)
+    local _at17c = word(output, 0x2a1703e0)
+    local _at180 = word(output, 0x94000000)
+    local _at184 = word(output, 0x1400000e)
+    local _at188 = word(output, 0x2a1703e0)
+    assert(#output == stop)
+
+    return #output
+end
+
+-- Rename or remove the stage and close the directory.
+local function armPublish(output: {integer}, stop: integer): integer
+    local _at18c = word(output, 0x94000000)
+    local _at190 = word(output, 0x35000160)
+    local _at194 = word(output, 0x2a1303e0)
+    local _at198 = word(output, 0x910143e1)
+    local _at19c = word(output, 0x2a1303e2)
+    local _at1a0 = word(output, 0xaa1403e3)
+    local _at1a4 = word(output, 0x94000000)
+    local _at1a8 = word(output, 0x35000060)
+    local _at1ac = word(output, 0xd2800018)
+    local _at1b0 = word(output, 0x1400000a)
+    local _at1b4 = word(output, 0x92800078)
+    local _at1b8 = word(output, 0x14000002)
+    local _at1bc = word(output, 0x92800058)
+    local _at1c0 = word(output, 0x2a1303e0)
+    local _at1c4 = word(output, 0x910143e1)
+    local _at1c8 = word(output, 0x52800002)
+    local _at1cc = word(output, 0x94000000)
+    local _at1d0 = word(output, 0x34000040)
+    local _at1d4 = word(output, 0x92800098)
+    local _at1d8 = word(output, 0x2a1303e0)
+    local _at1dc = word(output, 0x94000000)
+    local _at1e0 = word(output, 0x14000004)
+    local _at1e4 = word(output, 0x92800038)
+    local _at1e8 = word(output, 0x14000002)
+    local _at1ec = word(output, 0x92800018)
+    local _at1f0 = word(output, 0xaa1803e0)
+    local _at1f4 = word(output, 0x910043ff)
+    local _at1f8 = word(output, 0xa94363f7)
+    local _at1fc = word(output, 0xa9425bf5)
+    local _at200 = word(output, 0xa94153f3)
+    local _at204 = word(output, 0xa8c67bfd)
+    local _at208 = word(output, 0xd65f03c0)
+    assert(#output == stop)
+
+    return #output
+end
+
+export function arm(mode: integer): string
+    assert(mode >= 0)
+    assert(mode <= 511)
+    local output: {integer} = {}
+    local _check = armCheck(output, 0xa0)
+    local _stage = armStage(output, mode)
+    local _write = armWrite(output, 0x154)
+    local _close = armClose(output, 0x18c)
+    local _publish = armPublish(output, 0x20c)
+
+    return storage.pack(output)
+end
+
+-- Validate the basename and open its containing directory.
+local function x64Check(output: {integer}, stop: integer): integer
+    local _at000 = instruction(output, 0x55)
+    local _at001 = instruction(output, 0x4889e5)
+    local _at004 = instruction(output, 0x53)
+    local _at005 = instruction(output, 0x4154)
+    local _at007 = instruction(output, 0x4155)
+    local _at009 = instruction(output, 0x4156)
+    local _at00b = instruction(output, 0x4157)
+    local _at00d = instruction(output, 0x4883ec28)
+    local _at011 = instruction(output, 0x4881f9ffffff7f)
+    local _at018 = instruction(output, 0x0f87b5010000)
+    local _at01e = instruction(output, 0x4885ff)
+    local _at021 = instruction(output, 0x0f84ac010000)
+    local _at027 = instruction(output, 0x4885f6)
+    local _at02a = instruction(output, 0x0f84a3010000)
+    local _at030 = instruction(output, 0x4885c9)
+    local _at033 = instruction(output, 0x7409)
+    local _at035 = instruction(output, 0x4885d2)
+    local _at038 = instruction(output, 0x0f8495010000)
+    local _at03e = instruction(output, 0x803e00)
+    local _at041 = instruction(output, 0x0f848c010000)
+    local _at047 = instruction(output, 0x803e2e)
+    local _at04a = instruction(output, 0x751a)
+    local _at04c = instruction(output, 0x807e0100)
+    local _at050 = instruction(output, 0x0f847d010000)
+    local _at056 = instruction(output, 0x807e012e)
+    local _at05a = instruction(output, 0x750a)
+    local _at05c = instruction(output, 0x807e0200)
+    local _at060 = instruction(output, 0x0f846d010000)
+    local _at066 = instruction(output, 0x31c0)
+    local _at068 = instruction(output, 0x448a0406)
+    local _at06c = instruction(output, 0x4584c0)
+    local _at06f = instruction(output, 0x7418)
+    local _at071 = instruction(output, 0x4180f82f)
+    local _at075 = instruction(output, 0x0f8458010000)
+    local _at07b = instruction(output, 0xffc0)
+    local _at07d = instruction(output, 0x3d00010000)
+    local _at082 = instruction(output, 0x72e4)
+    local _at084 = instruction(output, 0xe94a010000)
+    local _at089 = instruction(output, 0x4989f4)
+    local _at08c = instruction(output, 0x4989d5)
+    local _at08f = instruction(output, 0x4989ce)
+    local _at092 = instruction(output, 0xbe00001001)
+    local _at097 = instruction(output, 0x31c0)
+    local _at099 = instruction(output, 0xe800000000)
+    local _at09e = instruction(output, 0x85c0)
+    local _at0a0 = instruction(output, 0x0f8824010000)
+    local _at0a6 = instruction(output, 0x4189c7)
+    local _at0a9 = instruction(output, 0xc7442410)
+    local _at0a9Value = word(output, 0x00000008)
+    assert(#output == stop)
+
+    return #output
+end
+
+-- Choose an exclusive stage distinct from the destination. Try at most eight names.
+local function x64Stage(output: {integer}, mode: integer): integer
+    local _at0b1 = instruction(output, 0xe800000000)
+    local _at0b6 = instruction(output, 0xc704242e6e7570)
+    local _at0bd = instruction(output, 0x66c7442404702d)
+    local _at0c4 = instruction(output, 0x4c8d4c2406)
+    local _at0c9 = instruction(output, 0xb908000000)
+    local _at0ce = instruction(output, 0x89c2)
+    local _at0d0 = instruction(output, 0x83e20f)
+    local _at0d3 = instruction(output, 0x83fa0a)
+    local _at0d6 = instruction(output, 0x7203)
+    local _at0d8 = instruction(output, 0x83c227)
+    local _at0db = instruction(output, 0x83c230)
+    local _at0de = instruction(output, 0x418811)
+    local _at0e1 = instruction(output, 0x49ffc1)
+    local _at0e4 = instruction(output, 0xc1e804)
+    local _at0e7 = instruction(output, 0xffc9)
+    local _at0e9 = instruction(output, 0x75e3)
+    local _at0eb = instruction(output, 0xc644240e00)
+    local _at0f0 = instruction(output, 0x4889e7)
+    local _at0f3 = instruction(output, 0x4c89e6)
+    local _at0f6 = instruction(output, 0xe800000000)
+    local _at0fb = instruction(output, 0x85c0)
+    local _at0fd = instruction(output, 0x742c)
+    local _at0ff = instruction(output, 0x4489ff)
+    local _at102 = instruction(output, 0x4889e6)
+    local _at105 = instruction(output, 0xba010a0001)
+    output[#output + 1] = 0xb9
+    local _permissions = word(output, mode)
+    local _at10f = instruction(output, 0x31c0)
+    assert(#output == 0x111)
+
+    return #output
+end
+
+-- Open the stage and consume the entire span, retrying interrupted writes.
+local function x64Write(output: {integer}, stop: integer): integer
+    local _at111 = instruction(output, 0xe800000000)
+    local _at116 = instruction(output, 0x85c0)
+    local _at118 = instruction(output, 0x7923)
+    local _at11a = instruction(output, 0xe800000000)
+    local _at11f = instruction(output, 0x8b00)
+    local _at121 = instruction(output, 0x83f811)
+    local _at124 = instruction(output, 0x7405)
+    local _at126 = instruction(output, 0x83f804)
+    local _at129 = instruction(output, 0x7506)
+    local _at12b = instruction(output, 0xff4c2410)
+    local _at12f = instruction(output, 0x7580)
+    local _at131 = instruction(output, 0x48c7c3feffffff)
+    local _at138 = instruction(output, 0xe983000000)
+    local _at13d = instruction(output, 0x89c3)
+    local _at13f = instruction(output, 0x4d85f6)
+    local _at142 = instruction(output, 0x742f)
+    local _at144 = instruction(output, 0x89df)
+    local _at146 = instruction(output, 0x4c89ee)
+    local _at149 = instruction(output, 0x4c89f2)
+    assert(#output == stop)
+
+    return #output
+end
+
+-- Close before rename. A close failure also goes through cleanup.
+local function x64Close(output: {integer}, stop: integer): integer
+    local _at14c = instruction(output, 0xe800000000)
+    local _at151 = instruction(output, 0x4885c0)
+    local _at154 = instruction(output, 0x780a)
+    local _at156 = instruction(output, 0x7412)
+    local _at158 = instruction(output, 0x4901c5)
+    local _at15b = instruction(output, 0x4929c6)
+    local _at15e = instruction(output, 0xebdf)
+    local _at160 = instruction(output, 0xe800000000)
+    local _at165 = instruction(output, 0x833804)
+    local _at168 = instruction(output, 0x74d5)
+    local _at16a = instruction(output, 0x89df)
+    local _at16c = instruction(output, 0xe800000000)
+    local _at171 = instruction(output, 0xeb2e)
+    local _at173 = instruction(output, 0x89df)
+    local _at175 = instruction(output, 0xe800000000)
+    local _at17a = instruction(output, 0x85c0)
+    local _at17c = instruction(output, 0x7523)
+    local _at17e = instruction(output, 0x4489ff)
+    local _at181 = instruction(output, 0x4889e6)
+    local _at184 = instruction(output, 0x4489fa)
+    local _at187 = instruction(output, 0x4c89e1)
+    assert(#output == stop)
+
+    return #output
+end
+
+-- Rename or remove the stage and close the directory.
+local function x64Publish(output: {integer}, stop: integer): integer
+    local _at18a = instruction(output, 0xe800000000)
+    local _at18f = instruction(output, 0x85c0)
+    local _at191 = instruction(output, 0x7505)
+    local _at193 = instruction(output, 0x4831db)
+    local _at196 = instruction(output, 0xeb28)
+    local _at198 = instruction(output, 0x48c7c3fcffffff)
+    local _at19f = instruction(output, 0xeb07)
+    local _at1a1 = instruction(output, 0x48c7c3fdffffff)
+    local _at1a8 = instruction(output, 0x4489ff)
+    local _at1ab = instruction(output, 0x4889e6)
+    local _at1ae = instruction(output, 0x31d2)
+    local _at1b0 = instruction(output, 0xe800000000)
+    local _at1b5 = instruction(output, 0x85c0)
+    local _at1b7 = instruction(output, 0x7407)
+    local _at1b9 = instruction(output, 0x48c7c3fbffffff)
+    local _at1c0 = instruction(output, 0x4489ff)
+    local _at1c3 = instruction(output, 0xe800000000)
+    local _at1c8 = instruction(output, 0xeb10)
+    local _at1ca = instruction(output, 0x48c7c3feffffff)
+    local _at1d1 = instruction(output, 0xeb07)
+    local _at1d3 = instruction(output, 0x48c7c3ffffffff)
+    local _at1da = instruction(output, 0x4889d8)
+    local _at1dd = instruction(output, 0x4883c428)
+    local _at1e1 = instruction(output, 0x415f)
+    local _at1e3 = instruction(output, 0x415e)
+    local _at1e5 = instruction(output, 0x415d)
+    local _at1e7 = instruction(output, 0x415c)
+    local _at1e9 = instruction(output, 0x5b)
+    local _at1ea = instruction(output, 0x5d)
+    local _at1eb = instruction(output, 0xc3)
+    assert(#output == stop)
+
+    return #output
+end
+
+export function x64(mode: integer): string
+    assert(mode >= 0)
+    assert(mode <= 511)
+    local output: {integer} = {}
+    local _check = x64Check(output, 0xb1)
+    local _stage = x64Stage(output, mode)
+    local _write = x64Write(output, 0x14c)
+    local _close = x64Close(output, 0x18a)
+    local _publish = x64Publish(output, 0x1ec)
+
+    return storage.pack(output)
+end

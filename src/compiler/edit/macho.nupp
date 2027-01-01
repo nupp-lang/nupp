@@ -5,7 +5,7 @@ import compiler.edit.arraycode
 import compiler.edit.arrayruntime
 import compiler.edit.resumecode
 import compiler.edit.digestruntime
-import compiler.edit.sourcefileruntime
+import compiler.edit.fileruntime
 import compiler.edit.machobject
 import compiler.edit.seedpad
 import compiler.edit.packedfields
@@ -976,7 +976,7 @@ export function object(
         end
     end
     if fileRead then
-        local stub, relocations, names = sourcefileruntime.prefix(target)
+        local stub, relocations, names = fileruntime.prefix(target)
         if not digest then
             stub = pad(stub, arrayabi.PUSH - arrayabi.FILE_READ)
         end

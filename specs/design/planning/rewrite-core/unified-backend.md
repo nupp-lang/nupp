@@ -511,13 +511,31 @@ remains open.
 
 `for i in range(n) do` captures the bound once. The first value is zero
 and the last is `n - 1`. A nonpositive bound runs no iterations.
+`for i in range(first, stop) do` evaluates `first` and then `stop`,
+each once, and never produces `stop`. A third argument is the step. It
+is a nonzero integer literal for now. With a negative step the loop
+counts down and ends before `stop`. A step other than 1 or -1 ends the
+loop instead of trapping when the next value would pass the integer edge.
 `for i, value in xs do` captures the initial length of a word array
-and reads the element at each index. A private counter advances even
-if the body assigns to the local `i`. Neither binding escapes the body.
+and reads the element at each index. `for i, value in ipairs(xs) do`
+is the same loop. A private counter advances even if the body assigns
+to the local `i`. Neither binding escapes the body.
+
+`range` and `ipairs` are recognized in a loop header only. A parameter,
+local, function, constant or import with the same name takes the name
+away, and the header is then an error. Neither is a value yet, because
+the replacement has no function values, methods or inlining. The
+[language core](language-core.md#method-protocol) defines
+`for a, b in x` through `__iter` and `__next`. `range(...)` becomes a
+small struct with those two methods once they exist, and inlining
+`__next` must produce these same loops. The header rule must not accept
+a program that means something else under that definition.
 
 Both forms use the existing loop graph. Each element read first emits
 a bounds operation. The [tests](../../../../tests/compiler/ir/iteration.nupp)
 replay the proofs independently. The check disappears in the sum loop.
+They also compare each `range` and `ipairs` loop with the `while` loop
+a person would write: the two graphs must match operation for operation.
 Clearing the array on the first pass invalidates its length fact, so the
 next read traps at the loop header. The [binary field writer](../../../../src/compiler/edit/fieldwriter.nupp)
 uses the element form after capture discards the seed iterator wrapper.
@@ -3010,15 +3028,43 @@ compiler, building 400 three-import objects on alternating targets
 took 41.08 ms of median CPU time, down from 58.05 ms. Six paired runs
 alternated which writer ran first.
 
-With the command readers on `7cf993074`, the
+### Emitting the Darwin file routines
+
+The [reader](../../../../src/compiler/edit/readbytes.nupp) appends the
+same instructions to the standalone provider and to the
+[span adapter](../../../../src/compiler/edit/sourcefileruntime.nupp).
+The adapter writes the complete 768-byte prefix into one buffer.
+The [publisher](../../../../src/compiler/edit/publishbytes.nupp)
+encodes the stage permissions before the open call. All three use
+numeric instructions, so their source contains no binary string literals.
+
+| Native writer with dependencies | Functions | ARM64 bytes | x64 bytes |
+| --- | ---: | ---: | ---: |
+| Reader | 15 | 7,052 | 7,452 |
+| Reader with span adapter | 27 | 14,700 | 15,713 |
+| Publisher | 20 | 13,760 | 14,040 |
+
+The [tests](../../../../tests/compiler/ir/filewriters.nupp) check the
+original instruction digests and reader call offsets. The
+[signed probes](../../../../bench/first-edit/selfhost.nupp) check
+every emitted byte in 64-byte windows, sliding the last pair back to
+cover a partial tail. Each window releases both owned results.
+
+In the pinned compiler, 200 alternating ARM64 and x64 read prefixes
+took 31.88 ms of median CPU time, down from 131.86 ms. Emitting 200
+publisher routines took 22.97 ms, up from 12.18 ms with the original
+fixed byte strings. Six paired runs alternated which writer ran first.
+The publisher remains outside the editor and linker dependency graph.
+
+With the file writers on `0a6f66ddb`, the
 [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 71 of 135 module roots after capture, including eight roots
+accepts 72 of 135 module roots after capture, including 8 roots
 with no machine code. Only the keyword root compiles unchanged.
-Compiling the accepted roots together selects 192 functions once.
-Their bodies occupy 71,708 bytes on ARM64 and 75,269 bytes on x64.
-Compiling each root separately produces 228 distinct variants,
-totaling 85,944 bytes on ARM64 and 89,746 bytes on x64.
-The original source contains 827 named functions. Neither the editor
+Compiling the accepted roots together selects 205 functions once.
+Their bodies occupy 83,444 bytes on ARM64 and 88,125 bytes on x64.
+Compiling each root separately produces 250 distinct variants,
+totaling 103,292 bytes on ARM64 and 108,592 bytes on x64.
+The original source contains 842 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

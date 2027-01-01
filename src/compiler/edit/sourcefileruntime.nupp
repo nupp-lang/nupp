@@ -1,121 +1,213 @@
--- Adapt the edition span/owned-bytes ABI to the Darwin file reader.
+-- Adapt a borrowed path span to the bounded Darwin reader. Both targets
+-- allocate a 1 MiB result plus the provider's sentinel byte.
 import compiler.edit.arrayabi
-import compiler.edit.fileruntime
-import compiler.edit.frame
-import compiler.edit.machobject
-import compiler.edit.native
-import compiler.edit.packedfields
-import compiler.edit.padding
-import compiler.edit.task
+import compiler.edit.branches
+import compiler.edit.readbytes
+import compiler.edit.storage
+import compiler.edit.taskabi
+import compiler.edit.fieldwriter
+import compiler.edit.x64writer
 
-const words = packedfields.words
+const word = fieldwriter.append
+const instruction = x64writer.instruction
 
-local function arm(): (string, integer, integer)
-    -- Copy the checked path into terminated stack storage. The provider
-    -- never sees an embedded zero. Allocate the result plus one sentinel.
-    local enter = words({
-        0xa9be7bfd,
-        0x910003fd,
-        0xa90153f3,
-        0xd11003ff,
-        0xaa0203f3,
-        0xa903fe7f,
-        0xa904fe7f,
-        0xf10ffc3f,
-        0x54000428,
-        0xd2800008,
-        0xb4000101,
-        0x910003ec,
-        0x38686809,
-        0x34000389,
-        0x38286989,
-        0x91000508,
-        0xeb01011f,
-        0x54ffff63,
-        0x910003ec,
-        0x3828699f,
-        0x52800020,
-        0x72a00200,
-        0x94000000,
-        0xb4000280,
-        0xaa0003f4,
-        0xaa0003e1,
-        0x910003e0,
-        0x52a00202
-    })
-    -- Publish the descriptor only after a successful read. Free the
-    -- unpublished allocation on every failure after malloc.
-    local leave = words({
-        0xb7f80140,
-        0x52800029,
-        0x72a00209,
-        0xa903a660,
-        0xf9002674,
-        0x52800029,
-        0xf9002a69,
-        0xf900127f,
-        0x52800041,
-        0x14000009,
-        0xaa1403e0,
-        0x94000000,
-        0x528000c1,
-        0x14000002,
-        0x528000e1,
-        0x52800000,
-        0x52800029,
-        0xf9001269,
-        0xf9000e60,
-        0xf9000261,
-        0xaa1303e2,
-        0x911003ff,
-        0xa94153f3,
-        0xa8c27bfd,
-        0xd65f03c0
-    })
-    local transfer = native.jump("arm64", 216 - #enter, true)
+export const ARM_READER: integer = 216
+export const ARM_ALLOC: integer = 0x58
+export const ARM_FREE: integer = 0xa0
 
-    return enter .. transfer .. leave, 0x58, 0xa0
+-- Reject embedded zeros and copy the path into terminated stack storage.
+local function armEnter(output: {integer}, result: integer): integer
+    local _at000 = word(output, 0xa9be7bfd)
+    local _at004 = word(output, 0x910003fd)
+    local _at008 = word(output, 0xa90153f3)
+    local _at00c = word(output, 0xd11003ff)
+    local _at010 = word(output, 0xaa0203f3)
+    local at014 = 0xa9007e7f | ((result + arrayabi.LENGTH) << 15)
+    local _at014 = word(output, at014)
+    local at018 = 0xa9007e7f | ((result + arrayabi.DATA) << 15)
+    local _at018 = word(output, at018)
+    local _at01c = word(output, 0xf10ffc3f)
+    local _at020 = word(output, 0x54000428)
+    local _at024 = word(output, 0xd2800008)
+    local _at028 = word(output, 0xb4000101)
+    local _at02c = word(output, 0x910003ec)
+    local _at030 = word(output, 0x38686809)
+    local _at034 = word(output, 0x34000389)
+    local _at038 = word(output, 0x38286989)
+    local _at03c = word(output, 0x91000508)
+    local _at040 = word(output, 0xeb01011f)
+    local _at044 = word(output, 0x54ffff63)
+    local _at048 = word(output, 0x910003ec)
+    local _at04c = word(output, 0x3828699f)
+    local _at050 = word(output, 0x52800020)
+    local _at054 = word(output, 0x72a00200)
+    assert(#output == ARM_ALLOC)
+    local _alloc = word(output, 0x94000000)
+    local _at05c = word(output, 0xb4000280)
+    local _at060 = word(output, 0xaa0003f4)
+    local _at064 = word(output, 0xaa0003e1)
+    local _at068 = word(output, 0x910003e0)
+    local _at06c = word(output, 0x52a00202)
+    local distance = ARM_READER - #output
+    local call = branches.armTransfer(distance, 1)
+    local _read = word(output, call)
+
+    return #output
 end
 
-local function x64(): (string, integer, integer)
-    -- Copy the checked path into terminated stack storage. The provider
-    -- never sees an embedded zero. Allocate the result plus one sentinel.
-    local enter = "\x55\x48\x89\xe5\x41\x54\x41\x55\x48\x81\xec\x00\x04\x00\x00\x49"
-        .. "\x89\xd4\x31\xc0\x49\x89\x44\x24\x38\x49\x89\x44\x24\x40\x49\x89"
-        .. "\x44\x24\x48\x49\x89\x44\x24\x50\x48\x81\xfe\xff\x03\x00\x00\x77"
-        .. "\x79\x48\x85\xf6\x74\x15\x44\x8a\x04\x07\x45\x84\xc0\x74\x6b\x44"
-        .. "\x88\x04\x04\x48\xff\xc0\x48\x39\xf0\x72\xeb\xc6\x04\x04\x00\xbf"
-        .. "\x01\x00\x10\x00\xe8\x00\x00\x00\x00\x48\x85\xc0\x74\x53\x49\x89"
-        .. "\xc5\x48\x89\xc6\x48\x89\xe7\xba\x00\x00\x10\x00"
-    -- Publish the descriptor only after a successful read. Free the
-    -- unpublished allocation on every failure after malloc.
-    local leave = "\x48\x85\xc0\x78\x2c\x49\x89\x44\x24\x38\x49\xc7\x44\x24\x40\x01"
-        .. "\x00\x10\x00\x4d\x89\x6c\x24\x48\x49\xc7\x44\x24\x50\x01\x00\x00"
-        .. "\x00\x49\xc7\x44\x24\x20\x00\x00\x00\x00\xbe\x02\x00\x00\x00\xeb"
-        .. "\x1f\x4c\x89\xef\xe8\x00\x00\x00\x00\xbe\x06\x00\x00\x00\xeb\x05"
-        .. "\xbe\x07\x00\x00\x00\x31\xc0\x49\xc7\x44\x24\x20\x01\x00\x00\x00"
-        .. "\x49\x89\x44\x24\x18\x49\x89\x34\x24\x4c\x89\xe2\x48\x81\xc4\x00"
-        .. "\x04\x00\x00\x41\x5d\x41\x5c\x5d\xc3"
-    local transfer = native.jump("x86_64", 218 - #enter, true)
+-- Publish only after success. Free the unpublished buffer on read failure.
+local function armLeave(output: {integer}, result: integer): integer
+    local _at074 = word(output, 0xb7f80140)
+    local _at078 = word(output, 0x52800029)
+    local _at07c = word(output, 0x72a00209)
+    local at080 = 0xa9002660 | ((result + arrayabi.LENGTH) << 15)
+    local _at080 = word(output, at080)
+    local at084 = 0xf9000274 | ((result + arrayabi.DATA) << 10)
+    local _at084 = word(output, at084)
+    local _at088 = word(output, 0x52800029)
+    local at08c = 0xf9000269 | ((result + arrayabi.HEAP) << 10)
+    local _at08c = word(output, at08c)
+    local _at090 = word(output, 0xf900127f)
+    local at094 = 0x52800001 | (taskabi.DONE << 5)
+    local _at094 = word(output, at094)
+    local _at098 = word(output, 0x14000009)
+    local _at09c = word(output, 0xaa1403e0)
+    assert(#output == ARM_FREE)
+    local _free = word(output, 0x94000000)
+    local at0a4 = 0x52800001 | (taskabi.ASSERTION << 5)
+    local _at0a4 = word(output, at0a4)
+    local _at0a8 = word(output, 0x14000002)
+    local at0ac = 0x52800001 | (taskabi.ALLOCATION << 5)
+    local _at0ac = word(output, at0ac)
+    local _at0b0 = word(output, 0x52800000)
+    local _at0b4 = word(output, 0x52800029)
+    local _at0b8 = word(output, 0xf9001269)
+    local _at0bc = word(output, 0xf9000e60)
+    local _at0c0 = word(output, 0xf9000261)
+    local _at0c4 = word(output, 0xaa1303e2)
+    local _at0c8 = word(output, 0x911003ff)
+    local _at0cc = word(output, 0xa94153f3)
+    local _at0d0 = word(output, 0xa8c27bfd)
+    local _at0d4 = word(output, 0xd65f03c0)
 
-    return enter .. transfer .. leave, 0x55, 0xa6
+    return #output
 end
 
-export function prefix(target: native.Target): (string, {machobject.Call}, {string})
-    assert(frame.ARRAY_RESULT == 7 and task.DONE == 2 and task.ASSERTION == 6 and task.ALLOCATION == 7)
-    assert(arrayabi.LENGTH == 0 and arrayabi.CAPACITY == 1 and arrayabi.DATA == 2 and arrayabi.HEAP == 3)
-    local code, malloc, free = arm()
-    if target == "x86_64" then
-        code, malloc, free = x64()
-    end
-    local stub, calls = fileruntime.entry(target)
-    for _, call in ipairs(calls) do
-        call.at += #code
-    end
-    calls[#calls + 1] = {at = free, symbol = 6}
-    calls[#calls + 1] = {at = malloc, symbol = 5}
-    local imports = fileruntime.imports()
-    imports[5], imports[6] = "_malloc", "_free"
+export function arm(result: integer): string
+    assert(result >= 0)
+    assert(result <= 63 - arrayabi.DATA)
+    local output: {integer} = {}
+    local _enter = armEnter(output, result)
+    local _leave = armLeave(output, result)
+    local _reader = readbytes.arm(output, ARM_READER)
+    local width = arrayabi.DIGEST - arrayabi.FILE_READ
+    local _pad = fieldwriter.fill(output, width)
 
-    return padding.pad(code .. stub, arrayabi.DIGEST - arrayabi.FILE_READ), calls, imports
+    return storage.pack(output)
+end
+
+export const X64_READER: integer = 218
+export const X64_ALLOC: integer = 0x55
+export const X64_FREE: integer = 0xa6
+
+-- Reject embedded zeros and copy the path into terminated stack storage.
+local function x64Enter(output: {integer}, result: integer): integer
+    local _at000 = instruction(output, 0x55)
+    local _at001 = instruction(output, 0x4889e5)
+    local _at004 = instruction(output, 0x4154)
+    local _at006 = instruction(output, 0x4155)
+    local _at008 = instruction(output, 0x4881ec00040000)
+    local _at00f = instruction(output, 0x4989d4)
+    local _at012 = instruction(output, 0x31c0)
+    local _at014 = instruction(output, 0x49894424)
+    output[#output + 1] = (result + arrayabi.LENGTH) * 8
+    local _at019 = instruction(output, 0x49894424)
+    output[#output + 1] = (result + arrayabi.CAPACITY) * 8
+    local _at01e = instruction(output, 0x49894424)
+    output[#output + 1] = (result + arrayabi.DATA) * 8
+    local _at023 = instruction(output, 0x49894424)
+    output[#output + 1] = (result + arrayabi.HEAP) * 8
+    local _at028 = instruction(output, 0x4881feff030000)
+    local _at02f = instruction(output, 0x7779)
+    local _at031 = instruction(output, 0x4885f6)
+    local _at034 = instruction(output, 0x7415)
+    local _at036 = instruction(output, 0x448a0407)
+    local _at03a = instruction(output, 0x4584c0)
+    local _at03d = instruction(output, 0x746b)
+    local _at03f = instruction(output, 0x44880404)
+    local _at043 = instruction(output, 0x48ffc0)
+    local _at046 = instruction(output, 0x4839f0)
+    local _at049 = instruction(output, 0x72eb)
+    local _at04b = instruction(output, 0xc6040400)
+    local _at04f = instruction(output, 0xbf01001000)
+    output[#output + 1] = 0xe8
+    assert(#output == X64_ALLOC)
+    local _alloc = word(output, 0)
+    local _at059 = instruction(output, 0x4885c0)
+    local _at05c = instruction(output, 0x7453)
+    local _at05e = instruction(output, 0x4989c5)
+    local _at061 = instruction(output, 0x4889c6)
+    local _at064 = instruction(output, 0x4889e7)
+    local _at067 = instruction(output, 0xba00001000)
+    local distance = X64_READER - #output
+    local call = branches.x64Transfer(distance, 1)
+    local _read = x64writer.transfer(output, call)
+
+    return #output
+end
+
+-- Publish only after success. Free the unpublished buffer on read failure.
+local function x64Leave(output: {integer}, result: integer): integer
+    local _at071 = instruction(output, 0x4885c0)
+    local _at074 = instruction(output, 0x782c)
+    local _at076 = instruction(output, 0x49894424)
+    output[#output + 1] = (result + arrayabi.LENGTH) * 8
+    local _at07b = instruction(output, 0x49c74424)
+    output[#output + 1] = (result + arrayabi.CAPACITY) * 8
+    local _at07bValue = word(output, 0x00100001)
+    local _at084 = instruction(output, 0x4d896c24)
+    output[#output + 1] = (result + arrayabi.DATA) * 8
+    local _at089 = instruction(output, 0x49c74424)
+    output[#output + 1] = (result + arrayabi.HEAP) * 8
+    local _at089Value = word(output, 0x00000001)
+    local _at092 = instruction(output, 0x49c7442420)
+    local _at092Value = word(output, 0x00000000)
+    output[#output + 1] = 0xbe
+    local _at09b = word(output, taskabi.DONE)
+    local _at0a0 = instruction(output, 0xeb1f)
+    local _at0a2 = instruction(output, 0x4c89ef)
+    output[#output + 1] = 0xe8
+    assert(#output == X64_FREE)
+    local _free = word(output, 0)
+    output[#output + 1] = 0xbe
+    local _at0aa = word(output, taskabi.ASSERTION)
+    local _at0af = instruction(output, 0xeb05)
+    output[#output + 1] = 0xbe
+    local _at0b1 = word(output, taskabi.ALLOCATION)
+    local _at0b6 = instruction(output, 0x31c0)
+    local _at0b8 = instruction(output, 0x49c7442420)
+    local _at0b8Value = word(output, 0x00000001)
+    local _at0c1 = instruction(output, 0x4989442418)
+    local _at0c6 = instruction(output, 0x49893424)
+    local _at0ca = instruction(output, 0x4c89e2)
+    local _at0cd = instruction(output, 0x4881c400040000)
+    local _at0d4 = instruction(output, 0x415d)
+    local _at0d6 = instruction(output, 0x415c)
+    local _at0d8 = instruction(output, 0x5d)
+    local _at0d9 = instruction(output, 0xc3)
+
+    return #output
+end
+
+export function x64(result: integer): string
+    assert(result >= 0)
+    assert(result <= 15 - arrayabi.HEAP)
+    local output: {integer} = {}
+    local _enter = x64Enter(output, result)
+    local _leave = x64Leave(output, result)
+    local _reader = readbytes.x64(output, X64_READER)
+    local width = arrayabi.DIGEST - arrayabi.FILE_READ
+    local _pad = fieldwriter.fill(output, width)
+
+    return storage.pack(output)
 end

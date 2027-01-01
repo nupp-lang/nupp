@@ -150,8 +150,8 @@ and replay from an earlier checkpoint in each direction. It records effects in a
 The [encoder driver](selfhost.nupp) runs the production branch,
 register and ARM64 memory operand encoders. It builds a second
 executable from the emitted jump. It also compares each 64-byte
-window of the native array and digest runtimes with the original
-instruction fixtures. The encoder and [digest](digestcases.nupp)
+window of the native array, digest, file reader and publisher
+routines with the original instruction fixtures. The encoder and [digest](digestcases.nupp)
 drivers check both external relocations in each installed stub.
 The encoder driver also checks the native Mach-O header, branch
 relocations and symbol records against a complete object fixture.
