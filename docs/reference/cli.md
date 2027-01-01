@@ -1273,7 +1273,7 @@ exhaustiveness                  correctness  warning  a dispatch leaves members 
 exit-suffix-binding             suspicious   warning  a binding list takes more than one value from an exit suffix
 false-default                   correctness  error    an or selection that replaces an explicit false along with nil
 inline-module-path              style        warning  a project module reached by its full path instead of an import
-missing-require                 correctness  error    a project module is used without being required
+missing-import                  correctness  error    a project module is used without being imported
 one-growable-arena              suspicious   warning  a function opens more than one growable arena
 positional-record-construction  style        warning  a record built by field order rather than by naming its fields
 prefer-comptime                 performance  off      a closed no-input function repeats work that comptime can erase

@@ -1350,7 +1350,7 @@ export function check(
         annotationRegistry = registry,
         annotationDefinitions = {},
         lintConfig = opts and opts.lints or env and env.config and env.config.lints or nil,
-        -- Fixes and the missing-require advice read the parse and the project index
+        -- Fixes and the missing-import advice read the parse and the project index
         -- rather than anything the walk builds, so they are made once here and
         -- asked. See nupp.compiler.check.fixits.
         edits = fixits.new(result, env, view),

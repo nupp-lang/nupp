@@ -206,7 +206,7 @@ ignores `data` still shows them. Severity maps `error` to Error, `warning` to
 Warning, and `note` to Information.
 
 One diagnostic is deliberately quieter in an editor than in a build:
-`missing-require` is an error in a build and a warning here. A file
+`missing-import` is an error in a build and a warning here. A file
 you are typing into is half-written by definition, and the `require` is usually
 the next thing you add. See [lints.md](../../reference/lints.md) for the levels a
 project sets for the rest of them.

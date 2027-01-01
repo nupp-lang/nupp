@@ -4544,8 +4544,7 @@ function M.codeActionImportsInlineModulePaths(): nil
     assert(#actions == 1 and actions[1].kind == "quickfix", "one quick fix for the path under the cursor")
     assert(actions[1].diagnostics[1].code == "NUPP2520", "the action carries the lint's diagnostic")
     assert(
-        rewritten == "const files = require(\"app.files\")\n\nlocal first = files.read(\"a\")\n\n"
-        .. "return first .. files.read(\"b\")\n",
+        rewritten == "import app.files\n\nlocal first = files.read(\"a\")\n\n" .. "return first .. files.read(\"b\")\n",
         rewritten
     )
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")

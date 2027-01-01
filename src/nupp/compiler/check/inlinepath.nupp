@@ -157,95 +157,21 @@ export function sweep(c: state.Checker): nil
         view,
         result.root,
         function(node: any): nil
-            -- A written module binding already has its name and placement.
+            -- `local files = app.files` is a binding somebody chose: it keeps its name
+            -- and place, and the other paths to that module are written through it.
             local localNames = syntaxfields.LocalStmt.is(view, node) and syntaxfields.LocalStmt.names(view, node) or nil
             local localExprs = localNames and syntaxfields.LocalStmt.exprs(view, node) or nil
-            if not shadowedRequire
-            and localNames
+            if localNames
             and not syntaxfields.LocalStmt.pattern(view, node)
             and #localNames == 1
             and localExprs
             and #localExprs == 1
+            and localExprs[1].qualifiedModule
+            and #(localExprs[1].qualifiedMembers or {}) == 0
             then
-                local value = localExprs[1]
-                local moduleName = value.qualifiedModule
-                if moduleName
-                and moduleName ~= ownModule
-                and #(value.qualifiedMembers or {}) == 0
-                and not builtinAccess(moduleName, names(view, value))
-                then
-                    local first, last = syntaxview.firstToken(view, value), syntaxview.lastToken(view, value)
-                    if first
-                    and last
-                    and source:sub(first.offset, last.offset + #last.text - 1):gsub("%s", "") == moduleName then
-                        covered[first.offset] = true
-                        uses[
-                            #uses + 1
-                        ] = {
-                            moduleName = moduleName,
-                            first = first.offset,
-                            last = last.offset + #last.text - 1,
-                            token = first,
-                            spelled = moduleName,
-                            text = importplan.requireCall(moduleName),
-                        }
-                        return
-                    end
-                end
-            end
-            -- A simple local type alias is already a binding. Keep its name,
-            -- position and documentation and express the import directly.
-            if syntaxfields.TypeAlias.is(view, node)
-            and not shadowedRequire
-            and node.visibility == "local"
-            and not syntaxfields.TypeAlias.generics(view, node)
-            and not node.comptimeOnly
-            and not node.annotations
-            then
-                local value = syntaxfields.TypeAlias.value(view, node)
-                if value
-                and syntaxfields.Tname.is(view, value)
-                and value.qualifiedTypeModule
-                and value.qualifiedTypeModule ~= ownModule
-                and not syntaxfields.Tname.typeArgs(view, value)
-                and not builtinAccess(value.qualifiedTypeModule, names(view, value))
-                then
-                    local path = names(view, value)
-                    local first, last = syntaxview.firstToken(view, node), syntaxview.lastToken(view, node)
-                    local aliasName = syntaxfields.TypeAlias.name(view, node)
-                    if not first or not last then
-                        return
-                    end
-                    local member = value.qualifiedTypeName
-                    local moduleName = value.qualifiedTypeModule
-                    local valueFirst, valueLast = path[1], path[#path]
-                    local written = source:sub(valueFirst.offset, valueLast.offset + #valueLast.text - 1)
-                    local safe = spelling(path) == moduleName .. "." .. member
-                    and written:gsub("%s", "") == spelling(path)
-                    if safe then
-                        for _, token in ipairs(result.tokens) do
-                            if token.offset >= first.offset then
-                                break
-                            end
-                            if token.text == aliasName.text then
-                                safe = false
-                                break
-                            end
-                        end
-                    end
-                    if safe and not source:sub(first.offset, last.offset + #last.text - 1):find("--", 1, true) then
-                        covered[path[1].offset] = true
-                        uses[
-                            #uses + 1
-                        ] = {
-                            first = first.offset,
-                            last = last.offset + #last.text - 1,
-                            token = path[1],
-                            spelled = spelling(path),
-                            text = importplan.typeImport(moduleName, member, aliasName.text),
-                        }
-                        return
-                    end
+                local bound = syntaxview.firstToken(view, localExprs[1])
+                if bound then
+                    covered[bound.offset] = true
                 end
             end
             -- A builtin root already has its public name, so there is nothing to

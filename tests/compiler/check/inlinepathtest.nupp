@@ -145,15 +145,10 @@ function M.reportsEachPathWithAnImportFix(): nil
         assert(#found == 2, #found)
         assert(found[1].span.offset == 8, tostring(found[1].span.offset))
         assert(found[1].message == "app.files is written as a full module path; import it instead", found[1].message)
-        assert(found[1].help == "add `const files = require(\"app.files\")` and write `files`", found[1].help)
+        assert(found[1].help == "add `import app.files` and write `files`", found[1].help)
         local edits = found[1].fixes[1].edits
         assert(#edits == 3, "one insertion and a replacement per path, not the whole file: " .. #edits)
-        assert(
-            organized(
-                source,
-                env
-            ) == "const files = require(\"app.files\")\n\nreturn files.read(\"a\"), files.exists(\"b\")\n"
-        )
+        assert(organized(source, env) == "import app.files\n\nreturn files.read(\"a\"), files.exists(\"b\")\n")
     end)
 end
 
@@ -203,8 +198,10 @@ function M.avoidsCapturingNamesInAnyScope(): nil
     local output = userOrganized(
         "local files = 1\nlocal function read(files2)\nreturn app.files.read(\"a\"), files2\nend\nreturn read, files\n"
     )
-    assert(output:find("const files3 = require(\"app.files\")", 1, true), output)
-    assert(output:find("return files3.read(\"a\"), files2", 1, true), output)
+    -- An import binds `files` and nothing else, and the file uses that name: the
+    -- path stays as written.
+    assert(not output:find("import ", 1, true), output)
+    assert(output:find("return app.files.read(\"a\"), files2", 1, true), output)
 end
 
 function M.respectsShadowedPackageRoots(): nil
@@ -221,8 +218,8 @@ function M.avoidsTheLeafNameOfAQualifiedDeclaration(): nil
             "local process = {}\ninterface process.Reader is app.files.Reader\nend\nreturn process\n",
             env
         )
-        assert(output:find("const {type Reader as Reader2} = require(\"app.files\")", 1, true), output)
-        assert(output:find("interface process.Reader is Reader2", 1, true), output)
+        assert(not output:find("import ", 1, true), output)
+        assert(output:find("interface process.Reader is app.files.Reader", 1, true), output)
         compile(output, env)
     end)
 end
@@ -245,7 +242,7 @@ function M.importsFollowTheFilesCommentAndPreserveDocblocks(): nil
     local output = userOrganized(
         "-- What this file is for.\n\n--- Read a file.\nexport function read(): string?\nreturn app.files.read(\"a\")\nend\n"
     )
-    assert(output:find("-- What this file is for.\nconst files = require(\"app.files\")\n\n", 1, true), output)
+    assert(output:find("-- What this file is for.\nimport app.files\n\n", 1, true), output)
     assert(output:find("--- Read a file.\nexport function read", 1, true), output)
 end
 
@@ -253,7 +250,7 @@ function M.keepsModuleDocumentationAheadOfImports(): nil
     local output = userOrganized(
         "--[[A documented module.]]\nexport function read(): (string?, string?)\nreturn app.files.read(\"a\")\nend\n"
     )
-    assert(output:find("--[[A documented module.]]\nconst files", 1, true), output)
+    assert(output:find("--[[A documented module.]]\nimport app.files", 1, true), output)
     local documented = loader("nupp.tools.doc.internal.extract").extract(output, FILE, "format")
     assert(documented.text == "A documented module.", documented.text)
 end
@@ -351,7 +348,7 @@ function M.preservesCodeOnTheInnerAnnotationsLine(): nil
     local output = userOrganized(
         "@!internal export function read(): (string?, string?) return app.files.read(\"a\") end\n"
     )
-    assert(output:find("const files = require(\"app.files\")", 1, true), output)
+    assert(output:find("import app.files", 1, true), output)
     assert(output:find("return files.read(\"a\")", 1, true), output)
 end
 
@@ -373,8 +370,8 @@ return kind
     assert(program.run(compile(source), "format", FILE) == "array")
 
     local mixed = userOrganized((source:gsub("return kind\n$", "return app.files.exists(\"a\"), kind\n")))
-    assert(mixed:find("const files2 = require(\"app.files\")", 1, true), mixed)
-    assert(not mixed:find("require(\"types\")", 1, true), mixed)
+    assert(not mixed:find("import ", 1, true), mixed)
+    assert(mixed:find("return app.files.exists(\"a\"), kind", 1, true), mixed)
     assert(mixed:find("types.array(files)", 1, true), mixed)
 end
 
@@ -387,12 +384,13 @@ end
 function M.shortensUserModuleAndGenericTypeAliases(): nil
     withUserModules(function(env)
         local output = organized("local files = app.files\nreturn files.read(\"a\"), app.files.read(\"b\")\n", env)
-        assert(output == "local files = require(\"app.files\")\nreturn files.read(\"a\"), files.read(\"b\")\n", output)
+        assert(output == "local files = app.files\nreturn files.read(\"a\"), files.read(\"b\")\n", output)
         local typed = organized(
             "local type Bytes = app.span.Span\nlocal function count(values: Bytes<uint8>): integer return #values end\nreturn count\n",
             env
         )
-        assert(typed:find("const {type Span as Bytes} = require(\"app.span\")", 1, true), typed)
+        assert(typed:find("import app.span.{Span}\n", 1, true), typed)
+        assert(typed:find("local type Bytes = Span\n", 1, true), typed)
         compile(typed, env)
     end)
 end
@@ -408,15 +406,12 @@ local type Bytes = bytes.span.Span
 return app.files.read("user"), io.http.file("builtin"), files, fake
 ]]
     )
-    assert(output:find("const files2 = require(\"app.files\")", 1, true), output)
+    assert(output:find("return app.files.read(\"user\")", 1, true), output)
     assert(output:find("io.http.file(\"shadow\")", 1, true), output)
     assert(output:find("io.http.file(\"builtin\")", 1, true), output)
     assert(output:find("local files = io.http", 1, true), output)
     assert(output:find("local type Bytes = bytes.span.Span", 1, true), output)
-    assert(
-        not output:find("require(\"io.http\")", 1, true) and not output:find("require(\"bytes.span\")", 1, true),
-        output
-    )
+    assert(not output:find("import ", 1, true), output)
 end
 
 function M.keepsBuiltinScopeBorrowingAndCallableLastSubmission(): nil
