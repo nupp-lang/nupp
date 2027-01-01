@@ -265,6 +265,40 @@ the value's bits.
 A differential test runs every kernel, routine and shader function both
 ways and compares every output element.
 
+### What deleting the old emitter removes
+
+The last phase deletes the old compiler's emitter. It deletes and adds
+nothing else there. This is the list, read at the time the routines
+landed.
+
+- `src/nupp/compiler/gpu/`: `kernels`, `lower`, `map`, `profile`,
+  `verify` and `wgsl`, about a thousand lines.
+- In `src/nupp/tools/build/`: the import and call of `kernels.checked` in
+  `modules.nupp`, the import and call of `kernels.overlay` in
+  `package.nupp`, and the `gpuKernels` field those fill in `modules.nupp`
+  and `cache.nupp`.
+- In `src/nupp/compiler/vm/graphverify.nupp`: the load of `gpu.verify`,
+  its two calls, and the branches taken only for a graph whose ABI is
+  `gpu`.
+- `tests/stdlib/io/gpu/gpumapcases.nupp` and the five cases of
+  `gpudevicetest` that call it.
+- The `^src/nupp/compiler/gpu/` rule in `.github/scripts/classify-changes.nupp`
+  and the two lines of `cichangeclassifiertest` that pin it and
+  `gpumapcases.nupp`.
+
+The runtime stays: `src/nupp/gpu/`, `src/io/gpu/` and the `wgpu`
+providers are what the new emitter's modules run on.
+
+Each of the old emitter's device cases has this answer.
+
+| Old case | On the new emitter |
+|---|---|
+| Counted maps agree with the CPU | Loops in a lane, on the CPU in `gpulanetest` and from source on a device in `gpukerneltest` |
+| Unsupported operations are refused at the source | `lane.verify` and the source lowering's refusals, in `gpulanetest` and `gpusourcetest` |
+| Scalar and vector elements round trip | `i32`, `u32`, `f32` and the float vectors, in `gpulanetest`. A span of booleans, which the old emitter kept as one byte an element, is not in the lane yet and must be before this phase |
+| A geometry projection agrees with the CPU | Vector arithmetic and `dot`, in `gpulanetest` |
+| A generated spec compiles, binds and dispatches through the public context | Needs a build that turns a `@gpu` function into a kernel value for `io.gpu`. The new compiler has no such build step yet, so this case moves only when it does |
+
 ### What this spec leaves out
 
 - Pipelines, render passes, windows and surfaces. The graphics plan owns
