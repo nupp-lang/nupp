@@ -1,23 +1,112 @@
+import assert
+import bench.realmodules
+import compiler.edit.evaluator
 import compiler.edit.fileruntime
+import compiler.edit.ir
 import compiler.edit.machinput
+import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.packedfields
+import compiler.edit.rows
+import compiler.edit.storage
+import compiler.edit.workspace
+import tests.compiler.ir.instructiongraphs
+
+export const ROOT = "compiler.edit.fileruntime"
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected helper " .. name)
+end
+
+local function labels(): nil
+    local text = [[export function label(index: i64): string
+    if index < 0 then return "é" end
+    if index == 1 then return "one" end
+    return ""
+end]]
+    local files: modules.Sources = {labels = text}
+    local d = modules.resolve("labels", files)[1]
+    local body = ir.check(text, d, {})
+    assert(ir.evaluateLabel(body, -1) == "é")
+    assert(ir.evaluateLabel(body, 0) == "")
+    assert(ir.evaluateLabel(body, 1) == "one")
+    assert.raises(function()
+        ir.evaluateString(body, "1", false)
+    end)
+    local work = workspace.open("labels", "arm64", 1)
+    local before = assert(workspace.refresh(work, files))
+    for _, bad in ipairs({
+        text:gsub("index: i64", "index: boolean"),
+        text:gsub("index: i64", "index: i64, second: i64"),
+        text:gsub("return \"one\"", "return index"),
+        text:gsub("return \"one\"", "return 1"),
+        (text:gsub("return \"one\"", "return \"\\xff\""))
+    }) do
+        assert.raises(function()
+            workspace.edit(work, "labels", bad)
+        end)
+        assert(work.current == before)
+    end
+    local changed = assert(workspace.edit(work, "labels", (text:gsub("one", "new"))))
+    assert(changed.entries[1].code ~= before.entries[1].code)
+    workspace.close(work)
+    local caller = workspace.open("caller", "arm64", 1)
+    local initial = assert(
+        workspace.refresh(caller, {
+            caller = [[import labels
+export function value(index: i64): i64 return labels.label(index) end]],
+            labels = "export function label(index: i64): i64 return index end"
+        })
+    )
+    assert.raises(function()
+        workspace.edit(caller, "labels", text)
+    end)
+    assert(caller.current == initial)
+    workspace.close(caller)
+end
 
 export function relocationRows(): nil
+    labels()
+    local results: {[string]: rows.Body} = {}
+    local graphs = instructiongraphs.lower(ROOT, realmodules.capture(ROOT), results)
+    local label = assert(results[ROOT .. ".name"])
+    for i, value in ipairs({"_open", "_read", "___error", "_close", "_malloc", "_free"}) do
+        assert(ir.evaluateLabel(label, i) == value and fileruntime.name(i) == value)
+    end
+    assert(ir.evaluateLabel(label, 0) == "" and ir.evaluateLabel(label, 7) == "")
+    local entry = assert(graphs[ROOT .. ".entry"])
     local arm: native.Target, intel: native.Target = "arm64", "x86_64"
-    local targets = {arm, intel}
-    for _, target in ipairs(targets) do
-        local code, calls = fileruntime.entry(target)
-        local imports = fileruntime.imports()
-        assert(#calls == 4 and #imports == 4)
-        for i, call in ipairs(calls) do
-            assert(call.symbol == 5 - i)
-            local opcode = target == "arm64" and packedfields.word(0x94000000) or string.char(0xe8, 0, 0, 0, 0)
-            local first = call.at + (target == "arm64" and 1 or 0)
+    for _, target in ipairs({arm, intel}) do
+        local arch: integer = target == "arm64" and 1 or 0
+        local code = fileruntime.entry(arch)
+        local emitted, site = evaluator.evaluateArray(entry, arch, 0, unexpected, nil, graphs)
+        assert(site == 0 and storage.pack(emitted) == code)
+        local calls: {machinput.Call}, imports: {string} = {}, {}
+        for row = 0, fileruntime.ENTRY_CALLS - 1 do
+            local at, id = fileruntime.entryCall(arch, row)
+            calls[row + 1] = {at = at, symbol = id}
+            imports[row + 1] = fileruntime.name(row + 1)
+            assert(id == 4 - row)
+            local opcode = arch == 1 and packedfields.word(0x94000000) or instructiongraphs.decode("e800000000")
+            local first = at + arch
             assert(code:sub(first, first + #opcode - 1) == opcode)
         end
-        local object = machinput.write(target == "arm64", code, 0, imports, calls)
+        local object = machinput.write(arch == 1, code, 0, imports, calls)
         local strings = "\0_main\0_open\0_read\0___error\0_close\0"
         assert(object:sub(-#strings) == strings)
+        for _, prefix in ipairs({true, false}) do
+            local graph = assert(graphs[ROOT .. (prefix and ".prefixCall" or ".entryCall")])
+            local count = prefix and fileruntime.PREFIX_CALLS or fileruntime.ENTRY_CALLS
+            local read = prefix and fileruntime.prefixCall or fileruntime.entryCall
+            for row = -1, count do
+                local at, symbol, failure = evaluator.evaluateScalarPair(graph, arch, row, unexpected, graphs)
+                if row < 0 or row == count then
+                    assert(failure > 0)
+                else
+                    local expected, id = read(arch, row)
+                    assert(failure == 0 and at == expected and symbol == id)
+                end
+            end
+        end
     end
 end

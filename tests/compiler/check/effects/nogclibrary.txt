@@ -37,6 +37,9 @@ compiler.edit.fieldreader little
 compiler.edit.fieldwriter append grows 1
 compiler.edit.fieldwriter fill grows 1
 compiler.edit.fieldwriter words grows 1
+compiler.edit.fileruntime entryCall
+compiler.edit.fileruntime name
+compiler.edit.fileruntime prefixCall
 compiler.edit.flow spanProducer
 compiler.edit.flow wordProducer
 compiler.edit.graphinputs checkRecordCall
@@ -75,6 +78,7 @@ compiler.edit.machine scalarCall
 compiler.edit.machine stagedCall
 compiler.edit.macho wideArray
 compiler.edit.modules equal
+compiler.edit.native branchSpace
 compiler.edit.native compareImmediate
 compiler.edit.native parameterRegister
 compiler.edit.nodekey bucket

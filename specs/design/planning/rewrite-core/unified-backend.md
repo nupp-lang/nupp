@@ -3155,7 +3155,21 @@ numeric instructions, so their source contains no binary string literals.
 | --- | ---: | ---: | ---: |
 | Reader | 15 | 7,052 | 7,452 |
 | Reader with span adapter | 27 | 14,700 | 15,713 |
+| File runtime with both relocation tables | 32 | 15,952 | 16,940 |
 | Publisher | 20 | 13,760 | 14,040 |
+
+The [file runtime](../../../../src/compiler/edit/fileruntime.nupp)
+returns the standalone instructions as bytes. A separate decision
+maps a one-based symbol number to a static UTF-8 name. The compiler
+accepts one `i64` parameter and requires a string literal at each
+return. A numeric caller fails checking if an edit changes its
+callee to return text.
+
+Both the standalone reader and the adapter enumerate relocations
+by zero-based row. Each pair holds the patch offset and the symbol
+number. The [signed reader probe](../../../../bench/first-edit/fileread.nupp)
+reassembles overlapping windows of instructions and links those
+bytes with the names and relocation pairs it read from native code.
 
 The [tests](../../../../tests/compiler/ir/filewriters.nupp) check the
 original instruction digests and reader call offsets. The
@@ -3171,20 +3185,20 @@ The publisher remains outside the editor and linker dependency graph.
 
 ### Editor and linker coverage
 
-With the object writer on `70b92d2c6`, the
+With the file runtime on `be7d3eee1`, the
 [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 75 of 138 module roots after capture, including 8 roots
+accepts 77 of 138 module roots after capture, including 8 roots
 with no machine code. Only the keyword root compiles unchanged.
 The two filesystem imports of the seed clone routine appear as
 external edges. They are outside the compiler root count and do not
 receive stub implementations. The typed object adapter remains in
 the count. Its arrays of strings and call records still need the seed.
 
-Compiling the accepted roots together selects 213 functions once.
-Their bodies occupy 87,248 bytes on ARM64 and 92,394 bytes on x64.
-Compiling each root separately produces 262 distinct variants,
-totaling 108,836 bytes on ARM64 and 114,735 bytes on x64.
-The original source contains 854 named functions. Neither the editor
+Compiling the accepted roots together selects 222 functions once.
+Their bodies occupy 90,508 bytes on ARM64 and 95,712 bytes on x64.
+Compiling each root separately produces 277 distinct variants,
+totaling 118,812 bytes on ARM64 and 125,471 bytes on x64.
+The original source contains 853 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

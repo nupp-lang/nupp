@@ -623,10 +623,14 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             byteSpan, arrayMask = textInput, 1
             textInput, textResult = nil, false
         end
-        if textInput and #params ~= 1 and not (resultType and #params == 2 and c.token.text == "return")
-            or textResult and not textInput
-        then
+        if textInput and #params ~= 1 and not (resultType and #params == 2 and c.token.text == "return") then
             reject(text, fn.at, "expected a single string parameter and an i64, boolean or string result")
+        end
+        if textResult
+            and not textInput
+            and (#params ~= 1 or arrayMask ~= 0 or boolMask ~= 0 or parameterTypes or optionalResult)
+        then
+            reject(text, fn.at, "expected one i64 parameter for a static string decision")
         end
         if borrowedMap
             and (suspended or pairResult or optionalResult or booleanResult or textResult or arrayResult or resultType)
@@ -685,7 +689,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 body = predicates.parse(c, edges, params, boolMask, textInput)
             end
         else
-            if not textInput then
+            if not textInput and not textResult then
                 structured, complete = statements.sequence(c, layouts, inputs, actions, builder, 0, arrayPredicate)
             end
             if nilResult and not complete then
@@ -894,7 +898,12 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 or (wide or optionalResult and not byteSpan and not arrayResult) and d.structured
             then
                 requireScalarGraph(d)
-            elseif wide or booleanResult and not arrayPredicate or textInput or optionalResult and not byteSpan then
+            elseif wide
+                or booleanResult and not arrayPredicate
+                or textInput
+                or textResult
+                or optionalResult and not byteSpan
+            then
                 requireDecision(d)
             end
         end
