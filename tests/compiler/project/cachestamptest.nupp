@@ -1075,10 +1075,8 @@ local twice = {}
 end
 return twice
 ]],
-        [
-            "src/user.nupp"
-        ] = [[
-local twice = require("twice")
+        ["src/user.nupp"] = [[
+import twice
 const FOUR = twice.of(2)
 export function value(): integer return FOUR end
 ]],

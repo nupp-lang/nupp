@@ -98,7 +98,7 @@ return {
 ]]
 
 export const MAIN: any = [[
-local greet = require("app.greet")
+import app.greet
 print(greet.hello("world"))
 
 local embedded = require("nupp.embedded") as {[string]: string}

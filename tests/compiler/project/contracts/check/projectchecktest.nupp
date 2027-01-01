@@ -84,9 +84,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        [
-            "src/main.nupp"
-        ] = table.concat({"local lib = require(\"lib\")", "local value: number = lib.answer()", "return value",}, "\n"),
+        ["src/main.nupp"] = table.concat({"import lib", "local value: number = lib.answer()", "return value",}, "\n"),
         ["src/lib.nupp"] = libV1,
     })
 
@@ -330,9 +328,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        [
-            "src/main.nupp"
-        ] = table.concat({"local lib = require(\"lib\")", "local value: number = lib.answer()", "return value",}, "\n"),
+        ["src/main.nupp"] = table.concat({"import lib", "local value: number = lib.answer()", "return value",}, "\n"),
         [
             "src/lib.nupp"
         ] = table.concat(
@@ -416,11 +412,10 @@ function M.checkOfACycleAnswersAlikeInEveryOrderAndFromTheCache(): nil
             .. "    return given > MAX and native.ready()\nend\n",
             [
                 "src/native.nupp"
-            ] = "const graph = require(\"graph\")\n"
-            .. "export function ready(): boolean\n    return graph.limit() > 0\nend\n",
+            ] = "import graph\n" .. "export function ready(): boolean\n    return graph.limit() > 0\nend\n",
             [
                 "src/graph.nupp"
-            ] = "const calls = require(\"calls\")\nexport const MAX = calls.MAX\n"
+            ] = "import calls\nexport const MAX = calls.MAX\n"
             .. "export function limit(): integer\n    return MAX\nend\n",
         }
     end
@@ -536,14 +531,7 @@ return {
         [
             "src/reader.nupp"
         ] = table.concat(
-            {
-                "local provider = require(\"provider\")",
-                "",
-                "export function value(): integer",
-                "    return provider.point().x",
-                "end",
-                "",
-            },
+            {"import provider", "", "export function value(): integer", "    return provider.point().x", "end", "",},
             "\n"
         ),
         ["src/provider.nupp"] = provider,
@@ -577,14 +565,7 @@ return {
     files[
         "src/reader.nupp"
     ] = table.concat(
-        {
-            "local provider = require(\"provider\")",
-            "",
-            "export function value(): integer",
-            "    return " .. read,
-            "end",
-            "",
-        },
+        {"import provider", "", "export function value(): integer", "    return " .. read, "end", "",},
         "\n"
     )
     local dir = tempProject(files)
@@ -644,7 +625,7 @@ function M.aFieldRenameTwoRecordsDownRechecksTheModuleThatReadsIt(): nil
             "src/provider.nupp"
         ] = table.concat(
             {
-                "local shapes = require(\"shapes\")",
+                "import shapes",
                 "",
                 "export record Holder",
                 "    p: shapes.Point",

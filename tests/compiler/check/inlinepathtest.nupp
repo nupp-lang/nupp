@@ -302,7 +302,7 @@ end
 
 function M.leavesTypesReachedThroughAnExplicitBinding(): nil
     withUserModules(function(env)
-        local source = "local files = require(\"app.files\")\nlocal value: files.Reader = nil as any\nreturn value\n"
+        local source = "import app.files\nlocal value: files.Reader = nil as any\nreturn value\n"
         assert(#diagnostics(source, env) == 0)
     end)
 end

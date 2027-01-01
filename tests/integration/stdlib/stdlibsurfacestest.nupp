@@ -102,8 +102,8 @@ end
 function M.compilerProvidedPureLibraries(): nil
     runClean(
         [[
-      local io = require("io")
-      local bytes = require("bytes")
+      import io
+      import bytes
       local buffer = bytes.Buffer.create("hello")
       do
           local writer = buffer:reset():writer()
@@ -186,7 +186,7 @@ end
 function M.bitsetOperatorsAgreeWithCountedSets(): nil
     runClean(
         [[
-        local bytes = require("bytes")
+        import bytes
         local left, right = bytes.Bitset(), bytes.Bitset()
         for _, key in ipairs({0, 31, 32, 1023}) do
             left:set(key)
@@ -326,8 +326,8 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
     assertClean(
         table.concat(
             {
-                "const http = require(\"io.http\")",
-                "const io = require(\"io\")",
+                "import io.http",
+                "import io",
                 "const uri = require(\"io\")",
                 "const process = require(\"io\")",
                 "do local client = http.Client.create() end",
@@ -342,7 +342,7 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
             "\n"
         )
     )
-    assert.eq((diagsOf(table.concat({"const http = require(\"io.http\")", "http.client()",}, "\n"))), "NUPP2004:2")
+    assert.eq((diagsOf(table.concat({"import io.http", "http.client()",}, "\n"))), "NUPP2004:2")
     assert.eq(
         (diagsOf(table.concat({"const process = require(\"io\")", "process.new({args = {\"true\"}})",}, "\n"))),
         "NUPP2004:2"

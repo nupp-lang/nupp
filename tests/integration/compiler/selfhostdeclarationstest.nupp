@@ -364,7 +364,7 @@ end
 -- that dispatches on `kind` is checked against the vocabulary rather than
 -- trusted with it: reading a field belonging to another kind is an error.
 function M.perKindNodesAreADiscriminatedUnion(): nil
-    local cstModule = "local cst = require(\"nupp.compiler.syntax.cst\")\n"
+    local cstModule = "import nupp.compiler.syntax.cst\n"
     assert.eq(
         selfhostcheck.diagsOf(
             cstModule .. table.concat(

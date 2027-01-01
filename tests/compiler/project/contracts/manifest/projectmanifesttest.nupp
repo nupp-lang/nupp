@@ -121,7 +121,7 @@ function M.workspaceChecksReuseDependencyInterfaces(): nil
             writeWorkspaceFile(
                 fs.join(a, "src/a.nupp"),
                 [[
-local b = require("b")
+import b
 export function value(): integer
     return b.value()
 end
@@ -130,7 +130,7 @@ end
             writeWorkspaceFile(
                 fs.join(b, "src/b.nupp"),
                 [[
-local c = require("c")
+import c
 export function value(): integer
     return c.value()
 end

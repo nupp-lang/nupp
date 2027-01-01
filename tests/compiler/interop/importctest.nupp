@@ -741,20 +741,16 @@ function M.consumerTypechecksAgainstImport(): nil
 
     local clean, cleanDiags = diagsOf(
         table.concat(
-            {
-                "local mini = require(\"mini\")",
-                "local n: number = mini.mini_add(1, 2)",
-                "local cap: number = mini.MINI_MAX",
-            },
+            {"import mini", "local n: number = mini.mini_add(1, 2)", "local cap: number = mini.MINI_MAX",},
             "\n"
         )
     )
     assert(clean == "", "consumer should check cleanly: " .. (cleanDiags[1] and cleanDiags[1].message or ""))
 
-    local bad = diagsOf(table.concat({"local mini = require(\"mini\")", "mini.mini_add(\"x\", 2)",}, "\n"))
+    local bad = diagsOf(table.concat({"import mini", "mini.mini_add(\"x\", 2)",}, "\n"))
     assert(bad == "NUPP2006:2", "argument mismatch caught: " .. bad)
 
-    local typo = diagsOf(table.concat({"local mini = require(\"mini\")", "mini.mini_addd(1, 2)",}, "\n"))
+    local typo = diagsOf(table.concat({"import mini", "mini.mini_addd(1, 2)",}, "\n"))
     assert(typo == "NUPP2004:2", "typo caught: " .. typo)
 
     loader("tests.helpers.scratchdir").remove(dir)

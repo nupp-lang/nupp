@@ -1,4 +1,4 @@
-local events = require("events")
+import events
 
 @derive(events.event)
 local record Damage

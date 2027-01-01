@@ -173,7 +173,7 @@ end
 
 function M.wasmViewsLowerThroughTheOpaqueCheckedSurface(): nil
     local source = [[
-local span = require("bytes.span")
+import bytes.span
 local array = table.Array
 local struct Sample
    value: float
@@ -550,33 +550,23 @@ end
 
 function M.moduleRequireTyped(): nil
     assertClean(
-        table.concat(
-            {
-                "local geom = require(\"fixtures.geom\")",
-                "local p = geom.make(1, 2)",
-                "local d: number = geom.dist2(p)",
-            },
-            "\n"
-        )
+        table.concat({"import fixtures.geom", "local p = geom.make(1, 2)", "local d: number = geom.dist2(p)",}, "\n")
     )
-    assert.eq(
-        (diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.make(\"a\", 2)",}, "\n"))),
-        "NUPP2006:2"
-    )
-    assert.eq((diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.nope()",}, "\n"))), "NUPP2004:2")
+    assert.eq((diagsOf(table.concat({"import fixtures.geom", "geom.make(\"a\", 2)",}, "\n"))), "NUPP2006:2")
+    assert.eq((diagsOf(table.concat({"import fixtures.geom", "geom.nope()",}, "\n"))), "NUPP2004:2")
 end
 
 function M.moduleRequiresCheckedCBinding(): nil
     assertClean(
         [[
-local clib = require("fixtures.clib")
+import fixtures.clib
 local length = clib.length
 local direct: uint64 = clib.length("Nupp")
 local aliased: uint64 = length("Nupp")
 ]]
     )
-    assert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.length(42)")), "NUPP2006:2")
-    assert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.strlen(\"hi\")")), "NUPP2004:2")
+    assert.eq((diagsOf("import fixtures.clib\nclib.length(42)")), "NUPP2006:2")
+    assert.eq((diagsOf("import fixtures.clib\nclib.strlen(\"hi\")")), "NUPP2004:2")
 end
 
 function M.anUnresolvedModuleIsUnknown(): nil

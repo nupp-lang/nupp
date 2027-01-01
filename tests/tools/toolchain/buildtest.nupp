@@ -223,8 +223,8 @@ return resource
         [
             "main.nupp"
         ] = [[
-local handles = require("handles")
-local tables = require("tables")
+import handles
+import tables
 local function open(): affine(handles.Handle, handles.release)
     return handles.Handle(id = 1)
 end
@@ -281,7 +281,7 @@ function M.sourceInterfacesPreservePropertyCapabilities(): nil
             "main.nupp"
         ] = table.concat(
             {
-                "local cell = require(\"cell\")",
+                "import cell",
                 "cell.value = 42",
                 "local value: string = cell.value",
                 "cell[\"answer\"] = 42",

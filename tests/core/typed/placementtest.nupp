@@ -157,7 +157,7 @@ end
 function M.aRecordWithARestorePolicyIsCollectedWhereverItGoes(): nil
     local found = proofs(
         [[
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 export record Meter
     name: string
 end

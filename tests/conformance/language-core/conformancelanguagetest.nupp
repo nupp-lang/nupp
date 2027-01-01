@@ -637,7 +637,7 @@ return shared.name
 
 conformance.case("language-core#regions", "a region's root is borrowed from it", function(): nil
     local source = [[
-local region = require("region")
+import region
 local record Level
     name: string
 end

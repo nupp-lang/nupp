@@ -37,7 +37,7 @@ function M.constructionKeepsStoredCallbacksAndOmitsMethods(): nil
     local result = run(
         "runtimereflectiontest.constructionKeepsStoredCallbacksAndOmitsMethods",
         [[
-local events = require("events")
+import events
 @derive(events.event)
 local record Action
     callback: function(): integer

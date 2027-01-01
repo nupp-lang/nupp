@@ -2582,7 +2582,7 @@ function M.constModuleMembersProjectTheirOriginalAliasContracts(): nil
         [
             "src/facade.nupp"
         ] = [[
-local implementation = require("private.implementation")
+import private.implementation
 local api = {}
 const api.make = implementation.make
 const api._secret = implementation.make
@@ -3683,7 +3683,7 @@ end
 -- into the declaration's callable-first order. The reference prints the call.
 function M.literalComptimeShapesDocumentTheirActualMemberTypes(): nil
     local source = [[
-const types = require("types")
+import types
 @comptime
 local function Handle(F: type): type
     if types.kind(F) ~= "function" then
@@ -4375,10 +4375,8 @@ end
 
 function M.privateExportTablesDoNotPublishTypesOnMatchingPublicRoots(): nil
     local byName = aliasModel({
-        [
-            "src/widget/init.nupp"
-        ] = [[
-local model = require("widget.internal.model")
+        ["src/widget/init.nupp"] = [[
+import widget.internal.model
 --- A visible value.
 export type Value = model.Value
 ]],
@@ -4418,7 +4416,7 @@ function M.aModuleAliasNamesATargetTheSiteAlreadyDocuments(): nil
             "src/game/init.nupp"
         ] = table.concat(
             {
-                "local phasevalues = require(\"game.phasevalues\")",
+                "import game.phasevalues",
                 "",
                 "--- The ordered frame phase constants.",
                 "export const phases = phasevalues",
@@ -6751,8 +6749,8 @@ function M.publicAliasesRenameTheDeclarationHoweverItWasSpelled(): nil
         [
             "src/package/init.nupp"
         ] = [[
-const model = require("package.internal.model")
-const declared = require("package.internal.declared")
+import package.internal.model
+import package.internal.declared
 --- The transform recorded last frame.
 export const PreviousTransform2D = model.PreviousTransform2DComponent
 --- One typed range.
@@ -6761,7 +6759,7 @@ export type Buffer = declared.Range
         [
             "src/package/internal/model.nupp"
         ] = [[
-const components = require("package.components")
+import package.components
 --- A transform.
 export record PreviousTransform2D
     --- Horizontal offset.
@@ -6858,7 +6856,7 @@ function M.publicAliasSignaturesUseTheirExportedTypeProvenance(): nil
         [
             "src/package/init.nupp"
         ] = [[
-const model = require("package.internal.model")
+import package.internal.model
 const {type Reader} = require("package.internal.messages")
 export type Stream<T> = Reader<T>
 export type Envelope = model.Request
@@ -6867,13 +6865,13 @@ export const read = model.read
 export const submitted = model.Submitted
 ]],
         ["src/client.nupp"] = [[
-const model = require("package.internal.model")
+import package.internal.model
 export const fetch = model.read
 ]],
         [
             "src/package/internal/model.nupp"
         ] = [[
-const messages = require("package.internal.messages")
+import package.internal.messages
 const {type Reader} = require("package.internal.messages")
 export record Envelope
     value: string
@@ -6948,7 +6946,7 @@ function M.indexedProviderAliasesKeepTheirDeclaredFunctionContracts(): nil
         [
             "src/api/init.nupp"
         ] = [[
-const contract = require("api.contract")
+import api.contract
 const implementation = require("api.internal.selected")
 export type Resource = contract.Resource
 export function direct(): contract.Resource
@@ -7217,7 +7215,7 @@ end
         [
             "src/implementation.nupp"
         ] = [[@!internal
-local shared = require("shared")
+import shared
 local implementation = {}
 record implementation.Reader
     @private state: integer
@@ -7250,9 +7248,9 @@ return implementation
         [
             "src/api.nupp"
         ] = [[
-local implementation = require("implementation")
-local shared = require("shared")
-local errors = require("errors")
+import implementation
+import shared
+import errors
 --- An I/O failure.
 export type Error = errors.Error
 --- A recursive alias.
@@ -7582,10 +7580,8 @@ end
 
 function M.generatedConstructorsUsePublicAliasPaths(): nil
     local dir = tempProject({
-        [
-            "src/package/init.nupp"
-        ] = [[
-const model = require("package.internal.model")
+        ["src/package/init.nupp"] = [[
+import package.internal.model
 export type Options = model.Settings
 ]],
         ["src/package/internal/model.nupp"] = [[
@@ -7680,7 +7676,7 @@ end
         [
             "src/http/internal/facade.nupp"
         ] = [[
-local contracts = require("http.internal.contracts")
+import http.internal.contracts
 export type Client = contracts.Client
 export type Options = contracts.Options
 ]],

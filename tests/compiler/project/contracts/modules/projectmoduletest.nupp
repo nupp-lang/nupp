@@ -30,7 +30,7 @@ export function late(): integer
 end
 ]],
         ["u.nupp"] = [[
-const m = require("m")
+import m
 export function g(): integer
     return m.K + m.f()
 end
@@ -79,7 +79,7 @@ function M.recheckingACarriedModuleKeepsItsTypes(): nil
         .. "    return bus:count() == 0 and \"empty\" or \"full\"\nend\n",
         [
             "main.nupp"
-        ] = "const events = require(\"events\")\nconst latebus = require(\"latebus\")\n\n"
+        ] = "import events\nimport latebus\n\n"
         .. "const bus: events.MessageBus<integer> = events.MessageBus()\nprint(latebus.make(bus))\n",
     }
     local dir = tempProject(files)

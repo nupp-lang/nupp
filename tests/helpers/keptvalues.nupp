@@ -18,7 +18,7 @@ const OBJECT_BYTES = 16
 --- kept.
 export const SOURCE = (
     [[
-local bench = require("debug.bench")
+import debug.bench
 
 local record Pair
     left: integer
