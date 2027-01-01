@@ -1682,16 +1682,33 @@ local function kept(root: string, path: string, source: string): FilePlan?
     )
 end
 
---- The share of a package's modules this run plans, from `NUPP_MIGRATE_SHARD`
---- as `2/7`: which of how many, or 0 and 0 for all of them.
-local function shard(): (integer, integer)
-    local which, of = (os.getenv("NUPP_MIGRATE_SHARD") or ""):match("^(%d+)/(%d+)$")
-    local count = whole10(of)
-    if not which or count < 1 then
-        return 0, 0
+--- What `NUPP_MIGRATE_SHARD` holds, without the blanks a shell may leave
+--- around it; nil when it is unset or empty.
+local function shardAsked(): string?
+    local asked = (os.getenv("NUPP_MIGRATE_SHARD") or ""):match("^%s*(.-)%s*$")
+    if asked == nil or asked == "" then
+        return nil
     end
 
-    return whole10(which) % count, count
+    return asked
+end
+
+--- The share of a package's modules this run plans, from `NUPP_MIGRATE_SHARD`
+--- as `2/7`: which of how many, or 0 and 0 for all of them. A value that is
+--- not a share answers why, since reading it as "all of them" would plan and
+--- write the whole package from a run that was asked for a part.
+local function shard(): (integer, integer, string?)
+    local asked = shardAsked()
+    if asked == nil then
+        return 0, 0, nil
+    end
+    local which, of = (asked as string):match("^(%d+)/(%d+)$")
+    local count = whole10(of)
+    if not which or count < 1 then
+        return 0, 0, ("NUPP_MIGRATE_SHARD is `%s`, not a share such as 2/7"):format(asked as string)
+    end
+
+    return whole10(which) % count, count, nil
 end
 
 --- The modules a package's migration covers: every one under its root, whether
@@ -1799,7 +1816,10 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
         ), nil
     end
     local files: {FilePlan} = {}
-    local shardIndex, shardCount = shard()
+    local shardIndex, shardCount, shardProblem = shard()
+    if shardProblem then
+        return nil, shardProblem, compiler.diagnostic.about(manifestPath, "NUPP0001", shardProblem as string)
+    end
     local started = os.time()
     local index: integer = 0
     for _, path in ipairs(ownModules(env, root)) do
@@ -1864,6 +1884,10 @@ end
 ---
 --- @return nil, or the path that could not be written and why
 export function write(plan: PackagePlan): (string?, string?)
+    -- A run that plans a share never writes, whatever it was handed.
+    if shardAsked() ~= nil then
+        return plan.manifestPath, "NUPP_MIGRATE_SHARD is set, and a run that plans a share writes nothing"
+    end
     for _, file in ipairs(plan.files) do
         if file.text ~= file.source then
             local wrote, err = fs.writeFile(file.path, file.text)
