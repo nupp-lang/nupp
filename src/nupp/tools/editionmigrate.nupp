@@ -1454,11 +1454,19 @@ local function planText(source: string, path: string, env: any, inside: boolean)
         end
     end)
     if not inside then
-        local heldStep = moveHeld(path, source, again.root, function(value: string): FilePlan?
-            return (planText(value, path, env, true))
-        end, function(offset: integer): integer
-            return origin(offset, steps)
-        end, flags, rewrites)
+        local heldStep = moveHeld(
+            path,
+            source,
+            again.root,
+            function(value: string): FilePlan?
+                return (planText(value, path, env, true))
+            end,
+            function(offset: integer): integer
+                return origin(offset, steps)
+            end,
+            flags,
+            rewrites
+        )
         if #heldStep > 0 then
             text, heldStep = applied(text, heldStep)
             steps[#steps + 1] = heldStep
@@ -1570,10 +1578,9 @@ end
 --- Keep `plan` for a later run: its counts, each rewrite and flag on a line, then
 --- the source it was planned from and the text it becomes.
 local function keep(root: string, plan: FilePlan): nil
-    local lines: {string} = {
-        KEPT_HEADER,
-        ("%d %d %d %d"):format(#plan.source, #plan.text, #plan.rewrites, #plan.flagged),
-    }
+    local lines: {
+        string
+    } = {KEPT_HEADER, ("%d %d %d %d"):format(#plan.source, #plan.text, #plan.rewrites, #plan.flagged),}
     for _, rewrite in ipairs(plan.rewrites) do
         lines[#lines + 1] = ("%s\t%d\t%d"):format(rewrite.rule, rewrite.line, rewrite.col)
     end
@@ -1582,14 +1589,9 @@ local function keep(root: string, plan: FilePlan): nil
         local message = (tostring(flag.diagnostic.message):gsub("[\r\n]", " "))
         lines[
             #lines + 1
-        ] = ("%s\t%d\t%d\t%d\t%d\t%s"):format(
-            flag.rule,
-            flag.line,
-            flag.col,
-            span and span.offset or 0,
-            span and span.length or 0,
-            message
-        )
+        ] = (
+            "%s\t%d\t%d\t%d\t%d\t%s"
+        ):format(flag.rule, flag.line, flag.col, span and span.offset or 0, span and span.length or 0, message)
     end
     fs.mkdir(fs.join(root, "build"))
     fs.mkdir(fs.join(root, KEPT))
