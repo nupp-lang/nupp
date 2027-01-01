@@ -285,11 +285,11 @@ end
 --- Packed representation of a dynamic shared span.
 local record SpanImpl<T> is span.Span<T>
     @readonly storagekind: "packed" = "packed"
-    @private @readonly anchor: any
-    @private @readonly pointer: const T[?] borrows (anchor)
-    @private @readonly offset: integer
+    @readonly _anchor: any
+    @readonly _pointer: const T[?] borrows (anchor)
+    @readonly _offset: integer
     @readonly count: integer
-    @private @readonly elementBytes: integer?
+    @readonly _elementBytes: integer?
 end
 
 --- Returns an element after checking the one-based index.
@@ -340,11 +340,11 @@ end
 --- The sole runtime representation of a fixed shared span.
 local record FixedSpanImpl<T, const N: integer> is span.FixedSpan<T, N>
     @readonly storagekind: "packed" = "packed"
-    @private @readonly anchor: any
-    @private @readonly pointer: const T[?] borrows (anchor)
-    @private @readonly offset: integer
+    @readonly _anchor: any
+    @readonly _pointer: const T[?] borrows (anchor)
+    @readonly _offset: integer
     @readonly count: N
-    @private @readonly elementBytes: integer?
+    @readonly _elementBytes: integer?
 end
 
 function FixedSpanImpl.get(self, index: integer): T
@@ -385,7 +385,7 @@ end
 --- relate to their anchor.
 --- @export
 record span.WriteSplit<T, const Layout: string = "packed">
-    @private @readonly anchor: any
+    @readonly _anchor: any
 
     --- The first `mid` elements, writable independently of `right`.
     @readonly left: span.WriteSpan<T, Layout> borrows (anchor)
@@ -521,10 +521,10 @@ end
 
 --- The regions `chunks` divides a writer of any layout into.
 local record WriteChunksImpl<T, const Layout: string = "packed"> is span.WriteChunks<T, Layout>
-    @private @readonly anchor: any
-    @private @readonly rows: span.WriteSpan<T, Layout> borrows (anchor)
-    @private @readonly size: integer
-    @private @readonly total: integer
+    @readonly _anchor: any
+    @readonly _rows: span.WriteSpan<T, Layout> borrows (anchor)
+    @readonly _size: integer
+    @readonly _total: integer
     @readonly count: integer
 end
 
@@ -549,11 +549,11 @@ end
 --- The sole runtime representation of a dynamic writable span.
 local record WriteSpanImpl<T> is span.WriteSpan<T>
     @readonly storagekind: "packed" = "packed"
-    @private @readonly anchor: any
-    @private @readonly pointer: T[?] borrows (anchor)
-    @private @readonly offset: integer
+    @readonly _anchor: any
+    @readonly _pointer: T[?] borrows (anchor)
+    @readonly _offset: integer
     @readonly count: integer
-    @private @readonly elementBytes: integer?
+    @readonly _elementBytes: integer?
 
 end
 
@@ -699,11 +699,11 @@ end
 --- The sole runtime representation of a fixed writable span.
 local record FixedWriteSpanImpl<T, const N: integer> is span.FixedWriteSpan<T, N>
     @readonly storagekind: "packed" = "packed"
-    @private @readonly anchor: any
-    @private @readonly pointer: T[?] borrows (anchor)
-    @private @readonly offset: integer
+    @readonly _anchor: any
+    @readonly _pointer: T[?] borrows (anchor)
+    @readonly _offset: integer
     @readonly count: N
-    @private @readonly elementBytes: integer?
+    @readonly _elementBytes: integer?
 end
 
 function FixedWriteSpanImpl.getMut(exclusive self, index: integer): T* borrows (self)
@@ -1060,11 +1060,11 @@ end
 
 local record ColumnSpanImpl<T> is span.Span<T, "columnar">
     @readonly storagekind: "columnar" = "columnar"
-    @private @readonly anchor: any
-    @private @readonly element: ctype<T>
-    @private @readonly layout: internal.layout.Layout
-    @private @readonly columns: {any}
-    @private @readonly offset: integer
+    @readonly _anchor: any
+    @readonly _element: ctype<T>
+    @readonly _layout: internal.layout.Layout
+    @readonly _columns: {any}
+    @readonly _offset: integer
     @readonly count: integer
 end
 
@@ -1115,11 +1115,11 @@ end
 
 local record ColumnWriteSpanImpl<T> is span.WriteSpan<T, "columnar">
     @readonly storagekind: "columnar" = "columnar"
-    @private @readonly anchor: any
-    @private @readonly element: ctype<T>
-    @private @readonly layout: internal.layout.Layout
-    @private @readonly columns: {any}
-    @private @readonly offset: integer
+    @readonly _anchor: any
+    @readonly _element: ctype<T>
+    @readonly _layout: internal.layout.Layout
+    @readonly _columns: {any}
+    @readonly _offset: integer
     @readonly count: integer
 end
 

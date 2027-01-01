@@ -85,7 +85,7 @@ end
 --- @field id says which base it is: the same for the same graph
 export record Base
     @readonly id: string
-    @private graph: Graph
+    _graph: Graph
 end
 
 local function fail(message: string): never

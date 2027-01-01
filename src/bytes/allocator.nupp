@@ -44,8 +44,8 @@ end
 local record SystemBlock is contract.Block
     @readonly size: integer
     @readonly alignment: integer
-    @private _owner: any
-    @private _pointer: uint8[?]?
+    _owner: any
+    _pointer: uint8[?]?
 end
 
 function SystemBlock.read(borrows self): span.Span<uint8> borrows (self)
@@ -121,9 +121,9 @@ end
 local record ArenaBlock is contract.Block
     @readonly size: integer
     @readonly alignment: integer
-    @private _state: ArenaState
-    @private _page: Page?
-    @private @readonly _offset: integer
+    _state: ArenaState
+    _page: Page?
+    @readonly _offset: integer
 end
 
 function ArenaBlock.read(borrows self): span.Span<uint8> borrows (self)
@@ -167,10 +167,10 @@ local function pageFor(state: ArenaState, count: integer, alignment: integer): (
 end
 
 export record Arena is contract.Allocator
-    @private @readonly _state: ArenaState
-    @private @readonly _backing: Allocator
-    @private @readonly _pageSize: integer
-    @private @readonly _finalizer: any
+    @readonly _state: ArenaState
+    @readonly _backing: Allocator
+    @readonly _pageSize: integer
+    @readonly _finalizer: any
 end
 
 function Arena.allocate(self, count: integer, alignment: integer): Block
@@ -252,8 +252,8 @@ export function arena(pageSize: integer?, allocator: Allocator?): Arena
 end
 
 local record RequestLimit is contract.Allocator
-    @private @readonly _backing: Allocator
-    @private @readonly _maximum: integer
+    @readonly _backing: Allocator
+    @readonly _maximum: integer
 end
 
 function RequestLimit.allocate(self, count: integer, alignment: integer): Block

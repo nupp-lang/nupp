@@ -7,8 +7,8 @@ local allocateStorage = table.Array.bytes as @nosuspend function(count: integer)
 local record Block is allocator.Block
     @readonly size: integer
     @readonly alignment: integer
-    @private data: table.Array<uint8>
-    @private counters: allocator.Counters
+    _data: table.Array<uint8>
+    _counters: allocator.Counters
 end
 
 function Block.read(borrows self): span.Span<uint8> borrows (self)

@@ -169,9 +169,9 @@ local record Entry
     value: unknown
 end
 local record Scope
-    @private entries: {[unknown]: Entry} = {}
-    @private count: integer = 0
-    @private active: integer = 0
+    _entries: {[unknown]: Entry} = {}
+    _count: integer = 0
+    _active: integer = 0
 end
 
 function Scope.clear(self): nil

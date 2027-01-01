@@ -4,16 +4,16 @@ import nupp.serde.internal.structure
 
 --- A typed field of a [](Layout).
 export record Slot<V is own.Copyable>
-    @private @readonly owner: table
-    @private @readonly position: integer
-    @private @readonly valueType: (function(value: V): V)?
+    @readonly _owner: table
+    @readonly _position: integer
+    @readonly _valueType: (function(value: V): V)?
 end
 
 --- One record of a [](Layout), read and written through its slots.
 export record IndexedValue
-    @private @readonly owner: table
-    @private @readonly values: {[integer]: unknown} = {}
-    @private @readonly present: {[integer]: boolean} = {}
+    @readonly _owner: table
+    @readonly _values: {[integer]: unknown} = {}
+    @readonly _present: {[integer]: boolean} = {}
 end
 
 --- Returns whether a slot holds a value, explicit null included.
@@ -228,11 +228,11 @@ export interface Layout<M is internal.value.Member>
 end
 
 local record Mapping<M is internal.value.Member> is Layout<M>
-    @private @readonly member: M
-    @private @readonly owner: table = {}
-    @private @readonly fields: {structure.Field<IndexedValue, Builder, M>} = {}
-    @private @readonly defaults: {[integer]: function(): unknown} = {}
-    @private selected: internal.value.Binding<IndexedValue>?
+    @readonly _member: M
+    @readonly _owner: table = {}
+    @readonly _fields: {structure.Field<IndexedValue, Builder, M>} = {}
+    @readonly _defaults: {[integer]: function(): unknown} = {}
+    _selected: internal.value.Binding<IndexedValue>?
 end
 
 function Mapping.define<V is own.Copyable>(

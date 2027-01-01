@@ -33,7 +33,7 @@ export record DigestFormat
     --- Fixed output size in bytes.
     @readonly digestsize: integer
 
-    @private implementation: digestprovider.Algorithm
+    _implementation: digestprovider.Algorithm
 end
 
 --- Creates independent owned state for this algorithm.

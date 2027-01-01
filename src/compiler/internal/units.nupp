@@ -20,7 +20,7 @@ local type Diagnostics = diagnosticsMod.Diagnostics
 
 --- The checked type of the imports a unit takes. Made by `compiler.imports`.
 export record Interfaces<I>
-    @private contract: string
+    _contract: string
 end
 
 --- Why no unit was made.
@@ -68,7 +68,7 @@ export record Unit<T, I>
     --- The warnings and notes. A unit has no errors.
     diagnostics: Diagnostics
 
-    @private key: string
+    _key: string
 end
 
 --- Runs the source in a fresh instance and returns its value: an expression's or

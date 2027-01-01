@@ -47,7 +47,7 @@ export record Element
     --- Child elements and text, in document order.
     @readonly nodes: {Element | string}
 
-    @private @readonly resolved: boolean
+    @readonly _resolved: boolean
 end
 
 function Element.check(self, space: string?): nil

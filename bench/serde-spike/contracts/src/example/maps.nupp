@@ -52,9 +52,9 @@ function Read.apply(
 end
 
 export record Map<M is serde.Member>
-    @private @readonly member: M
-    @private @readonly emit: Entries<M>
-    @private @readonly consume: Read<M>
+    @readonly _member: M
+    @readonly _emit: Entries<M>
+    @readonly _consume: Read<M>
 end
 
 function Map.write(self, borrows value: {[integer]: string}, exclusive writer: serde.Writer<M>): nil

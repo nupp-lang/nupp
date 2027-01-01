@@ -305,8 +305,8 @@ local function adoptHost(saved: any, mode: restorepolicies.Mode): RestoreReport?
 end
 
 export record PreparedVm is own.Closeable
-    @private _state: State
-    @private _candidate: Lane?
+    _state: State
+    _candidate: Lane?
 end
 
 function PreparedVm.close(takes self): nil
@@ -327,7 +327,7 @@ function PreparedVm.report(borrows self): RestoreReport?
 end
 
 export record Game is own.Closeable, restorepolicies.Capturable
-    @private _state: State
+    _state: State
 end
 
 function Game.start(checkpoint: string, mode: restorepolicies.Mode, again: (function({string}): string)?): affine(Game)
@@ -467,8 +467,8 @@ end
 --- A game's recorded captures, put together away from the game: on any thread, and
 --- while the game goes on.
 export record Recording
-    @private _chain: snapshotchain.Chain
-    @private _saved: {[string]: any}?
+    _chain: snapshotchain.Chain
+    _saved: {[string]: any}?
 end
 
 --- One that has no capture yet.

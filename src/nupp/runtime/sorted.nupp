@@ -218,7 +218,7 @@ end
 
 --- What a loop over a `SortedMap` steps. The loop may change values and take keys out.
 export record Entries<K, V> is Steps<K, V>
-    @private cursor: Cursor
+    _cursor: Cursor
 end
 
 function Entries.__next(self): (K?, V)
@@ -233,7 +233,7 @@ end
 
 --- What a loop over a `SortedSet` steps. The loop may take elements out.
 export record Elements<T> is set.Steps<T>
-    @private cursor: Cursor
+    _cursor: Cursor
 end
 
 function Elements.__next(self): T?
@@ -247,7 +247,7 @@ end
 
 --- A map that keeps its keys in their own order.
 export record SortedMap<K, V> is Map<K, V>, Ordered
-    @private runs: Runs
+    _runs: Runs
 end
 
 --- An empty map.
@@ -299,7 +299,7 @@ end
 
 --- A set that keeps its elements in their own order.
 export record SortedSet<T> is Set<T>, Ordered
-    @private runs: Runs
+    _runs: Runs
 end
 
 --- An empty set.

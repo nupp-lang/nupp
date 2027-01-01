@@ -8,7 +8,7 @@ export record Shape
     @readonly kind: string
     @readonly traits: serde.document.Document
     @readonly definition: serde.document.Document
-    @private @readonly members: {Member} = {}
+    @readonly _members: {Member} = {}
 end
 
 function Shape.member(self, name: string): Member?
@@ -43,7 +43,7 @@ function Member.trait(self, id: string): serde.document.Document?
 end
 
 export record Model
-    @private @readonly shapes: {[string]: Shape}
+    @readonly _shapes: {[string]: Shape}
 end
 
 function Model.shape(self, id: string): Shape

@@ -22,11 +22,11 @@ local fromContents: function<D>(
 ): document.Document
 
 export record Output<M is internal.value.Member> is aggregate.Writer<M>
-    @private @readonly frames: {Frame} = {}
-    @private @readonly source: internal.value.Context?
-    @private @readonly depth: integer = 0
-    @private result: document.Document?
-    @private closed: boolean = false
+    @readonly _frames: {Frame} = {}
+    @readonly _source: internal.value.Context?
+    @readonly _depth: integer = 0
+    _result: document.Document?
+    _closed: boolean = false
 end
 
 function Output.live(self): nil

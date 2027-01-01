@@ -332,9 +332,9 @@ end
 
 -- The C memory one parse holds: the parser and the input it reads.
 local record ParserMemory is own.Closeable
-    @private parser: voidptr? = nil
-    @private initialized: boolean = false
-    @private input: voidptr? = nil
+    _parser: voidptr? = nil
+    _initialized: boolean = false
+    _input: voidptr? = nil
 end
 
 function ParserMemory.close(takes self): nil
@@ -414,9 +414,9 @@ end
 
 -- The C memory one emit holds: the emitter and the sink it writes into.
 local record EmitterMemory is own.Closeable
-    @private emitter: voidptr? = nil
-    @private initialized: boolean = false
-    @private sink: voidptr? = nil
+    _emitter: voidptr? = nil
+    _initialized: boolean = false
+    _sink: voidptr? = nil
 end
 
 function EmitterMemory.close(takes self): nil
@@ -437,7 +437,7 @@ end
 --- Writes events through libyaml's emitter, for as long as the [](emit) that
 --- made it runs.
 export record Emitter
-    @private handle: voidptr? = nil
+    _handle: voidptr? = nil
 end
 
 function Emitter.send(self, event: Event): nil

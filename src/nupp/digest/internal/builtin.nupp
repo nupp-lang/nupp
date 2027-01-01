@@ -17,7 +17,7 @@ import nupp.digest.internal.words
 import nupp.digest.internal.digestprovider
 
 local record State is digestprovider.State
-    @private value: streaming.Hasher
+    _value: streaming.Hasher
 end
 
 function State.updatestring(exclusive self, bytes: string): nil

@@ -13,8 +13,8 @@ import nupp.serde.internal.value.{Direction}
 
 --- One direction's build for one key.
 export record Slot
-    @private state: "initializing" | "ready" | "failed" = "initializing"
-    @private value: unknown
+    _state: "initializing" | "ready" | "failed" = "initializing"
+    _value: unknown
 end
 
 local record Entry
@@ -25,14 +25,14 @@ end
 
 --- A bounded cache keyed by identity, with a slot per direction.
 export record Memo
-    @private @readonly label: string
-    @private @readonly capacity: integer
-    @private entries: {[unknown]: Entry} = {}
-    @private count: integer = 0
-    @private clock: integer = 0
-    @private active: integer = 0
-    @private lastKey: unknown = nil
-    @private lastEntry: Entry? = nil
+    @readonly _label: string
+    @readonly _capacity: integer
+    _entries: {[unknown]: Entry} = {}
+    _count: integer = 0
+    _clock: integer = 0
+    _active: integer = 0
+    _lastKey: unknown = nil
+    _lastEntry: Entry? = nil
 end
 
 --- Returns whether a build for a key and direction finished, and what it

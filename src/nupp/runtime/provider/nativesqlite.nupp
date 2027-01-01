@@ -48,10 +48,10 @@ local type Bound = {
 }
 
 local record Statement is contracts.Statement
-    @private handle: sqlitecodec.Statement
-    @private sql: string
-    @private database: any
-    @private bound: {[integer]: Bound}
+    _handle: sqlitecodec.Statement
+    _sql: string
+    _database: any
+    _bound: {[integer]: Bound}
 end
 
 function Statement.close(takes self): nil
@@ -144,9 +144,9 @@ function Statement.column(self, index: integer): contracts.Column?
 end
 
 local record Database is contracts.Database
-    @private handle: sqlitecodec.Database
-    @private path: string
-    @private readonly: boolean
+    _handle: sqlitecodec.Database
+    _path: string
+    _readonly: boolean
 end
 
 function Database.close(takes self): nil

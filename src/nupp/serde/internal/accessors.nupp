@@ -238,7 +238,7 @@ export record Field
     --- Whether the declaration gives the field a default.
     @readonly hasdefault: boolean
 
-    @private @readonly owner: table
+    @readonly _owner: table
 end
 
 --- A parameter of a declaration's constructor, as an access lists it.
@@ -259,7 +259,7 @@ export record Parameter
     --- Whether construction may finish with the parameter unset.
     @readonly optional: boolean
 
-    @private @readonly owner: table
+    @readonly _owner: table
 end
 
 --- Collects constructor arguments for one value of a declaration.
@@ -267,12 +267,12 @@ end
 --- [](serde.Access.begin) opens one and
 --- [](serde.Access.finish) takes it.
 export record Builder<T is own.Copyable> is own.Closeable
-    @private @readonly owner: table
-    @private @readonly info: types.reflect.Info
-    @private values: {unknown}
-    @private present: {[integer]: boolean}
-    @private closed: boolean = false
-    @private @readonly _type: (function(value: T): T)?
+    @readonly _owner: table
+    @readonly _info: types.reflect.Info
+    _values: {unknown}
+    _present: {[integer]: boolean}
+    _closed: boolean = false
+    @readonly _type: (function(value: T): T)?
 end
 
 --- Sets one constructor argument.
@@ -326,14 +326,14 @@ export record Access<T is own.Copyable>
     --- needs a factory; `constructionerror` then says why.
     @readonly parameters: const{Parameter}
 
-    @private @readonly owner: table
-    @private @readonly target: Type<T>
-    @private @readonly defaults: {[string]: unknown}
-    @private @readonly constructorIndex: integer?
-    @private @readonly constructionProblem: string?
-    @private @readonly accessible: {[integer]: boolean}
-    @private @readonly nestedCache: {[integer]: Access<unknown>}
-    @private @readonly _type: (function(value: T): T)?
+    @readonly _owner: table
+    @readonly _target: Type<T>
+    @readonly _defaults: {[string]: unknown}
+    @readonly _constructorIndex: integer?
+    @readonly _constructionProblem: string?
+    @readonly _accessible: {[integer]: boolean}
+    @readonly _nestedCache: {[integer]: Access<unknown>}
+    @readonly _type: (function(value: T): T)?
 end
 
 --- Reads a field of a value, borrowed from it.

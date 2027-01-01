@@ -47,17 +47,17 @@ export record Document
     --- applies.
     @readonly kind: internal.value.Kind
 
-    @private @readonly text: string?
-    @private @readonly flag: boolean?
-    @private @readonly time: internal.value.Timestamp?
-    @private @readonly integerValue: internal.value.Integer?
-    @private @readonly decimalValue: internal.value.Decimal?
-    @private @readonly floatValue: internal.value.Float?
-    @private @readonly atomValue: internal.value.Atom?
-    @private @readonly entries: {MapEntry}?
-    @private @readonly elements: {Document}
-    @private @readonly fields: {Entry}
-    @private @readonly source: internal.value.Context?
+    @readonly _text: string?
+    @readonly _flag: boolean?
+    @readonly _time: internal.value.Timestamp?
+    @readonly _integerValue: internal.value.Integer?
+    @readonly _decimalValue: internal.value.Decimal?
+    @readonly _floatValue: internal.value.Float?
+    @readonly _atomValue: internal.value.Atom?
+    @readonly _entries: {MapEntry}?
+    @readonly _elements: {Document}
+    @readonly _fields: {Entry}
+    @readonly _source: internal.value.Context?
 end
 
 --- Returns how many values the document holds directly.

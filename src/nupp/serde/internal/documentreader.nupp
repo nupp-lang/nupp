@@ -4,10 +4,10 @@ import nupp.serde.internal
 import nupp.serde.internal.document
 
 export record Reader is internal.value.DocumentReader, own.Closeable
-    @private @readonly value: document.Document
-    @private @readonly source: internal.value.Context?
-    @private used: boolean
-    @private expired: boolean
+    @readonly _value: document.Document
+    @readonly _source: internal.value.Context?
+    _used: boolean
+    _expired: boolean
 end
 
 --- Drops the reader, after which every read raises.

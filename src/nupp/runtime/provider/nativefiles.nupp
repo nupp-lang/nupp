@@ -84,8 +84,8 @@ end
 
 export record File is io.Reader, io.Writer
 
-    @private _handle: integer
-    @private _closed: boolean
+    _handle: integer
+    _closed: boolean
     close: @nosuspend function(takes self: File): nil
 end
 
@@ -244,9 +244,9 @@ export const fileRestore = restorepolicies.policy<File, FileState>({
 })
 
 export record TemporaryPath is own.Closeable
-    @private _text: string
-    @private _directory: boolean
-    @private _closed: boolean
+    _text: string
+    _directory: boolean
+    _closed: boolean
 
     metamethod __tostring: function(borrows self: TemporaryPath): string
     close: @nosuspend function(takes self: TemporaryPath): nil

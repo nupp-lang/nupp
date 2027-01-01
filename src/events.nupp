@@ -182,18 +182,18 @@ end
 -- Private observer registrations and reusable storage for one bus.
 local record State<A>
 
-    @private byAddress: {[A]: {[integer]: any}}
+    _byAddress: {[A]: {[integer]: any}}
 
     count: integer
 
-    @private depth: integer
-    @private pending: boolean
-    @private dirty: {[A]: boolean}
-    @private detached: {any}
-    @private freeLists: {any}
-    @private freeMaps: {any}
-    @private allocators: {[integer]: any}
-    @private ownedArenas: {any}
+    _depth: integer
+    _pending: boolean
+    _dirty: {[A]: boolean}
+    _detached: {any}
+    _freeLists: {any}
+    _freeMaps: {any}
+    _allocators: {[integer]: any}
+    _ownedArenas: {any}
 end
 
 function State.constructor(self)
@@ -213,7 +213,7 @@ end
 --- @export
 export record MessageBus<A>
 
-    @private state: State<A>
+    _state: State<A>
 
     observe: function<E is Emittable>(
         exclusive self: MessageBus<A>,

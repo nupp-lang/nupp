@@ -96,12 +96,12 @@ local function field(qualified: string, role: "attribute" | "element", bindings:
 end
 
 export record Reader
-    @private @readonly input: string
-    @private position: integer
-    @private frames: {Frame}
-    @private pendingEnd: boolean
-    @private roots: integer
-    @private events: integer
+    @readonly _input: string
+    _position: integer
+    _frames: {Frame}
+    _pendingEnd: boolean
+    _roots: integer
+    _events: integer
 end
 
 function Reader.space(self): nil

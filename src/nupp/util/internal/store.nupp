@@ -141,7 +141,7 @@ function Store.create(): Store
 end
 
 local record Bag is Store
-    @private values: {[integer]: any}
+    _values: {[integer]: any}
 end
 
 --- Creates an empty store.

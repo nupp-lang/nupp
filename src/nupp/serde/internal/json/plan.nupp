@@ -73,12 +73,12 @@ end
 
 export record Plan<M is value.Member>
     @readonly description: value.Description<M>
-    @private @readonly names: {[string]: M}
-    @private @readonly keys: {[M]: values.EncodedString}
-    @private @readonly wireNames: {[M]: string}
-    @private @readonly omittedNames: {[string]: boolean}
-    @private @readonly actions: {[M]: Selection}
-    @private @readonly children: {[M]: Plan<M>}
+    @readonly _names: {[string]: M}
+    @readonly _keys: {[M]: values.EncodedString}
+    @readonly _wireNames: {[M]: string}
+    @readonly _omittedNames: {[string]: boolean}
+    @readonly _actions: {[M]: Selection}
+    @readonly _children: {[M]: Plan<M>}
 end
 
 function Plan.member(self, name: string): M?

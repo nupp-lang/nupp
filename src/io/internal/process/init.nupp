@@ -142,12 +142,12 @@ local closeFile: function(borrows self: Process): (boolean?, string?, integer?)
 --- Borrowing the record through `asreader` keeps a single owner and makes its lifetime
 --- a question about Nupp values, which the checker can answer.
 export record Reader is nupp.io.Reader
-    @private owner: any
-    @private handle: any
-    @private closed: boolean
-    @private eof: boolean
-    @private pending: string
-    @private unread: function(self: Reader, bytes: string): nil
+    _owner: any
+    _handle: any
+    _closed: boolean
+    _eof: boolean
+    _pending: string
+    _unread: function(self: Reader, bytes: string): nil
 end
 
 --- Whether the far end has finished and every byte it sent has been taken,
@@ -300,19 +300,19 @@ end
 --- three pipes cannot afford to wait for. The completion-oriented `write` remains the
 --- ordinary `io.Writer` operation; `offer` is concrete and additional.
 export record Writer is nupp.io.Writer
-    @private owner: any
-    @private handle: any
-    @private closed: boolean
+    _owner: any
+    _handle: any
+    _closed: boolean
 
     --- Whether the far end has gone, which is not the same as this end being shut.
     --- `closed` means the platform has released this stream; `gone` means nobody is
     --- reading the far end any more. A broken pipe sets only `gone`, because this end
     --- is still ours to close.
-    @private gone: boolean
+    _gone: boolean
 
-    @private filepending: string
-    @private filemode: string
-    @private filesize: integer
+    _filepending: string
+    _filemode: string
+    _filesize: integer
 end
 
 --- Whether the far end has gone, so that no amount of waiting will deliver another
@@ -739,7 +739,7 @@ export record Process is io.File, own.Affine<self._drop>
     --- The interface implemented by process transports.
     type Provider = contracts.Provider
 
-    @private state: Child
+    _state: Child
 
     --- Operating-system process identifier.
     pid: integer
@@ -753,7 +753,7 @@ export record Process is io.File, own.Affine<self._drop>
     --- Its standard error, when it was piped.
     stderr: Reader?
 
-    @private _drop: function(takes self: Process): nil
+    _drop: function(takes self: Process): nil
 end
 
 --- Borrows stdout through the shared byte-reader contract.

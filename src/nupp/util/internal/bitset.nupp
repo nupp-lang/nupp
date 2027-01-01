@@ -50,23 +50,23 @@ end
 export record Bitset is Set<integer>
     --- Zero-based words, lowest bit first. Every word from `used` up to
     --- `capacity` is zero, which is the invariant every word loop relies on.
-    @private words: uint32[?]
+    _words: uint32[?]
 
     --- Words allocated.
-    @private capacity: integer
+    _capacity: integer
 
     --- An upper bound on the words that may hold a set bit: every word at or
     --- above it is zero. Deliberately not the exact high-water mark, because
     --- keeping that exact costs a backwards scan on every clear and every
     --- intersection.
-    @private used: integer
+    _used: integer
 
     --- The last resolved population, meaningful only when `stale` is false.
-    @private population: integer
+    _population: integer
 
     --- Whether `population` needs recomputing. Set algebra marks it rather than
     --- updating the count for each word when most callers never read it.
-    @private stale: boolean
+    _stale: boolean
 end
 
 --- Creates an empty set.

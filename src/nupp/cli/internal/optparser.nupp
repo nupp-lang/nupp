@@ -53,17 +53,17 @@ end
 
 --- An incremental command-line option parser.
 export record OptParser
-    @private argv: {string}
-    @private config: OptParserConfig
-    @private nextIndex: integer
-    @private literal: boolean
-    @private currentKind: TokenKind?
-    @private currentKey: string?
-    @private currentValue: string?
-    @private currentRaw: string?
-    @private currentIndex: integer
-    @private currentAttached: boolean
-    @private currentPattern: boolean
+    _argv: {string}
+    _config: OptParserConfig
+    _nextIndex: integer
+    _literal: boolean
+    _currentKind: TokenKind?
+    _currentKey: string?
+    _currentValue: string?
+    _currentRaw: string?
+    _currentIndex: integer
+    _currentAttached: boolean
+    _currentPattern: boolean
 end
 
 --- Advances to the next token and returns its kind, or a syntax error.

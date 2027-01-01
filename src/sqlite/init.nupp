@@ -362,8 +362,8 @@ end
 --- Parameters are numbered from one, as SQLite numbers them, and so are
 --- columns, as a sequence is.
 export record Statement is own.Closeable
-    @private handle: contracts.Statement?
-    @private guard: Guard
+    _handle: contracts.Statement?
+    _guard: Guard
 
     --- The SQL text it was prepared from.
     @readonly sql: string
@@ -494,9 +494,9 @@ end
 
 --- The statement a loop over rows holds, finalized when the loop ends.
 export record Rows is own.Closeable
-    @private handle: contracts.Statement?
-    @private guard: Guard
-    @private names: {string}
+    _handle: contracts.Statement?
+    _guard: Guard
+    _names: {string}
 end
 
 --- Finalizes the statement.
@@ -577,8 +577,8 @@ end
 --- An open connection. It closes at the end of its scope, or by
 --- [](Connection.close).
 export record Connection is own.Closeable
-    @private handle: contracts.Database?
-    @private guard: Guard
+    _handle: contracts.Database?
+    _guard: Guard
 end
 
 --- Closes it. SQLite's connection is released once every statement

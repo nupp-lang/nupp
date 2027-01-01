@@ -245,14 +245,14 @@ end
 -- checked aliases and the closed/failed guards also protect erased callers.
 -- Only the stream the loaded library's layout selects is ever initialized.
 export record State is own.Closeable
-    @private wide: ZStream
-    @private narrow: ZStreamLLP64
-    @private llp64: boolean
-    @private encoding: boolean
-    @private closed: boolean = false
-    @private failed: boolean = false
-    @private finishing: boolean = false
-    @private ended: boolean = false
+    _wide: ZStream
+    _narrow: ZStreamLLP64
+    _llp64: boolean
+    _encoding: boolean
+    _closed: boolean = false
+    _failed: boolean = false
+    _finishing: boolean = false
+    _ended: boolean = false
 end
 
 function State.close(takes self): nil

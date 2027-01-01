@@ -168,11 +168,11 @@ export type JSONEncodable = contracts.JSONEncodable
 export type Writer = contracts.Writer
 
 local record WriterImpl is Writer
-    @private raw: any
+    _raw: any
 
     -- The caller's buffer, when the writer appends to one; held so the borrow is
     -- visible.
-    @private @readonly anchor: any
+    @readonly _anchor: any
 end
 
 function WriterImpl.startarray(exclusive self): Writer borrows (self)

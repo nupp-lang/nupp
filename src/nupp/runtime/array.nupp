@@ -63,8 +63,8 @@ end
 
 --- What a loop over an array steps: the index of each element, and the element.
 export record Steps<T>
-    @private array: Array<T>
-    @private at: integer
+    _array: Array<T>
+    _at: integer
 end
 
 function Steps.__next(self): (integer?, T?)
@@ -82,10 +82,10 @@ export record Array<T>
     -- The elements, from 1, and nil past the last. Those of a struct type are kept side
     -- by side in storage of exactly `count` of them, which is read as a list is and
     -- gives a copy of what it holds.
-    @private items: {T}
-    @private count: integer
+    _items: {T}
+    _count: integer
     -- Whether `items` is such storage.
-    @private inline: boolean
+    _inline: boolean
 end
 
 --- An empty array for `count` elements to be pushed into.

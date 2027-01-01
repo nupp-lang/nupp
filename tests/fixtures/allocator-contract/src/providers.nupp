@@ -58,8 +58,8 @@ local destroyStorage = table.Array.destroy as @nosuspend function(takes owner: t
 local record CountedBlock is allocator.Block
     @readonly size: integer
     @readonly alignment: integer
-    @private data: table.Array<uint8>
-    @private counters: Counters
+    _data: table.Array<uint8>
+    _counters: Counters
 end
 
 function CountedBlock.read(borrows self): span.Span<uint8> borrows (self)
@@ -76,7 +76,7 @@ function CountedBlock.close(takes self): nil
 end
 
 local record CountingAllocator is allocator.Allocator
-    @private counters: Counters
+    _counters: Counters
 end
 
 function CountingAllocator.allocate(self, count: integer, alignment: integer): allocator.Block

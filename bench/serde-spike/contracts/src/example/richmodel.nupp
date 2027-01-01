@@ -31,9 +31,9 @@ function Child.describe(self, direction: serde.Direction): serde.Description<Mem
 end
 
 export record Choice
-    @private @readonly text: string?
-    @private @readonly field: serde.WireField?
-    @private @readonly payload: serde.document.Document?
+    @readonly _text: string?
+    @readonly _field: serde.WireField?
+    @readonly _payload: serde.document.Document?
 end
 
 function Choice.unknownField(self): serde.WireField?
@@ -129,9 +129,9 @@ function PacketStorage.finish(self, state: State<Packet>): Packet
 end
 
 export record Indexed
-    @private @readonly notePresence: serde.Presence = "absent"
-    @private @readonly owner: table
-    @private @readonly slots: {
+    @readonly _notePresence: serde.Presence = "absent"
+    @readonly _owner: table
+    @readonly _slots: {
         [integer]: string | serde.Timestamp | serde.document.Document | Labels | Indexed | Choice
     }
 end
@@ -237,25 +237,25 @@ function IndexedStorage.finish(self, state: State<Indexed>): Indexed
 end
 
 export record Model
-    @private @readonly root: serde.Description<Member>
-    @private @readonly id: Member
-    @private @readonly created: Member
-    @private @readonly note: Member
-    @private @readonly document: Member
-    @private @readonly labels: Member
-    @private @readonly next: Member
-    @private @readonly choice: Member
-    @private @readonly choiceValue: Member
-    @private @readonly mapping: maps.Map<Member>
-    @private @readonly owner: table
+    @readonly _root: serde.Description<Member>
+    @readonly _id: Member
+    @readonly _created: Member
+    @readonly _note: Member
+    @readonly _document: Member
+    @readonly _labels: Member
+    @readonly _next: Member
+    @readonly _choice: Member
+    @readonly _choiceValue: Member
+    @readonly _mapping: maps.Map<Member>
+    @readonly _owner: table
 end
 
 export const schemaContext = types.Key<Model>()
 export const memberContext = types.Key<string>()
 
 export record ModelDocument
-    @private @readonly model: Model
-    @private @readonly state: State<ModelDocument>
+    @readonly _model: Model
+    @readonly _state: State<ModelDocument>
 end
 
 function ModelDocument.schema(self): Model

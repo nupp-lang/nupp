@@ -163,10 +163,10 @@ local function unsignedWordAt(words: {uint32}, index: integer): uint32
 end
 
 local record Sha256 is Hasher
-    @private state: {int32}
-    @private tail: string
-    @private length: {uint32}
-    @private schedule: {int32}
+    _state: {int32}
+    _tail: string
+    _length: {uint32}
+    _schedule: {int32}
 end
 
 function Sha256.constructor(self)
@@ -362,8 +362,8 @@ local function xorPad(key: string, pad: integer): string
 end
 
 local record Hmac is Hasher
-    @private inner: Sha256
-    @private outerPad: string
+    _inner: Sha256
+    _outerPad: string
 end
 
 function Hmac.constructor(self, key: string)

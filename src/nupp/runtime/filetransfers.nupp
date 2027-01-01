@@ -698,8 +698,8 @@ export function copy(from: string, to: string): (boolean, string?)
 end
 
 local record Temporary is own.Closeable
-    @private _path: string
-    @private _active: boolean
+    _path: string
+    _active: boolean
     close: @nosuspend function(takes self: Temporary): nil
 end
 

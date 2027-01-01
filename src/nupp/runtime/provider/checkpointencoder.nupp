@@ -218,10 +218,10 @@ end
 --- A checkpoint's captures, each of what changed since the last
 --- (nupp.runtime.core.guestsnapshotrecord). An instance has one recording at a time.
 export record Recording
-    @private _options: plaincodec.Options
-    @private _classifier: plaincodec.Classifier
-    @private _learned: Learned
-    @private _schemas: {string}
+    _options: plaincodec.Options
+    _classifier: plaincodec.Classifier
+    _learned: Learned
+    _schemas: {string}
 end
 
 --- A recording of the graph under `value`.

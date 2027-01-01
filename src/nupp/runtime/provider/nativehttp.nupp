@@ -382,19 +382,19 @@ end
 --- ```
 record http.Body is io.Reader
 
-    @private _client: BodyClient
-    @private _transfer: NativeTransfer
-    @private _closed: boolean
-    @private _reading: boolean
+    _client: BodyClient
+    _transfer: NativeTransfer
+    _closed: boolean
+    _reading: boolean
 
-    @private _next: function(self: http.Body, count: integer): (string?, string?)
+    _next: function(self: http.Body, count: integer): (string?, string?)
 
     --- Cancels whatever is still being produced and marks the body closed.
     ---
     --- The half of `close` that does not consume the owner, which is what the
     --- response's own teardown runs.
     --- @param self this body
-    @private release: function(self: http.Body): nil
+    _release: function(self: http.Body): nil
 
     drop: @nosuspend function(takes self: http.Body): nil
 end
@@ -635,12 +635,12 @@ record http.Response is contracts.Response
     --- The response's bytes, owned by this response.
     body: http.Body
 
-    @private _packed: string
-    @private _values: {[string]: {string}}?
-    @private _headers: {[string]: string}?
-    @private _closed: boolean
+    _packed: string
+    _values: {[string]: {string}}?
+    _headers: {[string]: string}?
+    _closed: boolean
 
-    @private _decode: function(self: http.Response): nil
+    _decode: function(self: http.Response): nil
     drop: @nosuspend function(takes self: http.Response): nil
 end
 
@@ -797,15 +797,15 @@ end
 --- A client is worth keeping: connections, the TLS session cache and the default
 --- headers all live on it, so one client per program beats one per request.
 record http.Client is BodyClient, contracts.Client
-    @private _native: NativeClient
-    @private _options: any
-    @private _source: suspension.Source?
-    @private _sourceUsers: integer
-    @private _closed: boolean
+    _native: NativeClient
+    _options: any
+    _source: suspension.Source?
+    _sourceUsers: integer
+    _closed: boolean
 
-    @private _retainSource: function(self: http.Client, context: suspension.Context): nil
+    _retainSource: function(self: http.Client, context: suspension.Context): nil
 
-    @private _releaseSource: function(self: http.Client): nil
+    _releaseSource: function(self: http.Client): nil
 end
 
 --- Opens a connection pool.

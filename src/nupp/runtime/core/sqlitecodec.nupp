@@ -257,7 +257,7 @@ end
 
 --- A prepared statement, finalized when it is closed or dropped.
 export record Statement is own.Closeable
-    @private handle: voidptr?
+    _handle: voidptr?
 end
 
 function Statement.close(takes self): nil
@@ -387,7 +387,7 @@ end
 --- An open connection, closed when it is closed or dropped. A statement still
 --- prepared on it keeps SQLite's connection until the statement is finalized.
 export record Database is own.Closeable
-    @private handle: voidptr?
+    _handle: voidptr?
 end
 
 function Database.close(takes self): nil

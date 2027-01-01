@@ -29,27 +29,27 @@ export type Keeper = {
 
 --- What one computation's answer needs kept.
 export record Claim
-    @private revisions: {any}
+    _revisions: {any}
 
     -- How many answers and readers keep it, and how many claims use it.
-    @private kept: integer
-    @private used: integer
+    _kept: integer
+    _used: integer
 
     -- Whether its revisions hold all that its answer hands out.
-    @private whole: boolean
+    _whole: boolean
 
     -- The claims this one uses.
-    @private uses: {[Claim]: boolean}
+    _uses: {[Claim]: boolean}
 
     -- The claim this one was joined to.
-    @private joined: Claim?
-    @private released: boolean
+    _joined: Claim?
+    _released: boolean
 end
 
 --- Every claim a session has made.
 export record Book
     keeper: Keeper
-    @private listed: {Claim}
+    _listed: {Claim}
 
     --- How many claims stand, for tests and tooling.
     standing: integer

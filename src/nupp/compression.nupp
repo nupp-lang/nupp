@@ -222,10 +222,10 @@ export interface CompressionWriter is io.Writer
 end
 
 local record Writer is CompressionWriter
-    @private state: affine(contracts.Encoder)
-    @private destination: affine(io.Writer)
-    @private output: uint8[?]
-    @private capacity: integer
+    _state: affine(contracts.Encoder)
+    _destination: affine(io.Writer)
+    _output: uint8[?]
+    _capacity: integer
 
 end
 
@@ -390,18 +390,18 @@ local function makeWriter(
 end
 
 local record Reader is io.Reader
-    @private state: affine(contracts.Decoder)
-    @private source: affine(io.Reader)
-    @private input: uint8[?]
-    @private capacity: integer
-    @private inputAt: integer
-    @private inputLength: integer
-    @private inputTotal: integer
-    @private outputTotal: integer
-    @private maxOutputBytes: integer?
-    @private maxExpansionRatio: number?
-    @private streamFinished: boolean
-    @private ended: boolean
+    _state: affine(contracts.Decoder)
+    _source: affine(io.Reader)
+    _input: uint8[?]
+    _capacity: integer
+    _inputAt: integer
+    _inputLength: integer
+    _inputTotal: integer
+    _outputTotal: integer
+    _maxOutputBytes: integer?
+    _maxExpansionRatio: number?
+    _streamFinished: boolean
+    _ended: boolean
 end
 
 local refill: function(borrows self: Reader): (boolean?, string?)
@@ -615,7 +615,7 @@ export record CompressionFormat
     --- Canonical format name.
     @readonly name: string
 
-    @private implementation: contracts.Format
+    _implementation: contracts.Format
 end
 
 --- Wraps and owns a reader, validating the stream before EOF.

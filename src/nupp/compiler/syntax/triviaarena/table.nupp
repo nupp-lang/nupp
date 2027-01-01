@@ -6,7 +6,7 @@ const STRIDE = 5
 local record TableArena
     @readonly source: string
     count: integer
-    @private words: {integer}
+    _words: {integer}
 end
 
 function TableArena.append(self, kind: integer, offset: integer, length: integer, line: integer, col: integer): integer

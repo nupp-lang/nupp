@@ -18,9 +18,9 @@ local function validKey(key: any): boolean
 end
 
 local record HashSet<T> is Set<T>
-    @private hash: Hash<T>
-    @private buckets: Buckets<T>
-    @private count: integer
+    _hash: Hash<T>
+    _buckets: Buckets<T>
+    _count: integer
 end
 
 function HashSet.__contains(self, member: T): boolean

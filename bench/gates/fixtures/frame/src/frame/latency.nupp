@@ -30,7 +30,7 @@ export record Latency
 
     largest: integer
 
-    @private counts: {[integer]: integer}
+    _counts: {[integer]: integer}
 end
 
 function Latency.constructor(self)

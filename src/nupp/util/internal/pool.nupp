@@ -51,20 +51,20 @@ end
 --- @export
 export record Pool<T>
 
-    @private @readonly witness: any
-    @private @readonly growth: integer
-    @private @readonly backend: any
+    @readonly _witness: any
+    @readonly _growth: integer
+    @readonly _backend: any
 
     --- How many instances the pool retains, including live leases.
     @readonly capacity: integer
 
-    @private available: {T}
-    @private values: {T}
-    @private freecount: integer
-    @private livecount: integer
-    @private usedcount: integer
-    @private pagecount: integer
-    @private leases: table
+    _available: {T}
+    _values: {T}
+    _freecount: integer
+    _livecount: integer
+    _usedcount: integer
+    _pagecount: integer
+    _leases: table
 end
 
 function Pool.constructor(self, witness: Type<T>, size: integer?)

@@ -20,7 +20,7 @@ export record ChecksumFormat
     --- Number of meaningful checksum bits, from one through 64.
     @readonly width: integer
 
-    @private implementation: checksumprovider.Algorithm
+    _implementation: checksumprovider.Algorithm
 end
 
 --- Creates independent owned state for this algorithm.
@@ -44,9 +44,9 @@ function ChecksumFormat.compute(self, borrows bytes: string | Span<uint8>): uint
 end
 
 local record Context is Checksum
-    @private state: affine(checksumprovider.State)
-    @private name: string
-    @private bits: integer
+    _state: affine(checksumprovider.State)
+    _name: string
+    _bits: integer
 end
 
 function Context.algorithm(self): string

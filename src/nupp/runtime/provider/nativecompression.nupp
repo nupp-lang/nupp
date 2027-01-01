@@ -71,19 +71,19 @@ local function advance(
 end
 
 local record Encoder is contracts.Encoder
-    @private state: compressioncodec.State
-    @private ended: boolean = false
+    _state: compressioncodec.State
+    _ended: boolean = false
     -- Flushed bytes not yet handed to the caller, and how many of them were.
-    @private staged: string = ""
-    @private delivered: integer = 0
+    _staged: string = ""
+    _delivered: integer = 0
 
     -- Hands out staged flush bytes, answering how many it wrote and whether
     -- any are left. Until all are delivered every call only delivers them.
-    @private deliver: function(exclusive self: Encoder, exclusive output: span.ByteWriteSpan): (integer, boolean)
+    _deliver: function(exclusive self: Encoder, exclusive output: span.ByteWriteSpan): (integer, boolean)
 
     -- Delivers staged bytes, then steps with `flush` into the remaining room
     -- until the input is taken, the output is full, or the stream ends.
-    @private run: function(
+    _run: function(
         exclusive self: Encoder,
         borrows input: span.Span<uint8>,
         exclusive output: span.ByteWriteSpan,
@@ -203,14 +203,14 @@ function Encoder.run(
 end
 
 local record Decoder is contracts.Decoder
-    @private state: compressioncodec.State
-    @private concatenated: boolean
+    _state: compressioncodec.State
+    _concatenated: boolean
     -- The current member ended; later input starts another or is trailing.
-    @private memberEnded: boolean = false
+    _memberEnded: boolean = false
     -- A whole member has ended, so later bytes follow a complete stream
     -- rather than being part of the first one.
-    @private completedMember: boolean = false
-    @private ended: boolean = false
+    _completedMember: boolean = false
+    _ended: boolean = false
 end
 
 function Decoder.close(takes self): nil

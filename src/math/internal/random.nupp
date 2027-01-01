@@ -80,10 +80,10 @@ end
 --- Generates an independent deterministic sequence.
 --- @export
 export record Random
-    @private s0: int32
-    @private s1: int32
-    @private s2: int32
-    @private s3: int32
+    _s0: int32
+    _s1: int32
+    _s2: int32
+    _s3: int32
 end
 
 --- Creates a generator. An omitted seed uses a fixed reproducible value.

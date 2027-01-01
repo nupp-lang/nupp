@@ -101,7 +101,7 @@ const CHUNK_BYTES = 65536
 --- strings only when called, and comparisons such as [](Reader.nameis) make
 --- none.
 export record Reader
-    @private @readonly cursor: Cursor
+    @readonly _cursor: Cursor
 end
 
 --- Advances to the next token.
@@ -395,10 +395,10 @@ export type CodecOptions = {
 --- name is spelled out as the patterns that read it, so decoding makes no
 --- token objects and no tree.
 export record Codec<T is own.Copyable>
-    @private @readonly plan: internal.plan.Plan
-    @private @readonly anyroot: boolean
-    @private @readonly settings: internal.cursor.Options
-    @private @readonly _type: (function(value: T): T)?
+    @readonly _plan: internal.plan.Plan
+    @readonly _anyroot: boolean
+    @readonly _settings: internal.cursor.Options
+    @readonly _type: (function(value: T): T)?
 end
 
 --- Decodes a document.

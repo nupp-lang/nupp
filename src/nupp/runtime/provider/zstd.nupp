@@ -100,7 +100,7 @@ local function step(
 end
 
 local record Encoder is contracts.Encoder
-    @private handle: voidptr?
+    _handle: voidptr?
 end
 
 function Encoder.close(takes self): nil
@@ -134,7 +134,7 @@ function Encoder.finish(exclusive self, exclusive output: span.ByteWriteSpan): (
 end
 
 local record Decoder is contracts.Decoder
-    @private handle: voidptr?
+    _handle: voidptr?
 end
 
 function Decoder.close(takes self): nil

@@ -18,7 +18,7 @@ export record MacFormat
     --- Fixed output size in bytes.
     @readonly digestsize: integer
 
-    @private implementation: macprovider.Algorithm
+    _implementation: macprovider.Algorithm
 end
 
 --- Creates independent owned state for this algorithm.

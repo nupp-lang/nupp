@@ -19,7 +19,7 @@ cdef function nuppmarkdownsize(borrows document: voidptr): uint64 from"nuppmarkd
 cdef function nuppmarkdownfree(takes document: voidptr) from"nuppmarkdown"
 
 local record Document is own.Closeable
-    @private handle: voidptr?
+    _handle: voidptr?
 end
 
 function Document.close(takes self): nil

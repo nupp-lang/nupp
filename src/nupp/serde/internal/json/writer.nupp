@@ -33,18 +33,18 @@ local record Frame<M is internal.value.Member>
 end
 
 export record Output<M is internal.value.Member> is internal.value.Writer<M>
-    @private @readonly anchor: unknown
-    @private sink: values.Writer borrows (anchor)
-    @private @readonly factory: PolicyFactory
-    @private @readonly policy: Policy<M>
-    @private @readonly root: Plan<M>
-    @private @readonly cache: extensions.Scope?
-    @private @readonly budget: Budget
-    @private frames: {Frame<M>}
-    @private keyMode: boolean
-    @private keyCount: integer
-    @private closed: boolean
-    @private roots: integer = 0
+    @readonly _anchor: unknown
+    _sink: values.Writer borrows (anchor)
+    @readonly _factory: PolicyFactory
+    @readonly _policy: Policy<M>
+    @readonly _root: Plan<M>
+    @readonly _cache: extensions.Scope?
+    @readonly _budget: Budget
+    _frames: {Frame<M>}
+    _keyMode: boolean
+    _keyCount: integer
+    _closed: boolean
+    _roots: integer = 0
 end
 
 function Output.live(self): nil

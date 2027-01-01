@@ -28,9 +28,9 @@ export function fieldname(field: value.WireField): string
 end
 
 export record Contents is value.DocumentReader
-    @private @readonly cursor: syntax.Cursor
-    @private @readonly sourceContext: value.Context?
-    @private expired: boolean
+    @readonly _cursor: syntax.Cursor
+    @readonly _sourceContext: value.Context?
+    _expired: boolean
 end
 
 function Contents.live(self): nil
@@ -165,10 +165,10 @@ function Contents.expire(self): nil
 end
 
 export record Unknown is value.UnknownReader
-    @private @readonly cursor: syntax.Cursor
-    @private @readonly sourceContext: value.Context?
-    @private expired: boolean
-    @private used: boolean
+    @readonly _cursor: syntax.Cursor
+    @readonly _sourceContext: value.Context?
+    _expired: boolean
+    _used: boolean
 end
 
 function Unknown.live(self): nil

@@ -77,9 +77,9 @@ export function version(): uint64
 end
 
 export record Digest is own.Closeable
-    @private context: voidptr?
-    @private algorithm: voidptr?
-    @private finalized: boolean = false
+    _context: voidptr?
+    _algorithm: voidptr?
+    _finalized: boolean = false
     @readonly size: integer
 end
 
@@ -133,9 +133,9 @@ export function digest(algorithm: string): Digest
 end
 
 export record Mac is own.Closeable
-    @private context: voidptr?
-    @private algorithm: voidptr?
-    @private finalized: boolean = false
+    _context: voidptr?
+    _algorithm: voidptr?
+    _finalized: boolean = false
     @readonly size: integer
 end
 
@@ -170,7 +170,7 @@ function Mac.finish(exclusive self, exclusive output: voidptr, room: uint64): in
 end
 
 local record CString is own.Closeable
-    @private value: voidptr?
+    _value: voidptr?
 end
 
 function CString.close(takes self): nil

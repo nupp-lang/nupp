@@ -159,8 +159,8 @@ local provider: contracts.HostProvider = require("nupp.runtime.bindings.host")
 
 --- An inbound stream's delivery to a bus; close it to stop.
 export record Route
-    @private stop: function(): nil
-    @private droppedCount: function(): integer
+    _stop: function(): nil
+    _droppedCount: function(): integer
 end
 
 --- Stops delivering; messages already on their way are discarded.
@@ -374,10 +374,10 @@ export record Pump
     --- What a `start` or `poll` left the operation doing.
     type State = "parked" | "continue" | "stopped"
 
-    @private handler: suspensionContracts.Handler
-    @private active: thread?
-    @private result: boolean?
-    @private failure: any?
+    _handler: suspensionContracts.Handler
+    _active: thread?
+    _result: boolean?
+    _failure: any?
 end
 
 function Pump.constructor(self)

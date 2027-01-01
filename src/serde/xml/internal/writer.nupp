@@ -38,13 +38,13 @@ end
 
 --- A writer of escaped, well-formed XML.
 export record Writer
-    @private parts: {string}
-    @private count: integer = 0
-    @private open: {string}
-    @private pendingStart: boolean = false
-    @private sink: (function(chunk: string): nil)?
-    @private wroteRoot: boolean = false
-    @private finished: boolean = false
+    _parts: {string}
+    _count: integer = 0
+    _open: {string}
+    _pendingStart: boolean = false
+    _sink: (function(chunk: string): nil)?
+    _wroteRoot: boolean = false
+    _finished: boolean = false
 end
 
 function Writer.put(self, piece: string): nil

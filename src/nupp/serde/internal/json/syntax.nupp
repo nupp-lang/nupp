@@ -29,15 +29,15 @@ export record Mark
 end
 
 export record Cursor
-    @private @readonly input: string
-    @private position: integer
-    @private frames: {Frame}
-    @private roots: integer
-    @private tokens: integer
-    @private @readonly maxDepth: integer
-    @private @readonly maxTokens: integer
-    @private @readonly limits: Limits
-    @private closed: boolean
+    @readonly _input: string
+    _position: integer
+    _frames: {Frame}
+    _roots: integer
+    _tokens: integer
+    @readonly _maxDepth: integer
+    @readonly _maxTokens: integer
+    @readonly _limits: Limits
+    _closed: boolean
 end
 
 function Cursor.path(self): string

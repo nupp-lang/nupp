@@ -29,8 +29,8 @@ local function copyString(exclusive destination: span.ByteWriteSpan, text: strin
 end
 
 local record FileReader is bytes.Reader
-    @private @readonly anchor: any
-    @private _closed: boolean
+    @readonly _anchor: any
+    _closed: boolean
     close: @nosuspend function(takes self: FileReader): nil
 end
 
@@ -110,11 +110,11 @@ function FileReader.close(takes self: FileReader): nil
 end
 
 local record FileWriter is bytes.Writer
-    @private @readonly anchor: any
-    @private _closed: boolean
+    @readonly _anchor: any
+    _closed: boolean
 
     -- Whether this writer took the file, so closing it closes the file too.
-    @private @readonly _owns: boolean
+    @readonly _owns: boolean
     close: @nosuspend function(takes self: FileWriter): nil
 end
 

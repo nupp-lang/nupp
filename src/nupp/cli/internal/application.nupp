@@ -57,10 +57,10 @@ local PATH_VALUES: {
 
 --- A finite tree of derived command types.
 export record Application
-    @private root: Descriptor
-    @private commands: {Descriptor}
-    @private byParent: {[any]: {[string]: Descriptor}}
-    @private options: ApplicationOptions
+    _root: Descriptor
+    _commands: {Descriptor}
+    _byParent: {[any]: {[string]: Descriptor}}
+    _options: ApplicationOptions
 end
 
 --- Resolves and decodes argv, without writing output or invoking `run`.

@@ -30,8 +30,8 @@ export record View<T is own.Copyable>
     --- The binding the view reads its value through.
     @readonly binding: internal.value.Binding<T>
 
-    @private @readonly value: T
-    @private @readonly source: internal.value.Context?
+    @readonly _value: T
+    @readonly _source: internal.value.Context?
 end
 
 --- Returns the context the view carries.

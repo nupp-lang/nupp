@@ -10,8 +10,8 @@ import nupp.digest.internal.checksumprovider
 import nupp.runtime.core.crccodec
 
 local record AdlerState is checksumprovider.State
-    @private high: integer
-    @private low: integer
+    _high: integer
+    _low: integer
 end
 
 function AdlerState.update(exclusive self, borrows bytes: span.Span<uint8>): nil
@@ -29,9 +29,9 @@ function AdlerState.close(takes self): nil
 end
 
 local record CrcState is checksumprovider.State
-    @private id: integer
-    @private state: uint64
-    @private snapshot: uint64
+    _id: integer
+    _state: uint64
+    _snapshot: uint64
 end
 
 function CrcState.update(exclusive self, borrows bytes: span.Span<uint8>): nil
@@ -48,7 +48,7 @@ end
 local record Algorithm is checksumprovider.Algorithm
     @readonly name: string
     @readonly width: integer
-    @private id: integer
+    _id: integer
 end
 
 function Algorithm.create(self): checksumprovider.State

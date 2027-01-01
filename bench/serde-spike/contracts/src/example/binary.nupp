@@ -50,9 +50,9 @@ export function encode(entries: {Entry}): string
 end
 
 export record Reader
-    @private @readonly bytes: string
-    @private position: integer
-    @private count: integer
+    @readonly _bytes: string
+    _position: integer
+    _count: integer
 end
 
 function Reader.next(self): Entry?

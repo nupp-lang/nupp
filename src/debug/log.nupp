@@ -352,7 +352,7 @@ function StderrSink.close(takes self: StderrSink): nil
 end
 
 local record CallbackSink is Sink
-    @private callback: SinkCallback
+    _callback: SinkCallback
     close: @nosuspend function(takes self: CallbackSink): nil
 end
 
@@ -365,8 +365,8 @@ function CallbackSink.close(takes self: CallbackSink): nil
 end
 
 local record WriterSink is Sink
-    @private destination: affine(io.Writer)
-    @private formatter: Formatter?
+    _destination: affine(io.Writer)
+    _formatter: Formatter?
     close: @nosuspend function(takes self: WriterSink): nil
 end
 

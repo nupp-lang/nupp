@@ -14,8 +14,8 @@ end
 local record Block is bytes.allocator.Block
     @readonly size: integer
     @readonly alignment: integer
-    @private data: table.Array<uint8>
-    @private requests: Requests
+    _data: table.Array<uint8>
+    _requests: Requests
 end
 
 function Block.read(borrows self): span.Span<uint8> borrows (self)

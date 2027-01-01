@@ -27,9 +27,9 @@ function StateOwner.close(takes self): nil
 end
 
 local record Context is Digest
-    @private state: affine(digestprovider.State)
-    @private name: string
-    @private size: integer
+    _state: affine(digestprovider.State)
+    _name: string
+    _size: integer
 
 end
 

@@ -9,13 +9,13 @@ import nupp.serde.internal.json.values
 import nupp.serde.internal.json.plan.{Plan, Policy}
 
 export record Input<M is internal.value.Member> is internal.value.Reader<M>
-    @private @readonly cursor: syntax.Cursor
-    @private @readonly policy: Policy<M>
-    @private @readonly plan: Plan<M>
-    @private @readonly sourceContext: internal.value.Context?
-    @private @readonly mapKey: string?
-    @private usedKey: boolean
-    @private expired: boolean
+    @readonly _cursor: syntax.Cursor
+    @readonly _policy: Policy<M>
+    @readonly _plan: Plan<M>
+    @readonly _sourceContext: internal.value.Context?
+    @readonly _mapKey: string?
+    _usedKey: boolean
+    _expired: boolean
 end
 
 function Input.expire(self): nil

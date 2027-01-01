@@ -28,8 +28,8 @@ end
 -- Element witnesses name a representation without loading its allocator.
 -- Species queries remain ordinary values even on hosts without native storage.
 export record Scalar<T>
-    @private _elementType: T?
-    @private @readonly physical: string
+    _elementType: T?
+    @readonly _physical: string
 end
 
 --- A witness for an element the checker admits only in storage positions.
@@ -85,13 +85,13 @@ export sealed interface Array<T, const Layout: string = "packed"> is ArrayToken
 end
 
 local record ArrayImpl<T, const Kind: string> is Array<T, Kind>
-    @private pointer: T[?]
-    @private @readonly element: any
-    @private @readonly descriptor: internal.layout.Layout?
-    @private columns: {any}
-    @private allocation: any
-    @private @readonly dispose: any
-    @private closed: boolean
+    _pointer: T[?]
+    @readonly _element: any
+    @readonly _descriptor: internal.layout.Layout?
+    _columns: {any}
+    _allocation: any
+    @readonly _dispose: any
+    _closed: boolean
     @readonly count: integer
     @readonly storagekind: Kind
     @readonly fingerprint: string

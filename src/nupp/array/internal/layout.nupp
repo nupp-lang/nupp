@@ -25,7 +25,7 @@ export record FieldLayout
     --- The alignment the column starts on.
     @readonly alignment: integer
 
-    @private @readonly pointerType: any
+    @readonly _pointerType: any
 end
 
 --- A field segment for a particular element count.

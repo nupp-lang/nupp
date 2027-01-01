@@ -8,11 +8,11 @@ local record Entry<T is own.Copyable>
 end
 
 export record Cache<T is own.Copyable>
-    @private @readonly capacity: integer
-    @private @readonly entries: {[string]: Entry<T>}
-    @private size: integer
-    @private newest: Entry<T>?
-    @private oldest: Entry<T>?
+    @readonly _capacity: integer
+    @readonly _entries: {[string]: Entry<T>}
+    _size: integer
+    _newest: Entry<T>?
+    _oldest: Entry<T>?
 end
 
 function Cache.get(exclusive self, key: string): T?

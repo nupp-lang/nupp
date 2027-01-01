@@ -11,7 +11,7 @@ local function keyStep(view: any, previous: any): ((any, true) | (nil))
 end
 
 local record KeyView<K> is Set<K>
-    @private source: table
+    _source: table
 end
 
 function KeyView.__contains(self, key: K): boolean

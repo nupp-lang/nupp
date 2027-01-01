@@ -80,9 +80,9 @@ end
 
 --- What a loop over a `HashSet` steps. The loop may take elements out.
 export record Elements<T> is Steps<T>
-    @private slots: Slots
-    @private at: integer
-    @private used: integer
+    _slots: Slots
+    _at: integer
+    _used: integer
 end
 
 function Elements.__next(self): T?
@@ -97,7 +97,7 @@ end
 
 --- A set that keeps its elements in the order they were first added.
 export record HashSet<T> is Set<T>, Ordered
-    @private slots: Slots
+    _slots: Slots
 end
 
 --- An empty set.

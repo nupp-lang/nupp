@@ -270,8 +270,8 @@ end
 --- `math.f32` rounds them.
 --- @export
 export record OrderedSum<T is float32 | float64> is Reducer<T>
-    @private total: number
-    @private round: function(number): number
+    _total: number
+    _round: function(number): number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -305,9 +305,9 @@ end
 --- `math.f32` rounds them.
 --- @export
 export record PairwiseSum<T is float32 | float64> is Reducer<T>
-    @private partials: {number?}
-    @private count: integer
-    @private round: function(number): number
+    _partials: {number?}
+    _count: integer
+    _round: function(number): number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -373,8 +373,8 @@ end
 --- `math.f32` rounds them.
 --- @export
 export record AlgebraicSum<T is float32 | float64> is Reducer<T>
-    @private total: number
-    @private round: function(number): number
+    _total: number
+    _round: function(number): number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -424,9 +424,9 @@ end
 --- A `float32` reducer keeps its total and its compensation in binary32.
 --- @export
 export record CompensatedSum<T is float32 | float64> is Reducer<T>
-    @private total: number
-    @private compensation: number
-    @private round: function(number): number
+    _total: number
+    _compensation: number
+    _round: function(number): number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -467,8 +467,8 @@ end
 --- `math.f32` rounds them.
 --- @export
 export record OrderedProduct<T is float32 | float64> is Reducer<T>
-    @private total: number
-    @private round: function(number): number
+    _total: number
+    _round: function(number): number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -502,9 +502,9 @@ end
 --- `math.f32` rounds them.
 --- @export
 export record PairwiseProduct<T is float32 | float64> is Reducer<T>
-    @private partials: {number?}
-    @private count: integer
-    @private round: function(number): number
+    _partials: {number?}
+    _count: integer
+    _round: function(number): number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -567,8 +567,8 @@ end
 --- `math.f32` rounds them.
 --- @export
 export record AlgebraicProduct<T is float32 | float64> is Reducer<T>
-    @private total: number
-    @private round: function(number): number
+    _total: number
+    _round: function(number): number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -603,8 +603,8 @@ end
 --- Each product rounds before it is added.
 --- @export
 export record OrderedDot<T is float32 | float64> is Reducer<T>
-    @private total: number
-    @private round: function(number): number
+    _total: number
+    _round: function(number): number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -639,8 +639,8 @@ end
 --- Each product rounds before it joins the tree.
 --- @export
 export record PairwiseDot<T is float32 | float64> is Reducer<T>
-    @private sum: PairwiseSum<T>
-    @private round: function(number): number
+    _sum: PairwiseSum<T>
+    _round: function(number): number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -676,8 +676,8 @@ end
 --- fuse the two.
 --- @export
 export record AlgebraicDot<T is float32 | float64> is Reducer<T>
-    @private total: number
-    @private round: function(number): number
+    _total: number
+    _round: function(number): number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -830,8 +830,8 @@ end) as any
 --- to i32 or u32; i64 and u64 never pass through a double.
 --- @export
 export record WrappingSum<T is int32 | uint32 | int64 | uint64> is Reducer<T>
-    @private total: T
-    @private operation: function(T, T): T
+    _total: T
+    _operation: function(T, T): T
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -860,8 +860,8 @@ end
 
 --- @export
 export record WrappingProduct<T is int32 | uint32 | int64 | uint64> is Reducer<T>
-    @private total: T
-    @private operation: function(T, T): T
+    _total: T
+    _operation: function(T, T): T
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -890,8 +890,8 @@ end
 
 --- @export
 export record AndBits<T is int32 | uint32 | int64 | uint64> is Reducer<T>
-    @private total: T
-    @private operation: function(T, T): T
+    _total: T
+    _operation: function(T, T): T
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -920,8 +920,8 @@ end
 
 --- @export
 export record OrBits<T is int32 | uint32 | int64 | uint64> is Reducer<T>
-    @private total: T
-    @private operation: function(T, T): T
+    _total: T
+    _operation: function(T, T): T
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -950,8 +950,8 @@ end
 
 --- @export
 export record XorBits<T is int32 | uint32 | int64 | uint64> is Reducer<T>
-    @private total: T
-    @private operation: function(T, T): T
+    _total: T
+    _operation: function(T, T): T
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -1154,7 +1154,7 @@ end
 --- Whether any contribution is true; false for an empty loop.
 --- @export
 export record Any is Reducer<boolean>
-    @private total: boolean
+    _total: boolean
 end
 
 --- `active` selects the lanes of a mask that contribute, each lane's truth in lane
@@ -1189,7 +1189,7 @@ end
 --- Whether every contribution is true; true for an empty loop.
 --- @export
 export record All is Reducer<boolean>
-    @private total: boolean
+    _total: boolean
 end
 
 --- `active` selects the lanes of a mask that contribute, each lane's truth in lane
@@ -1224,7 +1224,7 @@ end
 --- Counts true contributions exactly, modulo 2^64.
 --- @export
 export record Count is Reducer<uint64>
-    @private total: uint64
+    _total: uint64
 end
 
 --- `active` selects the lanes of a mask that contribute, each lane's truth in lane
@@ -1263,7 +1263,7 @@ end
 --- An integer extremum including its initial value.
 --- @export
 export record IntegerMin<T is int32 | uint32 | int64 | uint64> is Reducer<T>
-    @private best: T
+    _best: T
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -1302,9 +1302,9 @@ end
 --- First one-based logical position of the integer extremum; zero when empty.
 --- @export
 export record IntegerArgMin<T is int32 | uint32 | int64 | uint64> is Reducer<integer>
-    @private best: T?
-    @private position: integer
-    @private count: integer
+    _best: T?
+    _position: integer
+    _count: integer
 end
 
 --- `active` selects the lanes of a vector that are candidates, in lane order, as
@@ -1347,7 +1347,7 @@ end
 --- An integer extremum including its initial value.
 --- @export
 export record IntegerMax<T is int32 | uint32 | int64 | uint64> is Reducer<T>
-    @private best: T
+    _best: T
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -1386,9 +1386,9 @@ end
 --- First one-based logical position of the integer extremum; zero when empty.
 --- @export
 export record IntegerArgMax<T is int32 | uint32 | int64 | uint64> is Reducer<integer>
-    @private best: T?
-    @private position: integer
-    @private count: integer
+    _best: T?
+    _position: integer
+    _count: integer
 end
 
 --- `active` selects the lanes of a vector that are candidates, in lane order, as
@@ -1451,7 +1451,7 @@ end
 --- the two differ only in what a vector contribution is a vector of.
 --- @export
 export record PropagatingMin<T is float32 | float64> is Reducer<T>
-    @private best: number
+    _best: number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -1498,9 +1498,9 @@ end) as any
 --- the two differ only in what a vector contribution is a vector of.
 --- @export
 export record PropagatingArgMin<T is float32 | float64> is Reducer<integer>
-    @private best: number
-    @private position: integer
-    @private count: integer
+    _best: number
+    _position: integer
+    _count: integer
 end
 
 --- `active` selects the lanes of a vector that are candidates, in lane order, as
@@ -1550,7 +1550,7 @@ end) as any
 --- the two differ only in what a vector contribution is a vector of.
 --- @export
 export record PropagatingMax<T is float32 | float64> is Reducer<T>
-    @private best: number
+    _best: number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -1597,9 +1597,9 @@ end) as any
 --- the two differ only in what a vector contribution is a vector of.
 --- @export
 export record PropagatingArgMax<T is float32 | float64> is Reducer<integer>
-    @private best: number
-    @private position: integer
-    @private count: integer
+    _best: number
+    _position: integer
+    _count: integer
 end
 
 --- `active` selects the lanes of a vector that are candidates, in lane order, as
@@ -1649,7 +1649,7 @@ end) as any
 --- the two differ only in what a vector contribution is a vector of.
 --- @export
 export record NumberMin<T is float32 | float64> is Reducer<T>
-    @private best: number
+    _best: number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -1696,9 +1696,9 @@ end) as any
 --- the two differ only in what a vector contribution is a vector of.
 --- @export
 export record NumberArgMin<T is float32 | float64> is Reducer<integer>
-    @private best: number
-    @private position: integer
-    @private count: integer
+    _best: number
+    _position: integer
+    _count: integer
 end
 
 --- `active` selects the lanes of a vector that are candidates, in lane order, as
@@ -1748,7 +1748,7 @@ end) as any
 --- the two differ only in what a vector contribution is a vector of.
 --- @export
 export record NumberMax<T is float32 | float64> is Reducer<T>
-    @private best: number
+    _best: number
 end
 
 --- `active` selects the lanes of a vector that contribute, in lane order, as one
@@ -1795,9 +1795,9 @@ end) as any
 --- the two differ only in what a vector contribution is a vector of.
 --- @export
 export record NumberArgMax<T is float32 | float64> is Reducer<integer>
-    @private best: number
-    @private position: integer
-    @private count: integer
+    _best: number
+    _position: integer
+    _count: integer
 end
 
 --- `active` selects the lanes of a vector that are candidates, in lane order, as

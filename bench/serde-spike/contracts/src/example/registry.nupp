@@ -39,7 +39,7 @@ end
 -- The discriminator belongs to this registry. It is never a module name or a
 -- request to load executable code, and resolution does not use global state.
 export record Registry
-    @private @readonly entries: {[string]: Entry} = {}
+    @readonly _entries: {[string]: Entry} = {}
 end
 
 function Registry.register<T is own.Copyable>(self, identity: string, binding: serde.Binding<T>): nil

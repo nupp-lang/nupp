@@ -1241,7 +1241,7 @@ local newWriteLease: function(
 ): affine(BufferWriteLease, destroyLease) borrows (buffer)
 
 local record HeapBuffer is Buffer
-    @private _state: any
+    _state: any
     metamethod __len: function(borrows self: HeapBuffer): integer
     metamethod __tostring: function(borrows self: HeapBuffer): string
 end
@@ -1408,12 +1408,12 @@ writeAt = function(exclusive buffer: Buffer, bytes: string, offset: integer?): n
 end
 
 local record WriteLease is BufferWriteLease
-    @private @readonly anchor: any
-    @private @readonly state: any
-    @private pointer: uint8[?]
-    @private token: integer
-    @private @readonly offset: integer
-    @private @readonly count: integer
+    @readonly _anchor: any
+    @readonly _state: any
+    _pointer: uint8[?]
+    _token: integer
+    @readonly _offset: integer
+    @readonly _count: integer
 end
 
 function WriteLease.span(exclusive self): span.Writable<uint8> borrows (self)
@@ -1476,10 +1476,10 @@ local record BufferWriter is Writer
     --- Spends the writer; defined after the record, so `close` can reach it.
     drop: function(takes self: BufferWriter): nil
 
-    @private @readonly anchor: any
-    @private @readonly _buffer: any
-    @private _at: integer
-    @private _closed: boolean
+    @readonly _anchor: any
+    @readonly _buffer: any
+    _at: integer
+    _closed: boolean
 end
 
 --- Appends bytes.
@@ -1583,9 +1583,9 @@ local function heldSpan(borrows source: any): span.Span<uint8> borrows (source)
 end
 
 local record SpanReader is Reader
-    @private _source: any
-    @private _at: integer
-    @private _closed: boolean
+    _source: any
+    _at: integer
+    _closed: boolean
 end
 
 function SpanReader.read(exclusive self, count: integer): (string?, string?)
@@ -2135,12 +2135,12 @@ export const validateInteger = bounds.count
 export type OwnedBuffer = affine(Buffer)
 
 local record LineReader is Lines
-    @private _source: Reader
-    @private _held: string
-    @private _at: integer
-    @private _limit: integer
-    @private _closed: boolean
-    @private _ended: boolean
+    _source: Reader
+    _held: string
+    _at: integer
+    _limit: integer
+    _closed: boolean
+    _ended: boolean
 end
 
 function LineReader.isreleased(self): boolean

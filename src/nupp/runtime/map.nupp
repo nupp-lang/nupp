@@ -29,11 +29,11 @@ end
 --- What a loop over a `HashMap` steps: each key, and its value. The loop may change
 --- values and take keys out.
 export record Entries<K, V> is Steps<K, V>
-    @private slots: Slots
-    @private at: integer
+    _slots: Slots
+    _at: integer
 
     -- How many entries there were at the start, gaps included.
-    @private used: integer
+    _used: integer
 end
 
 function Entries.__next(self): (K?, V)
@@ -75,7 +75,7 @@ end
 
 --- A map that keeps its keys in the order they were first added.
 export record HashMap<K, V> is Map<K, V>, Ordered
-    @private slots: Slots
+    _slots: Slots
 end
 
 --- An empty map.

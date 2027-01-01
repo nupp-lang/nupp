@@ -43,10 +43,10 @@ end
 --- One started job. Its region and its shared arguments stay lent until it is
 --- joined, which leaving its scope does.
 export record Job<R> is JobToken
-    @private @readonly batch: any
-    @private @readonly rows: any
-    @private @readonly status: Status
-    @private @readonly result: R?
+    @readonly _batch: any
+    @readonly _rows: any
+    @readonly _status: Status
+    @readonly _result: R?
 end
 
 --- Waits for the job and answers how it ended, with the kernel's result when
@@ -62,7 +62,7 @@ end
 
 --- A scope for jobs that run together. It outlives every job started in it.
 export record Batch
-    @private cancelled: boolean
+    _cancelled: boolean
 end
 
 --- Starts `kernel` over `rows`.

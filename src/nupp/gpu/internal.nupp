@@ -53,9 +53,9 @@ local function pack(uniforms: {any}, count: integer, arguments: any): {uint32}
 end
 
 local record GeneratedBinding is own.Closeable
-    @private _binding: api.Binding
-    @private _uniforms: {any}
-    @private _scalarWords: integer
+    _binding: api.Binding
+    _uniforms: {any}
+    _scalarWords: integer
 end
 
 function GeneratedBinding.close(takes self): nil
@@ -67,12 +67,12 @@ function GeneratedBinding.dispatch(borrows self, ...: any): nil
 end
 
 local record GeneratedKernel is own.Closeable
-    @private _kernel: api.Kernel
-    @private _readonly: {integer}
-    @private _writable: {integer}
-    @private _countSource: integer
-    @private _uniforms: {any}
-    @private _scalarWords: integer
+    _kernel: api.Kernel
+    _readonly: {integer}
+    _writable: {integer}
+    _countSource: integer
+    _uniforms: {any}
+    _scalarWords: integer
 end
 
 function GeneratedKernel.close(takes self): nil

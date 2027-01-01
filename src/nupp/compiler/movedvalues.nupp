@@ -23,7 +23,7 @@ end
 export record Moves
     --- For each index expression that a statement alone stores to, and for each call
     --- that takes an element out of a list, the statement.
-    @private at: {[any]: Standing}
+    _at: {[any]: Standing}
 end
 
 -- The expression under parentheses, casts and `assert`.

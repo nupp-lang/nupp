@@ -7,8 +7,8 @@ const STRIDE = 5
 local record FfiArena
     @readonly source: string
     count: integer
-    @private capacity: integer
-    @private words: uint32[?]
+    _capacity: integer
+    _words: uint32[?]
 end
 
 function FfiArena.append(self, kind: integer, offset: integer, length: integer, line: integer, col: integer): integer

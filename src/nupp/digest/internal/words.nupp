@@ -56,12 +56,12 @@ local function sigma(h: integer, l: integer, a: integer, b: integer, c: integer,
 end
 
 local record Engine is streaming.Hasher
-    @private name: string
-    @private state: {integer}
-    @private schedule: {integer}
-    @private tail: string
-    @private low: integer
-    @private high: integer
+    _name: string
+    _state: {integer}
+    _schedule: {integer}
+    _tail: string
+    _low: integer
+    _high: integer
 end
 
 local function readWord(bytes: string, at: integer, little: boolean): integer

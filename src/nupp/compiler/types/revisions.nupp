@@ -41,10 +41,10 @@ local type Place = {
 
 --- One check's hold on the types it asked for.
 export record Revision
-    @private held: {[any]: boolean}
+    _held: {[any]: boolean}
 
     -- The declarations made in it.
-    @private declared: {any}
+    _declared: {any}
 end
 
 -- What is known of one type that isn't the process's.
