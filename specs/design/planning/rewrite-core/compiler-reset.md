@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 66
-modules. Twenty-four compile as roots after the measurement harness migrates
+as a prerequisite to milestone 17. The editor and linker reach 70
+modules. Twenty-six compile as roots after the measurement harness migrates
 supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
@@ -630,9 +630,13 @@ now unpacks that pair and appends the bytes to a
   collision loop](unified-backend.md#hash-consing-collision-checks)
   now compile from the production functions. The index still needs
   a record containing a map of arrays and a shared budget reference.
-  Borrowed records currently hold only integer fields. Add general
-  argument and result types, managed fields, calls with struct values, function
-  values, optional narrowing and operations on strings, bytes and maps. Extend
+  [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
+  now support scalar reads and writes through inline structs and one
+  nonoptional record reference. The binary writer can pass two array
+  descriptors to a helper. The seed still packs the bytes.
+  Add general argument and result types, managed fields, calls with
+  struct values, function values, optional narrowing and operations on
+  strings, bytes and maps. Extend
   exact constants to the remaining numeric operators and types.
   Move one-based storage and pattern uses to the adopted collection
   and text APIs. Make the file, hash and signing boundaries available

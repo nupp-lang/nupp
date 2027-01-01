@@ -111,6 +111,11 @@ PATCH_ONLY=1 ./bin/nupp run bench/first-edit/resume.nupp
 ./bin/nupp run bench/first-edit/rowcode.nupp
 ./bin/nupp run bench/first-edit/predicates.nupp
 ./bin/nupp run bench/first-edit/stringabi.nupp
+./bin/nupp run bench/first-edit/widegraph.nupp
+./bin/nupp run bench/first-edit/widespills.nupp
+./bin/nupp run bench/first-edit/fieldio.nupp
+./bin/nupp run bench/first-edit/mixedrecords.nupp
+./bin/nupp run bench/first-edit/recordlinks.nupp
 ./bin/nupp run bench/first-edit/bootstrap.nupp
 ```
 
