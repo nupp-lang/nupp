@@ -1,6 +1,6 @@
 -- The gates' frame fixture (specs/todo/performance/performance-gates.md).
 return Manifest(
-    edition = 1,
+    edition = 2,
     include = {"src"},
     build = {
         default = "frame",

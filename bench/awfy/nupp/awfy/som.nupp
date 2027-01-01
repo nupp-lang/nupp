@@ -10,29 +10,34 @@ dictionary.
 ]]
 
 --- The capacity a collection starts with when none is given.
-export const INITIAL_SIZE: integer = 10
+export const INITIAL_SIZE: i64 = 10
 
 --- The bucket count a dictionary starts with when none is given.
-export const INITIAL_CAPACITY: integer = 16
+export const INITIAL_CAPACITY: i64 = 16
 
 --- An array of `size` empty slots.
-local function allocate<E>(size: integer): {E}
-    return table.new(size, 0)
+local function allocate<E>(size: i64): Array<E?>
+    local slots: Array<E?> = {}
+    for _ = 1, size do
+        slots:push(nil)
+    end
+
+    return slots
 end
 
 --- A growable array over fixed-size storage.
 export record Vector<E>
-    storage: {E}?
+    storage: Array<E?>?
 
     --- How many slots `storage` holds.
-    length: integer
+    length: i64
 
-    firstIdx: integer
+    firstIdx: i64
 
-    lastIdx: integer
+    lastIdx: i64
 end
 
-function Vector.constructor(self, size: integer?)
+function Vector.constructor(self, size: i64?)
     local wanted = size ?? INITIAL_SIZE
     self.storage = wanted > 0 ? allocate<E>(wanted) : nil
     self.length = wanted
@@ -48,19 +53,19 @@ function Vector.with(elem: E): Vector<E>
     return v
 end
 
-function Vector.at(self, idx: integer): E?
+function Vector.at(self, idx: i64): E?
     local storage = self.storage
     if storage == nil or idx > self.length then
         return nil
     end
 
-    return storage[idx]
+    return storage[idx - 1]
 end
 
-function Vector.atPut(self, idx: integer, val: E): nil
+function Vector.atPut(self, idx: i64, val: E): nil
     local storage = self.storage
     if storage == nil then
-        local length: integer = math.max(idx, INITIAL_SIZE)
+        local length: i64 = math.max(idx, INITIAL_SIZE)
         storage = allocate<E>(length)
         self.storage = storage
         self.length = length
@@ -71,7 +76,7 @@ function Vector.atPut(self, idx: integer, val: E): nil
         end
         storage = self:grown(storage, length)
     end
-    storage[idx] = val
+    storage[idx - 1] = val
     if self.lastIdx < idx + 1 then
         self.lastIdx = idx + 1
     end
@@ -86,15 +91,15 @@ function Vector.append(self, elem: E): nil
     elseif self.lastIdx > self.length then
         storage = self:grown(storage, 2 * self.length)
     end
-    storage[self.lastIdx] = elem
+    storage[self.lastIdx - 1] = elem
     self.lastIdx += 1
 end
 
 --- Copies `storage` into an array of `length` slots and keeps that.
-function Vector.grown(self, storage: {E}, length: integer): {E}
-    local copy: {E} = allocate(length)
+function Vector.grown(self, storage: Array<E?>, length: i64): Array<E?>
+    local copy: Array<E?> = allocate(length)
     for i = 1, self.length do
-        copy[i] = storage[i]
+        copy[i - 1] = storage[i - 1]
     end
     self.storage = copy
     self.length = length
@@ -112,7 +117,7 @@ function Vector.forEach(self, fn: function(E): nil): nil
         return
     end
     for i = self.firstIdx, self.lastIdx - 1 do
-        fn(storage[i])
+        fn(storage[i - 1])
     end
 end
 
@@ -122,7 +127,7 @@ function Vector.hasSome(self, fn: function(E): boolean): boolean
         return false
     end
     for i = self.firstIdx, self.lastIdx - 1 do
-        if fn(storage[i]) then
+        if fn(storage[i - 1]) then
             return true
         end
     end
@@ -136,7 +141,7 @@ function Vector.getOne(self, fn: function(E): boolean): E?
         return nil
     end
     for i = self.firstIdx, self.lastIdx - 1 do
-        local e = storage[i]
+        local e = storage[i - 1]
         if fn(e) then
             return e
         end
@@ -151,7 +156,7 @@ function Vector.first(self): E?
         return nil
     end
 
-    return storage[self.firstIdx]
+    return storage[self.firstIdx - 1]
 end
 
 function Vector.removeFirst(self): E?
@@ -161,21 +166,21 @@ function Vector.removeFirst(self): E?
     end
     self.firstIdx += 1
 
-    return storage[self.firstIdx - 1]
+    return storage[self.firstIdx - 2]
 end
 
 function Vector.remove(self, obj: E): boolean
     if self.storage == nil or self:isEmpty() then
         return false
     end
-    local newArray: {E} = allocate(self:capacity())
-    local newLast: integer = 1
+    local newArray: Array<E?> = allocate(self:capacity())
+    local newLast: i64 = 1
     local found = false
     self:forEach(function(it: E): nil
         if it == obj then
             found = true
         else
-            newArray[newLast] = it
+            newArray[newLast - 1] = it
             newLast += 1
         end
     end)
@@ -194,11 +199,11 @@ function Vector.removeAll(self): nil
     end
 end
 
-function Vector.size(self): integer
+function Vector.size(self): i64
     return self.lastIdx - self.firstIdx
 end
 
-function Vector.capacity(self): integer
+function Vector.capacity(self): i64
     return self.storage == nil ? 0 : self.length
 end
 
@@ -209,45 +214,45 @@ function Vector.sort(self, precedes: function(E, E): boolean): nil
     end
 end
 
-function Vector.sortRange(self, i: integer, j: integer, precedes: function(E, E): boolean): nil
+function Vector.sortRange(self, i: i64, j: i64, precedes: function(E, E): boolean): nil
     local n = j + 1 - i
     local storage = self.storage
     if n <= 1 or storage == nil then
         return
     end
-    local di = storage[i]
-    local dj = storage[j]
+    local di = storage[i - 1]
+    local dj = storage[j - 1]
     if not precedes(di, dj) then
-        storage[i], storage[j] = storage[j], storage[i]
+        storage[i - 1], storage[j - 1] = storage[j - 1], storage[i - 1]
         di, dj = dj, di
     end
     if n > 2 then
         local ij = (i + j) // 2
-        local dij = storage[ij]
+        local dij = storage[ij - 1]
         if precedes(di, dij) then
             if not precedes(dij, dj) then
-                storage[j], storage[ij] = storage[ij], storage[j]
+                storage[j - 1], storage[ij - 1] = storage[ij - 1], storage[j - 1]
                 dij = dj
             end
         else
-            storage[i], storage[ij] = storage[ij], storage[i]
+            storage[i - 1], storage[ij - 1] = storage[ij - 1], storage[i - 1]
             dij = di
         end
         if n > 3 then
             local k = i
             local l = j - 1
             while true do
-                while k <= l and precedes(dij, storage[l]) do
+                while k <= l and precedes(dij, storage[l - 1]) do
                     l -= 1
                 end
                 k += 1
-                while k <= l and precedes(storage[k], dij) do
+                while k <= l and precedes(storage[k - 1], dij) do
                     k += 1
                 end
                 if k > l then
                     break
                 end
-                storage[k], storage[l] = storage[l], storage[k]
+                storage[k - 1], storage[l - 1] = storage[l - 1], storage[k - 1]
             end
             self:sortRange(i, l, precedes)
             self:sortRange(k, j, precedes)
@@ -260,11 +265,11 @@ export record Set<E>
     items: Vector<E>
 end
 
-function Set.constructor(self, size: integer?)
+function Set.constructor(self, size: i64?)
     self.items = Vector<E>(size ?? INITIAL_SIZE)
 end
 
-function Set.size(self): integer
+function Set.size(self): i64
     return self.items:size()
 end
 
@@ -296,12 +301,12 @@ end
 
 --- What a dictionary key hashes by.
 export interface CustomHash
-    customHash: function(self): integer
+    customHash: function(self): i64
 end
 
 --- One key and its value in a bucket's chain.
 export record Entry<K, V>
-    hash: integer
+    hash: i64
 
     key: K
 
@@ -310,34 +315,34 @@ export record Entry<K, V>
     next: Entry<K, V>?
 end
 
-function Entry.match(self, hash: integer, key: K): boolean
+function Entry.match(self, hash: i64, key: K): boolean
     return self.hash == hash and self.key == key
 end
 
 --- A hash table keyed by identity, with buckets split as it grows.
 export record IdentityDictionary<K is CustomHash, V>
-    buckets: {Entry<K, V>?}
+    buckets: Array<Entry<K, V>?>
 
     --- How many slots `buckets` holds, a power of two.
-    length: integer
+    length: i64
 
-    count: integer
+    count: i64
 end
 
-function IdentityDictionary.constructor(self, size: integer?)
+function IdentityDictionary.constructor(self, size: i64?)
     local length = size ?? INITIAL_CAPACITY
     self.buckets = allocate(length)
     self.length = length
     self.count = 0
 end
 
-function IdentityDictionary.hash(self, key: K): integer
+function IdentityDictionary.hash(self, key: K): i64
     local hash = key:customHash()
 
     return hash ~ (hash >> 16)
 end
 
-function IdentityDictionary.size(self): integer
+function IdentityDictionary.size(self): i64
     return self.count
 end
 
@@ -345,8 +350,8 @@ function IdentityDictionary.isEmpty(self): boolean
     return self.count == 0
 end
 
-function IdentityDictionary.getBucketIdx(self, hash: integer): integer
-    return ((self.length - 1) & hash) + 1
+function IdentityDictionary.getBucketIdx(self, hash: i64): i64
+    return (self.length - 1) & hash
 end
 
 function IdentityDictionary.at(self, key: K): V?
@@ -390,7 +395,7 @@ function IdentityDictionary.atPut(self, key: K, value: V): nil
     end
 end
 
-function IdentityDictionary.insertBucketEntry(self, key: K, value: V, hash: integer, head: Entry<K, V>): nil
+function IdentityDictionary.insertBucketEntry(self, key: K, value: V, hash: i64, head: Entry<K, V>): nil
     local current = head
     while true do
         if current:match(hash, key) then
@@ -415,13 +420,13 @@ function IdentityDictionary.resize(self): nil
     self:transferEntries(oldStorage, oldLength)
 end
 
-function IdentityDictionary.transferEntries(self, oldStorage: {Entry<K, V>?}, oldLength: integer): nil
-    for i = 1, oldLength do
+function IdentityDictionary.transferEntries(self, oldStorage: Array<Entry<K, V>?>, oldLength: i64): nil
+    for i = 0, oldLength - 1 do
         local current = oldStorage[i]
         if current ~= nil then
             oldStorage[i] = nil
             if current.next == nil then
-                self.buckets[(current.hash & (self.length - 1)) + 1] = current
+                self.buckets[(current.hash & (self.length - 1))] = current
             else
                 self:splitBucket(oldLength, i, current)
             end
@@ -429,7 +434,7 @@ function IdentityDictionary.transferEntries(self, oldStorage: {Entry<K, V>?}, ol
     end
 end
 
-function IdentityDictionary.splitBucket(self, oldLength: integer, i: integer, head: Entry<K, V>): nil
+function IdentityDictionary.splitBucket(self, oldLength: i64, i: i64, head: Entry<K, V>): nil
     local loHead: Entry<K, V>? = nil
     local loTail: Entry<K, V>? = nil
     local hiHead: Entry<K, V>? = nil
@@ -470,7 +475,7 @@ end
 
 function IdentityDictionary.getKeys(self): Vector<K>
     local keys = Vector<K>(self.count)
-    for i = 1, self.length do
+    for i = 0, self.length - 1 do
         local current = self.buckets[i]
         while current ~= nil do
             keys:append(current.key)
@@ -483,7 +488,7 @@ end
 
 function IdentityDictionary.getValues(self): Vector<V>
     local values = Vector<V>(self.count)
-    for i = 1, self.length do
+    for i = 0, self.length - 1 do
         local current = self.buckets[i]
         while current ~= nil do
             values:append(current.value)
@@ -496,10 +501,10 @@ end
 
 --- The suite's deterministic pseudo-random sequence.
 export record Random
-    seed: integer = 74755
+    seed: i64 = 74755
 end
 
-function Random.next(self): integer
+function Random.next(self): i64
     self.seed = ((self.seed * 1309) + 13849) & 65535
 
     return self.seed

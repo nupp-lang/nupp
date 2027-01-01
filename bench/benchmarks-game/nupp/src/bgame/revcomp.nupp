@@ -3,18 +3,15 @@ reverse-complement: write each sequence of a fasta file reversed, with every
 base replaced by its complement.
 ]]
 
-local LINE: integer = 60
+local LINE: i64 = 60
 
 --- Every byte to itself, but for bases and IUPAC codes, which map to their
 --- upper-case complements.
-local function complements(): {[string]: string}
+local function complements(): Map<string, string>
     local from = "ACGTUMRWSYKVHDBN"
     local to = "TGCAAKYWSRMBDHVN"
-    local map: {[string]: string} = {}
-    for byte = 0, 255 do
-        map[string.char(byte)] = string.char(byte)
-    end
-    for i = 1, #from do
+    local map: Map<string, string> = {}
+    for i = 0, #from - 1 do
         map[from:sub(i, i)] = to:sub(i, i)
         map[from:sub(i, i):lower()] = to:sub(i, i)
     end
@@ -22,48 +19,49 @@ local function complements(): {[string]: string}
     return map
 end
 
-local COMPLEMENT: {[string]: string} = complements()
+local COMPLEMENT: Map<string, string> = complements()
 
-local function flush(out: {string}, header: string?, lines: {string}): nil
+local function flush(out: Array<string>, header: string?, lines: Array<string>): nil
     if header == nil then
         return
     end
-    out[#out + 1] = header
-    out[#out + 1] = "\n"
-    local sequence = table.concat(lines)
-    local reversed: {string} = {}
+    out:push(header)
+    out:push("\n")
+    local sequence = table.concat(lines:toList())
+    local reversed: Array<string> = {}
     local length = #sequence
     for i = 1, length do
-        local base = sequence:sub(length - i + 1, length - i + 1)
-        reversed[i] = COMPLEMENT[base] or base
+        local base = sequence:sub(length - i, length - i)
+        reversed:push(COMPLEMENT[base] or base)
     end
-    local start = 1
-    while start <= length do
+    local bases = reversed:toList()
+    local start = 0
+    while start < length do
         local stop = start + LINE - 1
-        if stop > length then
-            stop = length
+        if stop >= length then
+            stop = length - 1
         end
-        out[#out + 1] = table.concat(reversed, "", start, stop)
-        out[#out + 1] = "\n"
+        out:push(table.concat(bases, "", start, stop))
+        out:push("\n")
         start = stop + 1
     end
 end
 
 --- The program's output for the fasta file `input`.
-export function run(n: integer, input: string): string
-    local out: {string} = {}
+export function run(n: i64, input: string): string
+    local out: Array<string> = {}
     local header: string? = nil
-    local lines: {string} = {}
-    for line in input:gmatch("[^\n]+") do
-        if line:sub(1, 1) == ">" then
+    local lines: Array<string> = {}
+    for line in input:lines() do
+        if line:startswith(">") then
             flush(out, header, lines)
             header = line
-            lines = {}
+            lines:clear()
         else
-            lines[#lines + 1] = line
+            lines:push(line)
         end
     end
     flush(out, header, lines)
 
-    return table.concat(out)
+    return table.concat(out:toList())
 end

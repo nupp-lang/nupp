@@ -5,9 +5,7 @@ We Fast Yet's Mandelbrot (MIT, see bench/awfy/notices/).
 import awfy.benchmark.{Runnable}
 
 --- The answer for each size the suite checks.
-local EXPECTED: {
-    [integer]: integer
-} = {
+local EXPECTED: Map<i64, i64> = {
     [1] = 128,
     [30] = 13243,
     [50] = 37233,
@@ -26,11 +24,11 @@ local EXPECTED: {
 export record Mandelbrot is Runnable
 end
 
-function Mandelbrot.innerBenchmarkLoop(self, innerIterations: integer): boolean
+function Mandelbrot.innerBenchmarkLoop(self, innerIterations: i64): boolean
     return self:verifyResult(self:mandelbrot(innerIterations), innerIterations)
 end
 
-function Mandelbrot.verifyResult(self, result: integer, innerIterations: integer): boolean
+function Mandelbrot.verifyResult(self, result: i64, innerIterations: i64): boolean
     local expected = EXPECTED[innerIterations]
     if expected == nil then
         print("No verification result for " .. innerIterations .. " found")
@@ -41,22 +39,22 @@ function Mandelbrot.verifyResult(self, result: integer, innerIterations: integer
     return result == expected
 end
 
-function Mandelbrot.mandelbrot(self, size: integer): integer
-    local sum: integer = 0
-    local byteAcc: integer = 0
-    local bitNum: integer = 0
-    local y: integer = 0
+function Mandelbrot.mandelbrot(self, size: i64): i64
+    local sum: i64 = 0
+    local byteAcc: i64 = 0
+    local bitNum: i64 = 0
+    local y: i64 = 0
     while y < size do
-        local ci: number = (2.0 * y / size) - 1.0
-        local x: integer = 0
+        local ci: f64 = (2.0 * f64(y) / f64(size)) - 1.0
+        local x: i64 = 0
         while x < size do
-            local zrzr: number = 0.0
-            local zi: number = 0.0
-            local zizi: number = 0.0
-            local cr: number = (2.0 * x / size) - 1.5
-            local z: integer = 0
+            local zrzr: f64 = 0.0
+            local zi: f64 = 0.0
+            local zizi: f64 = 0.0
+            local cr: f64 = (2.0 * f64(x) / f64(size)) - 1.5
+            local z: i64 = 0
             local notDone = true
-            local escape: integer = 0
+            local escape: i64 = 0
             while notDone and z < 50 do
                 local zr = zrzr - zizi + cr
                 zi = 2.0 * zr * zi + ci

@@ -205,12 +205,7 @@ do
         now = now + FRAME_MS
         awaitFrame(running, generation, now)
         local started = f64(os.monotonic())
-        local captured, checkpoint = pcall(function(): string
-            return running:capture()
-        end)
-        if not captured then
-            error(("frame %d: %s"):format(index, tostring(checkpoint)))
-        end
+        local checkpoint = running:capture()
         local elapsed = f64(os.monotonic()) - started
         last = checkpoint
         if index > WARMUP then

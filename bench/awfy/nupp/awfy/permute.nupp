@@ -2,17 +2,21 @@
 Every permutation of seven elements. Ported from Are We Fast Yet's Permute
 (MIT, see bench/awfy/notices/).
 ]]
-import awfy.benchmark
+import awfy.benchmark.{Benchmark}
 
-export record Permute is benchmark.Benchmark<integer>
-    count: integer = 0
+export record Permute is Benchmark<i64>
+    count: i64 = 0
 
-    checksum: integer = 0
+    checksum: i64 = 0
 
-    v: {integer} = {}
+    v: Array<i64>
 end
 
-function Permute.benchmark(self): integer
+function Permute.constructor(self)
+    self.v = {}
+end
+
+function Permute.benchmark(self): i64
     self.count = 0
     self.checksum = 0
     self.v = {0, 1, 2, 3, 4, 5, 6}
@@ -21,27 +25,27 @@ function Permute.benchmark(self): integer
     return self.checksum
 end
 
-function Permute.permute(self, n: integer): nil
+function Permute.permute(self, n: i64): nil
     self.count += 1
     if n ~= 1 then
         self:permute(n - 1)
         for i = n - 1, 1, -1 do
-            self:swap(n, i)
+            self:swap(n - 1, i - 1)
             self:permute(n - 1)
-            self:swap(n, i)
+            self:swap(n - 1, i - 1)
         end
     else
-        self.checksum = ((self.checksum * 31) + self.v[1]) & 65535
+        self.checksum = ((self.checksum * 31) + self.v[0]) & 65535
     end
 end
 
-function Permute.swap(self, i: integer, j: integer): nil
+function Permute.swap(self, i: i64, j: i64): nil
     local v = self.v
     local tmp = v[i]
     v[i] = v[j]
     v[j] = tmp
 end
 
-function Permute.verifyResult(self, result: integer): boolean
+function Permute.verifyResult(self, result: i64): boolean
     return result == 720 and self.count == 8660
 end

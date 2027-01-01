@@ -1,6 +1,6 @@
 -- The server fixture's Nupp side (bench/gates/fixtures/server/run builds it).
 return Manifest(
-    edition = 1,
+    edition = 2,
     include = {"src"},
     build = {
         default = "server",
