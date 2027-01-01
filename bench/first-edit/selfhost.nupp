@@ -4,6 +4,8 @@ import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.seedpad
 import compiler.edit.arrayabi
+import compiler.edit.arraycode
+import compiler.edit.arrayruntime
 import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -18,7 +20,9 @@ import compiler.edit.workspace
 import tests.compiler.ir.branchcases
 import tests.compiler.ir.registercases
 import tests.compiler.ir.releasecases
+import tests.compiler.ir.prefixcases
 
+const PAYLOAD = 6 * 8
 const ROOT = "compiler.edit.branches"
 const ENTRY = "driver.transfer"
 
@@ -49,6 +53,60 @@ local function report(bytes_: string, frees: integer?): string
     ) .. packedfields.wide(first) .. seedpad.pad(bytes_, (#bytes_ + 7) // 8 * 8)
 end
 
+-- The linker patches only the allocation and release calls in the prefix.
+local function installedPrefix(exe: link.Executable, arm: boolean, count: integer, raw: string): nil
+    local slot = exe.start + arrayabi.PUSH
+    local linked = exe.contents:sub(slot + 1, slot + #raw)
+    local alloc = arm and arrayruntime.ARM_ALLOCATION or arrayruntime.X64_ALLOCATION
+    local free = arm and arrayruntime.armRelease(count) or arrayruntime.x64Release(count)
+    assert(linked:sub(1, alloc) == raw:sub(1, alloc))
+    assert(linked:sub(alloc + 1, alloc + 4) ~= raw:sub(alloc + 1, alloc + 4))
+    assert(linked:sub(alloc + 5, free) == raw:sub(alloc + 5, free))
+    assert(linked:sub(free + 1, free + 4) ~= raw:sub(free + 1, free + 4))
+    assert(linked:sub(free + 5) == raw:sub(free + 5))
+end
+
+-- The prefix spans several reports. Release its temporary buffer in
+-- the caller and the returned window in the entry probe.
+local function runtime(path: string, target: native.Target): nil
+    local files = realmodules.capture(prefixcases.ROOT)
+    local arm = target == "arm64"
+    local width = arraycode.CAPTURE_LIMIT
+    files.driver = (
+        [[import compiler.edit.arrayruntime
+export function window(count: i64, first: i64): bytes
+    local output: Array<u8> = {}
+    local code: bytes = arrayruntime.%s(count)
+    local i = first
+    while i < first + %d do
+        local octet = i64(code[i])
+        output:push(u8(octet))
+        i += 1
+    end
+    return bytes(output)
+end]]
+    ):format(arm and "arm" or "x64", width)
+    local work = workspace.open("driver", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    for count = 0, 1 do
+        local bytes_ = prefixcases.expected(target, count)
+        assert(#bytes_ % (2 * width) == 0)
+        for first = 0, #bytes_ - 1, 2 * width do
+            local left = result("driver.window", count, first, width)
+            local right = result("driver.window", count, first + width, width)
+            left.countFrees, right.countFrees = count == 1, count == 1
+            local output = path .. "_prefix_" .. tostring(count) .. "_" .. tostring(first)
+            local exe = link.update(output, revision, {left, right}, nil)
+            link.verify(exe)
+            installedPrefix(exe, arm, count, bytes_)
+            local a = bytes_:sub(first + 1, first + width)
+            local b = bytes_:sub(first + width + 1, first + 2 * width)
+            arrayprobes.launch(exe.path, report(a, 2 * count) .. report(b, 2 * count))
+        end
+    end
+    workspace.close(work)
+end
+
 local function releases(path: string, target: native.Target): nil
     local files = realmodules.capture(releasecases.ROOT)
     files.driver = [[import compiler.edit.releasebytes
@@ -72,7 +130,7 @@ end]]
             -- Only the linker-patched call field can differ.
             local offset = exe.start + arrayabi.FREE
             local linked = exe.contents:sub(offset + 1, offset + #case.bytes_)
-            local emitted = link.read(exe.path .. ".out"):sub(49, 48 + #case.bytes_)
+            local emitted = link.read(exe.path .. ".out"):sub(PAYLOAD + 1, PAYLOAD + #case.bytes_)
             local field = case.relocation
             assert(linked:sub(1, field) == emitted:sub(1, field))
             assert(linked:sub(field + 5) == emitted:sub(field + 5) and linked ~= emitted)
@@ -166,6 +224,7 @@ end
 
 local function build(target: native.Target): nil
     local path = ".nupp/selfhost_" .. target
+    runtime(path, target)
     releases(path, target)
     local files = realmodules.capture(branchcases.ROOT)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"
@@ -191,14 +250,13 @@ local function build(target: native.Target): nil
         result(branchcases.ROOT .. "." .. encoder, distance, 0, #jump),
         {name = ENTRY, x = distance, y = 0, mode = "finish", report = true, countFrees = true}
     }
-    local payload = 6 * 8
     local expected = report(jump) .. seedpad.pad(jump, 8) .. packedfields.wide(task.DONE) .. string.rep("\0", 24)
 
     local function emit(revision: session.Revision, suffix: string): string
         local exe = link.update(path .. suffix, revision, probes, nil)
         link.verify(exe)
         arrayprobes.launch(exe.path, expected)
-        return link.read(exe.path .. ".out"):sub(payload + 1, payload + #jump)
+        return link.read(exe.path .. ".out"):sub(PAYLOAD + 1, PAYLOAD + #jump)
     end
 
     -- Relink from the emitted bytes, preserving the first snapshot.

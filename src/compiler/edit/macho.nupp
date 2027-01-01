@@ -953,7 +953,10 @@ export function object(
     local imports = {"_write"}
     if growth then
         local alloc: integer, free: integer = 0, 0
-        prefix, alloc, free = arrayruntime.prefix(target, probes[1].countFrees)
+        local count = probes[1].countFrees and 1 or 0
+        prefix = arm and arrayruntime.arm(count) or arrayruntime.x64(count)
+        alloc = arm and arrayruntime.ARM_ALLOCATION or arrayruntime.X64_ALLOCATION
+        free = arm and arrayruntime.armRelease(count) or arrayruntime.x64Release(count)
         local reserve: integer, sha: integer = 0, 0
         if digest then
             local stub

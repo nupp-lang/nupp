@@ -593,6 +593,8 @@ const BYTE_RESULTS: {
     ["compiler.edit.packedfields"] = 3,
     ["compiler.edit.branchbytes"] = 5,
     ["compiler.edit.registerbytes"] = 8,
+    ["compiler.edit.growthbytes"] = 2,
+    ["compiler.edit.arrayruntime"] = 2,
     ["compiler.edit.releasebytes"] = 2,
     ["compiler.edit.immediates"] = 2,
     ["compiler.edit.padding"] = 1
