@@ -1135,7 +1135,9 @@ two-byte instruction. It reaches a target from 126 bytes before the
 instruction to 129 bytes after its start. The
 [resolver](../../../../src/compiler/edit/native.nupp) uses its first
 layout if every edge fits. ARM64 branches, transfers to fixed slots
-and the digest stub already reserve their final widths.
+and the digest stub already reserve their final widths. While targets
+are unresolved, the emitters share one immutable placeholder per
+width. A patch replaces the whole part without mutating the placeholder.
 
 When a local branch needs more space, the resolver passes part widths
 and triples of source index, target index and long width to the
@@ -1767,7 +1769,11 @@ the second scalar in x4 or r9. A failing nested call passes the
 original source position back through both frames.
 
 A development fragment can occupy several consecutive 1,024-byte
-slots. A sequential build emits each body in dependency order. After
+slots. The [session](../../../../src/compiler/edit/session.nupp)
+reads the stride directly from the shared [limits](../../../../src/compiler/edit/capacity.nupp).
+A workspace that only compiles fragments can skip loading the Mach-O
+writer and its runtime emitters. A sequential build emits each body in
+dependency order. After
 a cache hit or a new emission, the compiler advances the next address
 by the body's measured extent. Every callee already has its final address.
 This also applies to batches below the parallel dispatch threshold.
@@ -1781,11 +1787,14 @@ the reported error or its instruction width. The second placement
 checks that every code length stayed the same.
 
 The [native test](../../../../bench/first-edit/fragments.nupp) grows a
-static string between a checked reader and its caller, changes the
-string at the same size, then shrinks it. Each build matches fresh
-compilation. The same-size edit patches the changed range alone.
-The caller reaches the reader on both targets and reports the
-reader's assertion after the move.
+static string between a checked reader and its caller. It replaces
+the string at the same size, shortens it by eight bytes within the
+same two slots, then returns to the original single slot. Each build
+matches fresh compilation. While the slots stay fixed, the linker
+writes through the longer of the old and new bodies. The test checks
+that the shortened body ends in eight cleared bytes and that the
+previous snapshot still has the original data. The caller reaches
+the reader on both targets and reports its assertion after the move.
 
 ### Larger graphs and borrowed records
 
@@ -2179,6 +2188,21 @@ covers a different set of inputs from the earlier experiment.
 | ARM64 | 57,112 | 177,152 | 658 ms | 811 ms |
 | x64 | 59,620 | 179,200 | 682 ms | 813 ms |
 
+A later run on `0e9506e05` with the slot padding change, before
+removing the editor's writer import, found 136 roots. One compiled
+unchanged. After translation, 74 compiled and eight of those emitted
+no bodies. Together they produced 209 functions, totaling 84,760
+ARM64 bytes and 89,464 x64 bytes.
+
+To measure progress toward deleting the seed, match the editor and
+linker roots by module path against the earlier run. Of the 63 roots
+blocked on `563ea7f4d`, 61 still failed. The digest runtime compiled
+after translation and the seed padding module left the graph.
+All 62 previously accepted roots still compiled. Eleven of the
+twelve new roots compiled after translation. Both entry points
+remained blocked. Counting newly extracted helpers as previously
+blocked roots would overstate progress toward a self-hosted build.
+
 ### Returning text in a record
 
 The [parser](../../../../src/compiler/edit/tokens.nupp) and the
@@ -2338,8 +2362,16 @@ span into a fresh buffer, appends zeros to the requested size and
 publishes immutable bytes. The [digest stub](../../../../src/compiler/edit/digestruntime.nupp)
 uses it to fill the slot before the array runtime.
 Tests cover empty output, exact fits, embedded zeros, invalid UTF-8
-as raw bytes and rejection of sizes below the input length. The seed
-still uses a raw string operation to pad large fragments.
+as raw bytes and rejection of sizes below the input length.
+
+The [development linker](../../../../src/compiler/edit/link.nupp)
+and [object writer](../../../../src/compiler/edit/macho.nupp)
+share one immutable 1,024-byte slot of zeros built by this routine.
+They append only the missing suffix. An exact fit keeps the original
+bytes. Even a fragment spanning many slots needs at most one slot of
+padding. The linker checks this limit before taking the slice.
+The frame, literal and image writers only request enough zero bytes
+for the alignment gap.
 
 ### Owned record results
 
@@ -2828,8 +2860,10 @@ string. An empty interval inside a multibyte character still fails.
 A synchronous string reader receives a validated span and up to two
 integer arguments. A local string can own the result of a slice and
 lend its bytes to another reader. The [name client](../../../../tests/compiler/ir/textkeys.nupp)
-interns the slice, then the input, then the slice again. A repeated
-key keeps its ID. The dictionary may grow while the borrowed text
+checks that the slice is absent, interns the slice and the input,
+then looks up the slice again. A lookup never inserts into the
+[completed dictionary](incremental-compiler.md#revision-owned-tokens).
+The dictionary may grow while the borrowed text
 remains stable. The IR verifier checks the two operands and the
 bounds pass invalidates the dictionary length after the call.
 

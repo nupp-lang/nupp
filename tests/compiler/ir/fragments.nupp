@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.control
 import compiler.edit.macho
 import compiler.edit.modules
@@ -46,14 +47,17 @@ end
 -- The returning string is embedded in its function's native fragment.
 export function fixture(target: native.Target): ({session.Revision}, {string})
     local cache = store.new()
-    local payloads: {string} = {"short", ("a"):rep(macho.SLOT + 9), ("b"):rep(macho.SLOT + 9), "short"}
+    local payloads: {
+        string
+    } = {"short", ("a"):rep(macho.SLOT + 9), ("b"):rep(macho.SLOT + 9), ("c"):rep(macho.SLOT + 1), "short"}
     local revisions: {session.Revision} = {}
     local previous: session.Revision? = nil
     for i, payload in ipairs(payloads) do
         local declarations = modules.resolve("fixture", {fixture = BEFORE .. payload .. AFTER})
         local r = session.compileDeclarations(declarations, target, cache, previous, true)
         local index = assert(r.index)
-        local payloadExtent = i == 2 or i == 3
+        local payloadExtent = i >= 2 and i <= 4
+        local patch = i == 3 or i == 4
         assert(
             #r.entries == 3
             and r.entries[1].name == CHECKED
@@ -62,28 +66,55 @@ export function fixture(target: native.Target): ({session.Revision}, {string})
         )
         assert(index.slots[CHECKED] == macho.SLOT and index.slots[PAYLOAD] == 2 * macho.SLOT)
         assert(index.slots[CALLER] == (payloadExtent and 4 or 3) * macho.SLOT)
-        assert(r.layoutChanged == (i ~= 3))
+        assert(r.layoutChanged == not patch)
         assert(session.failure(r, CALLER, routedSite()) == session.failure(r, CHECKED, assertionSite()))
         local clean = session.compileDeclarations(declarations, target, store.new(), nil, true)
         same(r, clean)
         assert(clean.keyCount == 3 and table.concat(clean.selected, ",") == CHECKED .. "," .. PAYLOAD .. "," .. CALLER)
-        assert(r.keyCount == 3 and #r.selected == (i == 1 and 3 or i == 2 and 2 or i == 3 and 1 or 0))
+        assert(r.keyCount == 3 and #r.selected == (i == 1 and 3 or i == 2 and 2 or patch and 1 or 0))
         local retained = session.compileDeclarations(declarations, target, cache, r, true)
         assert(#retained.changed == 0 and #retained.selected == 0 and not retained.layoutChanged)
         same(retained, clean)
-        if i == 3 then
+        if patch then
             assert(#r.changed == 1 and r.changed[1] == 2)
+            local before = revisions[i - 1].entries[2].code
+            local after = r.entries[2].code
+            local gap = i == 3 and 0 or 8
+            assert(#before - #after == gap)
+            assert(macho.fill(after, #before) == after .. string.rep("\0", gap))
         end
         previous = r
         revisions[i] = r
     end
     assert(revisions[2].entries[3].code ~= revisions[1].entries[3].code)
-    same(revisions[4], revisions[1])
+    same(revisions[#revisions], revisions[1])
 
     return revisions, payloads
 end
 
+local function slots(): nil
+    for _, length in ipairs({0, 1, macho.SLOT - 1, macho.SLOT, macho.SLOT + 1, 2 * macho.SLOT}) do
+        local code = string.rep(string.char(255), length)
+        local width = session.extent(code)
+        assert(macho.fill(code, width) == code .. string.rep("\0", width - length))
+        assert(macho.fill(code, length) == code)
+    end
+    assert.raises(
+        function()
+            macho.fill("abc", 2)
+        end,
+        "fragment outgrew"
+    )
+    assert.raises(
+        function()
+            macho.fill("", macho.SLOT + 1)
+        end,
+        "unused slot"
+    )
+end
+
 export function layout(): nil
+    slots()
     fixture("arm64")
     fixture("x86_64")
 end

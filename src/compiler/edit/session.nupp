@@ -11,7 +11,6 @@ import compiler.edit.sourcegraph
 import compiler.edit.selection
 import compiler.edit.ir
 import compiler.edit.limits
-import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.source
 import compiler.edit.calleffects
@@ -303,7 +302,7 @@ end
 -- Keep the start stub in slot zero. Larger bodies occupy consecutive
 -- whole slots so a patch can never overwrite the following declaration.
 export function extent(code: string): integer
-    return (#code == 0 and 1 or (#code + macho.SLOT - 1) // macho.SLOT) * macho.SLOT
+    return (#code == 0 and 1 or (#code + capacity.SLOT - 1) // capacity.SLOT) * capacity.SLOT
 end
 
 local function accept(r: Revision, cache: store.Cache, index: integer, result: selection.Result): nil
@@ -545,7 +544,7 @@ local function compileBodies(
         revision.proofs = previous.proofs
         revision.layoutChanged = false
     end
-    local nextBase = macho.SLOT
+    local nextBase = capacity.SLOT
     for position, d in ipairs(declarations) do
         if cancelled and cancelled() then
             return nil
@@ -569,7 +568,7 @@ local function compileBodies(
         local base = reuse and assert(slots[d.name]) or nextBase
         if not streaming and not reuse then
             local estimate = layout and layout[i]
-            nextBase += estimate and extent(estimate.code) or macho.SLOT
+            nextBase += estimate and extent(estimate.code) or capacity.SLOT
         end
         if reuse
             and (
@@ -839,7 +838,7 @@ export function compileEdit(
     end
     for i, entry in ipairs(initial.entries) do
         local old = estimate and estimate[i]
-        if extent(entry.code) ~= (old and extent(old.code) or macho.SLOT) then
+        if extent(entry.code) ~= (old and extent(old.code) or capacity.SLOT) then
             local final = place(initial.entries)
             if not final then
                 return nil

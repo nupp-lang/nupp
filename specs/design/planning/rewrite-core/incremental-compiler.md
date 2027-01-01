@@ -194,15 +194,19 @@ already reached EOF or a lexical error. Looking ahead cannot add a
 second terminal row. Quoted values and the source text still live in
 the enclosing arena.
 A failed edit discards the new arena. Unchanged dependencies keep their
-own arenas. A number or punctuation edit can share the previous name
-dictionary and reverse lookup when both revisions reach the same
-unchanged suffix, including EOF, and the replaced rows on both sides
-contain no words. No more names can be added to either dictionary.
-The token rows themselves belong to separate revisions.
+own arenas. A completed revision can share the previous name table
+and reverse lookup when scanning reaches the same unchanged suffix,
+including EOF, and the names still have the same first-use order.
+Each revision has its own token rows.
 
-The unchanged prefix uses the first N names in order. Copy its IDs
-directly. If the edit inserts or removes a word, rebuild those N entries
-before assigning new IDs. Remap names in the suffix on first use.
+The unchanged prefix uses exactly the first N names. Look up each
+rescanned word in the old dictionary without inserting it. An ID
+through N repeats an earlier word. ID N + 1 extends the matching
+prefix of names by one. An unknown word or a higher ID forces a
+private dictionary. At convergence, also check the old rows that
+the edit replaced. If any ID exceeds the new N, the edit removed
+its first use and later IDs may change. In either case, copy the N
+matching entries and assign the remaining IDs in first-use order.
 An unfinished scan also needs a private dictionary because later reads
 can add names. A caller must interpret IDs within the correct revision.
 

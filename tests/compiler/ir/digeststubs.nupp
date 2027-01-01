@@ -4,7 +4,6 @@ import compiler.edit.digestruntime
 import compiler.edit.evaluator
 import compiler.edit.frame
 import compiler.edit.native
-import compiler.edit.seedpad
 import compiler.edit.storage
 import tests.compiler.ir.instructiongraphs
 
@@ -30,7 +29,9 @@ export function expected(target: native.Target): string
             .. "484889425048c7422001000000488942184889324883c418c3"
     end
 
-    return seedpad.pad(instructiongraphs.decode(hex), 256)
+    local code = instructiongraphs.decode(hex)
+
+    return code .. string.rep("\0", 256 - #code)
 end
 
 local function unexpected(name: string, _: integer): integer
