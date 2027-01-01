@@ -2414,6 +2414,24 @@ result. Moving the declaration by a comment leaves the executable
 unchanged. Switching between full and compact reports changes the
 probe key.
 
+### Reading source files
+
+The [Darwin file reader](../../../../src/compiler/edit/fileruntime.nupp)
+takes a terminated path and a caller-owned buffer with one extra byte.
+It reads through short reads and retries interruptions. The extra byte
+distinguishes an exact fit from an oversized input without relying on a
+separate file size query. The result is the byte count on success. Open
+failure, I/O failure, oversized input and an invalid limit each have a
+distinct result. An opened descriptor is closed once on every path.
+The caller may use the buffer only on success.
+
+The [signed driver](../../../../bench/first-edit/fileread.nupp) compares
+output with the host's read of the branch encoder source. It also tests
+binary bytes, empty and missing files, a directory, and capacity limits.
+The reader occupies 200 ARM64 bytes and 163 x64 bytes before linking.
+The seed still supplies the path and buffer. Edition call lowering and
+the compiler's source loader still need to use the runtime entry.
+
 ### Locating the signing directory
 
 The [load command reader](../../../../src/compiler/edit/signaturecommand.nupp)

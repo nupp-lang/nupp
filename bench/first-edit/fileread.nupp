@@ -1,0 +1,146 @@
+-- A single signed executable per architecture reads all fixtures through
+-- the replacement runtime. The seed only supplies the independent oracle.
+import bench.arrayprobes
+import compiler.edit.fileruntime
+import compiler.edit.link
+import compiler.edit.machobject
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.padding
+import tests.compiler.ir.filecases
+
+const word = packedfields.word
+const words = packedfields.words
+const byte = string.char
+const STACK = 4096
+const PATHS = 3072
+
+local type Case = {
+    path: string,
+    limit: integer,
+    result: integer,
+    data: string?
+}
+
+local function main(target: native.Target, cases: {Case}, base: integer): (string, {machobject.Call})
+    local arm = target == "arm64"
+    local code = arm and words({
+        0xa9bf7bfd,
+        0x910003fd,
+        0xd14007ff
+    }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(STACK)
+    local data = ""
+    local calls: {machobject.Call} = {}
+
+    local function output(size: integer, payload: boolean): nil
+        code ..= native.load(target, arm and 0 or 7, 1)
+        if arm then
+            code ..= word(payload and 0x910043e1 or 0x910003e1)
+        else
+            code ..= payload and byte(0x48, 0x8d, 0x74, 0x24, 16) or byte(0x48, 0x89, 0xe6)
+        end
+        code ..= native.load(target, 2, size)
+        calls[#calls + 1] = {at = #code + (arm and 0 or 1), symbol = 5}
+        code ..= arm and word(0x94000000) or byte(0xe8, 0, 0, 0, 0)
+    end
+
+    for _, case in ipairs(cases) do
+        assert(case.limit + 1 <= STACK - 16)
+        local distance = PATHS + #data - #code
+        data ..= case.path .. "\0"
+        if arm then
+            code ..= words({0x10000000 | ((distance & 3) << 29) | (((distance >> 2) & 0x7ffff) << 5), 0x910043e1})
+        else
+            code ..= byte(0x48, 0x8d, 0x3d) .. word(distance - 7) .. byte(0x48, 0x8d, 0x74, 0x24, 16)
+        end
+        code ..= native.load(target, 2, case.limit)
+        code ..= native.jump(target, -base - #code, true)
+        code ..= arm and word(0xf90003e0) or byte(0x48, 0x89, 0x04, 0x24)
+        output(8, false)
+        local payload = case.data
+        if payload and #payload > 0 then
+            output(#payload, true)
+        end
+    end
+    code ..= arm and words({0x52800000, 0x914007ff, 0xa8c17bfd, 0xd65f03c0}) or byte(0x31, 0xc0, 0xc9, 0xc3)
+
+    return padding.pad(code, PATHS) .. data, calls
+end
+
+local function run(target: native.Target, output: string, cases: {Case}, expected: string): nil
+    local stub, calls = fileruntime.entry(target)
+    local body, writes = main(target, cases, #stub)
+    local relocations: {machobject.Call} = {}
+    -- The call into the stub is relative to the beginning of the atom.
+    for i = #writes, 1, -1 do
+        local call = writes[i]
+        relocations[#relocations + 1] = {at = #stub + call.at, symbol = call.symbol}
+    end
+    for _, call in ipairs(calls) do
+        relocations[#relocations + 1] = call
+    end
+    local symbols = fileruntime.imports()
+    symbols[5] = "_write"
+    local path = output .. "_" .. target
+    link.publish(path .. ".o", machobject.write(target == "arm64", stub .. body, #stub, symbols, relocations))
+    assert(
+        os.execute(
+            "/usr/bin/ld -arch "
+            .. target
+            .. " -platform_version macos 13.0 13.0 -syslibroot \"$(/usr/bin/xcrun --show-sdk-path)\" -lSystem -o "
+            .. path
+            .. " "
+            .. path
+            .. ".o"
+        ) == 0
+    )
+    assert(os.execute("/usr/bin/codesign --force --sign - " .. path) == 0)
+    arrayprobes.launch(path, expected)
+    print(target, #stub, "runtime bytes", #cases, "file reads")
+end
+
+filecases.relocationRows()
+local temporary = os.tmpname()
+local output = ".nupp/fileread_" .. assert(temporary:match("([%w_]+)$"))
+os.remove(temporary)
+local source = "src/compiler/edit/branchbytes.nupp"
+local bytes_ = link.read(source)
+local empty = output .. "_empty"
+local binary = output .. "_binary"
+local missing = output .. "_missing"
+local binaryData = "a\0\255z"
+link.publish(empty, "")
+link.publish(binary, binaryData)
+local cases: {
+    Case
+} = {
+    {path = source, limit = #bytes_, result = #bytes_, data = bytes_},
+    {path = source, limit = #bytes_ - 1, result = fileruntime.TOO_LARGE},
+    {path = binary, limit = #binaryData + 1, result = #binaryData, data = binaryData},
+    {path = empty, limit = 0, result = 0},
+    {path = missing, limit = 8, result = fileruntime.OPEN_FAILED},
+    {path = "src", limit = 8, result = fileruntime.IO_FAILED},
+    {path = source, limit = -1, result = fileruntime.INVALID_LIMIT},
+    {path = source, limit = 0, result = fileruntime.TOO_LARGE}
+}
+local expected = ""
+for _, case in ipairs(cases) do
+    expected ..= packedfields.wide(case.result) .. (case.data or "")
+end
+local arm: native.Target, intel: native.Target = "arm64", "x86_64"
+local targets = {arm, intel}
+local ok, why = pcall(function(): nil
+    for _, target in ipairs(targets) do
+        run(target, output, cases, expected)
+    end
+end)
+for _, target in ipairs(targets) do
+    local path = output .. "_" .. target
+    os.remove(path)
+    os.remove(path .. ".o")
+    os.remove(path .. ".out")
+end
+os.remove(output)
+os.remove(empty)
+os.remove(binary)
+assert(ok, why)

@@ -1,0 +1,23 @@
+import compiler.edit.fileruntime
+import compiler.edit.machobject
+import compiler.edit.native
+import compiler.edit.packedfields
+
+export function relocationRows(): nil
+    local arm: native.Target, intel: native.Target = "arm64", "x86_64"
+    local targets = {arm, intel}
+    for _, target in ipairs(targets) do
+        local code, calls = fileruntime.entry(target)
+        local imports = fileruntime.imports()
+        assert(#calls == 4 and #imports == 4)
+        for i, call in ipairs(calls) do
+            assert(call.symbol == 5 - i)
+            local opcode = target == "arm64" and packedfields.word(0x94000000) or string.char(0xe8, 0, 0, 0, 0)
+            local first = call.at + (target == "arm64" and 1 or 0)
+            assert(code:sub(first, first + #opcode - 1) == opcode)
+        end
+        local object = machobject.write(target == "arm64", code, 0, imports, calls)
+        local strings = "\0_main\0_open\0_read\0___error\0_close\0"
+        assert(object:sub(-#strings) == strings)
+    end
+end
