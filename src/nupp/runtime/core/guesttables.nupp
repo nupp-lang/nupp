@@ -417,16 +417,6 @@ export function tableCapacity(ctx: voidptr, list: uint64, hashed: uint64): uint6
     return values.TAG_INTEGER | coretables.capacityOf(plainTable(ctx, list), hashed == values.TRUE)
 end
 
--- table.isempty(t): whether t holds no entry. A raw look, as `next` takes:
--- neither `__index` nor `__pairs` is asked.
-export function tableIsEmpty(ctx: voidptr, list: uint64): uint64
-    if coretables.nextKey(guestvalues.tablearg(ctx, list, 1ULL), values.NIL) == values.NIL then
-        return values.TRUE
-    end
-
-    return values.FALSE
-end
-
 export function tableClone(ctx: voidptr, list: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)

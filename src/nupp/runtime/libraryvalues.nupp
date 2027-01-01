@@ -609,10 +609,6 @@ export const functions: {[string]: any} = {
     ["table.isfrozen"] = function(t: table): boolean
         return table.isfrozen(t)
     end,
-    -- Written with `next` until the pinned compiler has `table.isempty`.
-    ["table.isempty"] = function(t: table): boolean
-        return next(t) == nil
-    end,
     ["table.contains"] = tableprotocol.contains,
     ["table.setunion"] = setoperators.unionInPlace,
     ["table.setintersect"] = setoperators.intersectInPlace,
