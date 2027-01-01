@@ -1,17 +1,18 @@
 -- A task owns a single caller-allocated frame. Only one suspension point
 -- is admitted, so the saved state uniquely identifies the continuation.
 import compiler.edit.rows
+import compiler.edit.taskabi
 import compiler.edit.arithmetic
 import compiler.edit.flow
 
-export const INITIAL: integer = 0
-export const WAITING: integer = 1
-export const DONE: integer = 2
-export const OVERFLOW: integer = 3
-export const CANCELLED: integer = 4
-export const BOUNDS: integer = 5
-export const ASSERTION: integer = 6
-export const ALLOCATION: integer = 7
+export const INITIAL: integer = taskabi.INITIAL
+export const WAITING: integer = taskabi.WAITING
+export const DONE: integer = taskabi.DONE
+export const OVERFLOW: integer = taskabi.OVERFLOW
+export const CANCELLED: integer = taskabi.CANCELLED
+export const BOUNDS: integer = taskabi.BOUNDS
+export const ASSERTION: integer = taskabi.ASSERTION
+export const ALLOCATION: integer = taskabi.ALLOCATION
 -- A weak handle contains only an identity token and a frame-local ID.
 -- It cannot keep the task, the frame or its fields alive.
 local type Identity = {closed: boolean}

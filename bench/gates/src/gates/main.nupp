@@ -102,6 +102,6 @@ local machinePath = options["machine"]
 local machine = machinePath and read(machinePath) or nil
 
 local verdict = rules.evaluate(gate, results, budgets)
-write(out .. "/report.json", report.json(verdict, machine and machine:gsub("%s+$", "") or "null"))
+write(out .. "/report.json", report.jsonText(verdict, machine and machine:trimend() or "null"))
 write(out .. "/report.md", report.markdown(verdict, gate.description))
 io.stdout:write(gate.name, ": ", verdict.status, verdict.reason ~= "" and " (" .. verdict.reason .. ")" or "", "\n")

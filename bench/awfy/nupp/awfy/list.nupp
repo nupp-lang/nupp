@@ -2,15 +2,15 @@
 Takeuchi's function over linked lists. Ported from Are We Fast Yet's List
 (MIT, see bench/awfy/notices/).
 ]]
-import awfy.benchmark
+import awfy.benchmark.{Benchmark}
 
 export record Element
-    val: integer
+    val: i64
 
     next: Element?
 end
 
-function Element.length(self): integer
+function Element.length(self): i64
     local next = self.next
     if next == nil then
         return 1
@@ -19,7 +19,7 @@ function Element.length(self): integer
     return 1 + next:length()
 end
 
-function Element.sum(self): integer
+function Element.sum(self): i64
     local next = self.next
     if next == nil then
         return self.val
@@ -28,11 +28,11 @@ function Element.sum(self): integer
     return self.val + next:sum()
 end
 
-export record List is benchmark.Benchmark<integer>
-    takCount: integer = 0
+export record List is Benchmark<i64>
+    takCount: i64 = 0
 end
 
-function List.benchmark(self): integer
+function List.benchmark(self): i64
     self.takCount = 0
     local result = self:tak(self:makeList(15), self:makeList(10), self:makeList(6))
     if result == nil then
@@ -42,7 +42,7 @@ function List.benchmark(self): integer
     return result:length() + result:sum()
 end
 
-function List.makeList(self, length: integer): Element?
+function List.makeList(self, length: i64): Element?
     if length == 0 then
         return nil
     end
@@ -73,6 +73,6 @@ function List.tak(self, x: Element?, y: Element?, z: Element?): Element?
     return z
 end
 
-function List.verifyResult(self, result: integer): boolean
+function List.verifyResult(self, result: i64): boolean
     return result == 65 and self.takCount == 2809
 end

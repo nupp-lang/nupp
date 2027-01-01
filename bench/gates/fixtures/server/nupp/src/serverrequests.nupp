@@ -5,8 +5,8 @@ profile (`bench/gates/fixtures/fallbacks`) runs the same code without one.
 ]]
 import serde.json
 
-local counts: {[string]: integer} = {}
-local size: integer = 0
+local counts: Map<string, i64> = {}
+local size: i64 = 0
 
 local function response(status: string, body: string): string
     return "HTTP/1.1 "
@@ -21,8 +21,22 @@ local NOT_FOUND = response("404 Not Found", [[{"error":"not found"}]])
 local BAD_REQUEST = response("400 Bad Request", [[{"error":"bad request"}]])
 
 --- The answer to one request.
-local function answer(method: string, target: string, body: string): string
-    if method ~= "POST" or target ~= "/update" then
+local function answer(line: string, body: string): string
+    if line ~= "POST /update HTTP/1.1" then
+        local method = line:index(" ")
+        if method == nil or method == 0 or not line:endswith(" HTTP/1.1") then
+            return BAD_REQUEST
+        end
+        for i = 0, method - 1 do
+            local code = line:byte(i)
+            if code < 65 or code > 90 then
+                return BAD_REQUEST
+            end
+        end
+        local target = line:sub(method + 1, #line - #" HTTP/1.1" - 1)
+        if #target == 0 or target:has(" ") or target:has("\t") then
+            return BAD_REQUEST
+        end
         return NOT_FOUND
     end
     local request = json.decodevalue(body)
@@ -39,13 +53,25 @@ local function answer(method: string, target: string, body: string): string
     if previous == nil then
         size = size + 1
     end
-    local value = (previous or 0) + delta as integer
+    local value = (previous or 0) + delta as i64
     counts[name] = value
 
     return response(
         "200 OK",
         "{\"key\":" .. json.encodevalue(name) .. ",\"value\":" .. value .. ",\"size\":" .. size .. "}"
     )
+end
+
+-- A header name includes its leading line break and trailing colon.
+local function field(head: string, name: string): string?
+    local at = head:index(name)
+    if at == nil then
+        return nil
+    end
+    local start = at + #name
+    local stop = assert(head:index("\r\n", start))
+
+    return head:sub(start, stop - 1):trim()
 end
 
 --- One connection's bytes that no reply has answered yet.
@@ -62,21 +88,23 @@ end
 --- after it. Nothing until more bytes arrive.
 function Connection.reply(self): (string?, boolean)
     local buffer = self.buffer
-    local headEnd = buffer:find("\r\n\r\n", 1, true)
+    local headEnd = buffer:index("\r\n\r\n")
     if headEnd == nil then
         return nil, false
     end
-    local head = buffer:sub(1, headEnd + 1)
+    local head = buffer:sub(0, headEnd + 1)
     local lower = head:lower()
-    local length = math.tointeger(tonumber(lower:match("\r\ncontent%-length:%s*(%d+)\r\n") or "0")) or 0
+    local length = math.tointeger(tonumber(field(lower, "\r\ncontent-length:") or "0")) or 0
+    if length < 0 then
+        return BAD_REQUEST, true
+    end
     local bodyStart = headEnd + 4
-    if #buffer < bodyStart + length - 1 then
+    if #buffer - bodyStart < length then
         return nil, false
     end
-    local method, target = head:match("^(%u+) (%S+) HTTP/1%.1\r\n")
+    local line = head:sub(0, assert(head:index("\r\n")) - 1)
     local body = buffer:sub(bodyStart, bodyStart + length - 1)
     self.buffer = buffer:sub(bodyStart + length)
-    local reply = method == nil and BAD_REQUEST or answer(method as string, target as string, body)
 
-    return reply, lower:find("\r\nconnection:%s*close\r\n") ~= nil
+    return answer(line, body), field(lower, "\r\nconnection:") == "close"
 end

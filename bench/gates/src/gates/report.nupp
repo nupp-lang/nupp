@@ -6,22 +6,13 @@ same results are the same bytes and a diff between runs shows only what
 moved. `SCHEMA` is its JSON Schema, which `bench/gates/run --schema` prints.
 ]]
 import gates.rules
+import serde.json
 
 --- The report format's version, bumped when a field changes meaning.
 export const VERSION: i64 = 1
 
 local function quote(text: string): string
-    local escaped = text:gsub("[%c\"\\]", function(character: string): string
-        return switch character do
-            case "\"" -> "\\\""
-            case "\\" -> "\\\\"
-            case "\n" -> "\\n"
-            case "\t" -> "\\t"
-            else -> string.format("\\u%04x", character:byte())
-        end
-    end)
-
-    return "\"" .. escaped .. "\""
+    return json.encodevalue(text)
 end
 
 local function number(value: f64): string
@@ -99,7 +90,7 @@ end
 
 --- `report.json` for `verdict`, with the host details `machine` holds as
 --- JSON text.
-export function json(verdict: rules.Verdict, machine: string): string
+export function jsonText(verdict: rules.Verdict, machine: string): string
     local measures: Array<string> = {}
     for _, measure in verdict.measures do
         measures:push(measureJson(measure))

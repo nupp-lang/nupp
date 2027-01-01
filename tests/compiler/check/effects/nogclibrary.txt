@@ -34,6 +34,7 @@ compiler.edit.digitspan hexPrefix
 compiler.edit.fieldreader big
 compiler.edit.fieldreader little
 compiler.edit.fieldwriter append grows 1
+compiler.edit.fieldwriter fill grows 1
 compiler.edit.fieldwriter words grows 1
 compiler.edit.flow spanProducer
 compiler.edit.flow wordProducer
@@ -110,6 +111,7 @@ compiler.edit.workbudget consume grows 1
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm
 compiler.edit.x64fields rex
+compiler.edit.x64writer instruction grows 1
 debug.bench FrameSession:more
 debug.log callback
 debug.log level

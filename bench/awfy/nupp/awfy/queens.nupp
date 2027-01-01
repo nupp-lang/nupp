@@ -2,29 +2,36 @@
 Eight queens on a chess board. Ported from Are We Fast Yet's Queens (MIT, see
 bench/awfy/notices/).
 ]]
-import awfy.benchmark
+import awfy.benchmark.{Benchmark}
 
-local function filled<T>(size: integer, value: T): {T}
-    local array: {T} = table.new(size, 0)
-    for i = 1, size do
-        array[i] = value
+local function filled<T>(size: i64, value: T): Array<T>
+    local array: Array<T> = {}
+    for _ = 1, size do
+        array:push(value)
     end
 
     return array
 end
 
-export record Queens is benchmark.Benchmark<boolean>
-    freeMaxs: {boolean} = {}
+export record Queens is Benchmark<boolean>
+    freeMaxs: Array<boolean>
 
-    freeRows: {boolean} = {}
+    freeRows: Array<boolean>
 
-    freeMins: {boolean} = {}
+    freeMins: Array<boolean>
 
-    queenRows: {integer} = {}
+    queenRows: Array<i64>
 
-    count: integer = 0
+    count: i64 = 0
 
-    checksum: integer = 0
+    checksum: i64 = 0
+end
+
+function Queens.constructor(self)
+    self.freeMaxs = {}
+    self.freeRows = {}
+    self.freeMins = {}
+    self.queenRows = {}
 end
 
 function Queens.benchmark(self): boolean
@@ -45,16 +52,16 @@ function Queens.queens(self): boolean
     self.queenRows = filled(8, -1)
     local result = self:placeQueen(0)
     local rows = self.queenRows
-    self.checksum = ((((self.checksum * 31) + rows[1]) * 31) + rows[8]) & 65535
+    self.checksum = ((((self.checksum * 31) + rows[0]) * 31) + rows[7]) & 65535
 
     return result
 end
 
-function Queens.placeQueen(self, c: integer): boolean
+function Queens.placeQueen(self, c: i64): boolean
     self.count += 1
     for r = 0, 7 do
         if self:getRowColumn(r, c) then
-            self.queenRows[r + 1] = c
+            self.queenRows[r] = c
             self:setRowColumn(r, c, false)
             if c == 7 then
                 return true
@@ -69,14 +76,14 @@ function Queens.placeQueen(self, c: integer): boolean
     return false
 end
 
-function Queens.getRowColumn(self, r: integer, c: integer): boolean
-    return self.freeRows[r + 1] and self.freeMaxs[c + r + 1] and self.freeMins[c - r + 8]
+function Queens.getRowColumn(self, r: i64, c: i64): boolean
+    return self.freeRows[r] and self.freeMaxs[c + r] and self.freeMins[c - r + 7]
 end
 
-function Queens.setRowColumn(self, r: integer, c: integer, v: boolean): nil
-    self.freeRows[r + 1] = v
-    self.freeMaxs[c + r + 1] = v
-    self.freeMins[c - r + 8] = v
+function Queens.setRowColumn(self, r: i64, c: i64, v: boolean): nil
+    self.freeRows[r] = v
+    self.freeMaxs[c + r] = v
+    self.freeMins[c - r + 7] = v
 end
 
 function Queens.verifyResult(self, result: boolean): boolean

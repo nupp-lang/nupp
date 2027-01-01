@@ -6,6 +6,7 @@ import compiler.edit.seedpad
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.arrayruntime
+import compiler.edit.frame
 import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -21,6 +22,7 @@ import tests.compiler.ir.branchcases
 import tests.compiler.ir.registercases
 import tests.compiler.ir.releasecases
 import tests.compiler.ir.prefixcases
+import tests.compiler.ir.digeststubs
 
 const PAYLOAD = 6 * 8
 const ROOT = "compiler.edit.branches"
@@ -55,28 +57,23 @@ end
 
 -- The linker patches only the allocation and release calls in the prefix.
 local function installedPrefix(exe: link.Executable, arm: boolean, count: integer, raw: string): nil
-    local slot = exe.start + arrayabi.PUSH
-    local linked = exe.contents:sub(slot + 1, slot + #raw)
     local alloc = arm and arrayruntime.ARM_ALLOCATION or arrayruntime.X64_ALLOCATION
     local free = arm and arrayruntime.armRelease(count) or arrayruntime.x64Release(count)
-    assert(linked:sub(1, alloc) == raw:sub(1, alloc))
-    assert(linked:sub(alloc + 1, alloc + 4) ~= raw:sub(alloc + 1, alloc + 4))
-    assert(linked:sub(alloc + 5, free) == raw:sub(alloc + 5, free))
-    assert(linked:sub(free + 1, free + 4) ~= raw:sub(free + 1, free + 4))
-    assert(linked:sub(free + 5) == raw:sub(free + 5))
+    arrayprobes.installed(exe, arrayabi.PUSH, raw, alloc, free)
 end
 
 -- The prefix spans several reports. Release its temporary buffer in
 -- the caller and the returned window in the entry probe.
-local function runtime(path: string, target: native.Target): nil
-    local files = realmodules.capture(prefixcases.ROOT)
+local function runtime(path: string, target: native.Target, digest: boolean): nil
+    local root = digest and digeststubs.ROOT or prefixcases.ROOT
+    local files = realmodules.capture(root)
     local arm = target == "arm64"
     local width = arraycode.CAPTURE_LIMIT
     files.driver = (
-        [[import compiler.edit.arrayruntime
-export function window(count: i64, first: i64): bytes
+        [[import %s
+export function window(value: i64, first: i64): bytes
     local output: Array<u8> = {}
-    local code: bytes = arrayruntime.%s(count)
+    local code: bytes = %s.%s(value)
     local i = first
     while i < first + %d do
         local octet = i64(code[i])
@@ -85,20 +82,24 @@ export function window(count: i64, first: i64): bytes
     end
     return bytes(output)
 end]]
-    ):format(arm and "arm" or "x64", width)
+    ):format(root, digest and "digestruntime" or "arrayruntime", arm and "arm" or "x64", width)
     local work = workspace.open("driver", target, 1)
     local revision = assert(workspace.refresh(work, files))
-    for count = 0, 1 do
-        local bytes_ = prefixcases.expected(target, count)
+    local start = digest and 1 or 0
+    for count = start, 1 do
+        local value = digest and frame.ARRAY_RESULT or count
+        local bytes_ = digest and digeststubs.expected(target) or prefixcases.expected(target, count)
         assert(#bytes_ % (2 * width) == 0)
         for first = 0, #bytes_ - 1, 2 * width do
-            local left = result("driver.window", count, first, width)
-            local right = result("driver.window", count, first + width, width)
+            local left = result("driver.window", value, first, width)
+            local right = result("driver.window", value, first + width, width)
             left.countFrees, right.countFrees = count == 1, count == 1
-            local output = path .. "_prefix_" .. tostring(count) .. "_" .. tostring(first)
+            local output = path .. (digest and "_digest_" or "_prefix_") .. tostring(count) .. "_" .. tostring(first)
             local exe = link.update(output, revision, {left, right}, nil)
             link.verify(exe)
-            installedPrefix(exe, arm, count, bytes_)
+            if not digest then
+                installedPrefix(exe, arm, count, bytes_)
+            end
             local a = bytes_:sub(first + 1, first + width)
             local b = bytes_:sub(first + width + 1, first + 2 * width)
             arrayprobes.launch(exe.path, report(a, 2 * count) .. report(b, 2 * count))
@@ -224,7 +225,8 @@ end
 
 local function build(target: native.Target): nil
     local path = ".nupp/selfhost_" .. target
-    runtime(path, target)
+    runtime(path, target, false)
+    runtime(path, target, true)
     releases(path, target)
     local files = realmodules.capture(branchcases.ROOT)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"

@@ -16,19 +16,19 @@ local function fail(message: string): never
 end
 
 const args = io.cli.args
-local name = args[1] or fail("usage: awfy BENCHMARK [NUM_ITERATIONS [INNER_ITERATIONS]]")
-local numIterations: integer = math.tointeger(tonumber(args[2] or "1")) or fail("NUM_ITERATIONS is not an integer")
-local innerIterations: integer = math.tointeger(tonumber(args[3] or "1")) or fail("INNER_ITERATIONS is not an integer")
+local name = args[0] or fail("usage: awfy BENCHMARK [NUM_ITERATIONS [INNER_ITERATIONS]]")
+local numIterations: i64 = math.tointeger(tonumber(args[1] or "1")) or fail("NUM_ITERATIONS is not an integer")
+local innerIterations: i64 = math.tointeger(tonumber(args[2] or "1")) or fail("INNER_ITERATIONS is not an integer")
 local bench = suite.find(name) or fail("No benchmark found with the name: " .. name)
 
 print("Starting " .. name .. " benchmark ...")
-local total: integer = 0
+local total: i64 = 0
 for _ = 1, numIterations do
     local startTime = os.monotonic()
     if not bench:innerBenchmarkLoop(innerIterations) then
         fail("Benchmark failed with incorrect result")
     end
-    local runTime = math.floor((os.monotonic() - startTime) * 1000) as integer
+    local runTime = math.floor((os.monotonic() - startTime) * 1000) as i64
     print(name .. ": iterations=1 runtime: " .. runTime .. "us")
     total += runTime
 end

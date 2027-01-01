@@ -149,16 +149,11 @@ local function stopWorkers(): nil
     assert(last:cancel("queue benchmark"))
     assert(first:cancel("queue benchmark"))
     parentActivity(scope)
-    assert(
-        not pcall(function(): nil
-            last:await()
-        end)
-    )
-    assert(
-        not pcall(function(): nil
-            first:await()
-        end)
-    )
+    const deadline = f64(os.monotonic()) + 30000
+    while not first:isdone() or not last:isdone() do
+        assert(f64(os.monotonic()) < deadline, "cancelled workers did not settle")
+        coroutine.sleep(1)
+    end
     assert(last:status() == "cancelled" and first:status() == "cancelled")
     const queued = last:inspect()
     const running = first:inspect()

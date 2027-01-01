@@ -2,7 +2,7 @@
 -- (specs/todo/performance/performance-gates.md#benchmarks-game-subset).
 -- `bench/gates/fixtures/benchmarks-game/run` builds `bgame` and times it.
 return Manifest(
-    edition = 1,
+    edition = 2,
     include = {"src"},
     build = {
         default = "bgame",

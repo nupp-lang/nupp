@@ -2495,7 +2495,23 @@ allocation on provider failure. Failure site 1 maps to the original
 expression. The table excludes the existing array stubs, the system
 library and linker metadata. The reserved space includes the routine.
 
+The [stub writers](../../../../src/compiler/edit/digestruntime.nupp)
+take the frame's result word offset. They share the task status values,
+branch encoders and byte writers with the rest of the compiler. On each
+target the native compiler builds 21 functions including dependencies,
+occupying 8,848 bytes on ARM64 and 9,400 on x64. The
+[direct tests](../../../../tests/compiler/ir/digeststubs.nupp) compare
+every output byte with the original instructions and check the limits
+of each target's descriptor addressing mode. The
+[encoder driver](../../../../bench/first-edit/selfhost.nupp) runs
+the compiled writers and checks each 64-byte window and both releases.
+
+In the pinned compiler, building 400 stubs on alternating targets took
+32.44 ms of median CPU time, down from 131.49 ms at `314b7ea5e`. Six
+paired runs alternated which implementation ran first.
+
 The [signed probes](../../../../bench/first-edit/digestcases.nupp)
+verify that linking changes only the two external call fields. They
 compare all 32 bytes with the standard API for 12 inputs per target,
 including an empty span, embedded zeros, non-UTF-8 data and inputs
 on either side of a block boundary. Each successful call releases one
@@ -2858,14 +2874,15 @@ up from 10.57 ms. The overall saving comes from avoiding separate
 padded snapshots and concatenation. Both comparisons used six paired
 runs in alternating order. Outputs and offsets matched before timing.
 
-The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 62 of 125 module roots after capture, including seven roots
+With these writers on `8d855bf33`, the
+[editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
+accepts 66 of 130 module roots after capture, including eight roots
 with no machine code. Only the keyword root compiles unchanged.
-Compiling the accepted roots together selects 163 functions once.
-Their bodies occupy 57,112 bytes on ARM64 and 59,620 bytes on x64.
-Compiling each root separately produces 188 distinct variants,
-totaling 68,896 bytes on ARM64 and 71,765 bytes on x64.
-The original source contains 789 named functions. Neither the editor
+Compiling the accepted roots together selects 177 functions once.
+Their bodies occupy 64,596 bytes on ARM64 and 67,711 bytes on x64.
+Compiling each root separately produces 213 distinct variants,
+totaling 78,832 bytes on ARM64 and 82,210 bytes on x64.
+The original source contains 808 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

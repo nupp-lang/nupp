@@ -43,6 +43,7 @@ import tests.compiler.ir.recordmaps
 import tests.compiler.ir.mapfields
 import tests.compiler.ir.fiveinputs
 import tests.compiler.ir.digestcases
+import tests.compiler.ir.digeststubs
 import tests.compiler.ir.indexclients
 import tests.compiler.ir.sharingresults
 import tests.compiler.ir.interncases
@@ -1399,6 +1400,7 @@ M.mapFields = mapfields.adoption
 M.fiveInputs = fiveinputs.adoption
 M.managedIndex = indexclients.adoption
 M.binaryDigest = digestcases.adoption
+M.digestStubs = digeststubs.adoption
 M.spanByteResults = digestcases.consumer
 M.sharingResults = sharingresults.adoption
 M.packedInterning = interncases.adoption
