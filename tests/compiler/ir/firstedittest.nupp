@@ -3,6 +3,7 @@
 import tests.compiler.ir.predicatecases
 import tests.compiler.ir.fragments
 import tests.compiler.ir.lexemes
+import tests.compiler.ir.fieldio
 import tests.compiler.ir.widegraph
 import tests.compiler.ir.widespills
 import compiler.edit.valueset
@@ -1189,6 +1190,8 @@ function M.valueSets(): nil
     assert(valueset.isEmpty(valueset.difference(prior, prior)))
 end
 
+M.fieldInputOutput = fieldio.adoption
+M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
 M.wideSpills = widespills.spills
 M.lexemeBoundaries = lexemes.boundaries

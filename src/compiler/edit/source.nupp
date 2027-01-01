@@ -304,11 +304,21 @@ local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
     return {kind = kind, key = constructor, constructor = constructor, fields = fields, args = args}
 end
 
+-- Only a bare name can forward a descriptor. Indexing or taking the
+-- length of an array still passes a scalar to the byte writer.
+export function arrayName(e: Expression): string?
+    if e.op == "" and e.left.text:match("^[%a_][%w_]*$") then
+        return e.left.text
+    end
+
+    return nil
+end
+
 local function callArguments(c: Cursor, action: Action): nil
     local argument = expression(c)
     action.args[1] = argument
     if take(c, ",") then
-        if action.kind ~= "bind" or argument.op ~= "" or not argument.left.text:match("^[%a_][%w_]*$") then
+        if action.kind ~= "bind" or not arrayName(argument) then
             reject(c.source, argument.left.at, "expected a byte array name as the first argument")
         end
         action.scan = argument.left.text == c.byteSpan or nil

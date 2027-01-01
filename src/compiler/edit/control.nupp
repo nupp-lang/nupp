@@ -24,6 +24,7 @@ export const SCAN_PAIR: integer = -5
 export const VIEW: integer = -6
 export const OFFSET: integer = -7
 export const SCAN_RANGE: integer = -8
+export const BUFFER_CALL: integer = -9
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -300,6 +301,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 or k == flow.BORROW
                 or k == flow.VIEW
                 or k == flow.BYTE_CALL
+                or k == flow.BUFFER_CALL
                 or k == flow.ARGARRAY
                 or k == flow.PUSH
                 or k == flow.INIT
@@ -334,6 +336,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     or k == flow.LENGTH
                     or k == flow.BORROW
                     or k == flow.BYTE_CALL
+                    or k == flow.BUFFER_CALL
                     or k == flow.VIEW
                 if k == flow.LIST or k == flow.ARGARRAY then
                     if k == flow.ARGARRAY then
@@ -359,6 +362,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         assert(op.y == -1 and (paramsByOwner[owner] or growing[owner]))
                         use(op.x)
                         pushed[owner], calls = true, true
+                    elseif k == flow.BUFFER_CALL then
+                        local other = op.x
+                        assert(byteArrays[owner] and not byteArrays[other] and not (g.byteSpan and other == 1))
+                        assert(not g.waits and op.y == -1 and leaves[b.names[cursor]] == BUFFER_CALL)
+                        assert(filled[other] == assert(arrays[other]), "array not initialized")
+                        assert((paramsByOwner[owner] or growing[owner]) and (paramsByOwner[other] or growing[other]))
+                        pushed[owner], pushed[other], calls = true, true, true
                     elseif k == flow.BORROW then
                         assert(not byteArrays[owner] and op.x == -1 and op.y == -1 and leaves[b.names[cursor]] == SPAN)
                         calls = true
@@ -751,13 +761,22 @@ local function interpret(
                 if optional then
                     presence, pending = present and 1 or 0, extra
                 end
-            elseif k == flow.BORROW or k == flow.PAIR_CALL or k == flow.BYTE_CALL or k == flow.VIEW then
+            elseif k == flow.BORROW
+                or k == flow.PAIR_CALL
+                or k == flow.BYTE_CALL
+                or k == flow.BUFFER_CALL
+                or k == flow.VIEW
+            then
                 local child = assert(assert(helpers)[b.names[i]])
                 local pair = k == flow.PAIR_CALL
                 if pair then
                     assert(scalarPair(child) and child.body.arity == 1)
                 elseif k == flow.BYTE_CALL then
                     assert(child.byteMask == 1 and child.body.arity == 2 and not assert(child.arrayParams)[2])
+                elseif k == flow.BUFFER_CALL then
+                    local params = assert(child.arrayParams)
+                    assert(child.byteMask == 1 and child.body.arity == 2 and params[1] == 1 and params[2] == 2)
+                    assert(not child.byteSpan and not child.span and not child.optionalResult and not child.pairResult)
                 elseif k == flow.VIEW then
                     assert(g.byteArrays and g.byteArrays[owner] and not (g.byteSpan and owner == 1))
                     assert(
@@ -768,7 +787,12 @@ local function interpret(
                 end
                 local a = pair and values[op.x + 1] or 0
                 local c = k == flow.BYTE_CALL and values[op.x + 1] or 0
-                local data = not pair and {arrays[owner]} or nil
+                local data: {{integer}}? = nil
+                if k == flow.BUFFER_CALL then
+                    data = {arrays[owner], arrays[op.x]}
+                elseif not pair then
+                    data = {arrays[owner]}
+                end
                 local result, site, _, extra = interpret(child, a, c, leaf, data, helpers)
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0

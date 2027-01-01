@@ -23,6 +23,7 @@ export type Instruction = {
     field: integer?,
     name: string,
     owner: integer,
+    secondOwner: integer?,
     site: integer,
     edge: integer,
     after: valueset.Set
@@ -42,6 +43,7 @@ export function arrayCall(kind: integer): boolean
     return kind == flow.BORROW
         or kind == flow.VIEW
         or kind == flow.BYTE_CALL
+        or kind == flow.BUFFER_CALL
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
 end
@@ -128,7 +130,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if k == flow.SCAN_RANGE then
+                    if k == flow.BUFFER_CALL then
+                        -- Both operands name array owners, never SSA values.
+                        ins.secondOwner, ins.x = op.x, -1
+                    elseif k == flow.SCAN_RANGE then
                         ins.x, ins.y = op.y, 1
                     elseif k == flow.SCAN then
                         -- The IR uses y as a result tag. Both calls consume
@@ -246,6 +251,10 @@ export function listing(f: Function): string
             elseif ins.kind == flow.SCAN then
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
+            elseif ins.kind == flow.BUFFER_CALL then
+                s ..= "call.buffers " .. ins.name .. "(array" .. tostring(
+                    ins.owner
+                ) .. ", array" .. tostring(ins.secondOwner) .. ")"
             elseif arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
                     or ins.kind == flow.VIEW and "view "

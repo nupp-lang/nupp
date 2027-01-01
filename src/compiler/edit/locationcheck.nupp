@@ -202,7 +202,14 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     assert(ins.y == -1 and s.right == 0)
                 end
                 assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
-                if ins.kind == flow.BORROW or ins.kind == flow.VIEW then
+                if ins.kind == flow.BUFFER_CALL then
+                    local other = assert(ins.secondOwner)
+                    local packed = assert(g.byteArrays)
+                    assert(not g.waits and ins.x == -1 and s.left == 0 and ins.immediate == nil)
+                    assert(packed[ins.owner] and not packed[other] and p.arrays[other] ~= nil)
+                    assert(not g.byteSpan or ins.owner ~= 1 and other ~= 1)
+                    assert((params[ins.owner] or growing[ins.owner]) and (params[other] or growing[other]))
+                elseif ins.kind == flow.BORROW or ins.kind == flow.VIEW then
                     assert(ins.x == -1 and s.left == 0 and ins.immediate == nil)
                     local packed = g.byteArrays and g.byteArrays[ins.owner]
                     assert((packed == true) == (ins.kind == flow.VIEW))

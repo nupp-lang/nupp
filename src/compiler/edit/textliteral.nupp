@@ -3,17 +3,7 @@ import compiler.edit.literaloffset
 import compiler.edit.literals
 import compiler.edit.quoted
 import compiler.edit.utf8scan
-
-const CHUNK: integer = 256
-
-local function decodedText(output: {integer}): string
-    local chunks: {string} = {}
-    for first = 1, #output, CHUNK do
-        chunks[#chunks + 1] = string.char(table.unpack(output, first, math.min(#output, first + CHUNK - 1)))
-    end
-
-    return table.concat(chunks)
-end
+import compiler.edit.storage
 
 -- The lexer uses one-based source positions.
 export function scan(source: string, at: integer): (string?, integer)
@@ -38,7 +28,7 @@ export function scan(source: string, at: integer): (string?, integer)
 
     local output: {integer} = {}
     local size, cursor = quoted.scan(source, output, at - 1)
-    local text = decodedText(output)
+    local text = storage.pack(output)
     local invalid = utf8scan.invalidOffset(text)
     if invalid < #text then
         local fault = literaloffset.invalidSource(source, at, invalid)

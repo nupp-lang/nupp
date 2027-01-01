@@ -1,4 +1,7 @@
 -- Little-endian fields shared by the object and portable image writers.
+import compiler.edit.fieldwriter
+import compiler.edit.storage
+
 export function word(n: integer): string
     return string.char(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255)
 end
@@ -8,12 +11,17 @@ export function wide(n: integer): string
 end
 
 export function words(values: {integer}): string
-    local parts: {string} = {}
-    for i, n in ipairs(values) do
-        parts[i] = word(n)
+    if #values == 0 then
+        return ""
+    elseif #values == 1 then
+        return word(values[1])
+    elseif #values == 2 then
+        return word(values[1]) .. word(values[2])
     end
+    local output: {integer} = {}
+    local _ = fieldwriter.words(output, values)
 
-    return table.concat(parts)
+    return storage.pack(output)
 end
 
 export function pad(s: string, size: integer): string

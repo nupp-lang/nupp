@@ -1,0 +1,24 @@
+-- Unsigned four-byte serialization fields at zero-based offsets.
+export function little(text: string, at: integer): integer
+    local limit = #text - 4
+    assert(at >= 0)
+    assert(at <= limit)
+    local second = at + 1
+    local third = at + 2
+    local fourth = at + 3
+    local a = assert(text:byte(at + 1))
+    local b = assert(text:byte(second + 1))
+    local c = assert(text:byte(third + 1))
+    local d = assert(text:byte(fourth + 1))
+
+    return a | (b << 8) | (c << 16) | (d << 24)
+end
+
+export function big(text: string, at: integer): integer
+    local n = little(text, at)
+    local a = (n & 255) << 24
+    local b = (n & 65280) << 8
+    local c = (n >> 8) & 65280
+
+    return a | b | c | (n >> 24)
+end

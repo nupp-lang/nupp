@@ -2,6 +2,7 @@
 -- file mapping ABI. A reader owns its mapping until the import returns.
 import compiler.edit.binary
 import compiler.edit.bounds
+import compiler.edit.fieldreader
 
 cdef function nupp_core_map_file(path: string): voidptr?
 cdef function nupp_core_unmap_file(takes mapping: voidptr): int32
@@ -156,12 +157,8 @@ local function field(v: View, offset: integer): integer
             return address[offset // 4] as integer
         end
     end
-    local n: integer = 0
-    for i = 4, 1, -1 do
-        n = (n << 8) | v.data:byte(offset + i)
-    end
 
-    return n
+    return fieldreader.little(v.data, offset)
 end
 
 local function header(v: View): integer

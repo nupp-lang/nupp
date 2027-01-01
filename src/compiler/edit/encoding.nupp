@@ -426,7 +426,10 @@ export function encode(
         -- Move the offset before the length can overwrite it. The third
         -- argument register x3/rcx is outside the allocator's register set.
         -- Reload the saved pointer last because x0 may hold either operand.
-        if ins.kind == flow.SCAN_RANGE then
+        if ins.kind == flow.BUFFER_CALL then
+            local other = assert(ins.secondOwner)
+            put(arraycode.descriptor(arm, p.arrays[other], borrowed(f, other), arm and 1 or 6))
+        elseif ins.kind == flow.SCAN_RANGE then
             -- x3/rcx is staged. Read the length before overwriting a
             -- possible r9 home. The second scalar cannot occupy B.
             put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))

@@ -197,7 +197,7 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     elseif k == flow.CLEAR or k == flow.PUSH then
         mutate(g, s, owner, k == flow.PUSH)
         -- BORROW, VIEW and SCAN preserve length. Ordinary calls may resize an alias.
-    elseif k == ir.CALL or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
+    elseif k == ir.CALL or k == flow.PAIR_CALL or k == flow.BYTE_CALL or k == flow.BUFFER_CALL then
         for id in ipairs(g.arrays or {}) do
             if not g.byteSpan or id ~= 1 then
                 resize(s, id, 0, maxLength(g, id))
@@ -346,6 +346,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 k == flow.BORROW
                 or k == flow.PAIR_CALL
                 or k == flow.BYTE_CALL
+                or k == flow.BUFFER_CALL
                 or k == flow.SCAN
                 or k == flow.SCAN_RANGE
                 or k == flow.VIEW
