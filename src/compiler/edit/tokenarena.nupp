@@ -15,6 +15,7 @@ export type Arena = {
     literals: {[integer]: string},
     values: {string},
     identifiers: {[integer]: boolean},
+    recent: {[integer]: integer},
     pool: names.Pool,
     reused: integer
 }
@@ -26,6 +27,7 @@ export function new(text: string): Arena
         literals = {},
         values = {},
         identifiers = {},
+        recent = {},
         pool = names.new(),
         reused = 0
     }
@@ -61,10 +63,17 @@ local function scan(text: string, at: integer): (integer, integer, integer, stri
 end
 
 local function appendWord(a: Arena, start: integer, stop: integer, value: string): integer
-    local id = names.intern(value, a.pool)
-    assert(id > 0)
-    if id > #a.values then
-        a.values[id] = value
+    -- An entry is only a hint. A different word at the same slot
+    -- still goes through the canonical dictionary in first-use order.
+    local slot = (assert(value:byte(1)) * 31 + #value) & 255
+    local id = a.recent[slot]
+    if not id or a.values[id] ~= value then
+        id = names.intern(value, a.pool)
+        assert(id > 0)
+        if id > #a.values then
+            a.values[id] = value
+        end
+        a.recent[slot] = id
     end
 
     return tokenrows.append(a.rows, tokenrows.WORD, start, stop, id)
@@ -77,6 +86,8 @@ local function append(a: Arena, kind: integer, start: integer, stop: integer, li
     local ordinal = tokenrows.append(a.rows, kind, start, stop, 0)
     if literal ~= nil then
         a.literals[ordinal] = literal
+    elseif kind >= tokenrows.EOF then
+        a.recent = {}
     end
 
     return ordinal
@@ -228,6 +239,7 @@ export function edit(old: Arena, text: string): Arena
             for i = suffix + 1, count do
                 reuse(i, delta)
             end
+            a.recent = {}
             return a
         elseif at < nextAt then
             local kind, start, stop, literal = scan(text, at)
