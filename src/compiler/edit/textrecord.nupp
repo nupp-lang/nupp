@@ -1,6 +1,7 @@
 -- A record with two fields, one string and one word. The single owned
 -- allocation holds the fields, a borrowed descriptor and the UTF-8 bytes.
 -- The last possible failure precedes publication of any interior pointer.
+import compiler.edit.transfers
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.frame
@@ -20,7 +21,13 @@ const BLOCK = 6
 const WIDTH = 2
 const HEADER = (WIDTH + arrayabi.WORDS) * 8
 
-export function encode(target: native.Target, base: integer, field: integer, site: integer): native.Fragment
+export function encode(
+    target: native.Target,
+    base: integer,
+    field: integer,
+    site: integer,
+    fixups: transfers.List?
+): native.Fragment
     local arm = target == "arm64"
     local parts: {string}, labels: {[integer]: integer}, patches: {native.Patch} = {}, {}, {}
     local status = arm and 1 or 6
@@ -40,7 +47,7 @@ export function encode(target: native.Target, base: integer, field: integer, sit
             to = to,
             order = order,
             invert = false,
-            callee = call and "allocate" or "",
+            callee = call and transfers.REALLOC or "",
             call = call
         }
         put(native.branchSpace(arm, call))
@@ -122,10 +129,11 @@ export function encode(target: native.Target, base: integer, field: integer, sit
     put(arraycode.recordWord(arm, false, 2, 0, 3))
     put(arraycode.recordWord(arm, false, 2, status, 0))
     put(arm and words({0xa8c37bfd, 0xd65f03c0}) or byte(0x48, 0x83, 0xc4, 40, 0xc3))
-    local code = native.resolve(target, parts, labels, patches, base, {allocate = arrayabi.REALLOC})
+    local code = native.resolve(target, parts, labels, patches, base, {}, fixups)
 
     return {
         code = code,
+        fixups = fixups,
         nodes = 1,
         tests = arm and 6 or 4,
         comparisons = arm and 3 or 2,

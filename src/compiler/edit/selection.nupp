@@ -22,6 +22,7 @@ export type Job = {
     leaves: ir.Signatures?,
     body: rows.Body?,
     target: native.Target,
+    template: boolean?,
     base: integer,
     distances: native.Slots?,
     slots: native.Slots,
@@ -56,6 +57,7 @@ export type GraphJob = {
     graph: control.Graph,
     target: native.Target,
     leaves: ir.Signatures,
+    template: boolean?,
     base: integer,
     distances: native.Slots?,
     slots: native.Slots
@@ -86,7 +88,7 @@ local function emitGraph(job: GraphJob, prior: control.Facts?): Timings
         local allocated = os.monotonic()
         locationcheck.check(f, plan, job.localConstructors)
         local checked = os.monotonic()
-        local result = encoding.encode(f, plan, base, slots, job.distances)
+        local result = encoding.encode(f, plan, base, slots, job.distances, job.template)
         allocateMs += allocated - begin
         checkMs += checked - allocated
         encodeMs += os.monotonic() - checked
@@ -133,6 +135,7 @@ export function selectBody(job: Job): Result
                 graph = graph,
                 target = job.target,
                 base = job.base,
+                template = job.template,
                 slots = job.slots,
                 distances = job.distances,
                 leaves = assert(job.leaves)
@@ -162,10 +165,10 @@ export function selectBody(job: Job): Result
         original = decisions.reduce(input, false, false, 0)
     end
     local selected = os.monotonic()
-    local fragment = native.encode(job.target, plan, job.base, job.slots)
+    local fragment = native.encode(job.target, plan, job.base, job.slots, job.template)
 
     if original then
-        local baseline = native.encode(job.target, original, job.base, job.slots)
+        local baseline = native.encode(job.target, original, job.base, job.slots, job.template)
         if #baseline.code <= #fragment.code then
             fragment = baseline
         end

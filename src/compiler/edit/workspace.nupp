@@ -4,6 +4,7 @@ import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.session
 import compiler.edit.store
+import compiler.edit.transfers
 
 export record Workspace
     root: string
@@ -46,6 +47,7 @@ local function unchanged(r: session.Revision): session.Revision
     return {
         index = r.index,
         keyCount = 0,
+        relocations = 0,
         tasks = 0,
         parent = r.entries,
         entries = r.entries,
@@ -70,8 +72,8 @@ local function stage(saved: store.Cache): store.Cache
     local staged = store.new()
     staged.prior = saved.proofs
     staged.priorIdentities = saved.identities
-    staged.lookup = function(key: string): string?
-        return saved.entries[key] or saved.lookup(key)
+    staged.lookup = function(key: string): (string?, transfers.List?)
+        return store.fragment(saved, key)
     end
 
     return staged
@@ -82,7 +84,7 @@ local function publish(saved: store.Cache, staged: store.Cache): nil
         store.rememberIdentity(saved, input, assert(staged.identities[input]))
     end
     for _, key in ipairs(staged.order) do
-        store.remember(saved, key, assert(staged.entries[key]))
+        store.remember(saved, key, assert(staged.entries[key]), staged.fixups[key])
     end
     for _, key in ipairs(staged.proofOrder) do
         store.rememberProof(saved, key, assert(staged.proofs[key]))

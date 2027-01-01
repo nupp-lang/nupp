@@ -109,6 +109,16 @@ the previous order. The [phase measurements](../../specs/design/planning/rewrite
 cover a small-body workload that stays serial and a mixed workload that
 starts three background tasks. Neither links or launches a program.
 
+Use `./bin/nupp run bench/first-edit/batchslots.nupp` to move a checked
+call, a tail jump and array runtime calls across a slot boundary. The
+[driver](batchslots.nupp) signs and runs four revisions of 263 functions
+on each target. It starts with a two-slot string, shrinks it to one slot,
+restores the original string and repeats the shrink from a mapped cache.
+Each row gives the target, revision, bodies selected, transfers patched,
+fragments whose bytes changed, bytes written, keys built and worker tasks,
+followed by optimization, encoding and elapsed compilation time in
+milliseconds. The timer starts after parsing and stops before linking.
+
 ## Signed edits, replay and bootstrap coverage
 
 Run the following from the repository root on the MBP. Run the two
