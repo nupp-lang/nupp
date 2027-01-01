@@ -1,0 +1,96 @@
+-- Read a real source snapshot and run the parser's lexer on it in the
+-- same signed executable on both native targets.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.tokenarena
+import compiler.edit.workspace
+import tests.compiler.ir.sourcetokencases
+
+-- Inspect the native row contents, including a name seen again after
+-- two scratch-buffer uses and an intervening dictionary insertion.
+const VERIFY = [[
+export function verify(path: Span<u8>, rows: Array<i64>): i64
+    local n = read(path, rows)
+    assert(n == 6 and #rows == 24)
+    assert(rows[0] == 1 and rows[1] == 0 and rows[2] == 5 and rows[3] == 1)
+    assert(rows[4] == 4 and rows[7] == 0 and rows[8] == 4 and rows[12] == 4)
+    assert(rows[19] == 2 and rows[23] == 1)
+    return n
+end]]
+
+local function probe(path: string, entry: string?): macho.Probe
+    return {
+        name = entry or sourcetokencases.ENTRY,
+        x = 0,
+        y = 0,
+        byteSpan = path,
+        ys = {},
+        mode = "finish",
+        report = true,
+        countFrees = true
+    }
+end
+
+const SCANNER = "src/compiler/edit/lexeme.nupp"
+
+local function tokenCount(): integer
+    local arena = tokenarena.new(link.read(SCANNER))
+    tokenarena.read(arena, #arena.text + 1)
+
+    return #arena.rows.kinds - 1
+end
+
+local function run(target: native.Target, base: string, count: integer): nil
+    local work = workspace.open(sourcetokencases.ROOT, target, 1)
+    local files = realmodules.capture(sourcetokencases.ROOT)
+    files[sourcetokencases.ROOT] = assert(files[sourcetokencases.ROOT]) .. "\n" .. VERIFY
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local elapsed = os.monotonic() - start
+    local bytes: integer = 0
+    for _, entry in ipairs(revision.entries) do
+        bytes += #entry.code
+    end
+    local missing = arrayprobes.routedSite(revision, sourcetokencases.ENTRY, "compiler.edit.sourceinput.read", 1)
+    -- The four probes and path bytes share one development entry slot.
+    local image = link.update(
+        base .. "/" .. target,
+        revision,
+        {
+            probe(SCANNER),
+            probe(base .. "/quote", sourcetokencases.ROOT .. ".verify"),
+            probe(base .. "/invalid"),
+            probe(base .. "/missing")
+        },
+        nil
+    )
+    link.verify(image)
+    local expected = arrayprobes.record(
+        count,
+        task.DONE,
+        0,
+        4
+    ) .. arrayprobes.record(
+        6,
+        task.DONE,
+        0,
+        4
+    ) .. arrayprobes.record(-4, task.DONE, 0, 4) .. arrayprobes.record(0, task.ASSERTION, missing, 0)
+    local launch = arrayprobes.launch(image.path, expected)
+    workspace.close(work)
+    print("tokens", target, count, #revision.entries, bytes, elapsed, launch)
+end
+
+sourcetokencases.adoption()
+local scratch = assert(os.mktempdir("scan", nil, ".nupp"))
+local base = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+link.publish(base .. "/quote", [[alpha "one" "two\u{20}" "a\"b" beta alpha]])
+link.publish(base .. "/invalid", [[a "\xff\q"]])
+local count = tokenCount()
+run("arm64", base, count)
+run("x86_64", base, count)
+scratch:close()

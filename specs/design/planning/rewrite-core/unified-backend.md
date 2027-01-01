@@ -2548,16 +2548,36 @@ to compile a client that reads the module's constant. The client returns
 transfer. The seed still supplies the development driver and assembles
 the workspace's module map.
 
-The [source prefix reader](../../../../src/compiler/edit/sourceprefix.nupp)
-passes the owned file snapshot to the parser's existing lexer through
-the read-only span and mutable word-array call shape. It appends the
-first token's start and stop offsets for the parser. A quote or end
-of input leaves an empty range, as it does in the existing lexer.
-An unterminated block comment returns the opening offset as
-`-1 - opening` and leaves the range columns untouched. The
-[signed driver](../../../../bench/first-edit/sourceprefix.nupp) checks
-ordinary source, a quote, an unterminated comment, and a missing file
-on both targets.
+The [source scanner](../../../../src/compiler/edit/sourcetokens.nupp)
+borrows a file snapshot until it has scanned the entire file. It
+appends four words per token to the caller's array. They hold the
+kind, zero-based byte start, exclusive byte end and name ID. IDs
+start at one in first-use order within this scan. Other tokens use
+zero. The name remains available through the original source range.
+Whitespace, comments and EOF add no rows. A successful scan returns
+the number of tokens appended. A lexical failure returns
+`-1 - offset` and leaves only the completed ranges in the array.
+This is an internal result for the scanner.
+
+The scanner reuses the parser's lexer, escape decoder and UTF-8
+validator. One scratch buffer holds the bytes of the current name
+or decoded literal. A synchronous helper can borrow that local
+buffer as a read-only span while writing to a separate word array.
+The encoder takes an inline array's address or loads a growing
+array's current data pointer. The call can change the destination's
+length. The bounds pass retains length facts for the input.
+
+The name table compares all the bytes of a key before reusing its ID.
+For invalid literal bytes, the scanner maps the first bad
+byte back to the source, even if a later escape also failed.
+The [arena comparison](../../../../tests/compiler/ir/sourcetokencases.nupp)
+checks each kind, boundary, name ID and diagnostic position. The
+[signed driver](../../../../bench/first-edit/sourcetokens.nupp)
+reads the lexer module from disk, counts its tokens, verifies a
+repeated name across several escaped literals and checks the release
+count for each success and failure on ARM64 and x64. The next step
+is to retain the decoded literals and connect the rows to the parser
+cursor. The driver still runs on the seed.
 
 ### Locating the signing directory
 

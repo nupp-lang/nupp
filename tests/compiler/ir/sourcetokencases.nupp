@@ -1,0 +1,85 @@
+import bench.realmodules
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.sourcetokens
+import compiler.edit.tokenarena
+import compiler.edit.tokenrows
+
+export const ROOT = "compiler.edit.sourcetokens"
+export const ENTRY = ROOT .. ".read"
+
+local function compare(text: string): nil
+    local arena = tokenarena.new(text)
+    local rows: {integer} = {99}
+    local result = sourcetokens.scan(text, rows)
+    assert(rows[1] == 99)
+    local i: integer = 1
+    while true do
+        tokenarena.read(arena, i)
+        local kind = arena.rows.kinds[i]
+        if kind >= tokenrows.EOF then
+            assert(#rows == 1 + (i - 1) * 4)
+            if kind == tokenrows.EOF then
+                assert(result == i - 1)
+            else
+                assert(result == -1 - arena.rows.starts[i])
+            end
+            return
+        end
+        local base = (i - 1) * 4 + 1
+        assert(rows[base + 1] == kind)
+        assert(rows[base + 2] == arena.rows.starts[i])
+        assert(rows[base + 3] == arena.rows.stops[i])
+        assert(rows[base + 4] == arena.rows.nameIds[i])
+        i += 1
+    end
+end
+
+export function adoption(): nil
+    for _, text in ipairs({
+        "",
+        "   ",
+        " --note\n export const n=7",
+        "a --[[unfinished",
+        [[a "" "name" "é" "a\"b" "\u{1F600}" + 10]],
+        [["\xC3\xA9" "\xff" after]],
+        [["\xff\q"]],
+        [["\u{d800}"]],
+        [["abc\]],
+        "a \"line\nb\"",
+        [[alpha "alpha" beta alpha + beta a alphabeta alpha]],
+        "x = 0xff << 1 -- end"
+    }) do
+        compare(text)
+    end
+    compare(realmodules.read("compiler.edit.lexeme"))
+
+    local declarations = modules.resolve(ROOT, realmodules.capture(ROOT))
+    local signatures: ir.Signatures = {}
+    for _, d in ipairs(declarations) do
+        signatures[d.name] = callabi.classify(d)
+    end
+    for _, d in ipairs(declarations) do
+        if d.name == ENTRY then
+            assert(signatures[d.name] == control.SPAN_WRITE)
+            local g = sourcegraph.lower(d, signatures)
+            control.verify(g, signatures)
+            local snapshot: integer? = nil
+            for i, op in ipairs(g.body.operations) do
+                if op.kind == flow.SPAN_PRODUCER then
+                    assert(g.body.names[i] == "compiler.edit.sourceinput.read")
+                    snapshot = g.body.numbers[i]
+                elseif op.kind == flow.SPAN_WRITE then
+                    assert(g.body.names[i] == ROOT .. ".scan")
+                    assert(snapshot ~= nil and g.body.numbers[i] == snapshot and op.y == 2)
+                    return
+                end
+            end
+        end
+    end
+    error("missing immutable source snapshot borrow")
+end

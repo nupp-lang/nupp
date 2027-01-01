@@ -14,7 +14,7 @@ import tests.compiler.ir.guardcases
 import tests.compiler.ir.filecases
 import tests.compiler.ir.filepublishcases
 import tests.compiler.ir.sourcefilecases
-import tests.compiler.ir.sourceprefixcases
+import tests.compiler.ir.sourcetokencases
 import tests.compiler.ir.scannercases
 import tests.compiler.ir.slicecases
 import tests.compiler.ir.lexemes
@@ -1438,7 +1438,7 @@ M.nameConsumers = textkeys.calls
 M.fileRelocations = filecases.relocationRows
 M.filePublishRelocations = filepublishcases.relocationRows
 M.editionFileReader = sourcefilecases.adoption
-M.nativeSourcePrefix = sourceprefixcases.adoption
+M.nativeSourceTokens = sourcetokencases.adoption
 M.typedScanners = scannercases.adoption
 M.spanGuards = guardcases.adoption
 M.textSlices = slicecases.adoption
