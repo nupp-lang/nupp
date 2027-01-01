@@ -1,4 +1,5 @@
 -- Call shapes used by the dependency index and the effect checker.
+import compiler.edit.callmasks
 import compiler.edit.source
 import compiler.edit.control
 
@@ -12,7 +13,18 @@ export const FIRST_BYTE_ARRAY: integer = 1 | (1 << 4)
 export const BUFFER_ARRAYS: integer = FIRST_BYTE_ARRAY | 2
 
 export function parameterMask(d: source.Declaration): integer
-    return (d.arrayMask or 0) | ((d.byteMask or 0) << 4) | ((d.boolMask or 0) << 8)
+    local arrays, bytes_, booleans = d.arrayMask, d.byteMask, d.boolMask
+    if arrays == nil then
+        arrays = 0
+    end
+    if bytes_ == nil then
+        bytes_ = 0
+    end
+    if booleans == nil then
+        booleans = 0
+    end
+
+    return callmasks.pack(arrays, bytes_, booleans)
 end
 
 export function wordPairArity(signature: integer?): integer?

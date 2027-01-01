@@ -2,6 +2,7 @@
 -- frame, error exits and suspension behavior.
 import compiler.edit.arithmetic
 import compiler.edit.callabi
+import compiler.edit.callmasks
 import compiler.edit.control
 import compiler.edit.ir
 import compiler.edit.removed
@@ -295,12 +296,12 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             flags = flags | forwardEffects(d, s.left, known, effects)
         elseif s.op == "call" then
             -- Tail transfers forward the leading ABI arguments unchanged.
-            local prefix = (1 << #s.arguments) - 1
             local target = masks[s.left.text] or 0
-            if (d.boolMask or 0) & prefix ~= target >> 8 then
+            local issue = callmasks.prefixMismatch(callabi.parameterMask(d), d.boolMask or 0, target, #s.arguments)
+            if issue == callmasks.BOOLEAN_MISMATCH then
                 tokens.reject(d.source, s.left.at, "boolean parameter mismatch in call to " .. s.left.text)
             end
-            if callabi.parameterMask(d) & (prefix | (prefix << 4)) ~= target & 255 then
+            if issue == callmasks.ARRAY_MISMATCH then
                 tokens.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
             end
             local called = effects[s.left.text] or 0
