@@ -80,12 +80,13 @@ import nupp.internal
 import nupp.compiler.check.syntaxreads
 import nupp.compiler.analysis.{Target}
 
-local bodies = require("nupp.compiler.check.bodies")
-local publish = require("nupp.compiler.check.publish")
-local expr = require("nupp.compiler.check.expr")
-local state = require("nupp.compiler.check.state")
+import nupp.compiler.check.bodies
+import nupp.compiler.check.publish
+import nupp.compiler.check.expr
+import nupp.compiler.check.state
+import nupp.compiler.types.generics
 
-local generics = require("nupp.compiler.types.generics")
+
 
 local type View = syntaxview.View
 
@@ -159,7 +160,7 @@ local function reifiableField(t: Type, isCdef: boolean?): boolean
     -- pointer does not ask about its pointee, and a projection inside either is
     -- reached exactly where the representation depends on it.
     if t.tag == "projection" then
-        local reduced = require("nupp.compiler.types.generics").normalize(t)
+        local reduced = generics.normalize(t)
         if reduced.cycle then
             -- The cycle is the fault and NUPP2131 owns it. Reporting no
             -- representation as well would be a second complaint about one mistake.
@@ -967,7 +968,7 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any, constantCa
         return body and body[family]
     end
 
-    local function publish(member, value, preciseOnly: boolean?)
+    local function publishMember(member, value, preciseOnly: boolean?)
         if value and value.unstableFact then
             return
         end
@@ -1003,12 +1004,12 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any, constantCa
     end
 
     for member, value in pairs(c.moduleFieldValues or {}) do
-        publish(member, value)
+        publishMember(member, value)
     end
     -- A constant's checked export type may promise more than an unfamiliar
     -- implementation proves. A widened sidecar would hide that promise.
     for member, value in pairs(constantCallables or {}) do
-        publish(member, value, true)
+        publishMember(member, value, true)
     end
     local returned = c.moduleReturnValue
     if returned and not cst.isToken(returned) and syntaxreads.kind(view, returned) == "tableExpr" then
@@ -1017,7 +1018,7 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any, constantCa
                 and syntaxreads.field(view, field, "name")
                 and syntaxreads.field(view, field, "value")
             then
-                publish(syntaxreads.field(view, field, "name").text, syntaxreads.field(view, field, "value"))
+                publishMember(syntaxreads.field(view, field, "name").text, syntaxreads.field(view, field, "value"))
                 -- A member that is a declared name publishes a definition of its
                 -- own, at the key, carrying the facts a `@gpu` declaration has for
                 -- a native call from another module. The key is a name apart from
@@ -1039,7 +1040,7 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any, constantCa
             end
         end
     elseif returned then
-        publish("$return", returned)
+        publishMember("$return", returned)
     end
     publishConstructors(c, published)
     c.moduleExports.callGuarantees = published
@@ -1747,12 +1748,12 @@ export function check(
             c.releaseBorrowLinks(entry)
         end
         for name, entry in pairs(s.vars or {}) do
-            local state = entry.ownershipOrigin or entry
+            local held = entry.ownershipOrigin or entry
             if not entry.ownershipOrigin
                 and ownershipKind
-                and ownershipKind(state.t) == "affine"
-                and not state.moved
-                and not (state.automaticOwner and state.automaticOwner.lowerable)
+                and ownershipKind(held.t) == "affine"
+                and not held.moved
+                and not (held.automaticOwner and held.automaticOwner.lowerable)
             then
                 c.diag(
                     "NUPP2603",
@@ -1764,9 +1765,9 @@ export function check(
                 )
             elseif not entry.ownershipOrigin
                 and ownershipKind
-                and ownershipKind(state.t) == "affine"
-                and not state.moved
-                and (state.activeBorrows or 0) > 0
+                and ownershipKind(held.t) == "affine"
+                and not held.moved
+                and (held.activeBorrows or 0) > 0
             then
                 -- Lexical destruction discharges the owner exactly as `drop` would,
                 -- and `drop` refuses while a borrow is live. The scope's own borrows
@@ -1776,11 +1777,11 @@ export function check(
                     entry.definition and entry.definition.token,
                     ("owner %q leaves scope while a derived borrow is still live"):format(name),
                     nil,
-                    c.own.conflictDetails(state, nil)
+                    c.own.conflictDetails(held, nil)
                 )
             elseif not entry.ownershipOrigin
-                and c.own.capabilityFacts(state, nil, false).retention
-                and not state.moved
+                and c.own.capabilityFacts(held, nil, false).retention
+                and not held.moved
             then
                 c.diag(
                     "NUPP2603",
@@ -2201,16 +2202,16 @@ export function check(
 
     -- Binds a generic clause in its surrounding scope and resolves aligned upper bounds
     -- after each binder is visible.
-    c.bindGenerics = function(generics, role, predeclared)
+    c.bindGenerics = function(declared, role, predeclared)
         local params, bounds, packParams, constParams = {}, {}, {}, {}
         local paramKinds: {string} = {}
         local paramDefaults = {}
         local sawPack = false
-        for j, nameTok in ipairs(generics and generics.names or {}) do
-            local isPack = generics.packs and generics.packs[j]
-            local isConst = generics.consts and generics.consts[j]
+        for j, nameTok in ipairs(declared and declared.names or {}) do
+            local isPack = declared.packs and declared.packs[j]
+            local isConst = declared.consts and declared.consts[j]
             if isConst then
-                local domainToken = generics.domains and generics.domains[j]
+                local domainToken = declared.domains and declared.domains[j]
                 local domain = c.constDomain(domainToken)
                 if not domain then
                     c.diag(
@@ -2251,7 +2252,7 @@ export function check(
                 paramKinds[j] = "type"
                 c.bindType(nameTok.text, tv, nameTok)
             end
-            local boundNode = generics.bounds and generics.bounds[j]
+            local boundNode = declared.bounds and declared.bounds[j]
             if boundNode then
                 if isPack then
                     c.diag("NUPP2121", boundNode, "generic pack bounds are not supported")
@@ -2266,7 +2267,7 @@ export function check(
             -- and a type default the ordinary one, and only the application site knows
             -- which position it is filling, so the node is what is stored. A pack has
             -- no default: leaving one out already means the empty pack.
-            local defaultNode = generics.defaults and generics.defaults[j]
+            local defaultNode = declared.defaults and declared.defaults[j]
             if defaultNode then
                 if isPack then
                     c.diag("NUPP2121", defaultNode, "a generic pack parameter cannot have a default")
@@ -2312,7 +2313,7 @@ export function check(
             elseif defaulted and paramKinds[j] ~= "pack" then
                 c.diag(
                     "NUPP2121",
-                    generics.names[j],
+                    declared.names[j],
                     "a generic parameter without a default cannot follow one with a default"
                 )
             end
@@ -3112,19 +3113,19 @@ export function check(
     c.checkStat = checkStat
 
     -- The module `require("m")` loads when it names one literally, or nil.
-    local function requiredLiteral(expr: any): string?
-        if not expr
-            or expr.kind ~= "call"
-            or not expr.obj
-            or expr.obj.kind ~= "name"
-            or expr.obj.token.text ~= "require"
-            or not expr.args
-            or expr.args.kind ~= "args"
+    local function requiredLiteral(written: any): string?
+        if not written
+            or written.kind ~= "call"
+            or not written.obj
+            or written.obj.kind ~= "name"
+            or written.obj.token.text ~= "require"
+            or not written.args
+            or written.args.kind ~= "args"
         then
             return nil
         end
-        local tok = expr.args.str
-        local exprs = expr.args.exprs or {}
+        local tok = written.args.str
+        local exprs = written.args.exprs or {}
         if not tok and #exprs == 1 and syntaxreads.kind(view, exprs[1]) == "string" then
             tok = syntaxreads.field(view, exprs[1], "token")
         end
@@ -3889,7 +3890,7 @@ export function check(
 
         -- An exported function's body is checked after the module's own statements,
         -- against the signature it writes, which every caller already has.
-        local bodies: {function(): nil} = {}
+        local pendingBodies: {function(): nil} = {}
 
         for i, stat in ipairs(syntaxreads.items(view, stats)) do
             c.nextStat = stats[i + 1]
@@ -3930,7 +3931,7 @@ export function check(
                         visible[each] = binding
                     end
                     local following = stats[i + 1]
-                    bodies[#bodies + 1] = function(): nil
+                    pendingBodies[#pendingBodies + 1] = function(): nil
                         checkAsWritten(visible, function(): nil
                             c.nextStat = following
                             -- The statement declares the name itself.
@@ -3951,7 +3952,7 @@ export function check(
             end
         end
         settleRun()
-        for _, checkBody in ipairs(bodies) do
+        for _, checkBody in ipairs(pendingBodies) do
             checkBody()
             if c.callMayMutate then
                 c.facts.invalidateForCall()
