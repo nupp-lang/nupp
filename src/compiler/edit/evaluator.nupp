@@ -283,7 +283,8 @@ local function interpret(
                 local out = assert(published)
                 local input = arrays[1]
                 validateBytes(input)
-                if not g.fileRead and #input > 0xffffffff then
+                local ranged = g.digest and g.body.arity == 4
+                if not g.fileRead and not ranged and #input > 0xffffffff then
                     return 0, 1, false, 0
                 end
                 local text = storage.pack(input)
@@ -295,9 +296,9 @@ local function interpret(
                     end
                     result = loaded
                 else
-                    if g.body.arity == 4 then
+                    if ranged then
                         local first, last = values[3], values[4]
-                        if first < 1 or last < first - 1 or last > #text then
+                        if first < 1 or last < first - 1 or last > #text or last - (first - 1) > 0xffffffff then
                             return 0, 1, false, 0
                         end
                         text = text:sub(first, last)

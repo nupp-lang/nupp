@@ -4,11 +4,15 @@ import bench.decoderprobes
 import bench.realmodules
 import compiler.edit.adhocdigest
 import compiler.edit.adhoclayout
+import compiler.edit.evaluator
 import compiler.edit.link
 import compiler.edit.macho
+import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.packedfields
 import compiler.edit.session
+import compiler.edit.sourcegraph
+import compiler.edit.storage
 import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.commandcases
@@ -61,6 +65,10 @@ local function sizes(entries: {session.Entry}): (integer, integer)
     return gate, digest
 end
 
+local function unreachable(name: string, _: integer): integer
+    error("unexpected scalar helper " .. name)
+end
+
 local function run(target: native.Target, base: string): nil
     local work = workspace.open(IMAGE, target, 1)
     local files = realmodules.captureAll({GATE, DIGEST})
@@ -89,6 +97,12 @@ local function run(target: native.Target, base: string): nil
     end
 
     local text = "zero\0ébinary\255"
+    local octets: {integer} = {}
+    for i = 1, #text do
+        octets[i] = assert(text:byte(i))
+    end
+    local declaration = modules.resolve(DIGEST, files)[1]
+    local model = sourcegraph.lower(declaration)
     local probe: {macho.Probe} = {}
     local expected = ""
     for _, range in ipairs({
@@ -102,12 +116,15 @@ local function run(target: native.Target, base: string): nil
         {1, #text + 1}
     }) do
         local first, last = range[1], range[2]
+        local evaluated, site = evaluator.evaluateArray(model, 0, 0, unreachable, {octets}, nil, first, last)
         probe[#probe + 1] = digestProbe(text, first, last)
         if first < 1 or last < first - 1 or last > #text then
+            assert(#evaluated == 0 and site == 1)
             expected ..= arrayprobes.record(0, task.BOUNDS, 1) .. string.rep("\0", 40)
         else
             local hash = bytes.digest("sha256"):compute(text:sub(first, last))
             assert(adhocdigest.page(text, first, last) == hash)
+            assert(site == 0 and storage.pack(evaluated) == hash)
             expected ..= arrayprobes.record(#hash, task.DONE, 0) .. packedfields.wide(assert(hash:byte(1))) .. hash
         end
         if #probe == 2 then
