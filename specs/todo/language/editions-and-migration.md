@@ -144,8 +144,10 @@ through the bindings above and validation at construction.
 Edition 2 has no Lua patterns. The
 [text matching spec](../standard-library/nupp-text-patterns.md#retiring-lua-patterns)
 refuses their forms in edition 2, gives each a fix onto the string helpers
-or `regex`, and adds the pattern translation the migration tool runs, so
-the flip waits for that phase.
+or `regex`, and adds the pattern translation the migration tool runs. The
+flip does not wait for that phase: until it lands, edition 2 accepts a Lua
+pattern as edition 1 does, with its positions counted from 0, and the
+repository's patterns move when the refusals arrive.
 
 ### Dynamic values
 
@@ -258,7 +260,6 @@ graph TD
     edition_manifest_generated["edition-manifest-generated Generate nupp.lua for the pinned seed"]
   end
   subgraph phase_edition_flip["edition-flip Move the repository to edition 2"]
-    edition_text_ready["edition-text-ready Wait for edition 2 text matching"]
     edition_flip_repo["edition-flip-repo Migrate every package in one pull request (R5)"]
   end
   subgraph phase_edition_dynamic["edition-dynamic Leave narrowing as the only use of an any"]
@@ -286,8 +287,7 @@ graph TD
   edition_seed_release --> edition_pin_move
   edition_pin_move --> edition_manifest_record
   edition_manifest_record --> edition_manifest_generated
-  edition_manifest_generated --> edition_text_ready
-  edition_text_ready --> edition_flip_repo
+  edition_manifest_generated --> edition_flip_repo
   edition_flip_repo --> edition_any_count
   edition_any_count --> edition_any_refused
   edition_any_refused --> edition_migrate_test_groups
@@ -389,8 +389,6 @@ graph TD
     - A CI check fails when a generated `nupp.lua` differs from what its
       `package.nupp` generates.
 - [ ] `edition-flip` Move the repository to edition 2 (**PHASE**)
-  - [ ] `edition-text-ready` Wait for edition 2 text matching (**MANUAL**)
-    - The `text-edition-two` phase of the [text matching spec](../standard-library/nupp-text-patterns.md#tasks) has landed on `main`, so the migration tool translates Lua patterns.
   - [ ] `edition-flip-repo` Migrate every package in one pull request (R5)
     - The tool's rewrites and the hand fixes for every flagged site land in
       one pull request, and every package manifest says `edition = 2`.

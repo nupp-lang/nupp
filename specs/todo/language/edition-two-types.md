@@ -39,6 +39,9 @@ print(names[2])                   -- nil
   and the repository stay in edition 1 until
   [the flip](editions-and-migration.md#seed-and-pins).
 - R7. Only a `cdef struct` promises C's layout in edition 2.
+- R8. A value whose type is a union of string literals is stored as the
+  index of its member, and text is compared or made only where the program
+  converts it.
 
 ## Design
 
@@ -150,6 +153,58 @@ says where each such key is, a packed list of integers that two library calls
 read and make (`keyindex.nupp`). So a map of numbers needs no per-element
 release. Any other key is found through a table.
 
+### String literal unions
+
+The owner decided this on 1 January 2027. Which compiler builds it is not
+decided, so the phase starts with that choice.
+
+```nupp
+type Target = "arm64" | "x86_64" | "wasm32"
+
+local struct Build
+    target: Target                -- one byte
+    jobs: i32
+end
+
+local function width(target: Target): i64
+    return switch target do
+        case "arm64", "x86_64" -> 8
+        case "wasm32" -> 4
+    end
+end
+
+local host: Target = "arm64"              -- the member, index 0
+local asked: Target? = Target(arguments[0])  -- nil for any other text
+print(string(host))                       -- arm64
+```
+
+A type that is a union of string literals and nothing else has its members
+numbered from 0 in the order the type writes them. A value of the type is
+that index: a `u8` for up to 256 members and the next width that holds them
+beyond that, in a local, a field, an element and an argument alike. `T?` of
+such a type keeps one more index for `nil`. A union that also holds `string`
+or any type that is not a string literal stays a string.
+
+A literal where the type is expected is its member, and a literal that is not
+a member is an error, as today. `==` and `~=` against a literal or another
+value of the type compare the indexes. Two union types are different types
+even with the same members, since the indexes are each type's own.
+
+A `switch` over such a value names every member in its cases and takes no
+`else`. One that misses a member is an error that lists what is missing, so
+adding a member to the type finds every `switch` that has to learn it. It
+compiles to one jump indexed by the value.
+
+Converting is explicit and calls the type, as a number conversion does.
+`Target(text)` takes a `string` and gives `Target?`, `nil` when the text is
+no member. `string(value)` gives the member's text. These two are the only
+places the program compares or makes the text. Passing a value of the type
+where a `string` is expected, and a `string` where the type is, are errors
+that name the conversion. `print`, `tostring` and string interpolation show
+the text. A snapshot, a recording and a serialized value write the text, not
+the index, so reordering the members of a type does not change what was
+saved.
+
 ### Until the flip
 
 The repository's own library is edition 1 until the flip, so an edition 2
@@ -206,6 +261,11 @@ graph TD
     values_types_migrated["values-types-migrated Rewrite the types and their uses (R5)"]
     values_struct_c_layout["values-struct-c-layout Promise C layout for cdef struct alone (R5, R7)"]
   end
+  subgraph phase_values_unions["values-unions Store a union of string literals as an integer"]
+    values_union_compiler["values-union-compiler Decide which compiler builds it"]
+    values_union_stored["values-union-stored Store a member as its index (R8)"]
+    values_union_switch["values-union-switch Jump by the index in a switch (R8)"]
+  end
   values_cases --> values_number_locals
   values_number_locals --> values_number_conversions
   values_number_conversions --> values_integer_division
@@ -226,6 +286,9 @@ graph TD
   values_bare_literals --> values_old_types_refused
   values_old_types_refused --> values_types_migrated
   values_types_migrated --> values_struct_c_layout
+  values_struct_c_layout --> values_union_compiler
+  values_union_compiler --> values_union_stored
+  values_union_stored --> values_union_switch
 ```
 <!-- /task-graph -->
 
@@ -301,3 +364,15 @@ graph TD
     - Each use [C layout](#c-layout) lists is refused for an ordinary edition 2 struct, and accepted once its fix is applied, with an `explain` entry. Edition 1 is unchanged.
     - A `cdef struct` is copied, compared, built from named fields and given methods as an ordinary one is, plain and typed.
     - `nupp migrate --edition 2` writes `cdef` on a struct passed to C, on one it holds and on one `export-c` names, and leaves another alone, each with an in-process test.
+- [ ] `values-unions` Store a union of string literals as an integer (**PHASE**)
+  - [ ] `values-union-compiler` Decide which compiler builds it (**MANUAL**)
+    - The owner names the compiler that takes the type's layout and the `switch` lowering: the one in `src/compiler/edit` or the one it replaces.
+  - [ ] `values-union-stored` Store a member as its index (R8)
+    - Door: one-way: edition 2 programs that pass such a value as a `string` without converting it stop compiling.
+    - A field of a five-member union takes one byte in a struct, and `==` against a literal compiles to an integer compare with no string compare.
+    - `Target(string(value))` is `value` for every member, `Target` of a text that is no member is `nil`, and `print` shows the member's text.
+    - Passing the value where a `string` is expected, and a `string` where the type is, are each an error with a fix that writes the conversion and an `explain` entry.
+  - [ ] `values-union-switch` Jump by the index in a `switch` (R8)
+    - Door: one-way: edition 2 programs with a `switch` over such a value that has an `else` or misses a member stop compiling.
+    - The bytecode of a `switch` over a five-member union has one indexed jump and no string compare.
+    - A `switch` that misses a member is refused with the missing members named, and one with an `else` is refused, each with an `explain` entry.
