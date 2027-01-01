@@ -1445,6 +1445,7 @@ M.fieldInputOutput = fieldio.adoption
 M.packedFields = packedcases.adoption
 M.nativeImmediates = immediatecases.adoption
 M.branchBytes = branchcases.adoption
+M.branchPlacement = branchcases.placement
 M.registerBytes = registercases.adoption
 M.releaseBytes = releasecases.adoption
 M.pushBytes = pushcases.adoption

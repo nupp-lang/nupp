@@ -164,8 +164,10 @@ resident bytes and physical footprint bytes for the host process. The
 and replay from an earlier checkpoint in each direction. It records effects in a single-writer file.
 
 The [encoder driver](selfhost.nupp) runs the production branch,
-register and ARM64 memory operand encoders. It builds a second
-executable from the emitted jump. It also compares each 64-byte
+register and ARM64 memory operand encoders. It checks a mixed batch
+of branch patches in non-address order. The [patch encoder](../../src/compiler/edit/branchpatch.nupp)
+takes the actual source and destination slot addresses and emits the
+tail jump used in a second executable. The driver also compares each 64-byte
 window of the native array, digest, file reader and publisher
 routines with the original instruction fixtures. The encoder and [digest](digestcases.nupp)
 drivers check both external relocations in each installed stub.
