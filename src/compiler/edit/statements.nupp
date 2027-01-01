@@ -98,7 +98,7 @@ local function requireChainTerm(c: Cursor, test: Expression): nil
     end
 end
 
-local function guardTail(c: Cursor, first: Expression): {GuardTerm}?
+local function guardTail(c: Cursor, first: Expression, scalarOnly: boolean?): {GuardTerm}?
     if not infix.guardJoin(c.token.text) then
         return nil
     end
@@ -109,7 +109,7 @@ local function guardTail(c: Cursor, first: Expression): {GuardTerm}?
         if #tail == MAX_GUARD_TERMS - 1 then
             reject(c.source, join.at, "guard chain exceeds 32 terms")
         end
-        local test = infix.guard(c)
+        local test = scalarOnly and comparison(c) or infix.guard(c)
         requireChainTerm(c, test)
         tail[#tail + 1] = {join = join.text, test = test}
     until not infix.guardJoin(c.token.text)
@@ -254,7 +254,40 @@ local function callArguments(c: Cursor, action: Action): nil
     end
 end
 
-local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
+-- Each comparison in the last and-group must succeed. Emit a guard
+-- for earlier alternatives so any success skips the entire final group.
+local function assertion(c: Cursor, key: tokens.Token, actions: {Action}): {Expression}
+    local first = comparison(c)
+    local tail = guardTail(c, first, true)
+    expect(c, ")")
+    if not tail then
+        return {first}
+    end
+    local lastOr: integer = 0
+    for i, term in ipairs(tail) do
+        if term.join == "or" then
+            lastOr = i
+        end
+    end
+    if lastOr > 0 then
+        local prefix: {GuardTerm} = {}
+        for i = 1, lastOr - 1 do
+            prefix[i] = tail[i]
+        end
+        local at = #actions + 1
+        local region: Region = {test = first, tail = prefix, alternate = at + 1, finish = at + 2}
+        actions[at] = {kind = "if", key = key, region = region, fields = {}, args = {}}
+        first = tail[lastOr].test
+    end
+    local tests: {Expression} = {first}
+    for i = lastOr + 1, #tail do
+        tests[#tests + 1] = tail[i].test
+    end
+
+    return tests
+end
+
+local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}): Action
     local binding = take(c, "local")
     local scalar = false
     local byteArray: boolean? = nil
@@ -382,8 +415,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         expect(c, ")")
     elseif key.text == "assert" and take(c, "(") then
         kind = "assert"
-        args[1] = comparison(c)
-        expect(c, ")")
+        args = assertion(c, key, actions)
     elseif take(c, ":") then
         if not nameguards.identifier(key.text) then
             reject(c.source, key.at, "expected an array name")
@@ -558,7 +590,7 @@ export function sequence(
             end
             structured = true
         else
-            local a = action(c, layouts, inputs)
+            local a = action(c, layouts, inputs, actions)
             actions[#actions + 1] = a
             structured = structured
                 or a.callee ~= nil

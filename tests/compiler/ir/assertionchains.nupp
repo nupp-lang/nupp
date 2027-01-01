@@ -1,0 +1,87 @@
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import tests.compiler.ir.boundscheck
+
+local function lower(text: string): control.Graph
+    local graph = sourcegraph.lower(source.parse(text)[1])
+    control.verify(graph, {})
+    return graph
+end
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function check(graph: control.Graph, x: integer, y: integer, expected: integer, failure: integer): nil
+    local value, site = evaluator.evaluate(graph, x, y, noLeaf)
+    assert(value == expected and site == failure, ("(%d, %d) returned %d at %d"):format(x, y, value, site))
+end
+
+export function adoption(): nil
+    local mixed = [[export function run(x: i64, y: i64): i64
+        assert(x == 0 or x == 1 and y == 1)
+        return 42
+    end]]
+    local graph = lower(mixed)
+    local assertion = assert(mixed:find("assert", 1, true))
+    check(graph, 0, 0, 42, 0)
+    check(graph, 0, 1, 42, 0)
+    check(graph, 1, 0, 0, assertion)
+    check(graph, 1, 1, 42, 0)
+    check(graph, 2, 0, 0, assertion)
+    check(graph, 2, 1, 0, assertion)
+
+    local guarded = [[export function run(x: i64, y: i64): i64
+        local xs: Array<i64> = {7}
+        assert(x == -1 or x >= 0 and xs[x] < y + 1)
+        return 42
+    end]]
+    graph = lower(guarded)
+    assertion = assert(guarded:find("assert", 1, true))
+    local index = assert(guarded:find("[x]", 1, true))
+    local addition = assert(guarded:find("+ 1", 1, true))
+    check(graph, -1, math.maxinteger, 42, 0)
+    check(graph, -2, math.maxinteger, 0, assertion)
+    check(graph, 0, 7, 42, 0)
+    check(graph, 0, 6, 0, assertion)
+    check(graph, 1, math.maxinteger, 0, index)
+    check(graph, 0, math.maxinteger, 0, addition)
+
+    local proved = [[export function run(xs: Array<i64>, i: i64): i64
+        assert(i >= 0 and i < #xs)
+        return xs[i]
+    end]]
+    graph = lower(proved)
+    assertion = assert(proved:find("assert", 1, true))
+    local facts = bounds.analyze(graph, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(graph, facts)
+    local boundsAt: integer? = nil
+    for at, operation in ipairs(graph.body.operations) do
+        if operation.kind == flow.BOUNDS then
+            assert(boundsAt == nil)
+            boundsAt = at
+        end
+    end
+    assert(facts.removed[assert(boundsAt)])
+    local reduced = bounds.reduce(graph, facts)
+    control.verify(reduced, {})
+    for _, variant in ipairs({graph, reduced}) do
+        local value, site = evaluator.evaluate(variant, 0, 1, noLeaf, {{7, 9}})
+        assert(value == 9 and site == 0)
+        value, site = evaluator.evaluate(variant, 0, -1, noLeaf, {{7, 9}})
+        assert(value == 0 and site == assertion)
+        value, site = evaluator.evaluate(variant, 0, 2, noLeaf, {{7, 9}})
+        assert(value == 0 and site == assertion)
+    end
+
+    local prefix = "export function run(x: i64): i64 assert("
+    local suffix = ") return x end"
+    local terms = string.rep("x == 1 or ", 31) .. "x == 2"
+    check(lower(prefix .. terms .. suffix), 2, 0, 2, 0)
+    assert(not pcall(lower, prefix .. "x == 0 or " .. terms .. suffix))
+end

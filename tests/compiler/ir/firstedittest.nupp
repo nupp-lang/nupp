@@ -60,6 +60,7 @@ import tests.compiler.ir.bitops
 import tests.compiler.ir.infixcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
+import tests.compiler.ir.assertionchains
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.sourceloops
 import tests.compiler.ir.unpackcases
@@ -1235,6 +1236,7 @@ M.scalarBits = bitops.scalarValues
 M.infixPrecedence = infixcases.precedence
 M.postorderExpressions = postordercases.adoption
 M.logicalGuards = logicalguards.adoption
+M.assertionChains = assertionchains.adoption
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
 M.valueWords = bitops.valueWords

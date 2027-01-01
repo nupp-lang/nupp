@@ -455,6 +455,7 @@ Use the typed graph for source loops and variable indexing. Follow
 | Acceptance case | Required result |
 | --- | --- |
 | Iterate from zero while `i < #xs` with stable length | No bounds check in the loop body |
+| Read `xs[i]` after `assert(i >= 0 and i < #xs)` | Use both successful comparisons to discharge the check. Report a failed comparison at the assertion |
 | Test `i >= 0 and i < #xs and xs[i] > 0` | Use the first two branch edges to discharge the check on the third term |
 | Change the second `and` to `or` | Keep the check on the path that reaches the read without both bounds |
 | Read or write at an unknown index | Keep the runtime check |
@@ -623,6 +624,11 @@ now unpacks that pair and appends the bytes to a
   The ordinary bounds pass reads those edges. The current limit is 32
   terms. Grouped logical expressions, calls and optional narrowing in
   compound guards remain open.
+  [Assertions](../../../../tests/compiler/ir/assertionchains.nupp)
+  accept chains of signed comparisons. For `assert(a or b and c)`,
+  success of `a` skips both remaining comparisons. Otherwise `b` and
+  `c` must pass in that order. A false assertion reports the call site.
+  A trapping operand keeps its own source location.
   The UTF-8 validator can read a packed array as a borrowed span.
   A [decoder](unified-backend.md#decoding-into-a-byte-array) can
   grow a separate destination without invalidating input bounds.

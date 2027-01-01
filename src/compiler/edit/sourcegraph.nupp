@@ -229,14 +229,15 @@ export function lower(
             if s.values[key] ~= nil or s.arrays[key] ~= nil then
                 tokens.reject(d.source, at, "cannot call a local value")
             end
-            local test = a.args[1]
-            local name, x, y, flip = ir.comparison(
-                test.op,
-                sourceoperands.read(operandContext, at, s, test.left),
-                sourceoperands.read(operandContext, at, s, test.right)
-            )
-            local predicate = flip and (name == "lt" and "ge" or "ne") or name
-            emit(flow.ASSERT, x, y, predicate, at, -1)
+            for _, test in ipairs(a.args) do
+                local name, x, y, flip = ir.comparison(
+                    test.op,
+                    sourceoperands.read(operandContext, at, s, test.left),
+                    sourceoperands.read(operandContext, at, s, test.right)
+                )
+                local predicate = flip and (name == "lt" and "ge" or "ne") or name
+                emit(flow.ASSERT, x, y, predicate, at, -1)
+            end
         elseif kind == "call" then
             call(s, assert(a.callee), sourceoperands.evaluate(operandContext, at, s, a.args[1]))
         elseif kind == "bind" or kind == "alias" then
