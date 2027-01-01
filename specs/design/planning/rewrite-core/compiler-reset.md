@@ -676,7 +676,10 @@ now unpacks that pair and appends the bytes to a
   descriptors to a helper. Its [field encoders](unified-backend.md#publishing-binary-fields)
   now return bytes directly from local buffers. The writer still needs
   the digest boundary. [Padding](unified-backend.md#padding-binary-output)
-  the array runtime stubs now exercises byte span publication. The [source location reader](unified-backend.md#returning-source-locations)
+  the digest stub exercises byte span publication. The
+  [array runtime](unified-backend.md#building-the-array-runtime-prefix)
+  emits both push widths and the release routine in one owned buffer.
+  The [source location reader](unified-backend.md#returning-source-locations)
   returns a two-field struct. [Owned arrays](unified-backend.md#owned-array-results)
   can cross synchronous calls. The field encoder, three set constructors,
   three set predicates and the budgeted bucket update compile with the
@@ -734,7 +737,10 @@ now unpacks that pair and appends the bytes to a
   [Function rows](incremental-compiler.md#reusing-function-bodies)
   now track token intervals and signature boundaries. Edits can share
   unchanged syntax and bindings without retaining the old source.
-  Move statement nodes and the remaining declaration data to columns.
+  Final statements now keep branch edges and operator positions in
+  [columns](../../../../src/compiler/edit/statementrows.nupp) shared by
+  both lowering paths. Move the remaining operands, structured actions
+  and declaration data to columns.
   The parser now builds an [index operand](../../../../src/compiler/edit/tokenvalue.nupp)
   with text and a byte position. Its [native constructor](unified-backend.md#returning-text-in-a-record)
   copies the text and returns one owned allocation. A caller can lend

@@ -2272,8 +2272,8 @@ timings. No end-to-end speedup has been established.
 The [padding routine](../../../../src/compiler/edit/padding.nupp)
 checks the requested size before allocation. It copies a borrowed byte
 span into a fresh buffer, appends zeros to the requested size and
-publishes immutable bytes. The [array runtime](../../../../src/compiler/edit/arrayruntime.nupp)
-uses it to place its allocation and release stubs at fixed offsets.
+publishes immutable bytes. The [digest stub](../../../../src/compiler/edit/digestruntime.nupp)
+uses it to fill the slot before the array runtime.
 Tests cover empty output, exact fits, embedded zeros, invalid UTF-8
 as raw bytes and rejection of sizes below the input length. The seed
 still uses a raw string operation to pad large fragments.
@@ -2498,8 +2498,11 @@ passes the owned file snapshot to the parser's existing lexer through
 the read-only span and mutable word-array call shape. It appends the
 first token's start and stop offsets for the parser. A quote or end
 of input leaves an empty range, as it does in the existing lexer.
-An unterminated block comment returns its opening offset encoded as
-`-1 - opening` and leaves the range columns untouched.
+An unterminated block comment returns the opening offset as
+`-1 - opening` and leaves the range columns untouched. The
+[signed driver](../../../../bench/first-edit/sourceprefix.nupp) checks
+ordinary source, a quote, an unterminated comment, and a missing file
+on both targets.
 
 ### Locating the signing directory
 
@@ -2744,8 +2747,9 @@ The [release writers](../../../../src/compiler/edit/releasebytes.nupp)
 generate the machine code that frees heap-backed array storage. An
 inline descriptor skips both the free and the optional probe counter.
 The counter runs after saving the caller's registers and before calling
-`free`. Its instructions lengthen the skip and move the call. The
-linker locates the relocation from the fixed tail of the routine.
+`free`. Its instructions lengthen the skip and move the call. Each
+writer checks that the relocation offset supplied to the linker
+matches the position it reached when emitting the call.
 
 | Target | Counter | Stub bytes | Relocation offset |
 | --- | --- | ---: | ---: |
@@ -2768,17 +2772,61 @@ checks cover both outcomes at 63 and 64 bytes. On x64 the seven
 individual bytes at the end of a 63-byte copy require a near branch.
 A 64-byte copy uses whole words and still fits a short branch.
 
-The two writers and four helpers occupy 2,900 bytes on ARM64 and
-3,003 bytes on x64 before linking.
+The release writers and their helpers occupy 3,492 bytes on ARM64 and
+3,482 bytes on x64 before linking.
+
+### Building the array runtime prefix
+
+The [Darwin array runtime](../../../../src/compiler/edit/arrayruntime.nupp)
+builds its 1,024-byte prefix in one owned byte buffer. It appends a
+[word or byte push routine](../../../../src/compiler/edit/growthbytes.nupp)
+to each push slot, writes a jump to `realloc` and appends the release
+routine. Each slot must fit before the next one starts. The writer
+fills unused bytes with zeros and publishes the buffer once.
+
+| Offset | Slot | ARM64 code bytes | x64 code bytes |
+| ---: | --- | ---: | ---: |
+| 0 | Word push | 188 | 173 |
+| 256 | Byte push | 188 | 173 |
+| 504 | Jump to `realloc` | 4 | 5 |
+| 512 | Release without counter | 48 | 23 |
+
+The call inside each push uses the distance from that call to the
+shared jump. The fast path stores without allocating. On the first
+expansion the routine copies the live inline cells. Later expansions
+pass the existing allocation to `realloc`. The descriptor changes only
+after allocation succeeds.
+
+The [push fixtures](../../../../tests/compiler/ir/pushcases.nupp)
+pin the four original instruction streams. The [prefix tests](../../../../tests/compiler/ir/prefixcases.nupp)
+check every byte, including padding, against those fixtures and the
+release cases. The [signed driver](../../../../bench/first-edit/selfhost.nupp)
+reads all 1,024 bytes in 64-byte windows with counting off and on.
+When enabled, the counter records two releases per call, one for the
+temporary prefix and one for the returned window. The installed prefix
+matches the emitted bytes except for the two external call fields.
+
+The array runtime and its dependencies compile as a single root of
+30 functions. Before linking, the writers occupy 11,084 bytes on
+ARM64 and 10,924 bytes on x64. Those sizes measure the compiler code
+that builds the prefix. The resulting prefix remains 1,024 bytes.
+
+On the MBP, the pinned seed took a median 31.80 ms to build 200
+complete prefixes, down from 129.49 ms at `3de29db82`. Each run
+built 100 prefixes per target, alternating the counter setting.
+Building only the four unpadded push routines 100 times took 12.63 ms,
+up from 10.57 ms. The overall saving comes from avoiding separate
+padded snapshots and concatenation. Both comparisons used six paired
+runs in alternating order. Outputs and offsets matched before timing.
 
 The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 58 of 121 module roots after capture, including seven roots
+accepts 62 of 125 module roots after capture, including seven roots
 with no machine code. Only the keyword root compiles unchanged.
-Compiling the accepted roots together selects 141 functions once.
-Their bodies occupy 48,740 bytes on ARM64 and 51,405 bytes on x64.
-Compiling each root separately produces 157 distinct variants,
-totaling 54,608 bytes on ARM64 and 57,728 bytes on x64.
-The original source contains 762 named functions. Neither the editor
+Compiling the accepted roots together selects 163 functions once.
+Their bodies occupy 57,112 bytes on ARM64 and 59,620 bytes on x64.
+Compiling each root separately produces 188 distinct variants,
+totaling 68,896 bytes on ARM64 and 71,765 bytes on x64.
+The original source contains 789 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

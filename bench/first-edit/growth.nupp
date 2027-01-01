@@ -1,6 +1,7 @@
 -- Differential native growth checks on Darwin. GROWTH_TIMINGS=1 also
 -- records median compile and execution times for both code paths.
-import compiler.edit.arrayruntime
+import compiler.edit.growthbytes
+import compiler.edit.releasebytes
 import bench.arrayprobes
 import compiler.edit.link
 import compiler.edit.macho
@@ -221,7 +222,11 @@ local function relink(target: native.Target, path: string): nil
 end
 
 local function measure(target: native.Target): nil
-    local _, _, _, runtime = arrayruntime.prefix(target)
+    -- Sum unpadded machine bytes, including the shared tail jump.
+    local arm = target == "arm64"
+    local emit = arm and growthbytes.arm or growthbytes.x64
+    local drop = arm and releasebytes.arm or releasebytes.x64
+    local runtime = #emit(0) + #emit(1) + #drop(0) + (arm and 4 or 5)
     print("helpers", target, runtime)
     local prefix = ".nupp/growth_" .. target
     relink(target, prefix .. "_edit")

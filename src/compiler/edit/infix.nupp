@@ -1,4 +1,5 @@
 -- Adopted precedence, lowest first. All supported binary operators associate left.
+import compiler.edit.statementrows
 import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.postorder
@@ -353,7 +354,7 @@ local function lookup(c: Cursor, parameter: string): tokens.Statement?
     tokens.expect(peek, "]")
     tokens.accept(c, peek)
 
-    return {left = {text = path, at = root.at}, op = "lookup", right = key, yes = 0, no = 0, arguments = {}}
+    return {left = {text = path, at = root.at}, op = "lookup", right = key, arguments = {}}
 end
 
 export function digest(c: Cursor, parameter: string): tokens.Statement?
@@ -379,7 +380,7 @@ export function digest(c: Cursor, parameter: string): tokens.Statement?
     expect(look, ")")
     tokens.accept(c, look)
 
-    return {left = root, right = input, op = "digest", yes = 0, no = 0, arguments = {}}
+    return {left = root, right = input, op = "digest", arguments = {}}
 end
 
 export function readSource(c: Cursor, parameter: string): tokens.Statement?
@@ -410,6 +411,7 @@ end
 export function statement(
     c: Cursor,
     body: {tokens.Statement},
+    edges: statementrows.Columns,
     depth: integer,
     parameter: string?,
     textResult: boolean?,
@@ -419,7 +421,8 @@ export function statement(
     if depth > 64 then
         tokens.reject(c.source, c.token.at, "branch nesting exceeds 64")
     end
-    local id = #body + 1
+    local id = statementrows.append(edges, 0, 0, 0)
+    assert(id == #body + 1)
     local branch = continuation or tokens.take(c, "if")
     if not branch then
         tokens.expect(c, "return")
@@ -427,9 +430,7 @@ export function statement(
     if not branch and c.structReturn and c.token.text == "{" then
         local literal = c.token
         local items = structLiteral(c)
-        body[
-            id
-        ] = {left = literal, right = literal, op = "structReturn", yes = 0, no = 0, arguments = {}, structItems = items}
+        body[id] = {left = literal, right = literal, op = "structReturn", arguments = {}, structItems = items}
         return id
     end
     if not branch and (c.pairResult or booleanResult or c.forwardWords) then
@@ -441,29 +442,25 @@ export function statement(
                 left = first.left,
                 right = operand,
                 op = input and "forwardWords" or "forwardBytes",
-                yes = 0,
-                no = 0,
                 arguments = input and {input} or {}
             }
             return id
         end
+        edges.operators[id] = first.operatorAt or 0
         body[
             id
         ] = {
             left = first.left,
             right = first.right,
             op = first.op == "" and "return" or first.op,
-            operatorAt = first.operatorAt,
             second = second,
-            yes = 0,
-            no = 0,
             arguments = {}
         }
         return id
     end
     if not branch and c.token.text == "nil" then
         local absent = tokens.advance(c)
-        body[id] = {left = absent, op = "return", right = absent, yes = 0, no = 0, arguments = {}}
+        body[id] = {left = absent, op = "return", right = absent, arguments = {}}
         return id
     end
     if not branch and depth == 1 and parameter then
@@ -491,21 +488,19 @@ export function statement(
         left = value,
         op = returned and returned.op ~= "" and returned.op or "return",
         right = returned and returned.right or value,
-        operatorAt = returned and returned.operatorAt,
-        yes = 0,
-        no = 0,
         arguments = {}
     }
     body[id] = item
+    edges.operators[id] = returned and returned.operatorAt or 0
     if branch then
         if boolean then
-            item.op, item.operatorAt = "boolean", boolean.at
+            item.op, edges.operators[id] = "boolean", boolean.at
         else
             if not ORDERS[c.token.text] then
                 tokens.reject(c.source, c.token.at, "expected a signed comparison")
             end
             local op = tokens.advance(c)
-            item.op, item.operatorAt = op.text, op.at
+            item.op, edges.operators[id] = op.text, op.at
             if parameter then
                 item.right = predicates.textOperand(c)
                 tokens.textComparison(c, item, parameter)
@@ -514,17 +509,19 @@ export function statement(
             end
         end
         tokens.expect(c, "then")
-        item.yes = statement(c, body, depth + 1, parameter, textResult, nil, booleanResult)
+        local yes = statement(c, body, edges, depth + 1, parameter, textResult, nil, booleanResult)
+        local no: integer
         if tokens.take(c, "elseif") then
             -- The final arm consumes the chain's single closing end.
-            item.no = statement(c, body, depth + 1, parameter, textResult, true, booleanResult)
+            no = statement(c, body, edges, depth + 1, parameter, textResult, true, booleanResult)
         elseif tokens.take(c, "else") then
-            item.no = statement(c, body, depth + 1, parameter, textResult, nil, booleanResult)
+            no = statement(c, body, edges, depth + 1, parameter, textResult, nil, booleanResult)
             tokens.expect(c, "end")
         else
             tokens.expect(c, "end")
-            item.no = statement(c, body, depth + 1, parameter, textResult, nil, booleanResult)
+            no = statement(c, body, edges, depth + 1, parameter, textResult, nil, booleanResult)
         end
+        statementrows.connect(edges, id, yes, no)
     elseif parameter and value.literal == nil and nametext.prefix(value.text) == parameter then
         tokens.reject(
             c.source,

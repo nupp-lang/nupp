@@ -908,6 +908,7 @@ export function lower(
 
     local function finishBody(id: integer): nil
         local ret = d.body[id]
+        local opAt = d.edges.operators[id]
         at = ret.left.at
         if d.textField then
             emit(flow.TEXT_RECORD, 2, 1, assert(d.recordResult), ret.left.at, -1)
@@ -933,19 +934,19 @@ export function lower(
         elseif ret.op == "publish" then
             assert(d.arrayResult == "bytes")
             publish(ret)
-        elseif ret.yes ~= 0 then
+        elseif d.edges.yes[id] ~= 0 then
             local yes, no = branch(scope, {
                 left = ret.left,
                 right = ret.right,
-                operatorAt = ret.operatorAt,
+                operatorAt = opAt > 0 and opAt or nil,
                 op = ret.op
             })
             b.edges[yes] = #b.blocks
             open({})
-            finishBody(ret.yes)
+            finishBody(d.edges.yes[id])
             b.edges[no] = #b.blocks
             open({})
-            finishBody(ret.no)
+            finishBody(d.edges.no[id])
         elseif ret.op == "return" and ret.left.text == "nil" then
             finishWith(scope, nil, ret.second)
         else
@@ -954,7 +955,7 @@ export function lower(
                 {
                     left = ret.left,
                     right = ret.right,
-                    operatorAt = ret.operatorAt,
+                    operatorAt = opAt > 0 and opAt or nil,
                     op = ret.op == "return" and "" or ret.op
                 },
                 ret.second

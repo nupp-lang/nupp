@@ -280,9 +280,23 @@ later bindings to run again because a caller can depend on a byte
 conversion or a field's ownership. A changed dependency takes the
 ordinary module binding path.
 
-The seed still uses integer arrays. Statement storage, the rest of the
-declaration payloads, mapped 32-bit columns and compilation of the
-complete token arena through the new front end remain open.
+[Final statements](../../../../src/compiler/edit/statementrows.nupp)
+keep three columns per function. The first identifies the operator's
+byte position. Zero means it was implicit. The other two give the true
+and false successors. Both are zero for a terminal. Recursive parsing
+reserves the parent before parsing either arm and fills its edges once.
+Predicate chains can share a terminal. A constant map expansion gets
+its own columns so binding never changes the parsed tree.
+
+Both decision lowering and structured lowering read these rows.
+The [checks](../../../../tests/compiler/ir/postordercases.nupp)
+cover nested branches, checked arithmetic at the original byte,
+a repeated edge assignment and a missing child.
+
+The seed still uses integer arrays. Structured actions, statement
+operands, the remaining declaration payloads, mapped 32-bit columns and
+compilation of the complete token arena through the new front end remain
+open.
 
 On the MacBook Pro, parsing 19 module inputs from the name, immediate,
 literal and sharing fixtures averaged 61.2 ms before token storage and

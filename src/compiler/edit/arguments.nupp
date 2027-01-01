@@ -1,5 +1,6 @@
 -- Bind named types before ABI lowering. Flat value structs expand into
 -- independent words. A borrowed record occupies one identity-bearing word.
+import compiler.edit.statementrows
 import compiler.edit.flow
 import compiler.edit.layouts
 import compiler.edit.source
@@ -260,8 +261,8 @@ local function bindStructResult(d: source.Declaration, layout: layouts.Layout, a
     then
         tokens.reject(d.source, at, "expected a span reader returning a struct of two i64 fields")
     end
-    for _, row in ipairs(d.body) do
-        if row.yes == 0 and not row.structItems then
+    for id, row in ipairs(d.body) do
+        if d.edges.yes[id] == 0 and not row.structItems then
             tokens.reject(d.source, row.left.at, "expected a struct return literal")
         end
     end
@@ -542,7 +543,9 @@ local function bindPredicate(d: source.Declaration): nil
             local kind = d.recordWidths and "record" or "array"
             tokens.reject(d.source, d.body[1].left.at, kind .. " predicates must return true or false")
         end
-        d.body = {{left = literal, right = literal, op = "return", yes = 0, no = 0, arguments = {}}}
+        d.edges = statementrows.new()
+        statementrows.append(d.edges, 0, 0, 0)
+        d.body = {{left = literal, right = literal, op = "return", arguments = {}}}
     end
     d.structured = true
 end

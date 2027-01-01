@@ -79,6 +79,8 @@ compiler.edit.nodekey bucket
 compiler.edit.nodekey triple
 compiler.edit.recovery read
 compiler.edit.refinement inRange
+compiler.edit.releasebytes armOffset
+compiler.edit.releasebytes x64Offset
 compiler.edit.session extent
 compiler.edit.source borrowedWordResult
 compiler.edit.source markAliasResult grows 1
