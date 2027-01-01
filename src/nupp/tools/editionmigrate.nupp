@@ -30,7 +30,14 @@ flagged, since edition 2 copies it there (`nupp.tools.editionstructs`).
 Any other site the new edition reads differently -- a position held in a name
 the tool cannot follow, a string edition 2 validates where it is made, a
 constant the type cannot hold -- is flagged with its rule and its reason as a
-`NUPP2157` warning, and the tool leaves it unchanged. The package's manifest
+`NUPP2157` warning, and the tool leaves it unchanged.
+
+A string literal that holds a program, as a test's does, is planned as a file
+of its own and written back in the literal's form (rule `held`), and what is
+flagged in it is flagged at the literal. A literal that is one item of a list
+or one side of a `..` is a piece of a program and is left alone.
+
+The package's manifest
 takes `edition = 2`, so the tool run again on its own output finds an edition 2
 package and changes nothing. See specs/todo/language/editions-and-migration.md.
 ]]
@@ -1193,11 +1200,153 @@ local function flagHoles(p: any, root: any): nil
     end)
 end
 
---- Plan the migration of one edition 1 source file to edition 2.
----
---- @param env the environment the file's package is checked in
---- @return the plan, or nil and why there is none, as a line and a diagnostic
-export function planSource(source: string, path: string, env: any): (FilePlan?, string?, any)
+--- The words a one-line string starts with when it holds a program.
+const OPENERS: {
+    [string]: boolean
+} = {
+    ["local"] = true,
+    ["return"] = true,
+    ["for"] = true,
+    ["if"] = true,
+    ["while"] = true,
+    ["function"] = true,
+    ["export"] = true,
+    ["import"] = true
+}
+
+--- What a string literal's token holds, and the text that opens and closes it:
+--- a quoted literal's value, and a long one's text as it is written, since its
+--- indentation is the program's. Nil for a literal the tool does not read.
+local function held(raw: string): (string?, string, string)
+    if raw:sub(1, 1) == "\"" then
+        return lexer.stringValue(raw), "\"", "\""
+    end
+    local level = raw:match("^%[(=*)%[")
+    if level == nil then
+        return nil, "", ""
+    end
+    local width = #level + 2
+
+    return raw:sub(width + 1, #raw - width), raw:sub(1, width), raw:sub(#raw - width + 1)
+end
+
+--- Whether `value` reads as a program rather than as a word or a message:
+--- it has more than one line, or starts with a word a statement starts with.
+local function programLike(value: string): boolean
+    if value:find("\n", 1, true) then
+        return true
+    end
+    local word = value:match("^%s*(%a+)")
+
+    return word ~= nil and OPENERS[word] == true
+end
+
+--- How many line ends `text` has.
+local function lineEnds(text: string): integer
+    local _, count = text:gsub("\n", "")
+
+    return count
+end
+
+--- `text` as the literal that `opener` and `closer` write, or nil when they cannot
+--- hold it: a quoted one with its quotes, backslashes, line ends and tabs
+--- escaped, and a long one at the first level its text does not close.
+local function literalOf(text: string, opener: string, closer: string): string?
+    if opener == "\"" then
+        local plain = (text:gsub("[\n\t]", ""))
+        if plain:find("%c") then
+            return nil
+        end
+        local escaped = (text:gsub("\\", "\\\\"))
+        escaped = (escaped:gsub("\"", "\\\""))
+        escaped = (escaped:gsub("\n", "\\n"))
+        escaped = (escaped:gsub("\t", "\\t"))
+
+        return "\"" .. escaped .. "\""
+    end
+    local level = opener:sub(2, #opener - 1)
+    while text:find("]" .. level .. "]", 1, true) do
+        level = level .. "="
+    end
+
+    return "[" .. level .. "[" .. text .. "]" .. level .. "]"
+end
+
+--- The fourth pass: the programs the string literals under `root` hold, each
+--- planned by `plan` as a file is. Answers the edits that write them back into
+--- `text`, which `root` is the tree of. `place` answers where an offset of
+--- `text` was in `source`.
+local function moveHeld(
+    path: string,
+    source: string,
+    root: any,
+    plan: function(held: string): FilePlan?,
+    place: function(offset: integer): integer,
+    flags: {Flag},
+    rewrites: {Rewrite}
+): {migrate.Edit}
+    local step: {migrate.Edit} = {}
+    eachNode(root, function(node: any, parent: any): nil
+        local token = node.kind == "string" and node.token or nil
+        local piece = parent ~= nil and (parent.kind == "fieldItem" or parent.kind == "binop")
+        if not token or piece then
+            return
+        end
+        local value, opener, closer = held(token.text)
+        if not value or not programLike(value as string) then
+            return
+        end
+        local inner = plan(value as string)
+        if not inner then
+            return
+        end
+        local offset = whole(token.offset)
+        local original = place(offset)
+        local written = inner.text ~= value and literalOf(inner.text, opener, closer) or nil
+        if written and opener ~= "\"" and lineEnds(inner.text) ~= lineEnds(value as string) then
+            -- A long literal is dedented by its least indented line, which a line
+            -- the plan added would be.
+            written = nil
+        end
+        if written then
+            step[#step + 1] = migrate.Edit(offset = offset, length = #token.text, newText = written)
+            local line, col = lineAndColumn(source, original)
+            rewrites[#rewrites + 1] = Rewrite(rule = "held", line = line, col = col)
+        elseif inner.text ~= value then
+            flags[
+                #flags + 1
+            ] = flagAt(
+                path,
+                source,
+                original,
+                #token.text,
+                "held",
+                "the program this string holds migrates to text this literal cannot hold as it is written",
+                {"rule: held"}
+            )
+        end
+        for _, flag in ipairs(inner.flagged) do
+            flags[
+                #flags + 1
+            ] = flagAt(
+                path,
+                source,
+                original,
+                #token.text,
+                flag.rule,
+                ("in the program this string holds, line %d: %s"):format(flag.line, flag.diagnostic.message),
+                {"rule: " .. flag.rule, "held in a string"}
+            )
+        end
+    end)
+
+    return step
+end
+
+--- Plan the migration of one edition 1 source to edition 2: a file, or with
+--- `inside` the program a string literal of one holds, whose own literals are
+--- left as they are.
+local function planText(source: string, path: string, env: any, inside: boolean): (FilePlan?, string?, any)
     local parsed = parser.parse(source, path)
     if #parsed.errors > 0 then
         return nil, parsed.errors[1].message, parsed.errors[1]
@@ -1304,6 +1453,17 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
             end
         end
     end)
+    if not inside then
+        local heldStep = moveHeld(path, source, again.root, function(value: string): FilePlan?
+            return (planText(value, path, env, true))
+        end, function(offset: integer): integer
+            return origin(offset, steps)
+        end, flags, rewrites)
+        if #heldStep > 0 then
+            text, heldStep = applied(text, heldStep)
+            steps[#steps + 1] = heldStep
+        end
+    end
     local all: {migrate.Edit} = {}
     for _, step in ipairs(steps) do
         for _, edit in ipairs(step) do
@@ -1324,6 +1484,14 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
     end)
 
     return FilePlan(path = path, source = source, text = text, edits = all, rewrites = rewrites, flagged = flags), nil
+end
+
+--- Plan the migration of one edition 1 source file to edition 2.
+---
+--- @param env the environment the file's package is checked in
+--- @return the plan, or nil and why there is none, as a line and a diagnostic
+export function planSource(source: string, path: string, env: any): (FilePlan?, string?, any)
+    return planText(source, path, env, false)
 end
 
 --- The manifest text with `edition = 2`, or nil when the tool cannot place it:

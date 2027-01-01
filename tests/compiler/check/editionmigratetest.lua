@@ -80,6 +80,30 @@ function M.aLoopOverAnArrayCountsFromZeroWhenItsIndexOnlyIndexesTheArray()
     testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
+function M.aProgramHeldInAStringMigratesWhereItStands()
+    local plan = planned(
+        table.concat(
+            {
+                "local one = \"local t: {integer} = {1, 2}\\nreturn t[1]\\n\"",
+                "local long = [[",
+                "    local names: {string} = {\"a\"}",
+                "    return names[#names]",
+                "]]",
+                "local word = \"return\"",
+                "local lines = {\"local t: {integer} = {1}\", \"return t[1]\"}",
+                "return one, long, word, lines",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "local one = \"local t: Array<i64> = {1, 2}\\nreturn t[0]\\n\"", "a quoted program")
+    contains(plan.text, "    local names: Array<string> = {\"a\"}\n    return names[#names - 1]\n]]", "a long one")
+    contains(plan.text, "local word = \"return\"", "a word is left")
+    contains(plan.text, "{\"local t: {integer} = {1}\", \"return t[1]\"}", "and so are the pieces of a program")
+    testAssert.eq(rules(plan.flagged), "", "nothing is flagged")
+end
+
 function M.aNumberTheToolCannotFollowKeysAnArrayOneLess()
     local plan = planned(
         table.concat(
