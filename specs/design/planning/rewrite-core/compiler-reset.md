@@ -94,7 +94,7 @@ This includes `pcall`, `xpcall`, `select`, `warn`, `require`, `rawset` and
 failures, task boundaries and tests. The editor returns cancellation
 explicitly. A client panic propagates even if its message happens to
 match a cancellation diagnostic. A corrupt cache is a miss. Finish
-converting the bootstrap census and survey drivers before cutover.
+converting the bootstrap census to typed errors before cutover.
 
 ### What the experiments establish
 
