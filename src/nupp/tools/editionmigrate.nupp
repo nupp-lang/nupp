@@ -1677,6 +1677,44 @@ local function shard(): (integer, integer)
     return whole10(which) % count, count
 end
 
+--- One module's plan: the one an earlier run kept, or with `mine` a new one,
+--- which is kept and said on standard error. A module the tool cannot plan
+--- answers no plan and the flag that says why.
+local function settled(
+    root: string,
+    path: string,
+    source: string,
+    env: any,
+    mine: boolean,
+    index: integer,
+    started: integer
+): (FilePlan?, Flag?)
+    local earlier = kept(root, path, source)
+    if earlier or not mine then
+        return earlier, nil
+    end
+    local ok: boolean, made: any, why: any = pcall(planSource, source, path, env)
+    local elapsed = os.time() - started
+    if ok and made then
+        keep(root, made as FilePlan)
+        io.stderr:write(("migrate: %d planned %s (%ds)\n"):format(index, path, elapsed))
+
+        return made as FilePlan, nil
+    end
+    io.stderr:write(("migrate: %d failed %s (%ds)\n"):format(index, path, elapsed))
+    local reason = "the tool could not plan this module: " .. tostring(ok and why or made)
+
+    return nil, Flag(
+        rule = "failed",
+        line = 1,
+        col = 1,
+        diagnostic = compiler.diagnostic.about(path, FLAGGED, reason, {
+            severity = "warning",
+            notes = {"rule: failed"}
+        })
+    )
+end
+
 --- Plan the migration of the package rooted at `root`: every module under its
 --- include roots, its test groups, and its manifest. Only the test groups are left
 --- to move in a package that is edition 2 already.
@@ -1728,32 +1766,10 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
                 ), compiler.diagnostic.about(path, "NUPP0001", tostring(readErr))
             end
             index += 1
-            local plan: FilePlan? = kept(root, path, source as string)
             local mine = shardCount == 0 or index % shardCount == shardIndex
-            if not plan and mine then
-                local ok: boolean, made: any, why: any = pcall(planSource, source as string, path, env)
-                if ok and made then
-                    plan = made as FilePlan
-                    keep(root, plan as FilePlan)
-                else
-                    local reason = tostring(ok and why or made)
-                    flags[
-                        #flags + 1
-                    ] = Flag(
-                        rule = "failed",
-                        line = 1,
-                        col = 1,
-                        diagnostic = compiler.diagnostic.about(
-                            path,
-                            FLAGGED,
-                            "the tool could not plan this module: " .. reason,
-                            {severity = "warning", notes = {"rule: failed"}}
-                        )
-                    )
-                end
-                io.stderr:write(
-                    ("migrate: %d %s %s (%ds)\n"):format(index, plan and "planned" or "failed", path, os.time() - started)
-                )
+            local plan, failed = settled(root, path, source as string, env, mine, index, started)
+            if failed then
+                flags[#flags + 1] = failed as Flag
             end
             if plan then
                 files[#files + 1] = plan as FilePlan
