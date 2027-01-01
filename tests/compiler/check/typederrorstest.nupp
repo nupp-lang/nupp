@@ -940,4 +940,36 @@ return tostring(value + 1)
     )
 end
 
+function M.orReturnReadsAValueThatCanBeNilOrFalse(): nil
+    assert.eq(
+        runs(
+            [[
+local record LookupError is Error
+end
+
+local function flag(name: string): boolean, LookupError?
+    if name == "" then
+        return nil, LookupError()
+    end
+
+    return name == "on"
+end
+
+local function describe(name: string): string, LookupError?
+    local set = flag(name) or return
+
+    return set and "set" or "clear"
+end
+
+local on, _ = describe("on")
+local off, _ = describe("off")
+local missing, err = describe("")
+
+return tostring(on) .. tostring(off) .. tostring(missing) .. tostring(err)
+]]
+        ),
+        "setclearnilLookupError"
+    )
+end
+
 return M

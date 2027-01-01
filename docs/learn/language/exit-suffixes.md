@@ -83,6 +83,21 @@ why a boolean discriminator works as well as an optional one. The enclosing
 signature judges the forwarded pack exactly as it judges a written `return`,
 reporting `NUPP2002` when it does not fit.
 
+## An error result
+
+Where the operand's last result is an [`Error`](types/packs.md#a-trailing-error),
+the error decides and the first result does not: `or return` leaves when the
+error is there and forwards it, with nil in every other slot. A success value
+that is `false` or nil is a value, and the function goes on with it:
+
+```nupp:fragment
+local set = flag(name) or return  -- flag returns boolean, LookupError?
+```
+
+`or break` and `or continue` have no caller to hand the error to and are
+refused (`NUPP2180`). An operand with several success values is not read yet
+(`NUPP2149`); bind its results and test the error.
+
 ## Protected calls
 
 A direct `pcall` or `xpcall` operand tests the protected call's status and

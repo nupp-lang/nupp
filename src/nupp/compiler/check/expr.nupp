@@ -987,11 +987,16 @@ export function install(c: checkState.Checker): nil
                 return types.any
             end
             local value = succeeded.head[1] as Type?
-            if #succeeded.head == 2 and value ~= nil and falsyPart(value as Type) == types.never then
-                -- One value that is never nil or false: it is there exactly when the
-                -- error is not, so the test of the first result is the test of the
-                -- error, and the failed arm is what leaves.
+            if #succeeded.head == 2 and value ~= nil then
+                -- One value: the failed arm is what leaves. A value that is never nil
+                -- or false is there exactly when the error is not, so the test of the
+                -- first result is the test of the error. One that can be either is
+                -- told from a failure by the error slot alone, which the lowering
+                -- tests instead.
                 checkExitReturn(node, failed, types.nil_)
+                if falsyPart(value as Type) ~= types.never then
+                    dynamic.orExitErrorSlot = #failed.head
+                end
                 dynamic.orExitSuccess = value
                 dynamic.orExitFailure = types.nil_
                 dynamic.orExitWidth = #failed.head
@@ -1003,13 +1008,9 @@ export function install(c: checkState.Checker): nil
 
                 return value as Type
             end
-            c.diag(
-                "NUPP2149",
-                at,
-                "this operand has several success values, or one that can be nil or false, which the suffix cannot read yet",
-                nil,
-                {help = explicitForm(exitKind)}
-            )
+            c.diag("NUPP2149", at, "this operand has several success values, which the suffix cannot read yet", nil, {
+                help = explicitForm(exitKind)
+            })
             return types.any
         end
         if pack.alternatives then
