@@ -1,6 +1,7 @@
 -- Resolve nominal field types after imports are bound. Offsets count
 -- logical words from zero. A record's words describe its payload.
 import compiler.edit.binary
+import compiler.edit.typenames
 import compiler.edit.typesyntax
 import compiler.edit.tokens
 import compiler.edit.wordspan
@@ -79,17 +80,9 @@ local function field(text: string, at: integer, raw: string, names: Scope): Fiel
     local size: integer = #raw
 
     local function qualify(word: string, after: integer): string
-        if word == "i64"
-            or word == "u8"
-            or word == "boolean"
-            or word == "string"
-            or word == "Array"
-            or word == "Map"
-            or word == "HashMap"
-            or word == "function"
-            or word == "nil"
-            or word == "bytes"
-        then
+        -- Span is reserved for borrowed parameters. A bare Span does
+        -- not denote a storable field. Callback syntax adds two keywords.
+        if word == "function" or word == "nil" or word ~= "Span" and typenames.builtin(word) then
             return word
         end
         local target = names[word]

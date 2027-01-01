@@ -126,7 +126,7 @@ compiler.edit.tokens accept grows 1
 compiler.edit.tokens hiddenFields
 compiler.edit.transfers fits
 compiler.edit.transfers size
-compiler.edit.typesyntax builtin
+compiler.edit.typenames builtin
 compiler.edit.utf8encode pack
 compiler.edit.utf8scan invalidOffset
 compiler.edit.valuepredicates equal
