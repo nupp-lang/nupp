@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
 local importc: any = loader("nupp.compiler.cinterop.importc")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -419,7 +420,7 @@ function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt(): nil
     local env = envMod.new(dir)
 
     local result = parser.parse(
-        table.concat({"local e = require(\"enums\")", "local rc: number = e.mini_status(e.MINI_BUSY)",}, "\n"),
+        table.concat({"import enums local e = enums", "local rc: number = e.mini_status(e.MINI_BUSY)",}, "\n"),
         "consumer"
     )
     assert(#result.errors == 0, "consumer must parse")

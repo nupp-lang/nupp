@@ -1,5 +1,6 @@
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 
 --- What `action` answers with every program it compiles in this process built untyped,

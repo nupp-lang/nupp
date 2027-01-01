@@ -1,4 +1,5 @@
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("nupp.compiler.check")
 local environment: any = loader("nupp.compiler.project.env")
@@ -49,7 +50,7 @@ end
     end
     local path = "=argument_process.nupp"
     local source = (
-        "local file = require(\"io.internal.fileformat\")\nlocal record %s\nend\n"
+        "import io.internal.fileformat local file = fileformat\nlocal record %s\nend\n"
         .. "function %s.seek(self, direction: any, offset: any): (any, any)\n"
         .. "local value, problem = file.seek(self, %s)\nreturn value, problem\nend\nreturn %s\n"
     ):format(recordName, recordName, swapped and "offset, direction" or "direction, offset", recordName)

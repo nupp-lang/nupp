@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Width-aware formatting, docblocks, and the safety invariant.
 local fmt: any = loader("nupp.tools.fmt")
 local formatter = fmt.new()

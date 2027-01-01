@@ -2,7 +2,8 @@
 --
 -- The cases lower each admitted program to a VM image and execute the resulting
 -- straight-line control flow.
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 
 local parser: any = loader("nupp.compiler.syntax.parser")
 local assertions: any = loader("tests.helpers.assertions")

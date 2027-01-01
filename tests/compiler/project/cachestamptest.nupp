@@ -7,9 +7,10 @@
 -- itself on every command. These are the tests that notice.
 import compiler.filepath
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local cache: any = loader("nupp.tools.build.cache")
 local envMod: any = loader("nupp.compiler.project.env")
 local stable: any = loader("nupp.compiler.stable")
@@ -621,9 +622,7 @@ function M.aReaderOfTheLibraryStandsUntilAnInterfaceItReadMoves(): nil
     const outer = "local inner = require(\"utf8\")\n\nexport function made(): inner.Part\n    return inner.part()\nend\n"
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}",
-        [
-            "src/reads.nupp"
-        ] = "import warn\n\nexport function size(): integer\n    return warn.made().size\nend\n",
+        ["src/reads.nupp"] = "import warn\n\nexport function size(): integer\n    return warn.made().size\nend\n",
     })
     local source = bundled.source
 
@@ -688,12 +687,8 @@ function M.aReaderOfALibraryTypeThroughAnotherModuleRecordsIt(): nil
         .. "export function part(): Part\n    return Part(size = 1)\nend\n"
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}",
-        [
-            "src/middle.nupp"
-        ] = "import warn\n\nexport function made(): warn.Part\n    return warn.part()\nend\n",
-        [
-            "src/reads.nupp"
-        ] = "import middle\n\nexport function size(): integer\n    return middle.made().size\nend\n",
+        ["src/middle.nupp"] = "import warn\n\nexport function made(): warn.Part\n    return warn.part()\nend\n",
+        ["src/reads.nupp"] = "import middle\n\nexport function size(): integer\n    return middle.made().size\nend\n",
     })
     local source = bundled.source
 
@@ -1039,13 +1034,13 @@ function M.aCheckThatReadAnIncompleteCycleIsNotShared(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = { \"src\" } }\n",
         ["src/cyclea.nupp"] = [[
-local b = require("cycleb")
+import cycleb local b = cycleb
 export function value(): number return b.value() end
 ]],
         [
             "src/cycleb.nupp"
         ] = [[
-local a = require("cyclea")
+import cyclea local a = cyclea
 export function value(): number return 1 end
 export function again(): number return a.value() end
 ]],

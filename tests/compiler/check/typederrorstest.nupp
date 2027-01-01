@@ -4,8 +4,9 @@
 -- as its last result. The rules are specs/todo/language/error-handling.md's.
 import assert
 import errors
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")
 local check: any = loader("tests.helpers.fragment")

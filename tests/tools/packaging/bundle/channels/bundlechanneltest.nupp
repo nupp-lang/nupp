@@ -1,4 +1,5 @@
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject
@@ -16,7 +17,7 @@ local M = {}
 -- tasks checkpoint or yield, while the worker threads interleave as the OS
 -- runs them. A failure names its seed.
 local STRESS_JOBS = [==[
-local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
+import nupp.workers.internal.channeltypes.{Sender, Receiver}
 
 -- The next step of a worker's own seeded sequence: workers share no
 -- random state with their parent.
@@ -101,7 +102,7 @@ end
 
 local STRESS_APP = [==[
 import nupp.internal.stressjobs
-local channels = require("nupp.runtime.provider.channels") as any
+import nupp.runtime.provider.channels
 local provider = require("nupp.runtime.workersprovider").provider as any
 
 -- The seeds to run: the first and how many, from the command line.
@@ -421,10 +422,10 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/channelapp.nupp"
         ] = [[
-local channels = require("nupp.runtime.provider.channels") as any
-local storage = require("nupp.runtime.provider.workers") as any
-local tasks = require("coroutine")
-local allocators = require("bytes.allocator")
+import nupp.runtime.provider.channels
+import nupp.runtime.provider.workers local storage = workers
+import bytes.allocator local tasks = require("coroutine")
+local allocators = allocator
 
 -- Byte bounds can refuse before the message-count bound, and nil is data.
 do

@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Projection member lookup, and the regressions the feature exists for.
 --
 -- A projection that answers concretely is that type. One that stays opaque reads its

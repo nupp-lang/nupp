@@ -4,8 +4,9 @@
 -- once, and never the source of a byte a cache or an image writes.
 import nupp.compiler.intern
 import nupp.compiler.fs
+import nupp.internal.loading
 
-local test = require("assert")
+local test = loading.image("assert")
 
 -- Values every kind can hold: identifiers, module and file paths, effect paths.
 local SAMPLES = {
@@ -227,7 +228,7 @@ return M
 -- The writers are reached by name, so checking this suite does not check the
 -- whole compiler behind them.
 local function writer(name: string): any
-    return require(name)
+    return loading.image(name)
 end
 
 -- What the image writer and the cache writer emit for the sample, with the

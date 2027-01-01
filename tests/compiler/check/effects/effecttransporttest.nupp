@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- S0: the suspension effect, transported across a module boundary.
 --
 -- The fact rides on the function type rather than beside it, so an alias carries it
@@ -77,7 +78,7 @@ local function localType(result: any, name: any): any
     return found
 end
 
-local FIXTURE = "local B = require(\"fixtures.effects\")\n"
+local FIXTURE = "import fixtures.effects local B = effects\n"
 
 local M = {}
 
@@ -431,10 +432,7 @@ function M.reExportingPreservesAnImportedGuarantee(): nil
 end
 
 function M.aReExportChainKeepsTheFactAcrossTwoBoundaries(): nil
-    local _, result = moduleTypeOf(
-        "import fixtures.effectsfacade\nlocal f = effectsfacade.safe\nreturn f",
-        "consumer"
-    )
+    local _, result = moduleTypeOf("import fixtures.effectsfacade\nlocal f = effectsfacade.safe\nreturn f", "consumer")
     local t = localType(result, "f")
     assert(t ~= nil and t.tag == "func", "the alias is callable")
     assert.eq(t.noYield, true, "two hops do not wear the guarantee away")

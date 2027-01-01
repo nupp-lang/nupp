@@ -2,7 +2,8 @@
 -- and its negative fixtures are refused. A table of programs per case runs in
 -- this process on one project environment; the few whose answer needs a
 -- process of their own say so where they run.
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local contract: any = loader("tests.helpers.serdecontract")
 local call = contract.call
 local json: any = loader("testjson")

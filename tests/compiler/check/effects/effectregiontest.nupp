@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Allocation- and raising-free checked regions and their observed module sidecars.
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -199,7 +200,7 @@ function M.aCheckedRangeDischargesMatchingSpanBoundsOnly(): nil
         table.concat(
             {
                 "import bytes.span",
-                "local indexed = require(\"bytes.span\")",
+                "import bytes.span local indexed = span",
                 "local struct Value n: integer end",
                 "const storage = carray(Value, 4)",
                 "const values = span.fromcarray(storage, 4)",
@@ -222,7 +223,7 @@ function M.rangeProofsRequireStableSpanIdentities(): nil
         table.concat(
             {
                 "import bytes.span",
-                "local indexed = require(\"bytes.span\")",
+                "import bytes.span local indexed = span",
                 "local struct Value n: integer end",
                 "const storage = carray(Value, 2)",
                 "local values = span.fromcarray(storage, 2)",
@@ -242,7 +243,7 @@ function M.rangeProofsDoNotEnterNestedFunctions(): nil
         table.concat(
             {
                 "import bytes.span",
-                "local indexed = require(\"bytes.span\")",
+                "import bytes.span local indexed = span",
                 "local struct Value n: integer end",
                 "const storage = carray(Value, 2)",
                 "const values = span.fromcarray(storage, 2)",
@@ -358,7 +359,7 @@ function M.importsObserveOnlyTheExactFactsTheyUse(): nil
     withProject(
         table.concat(
             {
-                "local D = require(\"dep\")",
+                "import dep local D = dep",
                 "@noalloc do D.quiet(); D.allocates() end",
                 "@noraise do D.quiet(); D.raises() end",
             },
@@ -378,7 +379,7 @@ function M.importsObserveOnlyTheExactFactsTheyUse(): nil
 end
 
 function M.gainingAGuaranteeInvalidatesARejectedObservation(): nil
-    withProject("local D = require(\"dep\")\n@noalloc do D.allocates() end", function(inc, depPath, mainPath)
+    withProject("import dep local D = dep\n@noalloc do D.allocates() end", function(inc, depPath, mainPath)
         local before = inc.checkFile(mainPath)
         assert.eq(before.diags[1] and before.diags[1].code, "NUPP2710", "initial refusal")
         local cold = inc.q.stats.checkModule
@@ -396,7 +397,7 @@ function M.gainingAGuaranteeInvalidatesARejectedObservation(): nil
 end
 
 function M.unobservingDependantsIgnoreBodyOnlyGuaranteeChanges(): nil
-    withProject("local D = require(\"dep\")\nlocal f = D.allocates", function(inc, depPath, mainPath)
+    withProject("import dep local D = dep\nlocal f = D.allocates", function(inc, depPath, mainPath)
         inc.checkFile(mainPath)
         local cold = inc.q.stats.checkModule
         inc.changeDocument(depPath, PROVIDER:gsub("local t = {}", "local n = 1"))
@@ -407,7 +408,7 @@ end
 
 function M.importedEffectsComposeThroughWrappers(): nil
     withProject(
-        "local D = require(\"dep\")\nlocal function wrapper(): nil D.quiet() end\n@noraise do wrapper() end",
+        "import dep local D = dep\nlocal function wrapper(): nil D.quiet() end\n@noraise do wrapper() end",
         function(inc, _, path)
             local checked = inc.checkFile(path)
             for _, diag in ipairs(checked.diags) do
@@ -426,7 +427,7 @@ end
 
 function M.effectFactsCutOffUnchangedAndUnrelatedBodies(): nil
     withProject(
-        "local D = require(\"dep\")\nlocal function wrapper(): nil D.quiet() end\n@noraise do wrapper() end",
+        "import dep local D = dep\nlocal function wrapper(): nil D.quiet() end\n@noraise do wrapper() end",
         function(inc, depPath, path)
             inc.checkFile(path)
             local before = inc.q.stats.checkModule
@@ -453,8 +454,8 @@ end
 -- region forbids allocation is still refused.
 function M.aCallerKeepsItsTypesWhenACalleeStartsToAllocate(): nil
     for _, consumer in ipairs({
-        {text = "local D = require(\"dep\")\nD.quiet()", refused = false},
-        {text = "local D = require(\"dep\")\n@noalloc do D.quiet() end", refused = true},
+        {text = "import dep local D = dep\nD.quiet()", refused = false},
+        {text = "import dep local D = dep\n@noalloc do D.quiet() end", refused = true},
     }) do
         withProject(consumer.text, function(inc, depPath, mainPath)
             assert.eq(#inc.checkFile(mainPath).diags, 0, "quiet does not allocate")
@@ -474,7 +475,7 @@ end
 
 function M.importedRegionAndReturnPathsUseArgumentPositions(): nil
     withProject(
-        "local D = require(\"dep\")\nlocal M = {}\nfunction M.forward(target: {n: number}): {n: number} return D.change(target) end\nreturn M",
+        "import dep local D = dep\nlocal M = {}\nfunction M.forward(target: {n: number}): {n: number} return D.change(target) end\nreturn M",
         function(inc, depPath, path)
             inc.changeDocument(
                 depPath,
@@ -510,7 +511,7 @@ return M
 ]]
 local RELATIONAL_CALLER = [[
 import bytes.span
-local D = require("dep")
+import dep local D = dep
 const values = span.fromstring("abc")
 ]]
 
@@ -723,7 +724,7 @@ end
 function M.forgedArgumentMappingsDoNotEstablishBounds(): nil
     local source = [[
 import bytes.span
-local D = require("tests.fixtures.crossmodulefacts")
+import tests.fixtures.crossmodulefacts local D = crossmodulefacts
 const values = span.fromstring("abc")
 for index = 1, #values do
     @noraise do local value = D.get(values, 99) end

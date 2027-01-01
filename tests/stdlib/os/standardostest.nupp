@@ -1,7 +1,8 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local providerstate: any = loader("tests.helpers.providerstate")
 local M = {}
 local sharedEnv
@@ -343,7 +344,7 @@ function M.temporaryNamesReportDeprecation(): nil
         {
             "return os.tmpname()",
             "local system = os\nreturn system.tmpname()",
-            "local system = require(\"os\")\nreturn system.tmpname()",
+            "import os local system = os\nreturn system.tmpname()",
             "const {tmpname} = os\nreturn tmpname()",
         } as any
     ) do

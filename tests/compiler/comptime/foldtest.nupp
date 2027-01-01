@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Calls run while a program is compiled answer as they do when it runs.
 --
 -- Each case is one function, called with the same arguments by the folder

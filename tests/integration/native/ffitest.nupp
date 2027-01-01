@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- FFI operations the checker knows about: their return type follows the
 -- type they are given, rather than collapsing to any.
 local parser: any = loader("nupp.compiler.syntax.parser")

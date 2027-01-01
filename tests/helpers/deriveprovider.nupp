@@ -1,8 +1,9 @@
 --[[
 End-to-end coverage for public and compiler-shipped comptime providers.
 ]]
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 export const json: any = loader("testjson")
 
 export const HERE: any = loader("tests.helpers.paths").tests

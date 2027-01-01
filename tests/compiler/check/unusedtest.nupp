@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
 -- unused-binding: a `local` this file introduces that nothing reads. The
 -- interesting half is what it declines to say -- a parameter, a loop variable,
@@ -114,7 +115,7 @@ end
 function M.readingThroughATypeAnnotationIsAUse(): nil
     assertQuiet(
         [[
-local T = require("nupp.compiler.types")
+import nupp.compiler.types local T = types
 
 local function widen(t: T.Type): T.Type
    return t

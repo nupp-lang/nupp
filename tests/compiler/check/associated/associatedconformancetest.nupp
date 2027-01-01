@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Conformance to an interface that carries associated requirements.
 --
 -- Members can be satisfied by shape, but an answer needs somewhere to live and a

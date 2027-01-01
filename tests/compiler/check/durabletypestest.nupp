@@ -1,7 +1,8 @@
 -- Saved types held to what `nupp.schemas` records of them.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fs: any = loader("nupp.compiler.fs")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local tempproject: any = loader("tests.helpers.tempproject")

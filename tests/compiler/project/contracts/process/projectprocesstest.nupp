@@ -2,8 +2,9 @@
 -- its wall-clock deadline, returns what a completed child wrote, and runs
 -- under a memory ceiling where the host has one.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local process: any = loader("nupp.compiler.process")
 local hostSystem = tostring(loader("tests.helpers.projectfixture").hostSystem)
 local M = {}

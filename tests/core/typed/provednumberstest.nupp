@@ -2,9 +2,10 @@
 -- what the typed lowering's classes make of it (nupp.compiler.vm.coretyping).
 import tests.core.typed.plainnumbers
 import assert
+import nupp.internal.loading
 
 -- The compiler's own modules, which a program outside it cannot name.
-local loader: any = require
+local loader: any = loading.image
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 local coretyping: any = loader("nupp.compiler.vm.coretyping")
 local provednumbers: any = loader("nupp.compiler.vm.provednumbers")

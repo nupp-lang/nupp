@@ -4,8 +4,9 @@ imported, built from a keyed literal, nil for a missing key, in the order keys w
 added, and hashed by a key's own `__hash`.
 ]]
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")

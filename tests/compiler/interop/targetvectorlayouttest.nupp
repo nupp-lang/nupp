@@ -3,8 +3,9 @@
 -- and the layout of a struct holding such fields, which the generated C
 -- declaration, the native emitter and the load-time check are all held to.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local targetLayout: any = loader("nupp.compiler.targetlayout")
 
 local M = {}

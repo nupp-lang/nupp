@@ -1,8 +1,9 @@
 -- The browser host's GPU resources, effect dispatch, responses and
 -- suspension sources: cancelled and malformed work is released or refused.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 
 local M = {}
 

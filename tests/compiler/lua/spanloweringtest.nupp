@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Span checking: removed members, the trusted range, refused indexes, and the
 -- view facts the compiler infers for a function body.
 local parser: any = loader("nupp.compiler.syntax.parser")

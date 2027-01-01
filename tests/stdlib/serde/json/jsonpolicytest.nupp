@@ -1,10 +1,11 @@
 -- The public JSON policy is fixed by Nupp rather than inherited from a provider's
 -- build options. These checks exercise the shipped Nupp provider directly.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 
-local legacy: any = require("tests.helpers.legacymetatables")
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local json: any = loader("serde.json")
 local corpus: any = loader("tests.stdlib.serde.json.jsoncorpus")
 

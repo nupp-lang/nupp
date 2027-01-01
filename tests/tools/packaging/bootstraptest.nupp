@@ -6,8 +6,9 @@
 -- pinned in `scripts/toolchain.pins`. The image is not in the tree, so these
 -- cases ask the toolchain for it rather than reading a file.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local HERE: any = loader("tests.helpers.paths").absoluteTests
 local ROOT = HERE .. "/.."
 local fromShell: any = loader("nupp.compiler.fs").fromShell

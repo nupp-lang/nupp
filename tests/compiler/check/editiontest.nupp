@@ -1,7 +1,8 @@
 import compiler.filepath
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
 -- Editions: one source, checked as a package of each edition. A package names
 -- its edition in its manifest, every module in it is checked by that edition,

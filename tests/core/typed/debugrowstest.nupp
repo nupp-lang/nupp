@@ -3,9 +3,10 @@
 import tests.helpers.conformance
 import tests.helpers.typedchunks
 import assert
+import nupp.internal.loading
 
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
-local loader: any = require
+local loader: any = loading.image
 local variablerows: any = loader("nupp.compiler.vm.variablerows")
 
 local M = {}

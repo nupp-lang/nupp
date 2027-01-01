@@ -1,6 +1,7 @@
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
+local testAssert = loading.image("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
 local envMod: any = loader("nupp.compiler.project.env")

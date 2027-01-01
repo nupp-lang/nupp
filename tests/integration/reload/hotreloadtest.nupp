@@ -4,8 +4,9 @@
 import tests.helpers.hotreload
 
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 
 local M = {}
 
@@ -84,7 +85,7 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration(): nil
             ] = table.concat(
                 {
                     "import watched",
-                    "local write = require(\"writer\")",
+                    "import writer local write = writer",
                     "debug.reload.poll()",
                     "print(watched.value())",
                     "write(\"src/watched.nupp\", " .. versionTwo .. ")",
@@ -125,7 +126,7 @@ function M.cliWatchPatchesUnderARunningLoop(): nil
     local function program(message: any, nextVersion: any)
         return table.concat(
             {
-                "local write = require(\"writer\")",
+                "import writer local write = writer",
                 "local function message(): string",
                 "   return \"" .. message .. "\"",
                 "end",
@@ -179,7 +180,7 @@ export function value(): integer return %d end
     local program = [[
 import watched
 import nupp.snapshot
-const write = require("writer")
+import writer const write = writer
 local graph = {value = watched.value}
 local before = watched.make(4)
 write("src/watched.nupp", %s)
@@ -268,7 +269,7 @@ print(watched.withLiteral(2))
         "main.nupp"
     ] = work .. (
         [[
-const write = require("writer")
+import writer const write = writer
 write("src/watched.nupp", %s)
 assert(debug.reload.poll().kind == "prepared")
 write("src/watched.nupp", %s)

@@ -1,8 +1,9 @@
 -- A public provider declares its own member, and a package reads its derive
 -- data back through reflection.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.deriveprovider")
 local M = {}
 

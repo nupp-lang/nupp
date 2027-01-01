@@ -1,8 +1,9 @@
 -- Finding what last changed a value (nupp.tools.debug.changes), over random programs
 -- whose value is also checked after every store.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local changes: any = loader("nupp.tools.debug.changes")
 
 local M = {}

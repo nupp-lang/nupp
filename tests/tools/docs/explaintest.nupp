@@ -4,8 +4,9 @@
 -- example, because it is read as authoritative. So every `wrong` is compiled and
 -- has to report its code, and every `right` is compiled and has to not.
 import compiler.filepath
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local explain: any = loader("nupp.tools.explain")
 local nogc: any = loader("nupp.compiler.check.nogc")
 local weakfields: any = loader("nupp.compiler.check.weakfields")

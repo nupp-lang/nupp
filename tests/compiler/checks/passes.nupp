@@ -40,8 +40,9 @@ import tests.compiler.checks.passsums
 import tests.compiler.checks.passways
 import tests.compiler.checks.passnative.{Call}
 import tests.compiler.checks.passgraphs.{Graph, Outcome}
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local allocationcheck: any = loader("nupp.compiler.backend.allocationcheck")
 local allocate: any = loader("nupp.compiler.backend.allocate")
 local backends: any = loader("nupp.compiler.backend.list")

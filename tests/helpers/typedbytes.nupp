@@ -1,7 +1,8 @@
 --- Changes the bytes of a typed IR module as somebody would who also puts every digest
 --- right, so that what refuses them is what they say.
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 
 local layout: any = loader("nupp.core.ir.layout")
 local wire: any = loader("nupp.core.ir.wire")

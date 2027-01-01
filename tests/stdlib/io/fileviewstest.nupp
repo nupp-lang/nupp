@@ -1,7 +1,8 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 -- Files open through an untyped call: the suites hand them to dynamic
 -- callers, as Lua code does.
 local open: any = io.open

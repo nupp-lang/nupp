@@ -1,6 +1,7 @@
 -- Curated diagnostic messages are reviewed as one artifact. Codes alone catch
 -- behavior; this corpus catches wording, spans, help, and fix titles.
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")

@@ -2,9 +2,10 @@
 -- and relative checks report the same ranges, and a captured run puts `print`
 -- back whether the program passes or fails.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local scratchdir: any = loader("tests.helpers.scratchdir")
 local contractproject: any = loader("tests.helpers.contractproject")
 local M = {}

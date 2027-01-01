@@ -4,9 +4,10 @@
 -- provider, as a program does, so it proves the binding, blocking readiness and real
 -- child lifecycle together.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local native: any = loader("nupp.compiler.native")
 local stdlib: any = loader("nupp.compiler.stdlib")
 

@@ -10,8 +10,9 @@ over memory as it is or over a span that is counted.
 ]]
 import tests.compiler.checks.passgraphs
 import tests.compiler.checks.passspans
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 

@@ -4,8 +4,9 @@ compares, and each declaration's, which tell a reader of one from a reader of
 another.
 ]]
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local incremental: any = loader("nupp.compiler.project.incremental")
 local interfacehash: any = loader("nupp.compiler.project.interfacehash")
 local T: any = loader("nupp.compiler.types")

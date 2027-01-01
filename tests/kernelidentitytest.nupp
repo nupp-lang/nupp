@@ -1,5 +1,6 @@
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+import nupp.internal.loading
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local inputs: any = loader("nupp.compiler.project.checkinputs")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local instances: any = loader("tests.helpers.providerstate")

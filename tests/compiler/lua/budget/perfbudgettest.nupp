@@ -29,9 +29,10 @@
 -- keeps an edit cheap, the allocation budget keeps a check linear in the project, and
 -- the bytecode budget keeps the benchmarks' kernels what was measured.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local json: any = loader("testjson")
 
 local HERE: any = loader("tests.helpers.paths").absoluteTests

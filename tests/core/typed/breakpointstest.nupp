@@ -5,8 +5,9 @@
 import tests.helpers.typedchunks
 
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local writer: any = loader("nupp.compiler.vm.coreartifact")
 local native: any = loader("nupp.core.native.section")
 local calls: any = loader("nupp.runtime.codecalls")

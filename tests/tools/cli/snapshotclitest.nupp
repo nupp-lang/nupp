@@ -2,8 +2,9 @@
 import nupp.snapshot
 
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
 local incli: any = loader("tests.helpers.incli")

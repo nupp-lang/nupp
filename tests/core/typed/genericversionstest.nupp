@@ -6,8 +6,9 @@ program answers the same with them as without.
 import tests.helpers.typedchunks
 
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
 local env: any = loader("nupp.compiler.project.env")
@@ -143,7 +144,7 @@ function M.modulesShareAVersion(): nil
         .. "    local sum = start\n    for _, item in ipairs(items) do\n        sum = sum + item\n    end\n"
         .. "    return sum\nend\n",
         left = "import sums\nexport function run(): integer\n" .. "    return sums.total({1, 2}, 0)\nend\n",
-        app = "const {total} = require(\"sums\")\nimport left\n" .. "print(left.run(), total({3, 4}, 0))\n",
+        app = "import sums\nimport left const total = sums.total\n" .. "print(left.run(), total({3, 4}, 0))\n",
     })
     local found, count = versionsOf(code)
     assert.eq(count, 1, "two modules ask for one version")
@@ -265,7 +266,7 @@ function M.methodsOfGenericRecordsHaveVersions(): nil
         .. "function Sum.add(self, by: T, times: integer): T\n    local held = self.value\n"
         .. "    for _ = 1, times do\n        held = held + by\n    end\n"
         .. "    self.value = held\n    return held\nend\n",
-        app = "const {Sum} = require(\"boxes\")\nlocal sum = Sum(value = 1)\nprint(sum:add(2, 3))\n",
+        app = "import boxes const Sum = boxes.Sum\nlocal sum = Sum(value = 1)\nprint(sum:add(2, 3))\n",
     })
     local found, count = versionsOf(code)
     assert.eq(count, 1)

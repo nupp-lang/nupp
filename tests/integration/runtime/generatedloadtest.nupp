@@ -1,8 +1,9 @@
 -- Programs that lower from what the checker resolved rather than from what
 -- they wrote.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local fragment: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")

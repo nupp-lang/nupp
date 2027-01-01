@@ -2,7 +2,8 @@ import nupp.snapshot
 import nupp.runtime.storage
 
 import bytes
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local compactsave: any = loader("nupp.runtime.compactsave")
 local M = {}
 
@@ -147,7 +148,7 @@ end
 -- of the compiler's own namespace, whose C structs keep no layout, so the ones to save
 -- are declared in a program.
 local function program(source: string): any
-    local loader: any = require
+    local loader: any = loading.image
     local bytes, problem = loader(
         "nupp.compiler.vm.corechunk"
     ).compileProgram(source, "cstructs.nupp", "@cstructs.nupp", "cstructs", nil, nil, true)

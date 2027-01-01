@@ -1,4 +1,5 @@
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local providers: any = loader("nupp.compiler.comptime.materialize.providers")
 local derive: any = loader("nupp.compiler.comptime.materialize.derive")
 

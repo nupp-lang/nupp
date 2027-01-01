@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Existing LuaJIT FFI code, typed without being rewritten: a literal cdef
 -- block declares to the compiler as well as the runtime, and the constant
 -- type strings that follow are read rather than ignored.

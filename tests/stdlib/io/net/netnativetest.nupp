@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Real sockets, against the Rust-backed provider.
 --
 -- The other half of `nettest.nupp`: that one drives the state machine with a fake
@@ -125,7 +126,7 @@ function M.aLargeValueCrossesInPieces(): nil
     local served = assert(listener:accept())
 
     local payload = ("abcdefgh"):rep(32768)
-    local tasks: any = require("coroutine")
+    local tasks: any = loading.image("coroutine")
     -- Let the peer drain the receive window while the writer sends.
     local received = tasks.run(function(scope: any)
         scope:spawn(function()

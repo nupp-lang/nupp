@@ -4,8 +4,9 @@ in which order, and what goes on.
 ]]
 import tests.helpers.typedir
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local ir: any = loader("nupp.core.ir.graph")
 local memory: any = loader("nupp.core.ir.memory")
 local modules: any = loader("nupp.core.ir.module")

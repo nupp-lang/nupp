@@ -3,8 +3,9 @@ The standard library suites' fragment checker. Every suite that loads it
 shares one environment rooted at the tests directory, so the prelude loads
 once and module fixtures resolve.
 ]]
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
 local testAssert: any = loader("assert")
 local assertions: any = loader("tests.helpers.assertions")

@@ -3,8 +3,9 @@
 -- them today and run against their current outputs. The geometry library is
 -- measured against these, so they stay as they are while the library changes.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local M = {}
 
 local function project(): any

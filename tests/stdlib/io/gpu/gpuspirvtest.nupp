@@ -4,8 +4,9 @@
 -- would panic on fail without ending the process. NUPP_REQUIRE_GPU turns a
 -- missing adapter from a skip into a failure, as in gpudevicetest.
 import tests.stdlib.io.gpu.gpusupport
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local device: any = loader("nupp.runtime.provider.gpudevice")
 
 local M = {}

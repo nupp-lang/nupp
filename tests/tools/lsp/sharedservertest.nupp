@@ -5,8 +5,9 @@
 -- learns of one through the socket. A client waiting for an answer turns the
 -- server's loop, which is what a separate server process would be doing.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local text: any = loader("nupp.tools.lsp.text")
 local shared: any = loader("tests.helpers.sharedclient")
 local served: any = loader("tests.helpers.sharedserver")

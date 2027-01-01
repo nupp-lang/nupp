@@ -2,8 +2,9 @@
 -- links are reported rather than followed, a manifest is required, and no path
 -- may leave the destination.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.templatefixture")
 local template: any = fixture.template
 local M = {}

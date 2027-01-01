@@ -9,8 +9,9 @@
 -- function's body (conformance.runCode).
 import tests.helpers.conformance
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 
 -- The snapshot cases checkpoint the coroutine through `nupp.vm.snapshot`,
 -- which a program compiled while the suite runs reaches through its
@@ -174,7 +175,7 @@ conformance.case(
             conformance.runCode(
                 code,
                 [[
-const snapshots = require("nupp.vm.snapshot")
+import nupp.vm.snapshot const snapshots = snapshot
 local co = coroutine.create(body)
 local ok, sent = coroutine.resume(co, 7)
 assert(ok and sent == 7 and coroutine.status(co) == "suspended")
@@ -202,7 +203,7 @@ conformance.case(
             conformance.runCode(
                 code,
                 [[
-const snapshots = require("nupp.vm.snapshot")
+import nupp.vm.snapshot const snapshots = snapshot
 local record Point
     x: integer
 end
@@ -235,7 +236,7 @@ conformance.case(
             conformance.runCode(
                 code,
                 [[
-const snapshots = require("nupp.vm.snapshot")
+import nupp.vm.snapshot const snapshots = snapshot
 local record Place
     x: number
     y: number
@@ -342,7 +343,7 @@ conformance.case(
             conformance.runCode(
                 code,
                 [[
-const snapshots = require("nupp.vm.snapshot")
+import nupp.vm.snapshot const snapshots = snapshot
 local co = coroutine.create(body)
 local ok, sent = coroutine.resume(co, 7)
 assert(ok and sent == 7 and coroutine.status(co) == "suspended")
@@ -422,7 +423,7 @@ end
 
 -- Suspends the typed function and answers its checkpoint with what loads one.
 const SAVED = [[
-const snapshots = require("nupp.vm.snapshot")
+import nupp.vm.snapshot const snapshots = snapshot
 local co = coroutine.create(body)
 local ok, sent = coroutine.resume(co, 7)
 assert(ok and sent == 7, sent)
@@ -499,7 +500,7 @@ conformance.case(
             conformance.runCode(
                 code,
                 [[
-const snapshots = require("nupp.vm.snapshot")
+import nupp.vm.snapshot const snapshots = snapshot
 local function outer(n: int64): int64
     local shared = {count = 1}
     local again = shared

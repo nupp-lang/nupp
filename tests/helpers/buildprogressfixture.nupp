@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Files as Lua handles them, which this module opens and swaps freely.
 local io: any = io
 export const terminal: any = loader("io.cli")

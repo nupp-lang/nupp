@@ -11,7 +11,8 @@
 -- NUPP_S0_DISASSEMBLE=1 prints each case's code (clang and llvm-objdump).
 -- NUPP_S0_MEASURE=1 also times the cases that ask to be (`measure`), and
 -- prints the nanoseconds each takes per element (perl's Time::HiRes).
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
 local tonumber: any = tonumber

@@ -5,8 +5,9 @@ the verifier and compares what it does with an answer written out here.
 import tests.helpers.typedir
 
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local ir: any = loader("nupp.core.ir.graph")
 local checker: any = loader("nupp.core.ir.verify")
 local interpret: any = loader("nupp.core.ir.interpret")

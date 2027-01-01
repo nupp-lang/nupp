@@ -2,8 +2,9 @@
 -- of every case with its groups, or the refusal of a pattern that must not
 -- compile. The corpus is converted by scripts/convert-regex-corpus.py.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local regex: any = loader("regex")
 
 local M = {}

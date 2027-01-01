@@ -1,7 +1,8 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local identities: any = loader("nupp.compiler.apiidentity")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("tests.helpers.fragment")
@@ -179,7 +180,7 @@ function M.aProgramsOwnFunctionIsNotTheLibrarys(): nil
     local source = [[
 import assert
 import own
-local {range} = require("bytes.span")
+import bytes.span local range = span.range
 export function count(value: integer?): integer
     assert.that(value)
     own.drop(3)
@@ -357,7 +358,7 @@ end
 export const answer: integer = 17
 export type Names = List(string)
 ]],
-            ["src/main.nupp"] = "local own = require(\"types\")\nexport const ANSWER = own.answer\n",
+            ["src/main.nupp"] = "import types local own = types\nexport const ANSWER = own.answer\n",
         },
         function(errors, env)
             assert.eq(errors, "", errors)
@@ -371,7 +372,7 @@ export type Names = List(string)
     inProject(
         {
             ["src/types.nupp"] = "export const answer: integer = 17\n",
-            ["src/main.nupp"] = "local own = require(\"types\")\nexport const ANSWER = own.nowhere\n",
+            ["src/main.nupp"] = "import types local own = types\nexport const ANSWER = own.nowhere\n",
         },
         function(errors, _)
             assert.eq(errors:find("NUPP2004: no field \"nowhere\"", 1, true) ~= nil, true, errors)
@@ -562,7 +563,7 @@ end
 function M.keepsImportedDeriveRuntimeHelpersOrdinary(): nil
     local _, errors = compile(
         [[
-local runtime = require("nupp.derive")
+import nupp.derive local runtime = derive
 local record Value end
 local entry = runtime.entry(Value)
 local initializer = runtime.initializer(Value)
@@ -673,7 +674,7 @@ export function render(value: any): string return "ready" end
         function(env)
             local _, errors = compile(
                 [[
-local api = require("types")
+import types local api = types
 local Debug = api.debug
 @derive(Debug)
 local record Point label: string end
@@ -696,7 +697,7 @@ export const answer: integer = 23
 ]], function(env)
         local _, errors, parsed = compile(
             [[
-local api = require("own")
+import own local api = own
 local move = api.manage
 local record Resource is api.Closeable
 end
@@ -751,7 +752,7 @@ function M.sealsImportedCompilerNamespacesThroughPersistedHelpers(): nil
     withProject(
         "types",
         [[
-const builders = require("types")
+import types const builders = types
 @comptime local function list(Element: type): type
     return builders.array(Element)
 end
@@ -766,7 +767,7 @@ export const answer: integer = 17
         function(env)
             local _, errors = compile(
                 [[
-local api = require("types")
+import types local api = types
 local type Names = api.Items(string)
 local names: Names = {"one", "two"}
 return #names
@@ -806,7 +807,7 @@ function M.identifiesClosedHelpersIndependentlyOfImportedAliasNames(): nil
             "types",
             (
                 [[
-const ALIAS = require("types")
+import types const ALIAS = types
 @comptime
 export function Items(Element: type): type
     return ALIAS.array(Element)
@@ -865,7 +866,7 @@ function M.closesTopLevelCompilerImportsForDirectLocalTypeCalls(): nil
     withProject("types", "export const answer: integer = 17", function(env)
         local _, errors = compile(
             [[
-local builders = require("types")
+import types local builders = types
 @comptime local function List(Element: type): type
     return builders.array(Element)
 end
@@ -888,7 +889,7 @@ function M.closesImportedNamespacesForHelpersCalledFromComptimeBlocks(): nil
     withProject("types", "export const answer: integer = 17", function(env)
         local _, errors, parsed = compile(
             [[
-local builders = require("types")
+import types local builders = types
 @comptime local function List(Element: type): type
     return builders.array(Element)
 end
@@ -907,7 +908,7 @@ function M.closesAmbientCompilerImportsBeforeModuleResolutionIsInstalled(): nil
     env.resolveModule = nil
     local _, errors = compile(
         [[
-const types2 = require("types")
+import types const types2 = types
 @comptime local function List(Element: type): type
     return types2.array(Element)
 end
@@ -924,7 +925,7 @@ function M.aBlockCallsAHelperClosedOverItsNamespaces(): nil
     withProject("types", "export const answer: integer = 17", function(env)
         local _, errors, parsed = compile(
             [[
-local builders = require("types")
+import types local builders = types
 @comptime local function List(Element: type): type
     return builders.array(Element)
 end
@@ -966,7 +967,7 @@ function M.formattedLuaDeclarationHelpersCloseImportedNamespaces(): nil
     local source = assert(bundled.source("/prelude/libraries.nupp"))
     local parsed = parser.parse(source, "libraries.nupp")
     local wanted = {__NuppPatternClassEnd = true, __NuppPatternCaptures = true, __NuppFindResults = true}
-    local pieces = {"const types2 = require(\"types\")"}
+    local pieces = {"import types const types2 = types"}
 
     local function collect(node: any): any
         if node.kind == "localFuncStmt" and node.name and wanted[node.name.text] then
@@ -1076,7 +1077,7 @@ end
         function(env)
             local _, errors = compile(
                 [[
-local api = require("types")
+import types local api = types
 local Refuse = api.Refuse
 @derive(Refuse)
 local record Point label: string end
@@ -1189,7 +1190,7 @@ function M.aProgramsOwnLoggerIsCalledPlainly(): nil
 export function info(format: string, value: integer?): nil end
 ]], function(env)
         for _, source in ipairs({
-            "local logger = require(\"debug.log\")\nlogger.info(\"value=%d\", 1)",
+            "import debug.log local logger = log\nlogger.info(\"value=%d\", 1)",
             "local logger = debug.log\nlogger.info(\"value=%d\", 1)",
         }) do
             local _, errors, parsed = compile(source, env)
@@ -1205,9 +1206,9 @@ function M.loggingKeepsLazyLoweringThroughCanonicalBindings(): nil
         local missingModules = {}
         for _, source in ipairs({
             "local logger = debug.log\nlogger.info(\"value=%d\", 1)",
-            "local logger = require(\"debug.log\")\nlocal alias = logger\nalias.info(\"value=%d\", 1)",
+            "import debug.log local logger = log\nlocal alias = logger\nalias.info(\"value=%d\", 1)",
             "debug.log.info(\"value=%d\", 1)",
-            "local logger = require(\"debug.log\")\nlogger.info(\"value=%d\", 1)",
+            "import debug.log local logger = log\nlogger.info(\"value=%d\", 1)",
         }) do
             local code, errors, parsed = compile(source, env)
             assert.eq(errors, "", errors)
@@ -1301,7 +1302,7 @@ export function Answer(): integer return 37 end
         [
             "coroutine/workers/contracts.nupp"
         ] = [[
-const implementation = require("nupp.internal.typehelper")
+import nupp.internal.typehelper const implementation = typehelper
 export const submitted = implementation.Parameters
 export const identity = implementation.Identity
 export const answer = implementation.Answer
@@ -1309,7 +1310,7 @@ export const answer = implementation.Answer
         [
             "coroutine/workers/forward.nupp"
         ] = [[
-const facade = require("coroutine.workers.contracts")
+import coroutine.workers.contracts const facade = contracts
 export const parameters = facade.submitted
 ]],
         [
@@ -1348,8 +1349,8 @@ function M.exportedComptimeAliasesRetainTheExactSealedHelper(): nil
     withComptimeFacade(function(env)
         local code, errors, consumer = compile(
             [[
-local api = require("coroutine.workers.contracts")
-local forwarded = require("coroutine.workers.forward")
+import coroutine.workers.contracts
+import coroutine.workers.forward local api = contracts local forwarded = forward
 local type Item = api.identity(integer)
 local function accept(...: unpackof forwarded.parameters(function(integer, string): nil)): nil end
 accept(1, "kept")
@@ -1395,7 +1396,7 @@ return value
         local fresh = finalEnv(env.rootDir)
         fresh.loaded["coroutine.workers.contracts"] = {type = restored["interface"].type, exports = restored.exports}
         local _, runtimeError = compile(
-            "local api = require(\"coroutine.workers.contracts\")\nreturn api.answer()",
+            "import coroutine.workers.contracts local api = contracts\nreturn api.answer()",
             fresh
         )
         assert(runtimeError:find("NUPP2421", 1, true), runtimeError)
@@ -1405,15 +1406,15 @@ end
 function M.exportedComptimeAliasesKeepRuntimeRefusalsAndOrdinaryShadows(): nil
     withComptimeFacade(function(env)
         for _, source in ipairs({
-            "local api = require(\"coroutine.workers.contracts\")\nreturn api.submitted",
-            "local api = require(\"coroutine.workers.contracts\")\nreturn api.answer()",
+            "import coroutine.workers.contracts local api = contracts\nreturn api.submitted",
+            "import coroutine.workers.contracts local api = contracts\nreturn api.answer()",
         }) do
             local _, errors = compile(source, env)
             assert(errors:find("NUPP2421", 1, true), errors)
         end
         local _, localLeak = compile(
             [[
-const api = require("coroutine.workers.contracts")
+import coroutine.workers.contracts const api = contracts
 export const identity = api.identity
 export function leak(): any return identity end
 ]],
@@ -1422,7 +1423,7 @@ export function leak(): any return identity end
         assert(localLeak:find("NUPP2415", 1, true), localLeak)
         local _, invalid = compile(
             [[
-local api = require("coroutine.workers.contracts")
+import coroutine.workers.contracts local api = contracts
 local type Bad = api.identity(integer, string)
 ]],
             env
@@ -1430,7 +1431,7 @@ local type Bad = api.identity(integer, string)
         assert(invalid:find("NUPP2421", 1, true), invalid)
         local code, errors, consumer = compile(
             [[
-local api = require("ordinary")
+import ordinary local api = ordinary
 local shadow = {submitted = function(value: integer): integer return value end}
 return api.identity(5), shadow.submitted(7)
 ]],

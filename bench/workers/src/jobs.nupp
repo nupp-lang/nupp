@@ -1,4 +1,5 @@
-local byteapi = require("bytes")
+import nupp.internal.loading
+local byteapi = loading.image("bytes")
 
 export record Payload
     id: integer

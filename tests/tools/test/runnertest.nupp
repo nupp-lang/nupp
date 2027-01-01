@@ -2,9 +2,10 @@
 -- test can observe exactly what a person sees, without recursing into this
 -- repository's own suite.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local M: {[string]: any} = {}
@@ -306,7 +307,7 @@ function M.bundledRunnerCarriesStructuredCasesFixturesAndExactReruns(): nil
         dir .. "/tests/featuretest.lua",
         (
             [=[
-local test = require("assert")
+import assert local test = assert
 local M = test.suite.cases(
     {{name = "alpha", value = 20}, {name = "beta", value = 22}},
     function(row) return row.name end,
@@ -345,7 +346,7 @@ return {fails = function() error("rerun sentinel") end}
         dir .. "/tests/fixturepeertest.lua",
         (
             [=[
-local test = require("assert")
+import assert local test = assert
 return {peer = function()
     local path, value = test.suite.fixture(%q, function(directory)
         local count = assert(io.open("fixture-productions", "ab"))
@@ -368,7 +369,7 @@ end}
         dir .. "/tests/fixturefailuretest.lua",
         (
             [=[
-local test = require("assert")
+import assert local test = assert
 local function consume()
     test.suite.fixture(%q, function()
         local count = assert(io.open("failed-fixture-productions", "ab"))
@@ -457,7 +458,7 @@ return {first = consume, second = consume}
     write(
         dir .. "/tests/fixturealiastest.lua",
         [[
-local test = require("assert")
+import assert local test = assert
 return {distinctKeys = function()
     local paths = {}
     for _, key in ipairs({"Case-Key", "case-key", "."}) do
@@ -651,7 +652,7 @@ function M.bundledRunnerRecoversStaleFixtureLeasesAndKeepsFreshOnes(): nil
     write(
         dir .. "/tests/stalefixtest.lua",
         [[
-local test = require("assert")
+import assert local test = assert
 local function fixture(key)
     local _, value, reused = test.suite.fixture(key, function()
         return {answer = 42}
@@ -721,7 +722,7 @@ function M.fixtureWaitsFollowTheProducerNotTheClock(): nil
         dir .. "/tests/holderfixtest.lua",
         (
             [[
-local test = require("assert")
+import assert local test = assert
 local function produce(key)
     local started = os.time()
     local _, value, reused = test.suite.fixture(key, function()
@@ -948,7 +949,7 @@ function M.invalidStructuredMetadataFailsOneCaseWithoutBreakingJson(): nil
     write(
         dir .. "/tests/metadatatest.lua",
         [[
-local test = require("assert")
+import assert local test = assert
 return {invalid = function()
     local evidence = {probe = "valid"}
     test.suite.requirecapability("runtime.synthetic", true, evidence)
@@ -1123,8 +1124,8 @@ function M.aLaneKeepsTheHandleRegistriesOfTheModulesItKeeps(): nil
     -- `io.close`. Three pieces between two workers put two in one worker.
     local dir = temporaryProject()
     local suite = [=[
-local M = {}
-local public = require("io")
+import io local M = {}
+local public = io
 function M.handlesAreKnownInEveryPiece()
     require("io.internal.portablefile")
     assert(rawget(_G, "__nuppFileHandles") ~= nil, "the file handle registry is gone")
@@ -1136,7 +1137,7 @@ end
 return M
 ]=]
     for _, name in ipairs({"firstregistrytest", "secondregistrytest", "thirdregistrytest"}) do
-        write(dir .. "/tests/" .. name .. ".lua", "local test = require(\"assert\")\n" .. suite)
+        write(dir .. "/tests/" .. name .. ".lua", "import assert local test = assert\n" .. suite)
     end
 
     local output, invocation = capturedRun(

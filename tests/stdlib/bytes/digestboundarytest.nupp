@@ -1,4 +1,5 @@
-local digest = require("bytes").digest
+import nupp.internal.loading
+local digest = loading.image("bytes").digest
 local M = {}
 
 -- Expected bytes independently generated with Node's OpenSSL-backed crypto.

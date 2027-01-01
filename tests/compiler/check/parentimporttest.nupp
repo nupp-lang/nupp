@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Two modules of one last name cannot both be imported by name, so one is written
 -- through its folder: `import nupp.internal`, then `internal.metatable.set(t, mt)`.
 -- Every pass that treats a module's functions by name has to see that call go where

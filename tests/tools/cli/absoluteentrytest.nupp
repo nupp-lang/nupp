@@ -2,8 +2,9 @@
 -- however the command line spells its path, and passes every argument on.
 -- The command is the subject, so it runs through the CLI in process.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local incli: any = loader("tests.helpers.incli")
 local scratchdir: any = loader("tests.helpers.scratchdir")
 local fs: any = loader("nupp.compiler.fs")

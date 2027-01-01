@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local envMod: any = loader("nupp.compiler.project.env")
 local fixture: any = loader("tests.helpers.projectfixture")
 local incremental: any = loader("nupp.compiler.project.incremental")

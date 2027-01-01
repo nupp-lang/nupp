@@ -1,7 +1,8 @@
 import compiler.filepath
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local libraries: any = loader("nupp.compiler.project.libraries")
@@ -193,14 +194,14 @@ function M.workspaceImportsRequireADirectProjectDependency(): nil
             writeWorkspaceFile(
                 filepath.join(a, "src/a.nupp"),
                 [[
-local model = require("c")
+import c local model = c
 export const value = model.value
 ]]
             )
             writeWorkspaceFile(
                 filepath.join(b, "src/b.nupp"),
                 [[
-local model = require("c")
+import c local model = c
 export const value = model.value
 ]]
             )

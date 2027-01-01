@@ -3,8 +3,9 @@ Acceptance workloads for the closed derive result model. These are deliberately
 larger than unit recipes: compiler configuration, manifest-cache
 JSON corpora, and the external Tecs MCP request shape.
 ]]
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 export const parser: any = loader("nupp.compiler.syntax.parser")
 
 export const check: any = loader("tests.helpers.fragment")
@@ -16,9 +17,9 @@ export const env: any = envMod.new(HERE .. "/..")
 export const program: any = loader("tests.program")
 
 export function run(source: any): ...any
-    source = [[local byteapi = require("bytes")
+    source = [[import bytes
 import serde
-import serde.json
+import serde.json local byteapi = bytes
 local function decode<T>(binding: serde.Binding<T>, bytes: string): (T?, string?)
     local ok, value = pcall(json.decode, binding, bytes)
     if not ok then return nil, tostring(value) end

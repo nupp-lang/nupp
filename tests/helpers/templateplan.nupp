@@ -6,8 +6,9 @@ about plans alone needs no process boundary; the scaffolding acceptance
 helpers in helpers.templatefixture build on it.
 ]]
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 export const testAssert: any = assert
 export const template: any = loader("nupp.tools.template")
 

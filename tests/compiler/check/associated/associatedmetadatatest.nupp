@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Associated metadata through generic instantiation.
 --
 -- An answer is not just a type. `= self` means whatever answered, so the binder it

@@ -3,8 +3,9 @@
 -- Without the library the live case is skipped, and NUPP_REQUIRE_SDL3 makes
 -- that a failure.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local sdl: any = loader("nupp.runtime.provider.sdl")
 local sdlruntime: any = loader("nupp.runtime.provider.sdlruntime")
 

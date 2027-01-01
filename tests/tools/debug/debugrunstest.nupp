@@ -2,8 +2,9 @@
 -- (nupp.tools.debug.runs, reporting and disclosure).
 import compiler.filepath
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local disclosure: any = loader("nupp.tools.debug.disclosure")
 local files: any = loader("nupp.runtime.filesystem")
 local fs: any = loader("nupp.compiler.fs")

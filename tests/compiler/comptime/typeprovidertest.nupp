@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local providers: any = loader("nupp.compiler.comptime.materialize.providers")
 local reflection: any = loader("nupp.compiler.reflection")
 

@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 export const testAssert: any = assert
 export const project: any = loader("nupp.tools.build.project")
 export const deps: any = loader("nupp.tools.build.deps")

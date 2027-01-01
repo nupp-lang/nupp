@@ -5,8 +5,9 @@
 -- where a remainder of one or two bytes changes how many `=` follow, and the
 -- twelve-byte block the compiled entry reads as three words.
 import assert
+import nupp.internal.loading
 
-local byteapi = require("bytes")
+local byteapi = loading.image("bytes")
 
 local M = {}
 

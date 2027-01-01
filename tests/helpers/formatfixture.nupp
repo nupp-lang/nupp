@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 export const testAssert: any = assert
 export const fmt: any = loader("nupp.tools.fmt")
 export const formatter: any = fmt.new()

@@ -3,9 +3,10 @@
 import tests.helpers.stdlibcheck
 
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local byteapi: any = loader("bytes")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -36,7 +37,7 @@ function M.standardSurfacesAreBundledOutsideThisCheckout(): nil
     local consumers: any = {
         process = table.concat(
             {
-                "local process = require(\"io\")",
+                "import io local process = io",
                 "local child = assert(process.popen({\"true\"}))",
                 "assert(child:isrunning() or not child:isrunning())",
             },
@@ -104,7 +105,7 @@ function M.compilerProvidedPureLibraries(): nil
         [[
       import io
       import bytes
-      local buffer = bytes.Buffer.create("hello")
+      import bytes local buffer = bytes.Buffer.create("hello")
       do
           local writer = buffer:reset():writer()
           assert(writer:write("world"))
@@ -135,7 +136,7 @@ function M.compilerProvidedPureLibraries(): nil
       assert(math.lerp(10, 20, 1.5) == 25)
       local checksum = require("bytes").checksum
       local digest = require("bytes").digest
-      local hash = require("bytes")
+      local hash = bytes
       assert(hash.fnv1a64("hello") == "a430d84680aabd0b")
       assert(checksum("crc32"):compute("123456789") == 3421780262ULL)
       assert(digest("sha256"):computehex("abc") ==
@@ -328,8 +329,8 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
             {
                 "import io.http",
                 "import io",
-                "const uri = require(\"io\")",
-                "const process = require(\"io\")",
+                "import io const uri = io",
+                "import io const process = io",
                 "do local client = http.Client.create() end",
                 "do",
                 "    local request = http.Request(",
@@ -344,24 +345,21 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
     )
     assert.eq((diagsOf(table.concat({"import io.http", "http.client()",}, "\n"))), "NUPP2004:2")
     assert.eq(
-        (diagsOf(table.concat({"const process = require(\"io\")", "process.new({args = {\"true\"}})",}, "\n"))),
+        (diagsOf(table.concat({"import io const process = io", "process.new({args = {\"true\"}})",}, "\n"))),
         "NUPP2004:2"
     )
 
     assertClean(
         table.concat(
             {
-                "const path = require(\"io\")",
+                "import io const path = io",
                 "local source: path.Path = path.Path.of(\"src\", \"main.nupp\")",
                 "print(source)",
             },
             "\n"
         )
     )
-    assert.eq(
-        (diagsOf(table.concat({"const path = require(\"io\")", "local value = path.Path()",}, "\n"))),
-        "NUPP2209:2"
-    )
+    assert.eq((diagsOf(table.concat({"import io const path = io", "local value = path.Path()",}, "\n"))), "NUPP2209:2")
 
     local path = loader("io.internal.path")
     local first = path.Path.of("cache", "first")
@@ -378,14 +376,14 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
     assertClean(
         table.concat(
             {
-                "const uri = require(\"io\")",
+                "import io const uri = io",
                 "local endpoint: uri.URI = assert(uri.URI.of(\"https://example.com/api\"))",
                 "print(endpoint)",
             },
             "\n"
         )
     )
-    assert.eq((diagsOf(table.concat({"const uri = require(\"io\")", "local value = uri.URI()",}, "\n"))), "NUPP2209:2")
+    assert.eq((diagsOf(table.concat({"import io const uri = io", "local value = uri.URI()",}, "\n"))), "NUPP2209:2")
 
     local uri = loader("io.internal.uri")
     local firstURI = assert(uri.URI.of("https://example.com/cache/first"))

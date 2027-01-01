@@ -1,8 +1,9 @@
 -- A checked fragment as a running program: compiled to a core chunk by the
 -- chunk compiler the core compiler carries, which is how `nupp run` and
 -- `nupp test` execute Nupp.
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 
 local function hasModuleSyntax(result: any): ...any
     for _, block in ipairs(result.root.blocks) do

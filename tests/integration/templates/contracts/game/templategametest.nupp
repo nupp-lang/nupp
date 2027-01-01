@@ -1,8 +1,9 @@
 -- A game-shaped template asks for a graphics host, a native dependency,
 -- assets and a run task in fields the build already validates.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.templatefixture")
 local template: any = fixture.template
 local M = {}

@@ -2,8 +2,9 @@
 -- source alone defines the library's interface to the language server, the
 -- incremental graph and the documentation extractor.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.templatefixture")
 local fs: any = loader("nupp.compiler.fs")
 local text: any = loader("nupp.tools.lsp.text")
@@ -71,7 +72,7 @@ function M.theSourceDefinesTheLibraryInterface(): nil
     local library = dir .. "/src/sample.nupp"
     local consumer = dir .. "/src/consumer.nupp"
     local source: string = assert(fs.readFile(library))
-    assert(fs.writeFile(consumer, "local lib = require(\"sample\")\nlocal s: string = lib.greet(\"Ada\")\nreturn s\n"))
+    assert(fs.writeFile(consumer, "import sample local lib = sample\nlocal s: string = lib.greet(\"Ada\")\nreturn s\n"))
     local shared: any = loader("tests.helpers.sharedclient")
     local at = {
         textDocument = {uri = text.pathToUri(consumer)},

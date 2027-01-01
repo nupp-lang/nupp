@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local identity: any = loader("nupp.compiler.apiidentity")
 local program: any = loader("tests.program")
 local nativeonly: any = loader("nupp.compiler.check.nativeonly")
@@ -172,7 +173,7 @@ end
 
 function M.finalRootAndDirectImportRetainTheSameFunction(): nil
     local source = [[
-local imported = require("simd")
+import simd local imported = simd
 return simd.species == imported.species
 ]]
     local parsed = parser.parse(source, "simd-root.nupp")

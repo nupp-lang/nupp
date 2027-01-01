@@ -7,10 +7,11 @@
 -- reject a wrong write through a key without rejecting the annotation-driven
 -- declaration every caller writes.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 
-local legacy: any = require("tests.helpers.legacymetatables")
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local data: any = loader("types")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local fragment: any = loader("tests.helpers.fragment")

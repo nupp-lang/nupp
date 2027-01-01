@@ -1,7 +1,8 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 -- TLS over real loopback connections.
 --
 -- Real connections check whether a handshake completes, a certificate is

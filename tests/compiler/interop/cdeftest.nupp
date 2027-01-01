@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
 local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -72,7 +73,7 @@ end
 function M.countedPointerCallsCheckAgainstSpans(): nil
     local source = table.concat(
         {
-            "local spans = require(\"bytes.span\")",
+            "import bytes.span local spans = span",
             "cdef struct CountedPosition",
             "   x: float",
             "end",

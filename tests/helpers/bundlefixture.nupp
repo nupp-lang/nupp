@@ -6,8 +6,9 @@ image appended, which runs with nothing beside it -- so what is asserted here
 is what docs/reference/distribution.md promises about stamped programs.
 ]]
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 export const HERE: any = loader("tests.helpers.paths").absoluteTests
 export const NUPP: any = HERE .. "/../bin/nupp"
 export const packaging: any = loader("nupp.tools.build.package")

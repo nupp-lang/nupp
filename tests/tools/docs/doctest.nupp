@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local doc: any = loader("nupp.tools.doc")
@@ -704,7 +705,7 @@ function M.qualifiedDeclarationsCompleteSelfAliasesWithoutDuplicatingPublicContr
         [
             "src/package/init.nupp"
         ] = [[
-local source = require("package.internal.contract")
+import package.internal.contract local source = contract
 --- The public resource.
 export type Resource = package.Resource
 export type Message = source.Message
@@ -1524,7 +1525,7 @@ function M.argumentTypesResolveImportedAliasesAndPageDepth(): nil
         [
             "src/use.nupp"
         ] = [[
-local other = require("models")
+import models local other = models
 local {type Widget as Imported} = require("models")
 export function first(value: other.Widget): Imported end
 ]],
@@ -1942,7 +1943,7 @@ end
         [
             "src/api.nupp"
         ] = [[
-local hidden = require("internal.model")
+import internal.model local hidden = model
 export type Worker<T> = hidden.Worker<T>
 export record Holder
     type Empty = hidden.Empty
@@ -4214,7 +4215,7 @@ function M.affineAliasesLinkToTheGenericWrappedType(): nil
         [
             "src/bytes/span.nupp"
         ] = [[
-local source = require("internal.span")
+import internal.span local source = span
 export type Span<T> = source.Span<T>
 export type Writable<T> = source.Writable<T>
 ]],
@@ -4333,7 +4334,7 @@ function M.aModuleAliasConstDocumentsTheNamespaceItPublishes(): nil
             "src/game/init.nupp"
         ] = table.concat(
             {
-                "local phasevalues = require(\"game.internal.phases\")",
+                "import game.internal.phases local phasevalues = phases",
                 "",
                 "--- A frame phase.",
                 "export type Phase = phasevalues.Phase",
@@ -6712,7 +6713,7 @@ function M.publicAliasesProjectPrivateDeclarations(): nil
         [
             "src/package/init.nupp"
         ] = [[
-const implementation = require("package.internal.model")
+import package.internal.model const implementation = model
 --- A public message.
 export type Message = implementation.Message
 ]],
@@ -6812,7 +6813,7 @@ function M.plainContractsUsePublicNamesForImportedTypes(): nil
         [
             "src/api.nupp"
         ] = [[
-local source1 = require("api.internal.streams")
+import api.internal.streams local source1 = streams
 export type Reader = source1.Reader
 export type Writer = source1.Writer
 export interface File
@@ -6857,7 +6858,7 @@ function M.publicAliasSignaturesUseTheirExportedTypeProvenance(): nil
             "src/package/init.nupp"
         ] = [[
 import package.internal.model
-const {type Reader} = require("package.internal.messages")
+import package.internal.messages.{Reader}
 export type Stream<T> = Reader<T>
 export type Envelope = model.Request
 export type Other = model.Envelope
@@ -6872,7 +6873,7 @@ export const fetch = model.read
             "src/package/internal/model.nupp"
         ] = [[
 import package.internal.messages
-const {type Reader} = require("package.internal.messages")
+import package.internal.messages.{Reader}
 export record Envelope
     value: string
 end
@@ -6947,7 +6948,7 @@ function M.indexedProviderAliasesKeepTheirDeclaredFunctionContracts(): nil
             "src/api/init.nupp"
         ] = [[
 import api.contract
-const implementation = require("api.internal.selected")
+import api.internal.selected const implementation = selected
 export type Resource = contract.Resource
 export function direct(): contract.Resource
     error("documentation fixture")
@@ -6961,7 +6962,7 @@ export const unknown: contract.Provider.["missing"] = implementation.unknown
         [
             "src/api/contract.nupp"
         ] = [[
-const source = require("api.internal.contract")
+import api.internal.contract const source = contract
 export type Provider = source.Provider
 export type Resource = source.Resource
 ]],
@@ -7187,7 +7188,7 @@ end
         [
             "src/shared.nupp"
         ] = [[@!internal
-const {type Error} = require("errors")
+import errors.{Error}
 --- Options for starting a child.
 export type Options = {
     --- The executable and its arguments.
@@ -7661,7 +7662,7 @@ function M.publicFacadesIncludePrivateBaseContracts(): nil
         [
             "src/http/init.nupp"
         ] = [[
-local source1 = require("http.internal.facade")
+import http.internal.facade local source1 = facade
 export type Options = source1.Options
 export interface Client is source1.Client
     create: function(options: source1.Options?): Client
@@ -7683,7 +7684,7 @@ export type Options = contracts.Options
         [
             "src/http/internal/contracts.nupp"
         ] = [[
-local public = require("resource")
+import resource local public = resource
 export type Options = {limit: integer?}
 export interface Base is public.Closeable
     --- Reports the outstanding work.

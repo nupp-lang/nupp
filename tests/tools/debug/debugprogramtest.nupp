@@ -2,8 +2,9 @@
 -- is tested is what one that dies leaves behind, and how it is started and stopped.
 import compiler.filepath
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fs: any = loader("nupp.compiler.fs")
 local launch: any = loader("nupp.tools.debug.launch")
 local nupp: any = loader("tests.helpers.nuppcommand")

@@ -2,8 +2,9 @@
 -- built-ins is what is there, and a carried built-in scaffolds the same bytes
 -- as its directory.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.templatefixture")
 local template: any = fixture.template
 local ROOT: string = fixture.ROOT

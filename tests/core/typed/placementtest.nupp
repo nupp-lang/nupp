@@ -2,10 +2,11 @@
 -- it (nupp.compiler.placement): a site for each class, checked against the
 -- reason its proof gives and the reasons each class before it refused.
 import assert
+import nupp.internal.loading
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
 local env: any = loader("nupp.compiler.project.env")

@@ -7,8 +7,9 @@ import tests.helpers.typedir
 import tests.helpers.typedcross
 import tests.helpers.typedruns
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local adapters: any = loader("nupp.core.lowering.own.typed.adapters")
 local checker: any = loader("nupp.core.ir.verify")
 local dynamic: any = loader("nupp.core.ir.dynamic")

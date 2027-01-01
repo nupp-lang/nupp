@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Declaration checking for associated types.
 --
 -- Two passes over the body: the names are predeclared and their collisions refused

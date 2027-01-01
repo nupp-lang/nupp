@@ -2,8 +2,9 @@
 The open-binding prerequisite is a separate project. None of its models can
 reach the compiler's reflection/derive tables or the existing serde schema.
 ]]
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
 

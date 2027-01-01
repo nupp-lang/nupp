@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- The one clock, and the one timer source behind every wait.
 --
 -- A sleep promises a lower bound. Check the order of timer callbacks directly

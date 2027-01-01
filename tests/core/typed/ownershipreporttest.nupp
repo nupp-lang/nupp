@@ -1,8 +1,9 @@
 -- Where a file's typed bytecode keeps what its functions build and are given, and who
 -- owns it (nupp.compiler.vm.ownershipreport), as `nupp bc --ownership` lists it.
+import nupp.internal.loading
 local M = {}
 
-local loader: any = require
+local loader: any = loading.image
 local coreinspect: any = loader("nupp.compiler.vm.coreinspect")
 local ownershipreport: any = loader("nupp.compiler.vm.ownershipreport")
 local functionfacts: any = loader("tests.helpers.functionfacts")

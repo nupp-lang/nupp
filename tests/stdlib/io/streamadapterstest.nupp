@@ -1,11 +1,12 @@
 import bytes.span
 import assert
 import bytes.{Buffer}
+import nupp.internal.loading
 
 local type Reader = io.Reader
 local type Writer = io.Writer
 
-local text = require("bytes")
+local text = loading.image("bytes")
 
 local M = {}
 
@@ -120,7 +121,7 @@ function ProbeWriter.close(takes self): nil
 end
 
 function M.roundTripsEveryCScalar(): nil
-    local stored = require("bytes").Buffer.create()
+    local stored = loading.image("bytes").Buffer.create()
     do
         local writer = stored:writer():scalar()
         writer:writeuint8(255)
@@ -163,7 +164,7 @@ function M.movesRawBytesAndTracksTheCursor(): nil
 end
 
 function M.continuesAtTheByteWritersCurrentPosition(): nil
-    local destination = require("bytes").Buffer.create()
+    local destination = loading.image("bytes").Buffer.create()
     do
         local bytes = destination:writer()
         assert(bytes:write("head"))
@@ -174,7 +175,7 @@ function M.continuesAtTheByteWritersCurrentPosition(): nil
 end
 
 function M.writesThroughSomebodyElsesWriter(): nil
-    local destination = require("bytes").Buffer.create()
+    local destination = loading.image("bytes").Buffer.create()
     local writer = (destination:writer()):scalar()
     writer:writeuint16(513)
     assert(writer:flush())
@@ -185,7 +186,7 @@ function M.bridgesAStringBufferIntoTheReaderContract(): nil
     local queue = text.Buffer.create()
     queue:put("payload")
 
-    local destination = require("bytes").Buffer.create()
+    local destination = loading.image("bytes").Buffer.create()
     local reader = queue:reader()
     assert(reader:transferto(destination:writer()) == 7)
     assert(destination:tostring() == "payload")
@@ -203,7 +204,7 @@ function M.shortReadsRaiseBeforeConsuming(): nil
 end
 
 function M.bufferWriteLeasesCommitAtomically(): nil
-    local destination = require("bytes").Buffer.create("head")
+    local destination = loading.image("bytes").Buffer.create("head")
     do
         local lease = destination:reserve(4)
         do
@@ -232,14 +233,14 @@ function M.readerCountsArePositiveAndEofDoesNotGrowBuffers(): nil
             reader:read(0)
         end)
     )
-    local destination = require("bytes").Buffer.create("kept")
+    local destination = loading.image("bytes").Buffer.create("kept")
     assert(reader:readinto(destination, 4, 1) == 1)
     assert(destination:tostring() == "keptx")
     assert(reader:readinto(destination, 20, 1) == 0)
     assert(destination:tostring() == "keptx")
     assert(
         not pcall(function(): nil
-            local other = require("bytes").Buffer.create()
+            local other = loading.image("bytes").Buffer.create()
             reader:readinto(other, 0, 0)
         end)
     )
@@ -248,16 +249,16 @@ end
 function M.defaultAdaptersValidateBeforeConsumingAndMoveEverything(): nil
     local state = {bytes = "abcdef", taken = 0, closes = 0}
     local reader = PlainReader(state = state)
-    local destination = require("bytes").Buffer.create("xy")
+    local destination = loading.image("bytes").Buffer.create("xy")
     for _, bad in ipairs({-1, 1.5}) do
         local ok, problem = pcall(function(): nil
-            local scratch = require("bytes").Buffer.create()
+            local scratch = loading.image("bytes").Buffer.create()
             reader:readinto(scratch, bad as integer, 2)
         end)
         assert(not ok and tostring(problem):find("offset", 1, true) ~= nil, tostring(problem))
     end
     local ok = pcall(function(): nil
-        local scratch = require("bytes").Buffer.create()
+        local scratch = loading.image("bytes").Buffer.create()
         reader:readinto(scratch, 0, 0)
     end)
     assert(not ok, "a zero count is refused")
@@ -267,7 +268,7 @@ function M.defaultAdaptersValidateBeforeConsumingAndMoveEverything(): nil
     assert(destination:tostring() == "xyabc")
     assert(destination:len() == 5, "only what arrived is reserved")
 
-    local sink = require("bytes").Buffer.create()
+    local sink = loading.image("bytes").Buffer.create()
     do
         local writer = sink:writer()
         assert(reader:transferto(writer) == 3)
@@ -277,7 +278,7 @@ function M.defaultAdaptersValidateBeforeConsumingAndMoveEverything(): nil
     assert(reader:readinto(destination, 0, 4) == 0, "the end reads as zero")
 
     state.failure = "gone"
-    local spare = require("bytes").Buffer.create()
+    local spare = loading.image("bytes").Buffer.create()
     do
         local writer = spare:writer()
         local moved, why = reader:transferto(writer)
@@ -291,7 +292,7 @@ function M.defaultAdaptersValidateBeforeConsumingAndMoveEverything(): nil
 end
 
 function M.scalarReadersConsumeBuffersWithoutClosingThem(): nil
-    local buffer = require("bytes").Buffer.create("xy")
+    local buffer = loading.image("bytes").Buffer.create("xy")
     do
         local reader = buffer:reader():scalar()
         assert(reader:remaining() == 2)
@@ -302,7 +303,7 @@ function M.scalarReadersConsumeBuffersWithoutClosingThem(): nil
 end
 
 function M.rejectsInvalidRangesAndQueueAdapters(): nil
-    local buffer = require("bytes").Buffer.create("abc")
+    local buffer = loading.image("bytes").Buffer.create("abc")
     assert(
         not pcall(function(): nil
             buffer:writestring(false as any, "x")
@@ -323,7 +324,7 @@ function M.rejectsInvalidRangesAndQueueAdapters(): nil
     assert(
         not pcall(function(): nil
             local invalid = io.Reader.of("x")
-            local destination = require("bytes").Buffer.create()
+            local destination = loading.image("bytes").Buffer.create()
             invalid:readinto(destination, nil, false as any)
         end)
     )
@@ -485,7 +486,7 @@ end
 
 function M.readintoConsumesAnAppendLeaseAndCommitsAShortRead(): nil
     local reader = io.Reader.of("abc")
-    local destination = require("bytes").Buffer.create("head")
+    local destination = loading.image("bytes").Buffer.create("head")
     local count, reason = reader:readinto(destination:reserve(10))
     assert(count == 3 and reason == nil)
     assert(destination:tostring() == "headabc")
@@ -498,7 +499,7 @@ end
 function M.readintoLeasesUseInheritedSpanReads(): nil
     local state = {calls = 0, closes = 0, count = 1}
     local reader = LeaseReader(state = state)
-    local destination = require("bytes").Buffer.create("head")
+    local destination = loading.image("bytes").Buffer.create("head")
     assert(reader:readinto(destination:reserve(10)) == 1)
     assert(state.calls == 1 and state.available == 10)
     assert(destination:tostring() == "headA")
@@ -509,7 +510,7 @@ end
 function M.failedLeaseReadsLeaveTheBufferLengthUnchanged(): nil
     local state = {calls = 0, closes = 0, failure = "unavailable"}
     local reader = LeaseReader(state = state)
-    local destination = require("bytes").Buffer.create("head")
+    local destination = loading.image("bytes").Buffer.create("head")
     local count, reason = reader:readinto(destination:reserve(10))
     assert(count == nil and reason == "unavailable")
     assert(destination:tostring() == "head")
@@ -520,7 +521,7 @@ end
 function M.throwingLeaseReadsAbandonTheirReservation(): nil
     local state = {calls = 0, closes = 0, throws = true}
     local reader = LeaseReader(state = state)
-    local destination = require("bytes").Buffer.create("head")
+    local destination = loading.image("bytes").Buffer.create("head")
     local ok, reason = pcall(function(): nil
         reader:readinto(destination:reserve(10))
     end)
@@ -534,7 +535,7 @@ function M.invalidLeaseReadCountsNeverExtendTheBuffer(): nil
     for _, count in ipairs({-1, 11}) do
         local state = {calls = 0, closes = 0, count = count}
         local reader = LeaseReader(state = state)
-        local destination = require("bytes").Buffer.create("head")
+        local destination = loading.image("bytes").Buffer.create("head")
         local ok = pcall(function(): nil
             reader:readinto(destination:reserve(10))
         end)
@@ -547,7 +548,7 @@ end
 function M.emptyLeaseReadsAreRefusedBeforeReading(): nil
     local state = {calls = 0, closes = 0, count = 1}
     local reader = LeaseReader(state = state)
-    local destination = require("bytes").Buffer.create("head")
+    local destination = loading.image("bytes").Buffer.create("head")
     local ok = pcall(function(): nil
         reader:readinto(destination:reserve(0))
     end)

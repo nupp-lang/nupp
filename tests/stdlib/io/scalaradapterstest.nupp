@@ -1,8 +1,9 @@
 -- Scalar readers, writers and duplexes over plain sources and targets share
 -- pending bytes, chaining, flush and failure behaviour.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local adapters: any = loader("nupp.io.internal.scalars")
 local bytes: any = loader("nupp.io.internal.bytes")
 local M = {}

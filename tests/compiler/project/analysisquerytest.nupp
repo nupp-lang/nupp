@@ -1,5 +1,6 @@
-local loader: any = require
-local testAssert = require("assert")
+import nupp.internal.loading
+local loader: any = loading.image
+local testAssert = loading.image("assert")
 -- The question surface `nupp.compiler.analysis` exposes, tested directly rather than
 -- through the passes that ask. A pass declining is not evidence about which question
 -- said no, and the whole reason these moved out of the provers is so that one answer

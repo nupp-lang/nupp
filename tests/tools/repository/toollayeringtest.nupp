@@ -10,7 +10,8 @@
 --
 -- It is a reading of the source rather than of a run. A dependency that only a rarely
 -- taken branch reaches is a dependency all the same, and a run would not find it.
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
 local fs: any = loader("nupp.compiler.fs")
@@ -149,7 +150,7 @@ function M.theReadingFindsEachShapeOfEdge(): nil
     assert(count("return loading.program(\"nupp.\" .. name)") > 0, "a load by name that could reach them")
     assert(count("return pcall(loading.program, name)") > 0, "a protected load of any name")
     assert(count("local held = {LOAD = loading.program, SIZE = 1}") == 0, "a loader only held")
-    assert(count("const {type Config} = require(\"nupp.tools.build.manifest\")") > 0, "a type-only import")
+    assert(count("import nupp.tools.build.manifest.{Config}") > 0, "a type-only import")
     assert(count("return require(\"nupp.tools.\" .. name)") > 0, "a computed name inside the tools")
     assert(count("return require(\"nupp.\" .. name)") > 0, "a computed name that could reach them")
     assert(count("return require(name)") > 0, "a name with no literal at all")
@@ -226,7 +227,7 @@ function M.theCoreBoundaryReadingRejectsFrozenImports(): nil
     assert(count("return pcall(require, \"nupp.compiler.vm.legacylower\")") > 0, "protected import")
     assert(count("return require(\"nupp.compiler.vm.\" .. name)") > 0, "computed compiler module")
     assert(count("return require(name)") > 0, "unproven dynamic import")
-    assert(count("const {type Tool} = require(\"nupp.compiler.vm.legacylower\")") > 0, "type-only require")
+    assert(count("import nupp.compiler.vm.legacylower.{Tool}") > 0, "type-only require")
     assert(count("import nupp.compiler.vm.legacylower") == 1, "import")
     assert(count("export nupp.compiler.vm.legacylower.{Tool}") == 1, "published names")
     assert(count("import nupp.compiler.vm.graph") == 0, "shared graph")

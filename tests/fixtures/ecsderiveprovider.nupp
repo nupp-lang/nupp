@@ -1,6 +1,7 @@
 import types.derive
+import nupp.internal.loading
 
-const types2 = require("types")
+const types2 = loading.image("types")
 
 export sealed interface Value
 end

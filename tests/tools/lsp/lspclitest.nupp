@@ -1,7 +1,8 @@
 -- Command-line semantic operations, driven through the real launcher.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local json: any = loader("testjson")
 
 local HERE: any = loader("tests.helpers.paths").absoluteTests

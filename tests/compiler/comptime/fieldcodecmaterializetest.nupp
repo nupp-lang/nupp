@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Semantic type reflection and the keyed field-codec materialization provider.
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")

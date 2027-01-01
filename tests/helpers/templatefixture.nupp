@@ -1,6 +1,7 @@
 --[[
 The scaffolder: what a TEMPLATE argument means, what substitution does, what
 a manifest may not say, and what never reaches the disk.
+import nupp.internal.loading
 
 The acceptance tests at the bottom are the ones that keep a built-in template
 from rotting: they scaffold it and then hold the result to `check`, `build`,
@@ -8,7 +9,7 @@ from rotting: they scaffold it and then hold the result to `check`, `build`,
 tests first.
 ]]
 
-local loader: any = require
+local loader: any = loading.image
 local plans: any = loader("tests.helpers.templateplan")
 export const testAssert: any = plans.testAssert
 export const template: any = plans.template

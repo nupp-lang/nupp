@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -930,7 +931,7 @@ local function workerTaskChecksLikeAnOrdinaryFunctionCall(): any
             [
                 "src/main.nupp"
             ] = [[
-const jobs = require("jobs.hash")
+import jobs.hash const jobs = hash
 const tasks = require("coroutine")
 
 export function good(contents: string): uint64
@@ -959,7 +960,7 @@ local function workerTaskReportsArgumentAndResultMistakes(): any
             [
                 "src/main.nupp"
             ] = [[
-const jobs = require("jobs.hash")
+import jobs.hash const jobs = hash
 const tasks = require("coroutine")
 
 export function misspelled(): nil
@@ -1005,7 +1006,7 @@ local function workerTaskPreservesCompleteResultPacks(): any
             [
                 "src/main.nupp"
             ] = [[
-const jobs = require("jobs.hash")
+import jobs.hash const jobs = hash
 const tasks = require("coroutine")
 
 export function good(contents: string): boolean
@@ -1092,7 +1093,7 @@ local function workerTaskAcceptsWhatACopyCanReproduce(): any
             [
                 "src/main.nupp"
             ] = [[
-const jobs = require("jobs.copy")
+import jobs.copy const jobs = copy
 const tasks = require("coroutine")
 
 export function run(): nil
@@ -1122,7 +1123,7 @@ local function workerTaskRefusesASignatureNoCopyCanCross(): any
             [
                 "src/main.nupp"
             ] = [[
-const jobs = require("jobs.copy")
+import jobs.copy const jobs = copy
 const tasks = require("coroutine")
 
 export function nested(): nil

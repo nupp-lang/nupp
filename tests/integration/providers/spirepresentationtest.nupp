@@ -2,9 +2,10 @@
 -- binding selects, fall back to table structs when it has none, and refuse a
 -- representation the target cannot use before anything reads it.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local fixtures: any = loader("tests.helpers.providerstate")
 local M = {}
 

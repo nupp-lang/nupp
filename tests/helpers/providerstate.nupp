@@ -1,6 +1,7 @@
 --[[
 Independent module instances for lifecycle fixtures. Each facade retains one
 provider.
+import nupp.internal.loading
 
 An instance runs a module's body again with its own `require`, so each one
 holds its own provider state. The module's Nupp source is compiled as a module
@@ -8,7 +9,7 @@ instance chunk (nupp.runtime.luaload.instance), whose requires call that
 `require`.
 ]]
 
-local loader: any = require
+local loader: any = loading.image
 local legacy: any = loader("tests.helpers.legacymetatables")
 local instanceLoader: any = loader("nupp.runtime.luaload").instanceLoader
 

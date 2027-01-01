@@ -1,6 +1,7 @@
 import compiler.filepath
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.bundlefixture")
 local fs: any = loader("nupp.compiler.fs")
 local NUPP: any = fixture.NUPP
@@ -1112,8 +1113,8 @@ function M.packagedCheckpointDistinguishesSameNamedRecords(): nil
     local dir = snapshotProject(
         [[
 import nupp.vm.snapshot
-const first = require("nupp.internal.recordsone")
-const second = require("nupp.internal.recordstwo")
+import nupp.internal.recordsone
+import nupp.internal.recordstwo const first = recordsone const second = recordstwo
 
 local function body(left: first.Source, right: second.Source): string
     coroutine.yield()
@@ -1258,8 +1259,8 @@ function M.supervisedCoreRestoresTheClockAndPendingTimer(): nil
     local dir = snapshotProject(
         [[
 import nupp.vm
-const data = require("nupp.snapshot")
-import nupp.vm.clock
+import nupp.snapshot
+import nupp.vm.clock const data = snapshot
 
 local function sleeper(): number
     local nested = coroutine.create(function(): number
@@ -1555,9 +1556,9 @@ function M.supervisedCoreRefusesAnOpenSocket(): nil
     local dir = snapshotProject(
         [[
 import nupp.vm
-const data = require("nupp.snapshot")
+import nupp.snapshot
 import nupp.vm.net
-import nupp.vm.clock
+import nupp.vm.clock const data = snapshot
 
 local function server(): integer
     local listener = assert(net.listen("127.0.0.1", 0, 4, false))

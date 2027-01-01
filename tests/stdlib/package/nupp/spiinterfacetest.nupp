@@ -1,6 +1,7 @@
 import compiler.filepath
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -72,8 +73,8 @@ end
 function M.httpResponseBodiesRetainOwnedIoSignatures(): nil
     local found = errors(
         [[
-local contracts = require("io.http")
-import io
+import io.http
+import io local contracts = http
 local function copy(borrows response: contracts.Response): nil
 local destination = bytes.Buffer.create()
 response.body:readinto(destination, 0, 8)
@@ -129,7 +130,7 @@ function M.bundledAliasesShareStagedNominalTypes(): nil
         fs.writeFile(
             main,
             [[
-local {type Buffer} = require("bytes")
+import bytes.{Buffer}
 import serde.json.internal.contracts
 local function writer(exclusive out: bytes.Buffer, nullValue: any?): any
     out:put("value")

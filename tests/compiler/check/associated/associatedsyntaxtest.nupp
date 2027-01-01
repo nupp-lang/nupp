@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- The `associated type` surface: parsing, round-tripping, formatting, erasure.
 --
 -- What an occurrence means -- stating a requirement or answering one -- is not the

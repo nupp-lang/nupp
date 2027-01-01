@@ -18,8 +18,9 @@
 -- floor of cases (`budget.nupp`).
 import tests.compiler.checks.budget
 import tests.helpers.conformance
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")

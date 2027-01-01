@@ -4,8 +4,9 @@
 import tests.helpers.places
 
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("nupp.compiler.check")
 local environment: any = loader("nupp.compiler.project.env")
@@ -40,7 +41,7 @@ end
 
 local MAIN = [[
 import inlining.shapes
-const {clamp} = require("inlining.shapes")
+import inlining.shapes const clamp = shapes.clamp
 export function through(value: integer): integer
     return shapes.clamp(value, 0, 10) + clamp(value, 1, 5)
 end
@@ -208,7 +209,7 @@ function M.anImportedInlineFunctionIsOnlyCalled(): ...any
 
     matches(uses("local f = shapes.scaled\nprint(f(1))"), "^2 NUPP2158: .*not used as a value")
     matches(
-        uses("const {scaled} = require(\"inlining.shapes\")\nprint(pcall(scaled, 1))"),
+        uses("import inlining.shapes const scaled = shapes.scaled\nprint(pcall(scaled, 1))"),
         "^3 NUPP2158: .*not used as a value"
     )
     matches(uses("print(shapes.halves(3))"), "^2 NUPP2158: .*gives 2 results")

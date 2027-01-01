@@ -1,5 +1,6 @@
 -- The app template scaffolds a project that checks, builds, tests and runs.
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.templatefixture")
 local M = {}
 

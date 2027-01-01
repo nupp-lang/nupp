@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local T: any = loader("nupp.compiler.types")
 local generics: any = loader("nupp.compiler.types.generics")
 local reflection: any = loader("nupp.compiler.reflection")

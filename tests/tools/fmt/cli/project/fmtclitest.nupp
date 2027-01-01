@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.formatcli")
 local tempProject: any = fixture.tempProject
 local readFile: any = fixture.readFile

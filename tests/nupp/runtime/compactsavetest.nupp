@@ -1,8 +1,9 @@
 -- The bytes a save is kept as (nupp.runtime.compactsave): the snapshot codec's
 -- graph encoded small, and the same graph again from those bytes.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local saves: any = loader("nupp.runtime.compactsave")
 local host: any = loader("nupp.vm.snapshot")
 local storage: any = loader("nupp.runtime.storage")

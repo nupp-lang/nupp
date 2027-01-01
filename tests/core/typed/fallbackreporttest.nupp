@@ -1,8 +1,9 @@
 -- The allocations a file's typed bytecode leaves on the collected heap
 -- (nupp.compiler.vm.fallbackreport), as `nupp bc --fallbacks` lists them.
+import nupp.internal.loading
 local M = {}
 
-local loader: any = require
+local loader: any = loading.image
 local coreinspect: any = loader("nupp.compiler.vm.coreinspect")
 local fallbackreport: any = loader("nupp.compiler.vm.fallbackreport")
 local scratchdir: any = loader("tests.helpers.scratchdir")

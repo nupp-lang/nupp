@@ -1,7 +1,8 @@
 -- Where a diagnostic is, as a test names it. A diagnostic holds byte offsets, so
 -- a line needs the source the test checked, or the file on disk without it.
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local source: any = loader("nupp.compiler.diagnosticsource")
 local fs: any = loader("nupp.compiler.fs")
 

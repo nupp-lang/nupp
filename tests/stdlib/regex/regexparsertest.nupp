@@ -1,8 +1,9 @@
 -- The regex parser: the IR it builds, the sets atoms resolve to, and the
 -- byte span of each refusal.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("regex.internal.parser")
 local scanner: any = loader("regex.internal.scanner")
 local syntax: any = loader("regex.internal.syntax")

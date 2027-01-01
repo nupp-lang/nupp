@@ -2,6 +2,7 @@
 The recorded answers of the runtime's units, which
 `peunitstest/unitsAnswerAsRecorded` holds every unit to: what each
 run of a unit answered, the calls it made and the memory it changed.
+import nupp.internal.loading
 
 The record is gzipped text. After its first line, each unit is a line
 `unit NAME BY`, where BY is the lowering the answers are of, and then each
@@ -10,7 +11,7 @@ runs that ended only within the longer budget, and the lines of the answer,
 or the one line `unended` for runs that reach no end.
 ]]
 
-local loader: any = require
+local loader: any = loading.image
 local bytes: any = loader("bytes")
 local compression: any = loader("nupp.compression")
 local io2: any = loader("io")

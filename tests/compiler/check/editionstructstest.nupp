@@ -1,9 +1,10 @@
 -- `nupp migrate --edition 2` flags each site where edition 2's copy of a struct
 -- changes what an edition 1 program means, and changes none of them.
 import assert
+import nupp.internal.loading
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it by name.
-local loader: any = require
+local loader: any = loading.image
 local envs: any = loader("nupp.compiler.project.env")
 local migrate: any = loader("nupp.tools.editionmigrate")
 

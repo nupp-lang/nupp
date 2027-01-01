@@ -2,8 +2,9 @@
 -- one: what names a kept runtime, that a damaged one is not used, and that
 -- scripts/core-self-build builds a runtime only when there is none to take.
 import compiler.filepath
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local test: any = loader("assert")
 local fs: any = loader("nupp.compiler.fs")
 local process: any = loader("nupp.compiler.process")

@@ -3,8 +3,9 @@
 import tests.helpers.fakeprocess
 
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 loader("nupp.runtime.standardcoroutine")
 local suspensionHost: any = loader("coroutine.host")
 

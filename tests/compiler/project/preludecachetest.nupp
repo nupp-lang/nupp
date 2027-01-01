@@ -9,8 +9,9 @@
 -- So the two are compared directly: an environment that was forbidden the cache
 -- against one that used it, root by root.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local envMod: any = loader("nupp.compiler.project.env")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")

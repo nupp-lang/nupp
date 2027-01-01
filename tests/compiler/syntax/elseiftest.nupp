@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
 -- else-if: an `else` containing one unannotated `if`, or two mutually exclusive
 -- literal tests of one local, are an `elseif` chain written longhand.

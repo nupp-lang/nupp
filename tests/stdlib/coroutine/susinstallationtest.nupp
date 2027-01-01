@@ -1,4 +1,5 @@
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")
 local check: any = loader("tests.helpers.fragment")
@@ -33,7 +34,7 @@ function M.anOrdinaryScopeInstallsAndRestores(): nil
     local before, inside, after = run(
         table.concat(
             {
-                "local s = require(\"nupp.suspension\")",
+                "import nupp.suspension local s = suspension",
                 "import coroutine.host",
                 HANDLER,
                 "local before = s.handled()",
@@ -158,7 +159,7 @@ function M.nestedInstallationsRestoreTheOuterHandler(): nil
     local outer, inner, restored, cleared = run(
         table.concat(
             {
-                "local s = require(\"nupp.suspension\")",
+                "import nupp.suspension local s = suspension",
                 "import coroutine.host",
                 HANDLER,
                 "local outer: boolean?, inner: boolean?, restored: boolean?",

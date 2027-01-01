@@ -1,4 +1,5 @@
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local duplicates: any = loader("nupp.tools.duplicates")
 local M = {}
 

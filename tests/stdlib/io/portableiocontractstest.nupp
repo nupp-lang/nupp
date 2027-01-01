@@ -2,8 +2,9 @@ import io.http
 import bytes.span
 
 import assert
+import nupp.internal.loading
 
-local byteapi = require("bytes")
+local byteapi = loading.image("bytes")
 
 local tests = {}
 

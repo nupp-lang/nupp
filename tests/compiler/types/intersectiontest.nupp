@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local cst: any = loader("nupp.compiler.syntax.cst")
 local check: any = loader("tests.helpers.fragment")

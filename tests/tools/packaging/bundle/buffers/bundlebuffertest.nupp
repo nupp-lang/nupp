@@ -1,8 +1,9 @@
 -- A built binary freezes a buffer into engine storage and feeds readers from
 -- it. Building and running the binary is the subject, so both are processes.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.bundlefixture")
 local M = {}
 

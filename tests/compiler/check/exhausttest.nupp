@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Exhaustiveness: a chain that dispatches on a union of literals and leaves
 -- through every branch is claiming to handle every member.
 local parser: any = loader("nupp.compiler.syntax.parser")

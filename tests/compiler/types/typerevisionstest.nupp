@@ -1,7 +1,8 @@
 -- Which types a replaced check lets go of (nupp.compiler.types.revisions).
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local revisions: any = loader("nupp.compiler.types.revisions")
 local T: any = loader("nupp.compiler.types")
 local generics: any = loader("nupp.compiler.types.generics")

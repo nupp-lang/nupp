@@ -1,5 +1,6 @@
 -- Checks a module for what its functions' summaries say (nupp.compiler.analysis).
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local parser = loader("nupp.compiler.syntax.parser")
 local check = loader("tests.helpers.fragment")
 local testAssert = loader("assert")

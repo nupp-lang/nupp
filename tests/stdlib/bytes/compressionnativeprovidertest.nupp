@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local byteapi = require("bytes")
+local byteapi = loading.image("bytes")
 local M = {}
 
 const DIRECTORY = "tests/fixtures/compression-codec/"

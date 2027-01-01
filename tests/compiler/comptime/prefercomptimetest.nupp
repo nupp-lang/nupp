@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- prefer-comptime: a bounded comptime trial proves that meaningful work in one
 -- no-input runtime function can be replaced by a scalar literal.
 local parser: any = loader("nupp.compiler.syntax.parser")

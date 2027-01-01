@@ -1,7 +1,8 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local query: any = loader("nupp.compiler.project.query")
 local stable: any = loader("nupp.compiler.stable")
 local incremental: any = loader("nupp.compiler.project.incremental")
@@ -69,7 +70,7 @@ export const value: table = rawget(_G, "os") as table
     local consumers = {
         "return os.monotonic()",
         "local system = os\nreturn system.monotonic()",
-        "local system = require(\"os\")\nreturn system.monotonic()",
+        "import os local system = os\nreturn system.monotonic()",
     }
     for index, source in ipairs(consumers) do
         local path = directory .. "/src/user" .. index .. ".nupp"
@@ -610,7 +611,7 @@ function M.countedPointerLogicalSignaturesCrossModuleSummaries(): nil
         table.concat(
             {
                 "import native",
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local output = ffi.new<int32[4]>()",
                 "local input = ffi.new<int32[4]>()",
                 "local writer = spans.writecarray(output, 4)",
@@ -1174,7 +1175,7 @@ function M.bundledModuleTypesResolveThroughTheIncrementalGraph(): nil
     file:write(
         table.concat(
             {
-                [[local buffer = require("bytes")]],
+                [[import bytes local buffer = bytes]],
                 "local record Thing",
                 "   buf: buffer.Buffer",
                 "end",
@@ -1317,7 +1318,7 @@ function M.aRequireCycleEnteredByFileLeavesItsInterfaceForLaterDependents(): nil
         "cycle_a.nupp",
         table.concat(
             {
-                "local cycleB = require(\"cycle_b\")",
+                "import cycle_b local cycleB = cycle_b",
                 "local cycleA = {}",
                 "function cycleA.base(): number return 1 end",
                 "function cycleA.value(): number return cycleB.value() + 1 end",
@@ -1330,7 +1331,7 @@ function M.aRequireCycleEnteredByFileLeavesItsInterfaceForLaterDependents(): nil
         "cycle_b.nupp",
         table.concat(
             {
-                "local cycleA = require(\"cycle_a\")",
+                "import cycle_a local cycleA = cycle_a",
                 "local cycleB = {}",
                 "function cycleB.value(): number return cycleA.base() + 1 end",
                 "return cycleB",
@@ -1338,7 +1339,7 @@ function M.aRequireCycleEnteredByFileLeavesItsInterfaceForLaterDependents(): nil
             "\n"
         )
     )
-    write("user.nupp", "local cycleA = require(\"cycle_a\")\nlocal wrong: string = cycleA.base()\nreturn wrong\n")
+    write("user.nupp", "import cycle_a local cycleA = cycle_a\nlocal wrong: string = cycleA.base()\nreturn wrong\n")
 
     local inc = incremental.new(dir, {cache = false})
     assert.eq(#inc.checkFile(dir .. "/cycle_a.nupp").diags, 0, "the cycle's first member checks clean")
@@ -1453,8 +1454,7 @@ function M.aCyclesFirstMemberReadsTheFinishedTypesOfTheOthers(): nil
     )
     write(
         "far.nupp",
-        "const {type Step} = require(\"near\")\n"
-        .. "export function stride(steps: Step): integer\n    return steps * 2\nend\n"
+        "import near.{Step}\n" .. "export function stride(steps: Step): integer\n    return steps * 2\nend\n"
     )
 
     local inc = incremental.new(dir, {cache = false, settleCycles = true})
@@ -1546,8 +1546,8 @@ function M.aMethodSignatureNamesWhatItsLocalsRequire(): nil
     write("thing.nupp", {"local thing = {}", "record thing.Thing", "    s: string", "end", "return thing"})
     write("b.nupp", {
         "local m = {}",
-        "local alias = require(\"pkg.dep\")",
-        "const {type Thing} = require(\"pkg.dep\")",
+        "import pkg.dep local alias = dep",
+        "import pkg.dep.{Thing}",
         "record m.R",
         "    v: integer",
         "end",
@@ -1586,7 +1586,7 @@ function M.aRecordClaimNamesWhatItsLocalsRequire(): nil
 
     write("pkg/dep.nupp", {"export interface Named", "    name: function(self): string", "end"})
     write("pkg/b.nupp", {
-        "local alias = require(\"pkg.dep\")",
+        "import pkg.dep local alias = dep",
         "export record Options",
         "    n: integer = 0",
         "end",
@@ -1627,7 +1627,7 @@ function M.anAliasASignatureNamesReadsWhatItsLocalsRequire(): nil
     write("pkg/dep.nupp", {"export type Item = integer"})
     write("alias.nupp", {"export type Item = string"})
     write("pkg/b.nupp", {
-        "local alias = require(\"pkg.dep\")",
+        "import pkg.dep local alias = dep",
         "export type Box = {value: alias.Item}",
         "export function new(): Box",
         "    return {value = 1}",
@@ -1737,9 +1737,9 @@ end
 -- Two modules that import each other, one edited and asked for first. The other is
 -- validated while the edited one is being checked, against the interface it had before.
 function M.anEditInACycleReachesTheOtherMember(): nil
-    const FIRST = "const {type Second} = require(\"second\")\nexport record First\n    value: integer\nend\n\n"
+    const FIRST = "import second.{Second}\nexport record First\n    value: integer\nend\n\n"
         .. "export function readSecond(it: Second): integer\n    return it.value\nend\n"
-    const SECOND = "const {type First} = require(\"first\")\nexport record Second\n    value: integer\nend\n\n"
+    const SECOND = "import first.{First}\nexport record Second\n    value: integer\nend\n\n"
         .. "export function readFirst(it: First): integer\n    return it.value\nend\n"
     const EDITS = {
         {"value: integer", "other: integer"},
@@ -1794,9 +1794,9 @@ end
 
 -- The edited module read an answer of the other's that its own edit moved.
 function M.anEditInACycleComesBackToTheEditedModule(): nil
-    const FIRST = "const {type Pair} = require(\"second\")\nexport type Held = integer\n\n"
+    const FIRST = "import second.{Pair}\nexport type Held = integer\n\n"
         .. "export function read(it: Pair): integer\n    return it.held\nend\n"
-    const SECOND = "const {type Held} = require(\"first\")\nexport type Pair = {held: Held}\n"
+    const SECOND = "import first.{Held}\nexport type Pair = {held: Held}\n"
     local directory = os.tmpname()
     os.remove(directory)
     const PATH = directory .. "/src/first.nupp"
@@ -2182,7 +2182,7 @@ function M.stagingACarriedModuleChecksNothingAgain(): nil
     file:write(
         table.concat(
             {
-                "const {type MessageBus} = require(\"events\")",
+                "import events.{MessageBus}",
                 "import events",
                 "import io.http",
                 "local m = {}",

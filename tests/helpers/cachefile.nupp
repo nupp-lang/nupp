@@ -1,6 +1,7 @@
 -- Reads the index of a cache file (`nupp.compiler.project.entryfile`), for a test
 -- that has to name the stamp a check wrote or a place in the file.
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local codec: any = loader("tests.helpers.plaincodec")
 
 -- The slots of the file at `path`, newest first.

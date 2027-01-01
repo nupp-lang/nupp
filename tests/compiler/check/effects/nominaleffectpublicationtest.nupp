@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local envMod: any = loader("nupp.compiler.project.env")
 local interfaceimage: any = loader("nupp.compiler.project.interfaceimage")
 local reflection: any = loader("nupp.compiler.reflection")

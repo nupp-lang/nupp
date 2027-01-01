@@ -7,8 +7,9 @@ import tests.helpers.scratchdir
 import tests.helpers.typedbytes
 import tests.helpers.typedir
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local admit: any = loader("nupp.core.ir.admit")
 local interpret: any = loader("nupp.core.ir.interpret")
 local ir: any = loader("nupp.core.ir.graph")

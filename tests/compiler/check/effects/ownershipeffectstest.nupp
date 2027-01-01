@@ -1,8 +1,9 @@
 -- What a function's results are and which fields it replaces, as its callers and
 -- importers read it (nupp.compiler.ownershipeffects).
+import nupp.internal.loading
 local M = {}
 
-local loader: any = require
+local loader: any = loading.image
 local testAssert = loader("assert")
 local functionfacts = loader("tests.helpers.functionfacts")
 local ownershipeffects = loader("nupp.compiler.ownershipeffects")

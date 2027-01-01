@@ -1,6 +1,7 @@
 import compiler.filepath
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.projectfixture")
 local providerState: any = loader("tests.helpers.providerstate")
 local testAssert: any = fixture.testAssert

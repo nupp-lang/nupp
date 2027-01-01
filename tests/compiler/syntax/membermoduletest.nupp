@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- The generators of the runtime's own modules ask which module a dot read takes
 -- its member from. The short form says it by the definition of the imported name;
 -- a path through an imported parent says it by what the checker recorded on the

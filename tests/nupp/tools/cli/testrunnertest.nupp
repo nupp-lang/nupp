@@ -2,9 +2,10 @@
 -- (nupp.tools.cli.testrunner), built from a compiler root that needs quoting,
 -- and the argument table it forwards.
 import assert
+import nupp.internal.loading
 
 -- Untyped, so loading the suite does not check the whole runner again.
-local loader: any = require
+local loader: any = loading.image
 local runner: any = loader("nupp.tools.cli.testrunner")
 local M = {}
 

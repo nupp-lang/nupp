@@ -1,8 +1,9 @@
 -- That checking one module again and again keeps no more types than the last checks use
 -- (nupp.compiler.types.revisions).
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local functionfacts: any = loader("tests.helpers.functionfacts")
 local revisions: any = loader("nupp.compiler.types.revisions")
 

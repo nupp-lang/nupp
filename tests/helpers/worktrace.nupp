@@ -1,5 +1,6 @@
 --[[
 Records the compiler work a test run repeats.
+import nupp.internal.loading
 
 Installed by the runner when NUPP_TEST_WORKTRACE names a directory. Each
 process appends one JSON line per call to the entry points suites reach --
@@ -9,7 +10,7 @@ wall and CPU time, and the case it ran in. Two lines with the same kind and
 key are the same work done twice. Nothing reads these during the run.
 ]]
 
-local loader: any = require
+local loader: any = loading.image
 local legacy: any = loader("tests.helpers.legacymetatables")
 -- Files as Lua handles them, which this module opens and swaps freely.
 local io: any = io

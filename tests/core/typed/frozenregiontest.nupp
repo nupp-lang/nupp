@@ -2,10 +2,11 @@
 -- back with its identity and values, equal graphs written as equal bytes, what
 -- no region can hold, and a region that is not one refused.
 import assert
+import nupp.internal.loading
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
-local loader: any = require
+local loader: any = loading.image
 local frozen: any = loader("nupp.core.bytecode.frozen")
 
 local M = {}

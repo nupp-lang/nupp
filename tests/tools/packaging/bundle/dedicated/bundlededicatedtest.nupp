@@ -1,4 +1,5 @@
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject
@@ -22,7 +23,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/servicejobs.nupp"
         ] = [[
-local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
+import nupp.workers.internal.channeltypes.{Sender, Receiver}
 const heap = table.Array
 
 export function bounceArray(
@@ -76,9 +77,9 @@ end
             "src/nupp/internal/serviceapp.nupp"
         ] = [[
 import nupp.internal.servicejobs
-local channels = require("nupp.runtime.provider.channels") as any
-local provider = require("nupp.runtime.workersprovider").provider as any
-local native = require("nupp.workers.native") as any
+import nupp.runtime.provider.channels
+import nupp.workers.native local provider = require("nupp.runtime.workersprovider").provider as any
+
 local time = require("coroutine")
 import nupp.vm.clock
 
@@ -307,7 +308,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/checkpointjobs.nupp"
         ] = [[
-local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
+import nupp.workers.internal.channeltypes.{Sender, Receiver}
 import nupp.vm.clock
 
 export function waiter(
@@ -415,7 +416,7 @@ import nupp.vm.snapshot
 import nupp.runtime.snapshotchain
 import nupp.runtime.workerlanes
 import nupp.vm.clock
-local cancellation = require("nupp.suspension.cancellation") as any
+import nupp.suspension.cancellation
 
 local progress: any = {ready = false}
 

@@ -1,4 +1,5 @@
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")
@@ -82,7 +83,7 @@ function M.publicNamespacesKeepOneJsonIdentityAndRespectLocalShadowing(): nil
     local result = run(
         "serdetest.publicNamespacesKeepOneJsonIdentityAndRespectLocalShadowing",
         [=[
-local direct = require("serde.json")
+import serde.json local direct = json
 assert(serde.json == direct)
 assert(serde.json.NULL == direct.NULL)
 assert(serde.json.encodevalue == direct.encodevalue)

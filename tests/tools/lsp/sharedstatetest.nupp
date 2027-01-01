@@ -9,8 +9,9 @@
 -- watcher event, as an editor that missed one, or a CLI agent, would leave
 -- them.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fs: any = loader("nupp.compiler.fs")
 local text: any = loader("nupp.tools.lsp.text")
 local shared: any = loader("tests.helpers.sharedclient")
@@ -38,10 +39,7 @@ local LIB = table.concat(
 -- Where `double` is declared in LIB, as an LSP position.
 local LIB_LINE, LIB_CHARACTER = 2, 16
 
-local MAIN = table.concat(
-    {"import lib", "local answer = lib.double(21)", "print(answer + lib.point().x)", "",},
-    "\n"
-)
+local MAIN = table.concat({"import lib", "local answer = lib.double(21)", "print(answer + lib.point().x)", "",}, "\n")
 
 local function project(extra: any): any
     local files = {
@@ -157,7 +155,7 @@ function M.addedDeletedAndRenamedFilesMatchAFreshRun(): nil
     os.remove(dir .. "/extra.nupp")
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "renamed")) ~= "", "a renamed-away module is missing")
 
-    write(dir, "user.nupp", "local extra = require(\"other\")\nprint(extra.value)\n")
+    write(dir, "user.nupp", "import other local extra = other\nprint(extra.value)\n")
     assert.eq(codes(agrees(dir, cli, "user.nupp", nil, nil, "followed")), "", "and found by its new name")
 
     os.remove(dir .. "/other.nupp")

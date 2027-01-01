@@ -2,6 +2,7 @@
 -- VM answers them: a static and a value-form require of it fail under pcall,
 -- so the probe takes its fallback and never reaches the foreign calls behind
 -- it. Each check is a bit of the score.
+import nupp.internal.loading
 local score = 0
 local bit = 1
 
@@ -14,7 +15,7 @@ end
 
 -- hostpid's shape: the value-form require, then declared foreign calls.
 local function pid(): number?
-    local ok, ffi = pcall(require, "ffi")
+    local ok, ffi = pcall(loading.image, "ffi")
     if not ok then
         return nil
     end
@@ -32,7 +33,7 @@ end
 -- triviaarena's shape: a static require inside a protected function.
 local function hasFfi(): boolean
     local found = pcall(function(): any
-        return require("ffi")
+        return loading.image("ffi")
     end)
 
     return found
@@ -42,7 +43,7 @@ do
     check(pid() == nil)
     check(hasFfi() == false)
     local ok, message = pcall(function(): any
-        return require("ffi")
+        return loading.image("ffi")
     end)
     check(not ok and type(message) == "string" and string.find(message as string, "ffi", 1, true) ~= nil)
 end

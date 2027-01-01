@@ -5,7 +5,8 @@
 -- bytes that invocation writes, and every command in the grammar has to have
 -- one, so a command added without a section fails here rather than going
 -- undocumented.
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 
 local cli: any = loader("nupp.tools.cli")
 

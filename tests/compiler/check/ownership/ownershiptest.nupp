@@ -1,8 +1,9 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
-local legacy: any = require("tests.helpers.legacymetatables")
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -1770,7 +1771,7 @@ function M.spansCarryBoundsRootsAndAnAffineWriteExtent(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local text = \"bytes\"",
                 "local whole = spans.fromstring(text)",
                 "local part = whole:slice(2, 4)",
@@ -1792,7 +1793,7 @@ function M.spansPreserveTheCArrayElementType(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local storage = ffi.new<int32[4]>()",
                 "do",
                 "   local view = spans.fromcarray(storage, 4)",
@@ -1811,7 +1812,7 @@ function M.spansExportANameableGenericWithoutTheirRepresentation(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local function first(borrows view: spans.Span<int32>): int32",
                 "   return view[1]",
                 "end",
@@ -1828,7 +1829,7 @@ function M.spansExportANameableGenericWithoutTheirRepresentation(): nil
         codes(
             table.concat(
                 {
-                    "local spans = require(\"bytes.span\")",
+                    "import bytes.span local spans = span",
                     "local storage = ffi.new<int32[4]>()",
                     "local view = spans.fromcarray(storage, 4)",
                     "print(view.pointer)",
@@ -1842,7 +1843,7 @@ function M.spansExportANameableGenericWithoutTheirRepresentation(): nil
 
     assert.eq(
         codes(
-            table.concat({"local spans = require(\"bytes.span\")", "local made = spans.Span()", "print(made)",}, "\n")
+            table.concat({"import bytes.span local spans = span", "local made = spans.Span()", "print(made)",}, "\n")
         ),
         "NUPP2004",
         "the interface has no public representation to construct"
@@ -1853,7 +1854,7 @@ function M.fixedSpansRefineDynamicSpansWithoutLengthChecks(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local function exact(borrows view: spans.FixedSpan<int32, 4>): integer",
                 "   return #view as integer",
                 "end",
@@ -1881,7 +1882,7 @@ function M.fixedSpansRefineDynamicSpansWithoutLengthChecks(): nil
         codes(
             table.concat(
                 {
-                    "local spans = require(\"bytes.span\")",
+                    "import bytes.span local spans = span",
                     "local storage = ffi.new<int32[4]>()",
                     "local view = spans.fromfixedcarray(storage, 3)",
                     "print(#view)",
@@ -1896,7 +1897,7 @@ function M.fixedSpansRefineDynamicSpansWithoutLengthChecks(): nil
     assert.eq(
         codes(
             table.concat(
-                {"local spans = require(\"bytes.span\")", "local record Forged is spans.Span<int32>", "end",},
+                {"import bytes.span local spans = span", "local record Forged is spans.Span<int32>", "end",},
                 "\n"
             )
         ),
@@ -1917,7 +1918,7 @@ function M.spanRefsExposeOnlyTheCapabilityTheirViewOwns(): nil
         table.concat(
             {
                 cdecls,
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local storage = ffi.new<int32[4]>()",
                 "do",
                 "   local view = spans.fromcarray(storage, 4):slice(2, 3)",
@@ -1943,7 +1944,7 @@ function M.spanRefsExposeOnlyTheCapabilityTheirViewOwns(): nil
             table.concat(
                 {
                     cdecls,
-                    "local spans = require(\"bytes.span\")",
+                    "import bytes.span local spans = span",
                     "local storage = ffi.new<int32[4]>()",
                     "local view = spans.fromcarray(storage, 4)",
                     "local pointer, count = view:ref()",
@@ -1962,7 +1963,7 @@ function M.writeSpanDowngradesAndRefsHoldItsExclusiveBarrier(): nil
         codes(
             table.concat(
                 {
-                    "local spans = require(\"bytes.span\")",
+                    "import bytes.span local spans = span",
                     "local storage = ffi.new<int32[4]>()",
                     "local writable = spans.writecarray(storage, 4)",
                     "local pointer, count = writable:ref()",
@@ -1980,7 +1981,7 @@ function M.writeSpanDowngradesAndRefsHoldItsExclusiveBarrier(): nil
         codes(
             table.concat(
                 {
-                    "local spans = require(\"bytes.span\")",
+                    "import bytes.span local spans = span",
                     "local storage = ffi.new<int32[4]>()",
                     "local writable = spans.writecarray(storage, 4)",
                     "local shared = writable:shared()",
@@ -2000,7 +2001,7 @@ function M.writableSlicesAreAffineChildrenOfTheirWriter(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local storage = ffi.new<int32[6]>()",
                 "local writable = spans.writecarray(storage, 6)",
                 "do",
@@ -2027,7 +2028,7 @@ function M.writableSlicesAreAffineChildrenOfTheirWriter(): nil
         codes(
             table.concat(
                 {
-                    "local spans = require(\"bytes.span\")",
+                    "import bytes.span local spans = span",
                     "local storage = ffi.new<int32[4]>()",
                     "local writable = spans.writecarray(storage, 4)",
                     "local child = writable:slice(2, 3)",
@@ -2044,7 +2045,7 @@ function M.writableSlicesAreAffineChildrenOfTheirWriter(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local storage = ffi.new<int32[4]>()",
                 "local writable = spans.writefixedcarray(storage, 4)",
                 "local child: spans.Writable<int32> = writable:slice(2, 3)",
@@ -2061,8 +2062,8 @@ function M.commonSpanRangesBorrowEveryInputWithoutBoxingOrConsumption(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
-                "local indexed = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
+                "import bytes.span local indexed = span",
                 "local inputStorage = ffi.new<int32[4]>()",
                 "local outputStorage = ffi.new<int32[4]>()",
                 "const input = spans.fromfixedcarray(inputStorage, 4)",
@@ -2080,8 +2081,8 @@ function M.commonSpanRangesBorrowEveryInputWithoutBoxingOrConsumption(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
-                "local indexed = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
+                "import bytes.span local indexed = span",
                 "local storage = ffi.new<int32[1]>()",
                 "const view = spans.fromcarray(storage, 1)",
                 "local empty = indexed.range(1, 0, view)",
@@ -2095,7 +2096,7 @@ function M.commonSpanRangesBorrowEveryInputWithoutBoxingOrConsumption(): nil
         codes(
             table.concat(
                 {
-                    "local indexed = require(\"bytes.span\")",
+                    "import bytes.span local indexed = span",
                     "const fake = {count = 4}",
                     "local indices = indexed.range(1, 4, fake)",
                     "print(indices.first)",
@@ -2235,7 +2236,7 @@ end
 
 function M.genericRecordMethodsKeepTheirDeclaredBorrows(): nil
     local prelude = [[
-local spans = require("bytes.span")
+import bytes.span local spans = span
 local record Lender
 end
 
@@ -2255,7 +2256,7 @@ end
 
 function M.aPartitionHeldByNameIsUsedUnderItsParent(): nil
     local prelude = [[
-local spans = require("bytes.span")
+import bytes.span local spans = span
 local storage = ffi.new<int32[8]>()
 local rows = spans.writecarray(storage, 8)
 local halves = rows:splitat(4)
@@ -2274,7 +2275,7 @@ end
 function M.writeSpansProveSiblingPartitionsAndRejectOverlap(): nil
     local prelude = table.concat(
         {
-            "local spans = require(\"bytes.span\")",
+            "import bytes.span local spans = span",
             "local function pair(exclusive a: spans.WriteSpan<int32>, exclusive b: spans.WriteSpan<int32>): nil",
             "   if #a > 0 then a[1] = 1 as int32 end",
             "   if #b > 0 then b[1] = 2 as int32 end",
@@ -2317,7 +2318,7 @@ function M.writeSpansProveSiblingPartitionsAndRejectOverlap(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local storage = ffi.new<int32[2]>()",
                 "local writable = spans.writecarray(storage, 2)",
                 "do",
@@ -2335,7 +2336,7 @@ end
 function M.exclusiveParametersCanBeForwardedWithoutAStoredBorrow(): nil
     local prelude = table.concat(
         {
-            "local spans = require(\"bytes.span\")",
+            "import bytes.span local spans = span",
             "local function inner(exclusive values: spans.WriteSpan<int32>): nil end",
             "local function outer(exclusive values: spans.WriteSpan<int32>): nil",
             "   inner(values)",
@@ -2348,7 +2349,7 @@ function M.exclusiveParametersCanBeForwardedWithoutAStoredBorrow(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local function inner(exclusive values: spans.WriteSpan<int32>): nil end",
                 "local function outer(exclusive values: spans.WriteSpan<int32>): nil",
                 "   local element = values[1]",
@@ -2363,7 +2364,7 @@ function M.exclusiveParametersCanBeForwardedWithoutAStoredBorrow(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local function inspect(borrows values: spans.WriteSpan<int32>): nil end",
                 "local function outer(exclusive values: spans.WriteSpan<int32>): nil",
                 "   local element = values[1]",
@@ -8047,7 +8048,7 @@ function M.aSharedArgumentMayReadThroughItsExclusiveView(): nil
     assertClean(
         table.concat(
             {
-                "local spans = require(\"bytes.span\")",
+                "import bytes.span local spans = span",
                 "local storage = ffi.new<int32[4]>()",
                 "local writable = spans.writecarray(storage, 4)",
                 "do",
@@ -8063,7 +8064,7 @@ function M.aSharedArgumentMayReadThroughItsExclusiveView(): nil
         codes(
             table.concat(
                 {
-                    "local spans = require(\"bytes.span\")",
+                    "import bytes.span local spans = span",
                     "local storage = ffi.new<int32[4]>()",
                     "local writable = spans.writecarray(storage, 4)",
                     "local pointer = writable:ref()",
@@ -8263,7 +8264,7 @@ function M.aChildSpanCannotOutliveItsWriter(): nil
         codes(
             table.concat(
                 {
-                    "local spans = require(\"bytes.span\")",
+                    "import bytes.span local spans = span",
                     "local storage = ffi.new<int32[4]>()",
                     "local child: spans.Writable<int32>",
                     "do",
@@ -8875,7 +8876,7 @@ end
 
 function M.lowercaseQualifiedOwnershipKeepsBorrowProvenanceAndRefusals(): nil
     for _, root in ipairs({"own", "api"}) do
-        local prefix = root == "api" and "local api = require(\"own\")\n" or ""
+        local prefix = root == "api" and "import own local api = own\n" or ""
         local body = RESOURCE
             .. "\n"
             .. [[
@@ -9095,7 +9096,7 @@ end
 
 function M.selfContainedRequirementsSurviveGenericAliases(): nil
     local prefix = [[
-local ownership = require("own")
+import own local ownership = own
 local type Independent<T> = ownership.SelfContained<T>
 local type Installed = Independent<debug.log.Sink>
 local function retain(takes sink: Installed): nil

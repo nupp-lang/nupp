@@ -1,5 +1,6 @@
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+import nupp.internal.loading
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local byteapi: any = loader("bytes")
 
 local state: any = loader("tests.helpers.providerstate")

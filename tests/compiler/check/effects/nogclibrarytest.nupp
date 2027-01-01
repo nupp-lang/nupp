@@ -7,9 +7,10 @@
 -- function, and the arguments it may grow. Write it again with
 --
 --     NUPP_NOGC_LIBRARY_WRITE=1 ./bin/nupp test nogclibrarytest
+import nupp.internal.loading
 local M = {}
 
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
 local environment: any = loader("nupp.compiler.project.env")

@@ -2,8 +2,9 @@
 -- mistake was written, and which file names a package root.
 import compiler.filepath
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fs: any = loader("nupp.compiler.fs")
 local editionmigrate: any = loader("nupp.tools.editionmigrate")
 local incli: any = loader("tests.helpers.incli")

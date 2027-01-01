@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")
 local check: any = loader("tests.helpers.fragment")
@@ -153,7 +154,7 @@ function M.aCommonRangeRelatesSoAAndContiguousViews(): nil
     local value, parsed, name, path = runs(
         PRELUDE
         .. [[
-local indexed = require("bytes.span")
+import bytes.span local indexed = span
 const storage = carray(Particle, 3)
 storage[0].x = 2
 storage[1].x = 4

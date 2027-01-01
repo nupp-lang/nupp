@@ -1,8 +1,9 @@
 -- Table-driven capability laundering matrix. Each row is a language transport, not a
 -- diagnostic spelling: accepted rows must keep the obligation usable exactly once;
 -- rejected rows must stop weakening at the first unsafe boundary.
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+import nupp.internal.loading
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -208,7 +209,7 @@ function M.emptyFactsPreserveOwnershipQualifiers(): nil
 end
 
 local BATCH_LOANS = [[
-local spans = require("bytes.span")
+import bytes.span local spans = span
 
 local interface Ticket
     join: function(takes self: Ticket): integer

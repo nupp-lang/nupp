@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local places: any = loader("tests.helpers.places")
 -- S1: `@nosuspend` regions.
 --
@@ -138,7 +139,7 @@ function M.reachesAcrossAModuleBoundary(): nil
     -- seen its body.
     local refusals = diagnose(
         table.concat(
-            {"local B = require(\"fixtures.effects\")", "@nosuspend do", "    B.safe()", "    B.waits()", "end",},
+            {"import fixtures.effects local B = effects", "@nosuspend do", "    B.safe()", "    B.waits()", "end",},
             "\n"
         )
     )
@@ -547,7 +548,7 @@ end
 function M.aHandleRegionInstallsAndRestores(): nil
     local src = table.concat(
         {
-            "local s = require(\"nupp.suspension\")",
+            "import nupp.suspension local s = suspension",
             "local h = {park = function() end}",
             "local before = s.handled()",
             "local inside = false",

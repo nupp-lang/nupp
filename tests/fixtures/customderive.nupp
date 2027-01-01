@@ -1,8 +1,9 @@
 -- A derive is an ordinary exported comptime function. It inspects the record
 -- being declared and returns checked recipes for the members it wants to add.
 import types.derive
+import nupp.internal.loading
 
-const types2 = require("types")
+const types2 = loading.image("types")
 
 local labels = {}
 

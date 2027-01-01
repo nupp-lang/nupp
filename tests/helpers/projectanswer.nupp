@@ -3,8 +3,9 @@ Runs the program a project fixture builds, apart from the fixture itself: this
 starts the built binary, which is the one start the project suites that only
 build and inspect do not need.
 ]]
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.projectfixture")
 local process: any = loader("nupp.compiler.process")
 

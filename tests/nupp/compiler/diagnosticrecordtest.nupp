@@ -1,8 +1,9 @@
 -- One record holds what the compiler says about a program: byte offsets, and no
 -- line or column. Whoever prints it works those out from the source.
 import nupp.compiler
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Their types are known, which named arguments need.
 local testAssert: any = loader("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")

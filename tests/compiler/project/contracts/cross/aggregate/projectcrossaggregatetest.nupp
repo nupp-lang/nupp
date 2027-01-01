@@ -2,8 +2,9 @@
 -- reports every one, so the refusal of each is reported per platform and the
 -- aggregate fails without writing an output for any of them.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.projectfixture")
 local cross: any = loader("tests.helpers.crossproject")
 local M = {}

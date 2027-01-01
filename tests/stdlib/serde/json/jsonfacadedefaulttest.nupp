@@ -7,8 +7,9 @@
 -- `package.loaded` entries other suites in the same worker are holding, and a
 -- second copy of a provider is its own source of confusion.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local NUPP: string = loader("tests.helpers.nuppcommand").command
 local M = {}
 
@@ -30,10 +31,10 @@ end
 function M.valueBuildingWithoutByteViewsDoesNotLoadStorage(): nil
     local output = runScript(
         [[
-        package.preload["nupp.mem.span"] = function()
+        import serde.valuebuilder package.preload["nupp.mem.span"] = function()
             error("valuebuilder loaded spans before a byte view was requested")
         end
-        local builder = require("serde.valuebuilder")
+        local builder = valuebuilder
         assert(builder.len("hello") == 5)
         print("done")
     ]]

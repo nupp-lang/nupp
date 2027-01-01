@@ -1,6 +1,7 @@
 -- The checked C declarations of the compression and crypto codecs, laid out
 -- for aarch64-apple-darwin, against the sizes and offsets measured there.
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local fs: any = loader("nupp.compiler.fs")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("nupp.compiler.check")

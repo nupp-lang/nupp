@@ -2,10 +2,11 @@
 -- (nupp.build.declarations.builders), and the walk that calls them
 -- (nupp.core.optimize.construct): one builder call for each instruction.
 import assert
+import nupp.internal.loading
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.
-local loader: any = require
+local loader: any = loading.image
 local addresses: any = loader("nupp.core.optimize.addresses")
 local arithmetic: any = loader("nupp.core.optimize.arithmetic")
 local boundscheck: any = loader("nupp.core.optimize.boundscheck")

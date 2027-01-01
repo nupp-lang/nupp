@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local paths: any = loader("tests.helpers.paths")
 local json: any = loader("serde.json")
 local validator = dofile(paths.absoluteTests .. "/core/guests/selfbuildoutput.nupp")

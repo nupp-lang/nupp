@@ -2,9 +2,10 @@
 -- command, and inspect the artifacts rather than reaching into its implementation.
 import compiler.filepath
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local json: any = loader("testjson")
 local highlight: any = loader("nupp.tools.doc.internal.highlight")
 local M = {}

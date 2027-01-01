@@ -5,7 +5,8 @@
 -- place of its own entry module; one that does not, as the first case's, runs
 -- its entry module again, which tells the two apart by whether it has a
 -- request.
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject

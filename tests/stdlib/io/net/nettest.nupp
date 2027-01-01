@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- The platform-neutral socket state machine.
 --
 -- Driven by a fake backend, on purpose: what is checked here is the policy above

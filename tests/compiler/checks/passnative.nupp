@@ -8,8 +8,9 @@ and stores the answer and the memory as the run left it in the output.
 ]]
 import tests.compiler.checks.passgraphs
 import tests.compiler.checks.passgraphs.{Outcome}
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local arm: any = loader("nupp.compiler.backend.arm64.encode")
 local code: any = loader("nupp.compiler.backend.x64.code")
 local entry: any = loader("nupp.compiler.backend.x64.entry")

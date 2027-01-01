@@ -1,6 +1,7 @@
 --[[Repository paths, independent of a suite's subject directory.]]
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fs: any = loader("nupp.compiler.fs")
 local source: string = debug.getinfo(1, "S").source:gsub("^@", ""):gsub("\\", "/")
 

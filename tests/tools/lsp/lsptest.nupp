@@ -1,7 +1,8 @@
 -- Exercises framed JSON-RPC against LSP sessions and the stdio server.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local json: any = loader("testjson")
@@ -4260,7 +4261,7 @@ function M.generatedMembersHaveEditorIdentityAndProvenance(): nil
     providerFile:close()
     writeFile(projectDir .. "/deriveeditor.nupp", providerSource)
     local source = [[
-local provider = require("deriveeditor")
+import deriveeditor local provider = deriveeditor
 @derive(types.debug, provider.derive)
 local record Model
     value: integer = 0
@@ -4665,7 +4666,7 @@ function M.codeActionAddsTheMissingRequire(): nil
         .. "function mathutil.double(v: number): number return v * 2 end\n"
         .. "return mathutil\n"
     )
-    local source = "--- Uses the math helpers.\nlocal helper = require(\"lib.mathutil\")\n\n"
+    local source = "--- Uses the math helpers.\nimport lib.mathutil local helper = mathutil\n\n"
         .. "local a: number = mathutil.double(21)\nreturn a, helper\n"
     local actions, _, rewritten, diagnostics = codeActionSession(
         projectDir,
@@ -4680,7 +4681,7 @@ function M.codeActionAddsTheMissingRequire(): nil
     assert(actions[1].diagnostics[1].code == "NUPP2120", "the fix carries the diagnostic it discharges")
     assertContains(
         rewritten,
-        "import lib.mathutil\n\nlocal helper = require(\"lib.mathutil\")",
+        "import lib.mathutil\n\nimport lib.mathutil local helper = mathutil",
         "the import stands above the statements already there"
     )
     assert(rewritten:match("^%-%-%- Uses the math helpers%."), "the header comment still opens the file")
@@ -4695,7 +4696,7 @@ function M.codeActionQualifiesATypeThroughItsModule(): nil
         projectDir .. "/shapes.nupp",
         "local shapes = {}\n\nrecord shapes.Point\n    x: number\nend\n\n" .. "return shapes\n"
     )
-    local source = "local geometry = require(\"shapes\")\n\n" .. "local p: Point?\nreturn geometry, p\n"
+    local source = "import shapes local geometry = shapes\n\n" .. "local p: Point?\nreturn geometry, p\n"
     local actions, _, rewritten, diagnostics = codeActionSession(
         projectDir,
         "use.nupp",

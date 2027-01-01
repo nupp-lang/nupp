@@ -342,7 +342,7 @@ end
 function M.aModuleAliasResolvesTypes(): nil
     local src = table.concat(
         {
-            "local L = require(\"nupp.compiler.syntax.lexer\")",
+            "import nupp.compiler.syntax.lexer local L = lexer",
             "local function kindOf(t: L.Token): string",
             "    return t.kind",
             "end",

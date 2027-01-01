@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- `types.layoutof(T)`, run rather than read.
 --
 -- Every number it reports is the build target's. The shapes below use only
@@ -52,13 +53,13 @@ local M = {}
 function M.descriptorTypesUseTheirOwningNamespaces(): nil
     local value = runs(
         [[
-local struct NamespacedLayout
+import os.{DateFields} import assert.{Assertion} import io.{File} import types.{Layout} local struct NamespacedLayout
     x: float
 end
-const {type Layout} = require("types")
-const {type File} = require("io")
-const {type Assertion} = require("assert")
-const {type DateFields} = require("os")
+
+
+
+
 local layout: types.Layout = types.layoutof(NamespacedLayout)
 local imported: Layout = layout
 local importedField: Layout.Field = imported.fields[1]

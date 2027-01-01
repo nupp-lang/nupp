@@ -1,8 +1,9 @@
 -- What a derive emits: the exact runtime feature manifest it records, and a
 -- runtime kept apart from the program's own first line.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.derive")
 local M = {}
 

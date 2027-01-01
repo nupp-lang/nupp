@@ -1,8 +1,9 @@
 import bytes.span
 import assert
 import bytes.{CompressionWriterOptions}
+import nupp.internal.loading
 
-local byteapi = require("bytes")
+local byteapi = loading.image("bytes")
 local M = {}
 
 local function writerOptions(name: string, workspace: integer?): CompressionWriterOptions

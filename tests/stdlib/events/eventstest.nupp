@@ -2,7 +2,8 @@
 import assert
 
 import events
-local {type Pool} = require("table")
+import table.{Pool}
+
 const Pool = table.Pool
 
 local M = {}

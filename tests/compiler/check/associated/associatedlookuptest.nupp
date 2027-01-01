@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- The one semantic answer about a projection.
 --
 -- Requirements carry identity because a name cannot tell "one contract reached

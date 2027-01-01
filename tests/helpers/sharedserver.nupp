@@ -43,8 +43,9 @@ and edits at the points it offers (`Host.pump`) without a second thread.
 import compiler.filepath
 
 import serde.json
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local fs: any = loader("nupp.compiler.fs")
 local lsp: any = loader("nupp.tools.lsp")
 local transport: any = loader("nupp.tools.lsp.transport")

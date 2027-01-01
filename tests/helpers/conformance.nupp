@@ -20,6 +20,7 @@ Programs are compiled and run by the compiler the running core carries,
 reached by name so that checking a suite does not check the compiler.
 ]]
 import assert
+import nupp.internal.loading
 
 --- What a case may say beside its body.
 export type Options = {
@@ -164,7 +165,7 @@ local serial: integer = 0
 
 --- A compiler module the running core carries, by name.
 local function carried(name: string): any
-    local loader: any = require
+    local loader: any = loading.image
 
     return loader(name)
 end

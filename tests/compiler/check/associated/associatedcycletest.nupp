@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Cycles and refinement compatibility.
 --
 -- A cycle left alone stays an opaque projection, and an opaque projection fits its

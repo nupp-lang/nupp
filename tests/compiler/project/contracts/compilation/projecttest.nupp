@@ -1,4 +1,5 @@
-local loader: any = require
+import nupp.internal.loading
+local loader: any = loading.image
 local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
@@ -106,7 +107,7 @@ return {
          {source = "src/schema.nupp", output = "app/data/schema.nupp"}}},
 }
 ]],
-        ["src/app/main.nupp"] = "local lib = require(\"lib.util\")\nreturn lib\n",
+        ["src/app/main.nupp"] = "import lib.util local lib = util\nreturn lib\n",
         ["src/lib/util.nupp"] = "return { answer = 42 }\n",
         ["src/app/data.json"] = "{}\n",
         ["src/schema.nupp"] = "return { version = 1 }\n",

@@ -2,8 +2,9 @@
 -- and paths), over reports written by hand.
 import assert
 import tests.helpers.failurereports
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local paths: any = loader("nupp.tools.debug.paths")
 local reports: any = loader("nupp.tools.debug.report")
 local view: any = loader("nupp.tools.debug.view")

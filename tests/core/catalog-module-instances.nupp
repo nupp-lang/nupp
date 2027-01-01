@@ -4,6 +4,7 @@
 -- for an ordinary module and for a core call module alike, honors its
 -- checked record and positions its errors in its own source.
 import nupp.runtime.luaload
+import nupp.internal.loading
 
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-instance-module.chunk"
 
@@ -13,7 +14,7 @@ end
 
 -- The program's own require, as a value: what it answers for a core call
 -- module is that module's operations as values.
-const globalRequire: any = require
+const globalRequire: any = loading.image
 
 -- An environment whose require answers `stands` by name, else what the
 -- program's require does, and records each name it was asked for.

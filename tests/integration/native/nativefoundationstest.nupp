@@ -2,8 +2,9 @@
 -- system-shaped source exercises every independent foundation and answers
 -- what it computed.
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local parser: any = loader("nupp.compiler.syntax.parser")
 local fragment: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")

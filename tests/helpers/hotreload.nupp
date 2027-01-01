@@ -4,9 +4,10 @@ Hot-reload cases' projects, sessions and watching runs. A case wrapped by
 restores the core compiler's environment and removes the projects it made.
 ]]
 import assert
+import nupp.internal.loading
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = loading.image
+local legacy: any = loading.image("tests.helpers.legacymetatables")
 local fs: any = loader("nupp.compiler.fs")
 local hotSession: any = loader("nupp.tools.hotsession")
 local compiler: any = loader("nupp.compiler.vm.corechunk")

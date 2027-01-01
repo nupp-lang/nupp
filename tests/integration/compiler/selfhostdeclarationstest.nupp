@@ -6,8 +6,9 @@
 import tests.helpers.selfhostcheck
 
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local HERE: any = loader("tests.helpers.paths").tests
@@ -300,7 +301,7 @@ function M.moduleFunctionsAreHoisted(): nil
         selfhostcheck.diagsOf(
             table.concat(
                 {
-                    "local T = require(\"nupp.compiler.types\")",
+                    "import nupp.compiler.types local T = types",
                     "local type Type = T.Type",
                     "local m = {}",
                     "function m.first(value: Type): Type",

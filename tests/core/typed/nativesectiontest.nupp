@@ -7,8 +7,9 @@ import tests.helpers.typedchunks
 import tests.helpers.tempproject
 
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 local bytecode: any = loader("nupp.core.optimize.source")
 local commands: any = loader("tests.helpers.incli")
 local construct: any = loader("nupp.core.optimize.construct")
@@ -340,7 +341,7 @@ function M.aProgramRunsTheCodeItsImageCarries(): nil
     if functionsOf(SOURCE) == nil then
         return
     end
-    local source = "local calls = require(\"nupp.runtime.codecalls\")\n" .. SOURCE:gsub(
+    local source = "import nupp.runtime.codecalls local calls = codecalls\n" .. SOURCE:gsub(
         "return %(\"(.-)\"%)(.-)\n$",
         "print((\"%1\")%2)\n"
     ) .. "print(\"carried\", calls.compiled())\n"

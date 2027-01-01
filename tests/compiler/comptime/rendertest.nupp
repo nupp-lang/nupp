@@ -1,6 +1,7 @@
 import assert
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- A body rendered to run while a program is compiled keeps all of what it says.
 --
 -- A sample holds each kind of statement and expression the parser makes. What

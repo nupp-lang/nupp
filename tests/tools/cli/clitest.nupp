@@ -1,7 +1,8 @@
 -- The derived command registry and shared terminal policy.
 import compiler.filepath
+import nupp.internal.loading
 
-local loader: any = require
+local loader: any = loading.image
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 const terminal = loader("io.cli")
@@ -879,7 +880,7 @@ function M.runGivesTheProgramItsOwnArgTable(): nil
         [
             "v.nupp"
         ] = "local args = io.cli.args\n"
-        .. "local library = require(\"io.cli\")\n"
+        .. "import io.cli local library = cli\n"
         .. "assert(library.args == args and library ~= args)\n"
         .. "import later\n"
         .. "assert(require(\"io.cli\").args == args)\n"
