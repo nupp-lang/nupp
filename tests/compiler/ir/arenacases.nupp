@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.declarationprefix
 import compiler.edit.evaluator
 import compiler.edit.ir
 import compiler.edit.signaturetypes
@@ -82,13 +83,71 @@ local function columns(): nil
     workspace.close(work)
 end
 
-local function signatures(): nil
-    local root = "compiler.edit.signaturetypes"
+local function grammar(root: string): ({source.Declaration}, control.Graph)
     local declarations = modules.resolve(root, realmodules.capture(root))
-    local classify = ir.check(declarations[1].source, declarations[1], {})
-    local label = ir.check(declarations[3].source, declarations[3], {})
     local step = sourcegraph.lower(declarations[2], {})
     control.verify(step, {})
+
+    return declarations, step
+end
+
+local function prefixes(): nil
+    local declarations, step = grammar("compiler.edit.declarationprefix")
+    local classify = ir.check(declarations[1].source, declarations[1], {})
+
+    local function read(state: integer, word: string): integer
+        local code = ir.evaluateOptionalText(classify, word)
+        assert(code == declarationprefix.classify(word))
+        local result, failure = evaluator.evaluate(step, state, code or 0, unexpected)
+        assert(failure == 0 and result == declarationprefix.step(state, code or 0))
+
+        return result
+    end
+
+    local public = read(0, "export")
+    local marker = read(0, "@")
+    local noraise = read(marker, "noraise")
+    local both = read(noraise, "export")
+    assert(public == declarationprefix.PUBLIC and noraise == declarationprefix.NORAISE)
+    assert(both == read(read(public, "@"), "noraise") and both == public | noraise)
+    assert(read(both, "function") == both and read(public, "local") == public)
+    assert(read(public, "const") == public | declarationprefix.CONSTANT)
+    assert(read(noraise, "local") == noraise | declarationprefix.LOCAL)
+    assert(read(marker, "private") == declarationprefix.NO_PRIVATE)
+    assert(read(marker, "noraiseX") == declarationprefix.NEED_NORAISE)
+    assert(read(0, "export\0") == declarationprefix.NEED_LOCAL)
+
+    local body = "function f(x: i64): i64 return x end"
+    local initial = source.parseModule("@noraise export " .. body)
+    local reordered = source.parseModule("export @noraise " .. body, initial)
+    local hidden = source.parseModule("@noraise local " .. body, reordered)
+    local restored = source.parseModule("export " .. body, hidden)
+    assert(initial.functions[1].noraise and initial.functions[1].public)
+    assert(reordered.functions[1].noraise and reordered.functions[1].public)
+    assert(hidden.functions[1].noraise and not hidden.functions[1].public)
+    assert(not restored.functions[1].noraise and restored.functions[1].public)
+    local constants = source.parseModule("const one = 1 export const two: i64 = 2")
+    assert(not constants.constants[1].public and constants.constants[2].public)
+
+    local function reject(text: string, message: string): nil
+        local reason = assert.raises(function()
+            source.parseModule(text)
+        end)
+        assert(tostring(reason):find(message, 1, true), tostring(reason))
+    end
+
+    reject("export @private " .. body, "1:9: @private does not exist in Nupp")
+    reject("@noraise @noraise local " .. body, "1:10: expected 'local', got '@'")
+    reject("@noraise const one = 1", "1:1: expected @noraise on a function")
+    reject("export local " .. body, "1:8: expected 'function', got 'local'")
+    reject("string.pack()", "1:1: string.pack does not exist in Nupp")
+    reject("local m = require()", "1:11: require does not exist in Nupp")
+end
+
+local function signatures(): nil
+    local declarations, step = grammar("compiler.edit.signaturetypes")
+    local classify = ir.check(declarations[1].source, declarations[1], {})
+    local label = ir.check(declarations[3].source, declarations[3], {})
 
     for _, word in ipairs({"Array", "<", ">", ",", "i64", ")"}) do
         local code = assert(ir.evaluateOptionalText(classify, word))
@@ -387,6 +446,7 @@ end
 
 export function adoption(): nil
     columns()
+    prefixes()
     signatures()
     nameIds()
     scanners()
