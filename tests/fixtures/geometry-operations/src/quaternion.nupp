@@ -29,7 +29,9 @@ local function binary32Quaternions(): nil
 
     const axis = Vec(0, 0, 1)
     const turn = Q.axisAngle(axis, math.pi / 2)
-    assert(math.abs(turn.z - math.sqrt(0.5)) < 0.000002 and math.abs(turn.w - math.sqrt(0.5)) < 0.000002)
+    assert(
+        math.abs((turn.z as f64) - math.sqrt(0.5)) < 0.000002 and math.abs((turn.w as f64) - math.sqrt(0.5)) < 0.000002
+    )
     Q.axisAngleInto(out, axis, math.pi / 2)
     assert(out.z == turn.z and out.w == turn.w)
     const measuredAxis, angle = Q.toAxisAngle(turn)
@@ -47,12 +49,12 @@ local function binary32Quaternions(): nil
     Q.nlerpInto(out, identity, turn, 0.5)
     assert(out.z == midpoint.z and out.w == midpoint.w)
     const halfway = Q.rotate(midpoint, x)
-    assert(math.abs(halfway.x - math.sqrt(0.5)) < 0.000002)
+    assert(math.abs((halfway.x as f64) - math.sqrt(0.5)) < 0.000002)
     const quarter = Q.slerp(identity, turn, 0.25)
     Q.slerpInto(out, identity, turn, 0.25)
     assert(out.z == quarter.z and out.w == quarter.w)
     const oneEighthTurn = Q.rotate(quarter, x)
-    assert(math.abs(oneEighthTurn.y - math.sin(math.pi / 8)) < 0.000002)
+    assert(math.abs((oneEighthTurn.y as f64) - math.sin(math.pi / 8)) < 0.000002)
     const opposite = Q(-turn.x, -turn.y, -turn.z, -turn.w)
     const shortest = Q.slerp(turn, opposite, 0.5)
     assert(math.abs(shortest.z - turn.z) < 0.000002 and math.abs(shortest.w - turn.w) < 0.000002)

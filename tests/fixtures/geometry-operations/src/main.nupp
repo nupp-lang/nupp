@@ -8,15 +8,15 @@ import bounds
 
 assert(geometry.f32 == f32 and geometry.f64 == f64)
 
-local function equal2(borrows v: f32.Vec2 | f64.Vec2, x: number, y: number): nil
+local function equal2(borrows v: f32.Vec2 | f64.Vec2, x: f64, y: f64): nil
     assert(v.x == x and v.y == y)
 end
 
-local function equal3(borrows v: f32.Vec3 | f64.Vec3, x: number, y: number, z: number): nil
+local function equal3(borrows v: f32.Vec3 | f64.Vec3, x: f64, y: f64, z: f64): nil
     assert(v.x == x and v.y == y and v.z == z)
 end
 
-local function equal4(borrows v: f32.Vec4 | f64.Vec4, x: number, y: number, z: number, w: number): nil
+local function equal4(borrows v: f32.Vec4 | f64.Vec4, x: f64, y: f64, z: f64, w: f64): nil
     assert(v.x == x and v.y == y and v.z == z and v.w == w)
 end
 
@@ -333,16 +333,16 @@ local function precisionAndExceptionalInputs(): nil
     local out32 = f32.Vec2(7, 8)
     local out64 = f64.Vec2(7, 8)
     const nan = 0.0 / 0.0
-    assert(not f32.Vec2.tryNormalizeInto(out32, f32.Vec2(0, math.huge)))
+    assert(not f32.Vec2.tryNormalizeInto(out32, f32.Vec2(0, math.f32.narrow(math.huge))))
     assert(not f64.Vec2.tryNormalizeInto(out64, f64.Vec2(nan, 1)))
     equal2(out32, 7, 8)
     equal2(out64, 7, 8)
-    assert(f32.Vec2.length(f32.Vec2(0, math.huge)) == math.huge)
+    assert(f32.Vec2.length(f32.Vec2(0, math.f32.narrow(math.huge))) == math.huge)
     const nanLength = f64.Vec2.length(f64.Vec2(nan, 1))
     assert(nanLength ~= nanLength)
 
     const origin = f32.Vec2(-0.0, 2)
-    const endpoint = f32.Vec2(math.huge, 4)
+    const endpoint = f32.Vec2(math.f32.narrow(math.huge), 4)
     const start = f32.Vec2.lerp(origin, endpoint, 0)
     assert(math.f32.tobits(start.x) == math.u32.wrap(2147483648))
     equal2(f32.Vec2.lerp(origin, endpoint, 1), math.huge, 4)
