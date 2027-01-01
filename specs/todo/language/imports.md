@@ -180,7 +180,7 @@ the other module declares with `export function`. A module in a cycle
 publishes those as it starts, before it loads anything, so the copy holds the
 function whichever module was entered first.
 
-```nupp
+```nupp:fragment
 -- statements.nupp
 import expressions
 
