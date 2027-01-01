@@ -1,0 +1,9 @@
+-- Status words shared by the task driver and its native helpers.
+export const INITIAL: integer = 0
+export const WAITING: integer = 1
+export const DONE: integer = 2
+export const OVERFLOW: integer = 3
+export const CANCELLED: integer = 4
+export const BOUNDS: integer = 5
+export const ASSERTION: integer = 6
+export const ALLOCATION: integer = 7

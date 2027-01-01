@@ -961,8 +961,9 @@ export function object(
         free = arm and arrayruntime.armRelease(count) or arrayruntime.x64Release(count)
         local reserve: integer, sha: integer = 0, 0
         if digest then
-            local stub
-            stub, reserve, sha = digestruntime.prefix(target)
+            local stub = arm and digestruntime.arm(frame.ARRAY_RESULT) or digestruntime.x64(frame.ARRAY_RESULT)
+            reserve = arm and digestruntime.ARM_ALLOC or digestruntime.X64_ALLOC
+            sha = arm and digestruntime.ARM_SHA or digestruntime.X64_SHA
             prefix = stub .. prefix
             alloc += #stub
             free += #stub

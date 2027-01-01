@@ -1,0 +1,67 @@
+import bench.realmodules
+import compiler.edit.arrayabi
+import compiler.edit.digestruntime
+import compiler.edit.evaluator
+import compiler.edit.frame
+import compiler.edit.native
+import compiler.edit.seedpad
+import compiler.edit.storage
+import tests.compiler.ir.instructiongraphs
+
+export const ROOT = "compiler.edit.digestruntime"
+
+-- Freeze the original call sites, descriptor stores and failure branches
+-- independently of both the new encoder and the Mach-O linker.
+export function expected(target: native.Target): string
+    local hex: string = ""
+    if target == "arm64" then
+        hex = "fd7bbda9fd030091e00701a9e21300f929fc60d33f0100f1010300540000e0d2"
+            .. "010480d200000094e21340f91f0000f180020054290080d2402400f9492800f9"
+            .. "e20300aae00741a900000094e21340f9492440f91f0009ebc1000054000480d2"
+            .. "410080d2408003a95f1000f90b00001440e00091a3000094c10080d202000014"
+            .. "e10080d20000e0d25ffc03a95ffc04a9290080d2491000f9400c00f9410000f9"
+            .. "fd7bc3a8c0035fd6"
+    else
+        hex = "5257564889f048c1e8200f8571000000bf00000000be20000000e80000000048"
+            .. "8b5424104885c00f845e0000004889424848c74250010000004889c2488b3424"
+            .. "488b7c2408e800000000488b542410483b42480f851f000000b820000000be02"
+            .. "000000488942384889424048c7422000000000e935000000488d7a38e87f0200"
+            .. "00be06000000e905000000be07000000b8000000004889423848894240488942"
+            .. "484889425048c7422001000000488942184889324883c418c3"
+    end
+
+    return seedpad.pad(instructiongraphs.decode(hex), 256)
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function verify(target: native.Target, limit: integer): nil
+    local arm = target == "arm64"
+    local graphs = instructiongraphs.lower(ROOT, realmodules.capture(ROOT))
+    local graph = assert(graphs[ROOT .. (arm and ".arm" or ".x64")])
+    local bytes_ = expected(target)
+    assert(#bytes_ == arrayabi.PUSH - arrayabi.DIGEST)
+    for _, slot in ipairs({frame.ARRAY_RESULT, limit, limit + 1, -1}) do
+        local output, site = evaluator.evaluateArray(graph, slot, 0, unexpected, nil, graphs)
+        if slot < 0 or slot > limit then
+            assert(site > 0 and #output == 0)
+        else
+            local direct = arm and digestruntime.arm(slot) or digestruntime.x64(slot)
+            assert(site == 0 and storage.pack(output) == direct)
+            if slot == frame.ARRAY_RESULT then
+                assert(direct == bytes_)
+            else
+                assert(direct ~= bytes_)
+            end
+        end
+    end
+end
+
+export function adoption(): nil
+    assert(digestruntime.ARM_ALLOC == 36 and digestruntime.ARM_SHA == 72)
+    assert(digestruntime.X64_ALLOC == 27 and digestruntime.X64_SHA == 70)
+    verify("arm64", 61)
+    verify("x86_64", 12)
+end
