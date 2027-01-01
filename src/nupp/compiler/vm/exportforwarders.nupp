@@ -10,6 +10,7 @@ before then, as main's forwarder does.
 import nupp.compiler.vm.forwardedexports
 import nupp.compiler.vm.taggedvalues
 import nupp.compiler.vm.graphcalls
+import nupp.compiler.vm.corelibrary
 
 local need = taggedvalues.need
 
@@ -30,15 +31,31 @@ export function publish(ctx: any): integer?
     forwardedexports.verify(p, plan)
     need(ctx.exports ~= nil and ctx.forwards == nil, "forwarders need the module's export table")
     local anchor = plan.functions[1].stat
-    local module = ctx.hold(
-        ctx.emit(anchor, "Require", {taggedvalues.pool(ctx, "str", forwardedexports.MODULE)}, "tagged")
-    )
+    -- A chunk carries no checked factory: what the factory module's require
+    -- answers, called through `any`.
+    local loaded: integer
+    if p.chunk then
+        local factories = literal(ctx, anchor, forwardedexports.MODULE)
+        loaded = ctx.emit(anchor, "LibCall", {corelibrary.id("MODULE_REQUIRE"), factories}, "tagged")
+    else
+        loaded = ctx.emit(anchor, "Require", {taggedvalues.pool(ctx, "str", forwardedexports.MODULE)}, "tagged")
+    end
+    local module = ctx.hold(loaded)
     local store = ctx.hold(ctx.emit(anchor, "NewTable", {}, "tagged"))
+    -- The module's name, under the one key no function has, for the refusal of a
+    -- call made before the function's statement has run.
+    ctx.emit(
+        anchor,
+        "SetIdx",
+        {ctx.readHeld(store), literal(ctx, anchor, ""), literal(ctx, anchor, ctx.fn.scope.name)},
+        nil
+    )
     for _, item in ipairs(plan.functions) do
         local name = ctx.hold(literal(ctx, item.stat, item.text))
-        local member = literal(ctx, item.stat, item.target.name)
+        local member = literal(ctx, item.stat, item.member)
         local callee = ctx.emit(item.stat, "GetIdx", {ctx.readHeld(module), member}, "tagged")
-        local contract = graphcalls.invokeContract(item.target, item.call)
+        local contract = p.chunk and graphcalls.dynamicInvokeContract(item.call, 1)
+            or graphcalls.invokeContract(item.target, item.call)
         local forwarder = taggedvalues.landed(
             ctx,
             item.stat,

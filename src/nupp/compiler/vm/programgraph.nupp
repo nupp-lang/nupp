@@ -3302,12 +3302,26 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     -- as a forwarder as it starts, as main does: one checked factory call per
     -- function, from one hidden load of the factory's module.
     local cyclic = forwardedexports.cyclic(modules)
+    -- A module compiled alone is not seen with the modules that load it back: its
+    -- check says whether the project has such a cycle (check.imports.sweep).
+    if p.chunkModule then
+        for _, module in ipairs(p.modules) do
+            local root = module.parsed.root
+            if not p.stubs[module.name] and root.loadingCycleMember and #forwardedexports.functions(root) > 0 then
+                cyclic[module.name] = true
+            end
+        end
+    end
     p.cyclic = cyclic
     for _, module in ipairs(p.modules) do
         -- A stub's forwarders are in the piece kept for it.
         if cyclic[module.name] and not p.stubs[module.name] then
             local chunk = p.owners[module.chunk + 1]
-            local factory = need(moduleNames[forwardedexports.MODULE], "export forwarding module is missing")
+            -- A chunk carries no checked factory: it calls what the factory module's
+            -- require answers (nupp.compiler.vm.exportforwarders).
+            local factory = not p.chunk
+                and need(moduleNames[forwardedexports.MODULE], "export forwarding module is missing")
+                or nil
             local plan = forwardedexports.prepare(p, chunk)
             p.forwards[chunk.id] = plan
             for _, item in ipairs(plan.functions) do
@@ -3315,18 +3329,20 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     id = #p.calls,
                     owner = chunk.id,
                     node = item.call,
-                    definition = item.target.definition,
+                    definition = item.target and item.target.definition,
                     forward = plan
                 }
                 p.calls[#p.calls + 1], p.callByNode[item.call] = site, site
             end
-            local load = {
-                kind = "qualifiedLoad",
-                qualifiedModule = forwardedexports.MODULE,
-                cst.firstToken(plan.functions[1].stat)
-            }
-            plan.loader = qualifiedload(chunk, factory, load)
-            plan.loader.forward = plan
+            if factory ~= nil then
+                local load = {
+                    kind = "qualifiedLoad",
+                    qualifiedModule = forwardedexports.MODULE,
+                    cst.firstToken(plan.functions[1].stat)
+                }
+                plan.loader = qualifiedload(chunk, factory, load)
+                plan.loader.forward = plan
+            end
         end
     end
     -- Capture ownership mode is independent of its transported representation.
