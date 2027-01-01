@@ -78,6 +78,21 @@ local function exercise(graphs: Graphs): nil
     find("i")
     put("i", 11)
     assert(cells[1] == 2)
+
+    -- Eight bytes fill the cached word exactly. A ninth byte makes
+    -- the suffix insufficient, even with a matching hash and length.
+    cells, expected, values = {}, {}, {}
+    put("12345678", 1)
+    assert(cells[16] == 0x3132333435363738)
+    cells, expected, values = {}, {}, {}
+    put("a12345678", 2)
+    local probe: {integer} = {}
+    textmap.put("i12345678", probe, 3)
+    assert(cells[13] & 7 == probe[13] & 7)
+    cells[13], expected[13] = probe[13], probe[13]
+    find("i12345678")
+    put("i12345678", 3)
+    assert(cells[1] == 2)
 end
 
 export function adoption(): nil
