@@ -161,13 +161,44 @@ function M.valueWords(): nil
     error("expected masking operation")
 end
 
+-- A count the compiler cannot bound is checked where it runs: 64 or
+-- more gives 0 and a negative count fails.
+function M.dynamicShiftCounts(): nil
+    local all: integer = -1
+    for _, x in ipairs({0, 1, 3, -1, math.mininteger, math.maxinteger}) do
+        for count = 0, 63 do
+            expect("x << y", x, count, x << count)
+            expect("x >> y", x, count, x >> count)
+        end
+        for _, count in ipairs({64, 65, 127, 128, 4096, math.maxinteger}) do
+            expect("x << y", x, count, 0)
+            expect("x >> y", x, count, 0)
+        end
+        expect("x << 64", x, 0, 0)
+        expect("x >> 64", x, 0, 0)
+        expect("x >> 1000", x, 0, 0)
+        expect("(x >> y) | (x << y)", x, 64, 0)
+        for _, count in ipairs({-1, -64, math.mininteger}) do
+            for _, text in ipairs({"x << y", "x >> y"}) do
+                local _, site = evaluator.evaluate(expression(text), x, count, unexpected)
+                assert(site ~= 0, text)
+            end
+        end
+    end
+    expect("x >> (y & 63)", all, 64, all)
+    expect("x >> y", all, 63, 1)
+    for _, text in ipairs({"x << y", "x >> y", "x >> 64"}) do
+        local program = "export function f(x: i64, y: i64): i64 return " .. text .. " end"
+        assert(session.compile(program, "arm64", store.new(), nil, true, 1))
+        assert(session.compile(program, "x86_64", store.new(), nil, true, 1))
+    end
+end
+
 function M.invalidShiftsAndMetadata(): nil
     for _, shift in ipairs({" << ", " >> "}) do
-        for _, count in ipairs({"-1", "64", "y"}) do
-            assert.raises(function()
-                expression("x" .. shift .. count)
-            end)
-        end
+        assert.raises(function()
+            expression("x" .. shift .. "-1")
+        end)
         local g = expression("x" .. shift .. "63")
         local ops = g.body.operations
         g.body.numbers[1] = 64
