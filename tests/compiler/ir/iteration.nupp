@@ -1,3 +1,4 @@
+import assert
 -- Range endpoints and array extents are captured once per loop entry.
 import compiler.edit.bounds
 import compiler.edit.control
@@ -129,7 +130,9 @@ export function adoption(): nil
         "for i in range(n, n) do end return n"
     }) do
         local bad = "export function invalid(xs: Array<i64>, n: i64): i64 " .. body .. " end"
-        assert(not pcall(workspace.edit, work, ROOT, bad))
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == revision)
     end
     local delta = assert(workspace.edit(work, ROOT, (PROGRAM:gsub("range%(n%)", "range(n + 1)", 1))))

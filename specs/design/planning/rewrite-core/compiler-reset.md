@@ -87,6 +87,15 @@ differential tests only where the semantics still agree. When they differ,
 test the adopted rule directly. A question the spec leaves open needs a
 language decision. Agreement between compilers cannot overrule the spec.
 
+Do not carry Lua globals into the replacement or add aliases for them.
+This includes `pcall`, `xpcall`, `select`, `warn`, `require`, `rawset` and
+`rawget`. Resolve dependencies through imports. Follow the adopted
+[error model](../../../todo/language/error-handling.md) for expected
+failures, task boundaries and tests. The editor returns cancellation
+explicitly. A client panic propagates even if its message happens to
+match a cancellation diagnostic. A corrupt cache is a miss. Finish
+converting the bootstrap census and survey drivers before cutover.
+
 ### What the experiments establish
 
 The executable and module edits prove a path through the backend and

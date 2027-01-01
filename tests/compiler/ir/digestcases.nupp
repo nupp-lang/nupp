@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.bounds
 import compiler.edit.ir
 import tests.compiler.ir.boundscheck
@@ -73,8 +74,12 @@ export function adoption(): nil
         assert(site == 0 and #output == 32 and storage.pack(output) == expected)
         assert(storage.pack(data) == input)
     end
-    assert(not pcall(evaluator.evaluateArray, graph, 0, 0, unreachable, {{256}}))
-    assert(not pcall(evaluator.evaluateArray, graph, 0, 0, unreachable, {{0}}, nil, 1))
+    assert.raises(function()
+        evaluator.evaluateArray(graph, 0, 0, unreachable, {{256}})
+    end)
+    assert.raises(function()
+        evaluator.evaluateArray(graph, 0, 0, unreachable, {{0}}, nil, 1)
+    end)
 
     local at = assert(program:find("bytes.digest", 1, true))
     assert(body.positions[2] == at)
@@ -84,16 +89,24 @@ export function adoption(): nil
 
     local wrong = sourcegraph.lower(declaration)
     wrong.digest = nil
-    assert(not pcall(control.verify, wrong, {}))
+    assert.raises(function()
+        control.verify(wrong, {})
+    end)
     wrong = sourcegraph.lower(declaration)
     wrong.body.operations[2].y = 0
-    assert(not pcall(control.verify, wrong, {}))
+    assert.raises(function()
+        control.verify(wrong, {})
+    end)
     wrong = sourcegraph.lower(declaration)
     wrong.body.numbers[2] = 2
-    assert(not pcall(control.verify, wrong, {}))
+    assert.raises(function()
+        control.verify(wrong, {})
+    end)
     wrong = sourcegraph.lower(declaration)
     wrong.body.names[2] = "sha512"
-    assert(not pcall(control.verify, wrong, {}))
+    assert.raises(function()
+        control.verify(wrong, {})
+    end)
 
     for _, rejected in ipairs({
         [[local function bytes(i: i64): i64 return i end
@@ -106,14 +119,18 @@ export function adoption(): nil
         [[export function digest(text: Span<u8>, extra: i64): bytes return bytes.digest("sha256"):compute(text) end]],
         [[@noraise export function digest(text: Span<u8>): bytes return bytes.digest("sha256"):compute(text) end]]
     }) do
-        assert(not pcall(workspace.edit, work, ROOT, rejected), rejected)
+        assert.raises(function()
+            workspace.edit(work, ROOT, rejected)
+        end)
         assert(work.current == revision)
     end
     local moved = assert(workspace.edit(work, ROOT, "-- moved\n" .. program))
     assert(#moved.changed == 0)
     local shifted = ("%d:%d: digest failed in %s"):format(position.line + 1, position.column, ENTRY)
     assert(session.failure(moved, ENTRY, 1) == shifted)
-    assert(not pcall(session.failure, moved, ENTRY, 2))
+    assert.raises(function()
+        session.failure(moved, ENTRY, 2)
+    end)
     workspace.close(work)
 end
 
@@ -189,9 +206,13 @@ export function consumer(): nil
         if op.kind == flow.SPAN_PRODUCER then
             local x, y = op.x, op.y
             op.x = graph.body.numbers[index]
-            assert(not pcall(control.verify, graph, signatures))
+            assert.raises(function()
+                control.verify(graph, signatures)
+            end)
             op.x, op.y = x, y == -1 and 2 or -1
-            assert(not pcall(control.verify, graph, signatures))
+            assert.raises(function()
+                control.verify(graph, signatures)
+            end)
             op.y = y
         end
     end
@@ -208,7 +229,9 @@ export function consumer(): nil
             .. "export function inspect(data: Span<u8>, size: i64): i64 local result: "
             .. invalid
             .. " return #result end"
-        assert(not pcall(workspace.edit, work, CLIENT, bad), invalid)
+        assert.raises(function()
+            workspace.edit(work, CLIENT, bad)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)

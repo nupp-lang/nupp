@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -155,7 +156,9 @@ export function adoption(): nil
         "local pos = locations.locate(offset, offset) return pos.line"
     }) do
         local bad = IMPORT .. "export function read(text: Span<u8>, offset: i64): i64 " .. body .. " end"
-        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == changed)
     end
     local restored = assert(workspace.edit(work, PROVIDER, program))

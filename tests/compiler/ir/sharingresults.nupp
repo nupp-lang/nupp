@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.cons
 import compiler.edit.evaluator
@@ -41,7 +42,9 @@ export function adoption(): nil
         assert(expected == (left > 0) and value == (expected and 1 or 0))
         assert(site == 0 and host.left == left - 1 and words[1] == host.left)
     end
-    assert(not pcall(evaluator.evaluateOptionalRecord, charge, {0}, unreachable, 0, 0, 0, 0, graphs))
+    assert.raises(function()
+        evaluator.evaluateOptionalRecord(charge, {0}, unreachable, 0, 0, 0, 0, graphs)
+    end)
 
     local zero, exhausted = false, false
     for _, case in ipairs(interncases.cases()) do

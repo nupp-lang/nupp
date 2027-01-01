@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -70,16 +71,26 @@ export function adoption(): nil
         local fresh, freshSite = evaluator.evaluateRecord(budget, units, unreachable)
         assert(freshSite == 0 and fresh[1] == units)
     end
-    assert(not pcall(evaluator.evaluateArray, budget, 0, 0, unreachable))
-    assert(not pcall(evaluator.evaluate, budget, 0, 0, unreachable))
+    assert.raises(function()
+        evaluator.evaluateArray(budget, 0, 0, unreachable)
+    end)
+    assert.raises(function()
+        evaluator.evaluate(budget, 0, 0, unreachable)
+    end)
     for _, malformed in ipairs({0, 2, flow.MAX_FIELDS + 1}) do
         budget.recordSize = malformed
-        assert(not pcall(control.verify, budget, {}), "accepted malformed record size")
+        -- Reject malformed record size.
+        assert.raises(function()
+            control.verify(budget, {})
+        end)
     end
     budget.recordSize = 1
     local key = budget.recordResult
     budget.recordResult = nil
-    assert(not pcall(control.verify, budget, {}), "accepted size without a record layout")
+    -- Reject size without a record layout.
+    assert.raises(function()
+        control.verify(budget, {})
+    end)
     budget.recordResult = key
     control.verify(budget, {})
 
@@ -91,7 +102,9 @@ export function adoption(): nil
     assert(swappedEntry.recordResult ~= pairEntry.recordResult and swappedEntry.key ~= pairEntry.key)
     assert(entry(swapped, NEW).key == budgetEntry.key)
 
-    assert(not pcall(workspace.edit, work, "model", "export record Other second: i64 first: i64 end"))
+    assert.raises(function()
+        workspace.edit(work, "model", "export record Other second: i64 first: i64 end")
+    end)
     assert(work.current == swapped)
     edition.model = "export record Other second: i64 first: i64 end"
     edition[ROOT] = PROGRAM:gsub("model.Pair", "model.Other", 1)
@@ -114,7 +127,9 @@ export function adoption(): nil
 end]]
     }) do
         local text = "import model\nimport compiler.edit.budgetfactory\n" .. bad
-        assert(not pcall(workspace.edit, work, ROOT, text), bad)
+        assert.raises(function()
+            workspace.edit(work, ROOT, text)
+        end)
         assert(work.current == restored)
     end
     workspace.close(work)

@@ -265,23 +265,23 @@ export function prepareEdit(path: string, text: string, previous: Cache): Edit
     return edit
 end
 
-export function stage(
+export function stageEdit(
     root: string,
     files: Sources,
     previous: Cache,
-    checkpoint: (function(): nil)?,
+    cancelled: (function(): boolean)?,
     edit: Edit?
-): Resolution
+): Resolution?
     local result = Resolution(visited = 0, units = {}, declarations = {}, parsed = {}, bound = {})
     local loading: {[string]: boolean} = {}
 
-    local function visit(path: string): Scope
+    local function visit(path: string): Scope?
         local done = result.units[path]
         if done then
             return done.public
         end
-        if checkpoint then
-            checkpoint()
+        if cancelled and cancelled() then
+            return nil
         end
         result.visited += 1
         local text = assert(files[path], "missing module " .. path)
@@ -305,6 +305,9 @@ export function stage(
                 )
             end
             local api = visit(item.path)
+            if not api then
+                return nil
+            end
             local prior = previous[item.path]
             if not prior or prior.public ~= api then
                 reuse = false
@@ -322,7 +325,9 @@ export function stage(
                     or "missing map runtime module "
                 tokens.reject(text, helpers[1].at, why .. mapruntime.PATH)
             end
-            visit(mapruntime.PATH)
+            if not visit(mapruntime.PATH) then
+                return nil
+            end
             mapruntime.check(text, helpers, assert(result.units[mapruntime.PATH]).declarations)
         end
         for _, d in ipairs(unit.declarations) do
@@ -333,10 +338,16 @@ export function stage(
         return unit.public
     end
 
-    visit(root)
+    if not visit(root) then
+        return nil
+    end
     specialize(result)
 
     return result
+end
+
+export function stage(root: string, files: Sources, previous: Cache): Resolution
+    return assert(stageEdit(root, files, previous))
 end
 
 export function resolve(root: string, files: Sources): {source.Declaration}

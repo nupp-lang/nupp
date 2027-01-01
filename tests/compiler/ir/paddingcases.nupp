@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.seedpad
 import compiler.edit.control
@@ -66,8 +67,10 @@ end]]
     local other = workspace.open("octets", "arm64", 1)
     assert(workspace.refresh(other, {octets = replacement}))
     workspace.close(other)
-    local ok, problem = pcall(workspace.edit, work, "octets", replacement)
-    assert(not ok and tostring(problem):find("expected a direct Array<u8> to bytes constructor", 1, true))
+    local problem = assert.raises(function()
+        workspace.edit(work, "octets", replacement)
+    end)
+    assert(tostring(problem):find("expected a direct Array<u8> to bytes constructor", 1, true))
     assert(work.current == original and work.files.octets == constructor)
     for _, wrong in ipairs({
         client:gsub("make%(n:", "make(octets:"),
@@ -75,7 +78,9 @@ end]]
         client:gsub("output: Array<u8>", "output: Array<i64>"),
         (client:gsub("freeze%(output%)", "freeze()"))
     }) do
-        assert(not pcall(workspace.edit, work, "client", wrong))
+        assert.raises(function()
+            workspace.edit(work, "client", wrong)
+        end)
         assert(work.current == original and work.files.client == client)
     end
     local moved = assert(workspace.edit(work, "octets", "-- Same constructor.\n" .. constructor))
@@ -112,12 +117,16 @@ export function adoption(): nil
         end
     end
     for _, case in ipairs(failures()) do
-        assert(not pcall(seedpad.pad, case.data, case.size))
+        assert.raises(function()
+            seedpad.pad(case.data, case.size)
+        end)
         local data = bytes(case.data)
         local output, failed = evaluator.evaluateArray(graph, 0, 0, unreachable, {data}, nil, case.size)
         assert(failed == site(assert(sources[ROOT])) and #output == 0)
         assert(storage.pack(data) == case.data)
     end
-    assert(not pcall(evaluator.evaluateArray, graph, 0, 0, unreachable, {{}}))
+    assert.raises(function()
+        evaluator.evaluateArray(graph, 0, 0, unreachable, {{}})
+    end)
     workspace.close(work)
 end

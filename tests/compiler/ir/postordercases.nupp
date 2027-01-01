@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -30,14 +31,18 @@ local function denseNodes(): nil
     assert(table.concat(nodes.children, ",") == "0,0,2,0,2")
     assert(table.concat(nodes.first, ",") == "1,2,1,4,1")
 
-    assert(not pcall(postorder.append, nodes, 12, 2))
+    assert.raises(function()
+        postorder.append(nodes, 12, 2)
+    end)
     assert(#nodes.tokens == 5 and #nodes.children == 5 and #nodes.first == 5)
     postorder.truncate(nodes, 3)
     assert(table.concat(nodes.tokens, ",") == "7,9,8")
     assert(table.concat(nodes.children, ",") == "0,0,2")
     assert(table.concat(nodes.first, ",") == "1,2,1")
     assert(postorder.append(nodes, 13, 1) == 4 and nodes.first[4] == 1)
-    assert(not pcall(postorder.truncate, nodes, 5))
+    assert.raises(function()
+        postorder.truncate(nodes, 5)
+    end)
     postorder.truncate(nodes, 0)
     assert(#nodes.tokens == 0 and #nodes.children == 0 and #nodes.first == 0)
 end
@@ -196,7 +201,9 @@ local function rebind(): nil
     check(after.declarations[1], 4, 5, 23)
 
     local units = work.units
-    assert(not pcall(workspace.edit, work, "model", "export const BIAS: string = \"wrong\""))
+    assert.raises(function()
+        workspace.edit(work, "model", "export const BIAS: string = \"wrong\"")
+    end)
     assert(work.current == edited and work.units == units and assert(work.units[ROOT]).syntax == before.syntax)
     assert(tokens.term(second, rawNode).text == "4" and tokens.term(first, rawNode).text == "3")
 
@@ -220,10 +227,14 @@ local function limits(): nil
     assert(second.first == 128 and second.last == 254)
     assert(second.syntax.nodes.first[second.last] == second.first)
     assert(tokens.term(second, second.first).text == "x")
-    assert(not pcall(tokens.term, second, first.last))
+    assert.raises(function()
+        tokens.term(second, first.last)
+    end)
     tokens.expect(c, ",")
-    local ok, reason = pcall(infix.parse, c)
-    assert(not ok and tostring(reason):find("scalar expression exceeds 127", 1, true))
+    local reason = assert.raises(function()
+        infix.parse(c)
+    end)
+    assert(tostring(reason):find("scalar expression exceeds 127", 1, true))
 end
 
 local function declarationEdits(): nil
@@ -266,9 +277,13 @@ end]]
     local after = source.parseModule("export const K: i64 = 2\n" .. text, before)
     assert(after.functions[1].body ~= before.functions[1].body)
     for _, invalid in ipairs({text .. "x", text .. " --[[", (text:gsub("function b", "function a"))}) do
-        local ok, reason = pcall(source.parseModule, invalid, original)
-        local accepted, expected = pcall(source.parseModule, invalid)
-        assert(not ok and not accepted and tostring(reason) == tostring(expected))
+        local reason = assert.raises(function()
+            source.parseModule(invalid, original)
+        end)
+        local expected = assert.raises(function()
+            source.parseModule(invalid)
+        end)
+        assert(tostring(reason) == tostring(expected))
     end
     local prior = modules.stage(ROOT, {[ROOT] = text}, {})
     local saved = assert(prior.units[ROOT])

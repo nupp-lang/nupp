@@ -1,3 +1,4 @@
+import assert
 -- Check source bounds facts against both the original graph and an
 -- independent certificate checker.
 import compiler.edit.bounds
@@ -218,8 +219,12 @@ function M.certificates(): nil
     local reduced = bounds.reduce(loop, facts)
     control.verify(reduced, {})
     proved.owner += 1
-    assert(not pcall(control.verify, reduced, {}))
-    assert(not pcall(boundscheck.check, loop, facts))
+    assert.raises(function()
+        control.verify(reduced, {})
+    end)
+    assert.raises(function()
+        boundscheck.check(loop, facts)
+    end)
     proved.owner -= 1
     boundscheck.check(loop, facts)
 
@@ -241,10 +246,14 @@ function M.certificates(): nil
         upper = 0,
         relational = false
     }
-    assert(not pcall(boundscheck.check, graph, unproved))
+    assert.raises(function()
+        boundscheck.check(graph, unproved)
+    end)
     unproved.removed[at] = nil
     unproved.entries[1].lo[0] = 0
-    assert(not pcall(boundscheck.check, graph, unproved))
+    assert.raises(function()
+        boundscheck.check(graph, unproved)
+    end)
 end
 
 function M.effects(): nil
@@ -260,8 +269,10 @@ function M.effects(): nil
     assert(#same.checked == 0 and #same.changed == 0)
     assert(same.proofs.run == certificate)
     local edited = quiet:gsub("last = alias%[i%]", "last = alias[i - 1]")
-    local ok, diagnostic = pcall(session.compile, edited, "arm64", cache, same, true)
-    assert(not ok and tostring(diagnostic):find("noraise", 1, true))
+    local diagnostic = assert.raises(function()
+        session.compile(edited, "arm64", cache, same, true)
+    end)
+    assert(tostring(diagnostic):find("noraise", 1, true))
 
     local unchecked = edited:gsub("@noraise\n", "")
     local changed = session.compile(unchecked, "arm64", cache, same, true)

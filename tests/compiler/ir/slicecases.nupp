@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.bounds
 import tests.compiler.ir.boundscheck
 import bench.realmodules
@@ -148,7 +149,9 @@ export function adoption(): nil
         check({name = ENTRY, text = "🌍", first = i, last = 3, split = true})
         check({name = ENTRY, text = "🌍", first = 0, last = i - 1, split = true})
     end
-    assert(not pcall(evaluator.evaluateSlice, assert(graphs[ENTRY]), string.char(255), 0, 0, graphs, leaf))
+    assert.raises(function()
+        evaluator.evaluateSlice(assert(graphs[ENTRY]), string.char(255), 0, 0, graphs, leaf)
+    end)
     for _, bad in ipairs({
         "local n = 0 if n == 0 then return 1 end return t:sub(0)",
         "local n = 0 if n == 0 then return nil end return t:sub(0)",
@@ -157,7 +160,9 @@ export function adoption(): nil
         "return t:sub(0, 1, 2)"
     }) do
         local invalid = "export function bad(t: string): string " .. bad .. " end"
-        assert(not pcall(workspace.edit, work, ROOT, invalid), invalid)
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
         assert(work.current == revision)
     end
     local reader = assert(graphs[WIDTH])
@@ -173,10 +178,14 @@ export function adoption(): nil
             local width, site = evaluator.evaluate(g, 0, 0, leaf, {data}, graphs)
             assert(site == 0 and width == #nametext.head(text))
         end
-        assert(not pcall(evaluator.evaluate, g, 0, 0, leaf, {{255}}, graphs))
+        assert.raises(function()
+            evaluator.evaluate(g, 0, 0, leaf, {{255}}, graphs)
+        end)
     end
     reader.textReader = nil
-    assert(not pcall(control.verify, reader, signatures))
+    assert.raises(function()
+        control.verify(reader, signatures)
+    end)
     reader.textReader = true
     control.verify(reader, signatures)
     local original = assert(files[ROOT])
@@ -189,11 +198,15 @@ export function adoption(): nil
         "local value: string = head(s) return i64(s[0])"
     }) do
         local invalid = original .. "\nexport function invalid(s: string): i64 " .. bad .. " end"
-        assert(not pcall(workspace.edit, work, ROOT, invalid), invalid)
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
         assert(work.current == revision)
     end
     local raw = original .. "\nexport function raw(s: Span<u8>): i64 local value: string = head(s) return #value end"
-    assert(not pcall(workspace.edit, work, ROOT, raw))
+    assert.raises(function()
+        workspace.edit(work, ROOT, raw)
+    end)
     assert(work.current == revision)
     workspace.close(work)
 end

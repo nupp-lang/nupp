@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.bounds
 import compiler.edit.callabi
 import compiler.edit.ir
@@ -39,14 +40,20 @@ export function adoption(): nil
     end
 
     assert(read({}) == 7 and read({0, 195, 169}) == 10)
-    assert(not pcall(read, {195, 42}))
+    assert.raises(function()
+        read({195, 42})
+    end)
     local flags = assert(g.immutable)
     flags[1] = nil
-    assert(not pcall(control.verify, g, {}))
+    assert.raises(function()
+        control.verify(g, {})
+    end)
     flags[1] = true
     local strings = assert(g.recordStrings)
     strings[1] = 1
-    assert(not pcall(control.verify, g, {}))
+    assert.raises(function()
+        control.verify(g, {})
+    end)
     strings[1] = 2
     control.verify(g, {})
 
@@ -54,7 +61,10 @@ export function adoption(): nil
     local revision = assert(workspace.refresh(w, files))
     for _, body in ipairs({"return t.text", "return t.text[0]", "local data = t.text data:clear() return 0"}) do
         local wrong = TEXT:gsub("return t.at . #t.text", body)
-        assert(wrong ~= TEXT and not pcall(workspace.edit, w, ROOT, wrong), body)
+        assert(wrong ~= TEXT, body)
+        assert.raises(function()
+            workspace.edit(w, ROOT, wrong)
+        end)
         assert(w.current == revision)
     end
     workspace.close(w)
@@ -92,17 +102,25 @@ export function factory(): nil
         for i = 1, #bytes do
             assert(bytes[i] == seed.text:byte(i))
         end
-        assert(not pcall(evaluator.evaluateTextRecord, graph, {195}, 4))
+        assert.raises(function()
+            evaluator.evaluateTextRecord(graph, {195}, 4)
+        end)
         graph.textField = 3
-        assert(not pcall(control.verify, graph, {}))
+        assert.raises(function()
+            control.verify(graph, {})
+        end)
         graph.textField = field
         graph.body.operations[2].x = 1
-        assert(not pcall(control.verify, graph, {}))
+        assert.raises(function()
+            control.verify(graph, {})
+        end)
     end
     assert(work.current and work.current.entries[1].code == revision.entries[1].code)
     for _, wrong in ipairs({"text = at", "text = text + 1", "text = 3", "at = at"}) do
         local bad = SWAPPED:gsub("text = text", wrong)
-        assert(not pcall(workspace.edit, work, FACTORY, bad))
+        assert.raises(function()
+            workspace.edit(work, FACTORY, bad)
+        end)
     end
     workspace.close(work)
 end
@@ -150,9 +168,13 @@ export function caller(): nil
     local text = assert(graph.ownedText)
     assert(text[2] == 2)
     text[2] = 1
-    assert(not pcall(control.verify, graph, signatures))
+    assert.raises(function()
+        control.verify(graph, signatures)
+    end)
     local wrong = SOURCE:gsub("new%(text, at%)", "new(at, text)")
-    assert(not pcall(workspace.edit, work, CALLER, wrong))
+    assert.raises(function()
+        workspace.edit(work, CALLER, wrong)
+    end)
     local swapped = assert(workspace.edit(work, FACTORY, SWAPPED))
     assert(swapped.entries[1].textField == 1)
     local restored = assert(workspace.edit(work, FACTORY, assert(files[FACTORY])))

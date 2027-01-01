@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -81,7 +82,9 @@ export function localBytes(): nil
         if op.kind == flow.ASSERT then
             local saved = g.body.names[i]
             g.body.names[i] = "ne"
-            assert(not pcall(control.verify, g, {}))
+            assert.raises(function()
+                control.verify(g, {})
+            end)
             g.body.names[i] = saved
             guards += 1
         end
@@ -113,7 +116,9 @@ end]]
         "local u8 = n local xs: Array<u8> = {u8(n)} return 0"
     }) do
         local bad = "export function read(n: i64): i64 " .. body .. " end"
-        assert(not pcall(workspace.edit, work, "app", bad), body)
+        assert.raises(function()
+            workspace.edit(work, "app", bad)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)
@@ -159,7 +164,9 @@ export function lengthAcrossCall(): nil
     local w = workspace.open("app", "arm64", 1)
     local before = assert(workspace.refresh(w, {app = SHRINK}))
     local proof = SHRINK:gsub("export function scan", "@noraise export function scan")
-    assert(not pcall(workspace.edit, w, "app", proof))
+    assert.raises(function()
+        workspace.edit(w, "app", proof)
+    end)
     assert(w.current == before)
     workspace.close(w)
 end
@@ -184,7 +191,9 @@ export function g(xs: Array<u8>): i64 local v = f(xs, 1) return v end]],
         [[export function f(xs: Array<u8>) yields () resumes (): i64 return #xs end]],
         [[export function f(xs: Array<u8>): i64 return xs[0] end]]
     }) do
-        assert(not pcall(workspace.edit, w, "app", bad), bad)
+        assert.raises(function()
+            workspace.edit(w, "app", bad)
+        end)
         assert(w.current == last)
     end
     workspace.close(w)

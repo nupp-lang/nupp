@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -48,7 +49,9 @@ export function packedViews(): nil
             if op.kind == flow.VIEW then
                 assert(g.body.names[at] == INVALID and g.body.numbers[at] == 1)
                 g.body.numbers[at] = 0
-                assert(not pcall(control.verify, g, leaves))
+                assert.raises(function()
+                    control.verify(g, leaves)
+                end)
                 g.body.numbers[at] = 1
                 control.verify(g, leaves)
                 views += 1
@@ -86,13 +89,17 @@ export function run(xs: Array<i64>): i64
     local bad = utf8scan.invalidOffset(xs)
     return bad
 end]]
-    assert(not pcall(workspace.refresh, work, files))
+    assert.raises(function()
+        workspace.refresh(work, files)
+    end)
     files.bad = [[local function ordinary(value: i64): i64 return value end
 export function run(xs: Array<u8>): i64
     local bad = ordinary(xs)
     return bad
 end]]
-    assert(not pcall(workspace.refresh, work, files))
+    assert.raises(function()
+        workspace.refresh(work, files)
+    end)
     workspace.close(work)
 
     local safe = [[@noraise
