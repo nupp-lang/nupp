@@ -278,6 +278,9 @@ local function interpret(
                 local out = assert(published)
                 local input = arrays[1]
                 validateBytes(input)
+                if not g.fileRead and #input > 0xffffffff then
+                    return 0, 1, false, 0
+                end
                 local text = storage.pack(input)
                 local result: string
                 if g.fileRead then
@@ -287,10 +290,8 @@ local function interpret(
                     end
                     result = loaded
                 else
-                    if #input > 0xffffffff then
-                        return 0, 1, false, 0
-                    end
                     result = bytes.digest("sha256"):compute(text)
+                    assert(#result == 32)
                 end
                 local octets: {integer} = {}
                 for j = 1, #result do
