@@ -69,7 +69,21 @@ export function classify(d: source.Declaration): (integer, boolean)
     end
     local predicate = d.boolResult and d.structured and #d.parameters == 2 and (mask == 1 or mask == 3)
     local record = d.recordKeys and #d.parameters == 1 and not d.arrayResult and not d.structResult
-    local signature = record and control.RECORD_CALL
+    local keys = d.recordKeys
+    local wideRecord = keys
+        and keys[1]
+        and not keys[2]
+        and arity == 5
+        and mask == 0
+        and not d.suspended
+        and not d.arrayResult
+        and not d.structResult
+        and not d.pairResult
+        and not d.optionalResult
+        and not d.boolResult
+        and not d.textResult
+    local signature = wideRecord and control.WIDE_RECORD_CALL
+        or record and control.RECORD_CALL
         or d.structResult and control.STRUCT_PAIR
         or predicate and (mask == 1 and control.WORD_TEST or control.SET_TEST)
         or d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
@@ -99,7 +113,8 @@ export function classify(d: source.Declaration): (integer, boolean)
         or scan and d.optionalResult and (d.pairResult and control.SCAN_PAIR or control.SCAN)
         or scan and not d.pairResult and control.OFFSET
         or #d.parameters
-    local track = record
+    local track = wideRecord
+        or record
         or predicate
         or d.span
         or unaryPair

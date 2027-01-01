@@ -61,15 +61,19 @@ export function arrayBorrows(d: source.Declaration): {ArrayBorrow}
     return borrows
 end
 
-export function call(
+export function input(
     g: control.Graph,
     d: source.Declaration,
-    pending: integer,
     callee: tokens.Token,
     argument: tokens.Token,
-    expected: string?
-): integer
-    local binding = assert(assert(d.recordArguments)[argument.text])
+    expected: string?,
+    direct: boolean?
+): (integer, integer)
+    local arguments = d.recordArguments
+    local binding = arguments and arguments[argument.text]
+    if not binding or direct and binding.link then
+        tokens.reject(d.source, argument.at, "expected a direct borrowed record parameter")
+    end
     local parameter, link = binding.parameter, binding.link
     local actual = assert(d.recordKeys)[parameter]
     if link then
@@ -94,19 +98,22 @@ export function call(
     local inputs: {[string]: string} = g.recordInputs or {}
     inputs[callee.text] = expected
     g.recordInputs = inputs
+
+    return parameter - 1, link or 0
+end
+
+export function call(
+    g: control.Graph,
+    d: source.Declaration,
+    pending: integer,
+    callee: tokens.Token,
+    argument: tokens.Token,
+    expected: string?
+): integer
+    local record, link = input(g, d, callee, argument, expected)
     local b = g.body
-    local result = graphbuilder.emit(
-        b,
-        d.source,
-        pending,
-        flow.RECORD_CALL,
-        parameter - 1,
-        -1,
-        callee.text,
-        callee.at,
-        ir.I64
-    )
-    b.numbers[#b.operations] = link or 0
+    local result = graphbuilder.emit(b, d.source, pending, flow.RECORD_CALL, record, -1, callee.text, callee.at, ir.I64)
+    b.numbers[#b.operations] = link
 
     return result
 end

@@ -194,14 +194,22 @@ local function summary(
             end
             flags = flags | called
             growth = true
-        elseif callee and (a.recordCall or known[callee.text] == control.RECORD_CALL) then
+        elseif callee
+            and (
+                a.recordCall
+                or known[callee.text] == control.RECORD_CALL
+                or known[callee.text] == control.WIDE_RECORD_CALL
+            )
+        then
             local called = effects[callee.text] or 0
+            local wideRecord = #a.args == 5
+            local signature = wideRecord and control.WIDE_RECORD_CALL or control.RECORD_CALL
             if not a.recordCall
-                or known[callee.text] ~= control.RECORD_CALL
+                or known[callee.text] ~= signature
                 or not d.recordKeys
                 or a.kind ~= "bind"
                 or a.unpack
-                or #a.args ~= 1
+                or not wideRecord and #a.args ~= 1
                 or a.span
                 or a.byteView
                 or a.scan
@@ -693,7 +701,7 @@ local function compileBodies(
         end
         local signature, trackFailure = callabi.classify(d)
         local recordInput: string? = nil
-        if signature == control.RECORD_CALL then
+        if signature == control.RECORD_CALL or signature == control.WIDE_RECORD_CALL then
             recordInput = assert(assert(d.recordKeys)[1])
         end
         local i = position
@@ -739,6 +747,7 @@ local function compileBodies(
                 and not callsBytesPair(action, known)
             then
                 if known[called.text] == control.RECORD_CALL
+                    or known[called.text] == control.WIDE_RECORD_CALL
                     or action.region
                     or action.unpack
                     or action.scan

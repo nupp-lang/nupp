@@ -67,7 +67,8 @@ export function lower(
     arity: integer,
     masks: {[string]: integer}?,
     readBoolean: function(tokens.Token): integer?,
-    evaluate: function(infix.Expression): integer
+    evaluate: function(infix.Expression): integer,
+    record: integer?
 ): integer
     local target = assert(action.callee)
     local mask = (masks and masks[target.text]) or 0
@@ -80,7 +81,9 @@ export function lower(
     end
     local words: {integer} = {}
     for i, argument in ipairs(action.args) do
-        if boolMask & (1 << (i - 1)) ~= 0 then
+        if i == 1 and record ~= nil then
+            words[i] = record
+        elseif boolMask & (1 << (i - 1)) ~= 0 then
             local word: integer? = nil
             if argument.op == ""
                 and not argument.left.infix

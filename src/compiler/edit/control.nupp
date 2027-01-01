@@ -70,6 +70,7 @@ export const WORD_PAIR_FOUR: integer = -34
 export const WORD_MAP: integer = -35
 export const WORD_MAP_KEY: integer = -36
 export const SPAN_BYTES: integer = -37
+export const WIDE_RECORD_CALL: integer = -38
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -789,12 +790,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 need = valueset.add(need, op.x)
                 calls = true
             elseif k == flow.CALL_INPUT then
-                assert(staged < 2 and op.y == staged + 3 and v == -1 and b.numbers[cursor] == 0)
+                assert(staged < 3 and op.y == staged + 3 and v == -1 and b.numbers[cursor] == 0)
                 staged += 1
                 produces = false
             elseif k == flow.WORD_PAIR_CALL then
                 local owner, arity = op.x, b.numbers[cursor]
-                assert(not g.waits and staged >= 1 and arity == staged + 2)
+                assert(not g.waits and staged >= 1 and staged <= 2 and arity == staged + 2)
                 assert(leaves[b.names[cursor]] == (arity == 3 and WORD_PAIR_THREE or WORD_PAIR_FOUR))
                 assert(owner > 0 and owner <= allocated and not byteArrays[owner] and not immutable[owner])
                 assert(not g.span and not (g.byteSpan and owner == 1))
@@ -813,10 +814,20 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == flow.SCALAR_CALL then
                 local name = b.names[cursor]
                 local arity = b.numbers[cursor]
-                assert(not g.waits and arity == staged + 2 and leaves[name] == arity)
+                assert(not g.waits and arity == staged + 2)
                 local mask = assert(assert(g.callMasks)[name])
                 assert(mask >= 0 and mask >> arity == 0)
-                for arg = 1, arity do
+                local first = 1
+                if arity == 5 then
+                    local arg = op.x + 1
+                    assert(leaves[name] == WIDE_RECORD_CALL and mask == 0 and widths[arg] and b.types[arg] == ir.RECORD)
+                    checkRecordCall(g, arg, 0, name)
+                    need = valueset.add(need, op.x)
+                    first = 2
+                else
+                    assert(leaves[name] == arity)
+                end
+                for arg = first, arity do
                     local id = arg == 1 and op.x or arg == 2 and op.y or b.operations[cursor - arity + arg - 1].x
                     if mask & (1 << (arg - 1)) ~= 0 then
                         useFlag(id)

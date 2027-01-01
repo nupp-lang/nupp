@@ -322,18 +322,49 @@ export function lower(
                 end
                 s.order[#s.order + 1], s.values[key] = key, first
                 s.order[#s.order + 1], s.values[extra.text] = extra.text, second
-            elseif a.recordCall or callee and leaves and leaves[callee.text] == control.RECORD_CALL then
+            elseif a.recordCall
+                or callee
+                and leaves
+                and (leaves[callee.text] == control.RECORD_CALL or leaves[callee.text] == control.WIDE_RECORD_CALL)
+            then
                 local target = assert(callee)
+                local wide = #a.args == 5
+                local signature = wide and control.WIDE_RECORD_CALL or control.RECORD_CALL
                 if kind ~= "bind"
-                    or #a.args ~= 1
+                    or not wide and #a.args ~= 1
                     or e.op ~= ""
+                    or e.left.index
+                    or e.left.infix
+                    or e.left.widenByte
                     or bound(s, target.text)
-                    or leaves and leaves[target.text] ~= control.RECORD_CALL
+                    or leaves and leaves[target.text] ~= signature
                 then
-                    tokens.reject(d.source, target.at, "expected a synchronous unary borrowed record helper")
+                    tokens.reject(
+                        d.source,
+                        target.at,
+                        "expected a synchronous borrowed record helper matching the arguments"
+                    )
                 end
                 local expected = recordInputs and recordInputs[target.text]
-                local result = recordlower.call(g, d, #constants, target, e.left, expected)
+                local result: integer
+                if wide then
+                    local record = recordlower.input(g, d, target, e.left, expected, true)
+                    result = widecall.lower(
+                        g,
+                        d.source,
+                        constants,
+                        a,
+                        5,
+                        masks,
+                        readBoolean,
+                        function(arg: infix.Expression): integer
+                            return sourceoperands.evaluate(operandContext, at, s, arg)
+                        end,
+                        record
+                    )
+                else
+                    result = recordlower.call(g, d, #constants, target, e.left, expected)
+                end
                 s.order[#s.order + 1], s.values[key] = key, result
             elseif a.byteCall then
                 local target = assert(callee)

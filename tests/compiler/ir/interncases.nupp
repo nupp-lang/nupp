@@ -2,10 +2,12 @@ import bench.realmodules
 import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.evaluator
+import compiler.edit.flow
 import compiler.edit.interning
 import compiler.edit.ir
 import compiler.edit.modules
 import compiler.edit.nodekey
+import compiler.edit.session
 import compiler.edit.sourcegraph
 import compiler.edit.wordmap
 import compiler.edit.workspace
@@ -13,6 +15,20 @@ import tests.compiler.ir.recordcalls
 
 export const ROOT = "compiler.edit.interning"
 export const INTERN = ROOT .. ".intern"
+export const CLIENT = "internclient"
+export const CALLER = CLIENT .. ".twice"
+const IMPORT = "import compiler.edit.interning\n"
+const CALLER_BODY = IMPORT
+    .. [[
+export function twice(index: interning.Index, tag: i64, x: i64, y: i64, id: i64): i64
+    local first = interning.intern(index, tag, x, y, id)
+    local second = interning.intern(index, tag, x, y, 241)
+    local result = index.count * 1000 + index.budget.left
+    if first ~= second then
+        return result - 100
+    end
+    return result
+end]]
 export const BUCKETS = 1
 export const CELLS = 2
 export const BUDGET = 5
@@ -63,7 +79,17 @@ export function sources(): modules.Sources
         files[name] = text
     end
 
+    files[CLIENT] = CALLER_BODY
+
     return files
+end
+
+export function callerCases(): {Case}
+    return {
+        {before = {}, query = A, collide = false, budget = 3, result = 1000, left = 0, count = 1, releases = 2},
+        {before = {A, B}, query = AgainB, collide = true, budget = 6, result = 2000, left = 0, count = 2, releases = 0},
+        {before = {A, B}, query = C, collide = true, budget = 3, result = 2899, left = -1, count = 3, releases = 1}
+    }
 end
 
 export function seed(case: Case): interning.Index
@@ -89,11 +115,12 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-export function adoption(): nil
-    local edition = sources()
-    local work = workspace.open(ROOT, "arm64", 1)
-    local revision = assert(workspace.refresh(work, edition))
-    local declarations = modules.resolve(ROOT, edition)
+local function resolve(
+    root: string,
+    edition: modules.Sources,
+    revision: session.Revision
+): ({[string]: control.Graph}, ir.Signatures)
+    local declarations = modules.resolve(root, edition)
     local leaves: ir.Signatures = {}
     local masks: {[string]: integer} = {}
     local records: {[string]: string} = {}
@@ -101,7 +128,7 @@ export function adoption(): nil
     for _, d in ipairs(declarations) do
         leaves[d.name] = callabi.classify(d)
         masks[d.name] = callabi.parameterMask(d)
-        if d.name == recordcalls.CONSUME then
+        if d.name == recordcalls.CONSUME or d.name == INTERN then
             records[d.name] = assert(assert(d.recordKeys)[1])
         end
     end
@@ -111,6 +138,99 @@ export function adoption(): nil
         control.verify(graph, leaves)
         graphs[d.name] = graph
     end
+
+    return graphs, leaves
+end
+
+local function checkCaller(edition: modules.Sources): nil
+    local work = workspace.open(CLIENT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local graphs, leaves = resolve(CLIENT, edition, revision)
+    assert(leaves[INTERN] == control.WIDE_RECORD_CALL)
+    local caller = assert(graphs[CALLER])
+    local calls: integer = 0
+    for i, op in ipairs(caller.body.operations) do
+        if op.kind == flow.SCALAR_CALL then
+            assert(caller.body.names[i] == INTERN and caller.body.numbers[i] == 5)
+            local old = op.x
+            op.x = op.y
+            assert(not pcall(control.verify, caller, leaves), "accepted a scalar in the record slot")
+            op.x = old
+            local input = caller.body.operations[i - 1]
+            assert(input.kind == flow.CALL_INPUT and input.y == 5)
+            input.y = 4
+            assert(not pcall(control.verify, caller, leaves), "accepted a missing fifth call input")
+            input.y = 5
+            calls += 1
+        end
+    end
+    assert(calls == 2)
+    local recordInputs = assert(caller.recordInputs)
+    local key = recordInputs[INTERN]
+    recordInputs[INTERN] = "forged"
+    assert(not pcall(control.verify, caller, leaves), "accepted a forged callee layout")
+    recordInputs[INTERN] = key
+    control.verify(caller, leaves)
+
+    for _, case in ipairs(callerCases()) do
+        local host = seed(case)
+        local buckets, cells = packed(host), table.clone(host.cells)
+        local row, budget = {0, 0, host.count, host.collide and 1 or 0, 0}, {host.budget.left}
+        local query = case.query
+        local first = interning.intern(host, query.tag, query.x, query.y, query.id)
+        local second = interning.intern(host, query.tag, query.x, query.y, 241)
+        local expected = host.count * 1000 + host.budget.left - (first == second and 0 or 100)
+        assert(expected == case.result)
+        local actual, site = evaluator.evaluate(
+            caller,
+            0,
+            query.tag,
+            unreachable,
+            {row},
+            graphs,
+            query.x,
+            query.y,
+            {[1] = {[BUDGET] = budget}},
+            query.id,
+            {[1] = {[BUCKETS] = buckets, [CELLS] = cells}}
+        )
+        assert(site == 0 and actual == expected and row[3] == case.count and budget[1] == case.left)
+        assert(table.concat(cells, ",") == table.concat(host.cells, ","))
+    end
+
+    local head = "export function bad(index: interning.Index, tag: i64, x: i64, y: i64, id: i64): i64 "
+    for _, body in ipairs({
+        "local value = interning.intern(tag, tag, x, y, id) return value",
+        "local value = interning.intern(index, tag, x, y) return value",
+        "local value = interning.intern(index, tag, x, y, id, 0) return value",
+        "local cells = index.cells local value = interning.intern(index, tag, x, y, id) return value + #cells"
+    }) do
+        assert(not pcall(workspace.edit, work, CLIENT, IMPORT .. head .. body .. " end"), body)
+        assert(work.current == revision)
+    end
+    local wrong = IMPORT
+        .. [[import compiler.edit.workbudget
+local record Other
+    buckets: HashMap<i64, i64>
+    cells: Array<i64>
+    count: i64
+    collide: boolean
+    budget: workbudget.Budget
+end
+export function bad(index: Other, tag: i64, x: i64, y: i64, id: i64): i64
+    local value = interning.intern(index, tag, x, y, id)
+    return value
+end]]
+    assert(not pcall(workspace.edit, work, CLIENT, wrong))
+    assert(work.current == revision)
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local graphs, leaves = resolve(ROOT, edition, revision)
     local intern = assert(graphs[INTERN])
     assert(intern.body.arity == 5)
     assert(graphs[TRIPLE] ~= nil and graphs[BUCKET] ~= nil)
@@ -161,4 +281,5 @@ export function adoption(): nil
         assert((buckets[1] or 0) == checked)
     end
     workspace.close(work)
+    checkCaller(edition)
 end

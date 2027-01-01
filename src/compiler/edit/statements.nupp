@@ -155,7 +155,8 @@ local function callArguments(c: Cursor, action: Action): nil
                 action.decode = true
             end
         elseif not action.scan then
-            while #action.args < 4 and take(c, ",") do
+            local limit = action.unpack and 4 or 5
+            while #action.args < limit and take(c, ",") do
                 action.args[#action.args + 1] = callOperand(c)
             end
         end

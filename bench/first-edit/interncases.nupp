@@ -3,6 +3,7 @@ import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.packedfields
+import compiler.edit.session
 import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.interncases
@@ -14,15 +15,14 @@ local function report(value: integer, releases: integer): string
 end
 
 export function run(target: native.Target): nil
-    local work = workspace.open(interncases.ROOT, target, 1)
-    local revision = assert(workspace.refresh(work, interncases.sources()))
+    local files = interncases.sources()
     local path = ".nupp/interncases_" .. target
 
-    for i, case in ipairs(interncases.cases()) do
+    local function check(revision: session.Revision, name: string, suffix: string, case: interncases.Case): nil
         local input = interncases.seed(case)
         local query = case.query
         local probe: macho.Probe = {
-            name = interncases.INTERN,
+            name = name,
             x = 0,
             y = query.tag,
             z = query.x,
@@ -35,11 +35,23 @@ export function run(target: native.Target): nil
             report = true,
             countFrees = true
         }
-        local image = link.update(path .. "_" .. tostring(i), revision, {probe}, nil)
+        local image = link.update(path .. suffix, revision, {probe}, nil)
         link.verify(image)
         arrayprobes.launch(image.path, report(case.result, case.releases))
     end
+
+    local work = workspace.open(interncases.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    for i, case in ipairs(interncases.cases()) do
+        check(revision, interncases.INTERN, "_direct_" .. tostring(i), case)
+    end
     workspace.close(work)
+    local caller = workspace.open(interncases.CLIENT, target, 1)
+    local callerRevision = assert(workspace.refresh(caller, files))
+    for i, case in ipairs(interncases.callerCases()) do
+        check(callerRevision, interncases.CALLER, "_caller_" .. tostring(i), case)
+    end
+    workspace.close(caller)
 end
 
 run("arm64")
