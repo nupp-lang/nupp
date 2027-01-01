@@ -161,6 +161,41 @@ tables:
 A node costs a few 32-bit fields, where a table node costs a header, a hash
 part and a pointer per child.
 
+### Revision-owned tokens
+
+The [parser](../../../../src/compiler/edit/source.nupp) keeps a
+[token arena](../../../../src/compiler/edit/tokenarena.nupp) with each
+parsed module. The module revision and ordinal together identify a
+token. Kinds, byte starts, exclusive ends and name IDs occupy separate
+columns. A decoded string literal lives beside the original source
+range. Both remain available when a diagnostic needs the exact input.
+
+Lookahead fills the same columns as ordinary parsing. A failed guess
+leaves the cursor in place. Accepting a guess copies only the position
+and current token. A cursor from another arena cannot supply that
+position. A lexical fault or EOF ends the array, even if later reads
+ask for a larger ordinal.
+
+[Name IDs](../../../../src/compiler/edit/names.nupp) start at one in
+first-use order. Zero means the token has no name. A dictionary uses
+the entire byte string as a key. The fixed-width keys and work budget
+used for optimization graphs cannot represent arbitrary source names.
+A failed edit discards the new arena. Unchanged dependencies keep their
+own arenas. Neither an ID nor its numeric order carries across edits.
+
+The seed still stores these columns in integer arrays and builds token
+records for expressions. Postorder node storage and mapped 32-bit
+columns remain open. The two storage modules also need to compile
+through the new front end.
+
+On the MacBook Pro, parsing 19 module inputs from the name, immediate,
+literal and sharing fixtures averaged 61.2 ms before this change and
+61.5 ms after it. The inputs totaled 29,886 bytes and 48 functions,
+counting shared dependencies each time. Each run used one warmup and
+eight timed passes with source strings in memory. Adjacent pairs of
+passes ranged from 59.3 to 63.4 ms per pass across both runs. That
+variation exceeds the difference between the means.
+
 ### Memory
 
 Each phase and each function gets an arena. A function's syntax, checked form

@@ -202,14 +202,14 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
 
     local left = c.token
     if nameguards.identifier(left.text) then
-        local look: Cursor = {source = c.source, next = c.next, token = left}
+        local look = tokens.lookahead(c)
         advance(look)
         local op = look.token
         if (c.byteSpan or c.localMaps) and op.text == "==" then
             advance(look)
             if look.token.text == "nil" then
                 local absent = advance(look)
-                c.next, c.token = look.next, look.token
+                tokens.accept(c, look)
                 return {left = left, right = absent, op = "nil", operatorAt = op.at}, nil, nil
             end
         else
@@ -222,7 +222,7 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
                 expect(look, ",")
                 local second = expression(look)
                 expect(look, ")")
-                c.next, c.token = look.next, look.token
+                tokens.accept(c, look)
                 return {
                     left = target,
                     right = target,
@@ -231,7 +231,7 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
                 }, target, {first, second}
             end
             if target ~= left and (look.token.text == "then" or look.token.text == "do") then
-                c.next, c.token = look.next, look.token
+                tokens.accept(c, look)
                 return {left = target, right = target, op = "boolean", operatorAt = target.at}, nil, nil
             end
         end
@@ -243,7 +243,8 @@ end
 -- A leading tree of returns can keep the decision representation. If any
 -- operand needs evaluation, the same tree is lowered through the graph.
 export function startsDecision(c: Cursor): boolean
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token, booleans = c.booleans}
+    local peek = tokens.lookahead(c)
+    peek.booleans = c.booleans
     while take(peek, "if") do
         local test, callee = guard(peek)
         if callee or test.op == "boolean" and test.left.text:find(".", 1, true) then
@@ -261,7 +262,7 @@ local function lookup(c: Cursor, parameter: string): tokens.Statement?
     if not nameguards.start(c.token.text) then
         return nil
     end
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local peek = tokens.lookahead(c)
     local root = tokens.name(peek)
     local path = root.text
     if tokens.take(peek, ".") then
@@ -276,13 +277,13 @@ local function lookup(c: Cursor, parameter: string): tokens.Statement?
     local key = peek.token
     tokens.expect(peek, parameter)
     tokens.expect(peek, "]")
-    c.next, c.token = peek.next, peek.token
+    tokens.accept(c, peek)
 
     return {left = {text = path, at = root.at}, op = "lookup", right = key, yes = 0, no = 0, arguments = {}}
 end
 
 export function digest(c: Cursor, parameter: string): tokens.Statement?
-    local look: Cursor = {source = c.source, next = c.next, token = c.token}
+    local look = tokens.lookahead(c)
     if not take(look, "return") or look.token.text ~= "bytes" then
         return nil
     end
@@ -302,7 +303,7 @@ export function digest(c: Cursor, parameter: string): tokens.Statement?
     local input = look.token
     expect(look, parameter)
     expect(look, ")")
-    c.token, c.next = look.token, look.next
+    tokens.accept(c, look)
 
     return {left = root, right = input, op = "digest", yes = 0, no = 0, arguments = {}}
 end

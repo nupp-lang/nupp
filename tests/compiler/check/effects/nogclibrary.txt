@@ -81,6 +81,7 @@ compiler.edit.source recordArrayField
 compiler.edit.source wordWrapper
 compiler.edit.task compute
 compiler.edit.task readWeak
+compiler.edit.tokens accept grows 1
 compiler.edit.typesyntax builtin
 compiler.edit.utf8encode pack
 compiler.edit.utf8scan invalidOffset

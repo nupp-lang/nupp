@@ -7,7 +7,7 @@ import compiler.edit.locations
 import compiler.edit.keywords
 import compiler.edit.lexeme
 import compiler.edit.literals
-import compiler.edit.textliteral
+import compiler.edit.tokenarena
 
 export type IndexOperand = {
     text: string,
@@ -77,7 +77,8 @@ export type Cursor = {
     localMaps: boolean?,
     byteSpan: string?,
     source: string,
-    next: integer,
+    arena: tokenarena.Arena,
+    ordinal: integer,
     token: Token
 }
 
@@ -90,26 +91,33 @@ export function reject(source: string, at: integer, message: string): never
     error(diagnostic(source, at, message), 0)
 end
 
+export function cursor(text: string): Cursor
+    return {source = text, arena = tokenarena.new(text), ordinal = 0, token = {text = "", at = 1}}
+end
+
+-- Speculative reads extend the same immutable token prefix. Commit only
+-- the position, leaving the parser's context on the original cursor.
+export function lookahead(c: Cursor): Cursor
+    return {source = c.source, arena = c.arena, ordinal = c.ordinal, token = c.token}
+end
+
+export function accept(c: Cursor, look: Cursor): nil
+    assert(c.arena == look.arena)
+    c.ordinal, c.token = look.ordinal, look.token
+end
+
 export function advance(c: Cursor): Token
     local old = c.token
-    local text = c.source
-    local start, stop = lexeme.nextBounds(text, c.next - 1)
-    if start == nil then
-        reject(text, stop + 1, "unterminated block comment")
-    end
-    local at = start + 1
-    if text:byte(at) == 34 then
-        local value, cursor = textliteral.scan(text, start)
-        local nextAt = cursor + 1
-        if value == nil then
-            reject(text, nextAt, "invalid string literal")
-        end
-        c.token = {text = text:sub(at, nextAt - 1), at = at, literal = value}
-        c.next = nextAt
+    if c.ordinal > 0 and old.text == "" then
         return old
     end
-    c.token = {text = text:sub(at, stop), at = at}
-    c.next = stop + 1
+    local ordinal = c.ordinal + 1
+    local text, at, literal, _, message = tokenarena.read(c.arena, ordinal)
+    if message then
+        reject(c.source, at, message)
+    end
+    c.token = {text = text, at = at, literal = literal}
+    c.ordinal = ordinal
 
     return old
 end
@@ -295,12 +303,12 @@ export function takeNarrowing(c: Cursor): Token?
     if c.token.text ~= "u8" then
         return nil
     end
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local peek = lookahead(c)
     local keyword = advance(peek)
     if not take(peek, "(") then
         return nil
     end
-    c.next, c.token = peek.next, peek.token
+    accept(c, peek)
 
     return keyword
 end
@@ -347,9 +355,9 @@ end
 -- A comparison on a plain offset starts the next statement. Consume
 -- only a nil guard here. The session checks the resolved result type.
 export function scanGuard(c: Cursor, key: string): integer?
-    local first, after = c.token, c.next
+    local first, ordinal = c.token, c.ordinal
     if not (take(c, "if") and take(c, key) and take(c, "==") and take(c, "nil")) then
-        c.token, c.next = first, after
+        c.token, c.ordinal = first, ordinal
         return nil
     end
     expect(c, "then")

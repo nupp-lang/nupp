@@ -10,7 +10,7 @@ export function starts(c: tokens.Cursor): boolean
     if c.token.text == "local" then
         return true
     end
-    local look: tokens.Cursor = {source = c.source, next = c.next, token = c.token}
+    local look = tokens.lookahead(c)
     if not tokens.take(look, "return") or look.token.literal then
         return false
     end
