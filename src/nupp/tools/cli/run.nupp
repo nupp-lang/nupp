@@ -111,7 +111,7 @@ local function runProgram(options: any, directory: string): integer
             return usageError("--watch needs the native chunk compiler")
         end
         local diagnosticsValue
-        coreWatch, diagnostics = watchcore.open(path, nativeCompiler)
+        coreWatch, diagnosticsValue = watchcore.open(path, nativeCompiler)
         if coreWatch == nil then
             diagnostics.report(diagnosticsValue or {})
             return 1
