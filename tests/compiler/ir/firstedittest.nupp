@@ -18,6 +18,7 @@ import tests.compiler.ir.locationcases
 import tests.compiler.ir.fieldio
 import tests.compiler.ir.packedcases
 import tests.compiler.ir.immediatecases
+import tests.compiler.ir.branchcases
 import tests.compiler.ir.mixedrecords
 import tests.compiler.ir.recordlinks
 import tests.compiler.ir.recordflags
@@ -1299,6 +1300,7 @@ M.setSharing = setsharing.adoption
 M.fieldInputOutput = fieldio.adoption
 M.packedFields = packedcases.adoption
 M.nativeImmediates = immediatecases.adoption
+M.branchBytes = branchcases.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
 M.wideCalls = widecalls.adoption

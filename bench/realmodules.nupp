@@ -600,6 +600,7 @@ export function read(path: string): string
         return buffers(result, true, nil)
     elseif path == "compiler.edit.storage"
         or path == "compiler.edit.packedfields"
+        or path == "compiler.edit.branchbytes"
         or path == "compiler.edit.immediates"
         or path == "compiler.edit.padding"
     then
@@ -612,7 +613,10 @@ export function read(path: string): string
         end
         local result, signatures = text:gsub("%): string", "): bytes")
         local packedFields = path == "compiler.edit.packedfields"
-        local expected = packedFields and 3 or path == "compiler.edit.immediates" and 2 or 1
+        local expected = packedFields and 3
+            or path == "compiler.edit.immediates" and 2
+            or path == "compiler.edit.branchbytes" and 5
+            or 1
         assert(signatures == expected)
         return buffers(result, true, packedFields and "values" or nil)
     elseif path == "compiler.edit.literalbytes"
