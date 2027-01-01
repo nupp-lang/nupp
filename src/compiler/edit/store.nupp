@@ -179,8 +179,34 @@ local function field(v: View, offset: integer): integer
     return fieldreader.little(v.data, offset)
 end
 
+-- Compare unsigned bytes directly in the live mapping. Most directory
+-- probes stop at the first differing byte. Count only bytes examined.
+local function compareMapped(v: View, at: integer, key: string): integer
+    assert(v.handle ~= nil and at >= 0 and at <= v.size - #key)
+    @unsafe do
+        local address = (v.handle as uint8**)[0]
+        for i = 1, #key do
+            local delta = assert(key:byte(i)) - (address[at + i - 1] as integer)
+            if delta ~= 0 then
+                v.reads.touched += i
+                return delta
+            end
+        end
+    end
+    v.reads.touched += #key
+
+    return 0
+end
+
 local function header(v: View): integer?
-    if v.size < HEADER or v.size > LIMIT + HEADER or read(v, 0, 8) ~= MAGIC then
+    if v.size < HEADER or v.size > LIMIT + HEADER then
+        return nil
+    end
+    if v.handle ~= nil then
+        if compareMapped(v, 0, MAGIC) ~= 0 then
+            return nil
+        end
+    elseif read(v, 0, #MAGIC) ~= MAGIC then
         return nil
     end
     if field(v, 8) ~= 0 or field(v, 16) ~= ROW or field(v, 20) ~= v.size then
@@ -242,10 +268,10 @@ local function find(v: View, count: integer, key: string): (string?, string?)
     while lo < hi do
         local mid = (lo + hi) // 2
         local row = HEADER + mid * ROW
-        local found = read(v, row, 32)
-        if key < found then
+        local order = compareMapped(v, row, key)
+        if order < 0 then
             hi = mid
-        elseif key > found then
+        elseif order > 0 then
             lo = mid + 1
         else
             local first, n = field(v, row + 32), field(v, row + 36)
@@ -265,6 +291,9 @@ export function mapped(path: string): (Cache, Reads)
     local cache = new()
     local reads = counters(0)
     cache.lookup = function(key: string): (string?, transfers.List?)
+        if #key ~= 32 then
+            return nil
+        end
         local handle = nupp_core_map_file(path)
         if handle == nil then
             return nil
