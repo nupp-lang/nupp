@@ -1,5 +1,6 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.nametext
 import compiler.edit.bitwise
 import compiler.edit.consteval
 import compiler.edit.infix
@@ -187,7 +188,7 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
                 scalar(tokens.fromTerm(part))
             end
         end
-        if t.index or t.text:match("^[%a_][%w_]*") == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
+        if t.index or nametext.prefix(t.text) == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
             reject(text, t.at, "expected a scalar or the length of the borrowed span")
         end
     end
@@ -463,7 +464,8 @@ export function parseModule(text: string): Module
         local pairResult = optionalPair ~= nil
         local booleanResult = not pairResult and take(c, "boolean")
         local namedPredicate = booleanResult and parameterTypes ~= nil and arrayMask == 0
-        local arrayPredicate = booleanResult and (arrayMask ~= 0 or namedPredicate and c.token.text ~= "return")
+        local arrayPredicate = booleanResult
+            and (byteSpan ~= nil or arrayMask ~= 0 or namedPredicate and c.token.text ~= "return")
         if arrayPredicate and (suspended or generic or boolMask ~= 0 or c.token.text == "?") then
             reject(text, fn.at, "expected a synchronous array predicate returning boolean")
         end
@@ -494,7 +496,7 @@ export function parseModule(text: string): Module
                 or boolMask ~= 0
                 or textInput
                 or suspended
-                or booleanResult
+                or booleanResult and #params ~= 1
                 or textResult
             then
                 reject(

@@ -1,6 +1,8 @@
 -- Exact fallback for constant expressions. The binding table holds
 -- canonical signed decimal strings. Work on little-endian digits only
 -- when an operand or intermediate escapes the checked i64 fast path.
+import compiler.edit.digitspan
+import compiler.edit.literals
 import compiler.edit.tokens
 
 const LIMIT = 256
@@ -31,21 +33,25 @@ end
 
 export function decimal(text: string, token: tokens.Token): string
     local negative = token.text:sub(1, 1) == "-"
-    local value = token.text:gsub("^%-?0*", "")
+    local first = digitspan.decimal(token.text, 0)
+    if first < 0 then
+        tokens.reject(text, token.at, "invalid decimal integer")
+    end
+    local value = token.text:sub(first + 1)
     check(text, token.at, #value)
 
     return value == "" and "0" or (negative and "-" or "") .. value
 end
 
 export function hex(text: string, token: tokens.Token): string
-    local raw = token.text:sub(3):upper()
-    if not raw:match("^%x+$") then
+    local prefix = digitspan.hexPrefix(token.text, 0)
+    local first = digitspan.hex(token.text, prefix)
+    if first < 0 then
         tokens.reject(text, token.at, "invalid hexadecimal integer")
     end
     local digits: {integer} = {}
-    for i = 1, #raw do
-        local byte = raw:byte(i)
-        local carry: integer = byte <= 57 and byte - ZERO or byte - 55
+    for i = first + 1, #token.text do
+        local carry = literals.digit(assert(token.text:byte(i)))
         for j = 1, #digits do
             local n = digits[j] * 16 + carry
             digits[j], carry = n % 10, n // 10
@@ -64,9 +70,11 @@ local function digit(value: string, i: integer): integer
 end
 
 export function compute(text: string, op: tokens.Token, left: string, right: string): string
-    local a, b = left:gsub("^%-", ""), right:gsub("^%-", "")
-    local negative = left ~= a
-    local other = (right ~= b) ~= (op.text == "-")
+    local negative = left:sub(1, 1) == "-"
+    local signedRight = right:sub(1, 1) == "-"
+    local a = negative and left:sub(2) or left
+    local b = signedRight and right:sub(2) or right
+    local other = signedRight ~= (op.text == "-")
     local digits: {integer} = {}
     if op.text == "*" then
         -- At most 256 products of two decimal digits meet in one column.

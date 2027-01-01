@@ -11,6 +11,8 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/paddingcases.nupp bench/first-edit/paddingcases.nupp \
     tests/compiler/ir/packedcases.nupp bench/first-edit/packedfields.nupp \
     tests/compiler/ir/commandcases.nupp bench/first-edit/commandcases.nupp \
+    tests/compiler/ir/scannercases.nupp bench/first-edit/scannercases.nupp \
+    tests/compiler/ir/guardcases.nupp bench/first-edit/guardcases.nupp \
     tests/compiler/ir/locationcases.nupp bench/first-edit/locations.nupp \
     tests/compiler/ir/decoderclients.nupp bench/first-edit/decoderclients.nupp \
     tests/compiler/ir/decoderbuffers.nupp tests/compiler/ir/growthcases.nupp \

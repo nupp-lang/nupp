@@ -162,7 +162,9 @@ local function identity(
         parts[#parts + 1] = "paired-i64-v1"
     end
     if d.boolResult and d.structured then
-        parts[#parts + 1] = d.recordWidths and "record-predicate-v1" or "array-predicate-v1"
+        parts[#parts + 1] = d.byteSpan and "span-predicate-v1"
+            or d.recordWidths and "record-predicate-v1"
+            or "array-predicate-v1"
     end
     if d.digest then
         parts[#parts + 1] = "sha256-span-v1"

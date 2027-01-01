@@ -1,0 +1,50 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.guardcases
+
+export function run(target: native.Target): nil
+    local work = workspace.open(guardcases.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, guardcases.sources()))
+    local path = ".nupp/guardcases_" .. target
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    local group: integer = 0
+
+    local function launch(): nil
+        group += 1
+        local image = link.update(path .. "_" .. tostring(group), revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+        probes, expected = {}, ""
+    end
+
+    for _, case in ipairs(guardcases.cases()) do
+        probes[#probes + 1] = {name = case.name, x = 0, y = 0, byteSpan = case.text, mode = "finish", report = true}
+        expected ..= arrayprobes.record(case.expected and 1 or 0, task.DONE, 0)
+        if #probes == 3 then
+            launch()
+        end
+    end
+    if #probes > 0 then
+        launch()
+    end
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = guardcases.ENTRY, x = 0, y = 0, z = 0, byteSpan = "", mode = "finish"},
+        {name = guardcases.ENTRY, x = 0, y = 0, text = "example"},
+        {name = guardcases.ENTRY, x = 0, y = 0, mode = "finish"}
+    }
+    for _, probe in ipairs(invalid) do
+        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

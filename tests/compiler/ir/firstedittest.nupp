@@ -3,6 +3,10 @@
 import tests.compiler.ir.predicatecases
 import tests.compiler.ir.fragments
 import tests.compiler.ir.keywordcases
+import compiler.edit.nameguards
+import compiler.edit.nametext
+import tests.compiler.ir.guardcases
+import tests.compiler.ir.scannercases
 import tests.compiler.ir.lexemes
 import tests.compiler.ir.commandcases
 import tests.compiler.ir.locationcases
@@ -1279,6 +1283,27 @@ M.wideCalls = widecalls.adoption
 M.wideSpills = widespills.spills
 M.keywordDecisions = keywordcases.adoption
 M.lexemeBoundaries = lexemes.boundaries
+M.typedScanners = scannercases.adoption
+M.spanGuards = guardcases.adoption
+
+function M.identifierComponents(): nil
+    for _, bad in ipairs({"", "4t", ".", "é", "#", "#1", "\0", " "}) do
+        assert(not nameguards.start(bad) and not nameguards.identifier(bad))
+        assert(not nameguards.qualified(bad) and not nametext.prefix(bad) and not nametext.root(bad))
+    end
+    for _, key in ipairs({"_A1", "q", "_", "name_1"}) do
+        local field = key .. ".items"
+        assert(nameguards.start(key) and nameguards.identifier(key) and nameguards.qualified(key))
+        assert(nameguards.qualified(field) and not nameguards.identifier(field))
+        assert(nametext.prefix(field) == key and nametext.root("#" .. field) == key)
+        assert(not nametext.prefix("#" .. key) and nametext.prefix(key .. "[0]") == key)
+        assert(nametext.head(field) == key and nametext.head(key) == key)
+        assert(not nameguards.nested(field) and nameguards.nested(field .. ".count"))
+        assert(nameguards.nested(field .. ".count[0]") and not nameguards.nested(field .. "[0]"))
+        assert(not nameguards.qualified(field .. "!") and not nameguards.nested(key .. "..items"))
+    end
+end
+
 M.signatureCommand = commandcases.adoption
 M.sourceLocations = locationcases.adoption
 M.spanRangeCalls = rangecalls.run

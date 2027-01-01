@@ -1,6 +1,7 @@
 -- Lower named local word maps to the compiler's array-call ABI. Run
 -- before module binding so generated owner names never enter source.
 import compiler.edit.infix
+import compiler.edit.nametext
 import compiler.edit.statements
 import compiler.edit.tokens
 
@@ -19,10 +20,6 @@ local function expression(t: tokens.Token): infix.Expression
     return {left = t, right = t, op = ""}
 end
 
-local function root(t: tokens.Token): string?
-    return t.text:match("^#?([%a_][%w_]*)")
-end
-
 local function check(text: string, maps: Maps, token: tokens.Token?): nil
     if not token then
         return
@@ -34,13 +31,18 @@ local function check(text: string, maps: Maps, token: tokens.Token?): nil
         end
         return
     end
-    local name = root(token)
+    local name = nametext.root(token.text)
     if name and maps[name] then
         tokens.reject(text, token.at, "local maps may only be read or written by key")
     end
-    local field = token.text:match("^#?([%a_][%w_]*%.[%a_][%w_]*)")
-    if field and maps[field] then
-        tokens.reject(text, token.at, "borrow a record map field into an inferred local before use")
+    if name then
+        local dot = #name + (token.text:sub(1, 1) == "#" and 2 or 1)
+        if token.text:sub(dot, dot) == "." then
+            local member = nametext.prefix(token.text:sub(dot + 1))
+            if member and maps[name .. "." .. member] then
+                tokens.reject(text, token.at, "borrow a record map field into an inferred local before use")
+            end
+        end
     end
     local index = token.index
     if index then
@@ -207,7 +209,7 @@ export function lower(
         if a.region then
             sawRegion = true
         end
-        local target = root(a.key)
+        local target = nametext.root(a.key.text)
         local destination = target and maps[target]
         local value = a.args[1]
         if destination and destination.field and borrowField(a, fields) then
@@ -243,7 +245,7 @@ export function lower(
             check(text, maps, a.constructor)
             check(text, maps, a.unpack)
             check(text, maps, a.second)
-            local readName = value and root(value.left)
+            local readName = value and nametext.root(value.left.text)
             local from = readName and maps[readName]
             if value
                 and from

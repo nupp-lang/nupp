@@ -76,6 +76,7 @@ export const WIDE_RECORD_CALL: integer = -38
 export const RECORD_RESULT: integer = -39
 export const MANAGED_RESULT: integer = -40
 export const DIGEST_RESULT: integer = -43
+export const SPAN_PREDICATE: integer = -44
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then

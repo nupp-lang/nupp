@@ -554,7 +554,12 @@ local function interpret(
                 elseif k == flow.VIEW then
                     assert(g.byteArrays and g.byteArrays[owner] and not (g.byteSpan and owner == 1))
                     assert(
-                        child.byteSpan and child.body.arity == 2 and not child.optionalResult and not child.pairResult
+                        child.byteSpan
+                        and child.body.arity == 2
+                        and not child.optionalResult
+                        and not child.pairResult
+                        and not child.boolResult
+                        and not child.arrayResult
                     )
                 else
                     assert(child.span)

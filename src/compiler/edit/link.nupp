@@ -1,5 +1,6 @@
 -- Development linking on Darwin. Never modify a live executable. Clone its
 -- inode, replace the changed ranges, sign and verify, then publish by rename.
+import compiler.edit.nameguards
 import compiler.edit.adhoc
 import compiler.edit.binary
 import compiler.edit.seedpad
@@ -634,7 +635,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
 end
 
 export function update(path: string, r: session.Revision, probes: {macho.Probe}, base: Executable?): Executable
-    assert(path:match("^[%w_./]+$"), "expected a simple development path")
+    assert(nameguards.path(path), "expected a simple development path")
     local costs: Costs = {cloneMs = 0, checkMs = 0, writeMs = 0, sealMs = 0, hashBytes = 0}
     local contents: string? = nil
     local began = os.monotonic()
