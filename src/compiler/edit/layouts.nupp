@@ -17,6 +17,8 @@ local type Reference = {
 -- types are edges, including private dependencies of imported types.
 -- Record cycles never require a recursive type in the seed.
 export type Payload = {
+    key: string,
+    nested: boolean?,
     kind: string,
     fields: {string},
     types: {string},
@@ -220,7 +222,7 @@ end
 
 -- Traverse only inline edges. Keep the work stack explicit so long
 -- forward chains and cyclic input never consume the host call stack.
-local function measure(text: string, root: Definition, definitions: Definitions): nil
+local function measure(text: string, root: Definition, definitions: Definitions, payloads: {[string]: Payload}): nil
     local stack: {Definition} = {root}
     local active: {[string]: boolean} = {[root.layout.name] = true}
     while #stack > 0 do
@@ -246,6 +248,15 @@ local function measure(text: string, root: Definition, definitions: Definitions)
         local width = member.words + (nested and nested.words or 0)
         if width > math.maxinteger // 8 - layout.words then
             tokens.reject(text, current.raw.positions[i], "layout too large for " .. layout.name)
+        end
+        local name = member.name
+        local child = payloads[name]
+        if not child and name:sub(-1) == "?" then
+            child = payloads[name:sub(1, -2)]
+        end
+        if child and (child.kind == "record" or nested and child.nested) then
+            local payload = assert(payloads[layout.name])
+            payload.nested = true
         end
         layout.offsets[i] = layout.words
         layout.words += width
@@ -317,17 +328,25 @@ export function resolve(path: string, text: string, declarations: {typesyntax.La
         names[name] = layout
         payloads[
             layout.name
-        ] = {fields = layout.fields, types = layout.types, offsets = layout.offsets, words = 0, kind = layout.kind}
+        ] = {
+            fields = layout.fields,
+            types = layout.types,
+            offsets = layout.offsets,
+            words = 0,
+            kind = layout.kind,
+            key = ""
+        }
         definitions[layout.name] = {layout = layout, raw = raw, members = {}, signature = ""}
     end
     local compounds = expand(text, names, aliases)
     bind(text, names, definitions, nominal)
     for _, raw in ipairs(nominal) do
         local layout = assert(names[raw.name.text])
-        measure(text, assert(definitions[layout.name]), definitions)
+        measure(text, assert(definitions[layout.name]), definitions, payloads)
         local payload = assert(payloads[layout.name])
         payload.words = layout.words
         layout.key = identity(layout, definitions)
+        payload.key = layout.key
     end
     for _, layout in ipairs(compounds) do
         local parts = {"alias", layout.name}

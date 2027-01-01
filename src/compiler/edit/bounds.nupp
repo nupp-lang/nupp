@@ -381,6 +381,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 k == flow.BORROW
                 or k == flow.PAIR_CALL
                 or k == flow.SCALAR_CALL
+                or k == flow.RECORD_CALL
                 or k == flow.RESULT_CALL
                 or k == flow.ARRAY_PRODUCER
                 or k == flow.WORD_UPDATE
@@ -472,6 +473,8 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         recordScalars = g.recordScalars,
         recordFlags = g.recordFlags,
         recordWidths = g.recordWidths,
+        recordKeys = g.recordKeys,
+        recordInputs = g.recordInputs,
         optionalResult = g.optionalResult,
         pairResult = g.pairResult,
         parameters = g.parameters,

@@ -577,6 +577,10 @@ export function encode(
             elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) then
                 if machine.arrayCall(ins.kind) then
                     arrayArguments(ins, step)
+                elseif ins.kind == flow.RECORD_CALL and assert(ins.field) > 0 then
+                    -- The parent is in x0/rax. Pass its borrowed child directly in
+                    -- x0/rdi.
+                    put(recordWord(arm, true, 0, arm and 0 or 7, assert(ins.field) - 1))
                 elseif not arm and ins.x >= 0 then
                     if ins.kind == flow.SCALAR_CALL and ins.arity == 4 then
                         put(moveRegister(false, 7, 9))

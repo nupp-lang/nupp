@@ -22,9 +22,15 @@ const reject = tokens.reject
 local type Action = statements.Action
 local type Layouts = {[string]: typesyntax.Layout}
 export type RecordLink = {
+    key: string?,
+    nested: boolean?,
     flags: integer?,
     width: integer,
     scalars: integer
+}
+export type RecordArgument = {
+    parameter: integer,
+    link: integer?
 }
 export type RecordField = {
     flag: boolean?,
@@ -39,6 +45,7 @@ export type Declaration = {
     recordLinks: {[integer]: {[integer]: RecordLink}}?,
     recordKeys: {[integer]: string}?,
     recordFields: {[string]: RecordField}?,
+    recordArguments: {[string]: RecordArgument}?,
     byteSpan: boolean?,
     optionalResult: boolean?,
     arrayResult: string?,

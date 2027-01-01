@@ -42,7 +42,11 @@ export type Function = {
 }
 
 export function scalarCall(kind: integer): boolean
-    return kind == ir.CALL or kind == flow.PAIR_CALL or kind == flow.RESULT_CALL or kind == flow.SCALAR_CALL
+    return kind == ir.CALL
+        or kind == flow.PAIR_CALL
+        or kind == flow.RESULT_CALL
+        or kind == flow.SCALAR_CALL
+        or kind == flow.RECORD_CALL
 end
 
 export function arrayProducer(kind: integer): boolean
@@ -207,6 +211,8 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
                     if k == flow.SCALAR_CALL then
                         ins.y, ins.arity = op.y, b.numbers[i]
+                    elseif k == flow.RECORD_CALL then
+                        ins.field = b.numbers[i]
                     elseif k == flow.RESULT_CALL then
                         ins.owner = b.numbers[i]
                     end
@@ -375,6 +381,8 @@ export function listing(f: Function): string
                 s = "argument " .. tostring(ins.argument) .. " " .. x
             elseif ins.kind == flow.SCALAR_CALL then
                 s ..= "call.scalar " .. ins.name .. "/" .. tostring(ins.arity) .. "(" .. x .. ", " .. y .. ")"
+            elseif ins.kind == flow.RECORD_CALL then
+                s ..= "call.record " .. ins.name .. "(" .. x .. ", #" .. tostring(ins.field) .. ")"
             elseif scalarCall(ins.kind) then
                 s ..= (ins.kind == flow.PAIR_CALL and "call.pair " or "call ") .. ins.name .. "(" .. x .. ")"
             elseif frameRead(ins.kind) then

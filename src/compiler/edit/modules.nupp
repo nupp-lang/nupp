@@ -437,7 +437,22 @@ local function bind(
                     if arg.narrowAt then
                         checkConversion("u8", arg.narrowAt)
                     end
-                    arg.left = resolve(arg.left)
+                    local borrowed = d.recordArguments
+                    if borrowed
+                        and action.kind == "bind"
+                        and callee
+                        and not action.unpack
+                        and #raw.actions[i].args == 1
+                        and arg.op == ""
+                        and not arg.left.index
+                        and not arg.left.infix
+                        and not arg.left.widenByte
+                        and borrowed[arg.left.text]
+                    then
+                        action.recordCall = true
+                    else
+                        arg.left = resolve(arg.left)
+                    end
                     if arg.op ~= "" then
                         arg.right = resolve(arg.right)
                     end

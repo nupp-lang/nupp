@@ -52,6 +52,7 @@ local type Index = {
     nonIntegerResults: {[string]: boolean},
     arrayResults: {[string]: string},
     structResults: {[string]: string},
+    recordInputs: {[string]: string},
     structures: {[string]: {string}},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
@@ -187,6 +188,22 @@ local function summary(
             end
             flags = flags | called
             growth = true
+        elseif callee and (a.recordCall or known[callee.text] == control.RECORD_CALL) then
+            local called = effects[callee.text] or 0
+            if not a.recordCall
+                or known[callee.text] ~= control.RECORD_CALL
+                or not d.recordKeys
+                or a.kind ~= "bind"
+                or a.unpack
+                or #a.args ~= 1
+                or a.span
+                or a.byteView
+                or a.scan
+                or called & (FRAMED | SUSPENDS) ~= FRAMED
+            then
+                tokens.reject(d.source, callee.at, "expected a synchronous call with a borrowed record")
+            end
+            flags = flags | called
         elseif callee and (a.kind == "forwardBytes" or a.kind == "forwardWords") then
             flags = flags | forwardEffects(d, callee, known, effects)
         elseif callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan or a.kind == "arrayCall") then
@@ -405,7 +422,7 @@ local function identity(
         parts[#parts + 1] = tostring(position - (index.byName[name] or 0))
         parts[#parts + 1] = name
         parts[#parts + 1] = tostring(known[name])
-        local layout = index.structResults[name]
+        local layout = index.structResults[name] or index.recordInputs[name]
         if layout then
             parts[#parts + 1] = layout
         end
@@ -594,7 +611,7 @@ local function prepare(
         return nil, saved
     end
     local leaves = callees(d, index)
-    local g = sourcegraph.lower(d, leaves, index.structures, index.masks)
+    local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
     control.verify(g, leaves)
     local facts = bounds.analyze(g, capacity.WORK)
     local failedAt = bounds.failure(g, facts, safeCalls)
@@ -624,7 +641,7 @@ local function selectionJob(
     local job: selection.Job
     if d.structured then
         local leaves = callees(d, index)
-        local graph = prepared or sourcegraph.lower(d, leaves, index.structures, index.masks)
+        local graph = prepared or sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
         local distances: native.Slots = {}
         for name in pairs(leaves) do
             calls[name] = assert(slots[name])
@@ -662,6 +679,7 @@ local function newIndex(): Index
         nonIntegerResults = {},
         arrayResults = {},
         structResults = {},
+        recordInputs = {},
         structures = {},
         aggregates = {},
         safeCalls = {},
@@ -739,6 +757,10 @@ local function compileBodies(
             checkpoint()
         end
         local signature, trackFailure = callabi.classify(d)
+        local recordInput: string? = nil
+        if signature == control.RECORD_CALL then
+            recordInput = assert(assert(d.recordKeys)[1])
+        end
         local i = position
         if reuse then
             local slot = index.byName[d.name]
@@ -756,6 +778,7 @@ local function compileBodies(
                 or revision.entries[i].optionalResult ~= d.optionalResult
                 or revision.entries[i].arrayResult ~= d.arrayResult
                 or index.structResults[d.name] ~= d.structResult
+                or index.recordInputs[d.name] ~= recordInput
                 or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan or d.recordWidths and true)
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
@@ -778,7 +801,12 @@ local function compileBodies(
                 and action.kind ~= "forwardWords"
                 and not callsBytesPair(action, known)
             then
-                if action.region or action.unpack or action.scan or action.byteView then
+                if known[called.text] == control.RECORD_CALL
+                    or action.region
+                    or action.unpack
+                    or action.scan
+                    or action.byteView
+                then
                     checkArrayCall(index, d.source, called)
                 else
                     scalarCall(index, d.source, called)
@@ -788,6 +816,9 @@ local function compileBodies(
         local flags, growth = summary(d, effects, known, masks)
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
+            if recordInput then
+                index.recordInputs[d.name] = recordInput
+            end
             local structKey = d.structResult
             if structKey then
                 index.structResults[d.name] = structKey

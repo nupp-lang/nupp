@@ -24,7 +24,8 @@ export function lower(
     d: source.Declaration,
     leaves: ir.Signatures?,
     structures: {[string]: {string}}?,
-    masks: {[string]: integer}?
+    masks: {[string]: integer}?,
+    recordInputs: {[string]: string}?
 ): control.Graph
     local g, lengthWord = graphbuilder.start(d)
     local b = g.body
@@ -452,6 +453,19 @@ export function lower(
                 local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
                 s.order[#s.order + 1], s.values[key] = key, first
                 s.order[#s.order + 1], s.values[extra.text] = extra.text, second
+            elseif a.recordCall or callee and leaves and leaves[callee.text] == control.RECORD_CALL then
+                local target = assert(callee)
+                if kind ~= "bind"
+                    or #a.args ~= 1
+                    or e.op ~= ""
+                    or bound(s, target.text)
+                    or leaves and leaves[target.text] ~= control.RECORD_CALL
+                then
+                    tokens.reject(d.source, target.at, "expected a synchronous unary borrowed record helper")
+                end
+                local expected = recordInputs and recordInputs[target.text]
+                local result = recordlower.call(g, d, #constants, target, e.left, expected)
+                s.order[#s.order + 1], s.values[key] = key, result
             elseif a.byteCall then
                 local target = assert(callee)
                 local arity = leaves and leaves[target.text]

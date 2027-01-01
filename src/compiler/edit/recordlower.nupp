@@ -1,9 +1,11 @@
 -- Select the scalar type of a borrowed record access from its bound field.
+import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.graphbuilder
 import compiler.edit.ir
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.tokens
 
 export function access(
     b: rows.Body,
@@ -17,6 +19,49 @@ export function access(
     local ty = kind == flow.GETFIELD and (field.flag and ir.BOOL or ir.I64) or -1
     local result = graphbuilder.emit(b, text, pending, kind, field.parameter - 1, operand, "", at, ty)
     b.numbers[#b.operations] = field.offset
+
+    return result
+end
+
+export function call(
+    g: control.Graph,
+    d: source.Declaration,
+    pending: integer,
+    callee: tokens.Token,
+    argument: tokens.Token,
+    expected: string?
+): integer
+    local binding = assert(assert(d.recordArguments)[argument.text])
+    local parameter, link = binding.parameter, binding.link
+    local actual = assert(d.recordKeys)[parameter]
+    if link then
+        local fields = assert(assert(d.recordLinks)[parameter])
+        local child = assert(fields[link])
+        if child.nested then
+            tokens.reject(d.source, argument.at, "cannot borrow a child record with further record references")
+        end
+        actual = child.key
+    end
+    if not expected or actual ~= expected then
+        tokens.reject(d.source, argument.at, "borrowed record argument has the wrong nominal type")
+    end
+
+    local inputs: {[string]: string} = g.recordInputs or {}
+    inputs[callee.text] = expected
+    g.recordInputs = inputs
+    local b = g.body
+    local result = graphbuilder.emit(
+        b,
+        d.source,
+        pending,
+        flow.RECORD_CALL,
+        parameter - 1,
+        -1,
+        callee.text,
+        callee.at,
+        ir.I64
+    )
+    b.numbers[#b.operations] = link or 0
 
     return result
 end

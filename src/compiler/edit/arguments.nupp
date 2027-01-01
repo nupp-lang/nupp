@@ -21,7 +21,8 @@ local type RecordCursor = {
     base: integer,
     next: integer,
     parent: integer?,
-    link: source.RecordLink?
+    link: source.RecordLink?,
+    linkRoot: boolean?
 }
 
 local function recordFields(
@@ -29,7 +30,8 @@ local function recordFields(
     parameter: integer,
     name: string,
     fields: {[string]: source.RecordField},
-    links: {[integer]: source.RecordLink}
+    links: {[integer]: source.RecordLink},
+    arguments: {[string]: source.RecordArgument}
 ): (integer, integer)
     local mask: integer, flags: integer = 0, 0
     local payloads = assert(layout.payloads)
@@ -40,6 +42,10 @@ local function recordFields(
         local i = cursor.next
         local member = cursor.layout.fields[i]
         if not member then
+            local parent = cursor.parent
+            if cursor.linkRoot and parent and links[parent] then
+                arguments[table.concat(path, ".")] = {parameter = parameter, link = parent}
+            end
             table.remove(stack)
             table.remove(path)
             continue
@@ -83,7 +89,8 @@ local function recordFields(
                     base = 0,
                     next = 1,
                     parent = offset + 1,
-                    link = {width = target.words, scalars = 0}
+                    link = {width = target.words, scalars = 0, key = target.key, nested = target.nested},
+                    linkRoot = true
                 }
             end
         end
@@ -115,6 +122,7 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
     local flags: {[integer]: integer} = {}
     local links: {[integer]: {[integer]: source.RecordLink}} = {}
     local fields: {[string]: source.RecordField} = {}
+    local arguments: {[string]: source.RecordArgument} = {}
     for i, param in ipairs(d.parameters) do
         local layout = bound[i]
         if layout and layout.name ~= "i64" then
@@ -130,7 +138,8 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             widths[i], keys[i] = layout.words, layout.key
             d.inputs[#d.inputs + 1] = "record:" .. tostring(i) .. ":" .. layout.key
             local fieldsByParent: {[integer]: source.RecordLink} = {}
-            local scalarMask, flagMask = recordFields(layout, i, param, fields, fieldsByParent)
+            arguments[param] = {parameter = i}
+            local scalarMask, flagMask = recordFields(layout, i, param, fields, fieldsByParent, arguments)
             scalars[i] = scalarMask
             if flagMask ~= 0 then
                 flags[i] = flagMask
@@ -141,6 +150,7 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
         end
     end
     d.recordWidths, d.recordKeys, d.recordFields, d.recordScalars = widths, keys, fields, scalars
+    d.recordArguments = arguments
     if next(links) then
         d.recordLinks = links
     end

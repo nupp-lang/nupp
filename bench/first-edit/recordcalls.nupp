@@ -1,0 +1,93 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.recordcalls
+
+local function run(target: native.Target): nil
+    local path = ".nupp/recordcalls_" .. target
+    local edition = recordcalls.sources()
+    local work = workspace.open(recordcalls.ROOT, target, 1)
+    local original = assert(workspace.refresh(work, edition))
+    local child = recordcalls.CHILD
+    local record = arrayprobes.record
+
+    local function check(revision: session.Revision, group: string, probes: {macho.Probe}, expected: string): nil
+        for _, probe in ipairs(probes) do
+            probe.mode, probe.report = "finish", true
+        end
+        local image = link.update(path .. group, revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    local function good(revision: session.Revision, group: string, delta: integer): nil
+        check(
+            revision,
+            group,
+            {
+                {name = recordcalls.DIRECT, x = 0, y = 10, recordX = {7}},
+                {
+                    name = recordcalls.ALIASED,
+                    x = 0,
+                    y = 0,
+                    recordX = {0, 12, 0, 0},
+                    childrenX = {[child] = {7}},
+                    alias = true
+                }
+            },
+            record(24 - 2 * delta, task.DONE, 0) .. record(14 - 2 * delta, task.DONE, 0)
+        )
+    end
+
+    good(original, "_shared", 1)
+    check(
+        original,
+        "_distinct",
+        {
+            {
+                name = recordcalls.ALIASED,
+                x = 0,
+                y = 0,
+                recordX = {0, 12, 0, 0},
+                childrenX = {[child] = {7}},
+                recordY = {0, 14, 1, 0},
+                childrenY = {[child] = {90}}
+            }
+        },
+        record(96, task.DONE, 0)
+    )
+
+    local program = assert(edition[recordcalls.PROVIDER])
+    local site = recordcalls.failureSite(program)
+    local direct = arrayprobes.routedSite(original, recordcalls.DIRECT, recordcalls.CONSUME, site)
+    local linked = arrayprobes.routedSite(original, recordcalls.ALIASED, recordcalls.CONSUME, site)
+    check(
+        original,
+        "_overflow",
+        {
+            {name = recordcalls.DIRECT, x = 0, y = 10, recordX = {math.mininteger}},
+            {
+                name = recordcalls.ALIASED,
+                x = 0,
+                y = 0,
+                recordX = {0, 12, 0, 0},
+                childrenX = {[child] = {math.mininteger}},
+                alias = true
+            }
+        },
+        record(0, task.OVERFLOW, direct) .. record(0, task.OVERFLOW, linked)
+    )
+
+    local updated = assert(workspace.edit(work, recordcalls.PROVIDER, recordcalls.edited(program)))
+    good(updated, "_updated", 2)
+    local restored = assert(workspace.edit(work, recordcalls.PROVIDER, program))
+    good(restored, "_restored", 1)
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

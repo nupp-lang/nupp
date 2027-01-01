@@ -14,6 +14,7 @@ compiler.edit.callabi parameterMask
 compiler.edit.control arrayPair
 compiler.edit.control bytesPair
 compiler.edit.control bytesSignature
+compiler.edit.control checkRecordCall
 compiler.edit.control countFact grows 1
 compiler.edit.control hasSpanDestination
 compiler.edit.control nullaryProducerSignature

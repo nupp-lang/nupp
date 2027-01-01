@@ -387,6 +387,26 @@ local function interpret(
                 values[v] = presence
             elseif k == flow.UNPACK then
                 values[v] = pending
+            elseif k == flow.RECORD_CALL then
+                local name = b.names[i]
+                local child = assert(assert(helpers)[name])
+                local data = assert(arguments)
+                local arg = op.x + 1
+                local root = arg == 2 and data[1] == data[2] and 1 or arg
+                local payload = data[root]
+                local linked: {[integer]: {[integer]: {integer}}}? = nil
+                if owner ~= 0 then
+                    assert(not child.recordLinks)
+                    payload = assert(assert(assert(children)[root])[owner])
+                elseif children and children[root] then
+                    linked = {assert(children[root])}
+                end
+                assert(child.body.arity == 1 and assert(child.recordKeys)[1] == assert(g.recordInputs)[name])
+                local result, site = interpret(child, 0, 0, leaf, {payload}, helpers, nil, nil, linked)
+                if site ~= 0 then
+                    return 0, helperSite(g, child, site), false, 0
+                end
+                values[v] = result
             elseif k == flow.CALL_INPUT then
                 -- Read staged operands together at the call, independent of native
                 -- register moves.

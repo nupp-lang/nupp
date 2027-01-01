@@ -32,6 +32,7 @@ export type Action = {
     decode: boolean?,
     scanMiss: ScanMiss?,
     byteCall: boolean?,
+    recordCall: boolean?,
     byteView: boolean?,
     byteArray: boolean?,
     immutable: boolean?,
