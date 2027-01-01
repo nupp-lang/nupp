@@ -156,7 +156,7 @@ export function adoption(): nil
         "local v = m[key] if v == nil then local v = 0 end return v",
         "local v = m[key] if v == nil then key = 0 end return v",
         "local v = m[key] if v == nil then v = 0 else v = 1 end return v",
-        "local v = m[key] if v ~= nil then return v end return 0",
+        "local v = m[key] if v ~= nil then return v end return v",
         "local v = m[key] local other = 1 if v == nil then return other end return v",
         "m[\"bad\"] = 1 return 0",
         "m[key] = nil return 0",

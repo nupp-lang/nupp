@@ -4,7 +4,7 @@ import math.geometry.f64.{Mat4, Quat, Vec3}
 
 const CAMERA_TOLERANCE = 1e-12
 
-local function matchesFixture(existing: camera.Camera, width: number, height: number): nil
+local function matchesFixture(existing: camera.Camera, width: f64, height: f64): nil
     camera.writeMatrices(existing, width, height)
     local forward = Mat4()
     local inverse = Mat4()
@@ -23,8 +23,8 @@ local function matchesFixture(existing: camera.Camera, width: number, height: nu
         )
     )
     for entry = 0, 15 do
-        const clip = existing.matrix[entry] as number
-        const world = existing.inverseMatrix[entry] as number
+        const clip = existing.matrix[entry] as f64
+        const world = existing.inverseMatrix[entry] as f64
         assert(math.abs(forward.m[entry] - clip) <= CAMERA_TOLERANCE * math.max(1, math.abs(clip)))
         assert(math.abs(inverse.m[entry] - world) <= CAMERA_TOLERANCE * math.max(1, math.abs(world)))
     end
@@ -33,7 +33,7 @@ end
 local function rejectsInvalidInputs(): nil
     local forward, inverse = Mat4(), Mat4()
     for entry = 0, 15 do
-        forward.m[entry], inverse.m[entry] = entry + 1, -(entry + 1)
+        forward.m[entry], inverse.m[entry] = f64(entry + 1), -f64(entry + 1)
     end
     assert(not geometry.camera.tryMatricesInto(forward, inverse, Vec3(), Quat(0, 0, 0, 0), math.pi / 2, 1, 1, 10))
     assert(not geometry.camera.tryMatricesInto(forward, inverse, Vec3(), Quat.identity(), math.pi / 2, 0, 1, 10))
@@ -50,7 +50,7 @@ local function rejectsInvalidInputs(): nil
         )
     )
     for entry = 0, 15 do
-        assert(forward.m[entry] == entry + 1 and inverse.m[entry] == -(entry + 1))
+        assert(forward.m[entry] == f64(entry + 1) and inverse.m[entry] == -f64(entry + 1))
     end
 end
 

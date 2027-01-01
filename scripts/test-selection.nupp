@@ -116,6 +116,40 @@ const BROAD: {
     "packaging",
 }
 
+const REWRITE_SUITE = "tests/compiler/ir/firstedittest.nupp"
+
+-- The rewrite suite imports helpers that also import one another.
+-- Only follow plain imports in the file header. A string of example
+-- code in a test body cannot add a helper to this selection.
+local function rewriteHelpers(): {[string]: boolean}
+    local reached: {[string]: boolean} = {}
+    local pending: {string} = {REWRITE_SUITE}
+    while #pending > 0 do
+        local path = table.remove(pending) as string
+        local file = io.open(path, "rb")
+        if not file then
+            return {}
+        end
+        for line in file:lines() do
+            if line:match("^import%s") then
+                local name = line:match("^import%s+tests%.compiler%.ir%.([%w_]+)%s*$")
+                if name then
+                    local child = "tests/compiler/ir/" .. name .. ".nupp"
+                    if not reached[child] and not suiteName(child) then
+                        reached[child] = true
+                        pending[#pending + 1] = child
+                    end
+                end
+            elseif not line:match("^%s*$") and not line:match("^%-%-") then
+                break
+            end
+        end
+        file:close()
+    end
+
+    return reached
+end
+
 -- The replacement is an application of the frozen compiler. Its modules
 -- are loaded by firstedittest and the native benchmarks. They do not
 -- ship in the bootstrap compiler. Any unrelated change keeps normal
@@ -123,6 +157,7 @@ const BROAD: {
 local function rewriteSuites(paths: {string}): {string}?
     local code = false
     local inventory = false
+    local helpers: {[string]: boolean}? = nil
     for _, path in ipairs(paths) do
         if path:match("^src/compiler/edit/[%w_]+%.nupp$")
             or path:match("^bench/first%-edit/[%w_]+%.nupp$")
@@ -130,27 +165,14 @@ local function rewriteSuites(paths: {string}): {string}?
             or path == "bench/arrayprobes.nupp"
             or path == "bench/realmodules.nupp"
             or path == "bench/first-edit/verify"
-            or path == "tests/compiler/ir/firstedittest.nupp"
-            or path == "tests/compiler/ir/bitops.nupp"
-            or path == "tests/compiler/ir/borrowcases.nupp"
-            or path == "tests/compiler/ir/spanbinding.nupp"
-            or path == "tests/compiler/ir/localedits.nupp"
-            or path == "tests/compiler/ir/fieldcases.nupp"
-            or path == "tests/compiler/ir/layoutcases.nupp"
-            or path == "tests/compiler/ir/literalcases.nupp"
-            or path == "tests/compiler/ir/rowlayouts.nupp"
-            or path == "tests/compiler/ir/textcases.nupp"
-            or path == "tests/compiler/ir/stringabi.nupp"
-            or path == "tests/compiler/ir/optionalcases.nupp"
-            or path == "tests/compiler/ir/predicatecases.nupp"
-            or path == "tests/compiler/ir/moduleedits.nupp"
-            or path == "tests/compiler/ir/sourceloops.nupp"
-            or path == "tests/compiler/ir/boundscheck.nupp"
-            or path == "tests/compiler/ir/boundstestcases.nupp"
-            or path == "tests/compiler/ir/growthcases.nupp"
-            or path == "tests/compiler/ir/growthproofs.nupp"
-            or path == "tests/compiler/ir/literalbounds.nupp"
+            or path == REWRITE_SUITE
         then
+            code = true
+        elseif path:match("^tests/compiler/ir/[%w_]+%.nupp$") and not suiteName(path) then
+            helpers = helpers or rewriteHelpers()
+            if not helpers[path] then
+                return nil
+            end
             code = true
         elseif path == "tests/compiler/check/effects/nogclibrary.txt" then
             inventory = true

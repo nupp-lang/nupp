@@ -1,10 +1,10 @@
 import math.geometry.f32
 import math.geometry.f64
 
-local function near32(borrows value: f32.Vec3, x: number, y: number, z: number): nil
-    assert(math.abs(value.x - x) < 0.00002)
-    assert(math.abs(value.y - y) < 0.00002)
-    assert(math.abs(value.z - z) < 0.00002)
+local function near32(borrows value: f32.Vec3, x: f64, y: f64, z: f64): nil
+    assert(math.abs((value.x as f64) - x) < 0.00002)
+    assert(math.abs((value.y as f64) - y) < 0.00002)
+    assert(math.abs((value.z as f64) - z) < 0.00002)
 end
 
 local function binary32Transforms(): nil
@@ -34,9 +34,9 @@ local function binary32Transforms(): nil
     const other = T(Vec(0, 1, 0), Q.axisAngle(axis, math.pi / 4), Vec(1, 2, 1))
     const applied = T.transformPoint(t, T.transformPoint(other, p))
     const combined = T.compose(t, other)
-    near32(Mat.transformPoint(combined, p), applied.x, applied.y, applied.z)
+    near32(Mat.transformPoint(combined, p), applied.x as f64, applied.y as f64, applied.z as f64)
     T.composeInto(matrixOut, t, other)
-    near32(Mat.transformPoint(matrixOut, p), applied.x, applied.y, applied.z)
+    near32(Mat.transformPoint(matrixOut, p), applied.x as f64, applied.y as f64, applied.z as f64)
     const moved = T.transformPoint(t, p)
     const inverse = assert(T.tryInverse(t, 0))
     near32(Mat.transformPoint(inverse, moved), 1, 0, 0)
@@ -59,7 +59,7 @@ local function binary32Transforms(): nil
     near32(out, 0, 0, 1)
 end
 
-local function near64(borrows value: f64.Vec3, x: number, y: number, z: number): nil
+local function near64(borrows value: f64.Vec3, x: f64, y: f64, z: f64): nil
     assert(math.abs(value.x - x) < 1e-13)
     assert(math.abs(value.y - y) < 1e-13)
     assert(math.abs(value.z - z) < 1e-13)

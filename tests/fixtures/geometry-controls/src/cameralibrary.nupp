@@ -2,7 +2,7 @@ import math.geometry
 import camera.{Camera}
 
 -- Match the camera's table lifetime and zero-based column-major layout.
-export function writeMatrices(self: Camera, width: number, height: number): nil
+export function writeMatrices(self: Camera, width: f64, height: f64): nil
     const {Mat4, Quat, Vec3} = geometry.f64
     local forward, inverse = Mat4(), Mat4()
     const position = Vec3(self.x, self.y, self.z)

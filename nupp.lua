@@ -5,6 +5,7 @@
 local RESOURCES = {
     {source = "src/nupp/util/internal/structpool.nupp", output = "nupp/compiler/nupp/util/internal/structpool.nupp"},
     {source = "src/warn.nupp", output = "nupp/compiler/warn.nupp"},
+    {source = "src/errors.nupp", output = "nupp/compiler/errors.nupp"},
     {source = "src/region.nupp", output = "nupp/compiler/region.nupp"},
     {source = "src/types/init.nupp", output = "nupp/compiler/types/init.nupp"},
     {source = "src/types/derive.nupp", output = "nupp/compiler/types/derive.nupp"},
@@ -497,6 +498,7 @@ local RESOURCES = {
     {source = "src/nupp/runtime/map.nupp", output = "nupp/compiler/nupp/runtime/map.nupp"},
     {source = "src/nupp/runtime/set.nupp", output = "nupp/compiler/nupp/runtime/set.nupp"},
     {source = "src/nupp/runtime/sorted.nupp", output = "nupp/compiler/nupp/runtime/sorted.nupp"},
+    {source = "src/nupp/runtime/errors.nupp", output = "nupp/compiler/nupp/runtime/errors.nupp"},
     {source = "src/nupp/runtime/standardmath.nupp", output = "nupp/compiler/nupp/runtime/standardmath.nupp"},
     {source = "src/nupp/io/net/init.nupp", output = "nupp/compiler/nupp/io/net/init.nupp"},
     {source = "src/io/net/internal/tls.nupp", output = "nupp/compiler/io/net/internal/tls.nupp"},
@@ -916,6 +918,7 @@ return {
                     "src/utf8.nupp",
                     "src/assert.nupp",
                     "src/warn.nupp",
+                    "src/errors.nupp",
                     "src/region.nupp",
                     -- The facade re-exports types defined by its internal units.
                     "src/compiler/init.nupp",

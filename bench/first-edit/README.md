@@ -205,7 +205,7 @@ substituting the driver name for `NAME`.
 | [mapinputs](mapinputs.nupp) | Borrowed map probes, growth and malformed storage |
 | [maplocals](maplocals.nupp) | Local maps, overwrite and miss handling |
 | [wordmapcases](wordmapcases.nupp) | Probing and growth of ordered map storage |
-| [recordmaps](recordmaps.nupp) | Map fields and alias visibility |
+| [recordmaps](recordmaps.nupp) | Direct map field access, hit guards and alias visibility |
 | [paddingcases](paddingcases.nupp) | Borrowed bytes, padding, size checks and independent publication |
 | [arrayresults](arrayresults.nupp) | Empty and grown byte and word results, including failure cleanup |
 | [arraycallers](arraycallers.nupp) | Transfer to a caller, forwarding and failure after transfer |

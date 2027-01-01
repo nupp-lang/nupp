@@ -1980,6 +1980,24 @@ the next slot and compares the entire key. Growth rebuilds the slots
 in insertion order. Overwriting a value leaves its position unchanged.
 The separate presence result distinguishes a missing key from zero.
 
+A [record field](../../../../tests/compiler/ir/mapfields.nupp) of type
+`HashMap<i64, i64>` accepts a key directly. A local that borrows the
+field sees writes through the record, including writes that grow the map.
+
+```nupp
+local prior = index.buckets[key]
+if prior ~= nil then
+    return prior
+end
+index.buckets[key] = index.key
+return index.key
+```
+
+The guard must immediately follow the lookup. Its single return can
+use the value even when it is zero. Only a miss reaches the assignment,
+so reading `prior` there is an error. A guard with `== nil` can instead
+return on a miss or assign a default to the local.
+
 The resolver adds a dependency on the runtime when the function uses
 these operations. The user cannot name the backing array or pass one
 as a map. Native test inputs use a zero seed and at most eight entries.

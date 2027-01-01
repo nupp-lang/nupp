@@ -226,6 +226,13 @@ local function edits(target: native.Target): nil
     local f = files()
     local cold = assert(workspace.refresh(w, f))
     assert(#cold.selected == 4 and cold.effects["loops.total"] == session.FRAMED | session.FAILS)
+    local declaration = modules.resolve("loops", f)[2]
+    local total = sourcegraph.lower(declaration)
+    local proof = assert(cold.proofs["loops.total"])
+    boundscheck.check(total, proof)
+    local increment = assert(declaration.source:find("+= 1", declaration.first, true))
+    local safe = assert(next(proof.safe))
+    assert(total.body.positions[safe] == increment and next(proof.safe, safe) == nil)
     local helper = assert(f.weights)
     f.weights = helper:gsub("return 14", "return 15")
     local direct = assert(workspace.refresh(w, f))

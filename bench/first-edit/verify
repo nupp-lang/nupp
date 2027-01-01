@@ -40,7 +40,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/indexclients.nupp bench/first-edit/indexclients.nupp \
     tests/compiler/ir/recordclients.nupp bench/first-edit/recordclients.nupp \
     tests/compiler/ir/recordarrays.nupp bench/first-edit/recordarrays.nupp \
-    tests/compiler/ir/recordmaps.nupp bench/first-edit/recordmaps.nupp \
+    tests/compiler/ir/recordmaps.nupp tests/compiler/ir/mapfields.nupp bench/first-edit/recordmaps.nupp \
     tests/compiler/ir/fiveinputs.nupp bench/first-edit/fiveinputs.nupp \
     tests/compiler/ir/interncases.nupp bench/first-edit/interncases.nupp \
     bench/first-edit/mixedrecords.nupp tests/compiler/ir/fieldio.nupp bench/first-edit/fieldio.nupp \

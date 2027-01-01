@@ -20,38 +20,38 @@
 -- and non-finite values follows IEEE 754 binary64 and raises nothing.
 
 export struct Vec2
-    x: float64
-    y: float64
+    x: f64
+    y: f64
 end
 
 export struct Vec3
-    x: float64
-    y: float64
-    z: float64
+    x: f64
+    y: f64
+    z: f64
 end
 
 export struct Vec4
-    x: float64
-    y: float64
-    z: float64
-    w: float64
+    x: f64
+    y: f64
+    z: f64
+    w: f64
 end
 
 export struct Quat
-    x: float64
-    y: float64
-    z: float64
-    w: float64
+    x: f64
+    y: f64
+    z: f64
+    w: f64
 end
 
 --- Column-major: column c is `m[3 * c]` to `m[3 * c + 2]`.
 export struct Mat3
-    m: float64[9]
+    m: f64[9]
 end
 
 --- Column-major: column c is `m[4 * c]` to `m[4 * c + 3]`.
 export struct Mat4
-    m: float64[16]
+    m: f64[16]
 end
 
 --- Scale, then rotation, then translation, applied to a point in that order.
@@ -72,18 +72,18 @@ export struct Aabb3
     max: Vec3
 end
 
-local function finite(x: number): boolean
+local function finite(x: f64): boolean
     return x == x and x ~= math.huge and x ~= -math.huge
 end
 
 -- The largest magnitude of four components, the scale robust normalization
 -- divides by first so the squares neither overflow nor underflow. A NaN in
 -- any component answers NaN, which `math.max` alone would drop.
-local function largest(x: number, y: number, z: number, w: number): number
+local function largest(x: f64, y: f64, z: f64, w: f64): f64
     if x ~= x or y ~= y or z ~= z or w ~= w then
         return 0.0 / 0.0
     end
-    return math.max(math.abs(x), math.abs(y), math.abs(z), math.abs(w))
+    return math.max(math.abs(x), math.abs(y), math.abs(z), math.abs(w)) as f64
 end
 
 -- Vectors.
@@ -107,7 +107,7 @@ function Vec3.addInPlace(exclusive v: Vec3, borrows b: Vec3): nil
 end
 
 --- Evaluated as `(a.x * b.x + a.y * b.y) + a.z * b.z`.
-function Vec3.dot(borrows a: Vec3, borrows b: Vec3): number
+function Vec3.dot(borrows a: Vec3, borrows b: Vec3): f64
     return a.x * b.x + a.y * b.y + a.z * b.z
 end
 
@@ -119,7 +119,7 @@ function Vec3.crossInto(exclusive out: Vec3, borrows a: Vec3, borrows b: Vec3): 
     out.x, out.y, out.z = a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x
 end
 
-function Vec3.length(borrows v: Vec3): number
+function Vec3.length(borrows v: Vec3): f64
     const s = largest(v.x, v.y, v.z, 0.0)
     if s == 0.0 or not finite(s) then
         return s
@@ -160,13 +160,13 @@ function Mat4.identity(): Mat4
     return out
 end
 
-function Mat4.translation(x: number, y: number, z: number): Mat4
+function Mat4.translation(x: f64, y: f64, z: f64): Mat4
     local out = Mat4.identity()
     out.m[12], out.m[13], out.m[14] = x, y, z
     return out
 end
 
-function Mat4.scale(x: number, y: number, z: number): Mat4
+function Mat4.scale(x: f64, y: f64, z: f64): Mat4
     local out = Mat4()
     out.m[0], out.m[5], out.m[10], out.m[15] = x, y, z, 1.0
     return out
@@ -207,7 +207,7 @@ end
 --- element magnitude, so the test does not change when the matrix is scaled.
 --- `tolerance = 0` fails only an exactly singular matrix, and a negative or
 --- NaN tolerance fails every matrix.
-function Mat4.tryInverseInto(exclusive out: Mat4, borrows a: Mat4, tolerance: number): boolean
+function Mat4.tryInverseInto(exclusive out: Mat4, borrows a: Mat4, tolerance: f64): boolean
     if not (tolerance >= 0.0) then
         return false
     end
@@ -291,7 +291,7 @@ function Mat4.tryInverseInto(exclusive out: Mat4, borrows a: Mat4, tolerance: nu
     return true
 end
 
-function Mat4.tryInverse(borrows a: Mat4, tolerance: number): Mat4?
+function Mat4.tryInverse(borrows a: Mat4, tolerance: f64): Mat4?
     local out = Mat4()
     if Mat4.tryInverseInto(out, a, tolerance) then
         return out
@@ -347,7 +347,7 @@ function Quat.mul(borrows a: Quat, borrows b: Quat): Quat
 end
 
 --- A rotation of `angle` radians about a unit `axis`.
-function Quat.axisAngle(borrows axis: Vec3, angle: number): Quat
+function Quat.axisAngle(borrows axis: Vec3, angle: f64): Quat
     const half = angle * 0.5
     const s = math.sin(half)
     return Quat(axis.x * s, axis.y * s, axis.z * s, math.cos(half))
@@ -391,7 +391,7 @@ export const NLERP_ABOVE = 0.9995
 
 --- Unit `a` to unit `b` along the shorter arc: when `dot(a, b) < 0` it goes
 --- to `-b`, the same rotation.
-function Quat.slerpInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat, t: number): nil
+function Quat.slerpInto(exclusive out: Quat, borrows a: Quat, borrows b: Quat, t: f64): nil
     local bx, by, bz, bw = b.x, b.y, b.z, b.w
     local d = a.x * bx + a.y * by + a.z * bz + a.w * bw
     if d < 0.0 then
@@ -457,7 +457,7 @@ end
 --- The right-handed, -Z, [0, 1] depth perspective of the Tecs camera: a
 --- point at `-near` on the axis gets depth 0 and one at `-far` depth 1. Fails
 --- unless `0 < fovY < pi`, `aspect > 0` and `0 < near < far`, all finite.
-function Mat4.tryPerspectiveInto(exclusive out: Mat4, fovY: number, aspect: number, near: number, far: number): boolean
+function Mat4.tryPerspectiveInto(exclusive out: Mat4, fovY: f64, aspect: f64, near: f64, far: f64): boolean
     if not (fovY > 0.0 and fovY < math.pi and aspect > 0.0 and near > 0.0 and far > near) then
         return false
     end
