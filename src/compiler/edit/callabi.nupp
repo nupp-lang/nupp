@@ -44,7 +44,8 @@ export function classify(d: source.Declaration): (integer, boolean)
     if mask ~= 0 then
         inputBytes = mask == FIRST_BYTE_ARRAY
     end
-    local signature = d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
+    local signature = d.structResult and control.STRUCT_PAIR
+        or d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
         or d.arrayResult == "bytes"
         and (d.optionalResult and control.OPTIONAL_BYTES or d.pairResult and control.BYTES_PAIR or control.BYTES_RESULT)
         or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")

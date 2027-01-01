@@ -262,6 +262,16 @@ local function bind(
         return {text = t.text, at = t.at, infix = bound}
     end
 
+    local function bindStructItems(items: {tokens.StructItem}, at: integer): {tokens.StructItem}
+        arguments.checkStructItems(d, items, at)
+        local resolved: {tokens.StructItem} = {}
+        for i, item in ipairs(items) do
+            resolved[i] = {key = item.key, value = resolve(item.value)}
+        end
+
+        return resolved
+    end
+
     local function call(t: tokens.Token, action: statements.Action?): tokens.Token
         local root = t.text:match("^([^.]+)") or ""
         if records[root] or aggregates and aggregates[root] then
@@ -418,6 +428,10 @@ local function bind(
                 if action.second then
                     action.second = resolve(action.second)
                 end
+                local items = action.structItems
+                if items then
+                    action.structItems = bindStructItems(items, action.key.at)
+                end
                 local miss = action.scanMiss
                 local extra = action.unpack
                 if miss then
@@ -489,6 +503,8 @@ local function bind(
             s.left = call(s.left)
         elseif s.op == "forwardBytes" then
             s.left, s.right = call(s.left), resolve(s.right)
+        elseif s.structItems then
+            s.structItems = bindStructItems(s.structItems, s.left.at)
         elseif s.op == "publish" then
             checkConversion("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then

@@ -206,11 +206,12 @@ local function interpret(
                     values[v] = result
                 end
                 presence, pending = present and 1 or 0, extra
-            elseif k == flow.SCAN or k == flow.SCAN_RANGE then
+            elseif k == flow.SCAN or k == flow.SCAN_RANGE or k == flow.STRUCT_CALL then
+                local structCall = k == flow.STRUCT_CALL
                 local child = assert(assert(helpers)[b.names[i]])
                 local range = k == flow.SCAN_RANGE
                 local optional = not range and op.y == 1
-                assert(range or op.y == 0 or optional)
+                assert(range or structCall and op.y == -1 or op.y == 0 or optional)
                 assert(
                     child.byteSpan
                     and (child.byteMask or 0) == 0
@@ -218,7 +219,10 @@ local function interpret(
                     and not child.waits
                 )
                 assert((child.optionalResult == true) == optional, "wrong scan result type")
-                assert((child.pairResult == true) == (optional and scanPair(b, i)), "wrong scan result arity")
+                assert(
+                    (child.pairResult == true) == (structCall or optional and scanPair(b, i)),
+                    "wrong scan result arity"
+                )
                 local result, site, present, extra = interpret(
                     child,
                     0,
@@ -233,7 +237,9 @@ local function interpret(
                     return 0, helperSite(g, child, site), false, 0
                 end
                 values[v] = result
-                if optional then
+                if structCall then
+                    pending = extra
+                elseif optional then
                     presence, pending = present and 1 or 0, extra
                 end
             elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then

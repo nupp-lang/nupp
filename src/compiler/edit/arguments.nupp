@@ -152,6 +152,52 @@ export function bindArrayAnnotation(d: source.Declaration, names: layouts.Scope,
     return element == "u8"
 end
 
+local function bindStructResult(d: source.Declaration, layout: layouts.Layout, at: integer): nil
+    if not d.byteSpan
+        or #d.parameters ~= 2
+        or d.arrayMask ~= 1
+        or d.byteMask
+        or d.parameterTypes
+        or d.optionalResult
+        or d.suspended
+        or #layout.fields ~= 2
+        or layout.types[1] ~= "i64"
+        or layout.types[2] ~= "i64"
+    then
+        tokens.reject(d.source, at, "expected a span reader returning a struct of two i64 fields")
+    end
+    for _, row in ipairs(d.body) do
+        if row.yes == 0 and not row.structItems then
+            tokens.reject(d.source, row.left.at, "expected a struct return literal")
+        end
+    end
+    for _, action in ipairs(d.actions) do
+        if action.kind == "return" and not action.structItems then
+            tokens.reject(d.source, action.key.at, "expected a struct return literal")
+        end
+    end
+    d.structResult, d.structFields = layout.key, layout.fields
+    d.pairResult, d.structured = true, true
+    d.resultType = nil
+    d.inputs[#d.inputs + 1] = "struct-result:" .. layout.key
+end
+
+export function checkStructItems(d: source.Declaration, items: {tokens.StructItem}, at: integer): nil
+    local fields = d.structFields
+    if not fields or #items ~= #fields then
+        tokens.reject(d.source, at, "expected one initializer for each struct result field")
+    end
+    for i, item in ipairs(items) do
+        local name = item.key.text
+        if name ~= fields[1] and name ~= fields[2] then
+            tokens.reject(d.source, item.key.at, "unknown struct result field " .. name)
+        end
+        if i == 2 and name == items[1].key.text then
+            tokens.reject(d.source, item.key.at, "duplicate struct result field " .. name)
+        end
+    end
+end
+
 local function bindResult(d: source.Declaration, names: layouts.Scope): nil
     local result = d.resultType
     if result then
@@ -164,6 +210,8 @@ local function bindResult(d: source.Declaration, names: layouts.Scope): nil
             d.arrayResult, d.structured = element, true
             d.resultType = nil
             d.inputs[#d.inputs + 1] = "array-result:" .. layout.key
+        elseif layout.kind == "struct" then
+            bindStructResult(d, layout, result.at)
         elseif layout.name == "i64?" then
             d.optionalResult = true
         elseif layout.name ~= "i64" then

@@ -3,6 +3,7 @@
 import tests.compiler.ir.predicatecases
 import tests.compiler.ir.fragments
 import tests.compiler.ir.lexemes
+import tests.compiler.ir.locationcases
 import tests.compiler.ir.fieldio
 import tests.compiler.ir.mixedrecords
 import tests.compiler.ir.recordlinks
@@ -1217,6 +1218,7 @@ M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
 M.wideSpills = widespills.spills
 M.lexemeBoundaries = lexemes.boundaries
+M.sourceLocations = locationcases.adoption
 M.spanRangeCalls = rangecalls.run
 M.fragmentLayout = fragments.layout
 

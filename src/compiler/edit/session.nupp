@@ -50,6 +50,8 @@ local type Index = {
     masks: {[string]: integer},
     nonIntegerResults: {[string]: boolean},
     arrayResults: {[string]: string},
+    structResults: {[string]: string},
+    structures: {[string]: {string}},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
     growthCount: integer
@@ -217,6 +219,7 @@ local function summary(
                     or a.args[3] and control.SCAN_RANGE
                     or a.unpack and control.SCAN_PAIR
                     or a.scanMiss and control.SCAN
+                    or known[name] == control.STRUCT_PAIR and control.STRUCT_PAIR
                     or control.OFFSET
                 if not d.byteSpan or not synchronous or known[name] ~= signature then
                     local returns = a.unpack and "(i64?, i64)" or a.scanMiss and "i64?" or "i64"
@@ -375,6 +378,10 @@ local function identity(
         parts[#parts + 1] = tostring(position - (index.byName[name] or 0))
         parts[#parts + 1] = name
         parts[#parts + 1] = tostring(known[name])
+        local layout = index.structResults[name]
+        if layout then
+            parts[#parts + 1] = layout
+        end
         parts[#parts + 1] = tostring(masks[name])
         parts[#parts + 1] = tostring(effects[name])
         parts[#parts + 1] = tostring((index.slots[name] or 0) - base)
@@ -541,7 +548,7 @@ end
 -- contracts and target, exactly like the fragment that consumes them.
 local function prepare(
     d: source.Declaration,
-    known: ir.Signatures,
+    index: Index,
     cache: store.Cache,
     key: string,
     hit: boolean,
@@ -553,8 +560,8 @@ local function prepare(
     if hit and saved then
         return nil, saved
     end
-    local leaves = callees(d, known)
-    local g = sourcegraph.lower(d, leaves)
+    local leaves = callees(d, index.known)
+    local g = sourcegraph.lower(d, leaves, index.structures)
     control.verify(g, leaves)
     local facts = bounds.analyze(g, capacity.WORK)
     local failedAt = bounds.failure(g, facts, safeCalls)
@@ -584,7 +591,7 @@ local function selectionJob(
     local job: selection.Job
     if d.structured then
         local leaves = callees(d, known)
-        local graph = prepared or sourcegraph.lower(d, leaves)
+        local graph = prepared or sourcegraph.lower(d, leaves, index.structures)
         local distances: native.Slots = {}
         for name in pairs(leaves) do
             calls[name] = assert(slots[name])
@@ -621,6 +628,8 @@ local function newIndex(): Index
         masks = {},
         nonIntegerResults = {},
         arrayResults = {},
+        structResults = {},
+        structures = {},
         aggregates = {},
         safeCalls = {},
         growthCount = 0
@@ -713,6 +722,7 @@ local function compileBodies(
                 index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult or d.pairResult)
                 or revision.entries[i].optionalResult ~= d.optionalResult
                 or revision.entries[i].arrayResult ~= d.arrayResult
+                or index.structResults[d.name] ~= d.structResult
                 or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan or d.recordWidths and true)
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
@@ -744,6 +754,11 @@ local function compileBodies(
         local flags, growth = summary(d, effects, known, masks)
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
+            local structKey = d.structResult
+            if structKey then
+                index.structResults[d.name] = structKey
+                index.structures[d.name] = assert(d.structFields)
+            end
             if d.arrayResult then
                 index.arrayResults[d.name] = d.arrayResult
             end
@@ -759,7 +774,7 @@ local function compileBodies(
         local prepared: control.Graph? = nil
         local old = previous and previous.entries[i]
         if d.structured and needsProofs(d) then
-            local graph, checked = prepare(d, known, cache, key, code ~= nil, share, index.safeCalls)
+            local graph, checked = prepare(d, index, cache, key, code ~= nil, share, index.safeCalls)
             prepared = graph
             if previous and revision.proofs == previous.proofs then
                 revision.proofs = table.clone(previous.proofs)

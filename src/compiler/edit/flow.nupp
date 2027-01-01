@@ -48,6 +48,7 @@ export const FORWARD_BYTES: integer = 97
 export const WORD_PRODUCER: integer = 98
 export const YIELD: integer = 99
 export const WORD_UPDATE: integer = 100
+export const STRUCT_CALL: integer = 101
 
 export function wordProducer(kind: integer): boolean
     return kind == WORD_PRODUCER or kind == WORD_UPDATE

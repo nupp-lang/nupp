@@ -335,6 +335,8 @@ export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Sign
             leaves[b.names[at]] = control.OPTIONAL_BYTES
         elseif op.kind == flow.DECODE then
             leaves[b.names[at]] = control.DECODE
+        elseif op.kind == flow.STRUCT_CALL then
+            leaves[b.names[at]] = control.STRUCT_PAIR
         elseif op.kind == flow.SCAN_RANGE then
             leaves[b.names[at]] = control.SCAN_RANGE
         elseif op.kind == flow.SCAN then

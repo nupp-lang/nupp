@@ -45,6 +45,8 @@ export type Declaration = {
     parameterTypes: {[integer]: tokens.Token}?,
     resultType: tokens.Token?,
     structInputs: boolean?,
+    structResult: string?,
+    structFields: {string}?,
     suspended: boolean?,
     boolMask: integer?,
     boolResult: boolean?,
@@ -410,6 +412,7 @@ export function parseModule(text: string): Module
         local wide = #params > 2 and not byteSpan
         c.byteSpan, c.pairResult = byteSpan, pairResult or nil
         c.forwardBytes = bytesPair and optionalResult or nil
+        c.structReturn = resultType ~= nil or nil
         if booleanGuards then
             if pairResult or optionalResult or textResult or resultType or parameterTypes then
                 reject(text, fn.at, "boolean guards require i64 and boolean inputs and an i64 result")
@@ -443,7 +446,7 @@ export function parseModule(text: string): Module
                 infix.statement(c, body, 1, textInput, textResult, nil, arrayPredicate)
             end
         end
-        c.byteSpan, c.pairResult, c.booleans, c.forwardBytes = nil, nil, nil, nil
+        c.byteSpan, c.pairResult, c.booleans, c.forwardBytes, c.structReturn = nil, nil, nil, nil, nil
         if byteMask ~= 0 or arrayPredicate then
             for _, a in ipairs(actions) do
                 if a.kind == "yield" then

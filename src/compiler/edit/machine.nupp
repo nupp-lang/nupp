@@ -60,6 +60,7 @@ export function arrayCall(kind: integer): boolean
         or kind == flow.SCAN_RANGE
         or kind == flow.DECODE
         or kind == flow.FORWARD_BYTES
+        or kind == flow.STRUCT_CALL
 end
 
 export function frameRead(kind: integer): boolean
@@ -168,9 +169,9 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         ins.secondOwner, ins.y, ins.scanOptional = op.y, 1, true
                     elseif k == flow.SCAN_RANGE then
                         ins.x, ins.y = op.y, 1
-                    elseif k == flow.FORWARD_BYTES then
-                        -- The return goes through the shared frame. Only the
-                        -- offset and saved span length are scalar inputs.
+                    elseif k == flow.FORWARD_BYTES or k == flow.STRUCT_CALL then
+                        -- Only the offset and saved span length are scalar inputs.
+                        assert(op.y == -1)
                         ins.y = 1
                     elseif k == flow.SCAN then
                         -- The IR uses y as a result tag. Both calls consume
@@ -294,6 +295,8 @@ export function listing(f: Function): string
                 ) .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN_RANGE then
                 s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
+            elseif ins.kind == flow.STRUCT_CALL then
+                s ..= "call.struct " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.FORWARD_BYTES then
                 s = "return.bytes " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN then

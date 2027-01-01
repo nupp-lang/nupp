@@ -468,7 +468,7 @@ export function encode(
                 local output = assert(ins.secondOwner)
                 put(arraycode.descriptor(arm, p.arrays[output], borrowed(f, output), arm and 3 or 1))
             end
-        elseif ins.kind == flow.SCAN or ins.kind == flow.FORWARD_BYTES then
+        elseif ins.kind == flow.SCAN or ins.kind == flow.FORWARD_BYTES or ins.kind == flow.STRUCT_CALL then
             put(moveRegister(arm, register(arm, step.left), arm and 3 or 1))
             put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))
         elseif ins.x >= 0 then

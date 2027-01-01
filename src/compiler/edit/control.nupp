@@ -55,6 +55,7 @@ export const DECODE: integer = -21
 export const OPTIONAL_BYTES: integer = -22
 export const WORD_PRODUCER: integer = -23
 export const WORD_UPDATE: integer = -24
+export const STRUCT_PAIR: integer = -25
 
 export function nullaryProducerSignature(resultBytes: boolean): integer
     return resultBytes and U8_EMPTY or I64_EMPTY
@@ -624,11 +625,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(arithmetic.classify(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
-            elseif k == flow.SCAN or k == flow.SCAN_RANGE or k == flow.DECODE then
+            elseif k == flow.SCAN or k == flow.SCAN_RANGE or k == flow.DECODE or k == flow.STRUCT_CALL then
                 use(op.x)
                 use(1)
                 assert(g.byteSpan and b.numbers[cursor] == 1)
-                if k == flow.SCAN_RANGE then
+                if k == flow.STRUCT_CALL then
+                    assert(not g.waits and op.y == -1 and leaves[b.names[cursor]] == STRUCT_PAIR)
+                    assert(j < block.count and b.operations[cursor + 1].kind == flow.UNPACK)
+                elseif k == flow.SCAN_RANGE then
                     use(op.y)
                     assert(leaves[b.names[cursor]] == SCAN_RANGE)
                 elseif k == flow.SCAN and op.y == 0 then
@@ -714,6 +718,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local previous = b.operations[cursor - 1].kind
                 assert(
                     previous == flow.PAIR_CALL
+                    or previous == flow.STRUCT_CALL
                     or previous == flow.PRESENCE
                     or previous == flow.ARRAY_PRODUCER and immutable[b.numbers[cursor - 1]]
                 )

@@ -376,6 +376,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 or k == flow.BUFFER_CALL
                 or k == flow.SCAN
                 or k == flow.SCAN_RANGE
+                or k == flow.STRUCT_CALL
                 or k == flow.DECODE
                 or k == flow.FORWARD_BYTES
                 or k == flow.VIEW

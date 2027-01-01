@@ -89,6 +89,24 @@ export function expression(c: Cursor): Expression
     return {left = value, right = value, op = ""}
 end
 
+export function structLiteral(c: Cursor): {tokens.StructItem}
+    expect(c, "{")
+    local items: {tokens.StructItem} = {}
+    if not take(c, "}") then
+        repeat
+            if #items == 2 then
+                reject(c.source, c.token.at, "expected two struct field initializers")
+            end
+            local key = tokens.name(c)
+            expect(c, "=")
+            items[#items + 1] = {key = key, value = parse(c)}
+        until not take(c, ",")
+        expect(c, "}")
+    end
+
+    return items
+end
+
 export function returnValues(
     c: Cursor,
     booleanResult: boolean?,
@@ -234,6 +252,14 @@ export function statement(
     local branch = continuation or tokens.take(c, "if")
     if not branch then
         tokens.expect(c, "return")
+    end
+    if not branch and c.structReturn and c.token.text == "{" then
+        local literal = c.token
+        local items = structLiteral(c)
+        body[
+            id
+        ] = {left = literal, right = literal, op = "structReturn", yes = 0, no = 0, arguments = {}, structItems = items}
+        return id
     end
     if not branch and (c.pairResult or booleanResult) then
         local first, second, offset = returnValues(c, booleanResult, true)

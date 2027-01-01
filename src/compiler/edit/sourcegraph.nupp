@@ -18,11 +18,18 @@ local type Scope = {
     order: {string},
     values: {[string]: integer},
     arrays: {[string]: integer},
-    presences: {[string]: integer}
+    presences: {[string]: integer},
+    structs: {[string]: {[string]: integer}}
 }
 
 local function fork(scope: Scope): Scope
-    local copy: Scope = {order = {}, values = {}, arrays = {}, presences = table.clone(scope.presences)}
+    local copy: Scope = {
+        order = {},
+        values = {},
+        arrays = {},
+        presences = table.clone(scope.presences),
+        structs = table.clone(scope.structs)
+    }
     for i, key in ipairs(scope.order) do
         copy.order[i], copy.values[key] = key, assert(scope.values[key])
     end
@@ -34,7 +41,7 @@ local function fork(scope: Scope): Scope
     return copy
 end
 
-export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Graph
+export function lower(d: source.Declaration, leaves: ir.Signatures?, structures: {[string]: {string}}?): control.Graph
     assert(d.structured)
     if not d.byteSpan and (#d.parameters > 2 or d.pairResult and d.arrayResult ~= "bytes" or d.boolMask) then
         source.requireScalarGraph(d)
@@ -73,7 +80,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         parameters = {},
         arguments = {}
     }
-    local scope: Scope = {order = {}, values = {}, arrays = {}, presences = {}}
+    local scope: Scope = {order = {}, values = {}, arrays = {}, presences = {}, structs = {}}
     local booleans: {[string]: integer} = {}
     local arrays: {integer} = {}
     local byteArrays: {[integer]: boolean} = {}
@@ -183,6 +190,15 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         end
         if booleans[t.text] ~= nil then
             tokens.reject(d.source, t.at, "a boolean parameter is only valid as a guard")
+        end
+        local root, member = t.text:match("^([%a_][%w_]*)%.([%a_][%w_]*)$")
+        local fields = root and s.structs[root]
+        if fields then
+            local projected = fields[assert(member)]
+            if projected == nil then
+                tokens.reject(d.source, t.at, "unknown struct field " .. t.text)
+            end
+            return projected
         end
         local field = recordFields and recordFields[t.text]
         if field then
@@ -378,7 +394,11 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     end
 
     local function bound(s: Scope, name: string): boolean
-        return s.values[name] ~= nil or s.arrays[name] ~= nil or s.presences[name] ~= nil or booleans[name] ~= nil
+        return s.values[name] ~= nil
+            or s.arrays[name] ~= nil
+            or s.presences[name] ~= nil
+            or s.structs[name] ~= nil
+            or booleans[name] ~= nil
     end
 
     local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?, second: integer?): integer
@@ -660,6 +680,17 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         emit(ir.RETURN, first, tag, "", at)
     end
 
+    local function finishStruct(s: Scope, items: {tokens.StructItem}): nil
+        local fields = assert(d.structFields)
+        local first = read(s, items[1].value)
+        local second = read(s, items[2].value)
+        if items[1].key.text ~= fields[1] then
+            first, second = second, first
+        end
+        emit(flow.SECOND, second, 0, "", items[1].key.at, -1)
+        emit(ir.RETURN, first, 0, "", at)
+    end
+
     local function scan(s: Scope, a: statements.Action): nil
         local miss = a.scanMiss
         local callee = assert(a.callee)
@@ -683,6 +714,24 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             end
         end
         local offset = evaluate(s, destination and a.args[3] or a.args[2])
+        local fields = structures and structures[callee.text]
+        if fields or leaves and leaves[callee.text] == control.STRUCT_PAIR then
+            if not fields
+                or #fields ~= 2
+                or miss
+                or destination
+                or a.unpack
+                or #a.args ~= 2
+                or leaves and leaves[callee.text] ~= control.STRUCT_PAIR
+            then
+                tokens.reject(d.source, callee.at, "expected one local for a span reader's struct result")
+            end
+            local first = emit(flow.STRUCT_CALL, offset, -1, callee.text, callee.at, ir.I64)
+            b.numbers[#b.operations] = 1
+            local second = emit(flow.UNPACK, -1, -1, "", callee.at, ir.I64)
+            s.structs[key] = {[fields[1]] = first, [fields[2]] = second}
+            return
+        end
         if not miss and not destination then
             local third = a.args[3]
             local endValue = third and evaluate(s, third) or 0
@@ -753,7 +802,12 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             local region = a.region
             at = a.key.at
             if a.kind == "return" then
-                finishWith(s, a.args[1], a.second)
+                local items = a.structItems
+                if items then
+                    finishStruct(s, items)
+                else
+                    finishWith(s, a.args[1], a.second)
+                end
                 return true
             elseif a.kind == "forwardBytes" then
                 forwardBytes(s, assert(a.callee), a.args[1].left)
@@ -913,6 +967,8 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         at = ret.left.at
         if ret.op == "forwardBytes" then
             forwardBytes(scope, ret.left, ret.right)
+        elseif ret.structItems then
+            finishStruct(scope, ret.structItems)
         elseif ret.op == "publish" then
             assert(d.arrayResult == "bytes")
             publish(ret)

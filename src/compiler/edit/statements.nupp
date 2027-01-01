@@ -27,6 +27,7 @@ export type ScanMiss = {
     at: integer
 }
 export type Action = {
+    structItems: {tokens.StructItem}?,
     scan: boolean?,
     decode: boolean?,
     scanMiss: ScanMiss?,
@@ -376,23 +377,28 @@ export function sequence(
         end
         if kind == "return" and depth > 0 then
             advance(c)
-            local first, second, offset = returnValues(c, booleanResult, true)
-            if offset then
-                actions[
-                    #actions + 1
-                ] = {
-                    kind = "forwardBytes",
-                    key = token,
-                    fields = {},
-                    args = {{left = offset, right = offset, op = ""}},
-                    callee = first.left
-                }
+            if c.structReturn and c.token.text == "{" then
+                local items = infix.structLiteral(c)
+                actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}, structItems = items}
             else
-                local args: {Expression} = {}
-                if first.left.text ~= "nil" then
-                    args[1] = first
+                local first, second, offset = returnValues(c, booleanResult, true)
+                if offset then
+                    actions[
+                        #actions + 1
+                    ] = {
+                        kind = "forwardBytes",
+                        key = token,
+                        fields = {},
+                        args = {{left = offset, right = offset, op = ""}},
+                        callee = first.left
+                    }
+                else
+                    local args: {Expression} = {}
+                    if first.left.text ~= "nil" then
+                        args[1] = first
+                    end
+                    actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args, second = second}
                 end
-                actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args, second = second}
             end
             if c.token.text ~= "else" and c.token.text ~= "elseif" and c.token.text ~= "end" then
                 reject(c.source, c.token.at, "unreachable statement after return")
