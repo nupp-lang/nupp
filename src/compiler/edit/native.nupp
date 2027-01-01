@@ -1,5 +1,6 @@
 -- Leaf arguments use x0 through x3 or rdi, rsi, rdx, rcx. Results use
 -- x0 or rax. Literals use x9/x10 or rax/r8 to preserve incoming arguments.
+import compiler.edit.transfers
 import compiler.edit.branchlayout
 import compiler.edit.padding
 import compiler.edit.immediates
@@ -11,6 +12,7 @@ import compiler.edit.decisions
 export type Target = "arm64" | "x86_64"
 export type Slots = {[string]: integer}
 export type Fragment = {
+    fixups: transfers.List?,
     code: string,
     nodes: integer,
     tests: integer,
@@ -225,7 +227,8 @@ export function resolve(
     labels: {[integer]: integer},
     patches: {Patch},
     base: integer,
-    slots: Slots
+    slots: Slots,
+    fixups: transfers.List?
 ): string
     if #patches == 0 then
         return table.concat(parts)
@@ -253,7 +256,13 @@ export function resolve(
     for _, p in ipairs(patches) do
         local at = positions[p.index]
         if p.callee ~= "" then
-            parts[p.index] = jump(target, assert(slots[p.callee]) - base - at, p.call == true)
+            if fixups then
+                parts[p.index] = branchSpace(fixups.arm, true)
+                transfers.add(fixups, at, p.callee, p.call == true)
+            else
+                local dest = assert(slots[p.callee] or transfers.runtime[p.callee])
+                parts[p.index] = jump(target, dest - base - at, p.call == true)
+            end
         else
             local distance = positions[assert(labels[p.to])] - at
             local width = widths and widths[p.index] or #parts[p.index]
@@ -269,9 +278,27 @@ export function resolve(
     return table.concat(parts)
 end
 
+-- Resolve a template in one forward copy. The immutable cache bytes can
+-- serve several revisions with different slot layouts at the same time.
+export function relocate(target: Target, code: string, fixups: transfers.List, base: integer, slots: Slots): string
+    assert(fixups.arm == (target == "arm64"))
+    local parts: {string} = {}
+    local cursor = 0
+    for _, item in ipairs(fixups.items) do
+        local dest = item.runtime and assert(transfers.runtime[item.callee]) or assert(slots[item.callee])
+        parts[#parts + 1] = code:sub(cursor + 1, item.at)
+        local branch = jump(target, dest - base - item.at, item.call)
+        parts[#parts + 1] = branch
+        cursor = item.at + #branch
+    end
+    parts[#parts + 1] = code:sub(cursor + 1)
+
+    return table.concat(parts)
+end
+
 -- Emit reachable nodes once. Visit the false edge first and invert when
 -- that edge was placed already and the true edge can fall through.
-export function encode(target: Target, plan: decisions.Plan, base: integer, slots: Slots): Fragment
+export function encode(target: Target, plan: decisions.Plan, base: integer, slots: Slots, template: boolean?): Fragment
     local labels: {[integer]: integer} = {}
     local parts: {string}, patches: {Patch} = {}, {}
     local count: integer, tests: integer, branchCount: integer = 0, 0, 0
@@ -374,9 +401,11 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
     end
 
     place(plan.root)
+    local fixups = transfers.new(target == "arm64", template)
 
     return {
-        code = resolve(target, parts, labels, patches, base, slots),
+        code = resolve(target, parts, labels, patches, base, slots, fixups),
+        fixups = fixups,
         nodes = count,
         tests = tests,
         comparisons = comparisons,

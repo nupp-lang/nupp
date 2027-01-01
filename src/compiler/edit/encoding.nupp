@@ -1,5 +1,6 @@
 -- Emit the checked block plan. A and B are x0/x1 or rax/rsi. The
 -- incoming frame pointer is x2 or rdx and is private to the encoder.
+import compiler.edit.transfers
 import compiler.edit.budgetfactory
 import compiler.edit.allocation
 import compiler.edit.armfields
@@ -36,10 +37,6 @@ const FAILURE = -100
 const FAILURE_SITE = -2000
 -- Keep up to 1024 local failure labels clear of routed callee sites.
 const CALLEE_SITE = -4096
-const PUSH_ENTRY = "$array.push"
-const PUSH_BYTE_ENTRY = "$array.pushByte"
-const FREE_ENTRY = "$array.free"
-const REALLOC_ENTRY = "$array.realloc"
 const ARM_PAIR_SLOTS = 64
 const FRAME_LIMIT = 4096
 const MOVE_KEY_BIAS = control.VALUES + 3
@@ -504,20 +501,27 @@ export function encode(
     p: allocation.Plan,
     base: integer,
     slots: native.Slots,
-    distancesByName: native.Slots?
+    distancesByName: native.Slots?,
+    template: boolean?
 ): native.Fragment
     local arm = f.target == "arm64"
+    local fixups = transfers.new(arm, template)
     if f.graph.textField then
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_RECORD)
-        return textrecord.encode(f.target, base, f.graph.textField, flow.site(f.graph.body, 2))
+        return textrecord.encode(f.target, base, f.graph.textField, flow.site(f.graph.body, 2), fixups)
     end
     if f.graph.digest or f.graph.fileRead then
         -- The verifier proves a single tail transfer with the incoming
         -- span and task frame unchanged. No frame or spills survive it.
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.SPAN_PROVIDER)
-        local entry = f.graph.digest and arrayabi.DIGEST or arrayabi.FILE_READ
-        local jump = native.jump(f.target, entry - base, false)
-        return {code = jump, nodes = 1, tests = 0, comparisons = 0, branches = 1, exhausted = false}
+        local symbol = f.graph.digest and transfers.DIGEST or transfers.FILE_READ
+        local jump = native.branchSpace(arm, true)
+        if fixups then
+            transfers.add(fixups, 0, symbol, false)
+        else
+            jump = native.jump(f.target, assert(transfers.runtime[symbol]) - base, false)
+        end
+        return {code = jump, fixups = fixups, nodes = 1, tests = 0, comparisons = 0, branches = 1, exhausted = false}
     end
     local enter, leave = stackFrame(arm, p.bytes, f.facts.calls, f.graph.body.arity > 0)
     local saved: integer = 1
@@ -699,7 +703,6 @@ export function encode(
     if f.graph.arrayResult then
         put(arraycode.result(f.target, frame.ARRAY_RESULT))
     end
-    local runtime = false
     local distances: {integer}, seen: {[integer]: boolean} = {}, {}
     local writer: resumecode.Writer? = nil
     local point: integer = 0
@@ -749,13 +752,12 @@ export function encode(
                 local reg = arm and arg or (arg == 3 and 1 or arg == 4 and 7 or 2)
                 put(moveRegister(arm, register(arm, step.left), reg))
             elseif ins.kind == machine.EMPTY_COLUMNS then
-                runtime = true
                 tests += 1
                 local width = assert(f.graph.recordSize)
                 local total = width * (1 + arrayabi.WORDS)
                 put(native.load(f.target, arm and 0 or 7, 0))
                 put(native.load(f.target, arm and 1 or 6, total * 8))
-                patch(0, "", false, REALLOC_ENTRY)
+                patch(0, "", false, transfers.REALLOC)
                 put(stack(arm, p.words, 2, true))
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, taskabi.ALLOCATION, "eq", false)
@@ -763,10 +765,9 @@ export function encode(
                 put(moveRegister(arm, 0, arm and 9 or 1))
                 put(arraycode.publishRecord(f.target, frame.ARRAY_RESULT, width, total, assert(constructor).arrays))
             elseif ins.kind == flow.PUSH then
-                runtime = true
                 tests += 1
                 arrayArguments(ins, step)
-                patch(0, "", false, byteArray(f, ins.owner) and PUSH_BYTE_ENTRY or PUSH_ENTRY)
+                patch(0, "", false, byteArray(f, ins.owner) and transfers.PUSH_BYTE or transfers.PUSH)
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, taskabi.ALLOCATION, "eq", false)
             elseif ins.kind == flow.RESULT_CALL and localRecord(f, ins.owner) then
@@ -957,7 +958,6 @@ export function encode(
     -- Drop parents first so every borrowed reference outlives its uses.
     local managed = f.graph.ownedManaged
     for i = 1, #drops do
-        runtime = true
         local owner = drops[managed and #drops - i + 1 or i]
         local slot, arg = p.arrays[owner], arm and 0 or 7
         local layout = managed and managed[owner]
@@ -972,12 +972,12 @@ export function encode(
                 if layout.arrays & (1 << field) ~= 0 then
                     put(stack(arm, slot + arrayabi.DATA, arg, true))
                     put(recordWord(arm, true, arg, arg, field))
-                    patch(0, "", false, FREE_ENTRY)
+                    patch(0, "", false, transfers.FREE)
                 end
             end
         end
         put(arraycode.descriptor(arm, slot, false, arg))
-        patch(0, "", false, FREE_ENTRY)
+        patch(0, "", false, transfers.FREE)
         if layout then
             mark(SKIP_DROP - owner)
         end
@@ -987,23 +987,12 @@ export function encode(
         put(word(0xf9400c40))
     end
     put(leave)
-    local destinations = slots
-    if runtime then
-        destinations = {
-            [PUSH_ENTRY] = arrayabi.PUSH,
-            [PUSH_BYTE_ENTRY] = arrayabi.PUSH_BYTE,
-            [FREE_ENTRY] = arrayabi.FREE,
-            [REALLOC_ENTRY] = arrayabi.REALLOC
-        }
-        for name, offset in pairs(slots) do
-            destinations[name] = offset
-        end
-    end
     local kept = fallthrough(parts, labels, patches)
-    local code = native.resolve(f.target, parts, labels, kept, base, destinations)
+    local code = native.resolve(f.target, parts, labels, kept, base, slots, fixups)
 
     return {
         code = code,
+        fixups = fixups,
         nodes = #f.blocks + #split,
         tests = tests,
         comparisons = tests,

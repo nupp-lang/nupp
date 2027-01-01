@@ -1,5 +1,6 @@
 -- Read-only compiler cache. The only host boundary here is the bootstrap
 -- file mapping ABI. A mapping never crosses a call back into the compiler.
+import compiler.edit.transfers
 import compiler.edit.binary
 import compiler.edit.packedfields
 import compiler.edit.bounds
@@ -19,12 +20,13 @@ export type Cache = {
     inputs: {string},
     priorIdentities: {[string]: string}?,
     entries: {[string]: string},
+    fixups: {[string]: transfers.List?},
     proofs: {[string]: Checked},
     proofOrder: {string},
     prior: {[string]: Checked}?,
     order: {string},
     size: integer,
-    lookup: function(string): string?
+    lookup: function(string): (string?, transfers.List?)
 }
 export type Reads = {
     mapped: integer,
@@ -39,7 +41,7 @@ local type View = {
     reads: Reads
 }
 
-const MAGIC = "NUPPED\0\1"
+const MAGIC = "NUPPED\0\2"
 const HEADER = 24
 const ROW = 72
 const LIMIT = 4194304
@@ -48,13 +50,14 @@ const MAX_FRAGMENT = LIMIT - ROW
 export function new(): Cache
     return {
         entries = {},
+        fixups = {},
         identities = {},
         inputs = {},
         proofs = {},
         proofOrder = {},
         order = {},
         size = 0,
-        lookup = function(_: string): string?
+        lookup = function(_: string): (string?, transfers.List?)
             return nil
         end
     }
@@ -99,18 +102,31 @@ export function rememberProof(c: Cache, key: string, checked: Checked): nil
     c.proofs[key] = checked
 end
 
-export function remember(c: Cache, key: string, code: string): nil
-    if #code == 0 or #code > MAX_FRAGMENT or c.entries[key] ~= nil then
+export function fragment(c: Cache, key: string): (string?, transfers.List?)
+    local code = c.entries[key]
+    if code then
+        return code, c.fixups[key]
+    end
+
+    return c.lookup(key)
+end
+
+export function remember(c: Cache, key: string, code: string, fixups: transfers.List?): nil
+    if #code == 0 or c.entries[key] ~= nil then
         return
     end
-    while c.size + ROW + #code > LIMIT do
-        local first = table.remove(c.order, 1) as string
-        c.size -= ROW + #assert(c.entries[first])
-        c.entries[first] = nil
+    local size = transfers.size(code, fixups)
+    if size > MAX_FRAGMENT then
+        return
     end
-    c.entries[key] = code
+    while c.size + ROW + size > LIMIT do
+        local first = table.remove(c.order, 1) as string
+        c.size -= ROW + transfers.size(assert(c.entries[first]), c.fixups[first])
+        c.entries[first], c.fixups[first] = nil, nil
+    end
+    c.entries[key], c.fixups[key] = code, fixups
     c.order[#c.order + 1] = key
-    c.size += ROW + #code
+    c.size += ROW + size
 end
 
 export function snapshot(c: Cache): string
@@ -122,7 +138,7 @@ export function snapshot(c: Cache): string
     end
     table.sort(sorted)
     for i, key in ipairs(sorted) do
-        local code = assert(c.entries[key])
+        local code = transfers.pack(assert(c.entries[key]), c.fixups[key])
         rows[i] = key .. packedfields.words({offset, #code}) .. binary.digest(key .. code)
         pool[i] = code
         offset += #code
@@ -195,7 +211,11 @@ local function decode(v: View): Cache?
         if c.entries[key] or binary.digest(key .. code) ~= read(v, row + 40, 32) then
             return nil
         end
-        remember(c, key, code)
+        local template, fixups = transfers.unpack(code)
+        if not template then
+            return nil
+        end
+        remember(c, key, template, fixups)
         start += length
     end
     if start ~= v.size then
@@ -244,7 +264,7 @@ end
 export function mapped(path: string): (Cache, Reads)
     local cache = new()
     local reads = counters(0)
-    cache.lookup = function(key: string): string?
+    cache.lookup = function(key: string): (string?, transfers.List?)
         local handle = nupp_core_map_file(path)
         if handle == nil then
             return nil
@@ -259,7 +279,7 @@ export function mapped(path: string): (Cache, Reads)
         nupp_core_unmap_file(handle)
         reads.mapped += size
         if code and binary.digest(key .. code) == digest then
-            return code
+            return transfers.unpack(code)
         end
 
         return nil
