@@ -181,7 +181,7 @@ return {greet = greet}
 ```
 
 ```nupp:fragment [src/main.nupp]
-local greet = require("greet")
+import greet
 
 print(greet.greet("world"))
 ```
@@ -978,8 +978,8 @@ result as it is found. A use's `relation` is `call`, `reference`, `local`,
           "module": "main",
           "name": "greet.greet",
           "range": {
-            "end": {"column": 18, "line": 3, "offset": 50},
-            "start": {"column": 13, "line": 3, "offset": 45}
+            "end": {"column": 18, "line": 3, "offset": 32},
+            "start": {"column": 13, "line": 3, "offset": 27}
           },
           "relation": "call",
           "text": "print(greet.greet(\"world\"))"
