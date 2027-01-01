@@ -24,7 +24,7 @@ local function decision(module: string, files: modules.Sources): rows.Body
 end
 
 local function name(text: string): tokens.Token
-    local cursor: tokens.Cursor = {source = text, next = 1, token = {text = "", at = 1}}
+    local cursor = tokens.cursor(text)
     tokens.advance(cursor)
     return tokens.name(cursor)
 end

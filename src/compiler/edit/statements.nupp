@@ -72,7 +72,7 @@ local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
     if c.token.text == "i64" or not nameguards.start(c.token.text) then
         return nil
     end
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local peek = tokens.lookahead(c)
     local prefix = advance(peek)
     local layout = layouts[prefix.text]
     local full = prefix.text
@@ -85,13 +85,14 @@ local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
     if not take(peek, "(") then
         return nil
     end
+    local fieldOrdinal = peek.ordinal
     local field = advance(peek)
     if not nameguards.start(field.text) or peek.token.text ~= "=" then
         return nil
     end
     local constructor: tokens.Token = {text = full, at = prefix.at}
     local fields: {string}, args: {Expression} = {}, {}
-    c.next, c.token = peek.token.at, field
+    c.ordinal, c.token = fieldOrdinal, field
     repeat
         fields[#fields + 1] = name(c).text
         expect(c, "=")

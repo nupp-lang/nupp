@@ -1,0 +1,22 @@
+-- One pool per revision. The complete byte string is the key. Assign
+-- IDs in encounter order, independent of the dictionary's bucket order.
+export type Pool = {
+    values: {string},
+    ids: {[string]: integer}
+}
+
+export function new(): Pool
+    return {values = {}, ids = {}}
+end
+
+export function intern(pool: Pool, text: string): integer
+    local prior = pool.ids[text]
+    if prior ~= nil then
+        return prior
+    end
+    local id = #pool.values + 1
+    pool.values[id] = text
+    pool.ids[text] = id
+
+    return id
+end

@@ -8,6 +8,7 @@ import compiler.edit.infix
 import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.statements
+import compiler.edit.tokenarena
 import compiler.edit.tokens
 import compiler.edit.typesyntax
 import compiler.edit.predicates
@@ -104,6 +105,7 @@ export type Constant = {
     value: tokens.Token
 }
 export type Module = {
+    arena: tokenarena.Arena,
     layouts: {typesyntax.Layout},
     imports: {tokens.Import},
     constants: {Constant},
@@ -216,7 +218,7 @@ end
 -- The bootstrap inventory still needs the dependencies of modules
 -- whose declarations the replacement cannot yet parse.
 export function dependencies(text: string): {tokens.Import}
-    return tokens.readImports({source = text, next = 1, token = {text = "", at = 1}}, {})
+    return tokens.readImports(tokens.cursor(text), {})
 end
 
 export function recordArrayField(d: Declaration, t: tokens.Token): RecordField?
@@ -271,7 +273,7 @@ export function markAliasResult(d: Declaration): nil
 end
 
 export function parseModule(text: string): Module
-    local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
+    local c: Cursor = tokens.cursor(text)
     local known: {[string]: boolean} = {}
     local layouts: Layouts = {}
     local ordered: {typesyntax.Layout} = {}
@@ -563,7 +565,7 @@ export function parseModule(text: string): Module
         local digest = false
         if booleanResult and not arrayPredicate then
             if namedPredicate and c.token.text == "return" then
-                local look: Cursor = {source = c.source, next = c.next, token = c.token}
+                local look = tokens.lookahead(c)
                 advance(look)
                 if look.token.text == "true" or look.token.text == "false" then
                     local literal = predicates.literal(look)
@@ -751,7 +753,7 @@ export function parseModule(text: string): Module
         end
     end
 
-    return {imports = imports, constants = constants, functions = result, layouts = ordered}
+    return {arena = c.arena, imports = imports, constants = constants, functions = result, layouts = ordered}
 end
 
 export function parse(text: string): {Declaration}
