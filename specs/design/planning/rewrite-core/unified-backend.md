@@ -2579,7 +2579,7 @@ count for each success and failure on ARM64 and x64. The next step
 is to retain the decoded literals and connect the rows to the parser
 cursor. The driver still runs on the seed.
 
-### Locating the executable entry and signing directory
+### Locating the executable entry
 
 The [command walker](../../../../src/compiler/edit/loadcommand.nupp)
 validates the full command table and requires a single match. The
@@ -2593,6 +2593,8 @@ The native entry reader and its helpers occupy 2,040 bytes on ARM64
 and 2,338 on x64. The signed probes exercise 15 images per target,
 including embedded headers, a duplicate entry, a malformed later
 command and offsets beyond the end of the image.
+
+### Locating the signing directory
 
 The [load command reader](../../../../src/compiler/edit/signaturecommand.nupp)
 uses the production little-endian reader. It accepts a byte span and the
