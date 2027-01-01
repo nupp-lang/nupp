@@ -1,5 +1,6 @@
 -- Sign and execute cold layouts and a retained multi-slot patch.
 import bench.arrayprobes
+import compiler.edit.seedclone
 import compiler.edit.seedpad
 import compiler.edit.packedfields
 import compiler.edit.link
@@ -40,5 +41,39 @@ local function run(target: native.Target): nil
     end
 end
 
+local function cloneStaging(): nil
+    local scratch = assert(os.mktempdir("seedclone", nil, ".nupp"))
+    local root = scratch:tostring()
+    local source = root .. "/source"
+    local stage = root .. "/stage"
+    local symlink = root .. "/symlink"
+    link.publish(source, "original")
+
+    local cloned, failure = seedclone.stage(source, stage)
+    assert(cloned, failure)
+    assert(link.read(stage) == "original")
+    local edit = assert(io.open(stage, "r+b"))
+    assert(edit:write("patch"))
+    assert(edit:close())
+    assert(link.read(source) == "original")
+
+    assert(not seedclone.stage(source, stage))
+    assert(link.read(stage) == "patchnal")
+    assert(os.symlink("source", symlink))
+    assert(not seedclone.stage(source, symlink))
+    assert(link.read(symlink) == "original")
+    assert(assert(os.readlink(symlink)):tostring() == "source")
+    assert(not seedclone.stage(root, root .. "/directory"))
+    assert(not seedclone.stage(root .. "/missing", root .. "/uncreated"))
+    assert(not seedclone.stage(source, root .. "/missing/stage"))
+    assert(not seedclone.stage(source, root .. "/.."))
+    assert(not seedclone.stage(source, root .. "/stage\0more"))
+    assert(not os.exists(root .. "/directory"))
+    assert(not os.exists(root .. "/uncreated"))
+    assert(link.read(source) == "original")
+    scratch:close()
+end
+
+cloneStaging()
 run("arm64")
 run("x86_64")

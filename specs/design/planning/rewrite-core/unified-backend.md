@@ -996,7 +996,13 @@ fragment against a clean one-worker reference.
 ## Milestone 13. Signed page updates
 
 On Darwin the [development linker](../../../../src/compiler/edit/link.nupp)
-clones the live image to a private inode. Before writing, it compares the
+clones the live image to a private inode. The
+[stage-zero clone boundary](../../../../src/compiler/edit/seedclone.nupp)
+opens the source without waiting on a named pipe, checks that the
+descriptor refers to a regular file, and holds that descriptor and the
+staging directory through the Darwin clone call. APFS creates the staging
+entry exclusively, preserving any file or symlink already there. Before
+writing, the development linker compares the
 entire clone with the last published snapshot, including the bytes about
 to change. It sorts the changed slots and pads a shrinking function to
 erase its old tail. The [ad hoc signer](../../../../src/compiler/edit/adhoc.nupp)
