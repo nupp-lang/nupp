@@ -1,6 +1,10 @@
 import assert
 import bench.realmodules
+import compiler.edit.control
 import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.signaturetypes
+import compiler.edit.sourcegraph
 import compiler.edit.modules
 import compiler.edit.names
 import compiler.edit.tokenrows
@@ -76,6 +80,63 @@ local function columns(): nil
     local _, failure = evaluator.evaluate(caller, 0, 0, unexpected, nil, graphs)
     assert(failure ~= 0)
     workspace.close(work)
+end
+
+local function signatures(): nil
+    local root = "compiler.edit.signaturetypes"
+    local declarations = modules.resolve(root, realmodules.capture(root))
+    local classify = ir.check(declarations[1].source, declarations[1], {})
+    local label = ir.check(declarations[3].source, declarations[3], {})
+    local step = sourcegraph.lower(declarations[2], {})
+    control.verify(step, {})
+
+    for _, word in ipairs({"Array", "<", ">", ",", "i64", ")"}) do
+        local code = assert(ir.evaluateOptionalText(classify, word))
+        assert(ir.evaluateLabel(label, code) == word and signaturetypes.label(code) == word)
+    end
+
+    local function match(state: integer, text: string, expected: integer): nil
+        local c = tokens.cursor(text)
+        tokens.skip(c)
+        while state > 0 and state ~= signaturetypes.ABSENT do
+            local code = ir.evaluateOptionalText(classify, c.text)
+            assert(code == signaturetypes.classify(c.text))
+            local result, failure = evaluator.evaluate(step, state, code or 0, unexpected)
+            assert(failure == 0 and result == signaturetypes.step(state, code or 0))
+            state = result
+            if state >= 0 then
+                tokens.skip(c)
+            end
+        end
+        assert(state == expected, text)
+    end
+
+    match(signaturetypes.ARRAY, "Array<--[[comment]] u8>", 0)
+    match(signaturetypes.MAP, "<i64, i64>", 0)
+    match(signaturetypes.PAIR, "(bytes?, i64)", 0)
+    match(signaturetypes.PAIR, "(i64, i64)", 0)
+    match(signaturetypes.PAIR, "i64", signaturetypes.ABSENT)
+    match(signaturetypes.ARRAY, [[Array<"i64">]], -assert(signaturetypes.classify("i64")))
+    match(signaturetypes.ARRAY, "Array<i64x>", -assert(signaturetypes.classify("i64")))
+    match(signaturetypes.PAIR, "(bytes??, i64)", -assert(signaturetypes.classify(",")))
+    match(signaturetypes.MAP, "<i64, i64>>", -assert(signaturetypes.classify(">")))
+
+    local c = tokens.cursor("Array<u8> (bytes?, i64) (i64, i64) tail")
+    tokens.skip(c)
+    assert(tokens.arrayType(c))
+    local optional, bytes = tokens.resultPair(c)
+    assert(optional == true and bytes == true)
+    local required, words = tokens.resultPair(c)
+    assert(required == false and words == nil)
+    local absent = tokens.resultPair(c)
+    assert(absent == nil and c.text == "tail")
+    local invalid = tokens.cursor("(bytes?\n  i64)")
+    tokens.skip(invalid)
+    local reason = assert.raises(function()
+        tokens.resultPair(invalid)
+    end)
+    assert(tostring(reason):find("2:3: expected ',', got 'i64'", 1, true))
+    assert(invalid.text == "i64")
 end
 
 local function nameIds(): nil
@@ -326,6 +387,7 @@ end
 
 export function adoption(): nil
     columns()
+    signatures()
     nameIds()
     scanners()
     edits()

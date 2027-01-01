@@ -1,0 +1,89 @@
+-- Fixed forms shared by declarations and local annotations. Classify
+-- the current raw token, never the decoded contents of a quoted value.
+const ARRAY_NAME = 1
+const LEFT = 2
+const RIGHT = 3
+const OPEN = 4
+const CLOSE = 5
+const COMMA = 6
+const I64 = 7
+export const U8: integer = 8
+export const BYTES: integer = 9
+export const OPTIONAL: integer = 10
+
+const symbols: {
+    [string]: integer
+} = {
+    ["Array"] = ARRAY_NAME,
+    ["<"] = LEFT,
+    [">"] = RIGHT,
+    ["("] = OPEN,
+    [")"] = CLOSE,
+    [","] = COMMA,
+    ["i64"] = I64,
+    ["u8"] = U8,
+    ["bytes"] = BYTES,
+    ["?"] = OPTIONAL
+}
+
+export function classify(text: string): integer?
+    return symbols[text]
+end
+
+-- Each form is a short sequence of four-bit symbols, next symbol
+-- first. ELEMENT and PAYLOAD accept an alternative to i64. A question
+-- mark may be skipped. The caller has already consumed HashMap.
+const ELEMENT = 11
+const PAYLOAD = 12
+export const ARRAY: integer = ARRAY_NAME | (LEFT << 4) | (ELEMENT << 8) | (RIGHT << 12)
+export const MAP: integer = LEFT | (I64 << 4) | (COMMA << 8) | (I64 << 12) | (RIGHT << 16)
+export const PAIR: integer = OPEN | (PAYLOAD << 4) | (OPTIONAL << 8) | (COMMA << 12) | (I64 << 16) | (CLOSE << 20)
+export const ABSENT: integer = -16
+
+-- Zero completes a form. Negative results leave the current token in
+-- place, either for a different result type or for the diagnostic.
+export function step(state: integer, token: integer): integer
+    local expected = state & 15
+    local tail = state >> 4
+    if expected == ELEMENT then
+        if token == U8 then
+            return tail
+        end
+        expected = I64
+    elseif expected == PAYLOAD then
+        if token == BYTES then
+            return tail
+        end
+        expected = I64
+    elseif expected == OPTIONAL and token ~= OPTIONAL then
+        expected = tail & 15
+        tail = tail >> 4
+    elseif expected == OPEN and token ~= OPEN then
+        return ABSENT
+    end
+    if token ~= expected then
+        return 0 - expected
+    end
+
+    return tail
+end
+
+-- Only required symbols appear in a diagnostic. Optional alternatives
+-- fall back to their required symbol before reporting a mismatch.
+export function label(symbol: integer): string
+    if symbol == ARRAY_NAME then
+        return "Array"
+    elseif symbol == LEFT then
+        return "<"
+    elseif symbol == RIGHT then
+        return ">"
+    elseif symbol == COMMA then
+        return ","
+    elseif symbol == I64 then
+        return "i64"
+    elseif symbol == CLOSE then
+        return ")"
+    end
+
+    return ""
+end
