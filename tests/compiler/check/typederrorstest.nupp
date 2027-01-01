@@ -305,4 +305,206 @@ return Error(code = 7).code
 ]]), 7)
 end
 
+function M.aTrailingErrorNarrowsTheValueBesideIt(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function double(text: string): integer
+    local size, err = parse(text)
+    if err then
+        return -err.at - 1
+    end
+
+    return size * 2
+end
+
+local function triple(text: string): integer
+    local size, err = parse(text)
+    if not size then
+        return -1
+    end
+
+    return size * 3
+end
+
+return double("abc") * 100 + double("") + triple("ab") * 1000 + triple("") * 10000
+]]
+        ),
+        -3401
+    )
+end
+
+function M.aFalseSuccessIsNotAFailure(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function flag(known: boolean): boolean, ParseError?
+    if known then
+        return false
+    end
+
+    return nil, ParseError(at = 1)
+end
+
+local function read(known: boolean): string
+    local value, err = flag(known)
+    if err then
+        return "failed"
+    end
+    local exact: boolean = value
+
+    return tostring(exact)
+end
+
+return read(true) .. read(false)
+]]
+        ),
+        "falsefailed"
+    )
+end
+
+function M.everySuccessValueIsNarrowed(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function stat(path: string): string, integer, ParseError?
+    if path == "" then
+        return nil, nil, ParseError(at = 2)
+    end
+
+    return path, #path
+end
+
+local function describe(path: string): string
+    local name, size, err = stat(path)
+    if err ~= nil then
+        return "error " .. tostring(err.at)
+    end
+    local exactName: string = name
+    local exactSize: integer = size
+
+    return exactName .. tostring(exactSize)
+end
+
+return describe("ab") .. describe("")
+]]
+        ),
+        "ab2error 2"
+    )
+end
+
+function M.anOptionalSuccessStaysOptional(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function lookup(key: string): string?, ParseError?
+    if key == "" then
+        return nil, ParseError(at = 3)
+    end
+
+    return nil
+end
+
+local function read(key: string): string
+    local entry, err = lookup(key)
+    if err then
+        return "failed"
+    end
+    local exact: string = entry
+
+    return exact
+end
+]],
+        "NUPP2001",
+        "string"
+    )
+end
+
+function M.aStringReasonIsNotCorrelated(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function old(): integer?, string?
+    return nil, "bad"
+end
+
+local function read(): integer
+    local value, reason = old()
+    if reason then
+        return 0
+    end
+    local exact: integer = value
+
+    return exact
+end
+]],
+        "NUPP2001",
+        "integer"
+    )
+end
+
+function M.aFunctionTypeCorrelatesItsResults(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local record Reader
+    read: function(text: string): integer, ParseError?
+end
+
+local reader = Reader(
+    read = function(text: string): integer, ParseError?
+        if text == "" then
+            return nil, ParseError(at = 4)
+        end
+
+        return #text
+    end
+)
+
+local function size(text: string): integer
+    local value, err = reader.read(text)
+    if err then
+        return -err.at
+    end
+
+    return value
+end
+
+return size("abc") * 10 + size("")
+]]
+        ),
+        26
+    )
+end
+
 return M

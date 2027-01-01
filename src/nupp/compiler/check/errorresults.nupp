@@ -1,0 +1,98 @@
+--[[
+Results that end in a typed error (specs/todo/language/error-handling.md).
+
+A result list whose last type is `E?`, where `E` is an `Error`, is correlated:
+`T, E?` means `(T, nil) | (nil, E)`. The union is a fact of the checker with no tag at
+run time: the error slot is what tells the arms apart. Any other shape, such as a
+count returned beside an error, is written as a pack union.
+
+`T?, string?` keeps its meaning, two independent results, since a string is no
+`Error`.
+]]
+import nupp.compiler.check.state
+import nupp.compiler.check.editioncollections
+import nupp.compiler.types
+import nupp.compiler.types.relations
+
+--- The root `Error` as the file `c` checks reaches it, or nil where nothing can
+--- resolve it. The module that declares it is not asked for itself.
+export function root(c: state.Checker): types.Type?
+    if c.result.moduleName == editioncollections.ERRORS or not c.env or not c.env.resolveQualifiedType then
+        return nil
+    end
+    local found = c.env.resolveQualifiedType(c.env, c.filename, editioncollections.ERRORS, "Error")
+
+    return found
+end
+
+--- Whether every value of `t` is an `Error`.
+export function isError(c: state.Checker, t: types.Type?): boolean
+    if t == nil then
+        return false
+    end
+    local bare: any = types.unwrapOwnership(t as types.Type)
+    if bare.tag == "union" then
+        for _, member in ipairs(bare.members or {}) do
+            if not isError(c, member) then
+                return false
+            end
+        end
+
+        return #(bare.members or {}) > 0
+    end
+    -- Every error has the constant, so a type without it is answered without
+    -- resolving the interface.
+    if bare.tag ~= "nominal" or not bare.byname or bare.byname.error == nil then
+        return false
+    end
+    local error = root(c)
+
+    return error ~= nil and relations.isA(bare, error as types.Type) == true
+end
+
+--- The error an optional slot of type `t` holds, or nil where `t` is not `E?` for an
+--- `Error` type `E`.
+export function failure(c: state.Checker, t: types.Type?): types.Type?
+    if t == nil then
+        return nil
+    end
+    local bare: any = types.unwrapOwnership(t as types.Type)
+    if bare.tag ~= "union" then
+        return nil
+    end
+    local rest: {types.Type} = {}
+    local optional = false
+    for _, member in ipairs(bare.members or {}) do
+        if member == types.nil_ then
+            optional = true
+        else
+            rest[#rest + 1] = member
+        end
+    end
+    if not optional or #rest == 0 then
+        return nil
+    end
+    local held = types.union(rest)
+
+    return isError(c, held) and held or nil
+end
+
+--- The results a function declares, correlated where they end in an optional
+--- `Error`: each success value beside no error, or no value beside the error.
+export function correlate(c: state.Checker, pack: types.Pack): types.Pack
+    local count = #pack.head
+    if pack.alternatives or pack.tail or count < 2 then
+        return pack
+    end
+    local held = failure(c, pack.head[count])
+    if held == nil then
+        return pack
+    end
+    local succeeded: {types.Type}, failed: {types.Type} = {}, {}
+    for slot = 1, count - 1 do
+        succeeded[slot], failed[slot] = pack.head[slot], types.nil_
+    end
+    succeeded[count], failed[count] = types.nil_, held as types.Type
+
+    return types.packUnion({types.pack(succeeded, nil, pack.modes), types.pack(failed, nil, pack.modes)})
+end
