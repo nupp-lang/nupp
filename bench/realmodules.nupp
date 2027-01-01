@@ -703,7 +703,7 @@ export function read(path: string): string
         elseif path == "compiler.edit.statementrows" then
             assert(count == 4 and pushes == 3 and pops == 0)
         else
-            assert(count == 3 and pushes == 4 and pops == 0)
+            assert(count == 4 and pushes == 4 and pops == 0)
         end
         return result
     elseif path == "compiler.edit.interning" then

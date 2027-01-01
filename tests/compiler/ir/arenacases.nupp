@@ -19,6 +19,10 @@ export function lookahead(id: i64): i64
     local one = tokenrows.append(rows, tokenrows.WORD, 0, 4, id)
     local missing = tokenrows.lookup(rows, 2)
     local last = tokenrows.append(rows, tokenrows.EOF, 4, 4, 0)
+    local removed = tokenrows.missingName(rows, 0, last, 0)
+    local repeated = tokenrows.missingName(rows, 0, last, id)
+    local tail = tokenrows.missingName(rows, one, last, 0)
+    assert(removed == id and repeated == 0 and tail == 0)
     local after = tokenrows.lookup(rows, 300)
     local earlier = tokenrows.lookup(rows, 1)
     return one + missing + last + after + earlier
@@ -75,6 +79,9 @@ local function nameIds(): nil
         local text = strings[i]
         assert(names.intern(text, pool) == i)
     end
+    assert(table.concat(pool, ",") == packed)
+    assert(names.lookup("absent", pool) == 0)
+    assert(names.lookup("name\0", pool) == 3)
     assert(table.concat(pool, ",") == packed)
     local other = names.new()
     assert(other ~= pool and names.intern("name\0x", other) == 1)
@@ -190,6 +197,17 @@ local function edits(): nil
     local first = compare(tokenarena.new(""), text)
     local numeric = compare(first, [[a + b - 100 + "é" + b + a]])
     assert(numeric.pool == first.pool and numeric.values == first.values and numeric.rows ~= first.rows)
+    local replaced = compare(first, [[a + b - 1 + "é" + a + a]])
+    local deleted = compare(first, [[a + b - 1 + "é" + a]])
+    local inserted = compare(first, [[a + b - 1 + b + "é" + b + a]])
+    local rescanned = compare(first, [[a + b+1 + "é" + b + a]])
+    for _, same in ipairs({replaced, deleted, inserted, rescanned}) do
+        assert(same.pool == first.pool and same.values == first.values)
+    end
+    local reordered = compare(first, [[b + a - 1 + "é" + b + a]])
+    assert(reordered.pool ~= first.pool and reordered.values[1] == "b")
+    local changed = compare(inserted, [[a + b - 1 + x + "é" + b + a]])
+    assert(changed.pool ~= first.pool and #first.values == 2)
     local renamed = compare(numeric, [[a + c - 100 + "é" + b + a]])
     assert(renamed.pool ~= first.pool and renamed.values ~= first.values)
     local removed = compare(first, [[a + 5 - 1 + "é" + b + a]])
