@@ -108,10 +108,12 @@ saturating operations are the way to ask for modular or clamped arithmetic.
 width gives 0, and a negative count traps. `math.floor` and `math.ceil`
 return `i64` and trap when the result does not fit.
 
-`type` and `math.type` do not exist. The `is` test asks whether a value has a
-type, and `types.of(value)` gives its type as a value that compares with `==`
-and works as a map key.
 Integer division by zero traps.
+
+`type(value)` gives the value's type as a value that compares with `==` and
+works as a map key, so `type(x) == User` asks what `x` holds. It is not a
+string: comparing it with one is a compile error that points to the `is`
+test, which also narrows. `math.type` does not exist.
 
 #### Floats
 
