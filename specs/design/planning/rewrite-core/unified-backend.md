@@ -2719,14 +2719,47 @@ selection, register allocation, linking and execution.
 | ARM64 layout function | 19.91 | 22.33 |
 | x64 layout function | 20.94 | 23.03 |
 
+### Emitting the array release stubs
+
+The [release writers](../../../../src/compiler/edit/releasebytes.nupp)
+generate the machine code that frees heap-backed array storage. An
+inline descriptor skips both the free and the optional probe counter.
+The counter runs after saving the caller's registers and before calling
+`free`. Its instructions lengthen the skip and move the call. The
+linker locates the relocation from the fixed tail of the routine.
+
+| Target | Counter | Stub bytes | Relocation offset |
+| --- | --- | ---: | ---: |
+| ARM64 | Off | 48 | 28 |
+| ARM64 | On | 60 | 40 |
+| x64 | Off | 23 | 15 |
+| x64 | On | 27 | 19 |
+
+The [direct cases](../../../../tests/compiler/ir/releasecases.nupp)
+use Clang's object bytes and relocation offsets. ARM64 relocates the
+branch instruction. x64 relocates the four bytes after the call opcode.
+The [signed driver](../../../../bench/first-edit/selfhost.nupp)
+runs both writers on each target. On the matching architecture it
+compares the result with the routine that just freed that result,
+excluding the patched call field.
+
+A probe can capture up to 64 bytes. It copies the payload only on an
+exact length match. A mismatch leaves the payload zeroed. The signed
+checks cover both outcomes at 63 and 64 bytes. On x64 the seven
+individual bytes at the end of a 63-byte copy require a near branch.
+A 64-byte copy uses whole words and still fits a short branch.
+
+The two writers and four helpers occupy 2,900 bytes on ARM64 and
+3,003 bytes on x64 before linking.
+
 The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 57 of 119 module roots after capture, including seven roots
+accepts 58 of 121 module roots after capture, including seven roots
 with no machine code. Only the keyword root compiles unchanged.
-Compiling the accepted roots together selects 139 functions once.
-Their bodies occupy 46,844 bytes on ARM64 and 49,413 bytes on x64.
-Compiling each root separately produces 155 distinct variants,
-totaling 52,712 bytes on ARM64 and 55,736 bytes on x64.
-The original source contains 761 named functions. Neither the editor
+Compiling the accepted roots together selects 141 functions once.
+Their bodies occupy 48,740 bytes on ARM64 and 51,405 bytes on x64.
+Compiling each root separately produces 157 distinct variants,
+totaling 54,608 bytes on ARM64 and 57,728 bytes on x64.
+The original source contains 762 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

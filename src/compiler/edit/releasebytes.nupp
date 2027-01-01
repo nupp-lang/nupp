@@ -1,0 +1,71 @@
+-- Array release checks the heap flag before saving registers or counting
+-- a free. The linker patches the call relative to the end of the stub.
+import compiler.edit.fieldwriter
+import compiler.edit.storage
+
+-- BL and four instructions, or the rel32 field and four one-byte instructions.
+export const ARM_TAIL: integer = 20
+export const X64_TAIL: integer = 8
+
+export function arm(count: integer): string
+    assert(count >= 0)
+    assert(count <= 1)
+    local output: {integer} = {}
+    local counterWords = count * 3
+    local skip = 0xb4000149 + (counterWords << 5)
+    local _heap = fieldwriter.append(output, 0xf9400c09)
+    local _guard = fieldwriter.append(output, skip)
+    local _save = fieldwriter.append(output, 0xa9bd7bfd)
+    local _frame = fieldwriter.append(output, 0x910003fd)
+    local _args = fieldwriter.append(output, 0xa90107e0)
+    local _task = fieldwriter.append(output, 0xf90013e2)
+    local _data = fieldwriter.append(output, 0xf9400800)
+    if count == 1 then
+        local _read = fieldwriter.append(output, 0xf9400449)
+        local _increment = fieldwriter.append(output, 0x91000529)
+        local _write = fieldwriter.append(output, 0xf9000449)
+    end
+    local _free = fieldwriter.append(output, 0x94000000)
+    local _restoreTask = fieldwriter.append(output, 0xf94013e2)
+    local _restoreArgs = fieldwriter.append(output, 0xa94107e0)
+    local _restoreFrame = fieldwriter.append(output, 0xa8c37bfd)
+    local _return = fieldwriter.append(output, 0xd65f03c0)
+
+    return storage.pack(output)
+end
+
+export function x64(count: integer): string
+    assert(count >= 0)
+    assert(count <= 1)
+    local output: {integer} = {}
+    -- cmpq $0, 24(%rdi) then skip to the final ret for inline cells.
+    output[#output + 1] = 0x48
+    output[#output + 1] = 0x83
+    output[#output + 1] = 0x7f
+    output[#output + 1] = 24
+    output[#output + 1] = 0
+    output[#output + 1] = 0x74
+    output[#output + 1] = 15 + (count << 2)
+    -- Preserve rdx, rsi and rax across free and load the data pointer.
+    output[#output + 1] = 0x52
+    output[#output + 1] = 0x56
+    output[#output + 1] = 0x50
+    output[#output + 1] = 0x48
+    output[#output + 1] = 0x8b
+    output[#output + 1] = 0x7f
+    output[#output + 1] = 16
+    if count == 1 then
+        output[#output + 1] = 0x48
+        output[#output + 1] = 0xff
+        output[#output + 1] = 0x42
+        output[#output + 1] = 8
+    end
+    output[#output + 1] = 0xe8
+    local _free = fieldwriter.append(output, 0)
+    output[#output + 1] = 0x58
+    output[#output + 1] = 0x5e
+    output[#output + 1] = 0x5a
+    output[#output + 1] = 0xc3
+
+    return storage.pack(output)
+end

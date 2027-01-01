@@ -5,6 +5,7 @@ import compiler.edit.arrayabi
 import compiler.edit.padding
 import compiler.edit.packedfields
 import compiler.edit.native
+import compiler.edit.releasebytes
 
 const byte = string.char
 const words = packedfields.words
@@ -78,17 +79,6 @@ local function arm64(packed: boolean): string
     })
 end
 
-local function armRelease(countFrees: boolean): (string, integer)
-    -- Probe-only accounting, after the heap guard and just before free.
-    local counter = countFrees and words({0xf9400449, 0x91000529, 0xf9000449}) or ""
-    local skip = 0xb4000149 + ((#counter // 4) << 5)
-    local release = words({0xf9400c09, skip, 0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xf90013e2, 0xf9400800}) .. counter
-    local free = #release
-    release ..= words({0x94000000, 0xf94013e2, 0xa94107e0, 0xa8c37bfd, 0xd65f03c0})
-
-    return release, free
-end
-
 -- System V passes the descriptor in rdi and the item in rsi. The five
 -- pushes align the stack for realloc and preserve the task frame in rdx.
 local function x64(packed: boolean): string
@@ -140,38 +130,15 @@ local function x64(packed: boolean): string
     return push
 end
 
-local function x64Release(countFrees: boolean): (string, integer)
-    local counter = countFrees and byte(0x48, 0xff, 0x42, 8) or ""
-    local release = byte(
-        0x48,
-        0x83,
-        0x7f,
-        24,
-        0,
-        0x74,
-        15 + #counter,
-        0x52,
-        0x56,
-        0x50,
-        0x48,
-        0x8b,
-        0x7f,
-        16
-    ) .. counter .. byte(0xe8)
-    local free = #release
-    release ..= byte(0, 0, 0, 0, 0x58, 0x5e, 0x5a, 0xc3)
-
-    return release, free
-end
-
 -- Relative to the start of the entry probe. A fixed layout keeps patches
 -- to an array user independent of other functions in the image.
 export function prefix(target: native.Target, countFrees: boolean?): (string, integer, integer, integer)
     local arm = target == "arm64"
     local emit = arm and arm64 or x64
-    local drop = arm and armRelease or x64Release
+    local drop = arm and releasebytes.arm or releasebytes.x64
     local push, packed = emit(false), emit(true)
-    local release, free = drop(countFrees == true)
+    local release = drop(countFrees and 1 or 0)
+    local free = #release - (arm and releasebytes.ARM_TAIL or releasebytes.X64_TAIL)
     local jump = arm and packedfields.word(0x14000000) or byte(0xe9) .. packedfields.word(0)
     local text = padding.pad(
         push,
