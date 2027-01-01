@@ -33,6 +33,7 @@ export type RecordArgument = {
     link: integer?
 }
 export type RecordField = {
+    array: boolean?,
     flag: boolean?,
     parameter: integer,
     offset: integer
@@ -42,6 +43,7 @@ export type Declaration = {
     recordWidths: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
+    recordArrays: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: RecordLink}}?,
     recordKeys: {[integer]: string}?,
     recordFields: {[string]: RecordField}?,
@@ -203,6 +205,16 @@ end
 -- whose declarations the replacement cannot yet parse.
 export function dependencies(text: string): {tokens.Import}
     return tokens.readImports({source = text, next = 1, token = {text = "", at = 1}}, {})
+end
+
+export function recordArrayField(d: Declaration, t: tokens.Token): RecordField?
+    local fields = d.recordFields
+    local field = fields and fields[t.text]
+    if field and field.array and not t.index and not t.infix and not t.widenByte and not t.literal then
+        return field
+    end
+
+    return nil
 end
 
 export function wordWrapper(d: Declaration): boolean

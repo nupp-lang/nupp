@@ -45,7 +45,8 @@ local function interpret(
     w: integer?,
     children: {[integer]: {[integer]: {integer}}}?,
     published: {{integer}}?,
-    fifth: integer?
+    fifth: integer?,
+    recordArrays: {[integer]: {[integer]: {integer}}}?
 ): (integer, integer, boolean, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
@@ -56,7 +57,7 @@ local function interpret(
         and (fifth ~= nil) == (b.arity == 5),
         "wrong scalar arity"
     )
-    if b.arity > 2 and not g.byteSpan and g.arrayParams then
+    if b.arity > 2 and not g.byteSpan and g.arrayParams and not g.recordWidths then
         assert(arguments and #arguments == 1, "expected one leading Array<i64> argument")
     end
     if g.byteSpan then
@@ -142,7 +143,14 @@ local function interpret(
                 arrays[owner] = {}
             elseif k == flow.ARGARRAY then
                 local argument = mixed and owner == 2 and 2 or op.x + 1
-                arrays[owner] = assert(assert(arguments)[argument])
+                local data = assert(arguments)
+                local field = g.arrayFields and g.arrayFields[owner]
+                if field then
+                    local root = argument == 2 and data[1] == data[2] and 1 or argument
+                    arrays[owner] = assert(assert(assert(recordArrays)[root])[field])
+                else
+                    arrays[owner] = assert(data[argument])
+                end
             elseif k == flow.LENGTH then
                 values[v] = #arrays[owner]
             elseif k == flow.CLEAR then
@@ -411,7 +419,25 @@ local function interpret(
                     linked = {assert(children[root])}
                 end
                 assert(child.body.arity == 1 and assert(child.recordKeys)[1] == assert(g.recordInputs)[name])
-                local result, site = interpret(child, 0, 0, leaf, {payload}, helpers, nil, nil, linked)
+                local fields: {[integer]: {[integer]: {integer}}}? = nil
+                if child.recordArrays then
+                    assert(owner == 0)
+                    fields = {assert(assert(recordArrays)[root])}
+                end
+                local result, site = interpret(
+                    child,
+                    0,
+                    0,
+                    leaf,
+                    {payload},
+                    helpers,
+                    nil,
+                    nil,
+                    linked,
+                    nil,
+                    nil,
+                    fields
+                )
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
@@ -495,10 +521,11 @@ export function evaluate(
     z: integer?,
     w: integer?,
     children: {[integer]: {[integer]: {integer}}}?,
-    fifth: integer?
+    fifth: integer?,
+    recordArrays: {[integer]: {[integer]: {integer}}}?
 ): (integer, integer)
     assert(not g.arrayResult and not g.optionalResult and not g.pairResult)
-    local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w, children, nil, fifth)
+    local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w, children, nil, fifth, recordArrays)
     return value, site
 end
 

@@ -40,6 +40,8 @@ export type Probe = {
     recordY: {integer}?,
     childrenX: Children?,
     childrenY: Children?,
+    arraysX: Children?,
+    arraysY: Children?,
     alias: boolean?,
     transfer: string?,
     report: boolean?,
@@ -111,6 +113,8 @@ export function wideArray(p: Probe): boolean
         and not p.recordY
         and not p.childrenX
         and not p.childrenY
+        and not p.arraysX
+        and not p.arraysY
         and not p.optionalResult
         and not (p.pairResult and p.arrayResult)
         and not p.textResult
@@ -216,7 +220,7 @@ local function recordAddress(arm: boolean, at: integer, reg: integer): string
     return byte(0x48, 0x8d, 0x84 | (reg << 3), 0x24) .. word(at)
 end
 
-local function recordSpace(items: {integer}?, children: Children?): integer
+local function recordSpace(items: {integer}?, children: Children?, arrays: Children?): integer
     local count = items and #items or 0
     if children then
         assert(items and next(children) ~= nil, "unexpected record children")
@@ -224,6 +228,15 @@ local function recordSpace(items: {integer}?, children: Children?): integer
             assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
             assert(#child > 0, "empty record child")
             count += #child
+        end
+    end
+
+    if arrays then
+        assert(items and next(arrays) ~= nil, "unexpected record arrays")
+        for field, values in pairs(arrays) do
+            assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
+            assert(not (children and children[field]), "overlapping record fields")
+            count += space(values, false)
         end
     end
 
@@ -237,7 +250,9 @@ local function recordArgument(
     items: {integer},
     at: integer,
     reg: integer,
-    children: Children?
+    children: Children?,
+    arrays: Children?,
+    descriptors: {integer}
 ): string
     local arm = target == "arm64"
     local scratch = arm and 9 or 0
@@ -245,9 +260,15 @@ local function recordArgument(
     local nextChild = at + #items * 8
     for i, value in ipairs(items) do
         local child = children and children[i]
+        local values = arrays and arrays[i]
         if child then
-            code ..= recordArgument(target, child, nextChild, scratch, nil)
+            code ..= recordArgument(target, child, nextChild, scratch, nil, nil, descriptors)
             nextChild += #child * 8
+        elseif values then
+            local slot = nextChild // 8
+            descriptors[#descriptors + 1] = slot
+            code ..= argument(target, values, slot, scratch, false)
+            nextChild += space(values, false) * 8
         else
             code ..= native.load(target, scratch, value)
         end
@@ -393,13 +414,16 @@ local function entry(
                 "result pairs require synchronous scalar or byte span arguments"
             )
         end
-        assert(not probe.childrenX or probe.recordX, "missing first parent record")
-        assert(not probe.childrenY or (probe.recordY and not probe.alias), "unexpected second record children")
+        assert(not (probe.childrenX or probe.arraysX) or probe.recordX, "missing first parent record")
+        assert(
+            not (probe.childrenY or probe.arraysY) or (probe.recordY and not probe.alias),
+            "unexpected second record children"
+        )
         if probe.recordX or probe.recordY then
             assert(
                 probe.mode == "finish"
                 and not probe.transfer
-                and not probe.countFrees
+                and (not probe.countFrees or growth and probe.report and (probe.arraysX or probe.arraysY))
                 and probe.text == nil
                 and probe.byteSpan == nil
                 and not probe.xs
@@ -497,7 +521,11 @@ local function entry(
         if probe.iterations then
             repeated = true
         end
-        local records = recordSpace(probe.recordX, probe.childrenX) + recordSpace(probe.recordY, probe.childrenY)
+        local records = recordSpace(
+            probe.recordX,
+            probe.childrenX,
+            probe.arraysX
+        ) + recordSpace(probe.recordY, probe.childrenY, probe.arraysY)
         local bytes_ = probe.byteMask or 0
         storage = math.max(storage, space(probe.xs, bytes_ & 1 ~= 0) + space(probe.ys, bytes_ & 2 ~= 0) + records)
         if probe.textResult then
@@ -569,6 +597,7 @@ local function entry(
                 end
             end
         end
+        local descriptors: {integer} = {}
         local xs, ys = probe.xs, probe.ys
         local bytes_ = probe.byteMask or 0
         local leftBytes, rightBytes = bytes_ & 1 ~= 0, bytes_ & 2 ~= 0
@@ -592,13 +621,15 @@ local function entry(
             nextBuffer += #payload
         elseif recordX or recordY then
             local firstByte = first * 8
-            code ..= recordX and recordArgument(target, recordX, firstByte, a, probe.childrenX)
+            code ..= recordX
+                and recordArgument(target, recordX, firstByte, a, probe.childrenX, probe.arraysX, descriptors)
                 or native.load(target, a, probe.x)
             if probe.alias then
                 code ..= recordAddress(arm, firstByte, b)
             else
-                local secondByte = firstByte + recordSpace(recordX, probe.childrenX) * 8
-                code ..= recordY and recordArgument(target, recordY, secondByte, b, probe.childrenY)
+                local secondByte = firstByte + recordSpace(recordX, probe.childrenX, probe.arraysX) * 8
+                code ..= recordY
+                    and recordArgument(target, recordY, secondByte, b, probe.childrenY, probe.arraysY, descriptors)
                     or native.load(target, b, probe.y)
             end
         else
@@ -646,12 +677,17 @@ local function entry(
             code ..= native.jump(target, arrayabi.FREE - #code, true)
         end
         -- The probe owns its input descriptors as well.
-        if growth and (xs or ys) then
-            for arg = 1, 2 do
-                if arg == 1 and xs or arg == 2 and ys then
-                    code ..= arraycode.descriptor(arm, arg == 1 and first or second, false, a)
-                    code ..= native.jump(target, arrayabi.FREE - #code, true)
-                end
+        if growth then
+            if xs then
+                descriptors[#descriptors + 1] = first
+            end
+            if ys then
+                descriptors[#descriptors + 1] = second
+            end
+            -- An aliased parent was materialized only once.
+            for _, slot in ipairs(descriptors) do
+                code ..= arraycode.descriptor(arm, slot, false, a)
+                code ..= native.jump(target, arrayabi.FREE - #code, true)
             end
         end
         if not probe.textResult and probe.optionalResult and not probe.mode then

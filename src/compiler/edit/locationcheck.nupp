@@ -247,6 +247,19 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             if ins.kind == flow.LIST or ins.kind == flow.ARGARRAY then
                 allocated += 1
                 assert(i == 1 and ins.owner == allocated and (params[allocated] ~= nil) == (ins.kind == flow.ARGARRAY))
+                if ins.kind == flow.ARGARRAY then
+                    local arg = assert(params[allocated])
+                    local field = g.arrayFields and g.arrayFields[allocated]
+                    assert(ins.field == field and ins.x == arg - 1 and ins.y == -1 and ins.result == -1)
+                    assert(arg >= 1 and arg <= g.body.arity and ins.immediate == nil)
+                    if field then
+                        assert(g.body.types[arg] == ir.RECORD and not (g.byteArrays and g.byteArrays[allocated]))
+                        assert(field >= 1 and field <= assert(assert(g.recordWidths)[arg]))
+                        assert(assert(assert(g.recordArrays)[arg]) & (1 << (field - 1)) ~= 0)
+                    else
+                        assert(g.body.types[arg] == ir.I64)
+                    end
+                end
             end
             if ins.kind == flow.CALL_INPUT then
                 staged += 1

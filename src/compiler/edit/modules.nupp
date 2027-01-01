@@ -499,7 +499,7 @@ local function bind(
                         and not callee
                         and not action.scalar
                         and action.args[1].op == ""
-                        and array(action.args[1].left.text)
+                        and (array(action.args[1].left.text) or source.recordArrayField(d, action.args[1].left) ~= nil)
                     locals[action.key.text] = (ownedArray or alias) and "array"
                         or action.decode and not miss and "presence"
                         or "value"

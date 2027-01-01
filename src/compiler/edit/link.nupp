@@ -313,15 +313,51 @@ local function recordWords(name: string, items: {integer}, width: integer, mask:
     return packedfields.word(mask) .. packedfields.word(flags) .. argumentKey(items)
 end
 
+local function recordArraysKey(name: string, arrays: macho.Children?, width: integer, mask: integer): string
+    if not arrays then
+        assert(mask == 0, "missing record arrays for " .. name)
+        return packedfields.word(0)
+    end
+    assert(mask > 0 and mask >> width == 0, "unexpected record arrays for " .. name)
+    for field in pairs(arrays) do
+        assert(math.type(field) == "integer" and field >= 1 and field <= width)
+        assert(mask & (1 << (field - 1)) ~= 0, "unexpected array field for " .. name)
+    end
+    local data = packedfields.word(mask)
+    for field = 1, width do
+        if mask & (1 << (field - 1)) ~= 0 then
+            local items = assert(arrays[field], "missing array field for " .. name)
+            for i in pairs(items) do
+                assert(math.type(i) == "integer" and i >= 1 and i <= #items)
+            end
+            for i = 1, #items do
+                assert(math.type(items[i]) == "integer", "expected an i64 element for " .. name)
+            end
+            data ..= argumentKey(items)
+        end
+    end
+
+    return data
+end
+
 local function recordKey(p: macho.Probe, entry: session.Entry): string
     local widths, keys, links = entry.recordWidths, entry.recordKeys, entry.recordLinks
-    local flags = entry.recordFlags
+    local flags, arrayMasks = entry.recordFlags, entry.recordArrays
     local bools = entry.boolMask or 0
-    assert(not p.childrenX or p.recordX, "unexpected first record children for " .. p.name)
-    assert(not p.childrenY or (p.recordY and not p.alias), "unexpected second record children for " .. p.name)
+    assert(not (p.childrenX or p.arraysX) or p.recordX, "unexpected first record children for " .. p.name)
+    assert(
+        not (p.childrenY or p.arraysY) or (p.recordY and not p.alias),
+        "unexpected second record children for " .. p.name
+    )
     if not widths then
         assert(
-            not keys and not entry.recordScalars and not flags and not links and not p.recordX and not p.recordY,
+            not keys
+            and not entry.recordScalars
+            and not flags
+            and not links
+            and not arrayMasks
+            and not p.recordX
+            and not p.recordY,
             "unexpected record argument for " .. p.name
         )
         return ""
@@ -334,7 +370,7 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
     assert(
         p.mode == "finish"
         and not p.transfer
-        and not p.countFrees
+        and (not p.countFrees or p.arraysX or p.arraysY)
         and (arity <= 2 or bools == 0)
         and p.text == nil
         and p.byteSpan == nil
@@ -362,13 +398,18 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
             assert(position >= 1 and position <= arity and widths[position] and mask > 0)
         end
     end
+    if arrayMasks then
+        for position, mask in pairs(arrayMasks) do
+            assert(widths[position] and math.type(mask) == "integer" and mask > 0)
+        end
+    end
     local parts: {string} = {"record", packedfields.word(bools)}
     for position = 1, math.min(arity, 2) do
         local width, key = widths[position], keys[position]
         local value = position == 1 and p.x or p.y
-        local items, children = p.recordX, p.childrenX
+        local items, children, arrays = p.recordX, p.childrenX, p.arraysX
         if position == 2 and not p.alias then
-            items, children = p.recordY, p.childrenY
+            items, children, arrays = p.recordY, p.childrenY, p.arraysY
         end
         local booleanArg = bools & (1 << (position - 1)) ~= 0
         if width then
@@ -376,6 +417,9 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
             local mask = assert(assert(entry.recordScalars)[position])
             local fieldsMask = flags and flags[position] or 0
             parts[#parts + 1] = packedfields.word(#key) .. key .. recordWords(p.name, items, width, mask, fieldsMask)
+            local arrayMask = arrayMasks and arrayMasks[position] or 0
+            assert((mask | fieldsMask) & arrayMask == 0, "array overlaps scalar field")
+            parts[#parts + 1] = recordArraysKey(p.name, arrays, width, arrayMask)
             local fields = links and links[position]
             assert((fields ~= nil) == (children ~= nil), "wrong record children for " .. p.name)
             if fields and children then
@@ -384,7 +428,7 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
                 end
                 for field in pairs(fields) do
                     assert(math.type(field) == "integer" and field >= 1 and field <= width)
-                    assert((mask | fieldsMask) & (1 << (field - 1)) == 0, "child overlaps scalar field")
+                    assert((mask | fieldsMask | arrayMask) & (1 << (field - 1)) == 0, "record fields overlap")
                 end
                 -- Use the launcher's field order regardless of map insertion order.
                 for field = 1, width do

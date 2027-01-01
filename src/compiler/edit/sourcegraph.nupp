@@ -130,6 +130,9 @@ export function lower(
         end
         local field = recordFields and recordFields[t.text]
         if field then
+            if field.array then
+                tokens.reject(d.source, t.at, "expected a local borrow of the array field")
+            end
             if field.flag then
                 tokens.reject(d.source, t.at, "cannot use a boolean field as an integer")
             end
@@ -588,6 +591,9 @@ export function lower(
             local bracket, callee = a.key.bracket, a.callee
             local field = recordFields and recordFields[key]
             if field then
+                if field.array then
+                    tokens.reject(d.source, a.key.at, "cannot replace a borrowed record array field")
+                end
                 local expression = a.args[1]
                 local item: integer
                 if field.flag then
@@ -982,6 +988,19 @@ export function lower(
         elseif not recordWidths or not recordWidths[i] then
             scope.order[#scope.order + 1], scope.values[key] = key, args[word]
         end
+    end
+    local arrayFields: {[integer]: integer} = {}
+    for _, field in ipairs(recordlower.arrayBorrows(d)) do
+        if #arrays >= flow.MAX_FIELDS then
+            tokens.reject(d.source, d.first, "too many array owners")
+        end
+        local owner = #arrays + 1
+        arrays[owner], scope.arrays[field.path], borrowed[owner] = 0, owner, field.parameter
+        arrayFields[owner] = field.slot
+        arrayOp(flow.ARGARRAY, owner, args[field.parameter], -1, d.first)
+    end
+    if next(arrayFields) then
+        g.arrayFields, g.arrayParams = arrayFields, borrowed
     end
     local done = sequence(scope, 1, #d.actions + 1, true)
     if #arrays > 0 then

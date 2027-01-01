@@ -99,6 +99,7 @@ export type Graph = {
     recordKeys: {[integer]: string}?,
     recordInputs: {[string]: string}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
+    recordArrays: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
     optionalResult: boolean?,
@@ -106,6 +107,7 @@ export type Graph = {
     span: boolean?,
     arrays: {integer}?,
     arrayParams: {[integer]: integer}?,
+    arrayFields: {[integer]: integer}?,
     arrayResult: string?,
     resultOwner: integer?,
     aliasResult: boolean?,
@@ -350,7 +352,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             assert(b.arity <= 4)
         end
         assert(g.byteSpan or not g.optionalResult)
-        if g.arrays and not g.byteSpan then
+        if g.arrays and not g.byteSpan and not g.recordWidths then
             assert(
                 g.arrayParams and g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,
                 "expected a leading Array<i64> in a wide frame"
@@ -372,12 +374,29 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local growing = g.growing or {}
     local pushed: {[integer]: boolean} = {}
     local borrowed: {[integer]: boolean} = {}
+    local arrayFields = g.arrayFields or {}
+    local fieldMasks: {[integer]: integer} = {}
+    for owner, field in pairs(arrayFields) do
+        local arg = assert(paramsByOwner[owner])
+        local width = assert(assert(g.recordWidths)[arg])
+        assert(math.type(field) == "integer" and field >= 1 and field <= width)
+        assert(not g.byteArrays or not g.byteArrays[owner])
+        local bit = 1 << (field - 1)
+        local prior = fieldMasks[arg] or 0
+        assert(prior & bit == 0, "duplicate array field")
+        fieldMasks[arg] = prior | bit
+    end
     for owner, arg in pairs(paramsByOwner) do
         assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
-        assert(arg >= 1 and arg <= b.arity and not borrowed[arg - 1])
-        assert(not g.byteSpan or owner == 1 or (mixed and owner == 2 and arg == 3))
-        assert(b.arity <= 2 or g.byteSpan or (owner == 1 and arg == 1), "unexpected wide array parameter")
-        borrowed[arg - 1] = true
+        assert(arg >= 1 and arg <= b.arity)
+        if arrayFields[owner] then
+            assert(assert(assert(g.recordArrays)[arg]) & assert(fieldMasks[arg]) == fieldMasks[arg])
+        else
+            assert(not borrowed[arg - 1] and not g.recordWidths)
+            assert(not g.byteSpan or owner == 1 or (mixed and owner == 2 and arg == 3))
+            assert(b.arity <= 2 or g.byteSpan or (owner == 1 and arg == 1), "unexpected wide array parameter")
+            borrowed[arg - 1] = true
+        end
     end
     local byteArrays = g.byteArrays or {}
     local immutable = g.immutable or {}
@@ -401,6 +420,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local widths = g.recordWidths or {}
     local scalars = g.recordScalars or {}
     local flags = g.recordFlags or {}
+    for arg, bits in pairs(g.recordArrays or {}) do
+        assert(
+            math.type(bits) == "integer"
+            and bits > 0
+            and bits >> assert(widths[arg]) == 0
+            and bits & (assert(scalars[arg]) | (flags[arg] or 0)) == 0
+        )
+    end
     for arg, bits in pairs(flags) do
         assert(math.type(bits) == "integer" and bits > 0 and bits >> assert(widths[arg]) == 0)
         assert(bits & assert(scalars[arg]) == 0)
@@ -412,7 +439,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         local width = assert(widths[arg])
         for index, child in pairs(links) do
             assert(math.type(index) == "integer" and index >= 1 and index <= width)
-            assert((assert(scalars[arg]) | (flags[arg] or 0)) & (1 << (index - 1)) == 0, "reference overlaps scalar")
+            assert(
+                (assert(scalars[arg]) | (flags[arg] or 0) | (g.recordArrays and g.recordArrays[arg] or 0))
+                & (1 << (index - 1)) == 0,
+                "reference overlaps scalar"
+            )
             assert(math.type(child.width) == "integer" and child.width > 0 and child.width <= flow.MAX_FIELDS)
             local bits = child.flags or 0
             assert(math.type(bits) == "integer" and bits >= 0 and bits >> child.width == 0)
@@ -423,7 +454,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     for arg, width in pairs(widths) do
         assert(scalars[arg] ~= nil and boolMask & (1 << (arg - 1)) == 0, "missing or conflicting record field types")
         assert(arg >= 1 and arg <= b.arity and arg <= 2 and width > 0 and width <= flow.MAX_FIELDS)
-        assert(not g.waits and not g.byteSpan and not g.span and next(paramsByOwner) == nil)
+        assert(not g.waits and not g.byteSpan and not g.span)
     end
     if g.byteSpan then
         -- The span occupies two words. A mutable byte destination uses
@@ -597,7 +628,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 if k == flow.LIST or k == flow.ARGARRAY then
                     if k == flow.ARGARRAY then
                         assert(paramsByOwner[owner] == op.x + 1 and op.y == -1)
-                        use(op.x, true)
+                        if arrayFields[owner] then
+                            assert(b.types[op.x + 1] == ir.RECORD)
+                            need = valueset.add(need, op.x)
+                        else
+                            use(op.x, true)
+                        end
                     else
                         assert(not paramsByOwner[owner])
                     end

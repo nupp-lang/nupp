@@ -253,7 +253,14 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     local growing = f.graph.growing
     local owns = growing ~= nil and growing[ins.owner] == true
     if ins.kind == flow.ARGARRAY then
-        return stack(arm, slot, register(arm, step.left), false)
+        local base = register(arm, step.left)
+        local field = ins.field
+        if field then
+            -- Keep the parent register intact for other fields and aliases.
+            local scratch = arm and 9 or 1
+            return recordWord(arm, true, base, scratch, field - 1) .. stack(arm, slot, scratch, false)
+        end
+        return stack(arm, slot, base, false)
     elseif f.graph.byteSpan and ins.owner == 1 then
         local input, dst = register(arm, step.left), register(arm, step.dst)
         if ins.kind == flow.LENGTH then

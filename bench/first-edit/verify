@@ -25,6 +25,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/recordlinks.nupp bench/first-edit/recordlinks.nupp tests/compiler/ir/mixedrecords.nupp \
     tests/compiler/ir/recordflags.nupp bench/first-edit/recordflags.nupp \
     tests/compiler/ir/recordcalls.nupp bench/first-edit/recordcalls.nupp \
+    tests/compiler/ir/recordarrays.nupp bench/first-edit/recordarrays.nupp \
     tests/compiler/ir/fiveinputs.nupp bench/first-edit/fiveinputs.nupp \
     bench/first-edit/mixedrecords.nupp tests/compiler/ir/fieldio.nupp bench/first-edit/fieldio.nupp \
     tests/compiler/ir/widegraph.nupp tests/compiler/ir/widespills.nupp bench/first-edit/widegraph.nupp \
