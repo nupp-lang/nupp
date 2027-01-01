@@ -26,6 +26,7 @@ import nupp.tools.doc.page
 import nupp.tools.doc.home
 import nupp.tools.cli.report
 import nupp.tools.doc.stdlib
+import nupp.tools.doc.internal
 
 local diagnosticMod = diagnostic
 const {type LexError} = require("nupp.compiler.syntax.lexer")
@@ -42,10 +43,10 @@ const {type Target} = require("nupp.tools.build.manifest")
 local diagnostics = require("nupp.compiler.diagnostics")
 local stringsMod = strings
 local filesMod = files
-local extractMod = require("nupp.tools.doc.internal.extract")
+local extractMod = internal.extract
 local lexerMod = lexer
-local markdownMod = require("nupp.tools.doc.internal.markdown")
-local highlightMod = require("nupp.tools.doc.internal.highlight")
+local markdownMod = internal.markdown
+local highlightMod = internal.highlight
 local htmlMod = html
 local assetsMod = assets
 local urlsMod = urls

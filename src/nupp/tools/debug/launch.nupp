@@ -10,6 +10,7 @@ import nupp.compiler.process
 import nupp.tools.debug.reporting
 import nupp.tools.debug.runs
 import nupp.tools.debug
+import io.internal
 
 --- What to run: a program and its arguments, or one test.
 export type Subject = {
@@ -240,7 +241,7 @@ export function start(store: runs.Store, subject: Subject, timeout: number, exec
         argv[#argv + 1] = argument
     end
     local spawned, child, spawnProblem = pcall(function(): (any, string?)
-        local started, reason = require("io.internal.process").spawn(process.isolatedArguments(argv), {
+        local started, reason = internal.process.spawn(process.isolatedArguments(argv), {
             cwd = store.root,
             env = {[reporting.RUN_VARIABLE] = folder},
             stdin = "null",
