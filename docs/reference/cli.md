@@ -1038,7 +1038,7 @@ Options:
 
 `--without` names builtin libraries the target must not carry, and adds them to
 the target's own `without` list. A program that reaches one fails with
-`NUPP0006`, naming the requires that reach it. See
+`NUPP0006`, naming each step that reaches it. See
 [builtin libraries](../learn/projects/builtins.md#stripping-a-builtin).
 
 #### Output directories

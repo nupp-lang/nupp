@@ -237,13 +237,10 @@ than a lint, and not suppressible. See
 
 ### `unused-binding`
 
-A `local` nothing reads is a leftover, and a `require` nothing reads is the
-other half of `missing-import`. This project also has a module `strutil`.
+A `local` nothing reads is a leftover.
 
 ::: code-group
 ```nupp [src/unused-binding.nupp]
-local strutil = require("strutil")
-
 local function shout(text: string): string
     local prefix = "> "
     return text .. "!"
@@ -253,12 +250,8 @@ return shout
 ```
 
 ```text [nupp check output]
-src/unused-binding.nupp:1:7: warning: NUPP2507 unused-binding: nothing reads strutil after importing "strutil"
- 1 | local strutil = require("strutil")
-   |       ^~~~~~~
-help: delete the import
-src/unused-binding.nupp:4:11: warning: NUPP2507 unused-binding: nothing uses prefix
- 4 |     local prefix = "> "
+src/unused-binding.nupp:2:11: warning: NUPP2507 unused-binding: nothing uses prefix
+ 2 |     local prefix = "> "
    |           ^~~~~~
 help: delete the binding, or name it _ if it is deliberately unused
 ```
