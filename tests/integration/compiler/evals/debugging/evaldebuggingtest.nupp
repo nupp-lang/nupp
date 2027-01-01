@@ -10,7 +10,7 @@ function M.everyDebuggingTaskFailsUntilItIsRepaired(): nil
     local loader: any = require
     local project = loader("tests.helpers.contractproject").open(loader("tests.helpers.paths").root)
     local output = tostring(project.run("tests/fixtures/evals/debugging.nupp", true))
-    assert(output:find("evaluation harness self-test passed", 1, true) ~= nil, output)
+    assert.contains(output, "evaluation harness self-test passed")
 end
 
 return M

@@ -102,7 +102,7 @@ function M.aDamagedCachedStageZeroImageIsFetchedAgain(): nil
     damaged:close()
     out, ok = capture(toolchain)
     assert(ok, "a damaged cached stage-zero image was not replaced: " .. out)
-    assert(out:find("fetching it again", 1, true), "the damage was not reported: " .. out)
+    assert.contains(out, "fetching it again", "the damage was not reported: " .. out)
     assert(readFile(cached) == planted, "the cached stage-zero image is still damaged")
 
     loader("tests.helpers.scratchdir").remove(dir)
@@ -380,7 +380,7 @@ function M.aPackagedCoreSeedInstallsColdAndRuns(): nil
     local installed = out:match("([^\n]+)\n?$")
     assert(installed == dir .. "/toolchain/core-seed/" .. seed.sha256, "the seed did not install: " .. out)
     assert(readFile(installed .. "/compiler.bundle") == readFile(dir .. "/pair/compiler.bundle"))
-    assert(readFile(installed .. "/manifest.json"):find("\"format\": \"nupp-core-seed-1\"", 1, true))
+    assert.contains(readFile(installed .. "/manifest.json"), "\"format\": \"nupp-core-seed-1\"")
     assert(install("/nonexistent", seed.sha256) == out, "the installed seed is not reused from the cache")
     loader("tests.helpers.scratchdir").remove(dir)
 end
@@ -614,7 +614,7 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         os.execute("sleep 1")
         plant("b/src/a.nupp", "six\n")
         local recovered = cli("b", "run version")
-        assert(recovered:find("building with the pinned core seed", 1, true), recovered)
+        assert.contains(recovered, "building with the pinned core seed")
         assert(not recovered:find("running the last one that did", 1, true), recovered)
         assert(builds() == 11, ("the builder fails, the seed builds and its builder builds, got %d"):format(builds()))
         local failed, fromSeed, replaced = assert(readFile(dir .. "/builders")):match("([^\n]+)\n([^\n]+)\n([^\n]+)\n$")
@@ -662,7 +662,7 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         os.execute("sleep 1")
         plant("b/src/a.nupp", "ten\n")
         local roomier = cli("b", "run version")
-        assert(roomier:find("no room for these sources' opcodes; building with the pinned core seed", 1, true), roomier)
+        assert.contains(roomier, "no room for these sources' opcodes; building with the pinned core seed")
         assert(builds() == 17, "the builder fails, the seed builds and its builder builds")
     end)
     loader("tests.helpers.scratchdir").remove(dir)
@@ -875,8 +875,8 @@ local function buildASecondStage(pinned: any, handoff: any, repair: any): any
         end
         if pinned then
             out = capture(("%s sh '%s/bin/nupp' version 2>&1"):format(environment, checkout))
-            assert(out:find("building one from the pinned core seed", 1, true), out)
-            assert(out:find("building the core compiler again with itself", 1, true), out)
+            assert.contains(out, "building one from the pinned core seed")
+            assert.contains(out, "building the core compiler again with itself")
         else
             local installed, success = capture(
                 ("%s sh '%s/scripts/core-cli' install '%s' '%s' 2>&1"):format(environment, checkout, runtime, seed)
@@ -987,7 +987,7 @@ end
 function M.aCoreSeedArchiveWithAnotherDigestIsRefused(): nil
     local dir, seed, install = packagedSeed()
     local out = install(seed.archive, string.rep("0", 64))
-    assert(out:find("refusing to unpack it", 1, true), out)
+    assert.contains(out, "refusing to unpack it")
     assert(readFile(dir .. "/toolchain/core-seed/" .. string.rep("0", 64) .. "/runtime") == nil)
     loader("tests.helpers.scratchdir").remove(dir)
 end
@@ -1000,7 +1000,7 @@ function M.aCoreSeedArchiveWithAnUnnamedEntryIsRefused(): nil
         file:close()
     end)
     local out = install(archive, digest)
-    assert(out:find("holds unexpected entries", 1, true), out)
+    assert.contains(out, "holds unexpected entries")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1012,7 +1012,7 @@ function M.aCoreSeedItsManifestDoesNotDescribeIsRefused(): nil
         file:close()
     end)
     local out = install(archive, digest)
-    assert(out:find("not the ones its manifest names", 1, true), out)
+    assert.contains(out, "not the ones its manifest names")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1031,7 +1031,7 @@ function M.aFlippedHostsStageZeroIsNeverTheVmSeed(): nil
     plant("scripts/toolchain.pins", pins)
     local out, ok = capture(("%s '%s/scripts/toolchain' stage0-seed 2>&1"):format(env, dir))
     assert(not ok, "a flipped host with no core seed pinned found a stage zero: " .. out)
-    assert(out:find("no core seed is pinned", 1, true), out)
+    assert.contains(out, "no core seed is pinned")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 

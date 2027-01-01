@@ -57,7 +57,7 @@ function M.aFailedAtomicRewriteLeavesTheSourceWhole(): nil
 
     local out, ok = run(dir, "fmt --write locked/messy.nupp")
     assert(not ok, "a staging failure fails the command")
-    assert(out:find("nupp:", 1, true), "the write failure is reported: " .. out)
+    assert.contains(out, "nupp:", "the write failure is reported: " .. out)
     assert(
         readFile(dir .. "/locked/messy.nupp") == UNFORMATTED,
         "the original source is neither truncated nor partially rewritten"
@@ -72,7 +72,7 @@ function M.refusesRetiredInputsWithoutRewritingThem(): nil
     for _, command in ipairs({"fmt -w", "fmt -w src/decls.d.nupp"}) do
         local out, ok = run(dir, command)
         assert(not ok and out:find("NUPP1002", 1, true), out)
-        assert(out:find("decls.nupp", 1, true), out)
+        assert.contains(out, "decls.nupp")
         assert(readFile(dir .. "/src/decls.d.nupp") == UNFORMATTED)
     end
     loader("tests.helpers.scratchdir").remove(dir)
@@ -171,7 +171,7 @@ function M.checkAndWriteTogetherAreRefused(): nil
     local dir = tempProject({["nupp.lua"] = "return { include = { \"src\" } }\n", ["src/messy.nupp"] = UNFORMATTED,})
     local out, ok = run(dir, "fmt --check -w")
     assert(not ok, "the combination is refused")
-    assert(out:find("opposite", 1, true), "and says why: " .. out)
+    assert.contains(out, "opposite", "and says why: " .. out)
     assert(readFile(dir .. "/src/messy.nupp") == UNFORMATTED, "with nothing written on the way out")
     loader("tests.helpers.scratchdir").remove(dir)
 end

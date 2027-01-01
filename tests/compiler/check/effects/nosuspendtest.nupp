@@ -45,7 +45,7 @@ local M = {}
 function M.refusesACallThatSuspends(): nil
     local refusals = diagnose(NOISY .. "@nosuspend do\n    noisy()\nend")
     assert.eq(#refusals, 1, "one refusal")
-    assert(refusals[1].message:find("noisy", 1, true) ~= nil, "it names the callee: " .. refusals[1].message)
+    assert.contains(refusals[1].message, "noisy", "it names the callee: " .. refusals[1].message)
 end
 
 function M.aFunctionCanBeTheRegion(): nil
@@ -53,7 +53,7 @@ function M.aFunctionCanBeTheRegion(): nil
         NOISY .. QUIET .. "@nosuspend\nlocal function f(): nil\n    quiet()\n    noisy()\nend\nreturn f"
     )
     assert.eq(#refusals, 1, "one refusal")
-    assert(refusals[1].message:find("noisy", 1, true) ~= nil, "it names the callee: " .. refusals[1].message)
+    assert.contains(refusals[1].message, "noisy", "it names the callee: " .. refusals[1].message)
 end
 
 function M.aNonsuspendingFunctionFitsANonsuspendingSlot(): nil
@@ -123,7 +123,7 @@ function M.followsTheCallGraph(): nil
     local src = NOISY .. "local function middle(): nil\n    noisy()\nend\n" .. "@nosuspend do\n    middle()\nend"
     local refusals = diagnose(src)
     assert.eq(#refusals, 1, "the transitive call is refused")
-    assert(refusals[1].message:find("middle", 1, true) ~= nil, "reported at the call that was written")
+    assert.contains(refusals[1].message, "middle", "reported at the call that was written")
 end
 
 function M.namesThePathToTheSuspension(): nil
@@ -143,7 +143,7 @@ function M.reachesAcrossAModuleBoundary(): nil
         )
     )
     assert.eq(#refusals, 1, "only the yielding export is refused")
-    assert(refusals[1].message:find("waits", 1, true) ~= nil, "and it is the right one: " .. refusals[1].message)
+    assert.contains(refusals[1].message, "waits", "and it is the right one: " .. refusals[1].message)
 end
 
 function M.refusesAnUnresolvableCall(): nil
@@ -182,7 +182,7 @@ function M.constructsARecordWithoutSuspending(): nil
         .. "    coroutine.yield()\n    self.x = x\nend\n"
     local refusals = diagnose(noisy .. "@nosuspend do\n    local r = R(1)\nend")
     assert.eq(#refusals, 1, "a constructor that suspends is refused")
-    assert(refusals[1].message:find("R", 1, true) ~= nil, "it names the record: " .. refusals[1].message)
+    assert.contains(refusals[1].message, "R", "it names the record: " .. refusals[1].message)
 end
 
 function M.judgesTheIteratorOfAGenericFor(): nil
@@ -192,7 +192,7 @@ function M.judgesTheIteratorOfAGenericFor(): nil
         .. "    return function(): integer?\n        coroutine.yield()\n        return nil\n    end\nend\n"
     local refusals = diagnose(plain .. "@nosuspend do\n    for v in iter() do\n        print(v)\n    end\nend")
     assert.eq(#refusals, 1, "an iterator that may suspend is refused")
-    assert(refusals[1].message:find("iterator", 1, true) ~= nil, "it says what was judged: " .. refusals[1].message)
+    assert.contains(refusals[1].message, "iterator", "it says what was judged: " .. refusals[1].message)
     local quiet = "local function iter(): @nosuspend function(): integer?\n"
         .. "    return function(): integer?\n        return nil\n    end\nend\n"
     assert.eq(
@@ -255,7 +255,7 @@ function M.judgesCallableRecordIteratorsByTheirContract(): nil
     )
     local refusals = diagnose(noisy)
     assert.eq(#refusals, 1, "a callable record iterator that may suspend is refused")
-    assert(refusals[1].message:find("iterator", 1, true) ~= nil, refusals[1].message)
+    assert.contains(refusals[1].message, "iterator")
 end
 
 function M.judgesADispatchedMetamethod(): nil
@@ -279,7 +279,7 @@ function M.judgesADispatchedMetamethod(): nil
 
     local refusals = diagnose(operand("coroutine.yield()"))
     assert.eq(#refusals, 1, "a contract that may suspend is refused")
-    assert(refusals[1].message:find("__add", 1, true) ~= nil, "it names the operator method: " .. refusals[1].message)
+    assert.contains(refusals[1].message, "__add", "it names the operator method: " .. refusals[1].message)
     assert.eq(#diagnose(operand("")), 0, "a contract that cannot suspend is silent")
 end
 
@@ -327,7 +327,7 @@ function M.judgesTheTerminalsARegionDischarges(): nil
         resource .. table.concat({"@nosuspend do", "    local value = openSettling()", "end",}, "\n")
     )
     assert.eq(#refusals, 1, "an owner discharged at its scope boundary is judged")
-    assert(refusals[1].message:find("settling", 1, true) ~= nil, "it names the terminal: " .. refusals[1].message)
+    assert.contains(refusals[1].message, "settling", "it names the terminal: " .. refusals[1].message)
     refusals = diagnose(
         resource .. table.concat(
             {"@nosuspend do", "    do local value = openSettling() ;", "        print(value.value)", "    end", "end",},
@@ -531,7 +531,7 @@ function M.anOrdinaryFunctionDoesNotSatisfyANoSuspendSlot(): nil
         end
     end
     assert(refused ~= nil, "a may-yield function cannot fill a slot that forbids it")
-    assert(refused.message:find("suspend", 1, true) ~= nil, "and the refusal says why: " .. refused.message)
+    assert.contains(refused.message, "suspend", "and the refusal says why: " .. refused.message)
 end
 
 function M.theModifierSurvivesGenericSubstitution(): nil
@@ -619,8 +619,8 @@ function M.aBodyAndReleaseFailureAreBothPreserved(): nil
         )
     )
     assert.eq(ok, false, "the handled body still raises")
-    assert(problem:find("body failed", 1, true) ~= nil, "the body failure remains primary: " .. problem)
-    assert(problem:find("release failed", 1, true) ~= nil, "the release failure is retained: " .. problem)
+    assert.contains(problem, "body failed", "the body failure remains primary: " .. problem)
+    assert.contains(problem, "release failed", "the release failure is retained: " .. problem)
 end
 
 function M.loopControlCanLeaveAHandleRegion(): nil
@@ -735,7 +735,7 @@ function M.refusesASuspendingSortComparator(): nil
         end
     end
     assert(found ~= nil, "the comparator is refused")
-    assert(found.message:find("table.sort", 1, true) ~= nil, "and it names what reaches it: " .. found.message)
+    assert.contains(found.message, "table.sort", "and it names what reaches it: " .. found.message)
 end
 
 function M.refusesASuspendingGsubReplacement(): nil
@@ -761,7 +761,7 @@ function M.refusesASuspendingGsubReplacement(): nil
         end
     end
     assert(found ~= nil, "the replacement is refused")
-    assert(found.message:find("string.gsub", 1, true) ~= nil, "and names the call: " .. found.message)
+    assert.contains(found.message, "string.gsub", "and names the call: " .. found.message)
 end
 
 function M.allowsAQuietComparator(): nil
@@ -869,7 +869,7 @@ function M.refusesAComparatorThatReachesAnUntypedCall(): nil
         end
     end
     assert(found ~= nil, "a callee that may suspend through an unknown call is refused")
-    assert(found.message:find("unknown effects", 1, true) ~= nil, "and says why: " .. found.message)
+    assert.contains(found.message, "unknown effects", "and says why: " .. found.message)
 end
 
 -- Sorts with a comparator calling `key(a)` and `key(b)` after `helper`, and
@@ -916,7 +916,7 @@ function M.refusesAComparatorWhoseHelperDischargesAnUntypedTerminal(): nil
         "end",
     })
     assert(found ~= nil, "a helper whose terminal may suspend is refused")
-    assert(found.message:find("unknown effects", 1, true) ~= nil, "and says why: " .. found.message)
+    assert.contains(found.message, "unknown effects", "and says why: " .. found.message)
 end
 
 -- An interpolation converts through `tostring`, which may reach a `__tostring`
@@ -929,7 +929,7 @@ function M.refusesAComparatorWhoseHelperInterpolates(): nil
         "end",
     })
     assert(found ~= nil, "a helper that interpolates is refused")
-    assert(found.message:find("unknown effects", 1, true) ~= nil, "and says why: " .. found.message)
+    assert.contains(found.message, "unknown effects", "and says why: " .. found.message)
 end
 
 -- A concatenation with an `any` operand may reach a `__concat` that suspends.
@@ -942,7 +942,7 @@ function M.refusesAComparatorWhoseHelperConcatenatesAnAny(): nil
         "end",
     })
     assert(found ~= nil, "a helper with a non-primitive concatenation is refused")
-    assert(found.message:find("unknown effects", 1, true) ~= nil, "and says why: " .. found.message)
+    assert.contains(found.message, "unknown effects", "and says why: " .. found.message)
 end
 
 function M.doesNotMistakeALocalNamedTableForThePrelude(): nil
@@ -997,7 +997,7 @@ function M.anImplementationOfANoSuspendMemberMayNotSuspend(): nil
     end
     assert(refused ~= nil, "a suspending body does not implement a nosuspend member")
     assert.eq(refused.line, 10, "reported at the method")
-    assert(refused.message:find("nosuspend", 1, true) ~= nil, "and the refusal says why: " .. refused.message)
+    assert.contains(refused.message, "nosuspend", "and the refusal says why: " .. refused.message)
     local _, quietDiags = diagnose(
         QUIET .. iface .. table.concat(
             {

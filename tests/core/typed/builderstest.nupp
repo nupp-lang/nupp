@@ -158,7 +158,7 @@ function M.aDivisionAndMaySkipIsRefused(): nil
         ["IDIV.I64"] = true
     })
     assert(not ok, "the division is refused")
-    assert(tostring(problem):find("needs an `if` of its own", 1, true) ~= nil, tostring(problem))
+    assert.contains(tostring(problem), "needs an `if` of its own")
 end
 
 -- A float in a record moves with every bit, as a float or as a word holding its
@@ -468,9 +468,9 @@ function M.aTypedValueReachesABoxedParameterOnlyBoxed(): nil
     assert.eq(problemWith(passing("uint64")), "")
     assert.eq(problemWith(passing("value", "ValueOf")), "")
     local unboxed = problemWith(passing("value"))
-    assert(unboxed:find("reaches a boxed parameter without ValueOf", 1, true) ~= nil, unboxed)
+    assert.contains(unboxed, "reaches a boxed parameter without ValueOf")
     local changed = problemWith(passing("int64"))
-    assert(changed:find("uint64 value 1 reaches a int64 parameter", 1, true) ~= nil, changed)
+    assert.contains(changed, "uint64 value 1 reaches a int64 parameter")
 end
 
 -- The operations of block `at` of `g`, in order.

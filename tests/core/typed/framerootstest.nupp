@@ -143,11 +143,11 @@ function M.nothingCollectsAwayFromASafepoint(): nil
     local problem = refusal(function(): any
         return roots.at(frameTable(), 5)
     end)
-    assert(problem:find("no safepoint at 5", 1, true) ~= nil, problem)
+    assert.contains(problem, "no safepoint at 5")
     problem = refusal(function(): any
         return roots.walk("raw")
     end)
-    assert(problem:find("a raw slot is not a reference", 1, true) ~= nil, problem)
+    assert.contains(problem, "a raw slot is not a reference")
 end
 
 return M

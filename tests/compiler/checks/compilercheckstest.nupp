@@ -91,8 +91,8 @@ function M.theRunnerFailsBelowTheFloorAndListsWhatWasNotReached(): nil
     )
     assert(not passed, "one case is below a floor of two")
     local text = table.concat(lines, "\n")
-    assert(text:find("not reached: b\nnot reached: c", 1, true), text)
-    assert(text:find("1 cases completed, below the floor of 2", 1, true), text)
+    assert.contains(text, "not reached: b\nnot reached: c")
+    assert.contains(text, "1 cases completed, below the floor of 2")
 end
 
 function M.theRunnerFailsAKilledFailedOrOverlongCommand(): nil
@@ -110,10 +110,10 @@ function M.theRunnerFailsAKilledFailedOrOverlongCommand(): nil
         )
         local text = table.concat(lines, "\n")
         assert(not passed, text)
-        assert(text:find(case.problem, 1, true), text)
+        assert.contains(text, case.problem)
     end
     local _, lines = runner().verdict(CHECK, journal("started\ta", "failed\ta", "exit\t1"), 1000)
-    assert(table.concat(lines, "\n"):find("failed: a", 1, true))
+    assert.contains(table.concat(lines, "\n"), "failed: a")
 end
 
 function M.aCheckMayTakeTheLimitItsFileGives(): nil
@@ -122,7 +122,7 @@ function M.aCheckMayTakeTheLimitItsFileGives(): nil
     assert(runner().verdict(check, done .. "0\n", 599000))
     local passed, lines = runner().verdict(check, done .. "0\n", 600001)
     assert(not passed, "it took longer than its own limit")
-    assert(table.concat(lines, "\n"):find("took more than 600 s", 1, true))
+    assert.contains(table.concat(lines, "\n"), "took more than 600 s")
     local long = budget.new(
         function(): number
             return 0
@@ -157,10 +157,10 @@ function M.aCheckLoadsBeforeItsClockStarts(): nil
     os_.execute = execute
     assert(ok, tostring(problem))
     assert.eq(#commands, 2, "one run to load, one timed")
-    assert(commands[1]:find("NUPP_CHECK_PREPARE=1 $limit 'sh' 'example'", 1, true), commands[1])
+    assert.contains(commands[1], "NUPP_CHECK_PREPARE=1 $limit 'sh' 'example'")
     assert(not commands[1]:find("NUPP_CHECK_STARTED", 1, true), "loading is not timed")
-    assert(commands[2]:find("NUPP_CHECK_STARTED=", 1, true), commands[2])
-    assert(commands[2]:find("NUPP_CHECK_LIMIT=60000 ", 1, true), commands[2])
+    assert.contains(commands[2], "NUPP_CHECK_STARTED=")
+    assert.contains(commands[2], "NUPP_CHECK_LIMIT=60000 ")
     assert(not commands[2]:find("NUPP_CHECK_PREPARE", 1, true), "the timed run runs its cases")
 end
 
@@ -225,7 +225,7 @@ function M.aCheckFileSaysWhatSelectsIt(): nil
     }) do
         local ok, failure = (pcall as any)(ci.compilerCheck, "broken", case.text)
         assert(not ok, case.problem)
-        assert(tostring(failure):find(case.problem, 1, true), tostring(failure))
+        assert.contains(tostring(failure), case.problem)
     end
     local file = assert(io.open("tests/compiler/checks/fmtfuzz.json", "rb"))
     local fmtfuzz = ci.compilerCheck("fmtfuzz", file:read("*a"))

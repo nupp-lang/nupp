@@ -152,7 +152,7 @@ function M.sessionRefusesSignatureAndDeclarationChanges(): nil
         local result = session:prepare({path})
         assert.eq(result.kind, "restart-required", case[3])
         assert.eq(result.reason.kind, case[2], case[3])
-        assert(result.diagnostics[1].message:find(case[3], 1, true), result.diagnostics[1].message)
+        assert.contains(result.diagnostics[1].message, case[3])
     end
 end
 
@@ -385,7 +385,7 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
     local refused = driver.poll()
     assert.eq(refused.kind, "restart-required")
     assert.eq(refused.diagnostics[1].code, "NUPP5001")
-    assert(refused.diagnostics[1].message:find("refused the staged bodies", 1, true), refused.diagnostics[1].message)
+    assert.contains(refused.diagnostics[1].message, "refused the staged bodies")
     assert.eq(published, 0, "a refused stage is never published")
     assert.eq(session.generation, 1)
     assert(session.running.main == live, "the running manifest is the one that loaded")
@@ -395,7 +395,7 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
     hotreload.write(path, source(11, 21))
     local unpublished = driver.poll()
     assert.eq(unpublished.kind, "diagnostics")
-    assert(unpublished.diagnostics[1].message:find("refused to publish", 1, true), unpublished.diagnostics[1].message)
+    assert.contains(unpublished.diagnostics[1].message, "refused to publish")
     assert.eq(session.generation, 1)
     assert(session.running.main == live, "a refused publish commits nothing")
 

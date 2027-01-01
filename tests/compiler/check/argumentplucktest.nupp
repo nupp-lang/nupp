@@ -138,7 +138,7 @@ local function callback(): string return "done" end
     local duplicate = diagnostics(
         declaration .. "return invoke(name = \"load\", callback = callback, function(): string return \"done\" end)"
     )
-    assert(duplicate:find("NUPP2125", 1, true), duplicate)
+    assert.contains(duplicate, "NUPP2125")
 end
 
 function M.aTrailingFunctionLiteralRequiresAClosedParameterList(): nil
@@ -148,7 +148,7 @@ local function invoke(name: string, ...: any): nil end
 invoke(name = "load", function(): nil end)
 ]]
     )
-    assert(found:find("NUPP2125", 1, true), found)
+    assert.contains(found, "NUPP2125")
 end
 
 function M.syntaxRoundTripsAndRecordsArgumentKinds(): nil
@@ -900,7 +900,7 @@ local previous = debug.log.setsink(next = debug.log.writersink(buffer:writer()))
 own.drop(previous)
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), got)
+    assert.contains(got, "NUPP2608")
     assert(not got:find("NUPP2125", 1, true), got)
 end
 
@@ -931,7 +931,7 @@ library.install(]]
             .. [[debug.log.writersink(buffer:writer()))
 ]]
         )
-        assert(got:find("NUPP2608", 1, true), got)
+        assert.contains(got, "NUPP2608")
         assert(not got:find("NUPP2125", 1, true), got)
     end
 end
@@ -957,7 +957,7 @@ install(pair(io.Writer.of(file)))
         "local previous = debug.log.setsink(relay(pair(buffer:writer())))\nown.drop(previous)",
     }) do
         local got = diagnostics(prefix .. "\nlocal buffer = bytes.Buffer.create()\n" .. body)
-        assert(got:find("NUPP2608", 1, true), got)
+        assert.contains(got, "NUPP2608")
     end
 end
 

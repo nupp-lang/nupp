@@ -89,7 +89,7 @@ end
 
 local function only(found: {any}, message: string): any
     assert.eq(#found, 1)
-    assert(found[1].message:find(message, 1, true), found[1].message)
+    assert.contains(found[1].message, message)
 
     return found[1]
 end

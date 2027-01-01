@@ -54,7 +54,7 @@ print(range)
         text[#text + 1] = diagnostic.message or diagnostic.message
     end
     text = table.concat(text, "\n")
-    assert(text:find("standard Span or SoA view", 1, true), text)
+    assert.contains(text, "standard Span or SoA view")
 end
 
 -- NaN fails every comparison, so a guard written `index < 1 or index > count`

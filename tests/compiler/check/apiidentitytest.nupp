@@ -574,7 +574,7 @@ return 17
     )
     assert.eq(errors, "", errors)
     local _, recipeErrors = compile("return types.derive.entry()\n")
-    assert(recipeErrors:find("NUPP2809", 1, true), recipeErrors)
+    assert.contains(recipeErrors, "NUPP2809")
 end
 
 function M.preservesLazyExplicitModuleRequires(): nil
@@ -776,9 +776,9 @@ return #names
             assert.eq(errors, "", errors)
             local exports = env.resolveModuleExports(env, "types")
             local program = exports.comptimeFunctions.Items
-            assert(program.serializedHelpers.list.source:find("types.array", 1, true))
+            assert.contains(program.serializedHelpers.list.source, "types.array")
             assert(not program.serializedHelpers.list.source:find("builders.array", 1, true))
-            assert(program.serializedHelpers.Items.source:find("local builders = 7", 1, true))
+            assert.contains(program.serializedHelpers.Items.source, "local builders = 7")
             local images = loader("nupp.compiler.project.interfaceimage")
             local path = env.rootDir .. "/src/types.nupp"
             local encoded, encodeProblem = images.encode(
@@ -816,7 +816,7 @@ end
             function(env)
                 env.resolveModule(env, "types")
                 local program = env.resolveModuleExports(env, "types").comptimeFunctions.Items
-                assert(program.serializedHelpers.Items.source:find("types.array", 1, true))
+                assert.contains(program.serializedHelpers.Items.source, "types.array")
                 if identity then
                     assert.eq(program.identity, identity)
                 end
@@ -856,7 +856,7 @@ end
     bind(helper)
     local comptime = loader("nupp.compiler.comptime")
     local program = comptime.sealTypeFunction(helper, {}, nil, {filename = "helper.nupp"})
-    assert(program.serializedHelpers.Entry.source:find("runtime.entry", 1, true))
+    assert.contains(program.serializedHelpers.Entry.source, "runtime.entry")
     assert(not program.serializedHelpers.Entry.source:find("types.derive.entry", 1, true))
     assert.eq(program.identity, comptime.typeFunctionProgram(helper, {}).identity)
 end
@@ -1083,7 +1083,7 @@ local record Point label: string end
 ]],
                 env
             )
-            assert(errors:find("NUPP2810: fixture refusal", 1, true), errors)
+            assert.contains(errors, "NUPP2810: fixture refusal")
         end
     )
 end
@@ -1398,7 +1398,7 @@ return value
             "local api = require(\"coroutine.workers.contracts\")\nreturn api.answer()",
             fresh
         )
-        assert(runtimeError:find("NUPP2421", 1, true), runtimeError)
+        assert.contains(runtimeError, "NUPP2421")
     end)
 end
 
@@ -1409,7 +1409,7 @@ function M.exportedComptimeAliasesKeepRuntimeRefusalsAndOrdinaryShadows(): nil
             "local api = require(\"coroutine.workers.contracts\")\nreturn api.answer()",
         }) do
             local _, errors = compile(source, env)
-            assert(errors:find("NUPP2421", 1, true), errors)
+            assert.contains(errors, "NUPP2421")
         end
         local _, localLeak = compile(
             [[
@@ -1419,7 +1419,7 @@ export function leak(): any return identity end
 ]],
             env
         )
-        assert(localLeak:find("NUPP2415", 1, true), localLeak)
+        assert.contains(localLeak, "NUPP2415")
         local _, invalid = compile(
             [[
 local api = require("coroutine.workers.contracts")
@@ -1427,7 +1427,7 @@ local type Bad = api.identity(integer, string)
 ]],
             env
         )
-        assert(invalid:find("NUPP2421", 1, true), invalid)
+        assert.contains(invalid, "NUPP2421")
         local code, errors, consumer = compile(
             [[
 local api = require("ordinary")
@@ -1490,7 +1490,7 @@ export function escape(borrows scope: coroutine.Scope): coroutine.Task<function(
 end
 ]]
     )
-    assert(escaping:find("NUPP2608", 1, true), escaping)
+    assert.contains(escaping, "NUPP2608")
     local _, capture = compile(
         [[
 export function refuse(borrows scope: coroutine.Scope, value: thread): nil
@@ -1507,7 +1507,7 @@ end
 return stale
 ]]
     )
-    assert(retired:find("NUPP2004", 1, true), retired)
+    assert.contains(retired, "NUPP2004")
     local ordinary = run(
         [[
 local function ordinary(scope: {work: function(any, integer, string): integer}): integer

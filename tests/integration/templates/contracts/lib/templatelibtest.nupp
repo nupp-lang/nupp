@@ -29,11 +29,11 @@ end
 
 function M.aLibraryNameNoImportCanSpellIsRefused(): nil
     local digit = assert(refusal("lib", "3d-lib"))
-    assert(digit:find("3d-lib would name a module no import can reach", 1, true) ~= nil, digit)
-    assert(digit:find("starts with a letter", 1, true) ~= nil, digit)
+    assert.contains(digit, "3d-lib would name a module no import can reach")
+    assert.contains(digit, "starts with a letter")
     for _, word in ipairs({"end", "export", "e-nd"}) do
         local reserved = assert(refusal("lib", word))
-        assert(reserved:find("is a reserved word", 1, true) ~= nil, reserved)
+        assert.contains(reserved, "is a reserved word")
     end
     -- A word with a meaning only in its place can name a module.
     assert.eq(refusal("lib", "record"), nil)
