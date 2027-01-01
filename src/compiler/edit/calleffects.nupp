@@ -4,6 +4,7 @@ import compiler.edit.arithmetic
 import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.ir
+import compiler.edit.literals
 import compiler.edit.removed
 import compiler.edit.source
 import compiler.edit.statements
@@ -20,15 +21,52 @@ export const FRAMED: integer = 1
 export const FAILS: integer = 2
 export const SUSPENDS: integer = 4
 
+-- The lowering proves a shift count from a literal in 0..63 or from a
+-- mask with one. Any other count is checked where it runs.
+local function literalCount(t: tokens.Token): boolean
+    if t.infix or t.bracket then
+        return false
+    end
+    local n = literals.integer(t.text)
+
+    return n ~= nil and n >= 0 and n < 64
+end
+
+local function provenCount(parts: tokens.Range, id: integer): boolean
+    local nodes = parts.syntax.nodes
+    local term = tokens.term(parts, id)
+    if nodes.children[id] == 2 then
+        if term.text ~= "&" then
+            return false
+        end
+        local right = id - 1
+
+        return provenCount(parts, right) or provenCount(parts, nodes.first[right] - 1)
+    end
+
+    return literalCount(term)
+end
+
+local function shiftFails(op: string, count: tokens.Token): boolean
+    return (op == "<<" or op == ">>") and not literalCount(count)
+end
+
 local function mayFail(t: tokens.Token?): boolean
     if not t then
         return false
     end
     local parts = t.infix
     if parts then
+        local nodes = parts.syntax.nodes
         for id = parts.first, parts.last do
             local term = tokens.term(parts, id)
             if term.bracket or arithmetic.classify(term.text) then
+                return true
+            end
+            if nodes.children[id] == 2
+                and (term.text == "<<" or term.text == ">>")
+                and not provenCount(parts, id - 1)
+            then
                 return true
             end
         end
@@ -275,7 +313,11 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             flags = flags | FAILS
         end
         for _, arg in ipairs(a.args) do
-            if arithmetic.classify(arg.op) ~= nil or mayFail(arg.left) or mayFail(arg.right) then
+            if arithmetic.classify(arg.op) ~= nil
+                or shiftFails(arg.op, arg.right)
+                or mayFail(arg.left)
+                or mayFail(arg.right)
+            then
                 flags = flags | FAILS
             end
         end
@@ -285,6 +327,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             or s.op == "digest"
             or s.op == "readSource"
             or arithmetic.classify(s.op) ~= nil
+            or shiftFails(s.op, s.right)
             or mayFail(s.left)
             or mayFail(s.right)
             or mayFail(s.second)

@@ -638,6 +638,32 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
         local left = tokenvalue.new(counter.text, at)
         bind(element, {text = path, at = input.at, internal = true, bracket = at, index = {path = path, left = left}})
     end
+    local body = #actions + 1
+    local fixed: {string} = {}
+    if index.text ~= "_" then
+        fixed[#fixed + 1] = index.text
+    end
+    if element and element.text ~= "_" then
+        fixed[#fixed + 1] = element.text
+    end
+
+    -- A loop variable is read only. A local of the same name declared
+    -- in the body ends the check for that name.
+    local function readOnly(out: {Action}): nil
+        for _, variable in ipairs(fixed) do
+            for i = body, #out do
+                local a = out[i]
+                if a.key.text == variable and not a.key.internal and not a.key.index then
+                    if a.kind == "bind" then
+                        break
+                    elseif a.kind == "write" then
+                        reject(c.source, a.key.at, "cannot assign to the loop variable " .. variable)
+                    end
+                end
+            end
+        end
+    end
+
     -- Count down by subtracting, as source would. The least integer has no magnitude.
     local down = stride < 0 and stride ~= math.mininteger
     local amount: tokens.Token = {text = tostring(down and -stride or stride), at = at}
@@ -646,6 +672,7 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     -- Only a unit step is proven by the loop test. A wider one leaves
     -- through the extent when the next value would pass the integer edge.
     local function step(out: {Action}): nil
+        readOnly(out)
         if stride ~= 1 and stride ~= -1 then
             local edge = stride > 0 and math.maxinteger - stride or math.mininteger - stride
             local last: tokens.Token = {text = tostring(edge), at = at}

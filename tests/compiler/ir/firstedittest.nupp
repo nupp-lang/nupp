@@ -1396,6 +1396,7 @@ M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
 M.valueWords = bitops.valueWords
 M.shiftChecks = bitops.invalidShiftsAndMetadata
+M.dynamicShiftCounts = bitops.dynamicShiftCounts
 M.bitSelection = bitops.nativeSelection
 M.wideScalarInputs = bitops.wideInputs
 function M.valueSets(): nil

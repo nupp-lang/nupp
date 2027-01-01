@@ -60,7 +60,6 @@ export function mixed(xs: Array<i64>): i64
         sum += xs[i]
     end
     for i, value in xs do
-        i = 42
         sum += value
     end
     return sum
@@ -123,6 +122,12 @@ export function adoption(): nil
     end
     for _, body in ipairs({
         "for i in range(n) do end return i",
+        "for i in range(n) do i = 1 end return n",
+        "for i in range(n) do i += 1 end return n",
+        "for i in range(n) do if n > 0 then i = n end end return n",
+        "for i, x in xs do i = 1 end return n",
+        "for i, x in xs do x = 1 end return n",
+        "for i, x in ipairs(xs) do x += i end return n",
         "for i in n do end return 1",
         "for i, i in xs do end return n",
         "for i, x in n do end return n",
