@@ -3,7 +3,9 @@
 -- never reads the regions, so it also checks that the regions the
 -- emitter printed describe the same graph.
 --
--- Integers and booleans only. A boolean is held as 0 or 1.
+-- Integers and booleans only. A boolean is held as 0 or 1. An operation
+-- that traps in the language fails here, which is how a test finds a
+-- lane that claims a proof it does not have.
 import compiler.gpu.lane
 
 -- One table of integers for each span parameter, by parameter position.
@@ -19,12 +21,24 @@ local function wrap(t: integer, n: integer): integer
     return low
 end
 
+local function fits(t: integer, n: integer): integer
+    assert(wrap(t, n) == n, "integer overflow")
+
+    return n
+end
+
 local function compute(kind: integer, t: integer, x: integer, y: integer): integer
     if kind == lane.ADD then
-        return wrap(t, x + y)
+        return fits(t, x + y)
     elseif kind == lane.SUB then
-        return wrap(t, x - y)
+        return fits(t, x - y)
     elseif kind == lane.MUL then
+        return fits(t, x * y)
+    elseif kind == lane.WRAPADD then
+        return wrap(t, x + y)
+    elseif kind == lane.WRAPSUB then
+        return wrap(t, x - y)
+    elseif kind == lane.WRAPMUL then
         return wrap(t, x * y)
     elseif kind == lane.BAND then
         return wrap(t, x & y)
@@ -32,15 +46,20 @@ local function compute(kind: integer, t: integer, x: integer, y: integer): integ
         return wrap(t, x | y)
     elseif kind == lane.BXOR then
         return wrap(t, x ~ y)
-    elseif kind == lane.SHL then
-        return wrap(t, x << (y & 31))
-    elseif kind == lane.SHR then
-        -- Floor division keeps the sign of an i32 and is a plain shift for a u32.
-        return wrap(t, x // (1 << (y & 31)))
+    elseif lane.shift(kind) then
+        if y >= 32 then
+            return 0
+        elseif kind == lane.SHL then
+            return wrap(t, x << y)
+        elseif kind == lane.SHR then
+            return wrap(t, (x & 0xffffffff) >> y)
+        end
+        -- Floor division copies the sign of the value as i32.
+        return wrap(t, wrap(lane.I32, x) // (1 << y))
     elseif kind == lane.DIV then
         assert(y ~= 0, "division by zero")
 
-        return wrap(t, x // y)
+        return fits(t, x // y)
     end
     assert(kind == lane.MOD and y ~= 0, "modulo by zero")
 
@@ -80,12 +99,20 @@ local function element(k: lane.Lane, index: integer, scalars: {integer}, buffers
                 assert(t ~= lane.F32, "the CPU route has no floats yet")
                 result = compute(kind, t, x, y)
             elseif kind == lane.NEG then
-                result = wrap(t, -x)
+                result = fits(t, -x)
             elseif kind == lane.NOT then
                 result = 1 - x
-            elseif kind == lane.CONVERT then
+            elseif kind == lane.CONVERT or kind == lane.WRAPCONVERT or kind == lane.SATURATE then
                 assert(t ~= lane.F32 and k.types[op.x + 1] ~= lane.F32, "the CPU route has no floats yet")
-                result = wrap(t, x)
+                if kind == lane.CONVERT then
+                    result = fits(t, x)
+                elseif kind == lane.WRAPCONVERT then
+                    result = wrap(t, x)
+                elseif t == lane.U32 then
+                    result = x < 0 and 0 or x
+                else
+                    result = x > 2147483647 and 2147483647 or x
+                end
             elseif kind == lane.COMPARE then
                 result = compare(assert(k.names[i]), x, y) and 1 or 0
             else

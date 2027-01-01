@@ -29,6 +29,7 @@ local function start(name: string, parameters: {lane.Parameter}, gather: boolean
         operations = {},
         numbers = {},
         names = {},
+        proved = {},
         edges = {},
         arguments = {},
         params = {},
@@ -110,8 +111,8 @@ local function has(text: string, needle: string): nil
     assert(text:find(needle, 1, true), "expected to find: " .. needle .. "\nin:\n" .. text)
 end
 
--- out[i] = pixels[i] + amount
-local function brighten(): lane.Lane
+-- out[i] = pixels[i] + amount, with the addition the caller names
+local function brighten(add: integer): lane.Lane
     local k = start(
         "brighten",
         {span("out", lane.U32, true), span("pixels", lane.U32, false), scalar("amount", lane.U32)},
@@ -119,7 +120,7 @@ local function brighten(): lane.Lane
     )
     open(k, {})
     local pixel = access(k, lane.LOAD, 2, lane.U32, 0, 0)
-    local sum = emit(k, lane.ADD, lane.U32, pixel, 1)
+    local sum = emit(k, add, lane.U32, pixel, 1)
     access(k, lane.STORE, 1, lane.U32, 0, sum)
     leave(k, lane.RETURN, 0)
 
@@ -127,7 +128,7 @@ local function brighten(): lane.Lane
 end
 
 function M.aMapKernelPrintsOneEntryPoint(): nil
-    local module = wgsl.emit(brighten())
+    local module = wgsl.emit(brighten(lane.WRAPADD))
     assert.eq(
         module.text,
         [[
@@ -162,9 +163,22 @@ fn brighten(@builtin(global_invocation_id) global_id: vec3<u32>, @builtin(num_wo
     assert.eq(module.slots[3].word, 5)
 end
 
-function M.unsignedAdditionWrapsOnTheCpu(): nil
+function M.additionThatCanTrapNeedsAProof(): nil
+    local checked = brighten(lane.ADD)
+    local problem, at = lane.verify(checked)
+    assert.eq(problem, "a shader cannot trap: prove this cannot overflow or use the wrapping operation")
+    assert.eq(at, 2)
+    checked.proved[2] = true
+    has(wgsl.emit(checked).text, "  v3 = v2 + v1;\n")
+    local out: {integer} = {0, 0}
+    evaluate.run(checked, {10}, {[1] = out, [2] = {1, 4294967285}})
+    assert.eq(out[1], 11)
+    assert.eq(out[2], 4294967295)
+end
+
+function M.wrappingAdditionWrapsOnTheCpu(): nil
     local out: {integer} = {0, 0, 0}
-    evaluate.run(brighten(), {10}, {[1] = out, [2] = {1, 4294967295, 4294967290}})
+    evaluate.run(brighten(lane.WRAPADD), {10}, {[1] = out, [2] = {1, 4294967295, 4294967290}})
     assert.eq(out[1], 11)
     assert.eq(out[2], 9)
     assert.eq(out[3], 4)
@@ -222,8 +236,10 @@ local function fibonacci(): lane.Lane
     local more = compare(k, "lt", step, turns)
     local test = leave(k, lane.BRANCH, more)
     local body = open(k, {})
-    local sum = emit(k, lane.ADD, lane.U32, a, b)
+    local sum = emit(k, lane.WRAPADD, lane.U32, a, b)
     local nextStep = emit(k, lane.ADD, lane.U32, step, one)
+    -- The step stays below the turn count, which is a u32.
+    k.proved[#k.operations] = true
     local back = leave(k, lane.JUMP, 0)
     local after = open(k, {})
     access(k, lane.STORE, 1, lane.U32, 0, a)
@@ -286,13 +302,14 @@ function M.aGatherKernelReadsByAComputedIndex(): nil
     assert.eq(out[3], 2)
 end
 
--- out[i] = input[i] // by, or % by, or >> by
+-- out[i] = input[i] // by, or % by, or shifted by
 local function divide(kind: integer, t: integer): lane.Lane
-    local count = kind == lane.SHR and lane.U32 or t
+    local count = lane.shift(kind) and lane.U32 or t
     local k = start("divide", {span("out", t, true), span("input", t, false), scalar("by", count)}, false)
     open(k, {})
     local item = access(k, lane.LOAD, 2, t, 0, 0)
     local result = emit(k, kind, t, item, 1)
+    k.proved[#k.operations] = true
     access(k, lane.STORE, 1, t, 0, result)
     leave(k, lane.RETURN, 0)
 
@@ -313,22 +330,38 @@ function M.signedDivisionFloors(): nil
     assert.eq(out[2], -2)
 end
 
-function M.aShiftCountIsReducedModulo32(): nil
-    has(wgsl.emit(divide(lane.SHR, lane.I32)).text, "  v3 = v2 >> (v1 & 31u);\n")
+function M.shiftsMeanWhatTheLanguageSays(): nil
+    has(
+        wgsl.emit(divide(lane.SHR, lane.I32)).text,
+        "  v3 = select(0i, bitcast<i32>(bitcast<u32>(v2) >> (v1 & 31u)), v1 < 32u);\n"
+    )
+    has(wgsl.emit(divide(lane.ASHR, lane.I32)).text, "  v3 = select(0i, v2 >> (v1 & 31u), v1 < 32u);\n")
+    has(wgsl.emit(divide(lane.SHL, lane.U32)).text, "  v3 = select(0u, v2 << (v1 & 31u), v1 < 32u);\n")
     local out: {integer} = {0, 0}
-    evaluate.run(divide(lane.SHR, lane.I32), {33}, {[1] = out, [2] = {-8, 8}})
+    -- A logical shift of a negative i32 brings zeros in at the top.
+    evaluate.run(divide(lane.SHR, lane.I32), {1}, {[1] = out, [2] = {-8, 8}})
+    assert.eq(out[1], 2147483644)
+    assert.eq(out[2], 4)
+    evaluate.run(divide(lane.ASHR, lane.I32), {1}, {[1] = out, [2] = {-8, 8}})
     assert.eq(out[1], -4)
     assert.eq(out[2], 4)
+    evaluate.run(divide(lane.SHL, lane.I32), {31}, {[1] = out, [2] = {1, 2}})
+    assert.eq(out[1], -2147483648)
+    assert.eq(out[2], 0)
+    -- A count at or past the width gives 0, not the count modulo 32.
+    evaluate.run(divide(lane.ASHR, lane.I32), {32}, {[1] = out, [2] = {-8, 8}})
+    assert.eq(out[1], 0)
+    assert.eq(out[2], 0)
 end
 
 function M.theVerifierRefusesWhatAShaderCannotDo(): nil
-    local other = brighten()
+    local other = brighten(lane.WRAPADD)
     other.operations[3].x = 1
     local problem, at = lane.verify(other)
     assert.eq(problem, "a kernel writes only its own element of its output")
     assert.eq(at, 3)
 
-    local wide = brighten()
+    local wide = brighten(lane.WRAPADD)
     wide.types[3] = 0
     assert.eq((lane.verify(wide)), "a value's type is outside the GPU subset")
 

@@ -13,6 +13,12 @@ export const U32: integer = 7
 export const F32: integer = 8
 
 -- Kinds the portable IR already has keep its numbers.
+--
+-- The language gives each operator one meaning everywhere, and a shader
+-- cannot trap. So an operation that traps on the CPU (integer + - * and
+-- unary -, a checked conversion, division and modulo) is in a lane only
+-- with a proof that it cannot, recorded in `proved`. The wrapping forms
+-- need none.
 export const CONSTANT: integer = 1
 export const ADD: integer = 7
 export const SUB: integer = 8
@@ -20,6 +26,7 @@ export const MUL: integer = 9
 export const BAND: integer = 10
 export const BOR: integer = 11
 export const BXOR: integer = 12
+-- A count at or past 32 gives 0. SHR is logical at both signs.
 export const SHL: integer = 13
 export const SHR: integer = 14
 -- Floor division and modulo on integers, IEEE division on f32.
@@ -27,8 +34,17 @@ export const DIV: integer = 15
 export const MOD: integer = 16
 export const NEG: integer = 17
 export const NOT: integer = 18
--- Converts x to the result's type.
+-- The checked conversion of x to the result's type.
 export const CONVERT: integer = 19
+export const WRAPADD: integer = 20
+export const WRAPSUB: integer = 21
+export const WRAPMUL: integer = 22
+-- The arithmetic shift, which copies an i32's sign.
+export const ASHR: integer = 23
+-- Keeps the low bits. Between i32 and u32 only.
+export const WRAPCONVERT: integer = 24
+-- Clamps to the result's range. A NaN becomes 0.
+export const SATURATE: integer = 25
 -- The relation is the operation's name: eq, ne, lt or le.
 export const COMPARE: integer = 38
 -- The span is the operation's number, a parameter position. x is the index.
@@ -80,6 +96,7 @@ export type Lane = {
     operations: {Operation},
     numbers: {[integer]: number},
     names: {[integer]: string},
+    proved: {[integer]: boolean},
     edges: {integer},
     arguments: {{integer}},
     params: {{integer}},
@@ -101,7 +118,22 @@ export function terminator(kind: integer): boolean
 end
 
 export function binary(kind: integer): boolean
-    return kind >= ADD and kind <= MOD
+    return kind >= ADD and kind <= MOD or kind >= WRAPADD and kind <= ASHR
+end
+
+export function shift(kind: integer): boolean
+    return kind == SHL or kind == SHR or kind == ASHR
+end
+
+-- Whether the operation traps on the CPU for some operands of type t.
+export function traps(kind: integer, t: integer, from: integer): boolean
+    if kind == ADD or kind == SUB or kind == MUL or kind == NEG or kind == DIV then
+        return integral(t)
+    elseif kind == MOD then
+        return true
+    end
+
+    return kind == CONVERT and integral(t) and from ~= t
 end
 
 -- The position of the first writable span, whose elements the lane runs over.
@@ -149,30 +181,45 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
         end
     elseif binary(kind) then
         local t = typeOf(op.result)
-        local shift = kind == SHL or kind == SHR
-        if typeOf(op.x) ~= t or (not shift and typeOf(op.y) ~= t) then
+        if typeOf(op.x) ~= t or (not shift(kind) and typeOf(op.y) ~= t) then
             return "operands of different types need a conversion"
         end
-        if shift and typeOf(op.y) ~= U32 then
+        if shift(kind) and typeOf(op.y) ~= U32 then
             return "a shift count must be u32"
         end
         if not numeric(t) then
             return "arithmetic needs i32, u32 or f32"
         end
-        if t == F32 and (kind >= BAND and kind <= SHR or kind == MOD) then
-            return "f32 has no bit operations or modulo"
+        if t == F32 and kind ~= ADD and kind ~= SUB and kind ~= MUL and kind ~= DIV then
+            return "f32 has only + - * and /"
+        end
+        if traps(kind, t, t) and not k.proved[i] then
+            if kind == DIV or kind == MOD then
+                return "a shader cannot trap: prove the divisor is not zero and the result fits"
+            end
+            return "a shader cannot trap: prove this cannot overflow or use the wrapping operation"
         end
     elseif kind == NEG then
         if typeOf(op.x) ~= typeOf(op.result) or typeOf(op.x) == U32 or typeOf(op.x) == BOOL then
             return "negation needs i32 or f32"
         end
+        if traps(kind, typeOf(op.x), typeOf(op.x)) and not k.proved[i] then
+            return "a shader cannot trap: prove this cannot overflow or use the wrapping operation"
+        end
     elseif kind == NOT then
         if typeOf(op.x) ~= BOOL or typeOf(op.result) ~= BOOL then
             return "not needs a boolean"
         end
-    elseif kind == CONVERT then
+    elseif kind == CONVERT or kind == SATURATE then
         if not numeric(typeOf(op.x)) or not numeric(typeOf(op.result)) then
             return "a conversion is between i32, u32 and f32"
+        end
+        if kind == CONVERT and traps(kind, typeOf(op.result), typeOf(op.x)) and not k.proved[i] then
+            return "a shader cannot trap: prove the value fits or use the wrapping or saturating conversion"
+        end
+    elseif kind == WRAPCONVERT then
+        if not integral(typeOf(op.x)) or not integral(typeOf(op.result)) then
+            return "a wrapping conversion is between i32 and u32"
         end
     elseif kind == COMPARE then
         local name = k.names[i]
