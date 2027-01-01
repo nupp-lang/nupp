@@ -698,7 +698,9 @@ export function bind(
             s.left = bindText(s.left)
             s.right = s.left
         elseif d.textInput and s.op ~= "return" then
-            s.right = bindText(s.right)
+            if s.right.text ~= d.parameters[2] or s.right.index then
+                s.right = bindText(s.right)
+            end
         else
             if s.op == "return" then
                 checkReturn(s.left)

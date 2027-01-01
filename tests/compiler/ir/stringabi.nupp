@@ -2,6 +2,7 @@ import assert
 import compiler.edit.decisions
 import bench.escapes
 import compiler.edit.ir
+import compiler.edit.native
 import compiler.edit.link
 import compiler.edit.modules
 import compiler.edit.session
@@ -19,7 +20,62 @@ const CLASSIFY = [[export function classify(value: string): i64
     return 5
 end]]
 
+local function pairsOfStrings(): nil
+    local text = [[export function same(a: string, b: string): boolean return a == b end
+export function different(a: string, b: string): boolean return b ~= a end
+export function either(a: string, b: string): boolean return a == b or a == "" end
+export function repeated(a: string, b: string): boolean return a == b and b == a end]]
+    local declarations = modules.resolve("pair", {pair = text})
+    local values = {"", "a", "a\0b", "a\0c", "é", "é", "🦊", "a longer name"}
+    for i, d in ipairs(declarations) do
+        local body = ir.check(text, d, {})
+        ir.verify(body, {})
+        assert(body.arity == 2 and body.types[1] == ir.TEXT and body.types[2] == ir.TEXT)
+        for _, a in ipairs(values) do
+            for _, b in ipairs(values) do
+                local expected = a == b
+                if i == 2 then
+                    expected = a ~= b
+                elseif i == 3 then
+                    expected = a == b or a == ""
+                end
+                assert(ir.evaluateText(body, a, b) == (expected and 1 or 0))
+            end
+        end
+        local plan = decisions.reduce(body, true, true, 8192)
+        local pair, literal = 0, 0
+        for _, node in ipairs(plan.nodes) do
+            if node.order == "textPair" then
+                pair += 1
+            elseif node.order == "text" then
+                literal += 1
+            end
+        end
+        assert(pair == 1 and literal == (i == 3 and 1 or 0))
+        assert.raises(function()
+            ir.evaluateText(body, "a")
+        end)
+        assert.raises(function()
+            ir.evaluateText(body, "a", string.char(255))
+        end)
+        body.operations[1].y = 2
+        assert.raises(function()
+            ir.verify(body, {})
+        end)
+    end
+    for _, target in ipairs({"arm64", "x86_64"}) do
+        local work = workspace.open("pair", target as native.Target, 1)
+        local first = assert(workspace.refresh(work, {pair = text}))
+        local changed = text:gsub("return a == b", "return a ~= b", 1)
+        local second = assert(workspace.edit(work, "pair", changed))
+        assert(#second.selected == 1 and first.entries[1].code ~= second.entries[1].code)
+        assert(#assert(workspace.edit(work, "pair", text)).selected == 0)
+        workspace.close(work)
+    end
+end
+
 export function comparisons(): nil
+    pairsOfStrings()
     local files: modules.Sources = {probe = CLASSIFY}
     local declarations = modules.resolve("probe", files)
     local d = declarations[1]
@@ -74,6 +130,11 @@ export function rejections(): nil
         [[export function f(x: string): i64 if x == 0 then return 1 end return 0 end]],
         [[export function f(x: string): i64 if x < "y" then return 1 end return 0 end]],
         [[export function f(x: i64): i64 if x == "y" then return 1 end return 0 end]],
+        [[export function f(a: string, b: string): boolean return a < b end]],
+        [[export function f(a: string, b: string): boolean return a == unknown end]],
+        [[export function f(a: string, b: string, c: string): boolean return a == b end]],
+        [[export function f(a: string, b: string): i64 return b end]],
+        [[export function f(a: string, b: string): i64 local n = 1 return n end]],
         [[export function f(x: string): string return nil end]],
         [[export function f(x: string): string? return 1 end]],
         [[export function f(x: string): string return x end]]

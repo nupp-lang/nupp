@@ -450,6 +450,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local parameterTypes: {[integer]: tokens.Token}? = nil
         local arrayMask: integer, byteMask: integer, boolMask: integer = 0, 0, 0
         local textInput: string? = nil
+        local textPair = false
         local borrowedMap: tokens.Token? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
@@ -505,10 +506,13 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 expect(c, ">")
                 byteSpan = param.text
             elseif take(c, "string") then
-                if #params ~= 1 then
-                    reject(text, param.at, "expected a single string parameter first")
+                if #params == 1 then
+                    textInput = param.text
+                elseif #params == 2 and textInput then
+                    textPair = true
+                else
+                    reject(text, param.at, "expected one or two leading string parameters")
                 end
-                textInput = param.text
             elseif take(c, "boolean") then
                 boolMask = boolMask | (1 << (#params - 1))
             elseif c.text == "Array" then
@@ -596,6 +600,9 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
             arrayMask = arrayMask | 1
         end
+        if textPair and (#params ~= 2 or not booleanResult or suspended or noraise) then
+            reject(text, fn.at, "expected a synchronous predicate over two strings")
+        end
         local slice = textInput and textResult and textslice.starts(c)
         local reader = textInput and not textResult and c.text == "local"
         if reader then
@@ -622,7 +629,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             byteSpan, arrayMask = textInput, 1
             textInput, textResult = nil, false
         end
-        if textInput and #params ~= 1 and not (resultType and #params == 2 and c.text == "return") then
+        if textInput and #params ~= 1 and not textPair and not (resultType and #params == 2 and c.text == "return") then
             reject(text, fn.at, "expected a single string parameter and an i64, boolean or string result")
         end
         if textResult

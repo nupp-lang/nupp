@@ -1292,6 +1292,27 @@ The 18 distinct variants total 1,644 ARM64 bytes and 1,476 x64 bytes.
 The editor reaches an optional parameter and the linker still stops
 at a foreign declaration. Neither can build the next generation.
 
+### Equality between two borrowed strings
+
+A boolean decision such as `return left == right` accepts two borrowed
+strings. The second pointer and byte count occupy `x2` and `x3` on ARM64,
+`rdx` and `rcx` on x64. The comparison checks the lengths, accepts equal
+empty strings without a load and then compares bytes until a mismatch
+or the end. Both inputs remain available to later guards.
+
+The [selector](../../../../src/compiler/edit/decisions.nupp) uses the
+second pointer's argument position in both the interned predicate and
+its ordering key. This keeps `left == right` distinct from `left == ""`
+even though neither contributes literal bytes. Swapping the two input
+names in an equality uses the same predicate. Inequality swaps its exits.
+
+The direct equality and inequality functions each occupy 64 bytes on
+ARM64 and 45 on x64. Adding `or left == ""` to equality produces 76 and
+53 bytes, respectively. The [signed probes](../../../../bench/first-edit/stringabi.nupp)
+change only the second payload and verify that the linker replaces the
+entry data. The probe key includes the length and content of each input.
+This entry convention does not yet cover calls forwarding both strings.
+
 ### Optional integer results
 
 The classifier now returns `nil` for an unknown operator. A pure
