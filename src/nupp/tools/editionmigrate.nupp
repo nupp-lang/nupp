@@ -32,6 +32,9 @@ the tool cannot follow, a string edition 2 validates where it is made, a
 constant the type cannot hold -- is flagged with its rule and its reason as a
 `NUPP2157` warning, and the tool leaves it unchanged.
 
+A package's migration covers every module under its root that no package
+inside it owns, under an include root or not: its tests migrate with it.
+
 A string literal that holds a program, as a test's does, is planned as a file
 of its own and written back in the literal's form (rule `held`), and what is
 flagged in it is flagged at the literal. A literal that is one item of a list
@@ -1691,6 +1694,34 @@ local function shard(): (integer, integer)
     return whole10(which) % count, count
 end
 
+--- The modules a package's migration covers: every one under its root, whether
+--- or not an include root holds it, since the checker reads each by the root's
+--- manifest. A test beside `src` is one. The walk stops at a directory with a
+--- manifest of its own, and a module an include root reaches outside the
+--- package's root belongs to another package and is left to it.
+local function ownModules(env: any, root: string): {string}
+    local rootDir: string = env.rootDir or root
+    local build: any = (env.config or {}).build
+    local outDir = fs.join(rootDir, build and build.outDir or "build")
+    local seen: {[string]: boolean} = {}
+    local files: {string} = {}
+    for _, path in ipairs(project.env.listSourceFilesFor(env, rootDir, {}, outDir)) do
+        seen[path] = true
+        files[#files + 1] = path
+    end
+    local under = rootDir .. "/"
+    for _, path in ipairs(project.env.listSourceFiles(env)) do
+        local inside = path:sub(1, #under) == under or rootDir == "." and path:sub(1, 3) ~= "../"
+        if inside and not seen[path] then
+            seen[path] = true
+            files[#files + 1] = path
+        end
+    end
+    table.sort(files)
+
+    return files
+end
+
 --- One module's plan: the one an earlier run kept, or with `mine` a new one,
 --- which is kept and said on standard error. A module the tool cannot plan
 --- answers no plan and the flag that says why.
@@ -1771,7 +1802,7 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
     local shardIndex, shardCount = shard()
     local started = os.time()
     local index: integer = 0
-    for _, path in ipairs(project.env.listSourceFiles(env)) do
+    for _, path in ipairs(ownModules(env, root)) do
         if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
             local source, readErr = fs.readFile(path)
             if not source then

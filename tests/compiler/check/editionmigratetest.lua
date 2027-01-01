@@ -510,6 +510,21 @@ function M.thePackageMigratedAgainChangesNothing()
     remove(dir)
 end
 
+function M.aPackagesModulesOutsideItsIncludeRootsMigrateWithIt()
+    local dir = tempProject({
+        ["nupp.lua"] = "return {\n    include = {\"src\"},\n}\n",
+        ["src/main.nupp"] = "return 1\n",
+        ["tests/onetest.nupp"] = "local t: {integer} = {1, 2}\nreturn t[1]\n",
+        ["tests/fixtures/other/nupp.lua"] = "return {}\n",
+        ["tests/fixtures/other/main.nupp"] = "local t: {integer} = {1, 2}\nreturn t[1]\n",
+    })
+    local plan = assert(migrate.planPackage(dir))
+    testAssert.eq(#plan.files, 2, "the module and the test, and not the package inside")
+    contains(plan.files[2].path, "tests/onetest.nupp", "the test")
+    contains(plan.files[2].text, "return t[0]", "is rewritten")
+    remove(dir)
+end
+
 function M.aRunGoesOnFromThePlansAnEarlierOneKept()
     local dir = tempProject({
         ["nupp.lua"] = "return {\n    include = {\"src\"},\n}\n",
