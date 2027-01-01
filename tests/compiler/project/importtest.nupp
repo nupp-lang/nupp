@@ -634,6 +634,57 @@ function M.topLevelCodeReadsNothingOfItsOwnCycle(): nil
     )
 end
 
+function M.aCycleCopiesAFunctionAtTheTopLevel(): nil
+    -- A module in a cycle publishes each `export function` as it starts, so a partner
+    -- may copy one before the function's statement has run. Anything else it reads
+    -- there depends on which of them was loaded first.
+    local function files(left: string, right: string): {[string]: string}
+        return {
+            [
+                "src/left.nupp"
+            ] = "import right\n\n" .. left .. "\nexport function total(): integer\n    return right.twice(2)\nend\n",
+            ["src/right.nupp"] = "import left\n\n" .. right
+        }
+    end
+
+    local LEFT = "export function one(): integer\n    return 1\nend\n"
+    local COPY = "const one = left.one\n\nexport function twice(n: integer): integer\n    return n * 2 + one()\nend\n"
+
+    clean(files(LEFT, COPY), "right")
+    clean(files(LEFT, COPY), "left")
+    -- Whichever end is loaded first, the copy calls the function.
+    testAssert.eq(answer(files(LEFT, COPY), "left", "total"), 5)
+    testAssert.eq(answer(files(LEFT, COPY), "right", "twice"), 5)
+
+    -- A call is not a copy: it runs while the other module may be half way.
+    reported(
+        files(
+            LEFT,
+            "const made = left.one()\n\nexport function twice(n: integer): integer\n    return n * 2 + made\nend\n"
+        ),
+        "right",
+        "NUPP2169",
+        "compute it inside a function"
+    )
+    -- A function held in a constant is stored when its statement runs, like any value.
+    reported(
+        files("export const one = function(): integer\n    return 1\nend\n", COPY),
+        "right",
+        "NUPP2169",
+        "compute it inside a function"
+    )
+    -- So is a constant.
+    reported(
+        files(
+            "export const ONE = 1\n",
+            "const one = left.ONE\n\nexport function twice(n: integer): integer\n    return n * 2 + one\nend\n"
+        ),
+        "right",
+        "NUPP2169",
+        "compute it inside a function"
+    )
+end
+
 function M.onlyAnAliasThatRepeatsTheNameIsRedundant(): nil
     local files = {
         ["src/geom/shapes.nupp"] = SHAPES,
