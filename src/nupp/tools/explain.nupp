@@ -1205,6 +1205,15 @@ return use
         docs = "docs/learn/language/types/packs.md#a-trailing-error",
     },
     {
+        code = "NUPP2181",
+        summary = "errors.settle is given something other than a correlated result",
+        rule = "`errors.settle` turns the results of a call that returns `T, E?`, for an "
+        .. "`Error` type `E`, into one value of type `T | E`. Any other argument has no "
+        .. "error slot to settle. Pass the call itself, so that both results reach it.",
+        related = {"NUPP2179"},
+        docs = "docs/learn/language/types/packs.md#a-trailing-error",
+    },
+    {
         code = "NUPP2180",
         summary = "A loop's exit suffix would drop an error",
         rule = "`or break` and `or continue` have no caller to deliver an error to, so they are "

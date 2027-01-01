@@ -1501,7 +1501,7 @@ return m
 
     Section(
         title = "Errors",
-        codes = {"NUPP2179", "NUPP2180"},
+        codes = {"NUPP2179", "NUPP2180", "NUPP2181"},
         body = [=[
 A function that can fail in a way its caller should handle returns a typed
 error as its last result. `Error` is a root interface. A record becomes an
@@ -1522,6 +1522,16 @@ A call whose results can hold an `Error` cannot drop it. A binding list that
 leaves the error slot unbound, and a call written as a statement, are
 `NUPP2179`. Binding the slot to `_` drops it on purpose, and `assert` takes
 it: `assert(f())` gives the success values and panics on the error.
+
+A correlated result is not one value, so a field, a collection or a task's
+result cannot hold it. `errors.settle(f())` is the value or the error, typed
+`T | E`, and `is` tells them apart again. Any other argument is `NUPP2181`.
+`errors.Text` is a stock error that holds a message.
+
+A failure nothing handles is a panic: a failed `assert`, a broken invariant, a
+call of `error`. The boundary that stops it returns a `Panic`, an `Error` with a
+`kind`, a `text` and a `traceback`, whose `cause` is the error that was raised
+when one was.
 
 `f() or return` leaves when the error is there and forwards it, checked
 against the enclosing function's results as a written `return` is. `or break`

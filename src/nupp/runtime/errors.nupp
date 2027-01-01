@@ -9,6 +9,12 @@ the name, and imports none, means these, with nothing to import
 A record becomes an error by writing `is Error`. It inherits the `error` constant,
 which is what tells an error from any other record with a `__tostring`, and the
 `cause` field, and it overrides `message` alone.
+
+`Panic` is the third root name. It is what a failure no caller handles arrives as at
+the boundary that stops it: a broken invariant, a failed `assert`, a call of `error`.
+`panicked` makes one of whatever was raised, and `contain` is the one place that
+catches: a task or worker boundary, the test runner and `assert.raises` are built on
+it, and nothing else may call it.
 ]]
 import nupp.internal.metatable
 
@@ -89,4 +95,70 @@ function Error.find<E is Error>(self, kind: Type<E>): E?
     end
 
     return nil
+end
+
+--- Why a panic happened: a failed `assert`, an index out of bounds, arithmetic that
+--- overflowed, a conversion that lost its value, a refused admission, a call of
+--- `error`, or a task that was cancelled.
+export type PanicKind = "assert" | "bounds" | "overflow" | "conversion" | "admission" | "error" | "cancelled"
+
+--- A failure nothing handled, as the boundary that stopped it returns it. Its
+--- `cause` is the error that was raised, when one was.
+export record Panic is Error
+    --- Why it happened.
+    kind: PanicKind
+
+    --- What was raised, as text. Empty when `cause` says it.
+    text: string
+
+    --- Where it was raised, and the calls that led there.
+    traceback: string
+end
+
+@override
+function Panic.message(self): string
+    if self.text == "" then
+        return "panic: " .. self.kind
+    end
+
+    return "panic: " .. self.kind .. ": " .. self.text
+end
+
+--- The panic a raised value arrives as. A panic stays the one it is, an error
+--- becomes the panic's cause, and anything else becomes its text.
+---
+--- @param raised what was raised
+--- @param traceback where it was raised
+--- @param kind why, when the boundary knows better than `"error"`
+--- @return the panic
+export function panicked(raised: any, traceback: string, kind: PanicKind?): Panic
+    local why: PanicKind = kind or "error"
+    if metatable.get(raised) == Panic then
+        return raised as Panic
+    end
+
+    if type(raised) == "table" and (raised as {[string]: any}).error == true then
+        return Panic(kind = why, text = "", traceback = traceback, cause = raised as Error)
+    end
+
+    return Panic(kind = why, text = tostring(raised), traceback = traceback)
+end
+
+--- Runs `body` and answers the panic that ended it, or nil when it returned. This
+--- is the catch every boundary shares.
+---
+--- @param body what to run
+--- @return the panic, if `body` did not return
+export function contain(body: function(): any): Panic?
+    local where = ""
+    local ok, raised = xpcall(body, function(problem: any): any
+        where = debug.traceback("", 2) as string
+
+        return problem
+    end)
+    if ok then
+        return nil
+    end
+
+    return panicked(raised, where)
 end

@@ -138,7 +138,7 @@ shipped; the rest are proposed.
 | --- | --- | --- | --- |
 | Global | Keep | `assert`, `error`, `ipairs`, `next`, `pairs`, `print`, `select`, `tonumber`, `tostring`, `type` | `Add`, `Bits`, `Close`, `Concat`, `Div`, `Drop`, `Eq`, `FromLiteral`, `FromMapLiteral`, `Hash`, `IDiv`, `Index`, `IndexMut`, `Iterable`, `Iterator`, `Len`, `Mod`, `Mul`, `Neg`, `Numeric`, `Ord`, `Pow`, `Set`, `Sub`, `ToString` |
 | Global | Keep | `warn` |  |
-| `errors` | Keep |  | `Text` |
+| `errors` | Keep | `settle` | `Text` |
 | `errors.Text` | Keep | `message` | `text` |
 | Global | Change | `collectgarbage` |  |
 | Global | Retire | `getmetatable`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `require`, `setmetatable`, `xpcall` |  |

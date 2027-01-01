@@ -77,7 +77,7 @@ export const ERRORS = "nupp.runtime.errors"
 
 -- The root names of every edition, by the module that declares each
 -- (specs/todo/language/error-handling.md).
-const SHARED: {[string]: string} = {Error = ERRORS, ErrorChain = ERRORS,}
+const SHARED: {[string]: string} = {Error = ERRORS, ErrorChain = ERRORS, Panic = ERRORS}
 
 --- Whether the type `found` for `name` in the file `c` checks gives way to the
 --- collection of that name: one that nothing declares, or the prelude's `Set`, which

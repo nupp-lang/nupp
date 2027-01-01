@@ -331,12 +331,17 @@ end
 
 @override
 function Panic.message(self): string
+    if self.text == "" then
+        return "panic: " .. self.kind
+    end
+
     return "panic: " .. self.kind .. ": " .. self.text
 end
 ```
 
-`error(value)` panics with kind `"error"`, its text from `tostring(value)`,
-and `cause` set when `value` is an `Error`. A panic unwinds to the nearest
+`error(value)` panics with kind `"error"`. When `value` is an `Error` it is
+the panic's `cause` and the text is empty, so the chain prints it once.
+Otherwise the text is `tostring(value)`. A panic unwinds to the nearest
 boundary, running the cleanups of each scope it leaves, as
 [the language core](../../design/planning/rewrite-core/language-core.md#errors)
 says. The boundaries are the places that already settle a coroutine or a

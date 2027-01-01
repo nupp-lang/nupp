@@ -866,4 +866,78 @@ function M.aTextErrorPrintsItsMessage(): nil
     assert.eq(none, nil)
 end
 
+function M.settleMakesOneValueOfAResult(): nil
+    local outcomes: {integer | errors.Text} = {}
+    outcomes[1] = errors.settle(measure("abc"))
+    outcomes[2] = errors.settle(measure(""))
+    local first, second = outcomes[1], outcomes[2]
+    assert.truthy(not (first is errors.Text))
+    assert.eq(first, 3)
+    assert.truthy(second is errors.Text)
+    assert.eq(tostring(second), "empty input")
+end
+
+function M.aPanicNamesItsKindAndKeepsWhatWasRaised(): nil
+    local raised: any = loader("nupp.runtime.errors")
+    local plain: Panic = raised.panicked("boom", "here")
+    assert.eq(plain.kind, "error")
+    assert.eq(tostring(plain), "panic: error: boom")
+    assert.eq(plain.traceback, "here")
+    assert.eq(plain.cause, nil)
+
+    local failure = errors.Text(text = "empty input")
+    local wrapped: Panic = raised.panicked(failure, "there", "assert")
+    assert.eq(tostring(wrapped), "panic: assert: empty input")
+    assert.eq(wrapped.cause, failure)
+    assert.eq(wrapped:find(errors.Text), failure)
+    assert.eq(raised.panicked(wrapped, "elsewhere"), wrapped)
+end
+
+function M.containAnswersThePanicThatEndedABody(): nil
+    local raised: any = loader("nupp.runtime.errors")
+    local finished: Panic? = raised.contain(function(): any
+        return 1
+    end)
+    assert.eq(finished, nil)
+
+    local failure = errors.Text(text = "empty input")
+    local stopped: Panic? = raised.contain(function(): any
+        error(failure)
+    end)
+    assert.truthy(stopped ~= nil)
+    local panic = stopped as Panic
+    assert.eq(panic.kind, "error")
+    assert.eq(panic.cause, failure)
+    assert.truthy(panic.traceback ~= "")
+
+    local text: Panic? = raised.contain(function(): any
+        error("boom", 0)
+    end)
+    assert.eq(tostring(text), "panic: error: boom")
+end
+
+function M.aBoundaryResultEndingInAPanicIsCorrelated(): nil
+    assert.eq(
+        runs(
+            [[
+local function settle(ok: boolean): integer, Panic?
+    if ok then
+        return 1
+    end
+
+    return nil, Panic(kind = "error", text = "boom", traceback = "")
+end
+
+local value, panic = settle(false)
+if panic then
+    return tostring(panic)
+end
+
+return tostring(value + 1)
+]]
+        ),
+        "panic: error: boom"
+    )
+end
+
 return M

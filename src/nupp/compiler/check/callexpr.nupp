@@ -1612,6 +1612,24 @@ export function install(c: Checker): ExprHandlers
                 dynamicNode.assertNever = first == types.never
             end
         end
+        -- `errors.settle(f())` is the one value a correlated result comes to: the
+        -- success value or the error. Generic inference does not bind a type from the
+        -- columns of a pack union, so the call is typed here, as `assert` is.
+        if calleeIdentity == "errors.settle" then
+            local given = node.argumentPack
+            local succeeded, failed = nil, nil
+            if given then
+                succeeded, failed = errorresults.arms(c, given)
+            end
+            if succeeded and failed and #succeeded.head == 2 then
+                local settled = types.union({succeeded.head[1], failed.head[2]})
+                first, rets, pack = settled, {settled}, types.pack({settled})
+            else
+                c.diag("NUPP2181", node, "errors.settle takes a call that returns one value or an error", nil, {
+                    help = "pass a call whose results are `T, E?` for an Error type `E`"
+                })
+            end
+        end
         -- A plain `.lua` file's metatable is whatever the program put there, so
         -- what `setmetatable` answers may be called, compared or operated on
         -- through any metamethod: Lua decides at run time, and so does the VM.
