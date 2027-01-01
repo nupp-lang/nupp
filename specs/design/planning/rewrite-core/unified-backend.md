@@ -1112,7 +1112,7 @@ check both range limits, a chain of four dependent changes and the
 final displacement of a call to a fixed slot. The
 [signed caller](../../../../bench/first-edit/branchlayout.nupp)
 checks the offsets against the updated widths and releases the result.
-The layout function occupies 776 bytes on ARM64 and 954 bytes on x64.
+The layout function occupies 760 bytes on ARM64 and 944 bytes on x64.
 
 The MBP comparison used the pinned seed and the instruction writers
 at `ee0002f84`. Each run resolved 200 copies of an x64 body. Every
@@ -2442,11 +2442,11 @@ emits the same load. The seed still selects the other functions, links
 both images and signs them. An independent bootstrap must do all of
 those jobs itself.
 
-The two encoders and their four dependencies total 2,344 bytes on
-ARM64 and 2,618 bytes on x64. These totals include the standalone
+The two encoders and their four dependencies total 2,328 bytes on
+ARM64 and 2,608 bytes on x64. These totals include the standalone
 `storage.pack` body, 236 and 244 bytes respectively. Each encoder
 transfers its local buffer without calling that body. Adding the
-executable leaf brings the totals to 2,364 and 2,629 bytes.
+executable leaf brings the totals to 2,348 and 2,619 bytes.
 
 | Time to encode a load | ARM64 | x64 under Rosetta |
 | --- | ---: | ---: |
@@ -2464,8 +2464,8 @@ The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
 accepts 53 of 115 module roots after capture, including seven roots
 with no machine code. Only the keyword root compiles unchanged.
 The census counts 131 distinct function variants across the accepted
-roots. They occupy 41,688 bytes on ARM64 and 43,088 bytes on x64.
-The original source contains 718 named functions. Neither the editor
+roots. They occupy 41,184 bytes on ARM64 and 42,762 bytes on x64.
+The original source contains 720 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

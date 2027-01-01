@@ -456,6 +456,43 @@ local function advanceSite(target: native.Target, distance: integer): string
     return byte(0x81, 0x42, 36) .. word(distance)
 end
 
+-- Keep empty parts as label anchors. Walking backward folds a whole chain
+-- before relaxation, even when other branches name its interior labels.
+local function fallthrough(parts: {string}, labels: {[integer]: integer}, patches: {native.Patch}): {native.Patch}
+    local targets: {[integer]: integer} = {}
+    for _, p in ipairs(patches) do
+        if p.callee == "" and p.order == "" then
+            targets[p.index] = assert(labels[p.to])
+        end
+    end
+    if next(targets) == nil then
+        return patches
+    end
+
+    local following, omitted = #parts + 1, false
+    for i = #parts, 1, -1 do
+        local dest = targets[i]
+        if dest and i < dest and dest <= following then
+            parts[i] = ""
+            omitted = true
+        elseif #parts[i] > 0 then
+            following = i
+        end
+    end
+    if not omitted then
+        return patches
+    end
+
+    local kept: {native.Patch} = {}
+    for _, p in ipairs(patches) do
+        if #parts[p.index] > 0 then
+            kept[#kept + 1] = p
+        end
+    end
+
+    return kept
+end
+
 export function encode(
     f: machine.Function,
     p: allocation.Plan,
@@ -890,14 +927,15 @@ export function encode(
             destinations[name] = offset
         end
     end
-    local code = native.resolve(f.target, parts, labels, patches, base, destinations)
+    local kept = fallthrough(parts, labels, patches)
+    local code = native.resolve(f.target, parts, labels, kept, base, destinations)
 
     return {
         code = code,
         nodes = #f.blocks + #split,
         tests = tests,
         comparisons = tests,
-        branches = branches,
+        branches = branches - (#patches - #kept),
         exhausted = false
     }
 end
