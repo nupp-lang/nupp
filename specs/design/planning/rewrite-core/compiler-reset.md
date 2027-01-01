@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 70
-modules. Twenty-six compile as roots after the measurement harness migrates
+as a prerequisite to milestone 17. The editor and linker reach 74
+modules. Twenty-nine compile as roots after the measurement harness migrates
 supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
@@ -633,7 +633,13 @@ now unpacks that pair and appends the bytes to a
   [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
   now support scalar reads and writes through inline structs and one
   nonoptional record reference. The binary writer can pass two array
-  descriptors to a helper. The seed still packs the bytes.
+  descriptors to a helper. [Owned arrays](unified-backend.md#owned-array-results)
+  can cross synchronous calls. The field encoder, three set constructors,
+  three set predicates and the budgeted bucket update compile with the
+  adopted array syntax. [Byte publication](unified-backend.md#publishing-immutable-bytes)
+  copies packed input into independent storage. The census includes the
+  seed-only byte packer in the original dependencies. No source root
+  compiles unchanged. Connect the immutable result to the UTF-8 reader.
   Add general argument and result types, managed fields, calls with
   struct values, function values, optional narrowing and operations on
   strings, bytes and maps. Extend
