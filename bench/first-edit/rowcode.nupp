@@ -2,7 +2,7 @@
 -- Block's declaration changes what the caller observes through its alias.
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -32,7 +32,9 @@ local probes: {
 }
 
 local function result(value: integer, drops: integer): string
-    return binary.wide(value) .. binary.wide(task.DONE) .. binary.wide(drops) .. binary.wide(0) .. binary.wide(0)
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(task.DONE) .. packedfields.wide(drops) .. packedfields.wide(0) .. packedfields.wide(0)
 end
 
 local function checkArgument(target: native.Target, rows: string): nil
@@ -54,7 +56,7 @@ end]]
         {name = "caller.matches", x = 1, y = 7, z = 2, w = 0}
     }
     link.verify(link.update(path, revision, probes, nil))
-    arrayprobes.launch(path, binary.wide(0) .. binary.wide(1) .. binary.wide(1))
+    arrayprobes.launch(path, packedfields.wide(0) .. packedfields.wide(1) .. packedfields.wide(1))
     workspace.close(w)
 end
 

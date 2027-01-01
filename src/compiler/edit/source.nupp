@@ -39,12 +39,15 @@ export type Declaration = {
     byteSpan: boolean?,
     optionalResult: boolean?,
     arrayResult: string?,
+    aliasResult: boolean?,
     pairResult: boolean?,
     textInput: boolean?,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
     resultType: tokens.Token?,
     structInputs: boolean?,
+    structResult: string?,
+    structFields: {string}?,
     suspended: boolean?,
     boolMask: integer?,
     boolResult: boolean?,
@@ -190,6 +193,47 @@ end
 -- whose declarations the replacement cannot yet parse.
 export function dependencies(text: string): {tokens.Import}
     return tokens.readImports({source = text, next = 1, token = {text = "", at = 1}}, {})
+end
+
+export function wordWrapper(d: Declaration): boolean
+    return d.arrayResult == "i64"
+        and #d.parameters == 2
+        and (d.arrayMask == 1 or d.arrayMask == 3)
+        and not d.byteMask
+        and not d.byteSpan
+        and not d.span
+        and not d.boolMask
+        and not d.suspended
+        and not d.textInput
+        and not d.structInputs
+        and not d.recordWidths
+        and not d.parameterTypes
+end
+
+export function borrowedWordResult(d: Declaration, t: tokens.Token): boolean
+    return wordWrapper(d)
+        and not t.index
+        and not t.infix
+        and not t.widenByte
+        and not t.literal
+        and (t.text == d.parameters[1] or d.arrayMask == 3 and t.text == d.parameters[2])
+end
+
+export function markAliasResult(d: Declaration): nil
+    if not wordWrapper(d) then
+        return
+    end
+    for _, step in ipairs(d.body) do
+        if step.op == "return" and borrowedWordResult(d, step.left) then
+            d.aliasResult = true
+        end
+    end
+    for _, action in ipairs(d.actions) do
+        local result = action.args[1]
+        if action.kind == "return" and result and result.op == "" and borrowedWordResult(d, result.left) then
+            d.aliasResult = true
+        end
+    end
 end
 
 export function parseModule(text: string): Module
@@ -410,6 +454,14 @@ export function parseModule(text: string): Module
         local wide = #params > 2 and not byteSpan
         c.byteSpan, c.pairResult = byteSpan, pairResult or nil
         c.forwardBytes = bytesPair and optionalResult or nil
+        local wordBody = #params == 2
+            and not byteSpan
+            and byteMask == 0
+            and boolMask == 0
+            and (arrayMask == 1 or arrayMask == 3 or parameterTypes and parameterTypes[1] ~= nil)
+            and (arrayResult == "i64" or resultType ~= nil)
+        c.forwardWords = wordBody or nil
+        c.structReturn = resultType ~= nil or nil
         if booleanGuards then
             if pairResult or optionalResult or textResult or resultType or parameterTypes then
                 reject(text, fn.at, "boolean guards require i64 and boolean inputs and an i64 result")
@@ -439,11 +491,12 @@ export function parseModule(text: string): Module
             if not textInput then
                 structured = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
             end
-            if not c.forwardBytes or c.token.text ~= "end" then
+            if not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end" then
                 infix.statement(c, body, 1, textInput, textResult, nil, arrayPredicate)
             end
         end
-        c.byteSpan, c.pairResult, c.booleans, c.forwardBytes = nil, nil, nil, nil
+        c.byteSpan, c.pairResult, c.booleans = nil, nil, nil
+        c.forwardBytes, c.forwardWords, c.structReturn = nil, nil, nil
         if byteMask ~= 0 or arrayPredicate then
             for _, a in ipairs(actions) do
                 if a.kind == "yield" then
@@ -473,8 +526,8 @@ export function parseModule(text: string): Module
             if not byteSpan or #params ~= 2 or arrayMask ~= 1 or parameterTypes then
                 reject(text, fn.at, "expected (Span<u8>, i64) for an optional bytes result")
             end
-        elseif arrayResult == "bytes" and (#params ~= 1 or byteSpan or not parameterTypes and byteMask ~= 1) then
-            reject(text, fn.at, "expected one Array<u8> parameter for a bytes result")
+        elseif arrayResult == "bytes" and (#params ~= 1 or byteSpan) then
+            reject(text, fn.at, "expected one i64 or array parameter for a bytes result")
         end
         if bytesPair then
             if not optionalBytes and (#body ~= 1 or not body[1].second)
@@ -489,16 +542,14 @@ export function parseModule(text: string): Module
             end
         elseif arrayResult == "bytes" then
             local call = body[1]
-            if #actions ~= 0
-                or #body ~= 1
+            if #body ~= 1
                 or call.op ~= "call"
                 or call.left.text ~= "bytes"
                 or #call.arguments ~= 1
-                or call.arguments[1].text ~= params[1]
                 or params[1] == "bytes"
                 or known.bytes
             then
-                reject(text, fn.at, "expected a direct bytes conversion of one Array<u8> parameter")
+                reject(text, fn.at, "expected a final bytes conversion of an Array<u8> buffer")
             end
             call.op = "publish"
         end
@@ -519,7 +570,7 @@ export function parseModule(text: string): Module
                 end
             end
         end
-        if #actions > 0 and #body ~= 1 and not (optionalBytes and #body == 0) then
+        if #actions > 0 and #body ~= 1 and not ((optionalBytes or wordBody) and #body == 0) then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
         local last = c.token.at + 2
@@ -556,6 +607,7 @@ export function parseModule(text: string): Module
             first = first
         }
         local d = result[#result]
+        markAliasResult(d)
         -- Named types can select a structured ABI after binding.
         if not parameterTypes and not resultType then
             if booleanGuards or pairResult and not byteSpan and not bytesPair or wide and d.structured then

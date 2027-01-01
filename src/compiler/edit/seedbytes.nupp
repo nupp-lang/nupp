@@ -3,9 +3,13 @@
 const CHUNK: integer = 256
 
 export function copy(output: {integer}): string
+    local size = #output
+    if size <= CHUNK then
+        return string.char(table.unpack(output))
+    end
     local chunks: {string} = {}
-    for first = 1, #output, CHUNK do
-        chunks[#chunks + 1] = string.char(table.unpack(output, first, math.min(#output, first + CHUNK - 1)))
+    for first = 1, size, CHUNK do
+        chunks[#chunks + 1] = string.char(table.unpack(output, first, math.min(size, first + CHUNK - 1)))
     end
 
     return table.concat(chunks)

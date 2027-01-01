@@ -3,6 +3,7 @@
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.link
@@ -113,7 +114,7 @@ local function build(target: native.Target): nil
     local jump = first.entries[slot].code
     assert(jump == native.jump(target, distance, false))
     local probes: {macho.Probe} = {{name = ENTRY, x = distance, y = 0, mode = "finish", report = true}}
-    local expected = binary.pad(jump, 8) .. binary.wide(task.DONE) .. string.rep("\0", 24)
+    local expected = binary.pad(jump, 8) .. packedfields.wide(task.DONE) .. string.rep("\0", 24)
 
     local function emit(revision: session.Revision, suffix: string): string
         local exe = link.update(path .. suffix, revision, probes, nil)

@@ -103,14 +103,23 @@ export function check(f: machine.Function, p: allocation.Plan): nil
         end
     end
     assert(#p.owned == owned)
+    if g.aliasResult then
+        assert(g.arrayResult == "i64" and not g.resultOwner and not g.waits and not g.span and not g.byteSpan)
+        assert(g.body.arity == 2 and not g.pairResult and not g.optionalResult)
+        for owner = 1, #arrays do
+            assert(params[owner] and not (g.byteArrays and g.byteArrays[owner]))
+        end
+    end
     local results: {[integer]: integer} = {}
-    -- The presence flag identifies a decoder even when its payload is
-    -- discarded and another call precedes the guard.
-    local decodes: {[integer]: integer} = {}
+    -- Match struct calls by their first field and decoders by the
+    -- presence flag, which survives even if the payload is discarded.
+    local spanPairs: {[integer]: integer} = {}
     if owned > 0 or g.byteSpan then
         for at, op in ipairs(g.body.operations) do
             if op.kind == flow.DECODE then
-                decodes[g.body.operations[at + 1].result] = at
+                spanPairs[g.body.operations[at + 1].result] = at
+            elseif op.kind == flow.STRUCT_CALL then
+                spanPairs[op.result] = at
             elseif machine.resultCall(op.kind) then
                 local owner = g.body.numbers[at]
                 assert(not results[owner], "duplicate array result owner")
@@ -157,8 +166,8 @@ export function check(f: machine.Function, p: allocation.Plan): nil
         local sourceBlock = g.body.blocks[i]
         local last = sourceBlock.first + sourceBlock.count
         local terminator = g.body.operations[last]
-        if terminator.kind == flow.FORWARD_BYTES then
-            assert(block[#block].kind == flow.FORWARD_BYTES)
+        if terminator.kind == flow.FORWARD_BYTES or machine.forwardWords(terminator.kind) then
+            assert(block[#block].kind == terminator.kind)
         end
         for j, ins in ipairs(block) do
             local s = p.blocks[i][j]
@@ -205,6 +214,14 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(valuepredicates.has(ins.after, block[j + 1].x), "first result must stay live")
             elseif ins.kind == ir.RETURN then
                 assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
+                assert((g.aliasResult == true) == (ins.aliasOwner ~= nil))
+                if g.aliasResult then
+                    local owner = assert(ins.aliasOwner)
+                    assert(j == #block and j > 1 and ins.returnTag == 0 and params[owner])
+                    assert(g.body.numbers[last] == owner and g.body.numbers[last - 1] == owner)
+                    local length = block[j - 1]
+                    assert(length.kind == flow.LENGTH and length.owner == owner and length.result == ins.x)
+                end
                 if g.arrayResult then
                     assert(terminator.kind == ir.RETURN and ins.returnTag == terminator.y and ins.x == terminator.x)
                     if g.optionalResult then
@@ -236,7 +253,12 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 if ins.kind == flow.PRESENCE then
                     assert(previous == flow.SCAN or previous == flow.DECODE)
                 else
-                    assert(previous == flow.PAIR_CALL or previous == flow.PRESENCE or previous == flow.ARRAY_PRODUCER)
+                    assert(
+                        previous == flow.PAIR_CALL
+                        or previous == flow.STRUCT_CALL
+                        or previous == flow.PRESENCE
+                        or previous == flow.ARRAY_PRODUCER
+                    )
                 end
                 assert(ins.x == -1 and ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
             end
@@ -246,10 +268,15 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(j > 1 and block[j - 1].kind == flow.LIST and block[j - 1].owner == owner)
                 local at = assert(results[owner], "unexpected array result owner")
                 local op = g.body.operations[at]
-                local input = ins.kind == flow.ARRAY_PRODUCER and assert(ins.secondOwner) or ins.x
+                local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.x
                 assert(
                     op.kind == ins.kind and op.x == input and op.result == ins.result and ins.name == g.body.names[at]
                 )
+                if ins.kind == flow.WORD_PRODUCER then
+                    assert(ins.thirdOwner == op.y)
+                elseif ins.kind == flow.WORD_UPDATE then
+                    assert(ins.x == op.y)
+                end
                 local paired = g.body.operations[at + 1].kind == flow.UNPACK
                 -- A dead companion needs no frame read.
                 if j < #block and block[j + 1].kind == flow.UNPACK then
@@ -268,6 +295,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     or ins.kind == flow.SCAN_RANGE
                     or ins.kind == flow.DECODE
                     or ins.kind == flow.FORWARD_BYTES
+                    or ins.kind == flow.STRUCT_CALL
                 then
                     assert(g.byteSpan and not g.waits and ins.owner == 1 and params[1] == 1)
                     assert(ins.y == 1 and ins.immediate == nil and g.body.types[2] == ir.I64)
@@ -279,6 +307,18 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                         assert(g.arrayResult == "bytes" and g.optionalResult and g.pairResult and g.body.arity == 3)
                         assert(terminator.x == ins.x and ins.name == g.body.names[last] and ins.edge == 0)
                         assert(ins.result == -1 and valueset.isEmpty(ins.after))
+                    elseif ins.kind == flow.STRUCT_CALL then
+                        local at = assert(spanPairs[ins.result], "unexpected struct call")
+                        spanPairs[ins.result] = nil
+                        assert(at > sourceBlock.first and at < last)
+                        local op = g.body.operations[at]
+                        assert(op.kind == ins.kind and op.x == ins.x and ins.name == g.body.names[at])
+                        local second = g.body.operations[at + 1]
+                        assert(second.kind == flow.UNPACK)
+                        -- The second field can be dead even when the first is used.
+                        if j < #block and block[j + 1].kind == flow.UNPACK then
+                            assert(block[j + 1].result == second.result)
+                        end
                     elseif ins.kind == flow.DECODE then
                         local output = assert(ins.secondOwner)
                         assert(output > 1 and output <= allocated and (params[output] or growing[output]))
@@ -286,12 +326,12 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                         assert(assert(g.byteArrays)[output] and not (immutable and immutable[output]))
                         assert(j < #block and block[j + 1].kind == flow.PRESENCE)
                         local flag = block[j + 1].result
-                        local at = assert(decodes[flag], "unexpected decoder call")
-                        decodes[flag] = nil
+                        local at = assert(spanPairs[flag], "unexpected decoder call")
+                        spanPairs[flag] = nil
                         local source = g.body.blocks[i]
                         assert(at > source.first and at + 2 <= source.first + source.count)
                         local op = g.body.operations[at]
-                        assert(op.x == ins.x and op.y == output and op.result == ins.result)
+                        assert(op.kind == ins.kind and op.x == ins.x and op.y == output and op.result == ins.result)
                         assert(ins.name == g.body.names[at] and ins.scanOptional)
                         local cursor = g.body.operations[at + 2].result
                         local unpacked = j + 2 <= #block and block[j + 2].kind == flow.UNPACK
@@ -312,25 +352,71 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 else
                     assert(ins.y == -1 and s.right == 0)
                 end
-                if ins.kind == flow.FORWARD_BYTES or ins.kind == flow.DECODE and ins.result == -1 then
+                if ins.kind == flow.FORWARD_BYTES
+                    or machine.forwardWords(ins.kind)
+                    or ins.kind == flow.DECODE and ins.result == -1
+                then
                     assert(s.dst == 0)
                 else
-                    assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
+                    local resultType = machine.arrayTest(ins.kind) and ir.BOOL or ir.I64
+                    assert(ins.result >= 0 and g.body.types[ins.result + 1] == resultType)
                 end
-                if ins.kind == flow.BUFFER_CALL or ins.kind == flow.ARRAY_PRODUCER then
+                if machine.arrayTest(ins.kind) or machine.forwardWords(ins.kind) then
+                    assert(not g.waits and not g.span and ins.immediate == nil)
+                    local call = last
+                    if machine.forwardWords(ins.kind) then
+                        assert(j == #block and ins.result == -1 and ins.edge == 0 and valueset.isEmpty(ins.after))
+                        assert(g.arrayResult == "i64" and not g.resultOwner and not g.byteSpan and owned == 0)
+                        assert(
+                            params[ins.owner] and (ins.kind == flow.FORWARD_UPDATE or params[assert(ins.secondOwner)])
+                        )
+                    else
+                        call = last - 2
+                        assert(j + 1 == #block and terminator.kind == ir.BRANCH and call > sourceBlock.first)
+                        local branch = block[j + 1]
+                        assert(branch.kind == ir.BRANCH and branch.x == ins.result and branch.name == "eq")
+                        assert(branch.immediate == 1 and branch.edge == terminator.y + 1)
+                    end
+                    local op = g.body.operations[call]
+                    assert(op.kind == ins.kind and op.result == ins.result and ins.name == g.body.names[call])
+                    local packed = g.byteArrays or {}
+                    assert(ins.owner == op.x and not packed[ins.owner] and not (g.byteSpan and ins.owner == 1))
+                    assert(params[ins.owner] or growing[ins.owner])
+                    if ins.kind == flow.SET_TEST or ins.kind == flow.FORWARD_WORDS then
+                        local other = assert(ins.secondOwner)
+                        assert(ins.x == -1 and s.left == 0 and other == op.y)
+                        assert(not packed[other] and not (g.byteSpan and other == 1))
+                        assert(p.arrays[other] ~= nil and (params[other] or growing[other]))
+                    else
+                        assert(ins.x >= 0 and ins.x == op.y and g.body.types[ins.x + 1] == ir.I64)
+                    end
+                elseif machine.arrayProducer(ins.kind) then
+                    local input = assert(ins.secondOwner)
+                    assert(not g.waits and not g.span and ins.immediate == nil)
+                    assert(input >= 1 and input < ins.owner and not (g.byteSpan and input == 1))
+                    assert(params[input] or growing[input], "expected an initialized producer input")
+                    if ins.kind == flow.WORD_UPDATE then
+                        assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
+                    else
+                        assert(ins.x == -1 and s.left == 0)
+                    end
+                    if ins.kind ~= flow.ARRAY_PRODUCER then
+                        local packed = g.byteArrays or {}
+                        assert(not packed[input] and not packed[ins.owner])
+                        if ins.kind == flow.WORD_PRODUCER then
+                            -- Inputs may alias, but both precede the fresh destination.
+                            local other = assert(ins.thirdOwner)
+                            assert(other >= 1 and other < ins.owner and not (g.byteSpan and other == 1))
+                            assert(not packed[other] and (params[other] or growing[other]))
+                        end
+                    end
+                elseif ins.kind == flow.BUFFER_CALL then
                     local other = assert(ins.secondOwner)
                     assert(not g.waits and ins.x == -1 and s.left == 0 and ins.immediate == nil)
                     assert(p.arrays[other] ~= nil and (params[other] or growing[other]))
                     assert(not g.byteSpan or ins.owner ~= 1 and other ~= 1)
-                    if ins.kind == flow.ARRAY_PRODUCER then
-                        assert(
-                            not g.span and other >= 1 and other < ins.owner,
-                            "expected an initialized mutable producer input"
-                        )
-                    else
-                        local packed = assert(g.byteArrays)
-                        assert(packed[ins.owner] and not packed[other] and (params[ins.owner] or growing[ins.owner]))
-                    end
+                    local packed = assert(g.byteArrays)
+                    assert(packed[ins.owner] and not packed[other] and (params[ins.owner] or growing[ins.owner]))
                 elseif ins.kind == flow.BORROW or ins.kind == flow.VIEW then
                     assert(ins.x == -1 and s.left == 0 and ins.immediate == nil)
                     local packed = g.byteArrays and g.byteArrays[ins.owner]
@@ -396,7 +482,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
         end
     end
-    assert(allocated == #arrays and next(results) == nil and next(decodes) == nil)
+    assert(allocated == #arrays and next(results) == nil and next(spanPairs) == nil)
     if p.layout then
         assert(points == #assert(p.layout).points)
     end

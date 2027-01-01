@@ -1813,6 +1813,58 @@ keeps the original site. The [signed probes](../../../../bench/first-edit/escape
 check that a nonempty decode frees the temporary and the returned
 allocation once each. The seed still supplies the host string type.
 
+### Returning source locations
+
+[locate](../../../../src/compiler/edit/locations.nupp) counts newlines
+before a zero-based offset. It returns a Position with one-based line and
+byte column. In a multibyte character, each byte advances the column.
+The caller binds fields by name. The two result words follow declaration
+order, even when a constructor lists its fields in another order. The
+[location probes](../../../../bench/first-edit/locations.nupp) reorder
+the declaration and undo the edit. The layout participates in the
+caller's cache key.
+
+### Sharing unchanged sets
+
+The [SSA set operations](../../../../src/compiler/edit/valueset.nupp)
+use one word per 64 values. The suffix of zero words stays implicit.
+An unchanged update returns the input. Union returns the larger input
+if it already contains the other set and prefers the left on equal
+lengths. Equality now scans the words even for equal references.
+
+A branch can call a synchronous predicate with a word array and an
+integer or two word arrays. The arguments can alias. The bounds pass
+forgets lengths across the call because a predicate can mutate them.
+A changed result transfers the producer's descriptor directly to the
+caller. A shared result copies only the input descriptor and clears the
+ownership flag on the copy. Its storage lasts as long as the input.
+The signature prevents internal calls from treating a possible borrow
+as a fresh allocation. The [signed probes](../../../../bench/first-edit/setsharing.nupp)
+read the result before releasing the inputs. They count zero releases
+for a borrow or empty result and one for a new nonempty result.
+
+The [update helpers](../../../../src/compiler/edit/setupdates.nupp)
+and their dependencies compile to seven bodies. A cold refresh took
+44.7 ms for 2,372 bytes on ARM64 and 43.3 ms for 2,646 bytes on x64.
+Union alone uses 324 and 338 bytes. With eight words on the left and
+five on the right, 10,000 unions took 21.4 ms on ARM64 and 23.1 ms
+under Rosetta. Each number is the median of three launches after one
+warmup and includes startup. Other compiler checks ran concurrently on
+the MBP. The timer for compilation excludes capture, opening the
+workspace, linking and signing. This measures the allocating helper
+before the shared-result wrappers were added.
+
+### Publishing binary fields
+
+The [field encoders](../../../../src/compiler/edit/packedfields.nupp)
+emit the low 32 bits, all 64 bits, or a sequence of 32-bit fields in
+little-endian order. The encoder starts with an empty local byte array.
+At the final conversion to bytes it transfers the allocation. A borrowed
+byte array still needs a copy because its owner can mutate it later.
+The [driver](../../../../bench/first-edit/packedfields.nupp) checks the
+first byte and later offsets in signed executables. The evaluator
+compares every byte, including zeros and values above 127.
+
 ## Evidence from the loop
 
 ### What the original listings establish

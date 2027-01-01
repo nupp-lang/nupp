@@ -554,14 +554,21 @@ export function read(path: string): string
     assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
     local text = link.read("src/" .. stem .. ".nupp")
-    if path == "compiler.edit.storage" then
+    if path == "compiler.edit.locations" then
+        -- The pinned seed has one table type for both records and structs.
+        -- Position is an immutable pair of coordinates with value semantics.
+        local fields, count = migrate(text):gsub("export record Position", "export struct Position")
+        assert(count == 1)
+        return buffers(fields, true, nil)
+    elseif path == "compiler.edit.storage" or path == "compiler.edit.packedfields" then
         -- Strip only the frozen seed binding. The constructor and its
         -- argument must come from the actual source being compiled.
         local unbound, count = text:gsub("import compiler%.edit%.seedbytes%s+const bytes = seedbytes%.copy", "")
         assert(count == 1)
         local result, signatures = unbound:gsub("%): string", "): bytes")
-        assert(signatures == 1)
-        return buffers(result, true, nil)
+        local packedFields = path == "compiler.edit.packedfields"
+        assert(signatures == (packedFields and 3 or 1))
+        return buffers(result, true, packedFields and "values" or nil)
     elseif path == "compiler.edit.literalbytes"
         or path == "compiler.edit.escaped"
         or path == "compiler.edit.rawliteral"
@@ -579,6 +586,8 @@ export function read(path: string): string
     elseif path == "compiler.edit.probe"
         or path == "compiler.edit.valuewords"
         or path == "compiler.edit.valuepredicates"
+        or path == "compiler.edit.setupdates"
+        or path == "compiler.edit.valueset"
     then
         return buffers(text, false, nil)
     end

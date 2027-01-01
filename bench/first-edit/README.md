@@ -227,6 +227,12 @@ reconstructs a signed word from two 32-bit parts. It also passes
 inline, grown and borrowed arrays directly to the UTF-8 validator,
 including invalid sequences and two aliases of the same array.
 
+[Source coordinates](locations.nupp) cover struct returns and layout
+edits. [Word updates](wordclients.nupp), [predicates](wordguards.nupp)
+and [shared results](setsharing.nupp) cover the compiler's SSA sets.
+[Binary fields](packedfields.nupp) checks byte order and ownership
+transfer. Each driver builds signed ARM64 and x64 probes on the MBP.
+
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The
 `annotations` label includes declaration migration and conversion of

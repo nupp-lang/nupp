@@ -53,6 +53,23 @@ export const BYTES_RESULT: integer = -19
 export const BYTES_PAIR: integer = -20
 export const DECODE: integer = -21
 export const OPTIONAL_BYTES: integer = -22
+export const WORD_PRODUCER: integer = -23
+export const WORD_UPDATE: integer = -24
+export const STRUCT_PAIR: integer = -25
+export const WORD_TEST: integer = -26
+export const SET_TEST: integer = -27
+-- A possibly borrowed result cannot satisfy a fresh-owner contract.
+export const SHARED_UPDATE: integer = -28
+export const SHARED_WORDS: integer = -29
+export const SCALAR_BYTES: integer = -30
+export const WORD_BYTES: integer = -31
+
+export function bytesSignature(inputBytes: boolean?): integer
+    if inputBytes == nil then
+        return SCALAR_BYTES
+    end
+    return inputBytes and BYTES_RESULT or WORD_BYTES
+end
 
 export function nullaryProducerSignature(resultBytes: boolean): integer
     return resultBytes and U8_EMPTY or I64_EMPTY
@@ -84,6 +101,7 @@ export type Graph = {
     arrayParams: {[integer]: integer}?,
     arrayResult: string?,
     resultOwner: integer?,
+    aliasResult: boolean?,
     growing: {[integer]: boolean}?,
     safe: {[integer]: boolean}?,
     accesses: {[integer]: refinement.Proof}?,
@@ -390,13 +408,20 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local cursor: integer, edge: integer = 0, 0
     local resultOwner = g.resultOwner
     local forwarded = false
-    assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair)
+    local words = not resultOwner and g.arrayResult == "i64"
+    local shared = false
+    assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair or words)
+    if words then
+        assert(b.arity == 2 and paramsByOwner[1] == 1 and (#arrays == 1 or #arrays == 2 and paramsByOwner[2] == 2))
+        assert(not g.byteSpan and not g.span and not g.recordWidths and byteMask == 0 and boolMask == 0)
+        assert(not g.pairResult and not g.optionalResult and not g.boolResult and not g.waits)
+    end
     if resultOwner then
         assert(g.arrayResult == "u8" or g.arrayResult == "i64" or g.arrayResult == "bytes")
         if g.arrayResult == "bytes" then
             if not snapshotPair then
-                assert(b.arity == 1 and paramsByOwner[1] == 1 and byteArrays[1] and resultOwner == 2 and #arrays == 2)
-                assert(not g.byteSpan and not g.span and not g.boolResult and not g.recordWidths)
+                assert(b.arity == 1 and not g.byteSpan and not g.span and not g.boolResult and not g.recordWidths)
+                assert(boolMask == 0 and not immutable[resultOwner])
             end
         end
         assert(not g.waits and (snapshotPair or not g.pairResult and not g.optionalResult))
@@ -440,7 +465,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             local op = b.operations[cursor]
             local k, v = op.kind, op.result
             local last = j == block.count
-            assert(last == (k == JUMP or k == ir.BRANCH or k == ir.RETURN or k == flow.FORWARD_BYTES))
+            assert(
+                last == (
+                    k == JUMP
+                    or k == ir.BRANCH
+                    or k == ir.RETURN
+                    or k == flow.FORWARD_BYTES
+                    or k == flow.FORWARD_UPDATE
+                    or k == flow.FORWARD_WORDS
+                )
+            )
             local produces = not last
             if g.span then
                 -- A fixed local passed by address may expose only its length.
@@ -476,7 +510,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         "cannot mutate or lend mutable access to bytes"
                     )
                 end
-                if g.arrayResult == "bytes" and owner == 1 then
+                if g.arrayResult == "bytes" and paramsByOwner[owner] and byteArrays[owner] then
                     assert(k == flow.ARGARRAY or k == flow.LENGTH or k == flow.BOUNDS or k == flow.LOAD)
                 end
                 if byteArrays[owner] and (k == flow.INIT or k == flow.STORE or k == flow.PUSH) then
@@ -622,11 +656,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(arithmetic.classify(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
-            elseif k == flow.SCAN or k == flow.SCAN_RANGE or k == flow.DECODE then
+            elseif k == flow.SCAN or k == flow.SCAN_RANGE or k == flow.DECODE or k == flow.STRUCT_CALL then
                 use(op.x)
                 use(1)
                 assert(g.byteSpan and b.numbers[cursor] == 1)
-                if k == flow.SCAN_RANGE then
+                if k == flow.STRUCT_CALL then
+                    assert(not g.waits and op.y == -1 and leaves[b.names[cursor]] == STRUCT_PAIR)
+                    assert(j < block.count and b.operations[cursor + 1].kind == flow.UNPACK)
+                elseif k == flow.SCAN_RANGE then
                     use(op.y)
                     assert(leaves[b.names[cursor]] == SCAN_RANGE)
                 elseif k == flow.SCAN and op.y == 0 then
@@ -662,28 +699,44 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(j > 1 and op.x == -1 and op.y == -1)
                 local scan = b.operations[cursor - 1]
                 assert(scan.kind == flow.DECODE or scan.kind == flow.SCAN and scan.y == 1)
-            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER then
+            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
                 local owner = b.numbers[cursor]
-                local inputBytes: boolean? = nil
-                if k == flow.ARRAY_PRODUCER then
-                    local input = op.x
+
+                local function inputBytes(input: integer): boolean
                     assert(input > 0 and input < owner and not (g.byteSpan and input == 1))
                     assert((paramsByOwner[input] or growing[input]) and filled[input] == assert(arrays[input]))
                     assert(not immutable[input], "expected a mutable array argument")
-                    inputBytes = byteArrays[input] == true
                     pushed[input] = true
+
+                    return byteArrays[input] == true
+                end
+
+                local packed: boolean? = nil
+                if k ~= flow.RESULT_CALL then
+                    packed = inputBytes(op.x)
                 elseif op.x ~= -1 then
                     use(op.x)
                 end
-                assert(not g.waits and op.y == -1 and j > 1 and i == 1)
+                assert(not g.waits and j > 1 and i == 1)
+                assert(flow.wordProducer(k) or op.y == -1)
                 assert(b.operations[cursor - 1].kind == flow.LIST and b.numbers[cursor - 1] == owner)
                 assert(growing[owner] and arrays[owner] == 0 and not paramsByOwner[owner])
                 local bytes = byteArrays[owner] == true
-                local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, inputBytes)
-                if immutable[owner] then
-                    assert(k == flow.ARRAY_PRODUCER and inputBytes, "bytes must be copied from packed input")
+                local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, packed)
+                if flow.wordProducer(k) then
+                    assert(not packed and not bytes and not immutable[owner])
+                    if k == flow.WORD_PRODUCER then
+                        assert(not inputBytes(op.y))
+                        signature = WORD_PRODUCER
+                    else
+                        use(op.y)
+                        signature = WORD_UPDATE
+                    end
+                elseif immutable[owner] then
+                    assert(bytes and (k == flow.ARRAY_PRODUCER or k == flow.RESULT_CALL and op.x ~= -1))
                     local pair = j < block.count and b.operations[cursor + 1].kind == flow.UNPACK
-                    signature = pair and BYTES_PAIR or BYTES_RESULT
+                    assert(not pair or packed, "paired bytes require a packed input")
+                    signature = pair and BYTES_PAIR or bytesSignature(packed)
                 end
                 assert(leaves[b.names[cursor]] == signature, "wrong producer result type")
                 pushed[owner], calls = true, true
@@ -697,6 +750,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local previous = b.operations[cursor - 1].kind
                 assert(
                     previous == flow.PAIR_CALL
+                    or previous == flow.STRUCT_CALL
                     or previous == flow.PRESENCE
                     or previous == flow.ARRAY_PRODUCER and immutable[b.numbers[cursor - 1]]
                 )
@@ -704,10 +758,33 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.x)
                 assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")
                 calls = true
+            elseif k == flow.WORD_TEST or k == flow.SET_TEST then
+                local function input(owner: integer): nil
+                    assert(owner > 0 and owner <= allocated and not byteArrays[owner] and not immutable[owner])
+                    assert(not (g.byteSpan and owner == 1) and not g.span)
+                    assert((paramsByOwner[owner] or growing[owner]) and filled[owner] == arrays[owner])
+                    pushed[owner] = true
+                end
+
+                assert(not g.waits and b.numbers[cursor] == 0 and j + 2 == block.count)
+                input(op.x)
+                if k == flow.SET_TEST then
+                    input(op.y)
+                    assert(leaves[b.names[cursor]] == SET_TEST)
+                else
+                    use(op.y)
+                    assert(leaves[b.names[cursor]] == WORD_TEST)
+                end
+                local guard = b.operations[cursor + 1]
+                assert(guard.kind == ir.COMPARE and guard.x == v)
+                calls = true
             elseif k == ir.COMPARE then
                 -- A boolean argument can only guard an edge. Its ABI
                 -- word is normalized at entry, never coerced to i64.
-                if op.x >= 0 and op.x < b.arity and boolMask & (1 << op.x) ~= 0 then
+                local prior = j > 1 and b.operations[cursor - 1]
+                if prior and (prior.kind == flow.WORD_TEST or prior.kind == flow.SET_TEST) then
+                    assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid predicate guard")
+                elseif op.x >= 0 and op.x < b.arity and boolMask & (1 << op.x) ~= 0 then
                     assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid boolean guard")
                     need = valueset.add(need, op.x)
                 else
@@ -721,6 +798,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(op.y == 0 and v == -1)
                 use(op.x)
                 produces = false
+            elseif k == flow.FORWARD_UPDATE or k == flow.FORWARD_WORDS then
+                assert(words and allocated == #arrays and paramsByOwner[op.x] and v == -1 and b.numbers[cursor] == 0)
+                if k == flow.FORWARD_WORDS then
+                    assert(paramsByOwner[op.y] and leaves[b.names[cursor]] == WORD_PRODUCER)
+                else
+                    use(op.y)
+                    assert(leaves[b.names[cursor]] == WORD_UPDATE)
+                end
+                calls, forwarded = true, true
             elseif k == flow.FORWARD_BYTES then
                 assert(snapshotPair and g.optionalResult and #arrays == 1 and allocated == 1)
                 assert(op.y == -1 and v == -1 and b.numbers[cursor] == 1)
@@ -733,12 +819,18 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 if g.boolResult then
                     assert(literals[op.x] == 0 or literals[op.x] == 1, "expected a boolean result")
                 end
-                if resultOwner and op.y ~= ir.ABSENT then
+                local returned = resultOwner
+                if words then
+                    returned = b.numbers[cursor]
+                    assert(paramsByOwner[returned] and g.aliasResult)
+                    shared = true
+                end
+                if returned and op.y ~= ir.ABSENT then
                     local before = snapshotPair and 2 or 1
                     assert(j > before)
                     local length = b.operations[cursor - before]
                     assert(length.kind == flow.LENGTH and length.result == op.x)
-                    assert(b.numbers[cursor - before] == resultOwner)
+                    assert(b.numbers[cursor - before] == returned)
                 end
                 assert(not g.pairResult or (j >= 2 and b.operations[cursor - 1].kind == flow.SECOND))
                 use(op.x)
@@ -764,7 +856,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 end
             end
             if produces then
-                define(v, k == ir.COMPARE and ir.BOOL or ir.I64)
+                define(v, (k == ir.COMPARE or k == flow.WORD_TEST or k == flow.SET_TEST) and ir.BOOL or ir.I64)
                 made = valueset.add(made, v)
             end
         end
@@ -791,6 +883,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         params[i], incoming[i], killed[i] = bound, need, made
     end
     assert(not snapshotPair or resultOwner or forwarded)
+    assert(shared == (g.aliasResult == true) and (not words or shared or forwarded))
     assert(allocated == #arrays)
     for owner, dynamic in pairs(growing) do
         assert(

@@ -1,6 +1,6 @@
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -41,17 +41,19 @@ local function run(target: native.Target, root: string): nil
             countFrees = true
         }
         local value, at = escapedcases.reference(case)
-        expected ..= binary.wide(
+        expected ..= packedfields.wide(
             value and #value or 0
-        ) .. binary.wide(
+        ) .. packedfields.wide(
             task.DONE
-        ) .. binary.wide(
+        ) .. packedfields.wide(
             case.frees
-        ) .. binary.wide(
+        ) .. packedfields.wide(
             0
-        ) .. binary.wide(
+        ) .. packedfields.wide(
             0
-        ) .. binary.wide(value and value:byte(1) or 0) .. binary.wide(value == nil and 0 or 1) .. binary.wide(at)
+        ) .. packedfields.wide(
+            value and value:byte(1) or 0
+        ) .. packedfields.wide(value == nil and 0 or 1) .. packedfields.wide(at)
         if #probes == 3 then
             launch()
         end

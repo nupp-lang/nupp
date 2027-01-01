@@ -16,6 +16,19 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
 end
 
+local function checkMutation(inspect: control.Graph, graphs: {[string]: control.Graph}, expected: {integer}): nil
+    local inputs: {{integer}} = {{}, {0}, {65, 195, 169}, {65, 255}, {255, 0}}
+    for i, input in ipairs(inputs) do
+        local length = #input
+        local value, failure = evaluator.evaluate(inspect, 0, 0, unreachable, {input}, graphs)
+        assert(failure == 0 and value == expected[i])
+        assert(#input == length + 1 and input[#input] == 0)
+        if length > 0 then
+            assert(input[1] == 255)
+        end
+    end
+end
+
 local function publication(): nil
     local root = "compiler.edit.storage"
     local edition = realmodules.capture(root)
@@ -149,17 +162,7 @@ end]]
         assert(redirected)
         control.verify(plan, leaves)
     end
-    local inputs: {{integer}} = {{}, {0}, {65, 195, 169}, {65, 255}, {255, 0}}
-    local expected: {integer} = {0, 1001, 3068, 2066, 2255}
-    for i, input in ipairs(inputs) do
-        local length = #input
-        local value, failure = evaluator.evaluate(inspect, 0, 0, unreachable, {input}, graphs)
-        assert(failure == 0 and value == expected[i])
-        assert(#input == length + 1 and input[#input] == 0)
-        if length > 0 then
-            assert(input[1] == 255)
-        end
-    end
+    checkMutation(inspect, graphs, {0, 1001, 3068, 2066, 2255})
 
     for _, body in ipairs({
         "local data: Array<u8> = storage.pack(output) return #data",
@@ -305,17 +308,7 @@ end]]
         graphs[d.name] = graph
     end
     local graph = assert(graphs[root .. ".inspect"])
-    local examples: {{integer}} = {{}, {0}, {65, 195, 169}, {65, 255}, {255, 0}}
-    local results: {integer} = {0, 1010, 3095, 2075, 2255}
-    for i, input in ipairs(examples) do
-        local length = #input
-        local value, site = evaluator.evaluate(graph, 0, 0, unreachable, {input}, graphs)
-        assert(site == 0 and value == results[i])
-        assert(#input == length + 1 and input[#input] == 0)
-        if length > 0 then
-            assert(input[1] == 255)
-        end
-    end
+    checkMutation(graph, graphs, {0, 1010, 3095, 2075, 2255})
 
     for _, body in ipairs({
         "local data = literalbytes.checked(output) return #data",

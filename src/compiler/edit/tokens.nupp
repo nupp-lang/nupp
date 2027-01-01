@@ -1,5 +1,6 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.locations
 import compiler.edit.lexeme
 import compiler.edit.literals
 import compiler.edit.textliteral
@@ -39,7 +40,12 @@ export type Import = {
     path: string,
     alias: Token
 }
+export type StructItem = {
+    key: Token,
+    value: Token
+}
 export type Statement = {
+    structItems: {StructItem}?,
     second: Token?,
     left: Token,
     op: string,
@@ -52,7 +58,9 @@ export type Statement = {
 export type Cursor = {
     booleans: {[string]: boolean}?,
     pairResult: boolean?,
+    structReturn: boolean?,
     forwardBytes: boolean?,
+    forwardWords: boolean?,
     byteSpan: string?,
     source: string,
     next: integer,
@@ -60,14 +68,8 @@ export type Cursor = {
 }
 
 export function diagnostic(source: string, at: integer, message: string): string
-    local line, first = 1, 1
-    for index = 1, at - 1 do
-        if source:byte(index) == 10 then
-            line, first = line + 1, index + 1
-        end
-    end
-
-    return ("%d:%d: %s"):format(line, at - first + 1, message)
+    local position = locations.locate(source, at - 1)
+    return ("%d:%d: %s"):format(position.line, position.column, message)
 end
 
 export function reject(source: string, at: integer, message: string): never

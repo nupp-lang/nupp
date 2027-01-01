@@ -1,7 +1,7 @@
 -- Execute the migrated compiler predicates through each native leaf ABI.
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.modules
@@ -40,7 +40,7 @@ local function checkRange(target: native.Target): nil
     }
     local expected = ""
     for _, value in ipairs({false, false, true, false, true, true, false, true}) do
-        expected ..= binary.wide(value and 1 or 0)
+        expected ..= packedfields.wide(value and 1 or 0)
     end
     local exe = link.update(path, revision, probes, nil)
     link.verify(exe)
@@ -61,7 +61,7 @@ local function checkRange(target: native.Target): nil
     probes[8].w = 0
     local newFourth = link.update(path, repeated, probes, newThird)
     assert(newFourth.probes ~= newThird.probes)
-    arrayprobes.launch(path, expected:sub(1, -9) .. binary.wide(0))
+    arrayprobes.launch(path, expected:sub(1, -9) .. packedfields.wide(0))
     workspace.close(work)
 end
 
@@ -73,7 +73,10 @@ local function checkBits(target: native.Target): nil
     for _, value in ipairs({MIN, 9, 10, 11, 12, 13, 14, 15, MAX}) do
         probes[#probes + 1] = {name = CONTAINS, x = value, y = 0}
     end
-    local expected = string.rep(binary.wide(0), 2) .. string.rep(binary.wide(1), 5) .. string.rep(binary.wide(0), 2)
+    local expected = string.rep(
+        packedfields.wide(0),
+        2
+    ) .. string.rep(packedfields.wide(1), 5) .. string.rep(packedfields.wide(0), 2)
     link.verify(link.update(path, revision, probes, nil))
     arrayprobes.launch(path, expected)
     rejects(path, revision, {name = CONTAINS, x = 0, y = 0, z = 0}, "wrong scalar arity")
@@ -99,7 +102,7 @@ end]]
         {name = "abi.fourth", x = -1, y = -2, z = MAX, w = 92}
     }
     link.verify(link.update(path, revision, probes, nil))
-    arrayprobes.launch(path, binary.wide(87) .. binary.wide(91) .. binary.wide(MAX))
+    arrayprobes.launch(path, packedfields.wide(87) .. packedfields.wide(91) .. packedfields.wide(MAX))
     workspace.close(work)
 end
 
@@ -109,7 +112,7 @@ local function measure(target: native.Target): nil
     local files = realmodules.capture(RANGE)
     local path = ".nupp/predicate_time_" .. target
     local probe: macho.Probe = {name = IN_RANGE, x = 0, y = 7, z = 8, w = 0, iterations = 250000}
-    local expected = binary.wide(1)
+    local expected = packedfields.wide(1)
     for round = 0, 5 do
         local w = workspace.open(RANGE, target, 1)
         local start = os.monotonic()

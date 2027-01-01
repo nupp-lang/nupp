@@ -1,7 +1,7 @@
 -- Signed probes for the mixed span and byte destination convention.
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -16,11 +16,13 @@ export function pairRecord(
     present: integer,
     after: integer
 ): string
-    return binary.wide(
+    return packedfields.wide(
         result
-    ) .. binary.wide(
+    ) .. packedfields.wide(
         status
-    ) .. binary.wide(releases) .. binary.wide(0) .. binary.wide(site) .. binary.wide(present) .. binary.wide(after)
+    ) .. packedfields.wide(
+        releases
+    ) .. packedfields.wide(0) .. packedfields.wide(site) .. packedfields.wide(present) .. packedfields.wide(after)
 end
 
 export function check(target: native.Target): nil

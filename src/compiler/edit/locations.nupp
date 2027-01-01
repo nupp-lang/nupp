@@ -1,0 +1,23 @@
+-- Source offsets are zero based. Diagnostic lines and byte columns start at one.
+export type Position = {
+    line: integer,
+    column: integer
+}
+
+export function locate(text: string, offset: integer): Position
+    assert(offset >= 0)
+    assert(offset <= #text)
+    local line: integer = 1
+    local first: integer = 0
+    local i: integer = 0
+    while i < offset do
+        if assert(text:byte(i + 1)) == 10 then
+            line += 1
+            first = i + 1
+        end
+        i += 1
+    end
+    local column = offset - first + 1
+
+    return {line = line, column = column}
+end

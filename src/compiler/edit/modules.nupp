@@ -262,6 +262,16 @@ local function bind(
         return {text = t.text, at = t.at, infix = bound}
     end
 
+    local function bindStructItems(items: {tokens.StructItem}, at: integer): {tokens.StructItem}
+        arguments.checkStructItems(d, items, at)
+        local resolved: {tokens.StructItem} = {}
+        for i, item in ipairs(items) do
+            resolved[i] = {key = item.key, value = resolve(item.value)}
+        end
+
+        return resolved
+    end
+
     local function call(t: tokens.Token, action: statements.Action?): tokens.Token
         local root = t.text:match("^([^.]+)") or ""
         if records[root] or aggregates and aggregates[root] then
@@ -345,11 +355,26 @@ local function bind(
             local region = action.region
             if region then
                 local test: infix.Expression = table.clone(region.test)
-                test.left = resolve(test.left)
-                if test.op ~= "nil" then
-                    test.right = resolve(test.right)
-                elseif locals[test.left.text] ~= "presence" then
-                    tokens.reject(d.source, test.left.at, "expected a pending decoder result for a nil test")
+                if test.op == "predicate" then
+                    local target = call(assert(action.callee), action)
+                    action.callee = target
+                    test.left, test.right = target, target
+                    action.args = {}
+                    for j, original in ipairs(raw.actions[i].args) do
+                        local operand: infix.Expression = table.clone(original)
+                        operand.left = resolve(operand.left)
+                        if operand.op ~= "" then
+                            operand.right = resolve(operand.right)
+                        end
+                        action.args[j] = operand
+                    end
+                else
+                    test.left = resolve(test.left)
+                    if test.op ~= "nil" then
+                        test.right = resolve(test.right)
+                    elseif locals[test.left.text] ~= "presence" then
+                        tokens.reject(d.source, test.left.at, "expected a pending decoder result for a nil test")
+                    end
                 end
                 action.region = {test = test, alternate = region.alternate, finish = region.finish}
                 bindRange(i + 1, region.alternate)
@@ -417,6 +442,10 @@ local function bind(
                 end
                 if action.second then
                     action.second = resolve(action.second)
+                end
+                local items = action.structItems
+                if items then
+                    action.structItems = bindStructItems(items, action.key.at)
                 end
                 local miss = action.scanMiss
                 local extra = action.unpack
@@ -487,8 +516,13 @@ local function bind(
         d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
-        elseif s.op == "forwardBytes" then
+        elseif s.op == "forwardBytes" or s.op == "forwardWords" then
             s.left, s.right = call(s.left), resolve(s.right)
+            if s.op == "forwardWords" then
+                s.arguments = {resolve(s.arguments[1])}
+            end
+        elseif s.structItems then
+            s.structItems = bindStructItems(s.structItems, s.left.at)
         elseif s.op == "publish" then
             checkConversion("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then

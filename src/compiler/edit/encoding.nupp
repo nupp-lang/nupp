@@ -4,7 +4,7 @@ import compiler.edit.allocation
 import compiler.edit.armfields
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.coloring
 import compiler.edit.capacity
 import compiler.edit.control
@@ -20,7 +20,7 @@ import compiler.edit.task
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 
-const word = binary.word
+const word = packedfields.word
 const byte = string.char
 const FINISH = -2
 const CALLEE_FAILURE = -3
@@ -96,7 +96,7 @@ local function stackFrame(arm: boolean, bytes_: integer, calls: boolean, hasInpu
     -- ARM64 uses unshifted immediate SP adjustments and frame addresses.
     assert(bytes_ >= 0 and bytes_ < FRAME_LIMIT and bytes_ % 16 == 0)
     if arm then
-        local enter = calls and binary.words({0xa9bf7bfd, 0x910003fd}) or ""
+        local enter = calls and packedfields.words({0xa9bf7bfd, 0x910003fd}) or ""
         local leave = calls and word(0xa8c17bfd) or ""
         if bytes_ > 0 then
             enter ..= word(0xd10003ff | (bytes_ << 10))
@@ -444,9 +444,8 @@ export function encode(
     end
 
     local function arrayArguments(ins: machine.Instruction, step: allocation.Step): nil
-        -- A producer receives only its input descriptor. Its destination
-        -- stays empty until the callee has published a successful result.
-        local input = ins.kind == flow.ARRAY_PRODUCER and assert(ins.secondOwner) or ins.owner
+        -- A producer's destination stays empty until the callee succeeds.
+        local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.owner
         local slot = p.arrays[input]
         local fromArgument = borrowed(f, input)
         if ins.kind == flow.VIEW then
@@ -456,8 +455,12 @@ export function encode(
         end
         -- The third argument register x3/rcx is outside the allocator.
         -- Reload the saved pointer last because x0 may hold either operand.
-        if ins.kind == flow.BUFFER_CALL then
-            local other = assert(ins.secondOwner)
+        if ins.kind == flow.BUFFER_CALL
+            or ins.kind == flow.WORD_PRODUCER
+            or ins.kind == flow.SET_TEST
+            or ins.kind == flow.FORWARD_WORDS
+        then
+            local other = ins.kind == flow.WORD_PRODUCER and assert(ins.thirdOwner) or assert(ins.secondOwner)
             put(arraycode.descriptor(arm, p.arrays[other], borrowed(f, other), arm and 1 or 6))
         elseif ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
             -- Read the length before overwriting a possible r9 home.
@@ -469,7 +472,7 @@ export function encode(
                 local output = assert(ins.secondOwner)
                 put(arraycode.descriptor(arm, p.arrays[output], borrowed(f, output), arm and 3 or 1))
             end
-        elseif ins.kind == flow.SCAN or ins.kind == flow.FORWARD_BYTES then
+        elseif ins.kind == flow.SCAN or ins.kind == flow.FORWARD_BYTES or ins.kind == flow.STRUCT_CALL then
             put(moveRegister(arm, register(arm, step.left), arm and 3 or 1))
             put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))
         elseif ins.x >= 0 then
@@ -586,13 +589,13 @@ export function encode(
                     tests += 1
                     -- The callee published its status in the shared task frame.
                     put(
-                        arm and binary.words({
+                        arm and packedfields.words({
                             0xf9400041,
                             0xf100003f | (task.DONE << 10)
                         }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, task.DONE)
                     )
                     patch(CALLEE_SITE - distance, "ne", false, "")
-                    if ins.kind == flow.FORWARD_BYTES then
+                    if ins.kind == flow.FORWARD_BYTES or machine.forwardWords(ins.kind) then
                         -- Keep the callee's length and DONE registers, and
                         -- leave its descriptor, presence and cursor in place.
                         patch(FINISH, "", false, "")
@@ -613,7 +616,9 @@ export function encode(
             elseif ins.kind == ir.RETURN then
                 -- On nil, keep the cleared frame descriptor and leave every
                 -- local heap flag set for the common cleanup path.
-                if resultOwner and ins.returnTag ~= ir.ABSENT then
+                if ins.aliasOwner then
+                    put(arraycode.aliasResult(f.target, frame.ARRAY_RESULT, p.arrays[assert(ins.aliasOwner)]))
+                elseif resultOwner and ins.returnTag ~= ir.ABSENT then
                     put(arraycode.result(f.target, frame.ARRAY_RESULT, p.arrays[resultOwner]))
                 end
                 presence(ins.returnTag == ir.PRESENT)
@@ -705,7 +710,7 @@ export function encode(
         end
     end
     labels[FINISH] = #parts + 1
-    put(arm and binary.words({0xf9000c40, 0xf9000041}) or byte(0x48, 0x89, 0x42, 24, 0x48, 0x89, 0x32))
+    put(arm and packedfields.words({0xf9000c40, 0xf9000041}) or byte(0x48, 0x89, 0x42, 24, 0x48, 0x89, 0x32))
     for _, owner in ipairs(p.owned) do
         runtime = true
         put(arraycode.descriptor(arm, p.arrays[owner], false, arm and 0 or 7))

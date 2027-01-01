@@ -2,7 +2,7 @@
 -- Capture, cold compilation, verification and linking stay outside edit time.
 -- SCALE_WORKERS=1 instead compares compiler worker limits without linking.
 import bench.arrayprobes
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.modules
@@ -73,7 +73,7 @@ local function validate(
 ): nil
     local original = link.update(path, cold, probes, nil)
     link.verify(original)
-    arrayprobes.launch(path, binary.wide(11))
+    arrayprobes.launch(path, packedfields.wide(11))
     local patch = link.update(path, change, probes, original)
     if patch.costs.hashBytes > 0 then
         assert(patch.bytesRead == #original.contents)
@@ -84,7 +84,7 @@ local function validate(
     local full = link.update(path .. "_clean", clean, probes, nil)
     link.verify(full)
     assert(patch.contents == full.contents)
-    local expected = binary.wide(12)
+    local expected = packedfields.wide(12)
     arrayprobes.launch(full.path, expected)
     for round = 0, rounds do
         local elapsed = arrayprobes.launch(path, expected)
@@ -95,7 +95,7 @@ local function validate(
     local restored = link.update(path, undo, probes, patch)
     link.verify(restored)
     assert(restored.contents == original.contents)
-    arrayprobes.launch(path, binary.wide(11))
+    arrayprobes.launch(path, packedfields.wide(11))
     for i, exe in ipairs({patch, restored}) do
         assert(exe.written > 0 and exe.written <= macho.SLOT)
         print(
@@ -228,7 +228,7 @@ local function launchPair(target: native.Target): nil
     for round = 0, 5 do
         local value = 50 + round
         local text = BEFORE:gsub("return 11", "return " .. tostring(value))
-        local expected = binary.wide(value)
+        local expected = packedfields.wide(value)
         local began = os.monotonic()
         local r = assert(workspace.edit(w, "subject", text))
         local compiled = os.monotonic()

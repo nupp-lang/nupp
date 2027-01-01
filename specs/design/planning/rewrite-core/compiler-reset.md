@@ -582,9 +582,10 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 74
-modules. Twenty-nine compile as roots after the measurement harness migrates
-supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
+as a prerequisite to milestone 17. The editor and linker reach 84
+modules. Thirty-seven compile as roots after capture migrates the
+supported seed declarations and storage operations. Seven emit no
+functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
 The [arithmetic classifier](unified-backend.md#borrowed-string-input)
@@ -634,10 +635,16 @@ now unpacks that pair and appends the bytes to a
   [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
   now support scalar reads and writes through inline structs and one
   nonoptional record reference. The binary writer can pass two array
-  descriptors to a helper. [Owned arrays](unified-backend.md#owned-array-results)
+  descriptors to a helper. Its [field encoders](unified-backend.md#publishing-binary-fields)
+  now return bytes directly from local buffers. The writer still needs
+  the digest boundary and padding. The [source location reader](unified-backend.md#returning-source-locations)
+  returns a two-field struct. [Owned arrays](unified-backend.md#owned-array-results)
   can cross synchronous calls. The field encoder, three set constructors,
   three set predicates and the budgeted bucket update compile with the
-  adopted array syntax. [Byte publication](unified-backend.md#publishing-immutable-bytes)
+  adopted array syntax. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  reuse a borrowed input or transfer a new array. Keep the distinction
+  when adding internal callers that retain a possibly borrowed result.
+  [Byte publication](unified-backend.md#publishing-immutable-bytes)
   copies packed input into independent storage. The census includes the
   seed-only byte packer in the original dependencies. No source root
   compiles unchanged. The UTF-8 reader now borrows the snapshot.

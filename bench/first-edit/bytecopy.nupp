@@ -1,6 +1,6 @@
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -49,7 +49,9 @@ local function probe(data: {integer}, caller: string?): macho.Probe
 end
 
 local function report(value: integer, status: integer, frees: integer, site: integer): string
-    return binary.wide(value) .. binary.wide(status) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(site)
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(status) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(site)
 end
 
 local function run(target: native.Target): nil
@@ -68,11 +70,11 @@ local function run(target: native.Target): nil
     local function pack(group: string, data: {integer}, invalid: integer?): nil
         local input = probe(data)
         local frees = #data > 0 and 1 or 0
-        local expected = report(#data, task.DONE, frees, 0) .. binary.wide(data[1] or 0)
+        local expected = report(#data, task.DONE, frees, 0) .. packedfields.wide(data[1] or 0)
         if invalid ~= nil then
             input.name = "compiler.edit.literalbytes.checked"
             input.pairResult = true
-            expected ..= binary.wide(invalid)
+            expected ..= packedfields.wide(invalid)
         end
         check(group, {input}, expected)
     end

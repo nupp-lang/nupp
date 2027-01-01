@@ -52,3 +52,21 @@ export function disjoint(a: valuewords.Set, b: valuewords.Set): boolean
 
     return true
 end
+
+export function subset(a: valuewords.Set, b: valuewords.Set): boolean
+    local n = #a
+    if n > #b then
+        return false
+    end
+    local i: integer = 0
+    while i < n do
+        local left = a[i + 1]
+        local right = b[i + 1]
+        if left & right ~= left then
+            return false
+        end
+        i += 1
+    end
+
+    return true
+end

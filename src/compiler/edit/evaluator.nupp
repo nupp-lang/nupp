@@ -165,6 +165,35 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
+            elseif k == flow.WORD_TEST or k == flow.SET_TEST or k == flow.FORWARD_UPDATE or k == flow.FORWARD_WORDS then
+                local child = assert(assert(helpers)[b.names[i]])
+                local params = assert(child.arrayParams)
+                local transfer = k == flow.FORWARD_UPDATE or k == flow.FORWARD_WORDS
+                assert(child.body.arity == 2 and params[1] == 1 and not child.byteMask)
+                local data: {{integer}} = {arrays[op.x]}
+                local scalar: integer = 0
+                if k == flow.SET_TEST or k == flow.FORWARD_WORDS then
+                    assert(params[2] == 2)
+                    data[2] = arrays[op.y]
+                else
+                    assert(not params[2])
+                    scalar = values[op.y + 1]
+                end
+                if transfer then
+                    assert(child.arrayResult == "i64" and not child.aliasResult)
+                    local length, site = interpret(child, 0, scalar, leaf, data, helpers, nil, nil, nil, published)
+                    if site ~= 0 then
+                        return 0, helperSite(g, child, site), false, 0
+                    end
+                    return length, 0, true, 0
+                end
+                assert(child.boolResult)
+                local flag, site = interpret(child, 0, scalar, leaf, data, helpers)
+                if site ~= 0 then
+                    return 0, helperSite(g, child, site), false, 0
+                end
+                assert(flag == 0 or flag == 1)
+                values[v] = flag
             elseif k == flow.FORWARD_BYTES then
                 local child = assert(assert(helpers)[b.names[i]])
                 assert(control.bytesPair(child) and child.optionalResult)
@@ -206,11 +235,12 @@ local function interpret(
                     values[v] = result
                 end
                 presence, pending = present and 1 or 0, extra
-            elseif k == flow.SCAN or k == flow.SCAN_RANGE then
+            elseif k == flow.SCAN or k == flow.SCAN_RANGE or k == flow.STRUCT_CALL then
+                local structCall = k == flow.STRUCT_CALL
                 local child = assert(assert(helpers)[b.names[i]])
                 local range = k == flow.SCAN_RANGE
                 local optional = not range and op.y == 1
-                assert(range or op.y == 0 or optional)
+                assert(range or structCall and op.y == -1 or op.y == 0 or optional)
                 assert(
                     child.byteSpan
                     and (child.byteMask or 0) == 0
@@ -218,7 +248,10 @@ local function interpret(
                     and not child.waits
                 )
                 assert((child.optionalResult == true) == optional, "wrong scan result type")
-                assert((child.pairResult == true) == (optional and scanPair(b, i)), "wrong scan result arity")
+                assert(
+                    (child.pairResult == true) == (structCall or optional and scanPair(b, i)),
+                    "wrong scan result arity"
+                )
                 local result, site, present, extra = interpret(
                     child,
                     0,
@@ -233,16 +266,32 @@ local function interpret(
                     return 0, helperSite(g, child, site), false, 0
                 end
                 values[v] = result
-                if optional then
+                if structCall then
+                    pending = extra
+                elseif optional then
                     presence, pending = present and 1 or 0, extra
                 end
-            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER then
+            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
                 local child = assert(assert(helpers)[b.names[i]])
                 local nullary = k == flow.RESULT_CALL and op.x == -1
-                assert(child.body.arity == (nullary and 0 or 1) and not child.recordWidths and not child.boolMask)
+                assert(
+                    child.body.arity == (nullary and 0 or flow.wordProducer(k) and 2 or 1)
+                    and not child.recordWidths
+                    and not child.boolMask
+                )
                 local data: {{integer}}? = nil
-                local input: integer = 0
-                if k == flow.ARRAY_PRODUCER then
+                local input: integer, other: integer = 0, 0
+                if flow.wordProducer(k) then
+                    local params = assert(child.arrayParams)
+                    assert(params[1] == 1 and not child.byteMask and not child.span and not child.byteSpan)
+                    if k == flow.WORD_UPDATE then
+                        assert(not params[2])
+                        data, other = {arrays[op.x]}, values[op.y + 1]
+                    else
+                        assert(params[2] == 2)
+                        data = {arrays[op.x], arrays[op.y]}
+                    end
+                elseif k == flow.ARRAY_PRODUCER then
                     assert(assert(child.arrayParams)[1] == 1 and not child.byteSpan and not child.span)
                     assert((child.byteMask == 1) == (g.byteArrays ~= nil and g.byteArrays[op.x] == true))
                     data = {arrays[op.x]}
@@ -257,9 +306,21 @@ local function interpret(
                 local paired = b.operations[i + 1].kind == flow.UNPACK
                 assert(paired == (child.pairResult == true))
                 assert(not paired or frozen and control.bytesPair(child))
+                assert(not child.aliasResult, "a borrowed result is not a fresh allocation")
                 assert(child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
-                local length, site, _, extra = interpret(child, input, 0, leaf, data, helpers, nil, nil, nil, result)
+                local length, site, _, extra = interpret(
+                    child,
+                    input,
+                    other,
+                    leaf,
+                    data,
+                    helpers,
+                    nil,
+                    nil,
+                    nil,
+                    result
+                )
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
@@ -314,9 +375,9 @@ local function interpret(
             elseif k == flow.SECOND then
                 second = values[op.x + 1]
             elseif k == ir.RETURN then
-                if g.resultOwner and op.y ~= ir.ABSENT then
+                if (g.resultOwner or g.aliasResult) and op.y ~= ir.ABSENT then
                     local result = assert(published)
-                    result[1] = assert(arrays[g.resultOwner])
+                    result[1] = assert(arrays[g.resultOwner or b.numbers[i]])
                 end
                 return values[op.x + 1], 0, op.y ~= ir.ABSENT, second
             else
@@ -359,7 +420,7 @@ local function ownedResult(
     arguments: {{integer}}?,
     helpers: {[string]: Graph}?
 ): ({integer}, integer, integer)
-    assert(g.arrayResult and g.resultOwner)
+    assert(g.arrayResult and (g.resultOwner or g.arrayResult == "i64"))
     local published: {{integer}} = {}
     local length, site, _, second = interpret(g, x, y, leaf, arguments, helpers, nil, nil, nil, published)
     if site ~= 0 then

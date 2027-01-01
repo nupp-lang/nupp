@@ -3,7 +3,7 @@ import compiler.edit.native
 import compiler.edit.rows
 import compiler.edit.ir
 import compiler.edit.macho
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.session
 import compiler.edit.store
 import compiler.edit.link
@@ -27,13 +27,13 @@ local function edges(): ({macho.Probe}, string)
     local bytes_ = ""
     for _, x in ipairs({math.mininteger, -1, 0, 1, math.maxinteger}) do
         cases[#cases + 1] = {name = "run", x = x, y = 0}
-        bytes_ ..= binary.wide(x < 0 and -7 or x)
+        bytes_ ..= packedfields.wide(x < 0 and -7 or x)
         for _, y in ipairs({x, ~x}) do
             cases[#cases + 1] = {name = "same", x = x, y = y}
             cases[#cases + 1] = {name = "boundary", x = x, y = y}
-            bytes_ ..= binary.wide(
+            bytes_ ..= packedfields.wide(
                 (x == y or x >= 0) and 5 or y
-            ) .. binary.wide(x <= y and -9223372036854775807 or math.maxinteger)
+            ) .. packedfields.wide(x <= y and -9223372036854775807 or math.maxinteger)
         end
     end
 
@@ -50,7 +50,7 @@ local function expected(text: string): string
     end
     local out = ""
     for _, q in ipairs(probes) do
-        out ..= binary.wide(ir.evaluate(program, q.name, q.x, q.y))
+        out ..= packedfields.wide(ir.evaluate(program, q.name, q.x, q.y))
     end
 
     return out
@@ -73,7 +73,9 @@ local function expressions(target: native.Target, path: string): nil
 
     local function probe(x: integer, y: integer, status: integer, site: integer?): nil
         cases[#cases + 1] = {name = "difference", x = x, y = y, mode = "finish", report = true}
-        answers ..= binary.wide(0) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site or 0)
+        answers ..= packedfields.wide(
+            0
+        ) .. packedfields.wide(status) .. packedfields.wide(0) .. packedfields.wide(0) .. packedfields.wide(site or 0)
     end
 
     probe(11, -5, task.DONE)
@@ -117,9 +119,11 @@ local function bounds(target: native.Target, path: string): nil
     local answers = ""
 
     local function add(status: integer, drops: integer, prefix: integer, site: integer): nil
-        answers ..= binary.wide(
+        answers ..= packedfields.wide(
             0
-        ) .. binary.wide(status) .. binary.wide(drops) .. binary.wide(prefix) .. binary.wide(site)
+        ) .. packedfields.wide(
+            status
+        ) .. packedfields.wide(drops) .. packedfields.wide(prefix) .. packedfields.wide(site)
     end
 
     add(task.BOUNDS, 2, 1, (assert(read:find("[-1]", 1, true))))
@@ -224,7 +228,7 @@ local function exercise(target: native.Target): nil
     } = {{name = "join", x = 0, y = -1}, {name = "join", x = -1, y = 0}, {name = "join", x = 0, y = 0}}
     local shared = session.compile(join, target, store.new(), nil, true)
     local check = link.update(path .. "_join", shared, paths, nil)
-    assert(run(check) == binary.wide(8) .. binary.wide(9) .. binary.wide(10))
+    assert(run(check) == packedfields.wide(8) .. packedfields.wide(9) .. packedfields.wide(10))
     local off = session.compile(original, target, store.new(), nil, false)
     assert(run(link.update(path .. "_off", off, probes, nil)) == expected(original))
     local on = session.compile(original, target, store.new(), nil, true)

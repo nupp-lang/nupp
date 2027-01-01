@@ -7,72 +7,22 @@ import compiler.edit.bitwise
 import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
-import compiler.edit.rows
+import compiler.edit.lexicalscope
+import compiler.edit.producerlower
+import compiler.edit.graphbuilder
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.tokens
 
-local type Scope = {
-    order: {string},
-    values: {[string]: integer},
-    arrays: {[string]: integer},
-    presences: {[string]: integer}
-}
+local type Scope = lexicalscope.Scope
+const fork = lexicalscope.fork
 
-local function fork(scope: Scope): Scope
-    local copy: Scope = {order = {}, values = {}, arrays = {}, presences = table.clone(scope.presences)}
-    for i, key in ipairs(scope.order) do
-        copy.order[i], copy.values[key] = key, assert(scope.values[key])
-    end
-
-    for key, owner in pairs(scope.arrays) do
-        copy.arrays[key] = owner
-    end
-
-    return copy
-end
-
-export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Graph
-    assert(d.structured)
-    if not d.byteSpan and (#d.parameters > 2 or d.pairResult and d.arrayResult ~= "bytes" or d.boolMask) then
-        source.requireScalarGraph(d)
-    end
-    if #d.actions > 256 then
-        tokens.reject(d.source, d.actions[257].key.at, "too many scalar statements")
-    end
-    local lengthWord = d.byteSpan and 1 or 0
-    local b: rows.Body = {
-        arity = #d.parameters + lengthWord,
-        types = {},
-        blocks = {},
-        operations = {},
-        numbers = {},
-        names = {},
-        positions = {},
-        edges = {},
-        framed = true,
-        first = d.first
-    }
+export function lower(d: source.Declaration, leaves: ir.Signatures?, structures: {[string]: {string}}?): control.Graph
+    local g, lengthWord = graphbuilder.start(d)
+    local b = g.body
     local recordWidths, recordFields = d.recordWidths, d.recordFields
-    local g: control.Graph = {
-        slot = d.slot,
-        recordLinks = d.recordLinks,
-        recordScalars = d.recordScalars,
-        recordWidths = recordWidths,
-        byteSpan = d.byteSpan,
-        byteMask = d.byteMask,
-        boolMask = d.boolMask,
-        boolResult = d.boolResult,
-        optionalResult = d.optionalResult,
-        arrayResult = d.arrayResult,
-        pairResult = d.pairResult,
-        span = d.span,
-        body = b,
-        parameters = {},
-        arguments = {}
-    }
-    local scope: Scope = {order = {}, values = {}, arrays = {}, presences = {}}
+    local scope = lexicalscope.empty()
     local booleans: {[string]: integer} = {}
     local arrays: {integer} = {}
     local byteArrays: {[integer]: boolean} = {}
@@ -85,22 +35,23 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     local constants: {integer}, offsets: {integer} = {}, {}
     local at = d.first
 
-    local function value(ty: integer): integer
-        local id = #b.types
-        if id >= control.VALUES then
-            tokens.reject(d.source, at, "too many graph values")
-        end
-        b.types[id + 1] = ty
+    local producers: producerlower.Context = {
+        source = d.source,
+        span = d.span,
+        byteSpan = d.byteSpan,
+        byteArrays = byteArrays,
+        immutable = immutable,
+        borrowed = borrowed,
+        growing = growing,
+        leaves = leaves
+    }
 
-        return id
+    local function value(ty: integer): integer
+        return graphbuilder.value(b, d.source, at, ty)
     end
 
     local function open(params: {integer}): nil
-        if #b.blocks >= control.BLOCKS then
-            tokens.reject(d.source, at, "too many graph blocks")
-        end
-        b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
-        g.parameters[#b.blocks] = params
+        graphbuilder.open(g, d.source, at, params)
     end
 
     local function emit(
@@ -111,21 +62,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         position: integer,
         resultType: integer?
     ): integer
-        local result: integer = 0
-        if resultType ~= nil then
-            result = resultType < 0 and -1 or value(resultType)
-        elseif kind < ir.BRANCH then
-            result = value(kind == ir.COMPARE and ir.BOOL or ir.I64)
-        end
-        local i = #b.operations + 1
-        if i + #constants > control.OPERATIONS then
-            tokens.reject(d.source, position, "too many graph operations")
-        end
-        b.operations[i] = {kind = kind, result = result, x = x, y = y}
-        b.positions[i], b.names[i] = position, name
-        b.blocks[#b.blocks].count += 1
-
-        return result
+        return graphbuilder.emit(b, d.source, #constants, kind, x, y, name, position, resultType)
     end
 
     local function array(s: Scope, name: string, at: integer): integer
@@ -171,6 +108,10 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         end
         if booleans[t.text] ~= nil then
             tokens.reject(d.source, t.at, "a boolean parameter is only valid as a guard")
+        end
+        local projected = lexicalscope.projection(s, d.source, t)
+        if projected ~= nil then
+            return projected
         end
         local field = recordFields and recordFields[t.text]
         if field then
@@ -336,24 +277,36 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         return edge()
     end
 
-    local function branch(s: Scope, test: infix.Expression): (integer, integer)
+    local function branch(s: Scope, test: infix.Expression, action: statements.Action?): (integer, integer)
         local position = assert(test.operatorAt)
         local v: integer
         local flip = false
-        if test.op == "nil" then
-            local flag = s.presences[test.left.text]
-            if flag == nil then
-                tokens.reject(d.source, test.left.at, "expected a decoder result for a nil test")
-            end
-            local zero = readScalar(s, {text = "0", at = position})
-            v = emit(ir.COMPARE, flag, zero, "eq", position)
-        elseif test.op == "boolean" then
-            local condition = booleans[test.left.text]
-            if condition == nil then
-                tokens.reject(d.source, test.left.at, "expected a boolean parameter")
+        if test.op == "predicate" then
+            local guard = assert(action)
+            local callee = assert(guard.callee)
+            if lexicalscope.contains(s, callee.text) or booleans[callee.text] ~= nil then
+                tokens.reject(d.source, callee.at, "cannot call a local value as a predicate")
             end
             local one = readScalar(s, {text = "1", at = position})
-            v = emit(ir.COMPARE, condition, one, "eq", position)
+            local kind, x, y = producerlower.predicate(producers, s.arrays, guard, function(
+                e: infix.Expression
+            ): integer
+                return evaluate(s, e)
+            end)
+            local result = emit(kind, x, y, callee.text, callee.at, ir.BOOL)
+            b.numbers[#b.operations] = 0
+            v = emit(ir.COMPARE, result, one, "eq", position)
+        elseif test.op == "nil" or test.op == "boolean" then
+            local absent = test.op == "nil"
+            local name = test.left.text
+            local flags = absent and s.presences or booleans
+            local flag = flags[name]
+            if flag == nil then
+                local message = absent and "expected a decoder result for a nil test" or "expected a boolean parameter"
+                tokens.reject(d.source, test.left.at, message)
+            end
+            local expected = readScalar(s, {text = absent and "0" or "1", at = position})
+            v = emit(ir.COMPARE, flag, expected, "eq", position)
         else
             local name, x, y, invert = ir.comparison(test.op, read(s, test.left), read(s, test.right))
             v, flip = emit(ir.COMPARE, x, y, name, position), invert
@@ -365,21 +318,18 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         return flip and no or yes, flip and yes or no
     end
 
-    local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?): integer
-        if s.values[callee.text] ~= nil
-            or s.arrays[callee.text] ~= nil
-            or s.presences[callee.text] ~= nil
-            or booleans[callee.text] ~= nil
-        then
+    local function bound(s: Scope, name: string): boolean
+        return lexicalscope.contains(s, name) or booleans[name] ~= nil
+    end
+
+    local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?, second: integer?): integer
+        if bound(s, callee.text) then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
-        local arrayCall = kind == flow.BYTE_CALL
-            or kind == flow.BUFFER_CALL
-            or kind == flow.RESULT_CALL
-            or kind == flow.ARRAY_PRODUCER
+        local arrayCall = kind == flow.BYTE_CALL or kind == flow.BUFFER_CALL
 
-        return emit(kind or ir.CALL, argument, arrayCall and -1 or 1, callee.text, callee.at)
+        return emit(kind or ir.CALL, argument, second or (arrayCall and -1 or 1), callee.text, callee.at)
     end
 
     local function statement(s: Scope, a: statements.Action, top: boolean): nil
@@ -398,7 +348,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             tokens.reject(d.source, a.key.at, "cannot shadow or assign a boolean parameter")
         end
         if kind == "list" or kind == "arrayCall" or kind == "bind" or kind == "alias" then
-            if s.values[key] ~= nil or s.arrays[key] ~= nil or s.presences[key] ~= nil then
+            if bound(s, key) then
                 tokens.reject(d.source, at, "duplicate local " .. key)
             end
         end
@@ -414,71 +364,29 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             if cells > flow.MAX_FIELDS then
                 tokens.reject(d.source, at, "too many array cells")
             end
-            local argument: integer? = nil
-            local input: integer? = nil
-            local resultBytes = a.byteArray == true or frozen
-            if kind == "arrayCall" and #a.args == 0 then
-                argument = -1
-                local callee = assert(a.callee)
-                local signature = leaves and leaves[callee.text]
-                if a.byteArray == nil and signature == control.U8_EMPTY then
-                    resultBytes = true
-                end
-                if leaves and signature ~= control.nullaryProducerSignature(resultBytes) then
-                    tokens.reject(d.source, callee.at, "expected a nullary producer of the declared array type")
-                end
-            elseif kind == "arrayCall" then
-                local e = a.args[1]
-                local name = not e.left.index and not e.left.widenByte and statements.arrayName(e)
-                input = name and s.arrays[name] or nil
-                local inputBytes: boolean? = nil
-                if input then
-                    if d.byteSpan and input == 1 or d.span then
-                        tokens.reject(d.source, e.left.at, "expected an Array argument, got a Span")
-                    end
-                    if immutable[input] then
-                        tokens.reject(d.source, e.left.at, "cannot pass immutable bytes as a mutable array")
-                    end
-                    inputBytes = byteArrays[input] == true
-                    if not borrowed[input] then
-                        growing[input] = true
-                    end
-                    argument = input
-                else
-                    argument = evaluate(s, e)
-                end
-                local callee = assert(a.callee)
-                local signature = control.producerSignature(resultBytes, inputBytes)
-                if frozen then
-                    if inputBytes ~= true then
-                        tokens.reject(d.source, e.left.at, "expected an Array<u8> argument for a bytes producer")
-                    end
-                    signature = bytesPair and control.BYTES_PAIR or control.BYTES_RESULT
-                end
-                if leaves and leaves[callee.text] ~= signature then
-                    tokens.reject(d.source, e.left.at, "array producer argument type mismatch")
-                end
+            local operands: producerlower.Operands? = nil
+            if kind == "arrayCall" then
+                operands = producerlower.operands(producers, s.arrays, a, frozen, bytesPair, function(
+                    e: infix.Expression
+                ): integer
+                    return evaluate(s, e)
+                end)
             end
             local owner = #arrays + 1
             arrays[owner] = initial
-            if resultBytes then
+            if (operands and operands.bytes) or kind == "list" and a.byteArray then
                 byteArrays[owner] = true
             end
             arrayOp(flow.LIST, owner, -1, -1, at)
             if frozen then
                 immutable[owner] = true
             end
-            if argument then
-                call(s, assert(a.callee), argument, input and flow.ARRAY_PRODUCER or flow.RESULT_CALL)
+            if operands then
+                call(s, assert(a.callee), operands.x, operands.kind, operands.y)
                 b.numbers[#b.operations] = owner
                 growing[owner] = true
                 if extra then
-                    if extra.text == key
-                        or s.values[extra.text] ~= nil
-                        or s.arrays[extra.text] ~= nil
-                        or s.presences[extra.text] ~= nil
-                        or booleans[extra.text] ~= nil
-                    then
+                    if extra.text == key or bound(s, extra.text) then
                         tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
                     end
                     local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
@@ -516,7 +424,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             local alias = e.op == "" and not callee and s.arrays[e.left.text] or nil
             local extra = a.unpack
             if extra then
-                if s.values[extra.text] ~= nil or s.arrays[extra.text] ~= nil or s.presences[extra.text] ~= nil then
+                if bound(s, extra.text) then
                     tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
                 end
                 local argument = evaluate(s, e)
@@ -631,6 +539,37 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         open(params)
     end
 
+    local function checkWordWrapper(at: integer): nil
+        local inputs = d.arrayMask == 3 and 2 or 1
+        if not source.wordWrapper(d) or #arrays ~= inputs then
+            tokens.reject(d.source, at, "word array forwarding requires only the borrowed word array inputs")
+        end
+    end
+
+    local function forwardWords(s: Scope, callee: tokens.Token, args: {infix.Expression}): nil
+        checkWordWrapper(callee.at)
+        if bound(s, callee.text) then
+            tokens.reject(d.source, callee.at, "cannot call a local value")
+        end
+        local kind, x, y = producerlower.forwardWords(producers, s.arrays, args, callee, function(
+            e: infix.Expression
+        ): integer
+            return evaluate(s, e)
+        end)
+        emit(kind, x, y, callee.text, callee.at, -1)
+        b.numbers[#b.operations] = 0
+    end
+
+    local function finishOwned(owner: integer): nil
+        if g.resultOwner and g.resultOwner ~= owner then
+            tokens.reject(d.source, at, "all returns must transfer the same array owner")
+        end
+        g.resultOwner = owner
+        growing[owner] = true
+        local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+        emit(ir.RETURN, length, 0, "", at)
+    end
+
     local function finishWith(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
         local result = d.arrayResult
         if result then
@@ -659,19 +598,20 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 emit(ir.RETURN, length, d.optionalResult and ir.PRESENT or 0, "", at)
                 return
             end
+            if owner and borrowed[owner] and e and source.borrowedWordResult(d, e.left) and not second then
+                checkWordWrapper(at)
+                local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+                emit(ir.RETURN, length, 0, "", at)
+                b.numbers[#b.operations] = owner
+                return
+            end
             if not owner or borrowed[owner] or immutable[owner] or arrays[owner] ~= 0 or second then
                 tokens.reject(d.source, at, "expected an initially empty local array by name")
             end
             if (byteArrays[owner] == true) ~= (result == "u8") then
                 tokens.reject(d.source, at, "expected an owned Array<" .. result .. "> result")
             end
-            if g.resultOwner and g.resultOwner ~= owner then
-                tokens.reject(d.source, at, "all returns must transfer the same array owner")
-            end
-            g.resultOwner = owner
-            growing[owner] = true
-            local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
-            emit(ir.RETURN, length, 0, "", at)
+            finishOwned(owner)
             return
         end
         assert((second ~= nil) == (d.pairResult == true))
@@ -693,14 +633,25 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         emit(ir.RETURN, first, tag, "", at)
     end
 
+    local function finishStruct(s: Scope, items: {tokens.StructItem}): nil
+        local fields = assert(d.structFields)
+        local first = read(s, items[1].value)
+        local second = read(s, items[2].value)
+        if items[1].key.text ~= fields[1] then
+            first, second = second, first
+        end
+        emit(flow.SECOND, second, 0, "", items[1].key.at, -1)
+        emit(ir.RETURN, first, 0, "", at)
+    end
+
     local function scan(s: Scope, a: statements.Action): nil
         local miss = a.scanMiss
         local callee = assert(a.callee)
         local key = a.key.text
-        if s.values[key] ~= nil or s.arrays[key] ~= nil or s.presences[key] ~= nil then
+        if bound(s, key) then
             tokens.reject(d.source, a.key.at, "duplicate local " .. key)
         end
-        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil then
+        if bound(s, callee.text) then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
         assert(d.byteSpan and a.args[1].left.text == d.parameters[1])
@@ -716,6 +667,24 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             end
         end
         local offset = evaluate(s, destination and a.args[3] or a.args[2])
+        local fields = structures and structures[callee.text]
+        if fields or leaves and leaves[callee.text] == control.STRUCT_PAIR then
+            if not fields
+                or #fields ~= 2
+                or miss
+                or destination
+                or a.unpack
+                or #a.args ~= 2
+                or leaves and leaves[callee.text] ~= control.STRUCT_PAIR
+            then
+                tokens.reject(d.source, callee.at, "expected one local for a span reader's struct result")
+            end
+            local first = emit(flow.STRUCT_CALL, offset, -1, callee.text, callee.at, ir.I64)
+            b.numbers[#b.operations] = 1
+            local second = emit(flow.UNPACK, -1, -1, "", callee.at, ir.I64)
+            s.structs[key] = {[fields[1]] = first, [fields[2]] = second}
+            return
+        end
         if not miss and not destination then
             local third = a.args[3]
             local endValue = third and evaluate(s, third) or 0
@@ -737,11 +706,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         local flag = emit(flow.PRESENCE, -1, -1, "", callee.at, ir.I64)
         local extra = a.unpack
         if extra then
-            if extra.text == key
-                or s.values[extra.text] ~= nil
-                or s.arrays[extra.text] ~= nil
-                or s.presences[extra.text] ~= nil
-            then
+            if extra.text == key or bound(s, extra.text) then
                 tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
             end
             local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
@@ -770,7 +735,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         if #arrays ~= 1 or borrowed[1] ~= 1 then
             tokens.reject(d.source, callee.at, "cannot forward an optional bytes result with live array storage")
         end
-        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil or s.presences[callee.text] ~= nil then
+        if bound(s, callee.text) then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
         if leaves and leaves[callee.text] ~= control.OPTIONAL_BYTES then
@@ -790,10 +755,18 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             local region = a.region
             at = a.key.at
             if a.kind == "return" then
-                finishWith(s, a.args[1], a.second)
+                local items = a.structItems
+                if items then
+                    finishStruct(s, items)
+                else
+                    finishWith(s, a.args[1], a.second)
+                end
                 return true
             elseif a.kind == "forwardBytes" then
                 forwardBytes(s, assert(a.callee), a.args[1].left)
+                return true
+            elseif a.kind == "forwardWords" then
+                forwardWords(s, assert(a.callee), a.args)
                 return true
             elseif not region then
                 if a.scan then
@@ -823,7 +796,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                     end
                 end
                 open(params)
-                local yes, no = branch(s, region.test)
+                local yes, no = branch(s, region.test, a)
                 b.edges[yes] = #b.blocks
                 open({})
                 local body = fork(s)
@@ -838,7 +811,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 open({})
                 i = region.finish
             else
-                local yes, no = branch(s, region.test)
+                local yes, no = branch(s, region.test, a)
                 local left, right = fork(s), fork(s)
                 b.edges[yes] = #b.blocks
                 open({})
@@ -910,8 +883,24 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     end
 
     local function publish(ret: tokens.Statement): nil
-        local input = array(scope, ret.arguments[1].text, at)
-        assert(b.arity == 1 and borrowed[input] == 1 and byteArrays[input])
+        if bound(scope, "bytes") then
+            tokens.reject(d.source, at, "bytes conversion is shadowed by a local value")
+        end
+        local buffer = ret.arguments[1]
+        local input = array(scope, buffer.text, buffer.at)
+        if not byteArrays[input] or immutable[input] then
+            tokens.reject(d.source, buffer.at, "expected a mutable Array<u8> buffer")
+        end
+        if not borrowed[input] then
+            if arrays[input] ~= 0 then
+                tokens.reject(d.source, buffer.at, "expected an initially empty local Array<u8> buffer")
+            end
+            finishOwned(input)
+            return
+        end
+        if #d.actions ~= 0 or b.arity ~= 1 or borrowed[input] ~= 1 or buffer.text ~= d.parameters[1] then
+            tokens.reject(d.source, buffer.at, "borrowed bytes conversion must directly copy the sole Array<u8> input")
+        end
         local output = #arrays + 1
         arrays[output], byteArrays[output], growing[output] = 0, true, true
         g.resultOwner = output
@@ -950,6 +939,14 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         at = ret.left.at
         if ret.op == "forwardBytes" then
             forwardBytes(scope, ret.left, ret.right)
+        elseif ret.op == "forwardWords" then
+            local input, other = ret.arguments[1], ret.right
+            forwardWords(scope, ret.left, {
+                {left = input, right = input, op = ""},
+                {left = other, right = other, op = ""}
+            })
+        elseif ret.structItems then
+            finishStruct(scope, ret.structItems)
         elseif ret.op == "publish" then
             assert(d.arrayResult == "bytes")
             publish(ret)
@@ -985,7 +982,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     if #d.body > 0 then
         finishBody(1)
     elseif not done then
-        tokens.reject(d.source, d.first, "expected an optional bytes return on every path")
+        tokens.reject(d.source, d.first, "expected a return on every path")
     end
     if d.arrayResult == "bytes" and not g.resultOwner and not hasForward then
         tokens.reject(d.source, d.first, "expected a present return of an owned immutable bytes value")
@@ -997,25 +994,5 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         g.immutable = immutable
     end
 
-    -- Define each exact integer once in the entry block. It dominates
-    -- every use, even when the first mention was in a conditional arm.
-    -- The allocator rematerializes literals without reserving a home.
-    local count = #constants
-    if count == 0 then
-        return g
-    end
-    for i = #b.operations, 1, -1 do
-        b.operations[i + count] = b.operations[i]
-        b.numbers[i + count], b.positions[i + count], b.names[i + count] = b.numbers[i], b.positions[i], b.names[i]
-    end
-    for i, n in ipairs(constants) do
-        b.operations[i] = {kind = ir.CONSTANT, result = assert(literals[n]), x = 0, y = 0}
-        b.numbers[i], b.positions[i], b.names[i] = n, offsets[i], ""
-    end
-    b.blocks[1].count += count
-    for i = 2, #b.blocks do
-        b.blocks[i].first += count
-    end
-
-    return g
+    return graphbuilder.finish(g, constants, offsets, literals)
 end

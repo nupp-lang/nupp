@@ -1,6 +1,7 @@
 -- Read-only compiler cache. The only host boundary here is the bootstrap
 -- file mapping ABI. A reader owns its mapping until the import returns.
 import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.bounds
 import compiler.edit.fieldreader
 
@@ -121,12 +122,12 @@ export function snapshot(c: Cache): string
     table.sort(sorted)
     for i, key in ipairs(sorted) do
         local code = assert(c.entries[key])
-        rows[i] = key .. binary.words({offset, #code}) .. binary.digest(key .. code)
+        rows[i] = key .. packedfields.words({offset, #code}) .. binary.digest(key .. code)
         pool[i] = code
         offset += #code
     end
 
-    return MAGIC .. binary.words({0, #rows, ROW, offset}) .. table.concat(rows) .. table.concat(pool)
+    return MAGIC .. packedfields.words({0, #rows, ROW, offset}) .. table.concat(rows) .. table.concat(pool)
 end
 
 local function read(v: View, at: integer, count: integer): string

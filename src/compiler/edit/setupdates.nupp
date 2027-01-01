@@ -1,0 +1,113 @@
+-- Construct fresh word arrays for edits to canonical dense sets.
+import compiler.edit.valuewords
+
+export function add(s: valuewords.Set, v: integer): valuewords.Set
+    assert(v >= 0)
+    local out: {integer} = {}
+    local at = v >> 6
+    local mask = 1 << (v & 63)
+    local n = #s
+    local size = n
+    if at >= size then
+        size = at + 1
+    end
+    local i: integer = 0
+    while i < size do
+        local word: integer = 0
+        if i < n then
+            word = s[i + 1]
+        end
+        if i == at then
+            word = word | mask
+        end
+        out[#out + 1] = word
+        i += 1
+    end
+
+    return out
+end
+
+export function remove(s: valuewords.Set, v: integer): valuewords.Set
+    assert(v >= 0)
+    local out: {integer} = {}
+    local at = v >> 6
+    local mask = -1 ~ (1 << (v & 63))
+    local n = #s
+    local final = n - 1
+    if at == final then
+        local original = s[at + 1]
+        local word = original & mask
+        if word == 0 then
+            n -= 1
+            local tail: integer = n - 1
+            while tail >= 0 do
+                local last = s[tail + 1]
+                if last == 0 then
+                    n -= 1
+                    tail -= 1
+                else
+                    tail = -1
+                end
+            end
+        end
+    end
+    local i: integer = 0
+    while i < n do
+        local word = s[i + 1]
+        if i == at then
+            word = word & mask
+        end
+        out[#out + 1] = word
+        i += 1
+    end
+
+    return out
+end
+
+export function union(a: valuewords.Set, b: valuewords.Set): valuewords.Set
+    local out: {integer} = {}
+    local left = #a
+    local right = #b
+    local n = left
+    if right > n then
+        n = right
+    end
+    local i: integer = 0
+    while i < n do
+        local word: integer = 0
+        if i < left then
+            word = a[i + 1]
+        end
+        if i < right then
+            local other = b[i + 1]
+            word = word | other
+        end
+        out[#out + 1] = word
+        i += 1
+    end
+
+    return out
+end
+
+export function difference(a: valuewords.Set, b: valuewords.Set): valuewords.Set
+    local out: {integer} = {}
+    local left = #a
+    local right = #b
+    local i: integer = 0
+    while i < left do
+        local word = a[i + 1]
+        if i < right then
+            local other = b[i + 1]
+            word = word & (-1 ~ other)
+        end
+        if word ~= 0 then
+            while #out < i do
+                out[#out + 1] = 0
+            end
+            out[#out + 1] = word
+        end
+        i += 1
+    end
+
+    return out
+end

@@ -21,11 +21,13 @@ export type Instruction = {
     result: integer,
     immediate: integer?,
     returnTag: integer?,
+    aliasOwner: integer?,
     scanOptional: boolean?,
     field: integer?,
     name: string,
     owner: integer,
     secondOwner: integer?,
+    thirdOwner: integer?,
     site: integer,
     edge: integer,
     after: valuewords.Set
@@ -41,8 +43,20 @@ export function scalarCall(kind: integer): boolean
     return kind == ir.CALL or kind == flow.PAIR_CALL or kind == flow.RESULT_CALL
 end
 
+export function arrayProducer(kind: integer): boolean
+    return kind == flow.ARRAY_PRODUCER or kind == flow.WORD_PRODUCER or kind == flow.WORD_UPDATE
+end
+
 export function resultCall(kind: integer): boolean
-    return kind == flow.RESULT_CALL or kind == flow.ARRAY_PRODUCER
+    return kind == flow.RESULT_CALL or arrayProducer(kind)
+end
+
+export function arrayTest(kind: integer): boolean
+    return kind == flow.WORD_TEST or kind == flow.SET_TEST
+end
+
+export function forwardWords(kind: integer): boolean
+    return kind == flow.FORWARD_UPDATE or kind == flow.FORWARD_WORDS
 end
 
 export function arrayCall(kind: integer): boolean
@@ -50,11 +64,14 @@ export function arrayCall(kind: integer): boolean
         or kind == flow.VIEW
         or kind == flow.BYTE_CALL
         or kind == flow.BUFFER_CALL
-        or kind == flow.ARRAY_PRODUCER
+        or arrayProducer(kind)
+        or arrayTest(kind)
+        or forwardWords(kind)
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
         or kind == flow.DECODE
         or kind == flow.FORWARD_BYTES
+        or kind == flow.STRUCT_CALL
 end
 
 export function frameRead(kind: integer): boolean
@@ -148,18 +165,33 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if k == flow.BUFFER_CALL or k == flow.ARRAY_PRODUCER then
-                        -- Both operands name array owners, never SSA values.
-                        ins.secondOwner, ins.x = op.x, -1
+                    if arrayTest(k) or forwardWords(k) then
+                        -- Descriptors have owner slots. Only a scalar second
+                        -- argument belongs in the register allocator.
+                        ins.owner, ins.x, ins.y = op.x, -1, -1
+                        if k == flow.SET_TEST or k == flow.FORWARD_WORDS then
+                            ins.secondOwner = op.y
+                        else
+                            ins.x = op.y
+                        end
+                    elseif k == flow.BUFFER_CALL or arrayProducer(k) then
+                        -- Keep owner IDs out of SSA liveness. Only an update
+                        -- uses a scalar in the second argument register.
+                        ins.secondOwner, ins.x, ins.y = op.x, -1, -1
+                        if k == flow.WORD_PRODUCER then
+                            ins.thirdOwner = op.y
+                        elseif k == flow.WORD_UPDATE then
+                            ins.x = op.y
+                        end
                     elseif k == flow.DECODE then
                         -- The destination is an owner. The live scalar inputs
                         -- are the offset and the original byte span length.
                         ins.secondOwner, ins.y, ins.scanOptional = op.y, 1, true
                     elseif k == flow.SCAN_RANGE then
                         ins.x, ins.y = op.y, 1
-                    elseif k == flow.FORWARD_BYTES then
-                        -- The return goes through the shared frame. Only the
-                        -- offset and saved span length are scalar inputs.
+                    elseif k == flow.FORWARD_BYTES or k == flow.STRUCT_CALL then
+                        -- Only the offset and saved span length are scalar inputs.
+                        assert(op.y == -1)
                         ins.y = 1
                     elseif k == flow.SCAN then
                         -- The IR uses y as a result tag. Both calls consume
@@ -180,6 +212,9 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.x = op.x
                 elseif k == ir.RETURN then
                     ins.x, ins.returnTag = op.x, op.y
+                    if g.aliasResult then
+                        ins.aliasOwner = b.numbers[i]
+                    end
                 else
                     assert(k == control.JUMP)
                     ins.edge = op.y + 1
@@ -283,14 +318,26 @@ export function listing(f: Function): string
                 ) .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN_RANGE then
                 s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
+            elseif ins.kind == flow.STRUCT_CALL then
+                s ..= "call.struct " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.FORWARD_BYTES then
                 s = "return.bytes " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN then
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
             elseif resultCall(ins.kind) then
-                local input = ins.kind == flow.ARRAY_PRODUCER and "array" .. tostring(ins.secondOwner) or x
+                local input = arrayProducer(ins.kind) and "array" .. tostring(ins.secondOwner) or x
+                if ins.kind == flow.WORD_PRODUCER then
+                    input ..= ", array" .. tostring(ins.thirdOwner)
+                elseif ins.kind == flow.WORD_UPDATE then
+                    input ..= ", " .. x
+                end
                 s ..= "call.array " .. ins.name .. "(" .. input .. ") -> array" .. tostring(ins.owner)
+            elseif arrayTest(ins.kind) or forwardWords(ins.kind) then
+                local other = ins.secondOwner and "array" .. tostring(ins.secondOwner) or x
+                s = (
+                    forwardWords(ins.kind) and "return.array " or s .. "test "
+                ) .. ins.name .. "(array" .. tostring(ins.owner) .. ", " .. other .. ")"
             elseif ins.kind == flow.BUFFER_CALL then
                 s ..= "call.buffers " .. ins.name .. "(array" .. tostring(
                     ins.owner
@@ -323,6 +370,8 @@ export function listing(f: Function): string
                 s ..= ins.kind == flow.UNPACK and "unpack" or "presence"
             elseif ins.kind == flow.SECOND then
                 s = "second " .. x
+            elseif ins.kind == ir.RETURN and ins.aliasOwner then
+                s = "return.alias array" .. tostring(ins.aliasOwner) .. ", " .. x
             elseif ins.kind == ir.RETURN then
                 local tag = ins.returnTag
                 s = tag == ir.ABSENT and "return nil" or (tag == ir.PRESENT and "return present " or "return ") .. x

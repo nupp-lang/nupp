@@ -43,7 +43,22 @@ export const ARRAY_PRODUCER: integer = 95
 export const DECODE: integer = 96
 -- Return the callee's complete optional byte result and cursor.
 export const FORWARD_BYTES: integer = 97
+-- First input is a word array. The second is another array owner for
+-- WORD_PRODUCER or an SSA scalar for WORD_UPDATE.
+export const WORD_PRODUCER: integer = 98
 export const YIELD: integer = 99
+export const WORD_UPDATE: integer = 100
+export const STRUCT_CALL: integer = 101
+export const WORD_TEST: integer = 102
+export const SET_TEST: integer = 103
+-- Transfer the caller's output descriptor directly to a fresh producer.
+export const FORWARD_UPDATE: integer = 104
+export const FORWARD_WORDS: integer = 105
+
+export function wordProducer(kind: integer): boolean
+    return kind == WORD_PRODUCER or kind == WORD_UPDATE
+end
+
 export const MAX_VALUES: integer = 32
 export const MAX_FIELDS: integer = 24
 
