@@ -14,11 +14,17 @@ import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.tokens
+import compiler.edit.widecall
 
 local type Scope = lexicalscope.Scope
 const fork = lexicalscope.fork
 
-export function lower(d: source.Declaration, leaves: ir.Signatures?, structures: {[string]: {string}}?): control.Graph
+export function lower(
+    d: source.Declaration,
+    leaves: ir.Signatures?,
+    structures: {[string]: {string}}?,
+    masks: {[string]: integer}?
+): control.Graph
     local g, lengthWord = graphbuilder.start(d)
     local b = g.body
     local recordWidths, recordFields = d.recordWidths, d.recordFields
@@ -434,13 +440,37 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
                 s.order[#s.order + 1], s.values[extra.text] = extra.text, second
             elseif a.byteCall then
                 local target = assert(callee)
+                local arity = leaves and leaves[target.text]
+                if arity and arity >= 2 and arity <= 4 then
+                    if bound(s, target.text) then
+                        tokens.reject(d.source, target.at, "cannot call a local value")
+                    end
+                    local result = widecall.lower(g, d.source, constants, a, arity, masks, booleans, function(
+                        arg: infix.Expression
+                    ): integer
+                        return evaluate(s, arg)
+                    end)
+                    s.order[#s.order + 1], s.values[key] = key, result
+                    return
+                end
+                if #a.args ~= 2 or arity and arity ~= control.BYTE_CALL and arity ~= control.BUFFER_CALL then
+                    tokens.reject(d.source, target.at, "expected a scalar frame or byte writer matching the arguments")
+                end
+                if e.left.index or e.left.widenByte or not statements.arrayName(e) then
+                    tokens.reject(d.source, e.left.at, "expected a mutable Array<u8> argument")
+                end
                 local owner = array(s, e.left.text, e.left.at)
                 if not byteArrays[owner] or immutable[owner] then
                     tokens.reject(d.source, e.left.at, "expected a mutable Array<u8> argument")
                 end
                 local second = a.args[2]
-                local name = statements.arrayName(second)
-                local fields = name and s.arrays[name]
+                local fields: integer? = nil
+                if not second.left.index and not second.left.widenByte then
+                    local name = statements.arrayName(second)
+                    if name then
+                        fields = s.arrays[name]
+                    end
+                end
                 if leaves and (leaves[target.text] == control.BUFFER_CALL) ~= (fields ~= nil) then
                     local expected = fields and "i64" or "Array<i64>"
                     tokens.reject(d.source, second.left.at, "expected " .. expected .. " as the second argument")

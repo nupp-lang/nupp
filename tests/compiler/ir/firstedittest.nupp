@@ -16,6 +16,7 @@ import tests.compiler.ir.wordpredicates
 import tests.compiler.ir.wordguards
 import tests.compiler.ir.setsharing
 import tests.compiler.ir.widegraph
+import tests.compiler.ir.widecalls
 import tests.compiler.ir.widespills
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
@@ -1222,6 +1223,7 @@ M.fieldInputOutput = fieldio.adoption
 M.packedFields = packedfields.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
+M.wideCalls = widecalls.adoption
 M.wideSpills = widespills.spills
 M.lexemeBoundaries = lexemes.boundaries
 M.sourceLocations = locationcases.adoption

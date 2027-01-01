@@ -334,9 +334,9 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += ins.site > 0 and (arm and 12 or 10) or (arm and 4 or 3)
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
                 size += arm and 8 or 5
-            elseif ins.kind == machine.RANGE_OFFSET then
+            elseif ins.kind == machine.RANGE_OFFSET or ins.kind == flow.CALL_INPUT then
                 size += arm and 4 or 3
-            elseif machine.arrayCall(ins.kind) or ins.kind == flow.PAIR_CALL or ins.kind == flow.RESULT_CALL then
+            elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) and ins.kind ~= ir.CALL then
                 -- Argument setup, call, frame reload, status test and branch.
                 size += arm and (machine.scalarCall(ins.kind) and 20 or 24)
                     or (ins.kind == flow.RESULT_CALL and ins.x < 0 and 19 or 22)
@@ -561,8 +561,12 @@ export function encode(
                 guard(ins, bounds and task.BOUNDS or task.ASSERTION, ins.name, not bounds)
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 put(recordField(arm, ins, step))
-            elseif ins.kind == machine.RANGE_OFFSET then
-                put(moveRegister(arm, register(arm, step.left), arm and 3 or 1))
+            elseif ins.kind == machine.RANGE_OFFSET or ins.kind == flow.CALL_INPUT then
+                -- x3/x4 and rcx/rdi are outside both allocators. On x64
+                -- the final fourth register r9 can still hold a live input.
+                local fourth = ins.argument == 4
+                local reg = arm and (fourth and 4 or 3) or (fourth and 7 or 1)
+                put(moveRegister(arm, register(arm, step.left), reg))
             elseif ins.kind == flow.PUSH then
                 runtime = true
                 tests += 1
@@ -574,7 +578,10 @@ export function encode(
                 if machine.arrayCall(ins.kind) then
                     arrayArguments(ins, step)
                 elseif not arm and ins.x >= 0 then
-                    put(byte(0x48, 0x89, 0xc7))
+                    if ins.kind == flow.SCALAR_CALL and ins.arity == 4 then
+                        put(moveRegister(false, 7, 9))
+                    end
+                    put(moveRegister(false, 0, 7))
                 end
                 patch(0, "", false, ins.name)
                 put(stack(arm, p.words, 2, true))

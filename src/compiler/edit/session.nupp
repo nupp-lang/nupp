@@ -261,14 +261,15 @@ local function summary(
             elseif a.byteCall then
                 local scalar = known[name] == 2 and masks[name] == callabi.FIRST_BYTE_ARRAY
                 local buffers = known[name] == control.BUFFER_CALL and masks[name] == callabi.BUFFER_ARRAYS
-                if d.suspended or not synchronous or not (scalar or buffers) then
+                local values = known[name] == #a.args and (masks[name] or 0) & 255 == 0
+                if d.suspended or not synchronous or not (values or #a.args == 2 and (scalar or buffers)) then
                     tokens.reject(
                         d.source,
                         callee.at,
-                        "expected a synchronous byte writer taking i64 or Array<i64> in " .. name
+                        "expected a synchronous scalar helper or byte writer in " .. name
                     )
                 end
-                growth = true
+                growth = growth or scalar or buffers
             elseif a.unpack then
                 if d.suspended or not synchronous or known[name] ~= control.PAIR or masks[name] ~= 0 then
                     tokens.reject(d.source, callee.at, "expected a synchronous unary i64 pair helper " .. name)
@@ -550,13 +551,18 @@ local function needsProofs(d: source.Declaration): boolean
     return false
 end
 
-local function callees(d: source.Declaration, known: ir.Signatures): ir.Signatures
+local function callees(d: source.Declaration, index: Index): ir.Signatures
+    local known = index.known
     local leaves: ir.Signatures = {}
     for _, action in ipairs(d.actions) do
         local callee = action.callee
         if callee then
             local signature = assert(known[callee.text])
-            leaves[callee.text] = action.byteCall and signature == 2 and control.BYTE_CALL or signature
+            leaves[callee.text] = action.byteCall
+                and signature == 2
+                and index.masks[callee.text] == callabi.FIRST_BYTE_ARRAY
+                and control.BYTE_CALL
+                or signature
         end
     end
 
@@ -586,8 +592,8 @@ local function prepare(
     if hit and saved then
         return nil, saved
     end
-    local leaves = callees(d, index.known)
-    local g = sourcegraph.lower(d, leaves, index.structures)
+    local leaves = callees(d, index)
+    local g = sourcegraph.lower(d, leaves, index.structures, index.masks)
     control.verify(g, leaves)
     local facts = bounds.analyze(g, capacity.WORK)
     local failedAt = bounds.failure(g, facts, safeCalls)
@@ -616,8 +622,8 @@ local function selectionJob(
     local calls: native.Slots = {}
     local job: selection.Job
     if d.structured then
-        local leaves = callees(d, known)
-        local graph = prepared or sourcegraph.lower(d, leaves, index.structures)
+        local leaves = callees(d, index)
+        local graph = prepared or sourcegraph.lower(d, leaves, index.structures, index.masks)
         local distances: native.Slots = {}
         for name in pairs(leaves) do
             calls[name] = assert(slots[name])
@@ -819,7 +825,7 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if trackFailure then
+            if trackFailure or signature >= 2 and assert(masks[d.name]) & 255 == 0 then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then

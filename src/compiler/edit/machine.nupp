@@ -20,6 +20,8 @@ export type Instruction = {
     y: integer,
     result: integer,
     immediate: integer?,
+    argument: integer?,
+    arity: integer?,
     returnTag: integer?,
     aliasOwner: integer?,
     scanOptional: boolean?,
@@ -40,7 +42,7 @@ export type Function = {
 }
 
 export function scalarCall(kind: integer): boolean
-    return kind == ir.CALL or kind == flow.PAIR_CALL or kind == flow.RESULT_CALL
+    return kind == ir.CALL or kind == flow.PAIR_CALL or kind == flow.RESULT_CALL or kind == flow.SCALAR_CALL
 end
 
 export function arrayProducer(kind: integer): boolean
@@ -199,9 +201,13 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         assert(op.y == 0 or op.y == 1)
                         ins.scanOptional, ins.y = op.y == 1, 1
                     end
+                elseif k == flow.CALL_INPUT then
+                    ins.x, ins.argument = op.x, op.y
                 elseif scalarCall(k) then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
-                    if k == flow.RESULT_CALL then
+                    if k == flow.SCALAR_CALL then
+                        ins.y, ins.arity = op.y, b.numbers[i]
+                    elseif k == flow.RESULT_CALL then
                         ins.owner = b.numbers[i]
                     end
                 elseif frameRead(k) then
@@ -222,6 +228,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                 local n = facts.literals[ins.y]
                 if ins.owner == 0
                     and ins.field == nil
+                    and k ~= flow.SCALAR_CALL
                     and not bitwise.contains(k)
                     and n ~= nil
                     and (
@@ -364,6 +371,10 @@ export function listing(f: Function): string
                 if ins.y >= 0 then
                     s ..= ", " .. y
                 end
+            elseif ins.kind == flow.CALL_INPUT then
+                s = "argument " .. tostring(ins.argument) .. " " .. x
+            elseif ins.kind == flow.SCALAR_CALL then
+                s ..= "call.scalar " .. ins.name .. "/" .. tostring(ins.arity) .. "(" .. x .. ", " .. y .. ")"
             elseif scalarCall(ins.kind) then
                 s ..= (ins.kind == flow.PAIR_CALL and "call.pair " or "call ") .. ins.name .. "(" .. x .. ")"
             elseif frameRead(ins.kind) then

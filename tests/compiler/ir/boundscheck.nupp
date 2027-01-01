@@ -338,6 +338,8 @@ export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Sign
     for at, op in ipairs(b.operations) do
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
+        elseif op.kind == flow.SCALAR_CALL then
+            leaves[b.names[at]] = b.numbers[at]
         elseif op.kind == flow.WORD_PRODUCER or op.kind == flow.FORWARD_WORDS then
             leaves[b.names[at]] = control.WORD_PRODUCER
         elseif op.kind == flow.WORD_UPDATE or op.kind == flow.FORWARD_UPDATE then

@@ -3,6 +3,7 @@
 import compiler.edit.arrayabi
 import compiler.edit.coloring
 import compiler.edit.recovery
+import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.valuewords
@@ -164,7 +165,11 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
         elseif ins.x >= 0 then
             left = operand(ins.x, A)
         end
-        if ins.y >= 0 and ins.immediate == nil then
+        if ins.kind == flow.SCALAR_CALL then
+            -- Finish reading all homes before the call setup can reuse r9.
+            right = B
+            move(p, moves, source(f, p, ins.y), B)
+        elseif ins.y >= 0 and ins.immediate == nil then
             right = operand(ins.y, B)
         end
         if ins.result >= 0 then

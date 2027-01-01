@@ -86,6 +86,7 @@ export type Wait = {
 export type Graph = {
     slot: integer?,
     boolMask: integer?,
+    callMasks: {[string]: integer}?,
     boolResult: boolean?,
     byteMask: integer?,
     byteArrays: {[integer]: boolean}?,
@@ -460,6 +461,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             bound = valueset.add(bound, v)
         end
         assert(block.first == cursor and block.count > 0)
+        local staged: integer = 0
         for j = 1, block.count do
             cursor += 1
             local op = b.operations[cursor]
@@ -475,6 +477,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     or k == flow.FORWARD_WORDS
                 )
             )
+            if staged > 0 then
+                assert(k == flow.CALL_INPUT or k == flow.SCALAR_CALL, "interrupted scalar call")
+            end
             local produces = not last
             if g.span then
                 -- A fixed local passed by address may expose only its length.
@@ -754,6 +759,26 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     or previous == flow.PRESENCE
                     or previous == flow.ARRAY_PRODUCER and immutable[b.numbers[cursor - 1]]
                 )
+            elseif k == flow.CALL_INPUT then
+                assert(staged < 2 and op.y == staged + 3 and v == -1 and b.numbers[cursor] == 0)
+                staged += 1
+                produces = false
+            elseif k == flow.SCALAR_CALL then
+                local name = b.names[cursor]
+                local arity = b.numbers[cursor]
+                assert(not g.waits and arity == staged + 2 and leaves[name] == arity)
+                local mask = assert(assert(g.callMasks)[name])
+                assert(mask >= 0 and mask >> arity == 0)
+                for arg = 1, arity do
+                    local id = arg == 1 and op.x or arg == 2 and op.y or b.operations[cursor - arity + arg - 1].x
+                    if mask & (1 << (arg - 1)) ~= 0 then
+                        assert(id >= 0 and id < b.arity and boolMask & (1 << id) ~= 0)
+                        need = valueset.add(need, id)
+                    else
+                        use(id)
+                    end
+                end
+                staged, calls = 0, true
             elseif k == ir.CALL then
                 use(op.x)
                 assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")

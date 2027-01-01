@@ -118,27 +118,45 @@ export function arrayName(e: Expression): string?
     return nil
 end
 
+local function callOperand(c: Cursor): Expression
+    local booleans = c.booleans
+    if booleans and booleans[c.token.text] then
+        local flag = advance(c)
+        if c.token.text ~= "," and c.token.text ~= ")" then
+            reject(c.source, flag.at, "expected a direct boolean call argument")
+        end
+        return {left = flag, right = flag, op = ""}
+    end
+
+    return expression(c)
+end
+
 local function callArguments(c: Cursor, action: Action): nil
-    local argument = expression(c)
+    local argument = callOperand(c)
     action.args[1] = argument
     if take(c, ",") then
-        if action.kind ~= "bind" or not arrayName(argument) then
-            reject(c.source, argument.left.at, "expected a byte array name as the first argument")
+        if action.kind ~= "bind" then
+            reject(c.source, argument.left.at, "multiple call arguments require a local binding")
         end
-        action.scan = argument.left.text == c.byteSpan or nil
+        local span = not argument.left.index and not argument.left.widenByte and arrayName(argument)
+        action.scan = span ~= nil and span == c.byteSpan or nil
         if action.unpack and not action.scan then
             reject(c.source, argument.left.at, "expected the borrowed byte span in a two-argument pair call")
         end
         action.byteCall = not action.scan or nil
-        action.args[2] = expression(c)
+        action.args[2] = callOperand(c)
         if action.scan and take(c, ",") then
-            action.args[3] = expression(c)
+            action.args[3] = callOperand(c)
             if action.unpack then
                 local output = action.args[2]
                 if not arrayName(output) or output.left.index or output.left.widenByte then
                     reject(c.source, output.left.at, "expected an Array<u8> destination name")
                 end
                 action.decode = true
+            end
+        elseif not action.scan then
+            while #action.args < 4 and take(c, ",") do
+                action.args[#action.args + 1] = callOperand(c)
             end
         end
     end

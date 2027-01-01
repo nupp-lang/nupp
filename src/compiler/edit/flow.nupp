@@ -54,6 +54,9 @@ export const SET_TEST: integer = 103
 -- Transfer the caller's output descriptor directly to a fresh producer.
 export const FORWARD_UPDATE: integer = 104
 export const FORWARD_WORDS: integer = 105
+-- Stage arguments three and four only after all operands have been evaluated.
+export const CALL_INPUT: integer = 106
+export const SCALAR_CALL: integer = 107
 
 export function wordProducer(kind: integer): boolean
     return kind == WORD_PRODUCER or kind == WORD_UPDATE

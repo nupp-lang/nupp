@@ -1,0 +1,68 @@
+-- Resolve typed frame operands before placing the extra argument words.
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.graphbuilder
+import compiler.edit.infix
+import compiler.edit.ir
+import compiler.edit.statements
+import compiler.edit.tokens
+
+export function lower(
+    g: control.Graph,
+    text: string,
+    constants: {integer},
+    action: statements.Action,
+    arity: integer,
+    masks: {[string]: integer}?,
+    booleans: {[string]: integer},
+    evaluate: function(infix.Expression): integer
+): integer
+    local target = assert(action.callee)
+    local mask = (masks and masks[target.text]) or 0
+    if #action.args ~= arity or mask & 255 ~= 0 then
+        tokens.reject(text, target.at, "expected a scalar frame matching the call arguments")
+    end
+    local boolMask = mask >> 8
+    if boolMask >> arity ~= 0 then
+        tokens.reject(text, target.at, "boolean call mask exceeds the argument count")
+    end
+    local words: {integer} = {}
+    for i, argument in ipairs(action.args) do
+        if boolMask & (1 << (i - 1)) ~= 0 then
+            local name = statements.arrayName(argument)
+            local word: integer? = nil
+            if name and not argument.left.index and not argument.left.widenByte then
+                word = booleans[name]
+            end
+            if word == nil then
+                tokens.reject(text, argument.left.at, "expected a direct boolean parameter")
+            end
+            words[i] = word
+        else
+            words[i] = evaluate(argument)
+        end
+    end
+
+    local b = g.body
+    for i = 3, arity do
+        graphbuilder.emit(b, text, #constants, flow.CALL_INPUT, words[i], i, "", target.at, -1)
+        b.numbers[#b.operations] = 0
+    end
+    local result = graphbuilder.emit(
+        b,
+        text,
+        #constants,
+        flow.SCALAR_CALL,
+        words[1],
+        words[2],
+        target.text,
+        target.at,
+        ir.I64
+    )
+    b.numbers[#b.operations] = arity
+    local callMasks: {[string]: integer} = g.callMasks or {}
+    callMasks[target.text] = boolMask
+    g.callMasks = callMasks
+
+    return result
+end

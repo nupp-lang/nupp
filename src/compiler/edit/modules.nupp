@@ -284,12 +284,14 @@ local function bind(
             end
         end
         if action and action.byteCall then
-            if not bytes[action.args[1].left.text] then
-                tokens.reject(d.source, action.args[1].left.at, "expected an Array<u8> argument")
-            end
-            local second = statements.arrayName(action.args[2])
-            if second and (bytes[second] or d.byteSpan and second == d.parameters[1]) then
-                tokens.reject(d.source, action.args[2].left.at, "expected an i64 or Array<i64> argument")
+            local first = action.args[1]
+            local input = not first.left.index and not first.left.widenByte and statements.arrayName(first)
+            if input and bytes[input] then
+                local second = action.args[2]
+                local buffer = not second.left.index and not second.left.widenByte and statements.arrayName(second)
+                if buffer and (bytes[buffer] or d.byteSpan and buffer == d.parameters[1]) then
+                    tokens.reject(d.source, second.left.at, "expected an i64 or Array<i64> argument")
+                end
             end
         end
         local generic = names.generics[t.text]
