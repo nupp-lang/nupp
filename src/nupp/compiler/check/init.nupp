@@ -85,6 +85,7 @@ import nupp.compiler.check.publish
 import nupp.compiler.check.expr
 import nupp.compiler.check.state
 import nupp.compiler.types.generics
+import nupp.compiler.check.errorresults
 
 local type View = syntaxview.View
 
@@ -2423,14 +2424,14 @@ export function check(
         return "plain"
     end
 
-    local function checkPackDiscard(pack, first, at)
+    local function discardsOwner(pack, first, at)
         if not pack then
             return false
         end
         local discarded = false
         if pack.alternatives then
             for _, arm in ipairs(syntaxreads.items(view, pack.alternatives)) do
-                discarded = checkPackDiscard(arm, first, at) or discarded
+                discarded = discardsOwner(arm, first, at) or discarded
             end
             return discarded
         end
@@ -2453,6 +2454,16 @@ export function check(
         end
 
         return discarded
+    end
+
+    --- Holds the results from `first` on, which nothing takes, to what may be left
+    --- behind: no owner, and no error.
+    local function checkPackDiscard(pack, first, at)
+        if pack and at then
+            errorresults.refuseDropped(c, pack, first, at)
+        end
+
+        return discardsOwner(pack, first, at)
     end
 
     local function inferListPack(exprs, paramModes, destinationFor)

@@ -438,8 +438,10 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 if records[owner] then
                     assert(at > lastRecordUse and at > sourceBlock.first and at < last)
                     lastRecordUse = at
-                    local expected = managed[owner] and flow.MANAGED_CALL or flow.RESULT_CALL
-                    assert(ins.kind == expected and ins.x >= 0 and not (g.byteArrays and g.byteArrays[owner]))
+                    local layout = managed[owner]
+                    local expected = layout and layout.child ~= 0 and flow.MANAGED_CALL or flow.RESULT_CALL
+                    assert(ins.kind == expected and not (g.byteArrays and g.byteArrays[owner]))
+                    assert((ins.x == -1) == (layout ~= nil and layout.child == 0))
                     assert(assert(g.recordInputs)[ins.name] == records[owner])
                 end
                 if ins.kind == flow.WORD_PRODUCER then

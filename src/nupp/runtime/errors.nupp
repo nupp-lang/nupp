@@ -1,0 +1,164 @@
+--[[
+Typed errors (specs/todo/language/error-handling.md).
+
+A function that can fail in a way its caller should handle returns an `Error` as its
+last result. `Error` and `ErrorChain` are root names: a file that declares no type of
+the name, and imports none, means these, with nothing to import
+(nupp.compiler.check.editioncollections).
+
+A record becomes an error by writing `is Error`. It inherits the `error` constant,
+which is what tells an error from any other record with a `__tostring`, and the
+`cause` field, and it overrides `message` alone.
+
+`Panic` is the third root name. It is what a failure no caller handles arrives as at
+the boundary that stops it: a broken invariant, a failed `assert`, a call of `error`.
+`panicked` makes one of whatever was raised, and `contain` is the one place that
+catches: a task or worker boundary, the test runner and `assert.raises` are built on
+it, and nothing else may call it.
+]]
+import nupp.internal.metatable
+
+--- A failure a correct program has to handle: a missing file, malformed input, a
+--- refused connection. Errors compare by identity and carry no traceback.
+export interface Error
+    --- What makes a record an error. Every record that writes `is Error` has it.
+    error: true = true
+
+    --- The name of the record, which is its text until it overrides `message`.
+    typename: string = types.nameof(self)
+
+    --- The error this one wraps, if any.
+    cause: Error?
+
+    --- This error's own text, without its causes. Records override this.
+    message: function(self): string
+
+    --- The whole chain: `ConfigError: NotFound: app.toml`.
+    __tostring: function(self): string
+
+    --- This error, then each cause in turn.
+    chain: function(self): ErrorChain
+
+    --- The first error in the chain that is a `kind`, or nil.
+    find: function<E is Error>(self, kind: Type<E>): E?
+end
+
+--- What a loop over an error's chain steps: the outermost error first, the innermost
+--- last.
+export record ErrorChain
+    --- The error the next step gives.
+    next: Error?
+end
+
+function ErrorChain.__iter(self): ErrorChain
+    return self
+end
+
+function ErrorChain.__next(self): Error?
+    local current = self.next
+    if current then
+        self.next = current.cause
+    end
+
+    return current
+end
+
+@default
+function Error.message(self): string
+    return self.typename
+end
+
+@default
+function Error.__tostring(self): string
+    local cause = self.cause
+    if cause then
+        return self:message() .. ": " .. tostring(cause)
+    end
+
+    return self:message()
+end
+
+@default
+function Error.chain(self): ErrorChain
+    return ErrorChain(next = self)
+end
+
+@default
+function Error.find<E is Error>(self, kind: Type<E>): E?
+    -- A record's declaration is what its instances are stamped with, so the chain is
+    -- searched by identity and a generic `E` needs no test of its own.
+    local wanted: any = kind
+    for current in self:chain() do
+        if metatable.get(current) == wanted then
+            return current as any as E
+        end
+    end
+
+    return nil
+end
+
+--- Why a panic happened: a failed `assert`, an index out of bounds, arithmetic that
+--- overflowed, a conversion that lost its value, a refused admission, a call of
+--- `error`, or a task that was cancelled.
+export type PanicKind = "assert" | "bounds" | "overflow" | "conversion" | "admission" | "error" | "cancelled"
+
+--- A failure nothing handled, as the boundary that stopped it returns it. Its
+--- `cause` is the error that was raised, when one was.
+export record Panic is Error
+    --- Why it happened.
+    kind: PanicKind
+
+    --- What was raised, as text. Empty when `cause` says it.
+    text: string
+
+    --- Where it was raised, and the calls that led there.
+    traceback: string
+end
+
+@override
+function Panic.message(self): string
+    if self.text == "" then
+        return "panic: " .. self.kind
+    end
+
+    return "panic: " .. self.kind .. ": " .. self.text
+end
+
+--- The panic a raised value arrives as. A panic stays the one it is, an error
+--- becomes the panic's cause, and anything else becomes its text.
+---
+--- @param raised what was raised
+--- @param traceback where it was raised
+--- @param kind why, when the boundary knows better than `"error"`
+--- @return the panic
+export function panicked(raised: any, traceback: string, kind: PanicKind?): Panic
+    local why: PanicKind = kind or "error"
+    if metatable.get(raised) == Panic then
+        return raised as Panic
+    end
+
+    if type(raised) == "table" and (raised as {[string]: any}).error == true then
+        return Panic(kind = why, text = "", traceback = traceback, cause = raised as Error)
+    end
+
+    return Panic(kind = why, text = tostring(raised), traceback = traceback)
+end
+
+--- Runs `body` and answers the panic that ended it, or nil when it returned. This
+--- is the catch every boundary shares.
+---
+--- @param body what to run
+--- @return the panic, if `body` did not return
+export function contain(body: function(): any): Panic?
+    local where = ""
+    local ok, raised = xpcall(body, function(problem: any): any
+        where = debug.traceback("", 2) as string
+
+        return problem
+    end)
+    if ok then
+        return nil
+    end
+
+    return panicked(raised, where)
+end

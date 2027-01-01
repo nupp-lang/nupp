@@ -63,6 +63,9 @@ export function arrayOp(ctx: Context, kind: integer, owner: integer, x: integer,
             tokens.reject(ctx.text, at, "cannot mutate a read-only byte span")
         end
     end
+    if kind == flow.POP and ctx.byteArrays[owner] then
+        tokens.reject(ctx.text, at, "pop requires an Array<i64>")
+    end
     if ctx.immutable[owner]
         and (kind == flow.INIT or kind == flow.STORE or kind == flow.PUSH or kind == flow.CLEAR)
     then
@@ -339,12 +342,15 @@ export function constructor(
     local target, record = assert(a.callee), assert(a.recordResult)
     local expected = recordInputs and recordInputs[target.text]
     local managed = a.managedResult
-    local signature = managed and control.MANAGED_RESULT or control.RECORD_RESULT
+    local signature = control.recordSignature(managed)
     if not leaves or leaves[target.text] ~= signature or expected ~= record then
         tokens.reject(ctx.text, target.at, "expected the nominal owned record producer")
     end
     recordlower.register(g, target.text, record)
-    if managed then
+    if signature == control.EMPTY_RECORD then
+        assert(#a.args == 0)
+        return {kind = flow.RESULT_CALL, x = -1, y = -1, bytes = false}
+    elseif managed then
         local child = assert(locals[a.args[1].left.text])
         assert(assert(g.ownedRecords)[child] == managed.key)
         local flag = a.args[2].left

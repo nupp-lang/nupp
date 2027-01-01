@@ -37,9 +37,9 @@ export function truncate(nodes: Nodes, count: integer): nil
     local size = #nodes.tokens
     assert(count >= 0 and count <= size)
     assert(#nodes.children == size and #nodes.first == size)
-    for i = size, count + 1, -1 do
-        table.remove(nodes.tokens, i)
-        table.remove(nodes.children, i)
-        table.remove(nodes.first, i)
+    while #nodes.tokens > count do
+        table.remove(nodes.tokens)
+        table.remove(nodes.children)
+        table.remove(nodes.first)
     end
 end

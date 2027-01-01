@@ -81,6 +81,7 @@ export type Import = {
     path: string,
     alias: Token
 }
+-- Zero child and an empty key denote a constructor with no borrowed record.
 export type Managed = {
     arrays: integer,
     maps: integer,
@@ -88,6 +89,12 @@ export type Managed = {
     child: integer,
     key: string
 }
+
+export function hiddenFields(layout: Managed): integer
+    local child = layout.child == 0 and 0 or 1 << (layout.child - 1)
+    return layout.arrays | layout.flags | child
+end
+
 export type StructItem = {
     key: Token,
     value: Token
@@ -108,6 +115,7 @@ export type Cursor = {
     booleans: {[string]: boolean}?,
     pairResult: boolean?,
     structReturn: boolean?,
+    nilResult: boolean?,
     forwardBytes: boolean?,
     forwardWords: boolean?,
     localMaps: boolean?,

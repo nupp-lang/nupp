@@ -1918,6 +1918,36 @@ proof pass can remove it after a guard on the same field. A clear
 through a local alias invalidates that proof. A map's private backing
 array is never accessible as a word array.
 
+### Postorder syntax storage
+
+The [parser](../../../../src/compiler/edit/postorder.nupp) stores a token
+ordinal, child count and first subtree row in three parallel arrays.
+Its constructor takes no arguments. It returns one allocation holding
+the record and its empty descriptors. Each array can grow independently.
+The [native probe](../../../../bench/first-edit/arrayrecords.nupp)
+counts releases for an empty record and for all three grown arrays
+plus the record on both normal return and overflow.
+
+The [capture step](../../../../bench/realmodules.nupp) translates the
+seed declarations and collection operations. Row IDs stay one-based.
+Only the subscript that reads a row subtracts one. Appending a parent
+walks the roots of the child subtrees before pushing its three columns.
+The [differential test](../../../../tests/compiler/ir/postordercases.nupp)
+compares every column with the seed after each append, failed edit and
+truncation.
+
+Truncation returns `nil`. Falling through, a bare return and an explicit
+`return nil` all finish the task without a result. The task ABI clears
+the output word. Source callers cannot consume that word as an integer.
+Changing a result to `nil` invalidates callers that use its value.
+
+Discarding [`pop()`](../../../../tests/compiler/ir/arraypop.nupp)
+from a word array subtracts one from a nonzero length. An empty array
+stays empty. The pass updates the target's length range and drops facts
+that could have depended on the old length through another descriptor.
+The independent verifier replays the change. Using the removed element
+as an optional value remains open.
+
 ### Integer map storage
 
 A [local keyed literal](../../../../tests/compiler/ir/maplocals.nupp)

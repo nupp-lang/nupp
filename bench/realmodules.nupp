@@ -630,6 +630,15 @@ export function read(path: string): string
         or path == "compiler.edit.signaturecommand"
     then
         return buffers(text, true, nil)
+    elseif path == "compiler.edit.postorder" then
+        -- Row IDs stay one-based. Translate only the storage index.
+        local rows = migrate(text)
+        local reads, count = rows:gsub("nodes%.first%[child%]", "nodes.first[child - 1]")
+        local writes, pushes = reads:gsub("nodes%.(%a+)%[row%] = (%a+)", "nodes.%1:push(%2)")
+        local result, pops = writes:gsub("table%.remove%(nodes%.(%a+)%)", "nodes.%1:pop()")
+        assert(count == 1 and pushes == 3 and pops == 3)
+
+        return result
     elseif path == "compiler.edit.interning" then
         -- The constructor owns a concrete hash map, never an interface.
         local fields, count = migrate(text):gsub("buckets: Map<", "buckets: HashMap<")

@@ -48,39 +48,6 @@ export function equal(a: Sources, b: Sources): boolean
     return true
 end
 
-local function sameRecordProducers(a: Scope, b: Scope): boolean
-    for name, layout in pairs(a.recordProducers) do
-        local other = b.recordProducers[name]
-        if not other
-            or other.key ~= layout.key
-            or other.width ~= layout.width
-            or (other.managed == nil) ~= (layout.managed == nil)
-        then
-            return false
-        end
-    end
-    for name in pairs(b.recordProducers) do
-        if not a.recordProducers[name] then
-            return false
-        end
-    end
-
-    return true
-end
-
-local function scope(): Scope
-    return {
-        strings = {},
-        types = {},
-        maps = {},
-        constants = {},
-        functions = {},
-        arrayProducers = {},
-        recordProducers = {},
-        generics = {}
-    }
-end
-
 -- Keep the parser's tokens for later bindings when imported constants change.
 local function bind(
     raw: source.Declaration,
@@ -373,17 +340,21 @@ local function bind(
         local record = names.recordProducers[fn]
         if record then
             local managed = record.managed
+            local empty = managed and managed.child == 0
             if not action
-                or action.kind ~= "bind"
+                or action.kind ~= (empty and "arrayCall" or "bind")
+                or empty and action.byteArray ~= nil
                 or action.scalar
                 or action.unpack
                 or action.scan
                 or action.byteView
-                or #action.args ~= (managed and 2 or 1)
+                or #action.args ~= (empty and 0 or managed and 2 or 1)
             then
                 tokens.reject(d.source, t.at, "expected an inferred local binding for the owned record")
             end
-            if managed then
+            if empty then
+                action.managedResult = managed
+            elseif managed then
                 local child, flag = action.args[1], action.args[2]
                 if statements.arrayName(child) == nil
                     or child.left.index
@@ -507,7 +478,7 @@ local function bind(
                     action.callee = call(callee, action)
                 end
                 local target = nametext.prefix(action.key.text) or ""
-                if (action.kind == "push" or action.kind == "clear") and target ~= action.key.text then
+                if statements.arrayMethod(action.kind) and target ~= action.key.text then
                     if not arrayParameter(action.key.text) then
                         tokens.reject(d.source, action.key.at, "expected an array field")
                     end
@@ -606,7 +577,7 @@ local function bind(
                     if action.recordResult then
                         ownedKeys[action.key.text] = action.recordResult
                         local managed = action.managedResult
-                        local hidden = managed and (managed.arrays | managed.flags | (1 << (managed.child - 1))) or 0
+                        local hidden = managed and tokens.hiddenFields(managed) or 0
                         for i, member in ipairs(action.fields) do
                             if hidden & (1 << (i - 1)) == 0 then
                                 local field = action.key.text .. "." .. member
@@ -664,7 +635,7 @@ local function bind(
         elseif s.op == "publish" or s.op == "digest" then
             checkConversion("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then
-            if not d.optionalResult then
+            if not d.optionalResult and not d.nilResult then
                 tokens.reject(d.source, s.left.at, "nil requires an optional result")
             end
         elseif s.op == "return" and d.textResult then
@@ -690,34 +661,10 @@ local function bind(
 end
 
 local function bindModule(path: string, text: string, syntax: source.Module, units: Cache, old: Unit?): Unit
-    local names, public = scope(), scope()
+    local names, public = constantbindings.scope(), constantbindings.scope()
     for _, item in ipairs(syntax.imports) do
         local api = assert(units[item.path]).public
-        local prefix = item.alias.text .. "."
-        for name, value in pairs(api.strings) do
-            names.strings[prefix .. name] = value
-        end
-        for name, values in pairs(api.maps) do
-            names.maps[prefix .. name] = values
-        end
-        for name, ref in pairs(api.types) do
-            names.types[prefix .. name] = ref
-        end
-        for name, value in pairs(api.constants) do
-            names.constants[prefix .. name] = value
-        end
-        for name, fn in pairs(api.functions) do
-            names.functions[prefix .. name] = fn
-        end
-        for fn, result in pairs(api.arrayProducers) do
-            names.arrayProducers[fn] = result
-        end
-        for fn, result in pairs(api.recordProducers) do
-            names.recordProducers[fn] = result
-        end
-        for name, fn in pairs(api.generics) do
-            names.generics[prefix .. name] = fn
-        end
+        constantbindings.include(names, api, item.alias.text .. ".")
     end
     layouts.resolve(path, text, syntax.layouts, names.types, public.types)
     local declarations: {source.Declaration} = {}
@@ -743,7 +690,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         visible[raw.name] = d.name
         local result = d.arrayResult
         local producer = d.pairResult and not d.optionalResult and result == "bytes" and "bytes-pair"
-            or #d.parameters == 0 and result
+            or #d.parameters == 0 and not d.recordResult and result
             or nil
         if producer then
             names.arrayProducers[d.name] = producer
@@ -779,7 +726,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
         and equal(old.public.arrayProducers, public.arrayProducers)
-        and sameRecordProducers(old.public, public)
+        and constantbindings.sameRecordProducers(old.public, public)
         and equal(old.public.generics, public.generics)
     then
         public = old.public

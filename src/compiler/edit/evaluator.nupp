@@ -1,5 +1,6 @@
 -- Test oracle over portable operations, independent of selection and layout.
 import compiler.edit.arithmetic
+import compiler.edit.arrayabi
 import compiler.edit.bitwise
 import compiler.edit.control
 import compiler.edit.flow
@@ -171,6 +172,11 @@ local function interpret(
                 else
                     values[v] = #arrays[owner]
                 end
+            elseif k == flow.POP then
+                local cells = arrays[owner]
+                if #cells > 0 then
+                    table.remove(cells)
+                end
             elseif k == flow.CLEAR then
                 local cells = arrays[owner]
                 for j = #cells, 1, -1 do
@@ -340,7 +346,10 @@ local function interpret(
                 elseif optional then
                     presence, pending = present and 1 or 0, extra
                 end
-            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
+            elseif k == flow.RESULT_CALL and not (g.ownedManaged and g.ownedManaged[owner])
+                or k == flow.ARRAY_PRODUCER
+                or flow.wordProducer(k)
+            then
                 local child = assert(assert(helpers)[b.names[i]])
                 local nullary = k == flow.RESULT_CALL and op.x == -1
                 assert(
@@ -402,7 +411,7 @@ local function interpret(
                 assert(#result == 1 and #result[1] == length and #arrays[owner] == 0)
                 assert(not key or length == child.recordSize)
                 arrays[owner], values[v], pending = result[1], length, extra
-            elseif k == flow.MANAGED_CALL then
+            elseif k == flow.MANAGED_CALL or k == flow.RESULT_CALL then
                 local name = b.names[i]
                 local child = assert(assert(helpers)[name])
                 local managed = assert(g.ownedManaged)
@@ -410,30 +419,28 @@ local function interpret(
                 local resultLayout = assert(child.managedResult)
                 local keys = assert(g.ownedRecords)
                 local widths = assert(g.ownedWidths)
-                local linked = assert(arrays[op.x])
+                local linked: Fields = {}
                 assert(keys[owner] == child.recordResult and keys[owner] == assert(g.recordInputs)[name])
-                assert(keys[op.x] == layout.key and layout.key == assert(child.recordKeys)[1])
-                assert(not managed[op.x] and not child.recordLinks and not child.recordArrays)
+                assert(not child.recordLinks and not child.recordArrays)
                 assert(layout.child == resultLayout.child and layout.key == resultLayout.key)
                 assert(
                     layout.arrays == resultLayout.arrays
                     and layout.maps == resultLayout.maps
                     and layout.flags == resultLayout.flags
                 )
-                assert(child.body.arity == 2 and child.boolMask == 2 and #linked == widths[op.x])
+                local data: {{integer}}? = nil
+                local flag: integer = 0
+                if layout.child == 0 then
+                    assert(k == flow.RESULT_CALL and op.x == -1 and op.y == -1 and child.body.arity == 0)
+                else
+                    assert(k == flow.MANAGED_CALL and not managed[op.x])
+                    assert(keys[op.x] == layout.key and layout.key == assert(child.recordKeys)[1])
+                    local payload = assert(arrays[op.x])
+                    assert(child.body.arity == 2 and child.boolMask == 2 and #payload == widths[op.x])
+                    linked[layout.child], data, flag = payload, {payload}, values[op.y + 1]
+                end
                 local result: {{integer}} = {}
-                local length, site = interpret(
-                    child,
-                    0,
-                    values[op.y + 1],
-                    leaf,
-                    {linked},
-                    helpers,
-                    nil,
-                    nil,
-                    nil,
-                    result
-                )
+                local length, site = interpret(child, 0, flag, leaf, data, helpers, nil, nil, nil, result)
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
@@ -444,20 +451,20 @@ local function interpret(
                 for field = 1, length do
                     if layout.arrays & (1 << (field - 1)) ~= 0 then
                         assert(payload[field] == 0)
-                        for offset = 1, 4 do
+                        for offset = 1, arrayabi.WORDS do
                             assert(payload[finish + offset] == 0)
                         end
-                        finish += 4
+                        finish += arrayabi.WORDS
                         fields[field] = {}
                     end
                 end
-                assert(#payload == finish and payload[layout.child] == 0)
+                assert(#payload == finish and (layout.child == 0 or payload[layout.child] == 0))
                 validateFlags(payload, layout.flags)
                 for word = finish, length + 1, -1 do
                     table.remove(payload, word)
                 end
                 arrays[owner] = payload
-                ownedChildren[owner] = {[layout.child] = linked}
+                ownedChildren[owner] = linked
                 ownedArrays[owner] = fields
                 if op.result >= 0 then
                     values[v] = length
