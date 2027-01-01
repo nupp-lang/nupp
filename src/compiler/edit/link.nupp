@@ -4,6 +4,7 @@ import compiler.edit.nameguards
 import compiler.edit.adhoc
 import compiler.edit.entrycommand
 import compiler.edit.binary
+import compiler.edit.seedclone
 import compiler.edit.seedpad
 import compiler.edit.packedfields
 import compiler.edit.flow
@@ -12,8 +13,6 @@ import compiler.edit.native
 import compiler.edit.session
 import compiler.edit.storage
 import compiler.edit.utf8scan
-
-cdef function clonefile(source: string, target: string, flags: uint32): int32
 
 local type Costs = {
     cloneMs: number,
@@ -158,7 +157,8 @@ local function patch(r: session.Revision, base: Executable, path: string, costs:
 
     -- APFS gives us a private inode and fails if the destination exists.
     -- Never truncate a leftover or a symlink at the staging path.
-    assert(clonefile(base.path, path, 0) == 0, "cannot clone development image")
+    local cloned, cloneError = seedclone.stage(base.path, path)
+    assert(cloned, cloneError)
     local checking = os.monotonic()
     costs.cloneMs = checking - cloning
     local file = assert(io.open(path, "r+b"))
