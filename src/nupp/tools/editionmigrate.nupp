@@ -5,10 +5,13 @@ A file is planned in two passes, each from the checker's types:
 
 1. Checked by edition 1, the positions it counts from 1 are moved to count from
    0. `for i = 1, #t do` becomes `for i = 0, #t - 1 do` when every use of `i` in
-   the body indexes `t` or another array; `t[#t + 1] = v` becomes the append `t[#t] = v`; a
-   constant key or position argument, `#t`, and `k + n` or `k - n` are written
-   one less; and the positions a library function reports are left alone where
-   the tool can follow them from the call to the library position they feed.
+   the body indexes `t` or another array, and otherwise the loop keeps its count
+   and each key it makes is written one less; `t[#t + 1] = v` becomes the append
+   `t[#t] = v`; a constant key or position argument, `#t`, and `k + n` or `k - n`
+   are written one less, and so is any other numeric key of an array, as
+   `t[k - 1]`, since `k` still holds what it held; and the positions a library
+   function reports are left alone where the tool can follow them from the call
+   to the library position they feed.
    A local string made from byte values and read only as bytes becomes a
    `bytes.Buffer` holding them, its byte reads, length and slices on the
    buffer's API.
@@ -335,6 +338,35 @@ end
 --- part or its map part alike.
 local function numeric(t: any): boolean
     return t ~= nil and relations.isA(types.unwrapOwnership(t), types.number)
+end
+
+--- The expressions `- 1` can follow without parentheses and still subtract from
+--- the whole of.
+const TIGHT: {
+    [string]: boolean
+} = {name = true, call = true, methodCall = true, dotIndex = true, bracketIndex = true, paren = true}
+
+--- The operators that bind at least as tightly as `-` and group from the left.
+const ARITHMETIC: {
+    [string]: boolean
+} = {["+"] = true, ["-"] = true, ["*"] = true, ["/"] = true, ["//"] = true, ["%"] = true}
+
+--- The text a key of an array is written as once the array counts from 0:
+--- what `lessOne` writes, and otherwise the key less one, for a number the
+--- tool has no reason to think moved. The key's names hold what they held in
+--- edition 1, so one less than it is the same element. Nil for a constant below
+--- 1 and for a key that is not known to be a number.
+local function oneBefore(p: any, node: any): string?
+    local moved = lessOne(p, node)
+    if moved or literal(node) ~= nil or not numeric(node.inferredType) then
+        return moved
+    end
+    local arithmetic = node.kind == "binop" and node.op ~= nil and ARITHMETIC[node.op.kind as string] == true
+    if TIGHT[node.kind as string] or arithmetic then
+        return p.text(node) .. " - 1"
+    end
+
+    return nil
 end
 
 --- Whether a name expression `node` is the global `name`, unshadowed.
@@ -682,33 +714,39 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
     -- lists, by definition.
     local listed: {[any]: boolean} = {}
 
-    -- Marks each array a loop's index keys as handled, since the index and the
-    -- array both count from 0 in edition 2. Answers whether every use of the index
-    -- is such a key. An open table is known to be a list once `moves` or that
-    -- answer says that the index counts from 0.
+    -- Answers whether every use of a loop's index keys an array. Once `moves` or
+    -- that answer says that the index counts from 0, each such key is marked as
+    -- handled, since the index and the array both count from 0 in edition 2, and
+    -- an open table it keys is known to be a list. Otherwise the index keeps its
+    -- count and each key is left to be written one less.
     local function keysOnly(body: any, definition: any, moves: boolean): boolean
         local all = true
-        local filled: {any} = {}
+        local sites: {any} = {}
         local localParents: {[any]: any} = {}
         for _, use in ipairs(usesOf(body, definition, localParents)) do
             local site = keyedIndex(use, localParents)
             if site then
-                handled[site] = true
-                if open(site.obj.inferredType) then
-                    filled[#filled + 1] = definitionOf(site.obj)
-                end
+                sites[#sites + 1] = site
             else
                 all = false
             end
         end
         if all or moves then
-            for _, table_ in ipairs(filled) do
-                listed[table_] = true
+            for _, site in ipairs(sites) do
+                handled[site] = true
+                if open(site.obj.inferredType) then
+                    listed[definitionOf(site.obj)] = true
+                end
             end
         end
 
         return all
     end
+
+    -- The counters of loops that start at 1 or above and count up, which the
+    -- tool leaves counting as they did: one is never a position from the end, so
+    -- a library position it is passed as is written one less.
+    local counters: {[any]: boolean} = {}
 
     -- The reported positions of a local the tool follows: every use a library
     -- position or a test of whether there was one.
@@ -785,20 +823,23 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
     eachNode(root, function(node: any, parent: any): nil
         if node.kind == "fornumStmt" then
             local array = lengthOf(node.stop)
-            if literal(node.start) == 1 and node.step == nil and array and node.var and node.body then
+            local from = literal(node.start)
+            local moved = false
+            if from == 1 and node.step == nil and array and node.var and node.body then
                 local arrayType = array.inferredType
                 local walks = arrayType and (positional(arrayType) or open(arrayType))
                 if walks and keysOnly(node.body, node.var.definition, false) then
                     p.replace(node.start, "0")
                     p.append(node.stop, " - 1")
                     p.rewrote(node, "loop")
-                else
-                    p.flag(
-                        node,
-                        "loop",
-                        ("`%s` is used other than as an index of `%s`"):format(node.var.text, p.text(array))
-                    )
+                    moved = true
+                elseif open(arrayType) and definitionOf(array) then
+                    -- Walked by its length, so a list, whatever else the counter does.
+                    listed[definitionOf(array)] = true
                 end
+            end
+            if not moved and from ~= nil and from >= 1 and node.step == nil and node.var and node.var.definition then
+                counters[node.var.definition] = true
             end
         elseif node.kind == "forinStmt" then
             local call = node.exprs and #node.exprs == 1 and node.exprs[1] or nil
@@ -890,7 +931,7 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                     ("the key `%s` holds a position that counts from 0 in edition 2"):format(p.text(node.expr))
                 )
             elseif positional(objType) or open(objType) and measured(node) then
-                local moved = lessOne(p, node.expr)
+                local moved = oneBefore(p, node.expr)
                 if moved then
                     p.replace(node.expr, moved)
                     p.rewrote(node, "position")
@@ -935,6 +976,9 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                     local definition = definitionOf(argument)
                     if argument and not fromEnd(argument) and not (definition and followed[definition]) then
                         local moved = not mentionsMoving(argument) and lessOne(p, argument) or nil
+                        if not moved and definition and counters[definition] then
+                            moved = p.text(argument) .. " - 1"
+                        end
                         if moved then
                             p.replace(argument, moved)
                             p.rewrote(argument, "position")

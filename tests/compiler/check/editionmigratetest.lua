@@ -72,11 +72,39 @@ function M.aLoopOverAnArrayCountsFromZeroWhenItsIndexOnlyIndexesTheArray()
         )
     )
     contains(plan.text, "for i = 0, #t - 1 do\n    sum = sum + t[i] + t[i - 1]", "the loop moves and its keys stay")
-    contains(plan.text, "for i = 1, #t do\n    print(i, t[i])", "the loop that prints its index is left")
-    local loops = flaggedOnly(plan, "loop")
-    testAssert.eq(#loops, 1, "the loop that prints its index is flagged")
-    testAssert.eq(loops[1].line, 6, "at the loop")
-    testAssert.eq(#flaggedOnly(plan, "position"), 0, "its index sites are the loop's flag, not their own")
+    contains(
+        plan.text,
+        "for i = 1, #t do\n    print(i, t[i - 1])",
+        "the loop that prints its index keeps its count, and its key is one less"
+    )
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
+end
+
+function M.aNumberTheToolCannotFollowKeysAnArrayOneLess()
+    local plan = planned(
+        table.concat(
+            {
+                "local t: {integer} = {1, 2, 3}",
+                "local s = \"abc\"",
+                "local function at(k: integer, name: any): integer",
+                "    return t[k] + t[k * 2] + t[name]",
+                "end",
+                "for i = 1, #s do",
+                "    print(i, s:byte(i), s:sub(i, i + 1))",
+                "end",
+                "for i = 2, #t do",
+                "    t[i] = t[i - 1]",
+                "end",
+                "return at",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "    return t[k - 1] + t[k * 2 - 1] + t[name]", "a numeric key is the same element one less")
+    contains(plan.text, "    print(i, s:byte(i - 1), s:sub(i - 1, i))", "a counter from 1 is never a position from the end")
+    contains(plan.text, "for i = 2, #t do\n    t[i - 1] = t[i - 2]", "a loop from elsewhere keeps its count")
+    testAssert.eq(rules(plan.flagged), "position@4", "a key that is not known to be a number is flagged")
 end
 
 function M.anIpairsLoopKeepsAnIndexThatOnlyIndexesTheArray()
@@ -130,8 +158,9 @@ function M.anAppendCountedFromTheLengthBecomesTheEditionTwoAppend()
         )
     )
     contains(plan.text, "t:push(\"a\")", "the append")
-    testAssert.eq(rules(plan.rewrites), "append@2 collection@1 method@2", "by each rule")
-    testAssert.eq(rules(plan.flagged), "position@4", "a counter the tool cannot follow is flagged")
+    testAssert.eq(rules(plan.rewrites), "append@2 collection@1 method@2 position@4", "by each rule")
+    contains(plan.text, "t[n - 1] = \"b\"", "a counter the tool cannot follow keys one less")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.aTableFilledAtALoopsPositionsIsAList()
