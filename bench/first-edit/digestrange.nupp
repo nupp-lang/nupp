@@ -207,7 +207,18 @@ local function signedSample(target: native.Target, path: string): string
     local image = link.update(
         path,
         revision,
-        {{name = digestcases.ENTRY, x = 0, y = 0, byteSpan = "abc", arrayResult = "bytes", mode = "finish"}},
+        {
+            {
+                name = digestcases.ENTRY,
+                x = 0,
+                y = 0,
+                byteSpan = "abc",
+                arrayResult = "bytes",
+                mode = "finish",
+                report = true,
+                reportBytes = true
+            }
+        },
         nil
     )
     workspace.close(work)

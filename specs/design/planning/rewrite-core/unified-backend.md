@@ -2622,9 +2622,18 @@ existing CodeDirectory of a linked image. It also covers empty and
 unaligned ranges, negative starts, reversed ranges, and stops beyond
 the span. The native timings compare the range adapter with the same
 provider called directly on an already-adjusted span. Each timed
-iteration includes obtaining and releasing the owned digest. The
-development linker's page assembly, calls to hash pages, and executable
-publication still run on the host.
+iteration includes obtaining and releasing the owned digest. Five
+runs of 2,048 iterations per case on an M5 Pro produced these medians.
+The ranged calls ran first in each size pair, so the results include
+order and warmup effects.
+
+| Target | Full page | Range / whole (ns) | Final page | Range / whole (ns) |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 16,384 bytes | 7,589 / 6,885 | 384 bytes | 376 / 378 |
+| x64 under Rosetta | 4,096 bytes | 16,051 / 15,429 | 384 bytes | 1,654 / 1,699 |
+
+The development linker's page assembly, calls to hash pages, and
+executable publication still run on the host.
 
 ### Publishing compiler artifacts
 
