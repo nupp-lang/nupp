@@ -11,6 +11,11 @@ export type Inputs = {
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
     wordMapMask: integer?,
+    mapCalls: {[integer]: integer}?,
+    optionalResult: boolean?,
+    pairResult: boolean?,
+    arrayResult: string?,
+    boolResult: boolean?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
     arrayFields: {[integer]: integer}?,
@@ -117,7 +122,12 @@ local function records(g: Inputs, arity: integer, suspended: boolean): nil
     end
 end
 
-export function verify(g: Inputs, arity: integer, suspended: boolean): ({[integer]: boolean}, {[integer]: boolean})
+export function verify(
+    g: Inputs,
+    arity: integer,
+    suspended: boolean,
+    values: integer
+): ({[integer]: boolean}, {[integer]: boolean})
     records(g, arity, suspended)
     local arrays = g.arrays or {}
     local paramsByOwner = g.arrayParams or {}
@@ -177,6 +187,19 @@ export function verify(g: Inputs, arity: integer, suspended: boolean): ({[intege
         assert(arity == 1 and #arrays == 1 and paramsByOwner[1] == 1)
     end
     assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not suspended))
+
+    for result, owner in pairs(g.mapCalls or {}) do
+        assert(math.type(result) == "integer" and result >= 0 and result < values)
+        assert(math.type(owner) == "integer" and owner >= 1 and owner <= #arrays and arrays[owner] == 0)
+        assert(not paramsByOwner[owner] or mapOwners[owner], "expected a borrowed map")
+        mapOwners[owner] = true
+    end
+    if g.wordMapMask then
+        assert(g.wordMapMask == 1 and (arity == 1 or arity == 2))
+        assert(paramsByOwner[1] == 1 and not paramsByOwner[2] and (g.byteMask or 0) == 0)
+        assert(not g.span and not g.byteSpan and not g.recordWidths and not suspended)
+        assert(not g.optionalResult and not g.pairResult and not g.arrayResult and not g.boolResult)
+    end
 
     return borrowed, mapOwners
 end
