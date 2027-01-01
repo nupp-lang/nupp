@@ -1,6 +1,6 @@
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -115,7 +115,9 @@ local function run(target: native.Target): nil
     link.verify(empty)
 
     local function released(value: integer): string
-        return binary.wide(value) .. binary.wide(task.DONE) .. binary.wide(1) .. binary.wide(0) .. binary.wide(0)
+        return packedfields.wide(
+            value
+        ) .. packedfields.wide(task.DONE) .. packedfields.wide(1) .. packedfields.wide(0) .. packedfields.wide(0)
     end
 
     arrayprobes.launch(
@@ -124,7 +126,7 @@ local function run(target: native.Target): nil
             0,
             task.DONE,
             0
-        ) .. binary.wide(0) .. released(1) .. binary.wide(255) .. released(-4294967297)
+        ) .. packedfields.wide(0) .. released(1) .. packedfields.wide(255) .. released(-4294967297)
     )
     local invalid = constructors[1]
     invalid.x = 1

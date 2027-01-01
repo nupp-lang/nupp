@@ -5,6 +5,7 @@ import compiler.edit.arraycode
 import compiler.edit.arrayruntime
 import compiler.edit.resumecode
 import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.capacity
 import compiler.edit.native
 import compiler.edit.frame
@@ -12,8 +13,8 @@ import compiler.edit.recovery
 import compiler.edit.task
 import compiler.edit.utf8scan
 
-const words = binary.words
-const word = binary.word
+const words = packedfields.words
+const word = packedfields.word
 const pad = binary.pad
 const byte = string.char
 export const SLOT: integer = capacity.SLOT

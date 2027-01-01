@@ -1,12 +1,12 @@
 -- Lower suspension at a checked edge. Only the encoder knows about SP,
 -- the x2/rdx frame argument and the x3/rcx cancellation input.
 import compiler.edit.armfields
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.native
 import compiler.edit.recovery
 import compiler.edit.task
 
-const word = binary.word
+const word = packedfields.word
 const byte = string.char
 const PAUSE = -500
 const RETURNED = -501

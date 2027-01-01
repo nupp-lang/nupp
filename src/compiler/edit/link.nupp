@@ -2,6 +2,7 @@
 -- inode, replace the changed ranges, sign and verify, then publish by rename.
 import compiler.edit.adhoc
 import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.flow
 import compiler.edit.macho
 import compiler.edit.native
@@ -167,11 +168,11 @@ end
 
 local function argumentKey(items: {integer}?): string
     if not items then
-        return binary.word(-1)
+        return packedfields.word(-1)
     end
-    local data = binary.word(#items)
+    local data = packedfields.word(#items)
     for _, item in ipairs(items) do
-        data ..= binary.wide(item)
+        data ..= packedfields.wide(item)
     end
 
     return data
@@ -192,10 +193,10 @@ local function extraKey(p: macho.Probe, words: integer): string
     if z == nil then
         return ""
     elseif w == nil then
-        return "3" .. binary.wide(z)
+        return "3" .. packedfields.wide(z)
     end
 
-    return "4" .. binary.wide(z) .. binary.wide(w)
+    return "4" .. packedfields.wide(z) .. packedfields.wide(w)
 end
 
 local function scalarKey(p: macho.Probe, entry: session.Entry): string
@@ -233,12 +234,12 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
                 "wrong byte destination arguments for " .. p.name
             )
             if start ~= nil then
-                trailing = binary.wide(start)
+                trailing = packedfields.wide(start)
             end
         else
             trailing = extraKey(p, logical + 1)
         end
-        return "byte span" .. binary.word(logical) .. binary.word(#span) .. span .. trailing
+        return "byte span" .. packedfields.word(logical) .. packedfields.word(#span) .. span .. trailing
     end
     assert(span == nil, "unexpected byte span argument for " .. p.name)
     if entry.textInput then
@@ -258,7 +259,7 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             "wrong text arguments for " .. p.name
         )
         assert(utf8scan.invalidOffset(text) == #text, "invalid UTF-8 argument for " .. p.name)
-        return "text" .. binary.word(#text) .. text
+        return "text" .. packedfields.word(#text) .. text
     end
     assert(text == nil, "unexpected text argument for " .. p.name)
     local extra = extraKey(p, arity)
@@ -350,7 +351,7 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
         if width then
             assert(key and items and value == 0, "wrong record width for " .. p.name)
             local mask = assert(assert(entry.recordScalars)[position])
-            parts[#parts + 1] = binary.word(#key) .. key .. recordWords(p.name, items, width, mask)
+            parts[#parts + 1] = packedfields.word(#key) .. key .. recordWords(p.name, items, width, mask)
             local fields = links and links[position]
             assert((fields ~= nil) == (children ~= nil), "wrong record children for " .. p.name)
             if fields and children then
@@ -366,14 +367,16 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
                     local child = fields[field]
                     if child then
                         local data = assert(children[field], "missing record child for " .. p.name)
-                        parts[#parts + 1] = binary.word(field) .. recordWords(p.name, data, child.width, child.scalars)
+                        parts[
+                            #parts + 1
+                        ] = packedfields.word(field) .. recordWords(p.name, data, child.width, child.scalars)
                     end
                 end
             end
-            parts[#parts + 1] = binary.word(0)
+            parts[#parts + 1] = packedfields.word(0)
         else
             assert(not key and not items, "unexpected record argument for " .. p.name)
-            parts[#parts + 1] = binary.word(-1)
+            parts[#parts + 1] = packedfields.word(-1)
         end
     end
 
@@ -469,7 +472,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             extra = "text result" .. extra
         end
         if bytes_ ~= 0 then
-            extra = "byte arrays" .. binary.word(bytes_) .. extra
+            extra = "byte arrays" .. packedfields.word(bytes_) .. extra
         end
         if extra ~= "" then
             extended = true
@@ -486,17 +489,17 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             p.report and "report" or ""
         ) .. (
             p.mode or ""
-        ) .. "\0" .. binary.word(
+        ) .. "\0" .. packedfields.word(
             #p.name
-        ) .. p.name .. binary.wide(
+        ) .. p.name .. packedfields.wide(
             p.x
-        ) .. binary.wide(p.y) .. binary.wide(p.iterations or 0) .. (p.transfer or "") .. extra
+        ) .. packedfields.wide(p.y) .. packedfields.wide(p.iterations or 0) .. (p.transfer or "") .. extra
     end
 
     if extended then
         parts[1] = "extended " .. parts[1]
         for i = 2, #parts do
-            parts[i] = binary.word(#parts[i]) .. parts[i]
+            parts[i] = packedfields.word(#parts[i]) .. parts[i]
         end
     end
 

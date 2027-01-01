@@ -1,11 +1,12 @@
 -- NUPPIR v1 for the plain integer subset. The two plain types and the
 -- one- and two-parameter signatures have the same IDs in every module.
 import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.rows
 import compiler.edit.ir
 
-const word = binary.word
-const words = binary.words
+const word = packedfields.word
+const words = packedfields.words
 const digest = binary.digest
 
 local type Index = {

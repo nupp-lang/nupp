@@ -5,7 +5,7 @@ import tests.compiler.ir.fragments
 import tests.compiler.ir.lexemes
 import tests.compiler.ir.locationcases
 import tests.compiler.ir.fieldio
-import tests.compiler.ir.packedfields
+import tests.compiler.ir.packedcases
 import tests.compiler.ir.mixedrecords
 import tests.compiler.ir.recordlinks
 import tests.compiler.ir.arrayresults
@@ -56,6 +56,7 @@ import compiler.edit.machine
 import compiler.edit.recovery
 import bench.realmodules
 import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.cleanup
 import compiler.edit.decisions
 import compiler.edit.encoding
@@ -230,8 +231,8 @@ function M.declarationKeysAndCorruption(): nil
     for _, bad in ipairs({
         saved:sub(1, -2),
         saved:sub(1, -2) .. string.char(saved:byte(-1) ~ 1),
-        saved:sub(1, 12) .. binary.word(0xffffffff) .. saved:sub(17),
-        saved:sub(1, 8) .. binary.word(1) .. saved:sub(13)
+        saved:sub(1, 12) .. packedfields.word(0xffffffff) .. saved:sub(17),
+        saved:sub(1, 8) .. packedfields.word(1) .. saved:sub(13)
     }) do
         local clean = store.restore(bad)
         assert(#session.compile(PROGRAM, "arm64", clean, nil, true).checked == 3)
@@ -603,7 +604,7 @@ function M.relaxLocalBranchesAndPreserveTailOffsets(): nil
     local f = assert(checked(text).f)
     local code = native.encode("x86_64", decisions.reduce(f, false, false, 0), 1024, {leaf = 0}).code
     assert(code:sub(5, 6) == string.char(0x0f, 0x8c))
-    assert(code:sub(7, 10) == binary.word(#code - 15))
+    assert(code:sub(7, 10) == packedfields.word(#code - 15))
     assert(code:sub(-5) == native.jump("x86_64", -1024 - (#code - 5), false))
 end
 
@@ -1013,14 +1014,14 @@ function M.suspendedLocationsAndSchema(): nil
     assert(layout.revision == other.revision and layout.points[1].slots[1] ~= other.points[1].slots[1])
     local words: {string} = {}
     for i = 1, 2 * recovery.WORDS do
-        words[i] = binary.wide(0)
+        words[i] = packedfields.wide(0)
     end
-    words[1] = binary.wide(task.WAITING)
-    words[recovery.POINT + 1] = binary.wide(11)
-    words[recovery.COMMITS + 1] = binary.wide(1)
-    words[recovery.FIRST + 1] = binary.wide(math.mininteger)
+    words[1] = packedfields.wide(task.WAITING)
+    words[recovery.POINT + 1] = packedfields.wide(11)
+    words[recovery.COMMITS + 1] = packedfields.wide(1)
+    words[recovery.FIRST + 1] = packedfields.wide(math.mininteger)
     assert(not pcall(recovery.save, layout, inner, table.concat(words)))
-    words[recovery.MASK + 1] = binary.wide(1)
+    words[recovery.MASK + 1] = packedfields.wide(1)
     local data = recovery.save(layout, inner, table.concat(words))
     local ticket: recovery.Ticket = {bytes = data:sub(1, -2), consumed = false}
     assert(not pcall(recovery.restore, other, inner, ticket) and not ticket.consumed)
@@ -1219,7 +1220,7 @@ M.wordPredicates = wordpredicates.adoption
 M.wordGuards = wordguards.adoption
 M.setSharing = setsharing.adoption
 M.fieldInputOutput = fieldio.adoption
-M.packedFields = packedfields.adoption
+M.packedFields = packedcases.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
 M.wideSpills = widespills.spills

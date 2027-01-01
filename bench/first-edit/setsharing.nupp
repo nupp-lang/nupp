@@ -1,6 +1,6 @@
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -41,11 +41,13 @@ local function run(target: native.Target): nil
             countFrees = true
         }
         local releases = not case.borrowed and #case.expected > 0 and 1 or 0
-        expected ..= binary.wide(
+        expected ..= packedfields.wide(
             #case.expected
-        ) .. binary.wide(
+        ) .. packedfields.wide(
             task.DONE
-        ) .. binary.wide(releases) .. binary.wide(0) .. binary.wide(0) .. binary.wide(case.expected[1] or 0)
+        ) .. packedfields.wide(
+            releases
+        ) .. packedfields.wide(0) .. packedfields.wide(0) .. packedfields.wide(case.expected[1] or 0)
         if #probes == 2 then
             launch()
         end

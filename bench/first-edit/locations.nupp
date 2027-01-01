@@ -1,5 +1,5 @@
 import bench.arrayprobes
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -42,7 +42,7 @@ local function run(target: native.Target): nil
                 a,
                 task.DONE,
                 0
-            ) .. binary.wide(b) .. arrayprobes.record(case.line * 100 + case.column, task.DONE, 0)
+            ) .. packedfields.wide(b) .. arrayprobes.record(case.line * 100 + case.column, task.DONE, 0)
         )
     end
 
@@ -73,7 +73,7 @@ local function run(target: native.Target): nil
                 0,
                 task.ASSERTION,
                 direct
-            ) .. binary.wide(0) .. arrayprobes.record(0, task.ASSERTION, routed)
+            ) .. packedfields.wide(0) .. arrayprobes.record(0, task.ASSERTION, routed)
         )
     end
     local invalid: macho.Probe = {

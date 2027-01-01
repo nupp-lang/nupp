@@ -1,5 +1,5 @@
 import bench.arrayprobes
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -17,9 +17,11 @@ local function run(target: native.Target): nil
     local function check(p: macho.Probe, size: integer, first: integer): nil
         p.arrayResult, p.report, p.countFrees, p.mode = "i64", true, true, "finish"
         probes[#probes + 1] = p
-        expected ..= binary.wide(
+        expected ..= packedfields.wide(
             size
-        ) .. binary.wide(task.DONE) .. binary.wide(1) .. binary.wide(0) .. binary.wide(0) .. binary.wide(first)
+        ) .. packedfields.wide(
+            task.DONE
+        ) .. packedfields.wide(1) .. packedfields.wide(0) .. packedfields.wide(0) .. packedfields.wide(first)
     end
 
     check({name = root .. ".add", x = 0, y = 63, xs = {}}, 1, math.mininteger)

@@ -1,5 +1,5 @@
 import bench.arrayprobes
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -8,9 +8,11 @@ import compiler.edit.workspace
 import tests.compiler.ir.arrayresults
 
 local function result(length: integer, status: integer, frees: integer, site: integer, first: integer): string
-    return binary.wide(
+    return packedfields.wide(
         length
-    ) .. binary.wide(status) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(site) .. binary.wide(first)
+    ) .. packedfields.wide(
+        status
+    ) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(site) .. packedfields.wide(first)
 end
 
 local function run(target: native.Target): nil
