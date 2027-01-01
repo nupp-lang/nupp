@@ -2914,15 +2914,41 @@ up from 10.57 ms. The overall saving comes from avoiding separate
 padded snapshots and concatenation. Both comparisons used six paired
 runs in alternating order. Outputs and offsets matched before timing.
 
-With these writers on `8d855bf33`, the
+### Writing Darwin object files
+
+The [object writer](../../../../src/compiler/edit/machobject.nupp)
+passes section sizes and counts to the
+[header encoder](../../../../src/compiler/edit/objectheader.nupp).
+It produces all 312 bytes before the text, including the four load
+commands. The [row encoder](../../../../src/compiler/edit/objectrows.nupp)
+writes the branch relocations in descending address order, then the
+entry and imported symbols. The caller still assembles the text and
+the string table.
+
+| Native writer with dependencies | Functions | ARM64 bytes | x64 bytes |
+| --- | ---: | ---: | ---: |
+| Header | 10 | 4,636 | 4,978 |
+| Rows | 8 | 2,808 | 2,953 |
+
+The [direct tests](../../../../tests/compiler/ir/objectcases.nupp)
+check an object with no imports, a nonzero entry with three imports,
+and malformed offsets, counts and symbol indices. The
+[signed driver](../../../../bench/first-edit/selfhost.nupp)
+compares both native writers with the original object in windows
+of up to 64 bytes and checks both releases per window. In the pinned
+compiler, building 400 three-import objects on alternating targets
+took 41.08 ms of median CPU time, down from 58.05 ms. Six paired runs
+alternated which writer ran first.
+
+With these writers on `be6691cdc`, the
 [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 66 of 130 module roots after capture, including eight roots
+accepts 69 of 133 module roots after capture, including 8 roots
 with no machine code. Only the keyword root compiles unchanged.
-Compiling the accepted roots together selects 177 functions once.
-Their bodies occupy 64,596 bytes on ARM64 and 67,711 bytes on x64.
-Compiling each root separately produces 213 distinct variants,
-totaling 78,832 bytes on ARM64 and 82,210 bytes on x64.
-The original source contains 808 named functions. Neither the editor
+Compiling the accepted roots together selects 189 functions once.
+Their bodies occupy 70,888 bytes on ARM64 and 74,621 bytes on x64.
+Compiling each root separately produces 225 distinct variants,
+totaling 85,124 bytes on ARM64 and 89,105 bytes on x64.
+The original source contains 824 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

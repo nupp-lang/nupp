@@ -153,6 +153,8 @@ executable from the emitted jump. It also compares each 64-byte
 window of the native array and digest runtimes with the original
 instruction fixtures. The encoder and [digest](digestcases.nupp)
 drivers check both external relocations in each installed stub.
+The encoder driver also checks the native Mach-O header, branch
+relocations and symbol records against a complete object fixture.
 The [row driver](rowcode.nupp) changes the imported
 `Block` declaration, compares the signed patch with a clean build and
 checks both clients again after undo. The [predicate driver](predicates.nupp)
