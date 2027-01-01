@@ -69,8 +69,8 @@ function M.aComplainingStreamCloseStillReapsTheChild(): nil
     assert(not ok, "the complaint was still reported")
     assert(tostring(reported):find("complained", 1, true) ~= nil, "got: " .. tostring(reported))
     assert(backend.state.reaped, "and the child was reaped anyway")
-    assert(child.state.childReleased, "which the child records as its handle being gone")
-    assert(child.state.reaped, "and with every piece released, the teardown is complete")
+    assert(child._state.childReleased, "which the child records as its handle being gone")
+    assert(child._state.reaped, "and with every piece released, the teardown is complete")
 end
 
 function M.aRunningChildIsNotReapedByAFailedTeardown(): nil
@@ -90,12 +90,12 @@ function M.aRunningChildIsNotReapedByAFailedTeardown(): nil
     end)
     assert(not ok, "the refusal was reported")
     assert(not backend.state.reaped, "and nothing reaped a child that never exited")
-    assert(not child.state.reaped, "so the teardown is not complete")
+    assert(not child._state.reaped, "so the teardown is not complete")
     -- Retrying with a platform that cooperates finishes the job.
     backend.kill = realKill
     backend.state.killLag = 0
     child:_drop()
-    assert(backend.state.reaped and child.state.reaped, "the retry finished it")
+    assert(backend.state.reaped and child._state.reaped, "the retry finished it")
 end
 
 function M.aReapThatReleasedAndComplainedIsStillAReap(): nil
@@ -114,7 +114,7 @@ function M.aReapThatReleasedAndComplainedIsStillAReap(): nil
         tostring(reported):find("complained", 1, true) ~= nil,
         "carrying the platform's words, got: " .. tostring(reported)
     )
-    assert(child.state.reaped, "and the child counts as released, because it was")
+    assert(child._state.reaped, "and the child counts as released, because it was")
     local calls = 0
     local realReap = backend.reap
     function backend:reap(handle: any)
@@ -138,17 +138,17 @@ function M.aRefusalWithNoReasonIsStillARefusal(): nil
     end)
     assert(not ok, "the silent refusal was still an error")
     assert(tostring(reported):find("did not say why", 1, true) ~= nil, "and said so, got: " .. tostring(reported))
-    assert(not child.stdin.closed, "with the stream still open, since it is still ours")
+    assert(not child.stdin._closed, "with the stream still open, since it is still ours")
 
     local other = fakeprocess.fakeBackend({out = {}, err = {}, exitAfter = 1, code = 0})
-    other.state.reapSilentlyRefuses = true
+    other._state.reapSilentlyRefuses = true
     local second = fakeprocess.spawnOn(other, {args = {"quiet"}})
     local reapOk, reapReported = pcall(function()
         second:_drop()
     end)
     assert(not reapOk, "and the same for a reap")
     assert(tostring(reapReported):find("did not say why", 1, true) ~= nil, "got: " .. tostring(reapReported))
-    assert(not second.state.reaped, "the child is not released")
+    assert(not second._state.reaped, "the child is not released")
     second:_drop()
 end
 
@@ -173,7 +173,7 @@ function M.aStreamReleasedWithAComplaintStaysClosed(): nil
             tostring(reported):find("complained", 1, true) ~= nil,
             which .. ": carrying the platform's words, got: " .. tostring(reported)
         )
-        assert(stream.closed, which .. ": this end is shut, because the descriptor really was given up")
+        assert(stream._closed, which .. ": this end is shut, because the descriptor really was given up")
         -- The second call must do nothing at all: no second closeStream, no second
         -- raise.
         local calls = 0
@@ -207,10 +207,10 @@ function M.aRefusedStreamCloseBecomesAnErrorAtTheStreamEdge(): nil
         tostring(reported):find("declined", 1, true) ~= nil,
         "carrying the platform's reason, got: " .. tostring(reported)
     )
-    assert(not child.stdin.closed, "and this end is still open, not pretending")
+    assert(not child.stdin._closed, "and this end is still open, not pretending")
     backend.state.refuseClose = nil
     child.stdin:close()
-    assert(child.stdin.closed and backend.state.closed["in"], "the retry closed it for real")
+    assert(child.stdin._closed and backend.state.closed["in"], "the retry closed it for real")
     child:_drop()
 end
 
@@ -236,7 +236,7 @@ function M.dropCanBeRetriedAfterItFails(): nil
         "and it said what the platform said, got: " .. tostring(reported)
     )
     assert(not backend.state.reaped, "and nothing was reaped")
-    assert(not child.state.childReleased, "the child is still ours, which is why a retry is safe")
+    assert(not child._state.childReleased, "the child is still ours, which is why a retry is safe")
     child:_drop()
     assert(backend.state.reaped, "the retry went through and finished the job")
 end
@@ -257,7 +257,7 @@ function M.aBackendThatRaisesIsReadAsHavingReleased(): nil
     end)
     assert(not ok, "the broken contract was still reported")
     assert(tostring(reported):find("raised", 1, true) ~= nil, "and named as a raise, got: " .. tostring(reported))
-    assert(child.stdin.closed, "with the descriptor treated as gone, since nothing said otherwise")
+    assert(child.stdin._closed, "with the descriptor treated as gone, since nothing said otherwise")
 
     local other = fakeprocess.fakeBackend({out = {}, err = {}, exitAfter = 1, code = 0})
     function other:reap(handle: any)
@@ -269,7 +269,7 @@ function M.aBackendThatRaisesIsReadAsHavingReleased(): nil
         second:_drop()
     end)
     assert(not reapOk, "the same for a reap")
-    assert(second.state.childReleased, "the child is treated as gone too")
+    assert(second._state.childReleased, "the child is treated as gone too")
 end
 
 function M.aRaiseWithNothingToSayIsStillAFailure(): nil
@@ -306,14 +306,14 @@ function M.aRaiseWithNothingToSayIsStillAFailure(): nil
     -- failure is reported once and a retry has no work, which is the difference between
     -- an aggregate derived from the pieces and one that just tracks whether anything
     -- ever went wrong.
-    assert(second.state.childReleased, "the child is treated as gone")
-    assert(second.state.reaped, "so nothing is still held and the teardown is complete")
+    assert(second._state.childReleased, "the child is treated as gone")
+    assert(second._state.reaped, "so nothing is still held and the teardown is complete")
 
     -- And through the generic step judge, which is a separate path: a stream close
     -- synthesizes at its own edge, so only a step like the kill reaches `attempt` with
     -- nothing to say.
     local third = fakeprocess.fakeBackend({out = {}, err = {}, exitAfter = nil, code = 0})
-    third.state.killLag = 2
+    third._state.killLag = 2
     function third:kill(handle: any, force: any)
         error(nil)
     end
@@ -337,12 +337,12 @@ function M.aWriteEndsWhenTheChildDoesRatherThanWaitingForever(): nil
     local payload = "input for a child that is no longer there"
     local sent = child.stdin:send(payload)
     assert.eq(sent, 0, "nothing went, because nobody was reading")
-    assert(child.stdin.gone, "and the writer knows the far end has gone")
+    assert(child.stdin._gone, "and the writer knows the far end has gone")
     -- Without `isended` the two zeroes an `offer` answers -- no room yet, no reader
     -- ever -- are indistinguishable, and a drain loop's only safe reading is retry.
     assert(child.stdin:isended(), "which is what tells a drain loop to stop rather than retry")
     assert.eq(child.stdin:offer(payload), 0, "an offer takes nothing either")
-    assert(not child.stdin.closed, "while this end is still open, since the descriptor is still ours to close")
+    assert(not child.stdin._closed, "while this end is still open, since the descriptor is still ours to close")
     child:_drop()
     assert(backend.state.closed["in"], "and closing the child does release it")
 end
@@ -368,7 +368,7 @@ function M.dropReenteredFromItsOwnTeardownJustReturns(): nil
     local reentries = 0
     local realPoll = backend.poll
     function backend:poll(handle: any)
-        if child.state.closing and reentries < 3 then
+        if child._state.closing and reentries < 3 then
             reentries += 1
             -- Straight back in, on this very coroutine.
             child:_drop()
@@ -410,7 +410,7 @@ function M.aSecondCloserWithNothingToScheduleItIsToldSoRatherThanHanging(): nil
     local realPoll = backend.poll
     function backend:poll(handle: any)
         -- Reached from inside the first close's wait, which is exactly the situation.
-        if child.state.closing and coroutine.status(second) == "suspended" then
+        if child._state.closing and coroutine.status(second) == "suspended" then
             assert(coroutine.resume(second))
         end
         return realPoll(self, handle)
@@ -447,7 +447,7 @@ function M.aSecondCloserUnderASchedulerWaitsForTheTeardown(): nil
         return coroutine.create(function()
             local installation = suspensionHost.install(handler)
             order[#order + 1] = name .. " entered"
-            order[name .. " sawTeardown"] = child.state.closing
+            order[name .. " sawTeardown"] = child._state.closing
             child:_drop()
             order[#order + 1] = name .. " returned"
             installation:close()

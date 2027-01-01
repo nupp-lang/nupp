@@ -32,7 +32,31 @@ end
 
 -- The folder a source file sits in.
 local function folderOf(filename: string): string
-    return filename:gsub("\\", "/"):match("^(.*)/[^/]*$") or ""
+    local folder = filename:gsub("\\", "/"):match("^(.*)/[^/]*$") or ""
+
+    return (folder:gsub("^%./", ""))
+end
+
+-- Whether a folder is written from a root: `/a`, or `C:/a`.
+local function rooted(folder: string): boolean
+    return folder:sub(1, 1) == "/" or folder:match("^%a:/") ~= nil
+end
+
+--- Whether two source files sit in one folder. One path may be written from the
+--- folder a command ran in and the other in full, as when a program loads a
+--- source file by a relative path and its neighbour was read by its whole path,
+--- so a relative folder matches a rooted one that ends with it.
+export function sameFolder(a: string, b: string): boolean
+    local left, right = folderOf(a), folderOf(b)
+    if left == right then
+        return true
+    end
+    if rooted(left) == rooted(right) then
+        return false
+    end
+    local whole, tail = rooted(left) and left or right, rooted(left) and right or left
+
+    return tail ~= "" and whole:sub(-#tail - 1) == "/" .. tail
 end
 
 -- Whether `name` is a source file's path. A declaration read from the bundled
@@ -72,7 +96,7 @@ export function hidden(c: any, t: any, name: string, definition: any, node: any)
     end
     local known = type(definition) == "table" and definition.filename ~= nil and c.filename ~= nil
     if known and isPath(definition.filename) and isPath(c.filename) then
-        return folderOf(definition.filename) ~= folderOf(c.filename), declaration
+        return not sameFolder(definition.filename, c.filename), declaration
     end
 
     return not sameModuleFolder(declaration.moduleName, c.result.moduleName), declaration

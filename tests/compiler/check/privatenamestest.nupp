@@ -118,4 +118,20 @@ function M.aRecordWithPrivateFieldsIsBuiltOnlyInItsFolder(): nil
     assert.contains(errors, "NUPP2209: record Box has fields private to the folder of module")
 end
 
+-- A program that loads a source file by a relative path checks it against
+-- declarations read by their whole path. Both name one folder.
+function M.aRelativePathAndAWholeOneNameOneFolder(): nil
+    local privatenames: any = loader("nupp.compiler.check.privatenames")
+    local same = privatenames.sameFolder
+    assert(same("src/nupp/gpu/operations.nupp", "C:/work/tree/src/nupp/gpu/types.nupp"))
+    assert(same("C:\\work\\tree\\src\\gpu\\types.nupp", "./src/gpu/operations.nupp"))
+    assert(same("/work/src/gpu/types.nupp", "src/gpu/operations.nupp"))
+    assert(same("src/gpu/a.nupp", "src/gpu/b.nupp"))
+    assert(not same("src/gpu/a.nupp", "/work/src/gpu/inner/b.nupp"))
+    assert(not same("gpu/a.nupp", "/work/src/xgpu/b.nupp"))
+    assert(not same("src/gpu/a.nupp", "src/serde/b.nupp"))
+    assert(not same("/one/src/gpu/a.nupp", "/two/src/gpu/b.nupp"))
+    assert(not same("a.nupp", "/work/src/b.nupp"))
+end
+
 return M
