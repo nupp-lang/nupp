@@ -1395,16 +1395,7 @@ end
 
 --- The named export a module-level statement is, through the annotations
 --- written before it (`@allow(...) export function f()`), or nil.
-export function exportedStatement(stat: any): any
-    while stat and stat.kind == "pragmaStmt" do
-        stat = stat.stat
-    end
-    if stat == nil or stat.kind ~= "exportStmt" or not stat.stat then
-        return nil
-    end
-
-    return stat
-end
+export const exportedStatement = cst.exportedStatement
 
 --- Whether a module-level statement gives its module an export by name:
 --- `export` before a declaration, or `export a.b.{x}`, through the annotations
@@ -1419,31 +1410,7 @@ end
 
 -- The name a module-level statement exports a function under, which the
 -- checker hoists to the top of its module, or nil for any other statement.
-export function hoistedFunctionName(stat: any): any
-    stat = exportedStatement(stat)
-    if stat == nil then
-        return nil
-    end
-    local declared = stat.stat
-    while declared and declared.kind == "pragmaStmt" do
-        declared = declared.stat
-    end
-    -- A compile-time function erases: nothing is hoisted for it.
-    if declared == nil or declared.comptimeFunction ~= nil or declared.comptimeTok ~= nil then
-        return nil
-    end
-    if declared.kind == "localFuncStmt" then
-        return declared.name
-    elseif declared.kind == "funcStmt"
-        and declared.name
-        and declared.name.base
-        and #(declared.name.parts or {}) <= 1
-    then
-        return declared.name.base
-    end
-
-    return nil
-end
+export const hoistedFunctionName = cst.forwardedFunctionName
 
 -- The image module the core answers a host module's `require` with:
 -- storage on the guest heap, the checked
