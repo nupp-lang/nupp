@@ -4,11 +4,11 @@ import compiler.edit.infix
 import compiler.edit.statements
 import compiler.edit.tokens
 
-local type Map = {
+local type MapBinding = {
     storage: tokens.Token,
     declared: boolean
 }
-local type Maps = {[string]: Map}
+local type Maps = {[string]: MapBinding}
 
 local function hidden(prefix: string, id: integer, at: integer): tokens.Token
     return {text = "$" .. prefix .. tostring(id), at = at, internal = true}

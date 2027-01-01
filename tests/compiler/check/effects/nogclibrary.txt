@@ -77,6 +77,9 @@ compiler.edit.utf8scan invalidOffset
 compiler.edit.valuepredicates equal
 compiler.edit.valuepredicates has
 compiler.edit.valueset isEmpty
+compiler.edit.wordmap entry
+compiler.edit.wordmap find
+compiler.edit.wordmap put grows 1
 compiler.edit.workbudget consume grows 1
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm

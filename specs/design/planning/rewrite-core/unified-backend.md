@@ -1908,6 +1908,42 @@ and reads the current data pointer after growth. An alias of the record
 sees the same update. Clearing the array through that alias invalidates
 a prior length guard and leaves the bounds check at the indexed read.
 
+### Integer map storage
+
+A [local keyed literal](../../../../tests/compiler/ir/maplocals.nupp)
+with an expected type of `Map<i64, i64>` or `HashMap<i64, i64>` builds
+a hash map. A [borrowed parameter](../../../../tests/compiler/ir/mapinputs.nupp)
+requires the concrete type. A different implementation of the interface
+could use another layout.
+
+The [runtime](../../../../src/compiler/edit/wordmap.nupp) stores the size,
+seed and capacity followed by triples. Each triple holds one insertion
+position for a key and value and one independent hash slot. A slot
+contains a one-based insertion position or zero. A collision probes
+the next slot and compares the entire key. Growth rebuilds the slots
+in insertion order. Overwriting a value leaves its position unchanged.
+The separate presence result distinguishes a missing key from zero.
+
+The resolver adds a dependency on the runtime when the function uses
+these operations. The user cannot name the backing array or pass one
+as a map. Native test inputs use a zero seed and at most eight entries.
+The linker rebuilds the small map and compares its representation
+before publishing the executable. This limit applies to the probe
+input. Maps can grow beyond it during execution. Removal, iteration,
+other key and value types and dynamic dispatch through Map remain open.
+
+The local map sample inserts 32 keys and reads the last one. Each run
+reports the correct result after 1,000 fresh maps. A single workspace
+refresh compiled seven bodies, including the runtime. Times exclude
+capture, linking and signing. The last column includes launch and gives
+the median of three runs after one warmup on the MacBook Pro. Other
+checks ran concurrently.
+
+| Target | Refresh | Code bytes | 1,000 calls |
+| --- | ---: | ---: | ---: |
+| ARM64 | 46.07 ms | 3,516 | 9.40 ms |
+| x64 under Rosetta | 49.86 ms | 3,937 | 19.38 ms |
+
 ## Evidence from the loop
 
 ### What the original listings establish
