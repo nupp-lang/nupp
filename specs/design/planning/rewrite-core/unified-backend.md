@@ -2523,6 +2523,26 @@ on each target, verified the new signature with the system verifier and
 recovered the exact original on undo. Page assembly, hashing byte ranges
 and publishing the executable still depend on the host.
 
+### Publishing compiler artifacts
+
+The [Darwin publisher](../../../../src/compiler/edit/filepublishruntime.nupp)
+accepts a directory, a basename and borrowed artifact bytes. It opens
+the directory once, creates an exclusive temporary entry with mode
+0666 subject to umask, and publishes with a rename through the same
+directory descriptor. It consumes partial writes, retries interrupted
+writes, and closes the staging file before publication. A failed write
+or rename preserves the destination and attempts to remove the staging
+entry. A separate status reports a failed cleanup.
+
+The [signed driver](../../../../bench/first-edit/filepublish.nupp)
+checks replacement bytes, empty output, inherited permissions, rejected
+names, and cleanup after a failed rename. A file-size limit forces a
+partial write followed by a write error while the old artifact remains
+readable. A forced staging-name collision also exercises the case-folded
+destination comparison before exclusive creation. The stub occupies
+524 ARM64 bytes and 492 x64 bytes. The development linker still uses its
+host publisher.
+
 ### Scanning names and numbers without patterns
 
 The replacement uses byte offsets for identifier prefixes, qualified
