@@ -129,6 +129,7 @@ import nupp.serde.internal.json.document
 import nupp.serde.internal.json.values
 import nupp.serde.internal.json.lower
 import nupp.io.internal.bytes.{Buffer}
+import nupp.serde.internal.value.{Adapter, Binding, Bound, Consumer, Context, DocumentAdapter, Member}
 
 export nupp.serde.internal.document.{membernamepolicy}
 export nupp.serde.internal.json.defaults.{defaultpolicy}
@@ -154,7 +155,6 @@ export nupp.serde.internal.json.values.{
     verifiedstring,
 }
 
-local core = require("nupp.serde.internal.value")
 local contexts = require("nupp.serde.internal.context")
 local documentValues = require("nupp.serde.internal.document")
 
@@ -167,8 +167,8 @@ local interface WriteOperation<T>
     append: function(self, borrows value: T, exclusive buffer: Buffer): nil
     writeValue: function(self, borrows value: T, exclusive sink: values.Writer): nil
 end
-local record Write<T, M is core.Member> is WriteOperation<T>
-    @readonly adapter: core.Adapter<T, M>
+local record Write<T, M is Member> is WriteOperation<T>
+    @readonly adapter: Adapter<T, M>
     @readonly factory: plan.PolicyFactory
     @readonly operation: extensions.Operation<T, M>
     @readonly cache: extensions.Scope
@@ -234,13 +234,13 @@ local function appendTo<T>(selected: WriteOperation<T>, borrows value: T, exclus
     sink:close()
 end
 
-local record SelectWrite<T> is core.Consumer<T, nil, nil>
+local record SelectWrite<T> is Consumer<T, nil, nil>
     @readonly factory: plan.PolicyFactory
     @readonly cache: extensions.Scope
     result: WriteOperation<T>?
 end
 
-function SelectWrite.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
+function SelectWrite.apply<M is Member>(self, adapter: Adapter<T, M>, borrows state: nil): nil
     self.result = Write<T, M>(
         adapter = adapter,
         factory = self.factory,
@@ -250,17 +250,17 @@ function SelectWrite.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, 
 end
 
 local interface ReadOperation<T>
-    read: function(self, bytes: string, context: core.Context?): T
+    read: function(self, bytes: string, context: Context?): T
 end
-local record Read<T, M is core.Member> is ReadOperation<T>
-    @readonly binding: core.Binding<T>
+local record Read<T, M is Member> is ReadOperation<T>
+    @readonly binding: Binding<T>
     @readonly native: compiled.Decoder<T>?
-    @readonly adapter: core.Adapter<T, M>
+    @readonly adapter: Adapter<T, M>
     @readonly factory: plan.PolicyFactory
     @readonly operation: extensions.Operation<T, M>
 end
 
-function Read.read(self, bytes: string, context: core.Context?): T
+function Read.read(self, bytes: string, context: Context?): T
     local operation = self.operation
     local native = self.native
     if native ~= nil and native:accepts(bytes) then
@@ -285,18 +285,18 @@ function Read.read(self, bytes: string, context: core.Context?): T
     return result as T
 end
 
-local record SelectRead<T> is core.Consumer<T, nil, nil>
-    @readonly binding: core.Binding<T>
+local record SelectRead<T> is Consumer<T, nil, nil>
+    @readonly binding: Binding<T>
     @readonly factory: plan.PolicyFactory
     @readonly cache: extensions.Scope
     result: ReadOperation<T>?
 end
 
-function SelectRead.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, borrows state: nil): nil
+function SelectRead.apply<M is Member>(self, adapter: Adapter<T, M>, borrows state: nil): nil
     local operation = self.cache:resolve(adapter, "read")
     self.result = Read<T, M>(
         binding = self.binding,
-        native = self.binding is core.Bound<any, any> and operation.native or nil,
+        native = self.binding is Bound<any, any> and operation.native or nil,
         adapter = adapter,
         factory = self.factory,
         operation = operation
@@ -304,10 +304,10 @@ function SelectRead.apply<M is core.Member>(self, adapter: core.Adapter<T, M>, b
 end
 
 local function decodeContents<D>(
-    adapter: core.DocumentAdapter<D>,
+    adapter: DocumentAdapter<D>,
     bytes: string,
     factory: plan.PolicyFactory,
-    context: core.Context?
+    context: Context?
 ): D
     local cursor = syntax.reader(bytes)
     local source = contexts.contextbuilder(identity, factory as table, context):freeze()
@@ -333,35 +333,25 @@ end
 --- retains.
 export interface Codec
     --- Encodes a document's contents. See [](encodedocument).
-    encodedocument: function<D>(self, adapter: core.DocumentAdapter<D>, borrows value: D): string
+    encodedocument: function<D>(self, adapter: DocumentAdapter<D>, borrows value: D): string
 
     --- Decodes document contents. See [](decodedocument).
-    decodedocument: function<D>(self, adapter: core.DocumentAdapter<D>, bytes: string, context: core.Context?): D
+    decodedocument: function<D>(self, adapter: DocumentAdapter<D>, bytes: string, context: Context?): D
 
     --- Writes one value into a JSON writer. See [](writevalue).
-    writevalue: function<T>(self, binding: core.Binding<T>, borrows value: T, exclusive sink: values.Writer): nil
+    writevalue: function<T>(self, binding: Binding<T>, borrows value: T, exclusive sink: values.Writer): nil
 
     --- Encodes a value. See [](encode).
-    encode: function<T>(self, binding: core.Binding<T>, borrows value: T): string
+    encode: function<T>(self, binding: Binding<T>, borrows value: T): string
 
     --- Appends a value to a buffer. See [](encodeinto).
-    encodeinto: function<T>(
-        self,
-        binding: core.Binding<T>,
-        borrows value: T,
-        exclusive buffer: internal.bytes.Buffer
-    ): nil
+    encodeinto: function<T>(self, binding: Binding<T>, borrows value: T, exclusive buffer: internal.bytes.Buffer): nil
 
     --- Decodes a value. See [](decode).
-    decode: function<T>(self, binding: core.Binding<T>, bytes: string, context: core.Context?): T
+    decode: function<T>(self, binding: Binding<T>, bytes: string, context: Context?): T
 
     --- Decodes a value from a buffer. See [](decodebuffer).
-    decodebuffer: function<T>(
-        self,
-        binding: core.Binding<T>,
-        exclusive input: internal.bytes.Buffer,
-        context: core.Context?
-    ): T
+    decodebuffer: function<T>(self, binding: Binding<T>, exclusive input: internal.bytes.Buffer, context: Context?): T
 
     --- Forgets every binding's selections.
     clear: function(self): nil
@@ -384,7 +374,7 @@ function Cached.observeBinding(self, binding: unknown): nil
     end
 end
 
-function Cached.reading<T>(self, binding: core.Binding<T>): ReadOperation<T>
+function Cached.reading<T>(self, binding: Binding<T>): ReadOperation<T>
     self:observeBinding(binding)
     local selected: ReadOperation<T>
     if self.lastRead ~= nil then
@@ -401,7 +391,7 @@ function Cached.reading<T>(self, binding: core.Binding<T>): ReadOperation<T>
     return selected
 end
 
-function Cached.writing<T>(self, binding: core.Binding<T>): WriteOperation<T>
+function Cached.writing<T>(self, binding: Binding<T>): WriteOperation<T>
     self:observeBinding(binding)
     if self.lastWrite == nil then
         local consumer = SelectWrite<T>(factory = self.factory, cache = self.cache)
@@ -412,28 +402,23 @@ function Cached.writing<T>(self, binding: core.Binding<T>): WriteOperation<T>
     return self.lastWrite as WriteOperation<T>
 end
 
-function Cached.encodedocument<D>(self, adapter: core.DocumentAdapter<D>, borrows value: D): string
+function Cached.encodedocument<D>(self, adapter: DocumentAdapter<D>, borrows value: D): string
     return self:encode(adapter:contents(), value)
 end
 
-function Cached.decodedocument<D>(self, adapter: core.DocumentAdapter<D>, bytes: string, context: core.Context?): D
+function Cached.decodedocument<D>(self, adapter: DocumentAdapter<D>, bytes: string, context: Context?): D
     return decodeContents(adapter, bytes, self.factory, context)
 end
 
-function Cached.writevalue<T>(self, binding: core.Binding<T>, borrows value: T, exclusive sink: values.Writer): nil
+function Cached.writevalue<T>(self, binding: Binding<T>, borrows value: T, exclusive sink: values.Writer): nil
     self:writing(binding):writeValue(value, sink)
 end
 
-function Cached.encode<T>(self, binding: core.Binding<T>, borrows value: T): string
+function Cached.encode<T>(self, binding: Binding<T>, borrows value: T): string
     return self:writing(binding):encode(value)
 end
 
-function Cached.encodeinto<T>(
-    self,
-    binding: core.Binding<T>,
-    borrows value: T,
-    exclusive buffer: internal.bytes.Buffer
-): nil
+function Cached.encodeinto<T>(self, binding: Binding<T>, borrows value: T, exclusive buffer: internal.bytes.Buffer): nil
     const mark = buffer:len()
     const ok, problem = pcall(appendTo, self:writing(binding), value, buffer)
     if not ok then
@@ -443,16 +428,11 @@ function Cached.encodeinto<T>(
     end
 end
 
-function Cached.decode<T>(self, binding: core.Binding<T>, bytes: string, context: core.Context?): T
+function Cached.decode<T>(self, binding: Binding<T>, bytes: string, context: Context?): T
     return self:reading(binding):read(bytes, context)
 end
 
-function Cached.decodebuffer<T>(
-    self,
-    binding: core.Binding<T>,
-    exclusive input: internal.bytes.Buffer,
-    context: core.Context?
-): T
+function Cached.decodebuffer<T>(self, binding: Binding<T>, exclusive input: internal.bytes.Buffer, context: Context?): T
     return self:reading(binding):read(input:tostring(), context)
 end
 
@@ -474,7 +454,7 @@ end
 --- @param member the member a codec asks about
 --- @param epochtimestamps whether document timestamps are written as epoch seconds
 --- @return the policy, or nil
-export function documentpolicy<M is core.Member>(member: M, epochtimestamps: boolean): plan.Policy<M>?
+export function documentpolicy<M is Member>(member: M, epochtimestamps: boolean): plan.Policy<M>?
     return documentValues.policy(member, epochtimestamps)
 end
 
@@ -517,7 +497,7 @@ local shared = codec()
 --- @param value the value
 --- @return the JSON text
 --- @raises serde.Error when a value cannot be represented, at its path
-export function encode<T>(binding: core.Binding<T>, borrows value: T): string
+export function encode<T>(binding: Binding<T>, borrows value: T): string
     return shared:encode(binding, value)
 end
 
@@ -529,7 +509,7 @@ end
 --- @param value the value
 --- @param buffer the buffer to append to
 --- @raises serde.Error when a value cannot be represented, at its path
-export function encodeinto<T>(binding: core.Binding<T>, borrows value: T, exclusive buffer: internal.bytes.Buffer): nil
+export function encodeinto<T>(binding: Binding<T>, borrows value: T, exclusive buffer: internal.bytes.Buffer): nil
     shared:encodeinto(binding, value, buffer)
 end
 
@@ -553,7 +533,7 @@ end
 --- @param context a parent for the context the decoder attaches, or nil
 --- @return the value
 --- @raises serde.Error with the path and byte offset of the failure
-export function decode<T>(binding: core.Binding<T>, bytes: string, context: core.Context?): T
+export function decode<T>(binding: Binding<T>, bytes: string, context: Context?): T
     return shared:decode(binding, bytes, context)
 end
 
@@ -564,11 +544,7 @@ end
 --- @param context a parent for the context the decoder attaches, or nil
 --- @return the value
 --- @raises serde.Error with the path and byte offset of the failure
-export function decodebuffer<T>(
-    binding: core.Binding<T>,
-    exclusive input: internal.bytes.Buffer,
-    context: core.Context?
-): T
+export function decodebuffer<T>(binding: Binding<T>, exclusive input: internal.bytes.Buffer, context: Context?): T
     return shared:decodebuffer(binding, input, context)
 end
 
@@ -593,7 +569,7 @@ end
 --- @param value the value
 --- @param sink the writer, positioned where a value may go
 --- @raises serde.Error when a value cannot be represented, at its path
-export function writevalue<T>(binding: core.Binding<T>, borrows value: T, exclusive sink: values.Writer): nil
+export function writevalue<T>(binding: Binding<T>, borrows value: T, exclusive sink: values.Writer): nil
     shared:writevalue(binding, value, sink)
 end
 
@@ -603,7 +579,7 @@ end
 --- @param value the document
 --- @return the JSON text
 --- @raises serde.Error when a value has no JSON representation
-export function encodedocument<D>(adapter: core.DocumentAdapter<D>, borrows value: D): string
+export function encodedocument<D>(adapter: DocumentAdapter<D>, borrows value: D): string
     return shared:encodedocument(adapter, value)
 end
 
@@ -615,7 +591,7 @@ end
 --- @param context a parent for the attached context, or nil
 --- @return the document
 --- @raises serde.Error with the path and byte offset of the failure
-export function decodedocument<D>(adapter: core.DocumentAdapter<D>, bytes: string, context: core.Context?): D
+export function decodedocument<D>(adapter: DocumentAdapter<D>, bytes: string, context: Context?): D
     return shared:decodedocument(adapter, bytes, context)
 end
 

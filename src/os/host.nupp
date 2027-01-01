@@ -148,9 +148,9 @@ import nupp.suspension.cancellation
 import nupp.suspension.internal.coroutines
 import coroutine.host
 import nupp.runtime.bindings
+import nupp.suspension.contracts.{Handler, Waiting}
 
 -- Named by its whole path: the folder's own module is not loaded for it.
-const suspensionContracts = require("nupp.suspension.contracts")
 
 export nupp.runtime.contracts.{Late, Policy}
 
@@ -375,7 +375,7 @@ export record Pump
     --- What a `start` or `poll` left the operation doing.
     type State = "parked" | "continue" | "stopped"
 
-    @private handler: suspensionContracts.Handler
+    @private handler: Handler
     @private active: thread?
     @private result: boolean?
     @private failure: any?
@@ -386,8 +386,8 @@ function Pump.constructor(self)
     self.result = nil
     self.failure = nil
     local pump = self
-    self.handler = suspensionContracts.Handler(
-        park = function(_: suspensionContracts.Handler, waiting: suspensionContracts.Waiting, _: function(): nil): nil
+    self.handler = Handler(
+        park = function(_: Handler, waiting: Waiting, _: function(): nil): nil
             local task = assert(coroutine.running())
 
             local function wake(): nil
@@ -407,10 +407,10 @@ function Pump.constructor(self)
                 end
             end
         end,
-        canpark = function(_: suspensionContracts.Handler): boolean
+        canpark = function(_: Handler): boolean
             return true
         end,
-        shutdown = function(_: suspensionContracts.Handler): nil
+        shutdown = function(_: Handler): nil
         end
     )
 end
