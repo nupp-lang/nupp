@@ -10,6 +10,7 @@ import compiler.edit.coloring
 import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.cons
+import compiler.edit.interning
 import compiler.edit.bitwise
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -286,7 +287,7 @@ end
 
 -- Intern edge programs by destination and exact ordered moves. The
 -- offset keeps literal references and registers distinct from stack words.
-local function edgeKey(index: cons.Index, list: {allocation.Move}, dest: integer): integer
+local function edgeKey(index: interning.Index, list: {allocation.Move}, dest: integer): integer
     local id = cons.intern(index, 0, dest, 0, index.count + 1)
     for i = #list, 1, -1 do
         local m = list[i]

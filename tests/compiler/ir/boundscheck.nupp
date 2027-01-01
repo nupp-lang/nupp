@@ -277,6 +277,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
         or k == flow.WORD_PAIR_CALL
         or k == flow.RECORD_CALL
         or k == flow.OWNED_RECORD_CALL
+        or k == flow.SCALAR_CALL and b.numbers[at] == 5
         or k == flow.BYTE_CALL
         or k == flow.BUFFER_CALL
         or k == flow.WORD_TEST

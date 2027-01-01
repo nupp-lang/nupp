@@ -10,7 +10,6 @@ import compiler.edit.workspace
 export const ROOT = "recordflags"
 export const INDEX_CHILD = 4
 export const ROW_CHILD = 3
-const CONS = "compiler.edit.cons"
 const BUDGET = "compiler.edit.workbudget"
 const NODEKEY = "compiler.edit.nodekey"
 const BUCKET = NODEKEY .. ".bucket"
@@ -28,18 +27,18 @@ export record Row
     child: Child
 end]]
 
-const IMPORTS = [[import compiler.edit.cons
+const IMPORTS = [[import catalog
 import compiler.edit.nodekey
 import model
 ]]
 const CLIENT = IMPORTS
     .. [[
-export function hash(index: cons.Index): i64
+export function hash(index: catalog.Index): i64
     local result = nodekey.bucket(17, 12, 47, index.collide)
     return result
 end
 
-export function direct(index: cons.Index, flag: boolean): i64
+export function direct(index: catalog.Index, flag: boolean): i64
     index.collide = flag
     if index.collide then
         return index.count
@@ -65,9 +64,15 @@ end]]
 
 export function sources(): modules.Sources
     local files = realmodules.capture(NODEKEY)
-    local cons = realmodules.read(CONS)
-    local index = assert(cons:match("export record Index.-\nend"))
-    files[CONS] = "import compiler.edit.workbudget\n" .. index
+    -- Keep this four-word ABI fixture independent of the packed
+    -- production index, exercised with both descriptors in interncases.
+    files.catalog = [[import compiler.edit.workbudget
+export record Index
+    buckets: Map<i64, Array<i64>>
+    count: i64
+    collide: boolean
+    budget: workbudget.Budget
+end]]
     files[BUDGET] = realmodules.read(BUDGET)
     files.model = MODEL
     files[ROOT] = CLIENT
@@ -159,7 +164,7 @@ export function adoption(): nil
         "if index.count then return 1 end return 0",
         "local result = nodekey.bucket(1, 2, 3, index.count) return result"
     }) do
-        local bad = IMPORTS .. "export function invalid(index: cons.Index, flag: boolean): i64 " .. body .. " end"
+        local bad = IMPORTS .. "export function invalid(index: catalog.Index, flag: boolean): i64 " .. body .. " end"
         assert(not pcall(workspace.edit, work, ROOT, bad), body)
         assert(work.current == baseline)
     end

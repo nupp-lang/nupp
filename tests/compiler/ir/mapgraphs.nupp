@@ -1,0 +1,34 @@
+-- Lower the same declarations as the native map clients for differential checks.
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.sourcegraph
+
+export function resolve(
+    root: string,
+    edition: modules.Sources,
+    revision: session.Revision
+): ({[string]: control.Graph}, ir.Signatures)
+    local declarations = modules.resolve(root, edition)
+    local leaves: ir.Signatures = {}
+    local masks: {[string]: integer} = {}
+    local records: {[string]: string} = {}
+    local graphs: {[string]: control.Graph} = {}
+    for _, d in ipairs(declarations) do
+        leaves[d.name] = callabi.classify(d)
+        masks[d.name] = callabi.parameterMask(d)
+        if leaves[d.name] == control.RECORD_CALL or leaves[d.name] == control.WIDE_RECORD_CALL then
+            records[d.name] = assert(assert(d.recordKeys)[1])
+        end
+    end
+    for slot, d in ipairs(declarations) do
+        local graph = sourcegraph.lower(d, leaves, nil, masks, records)
+        assert(graph.slot == slot and revision.entries[slot].name == d.name)
+        control.verify(graph, leaves)
+        graphs[d.name] = graph
+    end
+
+    return graphs, leaves
+end

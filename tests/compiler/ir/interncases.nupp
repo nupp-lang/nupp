@@ -1,16 +1,12 @@
 import bench.realmodules
-import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.interning
-import compiler.edit.ir
 import compiler.edit.modules
-import compiler.edit.session
-import compiler.edit.sourcegraph
 import compiler.edit.wordmap
 import compiler.edit.workspace
-import tests.compiler.ir.recordcalls
+import tests.compiler.ir.mapgraphs
 
 export const ROOT = "compiler.edit.interning"
 export const INTERN = ROOT .. ".intern"
@@ -114,37 +110,10 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function resolve(
-    root: string,
-    edition: modules.Sources,
-    revision: session.Revision
-): ({[string]: control.Graph}, ir.Signatures)
-    local declarations = modules.resolve(root, edition)
-    local leaves: ir.Signatures = {}
-    local masks: {[string]: integer} = {}
-    local records: {[string]: string} = {}
-    local graphs: {[string]: control.Graph} = {}
-    for _, d in ipairs(declarations) do
-        leaves[d.name] = callabi.classify(d)
-        masks[d.name] = callabi.parameterMask(d)
-        if d.name == recordcalls.CONSUME or d.name == INTERN then
-            records[d.name] = assert(assert(d.recordKeys)[1])
-        end
-    end
-    for slot, d in ipairs(declarations) do
-        local graph = sourcegraph.lower(d, leaves, nil, masks, records)
-        assert(graph.slot == slot and revision.entries[slot].name == d.name)
-        control.verify(graph, leaves)
-        graphs[d.name] = graph
-    end
-
-    return graphs, leaves
-end
-
 local function checkCaller(edition: modules.Sources): nil
     local work = workspace.open(CLIENT, "arm64", 1)
     local revision = assert(workspace.refresh(work, edition))
-    local graphs, leaves = resolve(CLIENT, edition, revision)
+    local graphs, leaves = mapgraphs.resolve(CLIENT, edition, revision)
     assert(leaves[INTERN] == control.WIDE_RECORD_CALL)
     local caller = assert(graphs[CALLER])
     local calls: integer = 0
@@ -229,7 +198,7 @@ export function adoption(): nil
     local edition = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(work, edition))
-    local graphs, leaves = resolve(ROOT, edition, revision)
+    local graphs, leaves = mapgraphs.resolve(ROOT, edition, revision)
     local intern = assert(graphs[INTERN])
     assert(intern.body.arity == 5)
     assert(graphs[TRIPLE] ~= nil and graphs[BUCKET] ~= nil)

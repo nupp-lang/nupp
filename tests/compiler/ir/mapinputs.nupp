@@ -1,12 +1,10 @@
 import bench.realmodules
-import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.evaluator
-import compiler.edit.ir
 import compiler.edit.modules
-import compiler.edit.sourcegraph
 import compiler.edit.wordmap
 import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
 
 export const ROOT = "mapinputs"
 export const LOOKUP = ROOT .. ".lookup"
@@ -63,20 +61,7 @@ export function adoption(): nil
     local files = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local initial = assert(workspace.refresh(work, files))
-    local declarations = modules.resolve(ROOT, files)
-    local leaves: ir.Signatures = {}
-    local masks: {[string]: integer} = {}
-    local graphs: {[string]: control.Graph} = {}
-    for _, d in ipairs(declarations) do
-        leaves[d.name] = callabi.classify(d)
-        masks[d.name] = callabi.parameterMask(d)
-    end
-    for slot, d in ipairs(declarations) do
-        local graph = sourcegraph.lower(d, leaves, nil, masks)
-        assert(graph.slot == slot)
-        control.verify(graph, leaves)
-        graphs[d.name] = graph
-    end
+    local graphs = mapgraphs.resolve(ROOT, files, initial)
 
     local lookup, update = assert(graphs[LOOKUP]), assert(graphs[UPDATE])
 

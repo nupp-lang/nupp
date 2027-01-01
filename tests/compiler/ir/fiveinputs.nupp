@@ -12,13 +12,13 @@ export const ROOT = "fiveinputs"
 export const INTERN = ROOT .. ".intern"
 export const CHILD = recordflags.INDEX_CHILD
 const TRIPLE = "compiler.edit.nodekey.triple"
-const IMPORTS = [[import compiler.edit.cons
+const IMPORTS = [[import catalog
 import compiler.edit.nodekey
 import compiler.edit.workbudget
 ]]
 const CLIENT = IMPORTS
     .. [[
-export function intern(index: cons.Index, tag: i64, x: i64, y: i64, id: i64): i64
+export function intern(index: catalog.Index, tag: i64, x: i64, y: i64, id: i64): i64
     local key = nodekey.triple(y, tag, x)
     local left = workbudget.consume(index.budget)
     return key + id * 17 + index.count * 3 - left
@@ -114,7 +114,7 @@ export function adoption(): nil
     assert(not pcall(evaluator.evaluate, graph, 0, 12, unreachable, {record}, graphs, 47, 8, {[1] = {[CHILD] = child}}))
 
     for _, bad in ipairs({
-        "export function invalid(index: cons.Index, a: i64, b: i64, c: i64, d: i64, e: i64): i64 return a end",
+        "export function invalid(index: catalog.Index, a: i64, b: i64, c: i64, d: i64, e: i64): i64 return a end",
         "export function invalid(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64): i64 return a end"
     }) do
         assert(not pcall(workspace.edit, work, ROOT, IMPORTS .. bad), bad)

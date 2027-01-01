@@ -3,6 +3,7 @@
 import compiler.edit.budgetfactory
 import compiler.edit.rows
 import compiler.edit.cons
+import compiler.edit.interning
 import compiler.edit.nodekey
 import compiler.edit.ir
 import compiler.edit.capacity
@@ -28,7 +29,7 @@ export type Plan = {
 }
 local type Owner = {
     plan: Plan,
-    unique: cons.Index,
+    unique: interning.Index,
     atoms: {Node},
     atomIds: {[string]: integer},
     ranks: {string},

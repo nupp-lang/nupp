@@ -12,6 +12,7 @@ compiler.edit.branches x64Short
 compiler.edit.branches x64Transfer
 compiler.edit.callabi parameterMask
 compiler.edit.callabi wordPairArity
+compiler.edit.constantbindings sameMaps
 compiler.edit.control arrayPair
 compiler.edit.control bytesPair
 compiler.edit.control bytesSignature

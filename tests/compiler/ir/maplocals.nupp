@@ -1,11 +1,9 @@
 import bench.realmodules
-import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.evaluator
-import compiler.edit.ir
 import compiler.edit.modules
-import compiler.edit.sourcegraph
 import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
 
 export const ROOT = "maplocals"
 export const LOOKUP = ROOT .. ".lookup"
@@ -77,25 +75,6 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function graphs(files: modules.Sources): {[string]: control.Graph}
-    local declarations = modules.resolve(ROOT, files)
-    local leaves: ir.Signatures = {}
-    local masks: {[string]: integer} = {}
-    local result: {[string]: control.Graph} = {}
-    for _, d in ipairs(declarations) do
-        leaves[d.name] = callabi.classify(d)
-        masks[d.name] = callabi.parameterMask(d)
-    end
-    for slot, d in ipairs(declarations) do
-        local graph = sourcegraph.lower(d, leaves, nil, masks)
-        assert(graph.slot == slot)
-        control.verify(graph, leaves)
-        result[d.name] = graph
-    end
-
-    return result
-end
-
 local function dependencies(): nil
     local bare = "export function read(k: i64): i64 return k end"
     local keyed = [[export function read(k: i64): i64
@@ -130,7 +109,7 @@ export function adoption(): nil
     local files = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local original = assert(workspace.refresh(work, files))
-    local plans = graphs(files)
+    local plans = mapgraphs.resolve(ROOT, files, original)
     local lookup, grow = assert(plans[LOOKUP]), assert(plans[GROW])
 
     local function check(graph: control.Graph, x: integer, y: integer, expected: integer): nil
@@ -161,7 +140,7 @@ export function adoption(): nil
     assert(#changed.selected == 1 and changed.selected[1] == LOOKUP)
     local amended = sources()
     amended[ROOT] = edited()
-    local patched = graphs(amended)
+    local patched = mapgraphs.resolve(ROOT, amended, changed)
     local value, failure = evaluator.evaluate(assert(patched[LOOKUP]), 5, 1, unreachable, nil, patched)
     assert(value == 125 and failure == 0)
     local restored = assert(workspace.edit(work, ROOT, PROGRAM))
