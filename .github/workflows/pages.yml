@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  deployments: read
   pages: write
   id-token: write
 
@@ -22,7 +23,10 @@ jobs:
     timeout-minutes: 40
     concurrency:
       group: pages-build-${{ github.ref }}
-      cancel-in-progress: true
+      # A build takes longer than the gap between merges on a busy day, so
+      # cancelling it for each push would publish nothing. Let it finish; only
+      # the newest waiting build runs next.
+      cancel-in-progress: false
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -69,7 +73,7 @@ jobs:
       - name: Check out the deployment guard
         uses: actions/checkout@v4
 
-      - name: Confirm this is still main
+      - name: Confirm nothing newer is published
         id: current
         env:
           GH_TOKEN: ${{ github.token }}
