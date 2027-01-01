@@ -294,6 +294,9 @@ local function identity(
     if d.pairResult then
         parts[#parts + 1] = "paired-i64-v1"
     end
+    if d.boolResult and d.structured then
+        parts[#parts + 1] = "array-predicate-v1"
+    end
     if d.arrayResult then
         parts[#parts + 1] = "owned-array-v1:" .. d.arrayResult
         parts[#parts + 1] = "runtime:" .. tostring(base)
@@ -651,7 +654,8 @@ local function compileBodies(
         if mask ~= 0 then
             inputBytes = mask == FIRST_BYTE_ARRAY
         end
-        local signature = arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
+        local signature = d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
+            or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
             or d.span and control.SPAN
             or view and control.VIEW
             or d.byteSpan

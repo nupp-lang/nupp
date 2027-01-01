@@ -61,6 +61,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         byteSpan = d.byteSpan,
         byteMask = d.byteMask,
         boolMask = d.boolMask,
+        boolResult = d.boolResult,
         optionalResult = d.optionalResult,
         arrayResult = d.arrayResult,
         pairResult = d.pairResult,

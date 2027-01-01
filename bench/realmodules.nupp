@@ -557,7 +557,10 @@ export function read(path: string): string
         return buffers(text, true, nil)
     elseif path == "compiler.edit.fieldwriter" then
         return buffers(text, true, "fields")
-    elseif path == "compiler.edit.probe" or path == "compiler.edit.valuewords" then
+    elseif path == "compiler.edit.probe"
+        or path == "compiler.edit.valuewords"
+        or path == "compiler.edit.valuepredicates"
+    then
         return buffers(text, false, nil)
     end
 

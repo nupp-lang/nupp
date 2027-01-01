@@ -9,6 +9,7 @@ import tests.compiler.ir.recordlinks
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
+import tests.compiler.ir.wordpredicates
 import tests.compiler.ir.widegraph
 import tests.compiler.ir.widespills
 import compiler.edit.valueset
@@ -1202,6 +1203,7 @@ M.recordReferences = recordlinks.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption
+M.wordPredicates = wordpredicates.adoption
 M.fieldInputOutput = fieldio.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run

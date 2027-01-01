@@ -378,12 +378,19 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     return result
 end
 
-local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, depth: integer): boolean
+local function sequence(
+    c: Cursor,
+    layouts: Layouts,
+    inputs: {string},
+    actions: {Action},
+    depth: integer,
+    booleanResult: boolean
+): boolean
     local structured = false
     while true do
         local token = c.token
         local kind = token.text
-        local decision = kind == "if" and not c.byteSpan and not c.pairResult and #actions == 0
+        local decision = kind == "if" and not booleanResult and not c.byteSpan and not c.pairResult and #actions == 0
         if depth == 0 and (kind == "return" or decision and startsDecision(c)) then
             break
         end
@@ -392,7 +399,7 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
         end
         if kind == "return" and depth > 0 then
             advance(c)
-            local first, second = returnValues(c)
+            local first, second = returnValues(c, booleanResult)
             local args: {Expression} = {}
             if first.left.text ~= "nil" then
                 args[1] = first
@@ -416,11 +423,11 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
                 local region: Region = {test = test, alternate = 0, finish = 0}
                 chain[#chain + 1] = region
                 actions[#actions + 1] = {kind = kind, key = header, fields = {}, args = {}, region = region}
-                sequence(c, layouts, inputs, actions, depth + #chain)
+                sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
                 region.alternate = #actions + 1
             until kind ~= "if" or c.token.text ~= "elseif"
             if kind == "if" and take(c, "else") then
-                sequence(c, layouts, inputs, actions, depth + #chain)
+                sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
             end
             for _, region in ipairs(chain) do
                 region.finish = #actions + 1
@@ -472,7 +479,7 @@ export function requireScalarGraph(d: Declaration): nil
         or d.structInputs
         or d.textInput
         or d.textResult
-        or d.boolResult
+        or d.boolResult and not d.arrayMask
         or d.generic
         or d.suspended
         or d.optionalResult
@@ -708,6 +715,10 @@ export function parseModule(text: string): Module
         local optionalPair = tokens.resultPair(c)
         local pairResult = optionalPair ~= nil
         local booleanResult = not pairResult and take(c, "boolean")
+        local arrayPredicate = booleanResult and arrayMask ~= 0
+        if arrayPredicate and (suspended or generic or boolMask ~= 0 or c.token.text == "?") then
+            reject(text, fn.at, "expected a synchronous array predicate returning boolean")
+        end
         local textResult = not pairResult and not booleanResult and take(c, "string")
         local resultType: tokens.Token? = nil
         local arrayResult: string? = nil
@@ -764,19 +775,21 @@ export function parseModule(text: string): Module
             end
             c.booleans = booleans
         end
-        if booleanResult then
+        if booleanResult and not arrayPredicate then
             body = predicates.parse(c, params, boolMask)
         else
             if not textInput then
-                structured = sequence(c, layouts, inputs, actions, 0)
+                structured = sequence(c, layouts, inputs, actions, 0, arrayPredicate)
             end
-            infix.statement(c, body, 1, textInput, textResult)
+            infix.statement(c, body, 1, textInput, textResult, nil, arrayPredicate)
         end
         c.byteSpan, c.pairResult, c.booleans = nil, nil, nil
-        if byteMask ~= 0 then
+        if byteMask ~= 0 or arrayPredicate then
             for _, a in ipairs(actions) do
                 if a.kind == "yield" then
-                    reject(text, a.key.at, "Array<u8> parameters require a synchronous function")
+                    local message = arrayPredicate and "array predicates must be synchronous"
+                        or "Array<u8> parameters require a synchronous function"
+                    reject(text, a.key.at, message)
                 end
             end
         end
@@ -798,6 +811,7 @@ export function parseModule(text: string): Module
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured
             or booleanGuards
+            or arrayPredicate
             or byteSpan ~= nil
             or byteMask ~= 0
             or pairResult
@@ -848,7 +862,7 @@ export function parseModule(text: string): Module
         local d = result[#result]
         if booleanGuards or pairResult and not byteSpan or wide and d.structured then
             requireScalarGraph(d)
-        elseif wide or booleanResult or textInput or optionalResult and not byteSpan then
+        elseif wide or booleanResult and not arrayPredicate or textInput or optionalResult and not byteSpan then
             requireDecision(d)
         end
     end

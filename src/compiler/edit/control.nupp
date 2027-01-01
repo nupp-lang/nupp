@@ -44,6 +44,7 @@ export function producerSignature(resultBytes: boolean, inputBytes: boolean?): i
     return inputBytes and I64_FROM_BYTES or I64_FROM_WORDS
 end
 
+export const ARRAY_PREDICATE: integer = -16
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -55,6 +56,7 @@ export type Wait = {
 export type Graph = {
     slot: integer?,
     boolMask: integer?,
+    boolResult: boolean?,
     byteMask: integer?,
     byteArrays: {[integer]: boolean}?,
     byteSpan: boolean?,
@@ -229,6 +231,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     if boolMask ~= 0 then
         assert(not g.span and not g.byteSpan and not g.recordWidths and not g.arrays)
         assert(not g.waits and not g.optionalResult and not g.pairResult)
+    end
+    if g.boolResult then
+        assert(g.arrayParams and next(g.arrayParams) and not g.waits and not g.byteSpan and not g.span)
+        assert(not g.arrayResult and not g.optionalResult and not g.pairResult and boolMask == 0)
     end
     if g.pairResult then
         assert(g.byteSpan and not g.waits or scalarPair(g), "expected a synchronous byte span or scalar pair")
@@ -598,6 +604,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.x)
                 produces = false
             elseif k == ir.RETURN then
+                if g.boolResult then
+                    assert(literals[op.x] == 0 or literals[op.x] == 1, "expected a boolean result")
+                end
                 if resultOwner then
                     local length = b.operations[cursor - 1]
                     assert(j >= 2 and length.kind == flow.LENGTH and length.result == op.x)

@@ -1,5 +1,6 @@
 -- Immutable sets of dense SSA IDs. Keep the empty suffix implicit.
 -- No operation mutates a published set. Unchanged updates share it.
+import compiler.edit.valuepredicates
 import compiler.edit.valuewords
 
 export type Set = {integer}
@@ -12,9 +13,7 @@ export function isEmpty(s: Set): boolean
     return #s == 0
 end
 
-export function has(s: Set, v: integer): boolean
-    return ((s[(v >> 6) + 1] or 0) & (1 << (v & 63))) ~= 0
-end
+export const has = valuepredicates.has
 
 export function add(s: Set, v: integer): Set
     assert(v >= 0)
@@ -60,27 +59,11 @@ export function equal(a: Set, b: Set): boolean
     if a == b then
         return true
     end
-    if #a ~= #b then
-        return false
-    end
-    for i, word in ipairs(a) do
-        if word ~= b[i] then
-            return false
-        end
-    end
 
-    return true
+    return valuepredicates.equal(a, b)
 end
 
-export function disjoint(a: Set, b: Set): boolean
-    for i = 1, math.min(#a, #b) do
-        if a[i] & b[i] ~= 0 then
-            return false
-        end
-    end
-
-    return true
-end
+export const disjoint = valuepredicates.disjoint
 
 export function union(a: Set, b: Set): Set
     if #a < #b then
