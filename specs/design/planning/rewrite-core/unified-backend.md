@@ -1359,10 +1359,19 @@ A second index interns a triple of the typed operation with its target
 and the two operand IDs. A call stays opaque. An absent result stays
 distinct from a present zero or a present empty string.
 
-The first occurrence determines the atom ID. Predicate order compares
-the kind first, then the lexical operand keys and target. Less-than
-precedes boolean, integer and text equality, in that order. Terminals
-all have the same final rank.
+The first occurrence determines the atom ID. A bottom-up merge sort
+ranks the interned atoms before Shannon expansion. Less-than precedes
+boolean, integer and text equality, in that order. Equal keys receive
+the last rank in their run. Terminals all have the same final rank.
+
+A literal precedes a parameter. To keep the original decimal order
+without formatting strings, compare negative magnitudes so the minimum
+signed value fits. In a bare operand comparison, a prefix such as
+`1` precedes `10`. Inside a predicate, `10:` precedes `1:` because the
+separator sorts after every digit. Padding the shorter magnitude with
+zeros or nines and breaking a tie in the same direction preserves both
+orders. Text keys store each byte plus one so zero can end a key even
+when its text contains NUL.
 
 Each block costs at least one unit of work, even on a cache hit. When
 the budget cannot cover that minimum, the selector skips interning and
@@ -1388,19 +1397,19 @@ Exhaustion returns the source-order plan. Otherwise the selector can
 price the same plan against the shared one after branch relaxation and
 flag reuse. A tie retains source order. A terminal needs no comparison.
 
-After capture, the atom index and its dependencies compile to 12
-functions occupying 4,208 ARM64 bytes and 4,519 x64 bytes. The BDD engine
+After capture, the atom index and its dependencies compile to 22
+functions occupying 7,572 ARM64 bytes and 8,010 x64 bytes. The BDD engine
 and its dependencies compile to 28 functions occupying 10,280 ARM64
 bytes and 11,565 x64 bytes. Both counts include shared helpers. The seed
-still assigns text IDs and builds lexical comparison keys from typed
-operands.
+still decodes typed operands, assigns text IDs and supplies the bytes
+for text comparisons. The atom index owns the comparisons and sorting.
 
 The [native driver](../../../../bench/first-edit/bdd.nupp) distinguishes
 integer literals that differ only in bit 63, reuses equal payloads, and
-checks that result tags and call targets survive interning. It also
-constructs ten unique nodes. The same five remain reachable with ordinary
-hashing and
-forced collisions. Construction needs 22 and 67 work units respectively.
+checks that result tags and call targets survive interning. It checks
+prefix ordering at the signed minimum and for a trailing NUL in text.
+Of ten unique nodes, the same five remain reachable with ordinary hashing
+and forced collisions. Construction needs 22 and 67 work units respectively.
 One fewer unit in each case reports exhaustion. The driver also runs the
 source-order and selected versions of three functions against the same
 inputs. Sizes include only the emitted function body.

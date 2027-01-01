@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.bdd
+import compiler.edit.bddatoms
 import compiler.edit.capacity
 import compiler.edit.decisions
 import compiler.edit.ir
@@ -14,6 +15,8 @@ import tests.compiler.ir.mapgraphs
 export const ROOT = "shannon"
 export const RUN = ROOT .. ".run"
 export const KEYS = ROOT .. ".keys"
+export const ORDERING = ROOT .. ".ordering"
+export const ORDERED: integer = 84312658
 -- Reachable triples (atom, positive, negative) in positive-first
 -- postorder. Five of the ten unique nodes survive at the root.
 export const SHAPE: integer = 100200512431342
@@ -47,6 +50,24 @@ import compiler.edit.bdd
 import compiler.edit.bddatoms
 import compiler.edit.interning
 import compiler.edit.nodekey
+
+local function rankSummary(o: bddatoms.Order): i64
+    local ranks = o.ranks
+    local i: i64 = 0
+    local code: i64 = 0
+    while i < #ranks do
+        code = code * 10 + ranks[i]
+        i += 1
+    end
+    return code
+end
+
+export function ordering(o: bddatoms.Order): i64
+    local size = bddatoms.rank(o)
+    assert(size == 8)
+    local result = rankSummary(o)
+    return result
+end
 
 local function typed(atoms: bddatoms.Index): i64
     local empty = bddatoms.operand(bddatoms.TEXT, 0)
@@ -151,6 +172,30 @@ local function ranked(): {integer}
     return {4, 4, 1, 2, 3}
 end
 
+-- Both decimal prefixes precede a colon, which sorts after the next
+-- digit. Text prefixes instead end before the next byte, including NUL.
+export function sorting(): {[integer]: {integer}}
+    local keys: {integer} = {}
+    local starts: {integer} = {}
+    for _, row in ipairs({
+        {bddatoms.CALL},
+        {bddatoms.EQUAL, -1, 1, 0, 0},
+        {bddatoms.EQUAL, -1, 10, 0, 0},
+        {bddatoms.LESS, -1, math.mininteger, 0, 0},
+        {bddatoms.LESS, -1, -922337203685477580, 0, 0},
+        {bddatoms.TEXT_EQUAL, 98, 1, 0},
+        {bddatoms.TEXT_EQUAL, 98, 0},
+        {bddatoms.CALL}
+    }) do
+        starts[#starts + 1] = #keys
+        for _, value in ipairs(row) do
+            keys[#keys + 1] = value
+        end
+    end
+
+    return {[1] = starts, [2] = keys, [3] = {}, [4] = {}}
+end
+
 export function columns(): {[integer]: {integer}}
     return {[1] = {}, [2] = {}, [3] = {}, [4] = {}, [5] = {}, [6] = {}, [7] = {}}
 end
@@ -210,7 +255,19 @@ local function candidates(): nil
     end
 end
 
+local function lexical(): nil
+    local values = {math.mininteger, -922337203685477580, -19, -1, 0, 1, 10, 19, 2, 922337203685477581, math.maxinteger}
+    for _, x in ipairs(values) do
+        for _, y in ipairs(values) do
+            local a, b = tostring(x), tostring(y)
+            assert(bddatoms.decimal(x, y, 0) == (a == b and 0 or a < b and -1 or 1))
+            assert(bddatoms.decimal(x, y, 9) == (a == b and 0 or a .. ":" < b .. ":" and -1 or 1))
+        end
+    end
+end
+
 export function adoption(): nil
+    lexical()
     candidates()
     local files = sources()
     local work = workspace.open(ROOT, "arm64", 1)
@@ -238,6 +295,20 @@ export function adoption(): nil
         assert(site == 0 and value == (same and 7778 or 7879))
         assert(literals[2] == (same and 1 or 2) and atoms[2] == (same and 8 or 9))
     end
+    local ordered, failed = evaluator.evaluate(
+        assert(graphs[ORDERING]),
+        0,
+        0,
+        unexpected,
+        {{0, 0, 0, 0}},
+        graphs,
+        nil,
+        nil,
+        nil,
+        nil,
+        {[1] = sorting()}
+    )
+    assert(failed == 0 and ordered == ORDERED)
     local caller = assert(graphs[RUN])
     for _, collide in ipairs({false, true}) do
         local cost: integer = collide and 67 or 22
