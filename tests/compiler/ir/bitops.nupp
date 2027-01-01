@@ -10,6 +10,9 @@ import compiler.edit.locationcheck
 import compiler.edit.machine
 import compiler.edit.native
 import compiler.edit.nodekey
+import compiler.edit.probe
+import compiler.edit.bounds
+import tests.compiler.ir.boundscheck
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
@@ -184,14 +187,44 @@ local function buckets(d: source.Declaration): nil
         assert(cons.intern(index, 0, 0, other, 12) == 12 and b.left == 3)
         assert(cons.intern(index, 0, 0, other, 13) == 12 and b.left == 0)
         local ids = assert(index.buckets[forced and 0 or 1])
-        assert(#ids == 2 and ids[1] == 11 and ids[2] == 12)
-        assert(not pcall(cons.intern, index, 0, 0, 1, 13) and #ids == 2)
+        assert(#ids == 4 and ids[1] == 1 and ids[2] == 11 and ids[3] == other and ids[4] == 12)
+        assert(index.count == 2)
+        b.left = 2
+        assert(not pcall(cons.intern, index, 0, 0, other, 91))
+        assert(b.left == -1 and index.count == 2 and #ids == 4 and ids[4] == 12)
+    end
+    checkWide("arm64", graph)
+    checkWide("x86_64", graph)
+end
+
+local function probeBounds(): nil
+    local root = "compiler.edit.probe"
+    local declaration = modules.resolve(root, realmodules.capture(root))[1]
+    local graph = sourcegraph.lower(declaration)
+    local facts = bounds.analyze(graph, 8192)
+    boundscheck.check(graph, facts)
+    for _, plan in ipairs({graph, bounds.reduce(graph, facts)}) do
+        control.verify(plan, {})
+        local cells: {integer} = {4, 99, 8, 17, 12, 23}
+        for budget = 0, 4 do
+            -- 99 occurs as an ID but must never match as a key.
+            for _, key in ipairs({4, 8, 12, 99}) do
+                local slot = key == 99 and 3 or key // 4 - 1
+                local cost = slot == 3 and 3 or slot + 1
+                local expected = budget < cost and -1 or slot * 2
+                local result, site = control.evaluate(plan, 0, key, unexpected, {cells}, nil, budget)
+                assert(site == 0 and result == expected and result == probe.find(cells, key, budget))
+            end
+        end
+        assert(control.evaluate(plan, 0, 4, unexpected, {{}}, nil, 0) == 0)
+        assert(table.concat(cells, ",") == "4,99,8,17,12,23")
     end
     checkWide("arm64", graph)
     checkWide("x86_64", graph)
 end
 
 function M.wideInputs(): nil
+    probeBounds()
     local root = "compiler.edit.nodekey"
     local declarations = modules.resolve(root, realmodules.capture(root))
     local d = declarations[1]

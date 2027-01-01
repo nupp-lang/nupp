@@ -556,10 +556,16 @@ const SCALAR_ACTIONS: {
 } = {bind = true, write = true, call = true, assert = true, ["if"] = true, ["while"] = true, ["return"] = true}
 
 export function requireScalarGraph(d: Declaration): nil
+    local leadingArray = #d.parameters > 2
+        and d.arrayMask == 1
+        and not d.byteMask
+        and not d.boolMask
+        and not d.parameterTypes
+        and not d.resultType
     if d.pairResult and (#d.parameters < 1 or #d.parameters > 2 or d.parameterTypes or d.resultType) then
         reject(d.source, d.first, "paired scalar results require one or two i64 parameters")
     end
-    if d.arrayMask
+    if d.arrayMask and not leadingArray
         or d.byteSpan
         or d.recordWidths
         or d.structInputs

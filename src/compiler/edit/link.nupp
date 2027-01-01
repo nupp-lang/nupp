@@ -341,7 +341,10 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         if extra == "" then
             extra = scalarKey(p, entry)
         end
-        assert(extra == "" or ((mask == 0 or entry.byteSpan) and not p.transfer), "invalid extra arguments")
+        assert(
+            extra == "" or ((mask == 0 or entry.byteSpan) and not p.transfer) or macho.wideArray(p),
+            "invalid extra arguments"
+        )
         if p.optionalResult then
             assert(
                 not p.transfer and (not p.mode or p.mode == "finish"),

@@ -1,0 +1,18 @@
+-- A bucket stores alternating keys and IDs. Return the zero-based key
+-- position, the bucket length on a miss, or -1 before an unpaid probe.
+export function find(cells: {integer}, key: integer, remaining: integer): integer
+    local at: integer = 0
+    local size = #cells
+    while at < size do
+        if remaining <= 0 then
+            return -1
+        end
+        if cells[at + 1] == key then
+            return at
+        end
+        at += 2
+        remaining -= 1
+    end
+
+    return size
+end

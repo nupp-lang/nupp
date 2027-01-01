@@ -118,6 +118,10 @@ local function wide(target: native.Target): nil
     local total = first + second
     total += third
     return total + w
+end
+
+export function pick(cells: Array<i64>, first: i64, offset: i64, bias: i64): i64
+    return cells[first + offset] + bias
 end]]
     local work = workspace.open("wide", target, 1)
     local revision = assert(workspace.refresh(work, {wide = program}))
@@ -139,6 +143,51 @@ end]]
             0
         ) .. record(-3311, task.DONE, 0) .. record(21, task.DONE, 0) .. record(0, task.ASSERTION, site)
     )
+    local pick: macho.Probe = {
+        name = "wide.pick",
+        x = 0,
+        xs = {21, 34, 55},
+        y = 1,
+        z = 1,
+        w = -13,
+        mode = "finish",
+        report = true
+    }
+    local path = ".nupp/wide_array_" .. target
+    run(link.update(path, revision, {pick}, nil), record(42, task.DONE, 0))
+    pick.w = nil
+    assert(not pcall(link.update, path .. "_invalid", revision, {pick}, nil))
+    pick.w, pick.byteMask = -13, 1
+    assert(not pcall(link.update, path .. "_invalid", revision, {pick}, nil))
+    workspace.close(work)
+end
+
+local function bucketSearch(target: native.Target): nil
+    local root = "compiler.edit.probe"
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(root)))
+    local path = ".nupp/probe_" .. target
+    local last: integer = 0x10000200003
+    local cells: {integer} = {11, 22, 22, 33, last, 44}
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function find(key: integer, remaining: integer, result: integer): nil
+        probes[
+            #probes + 1
+        ] = {name = root .. ".find", x = 0, xs = cells, y = key, z = remaining, mode = "finish", report = true}
+        expected ..= record(result, task.DONE, 0)
+    end
+
+    find(11, 0, -1)
+    find(last, 2, -1)
+    find(last, 3, 4)
+    run(link.update(path, revision, probes, nil), expected)
+    probes, expected = {}, ""
+    -- The first id equals the second key. Only even positions may match.
+    find(22, 2, 2)
+    find(33, 3, #cells)
+    run(link.update(path .. "_miss", revision, probes, nil), expected)
     workspace.close(work)
 end
 
@@ -216,3 +265,5 @@ wide("arm64")
 wide("x86_64")
 nodekey("arm64")
 nodekey("x86_64")
+bucketSearch("arm64")
+bucketSearch("x86_64")

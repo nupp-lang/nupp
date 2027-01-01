@@ -131,7 +131,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     end
     if b.arity > 2 then
         assert(not g.waits and not g.span and not g.recordWidths)
-        assert(g.byteSpan or not g.arrays and not g.optionalResult)
+        assert(g.byteSpan or not g.optionalResult)
+        if g.arrays and not g.byteSpan then
+            assert(
+                g.arrayParams and g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,
+                "expected a leading Array<i64> in a wide frame"
+            )
+        end
     end
     assert(#b.types <= VALUES and #b.blocks >= 1 and #b.blocks <= 62 and #b.operations <= 128)
     assert(#g.parameters == #b.blocks and #g.arguments == #b.edges)
@@ -150,6 +156,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
         assert(arg >= 1 and arg <= b.arity and not borrowed[arg - 1])
         assert(not g.byteSpan or owner == 1 or (mixed and owner == 2 and arg == 3))
+        assert(b.arity <= 2 or g.byteSpan or (owner == 1 and arg == 1), "unexpected wide array parameter")
         borrowed[arg - 1] = true
     end
     local byteArrays = g.byteArrays or {}
@@ -567,6 +574,9 @@ local function interpret(
     local b, values = g.body, {x, y}
     local mixed = hasSpanDestination(g)
     assert((z ~= nil) == (b.arity >= 3 and not mixed) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
+    if b.arity > 2 and not g.byteSpan and g.arrayParams then
+        assert(arguments and #arguments == 1, "expected one leading Array<i64> argument")
+    end
     if g.byteSpan then
         values[2] = #assert(arguments)[1]
     end

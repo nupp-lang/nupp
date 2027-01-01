@@ -1632,6 +1632,32 @@ running concurrently.
 | ARM64 | 45.26 ms | 632 B | 5,072 B | 7.60 ms |
 | x64 through Rosetta | 64.68 ms | 660 B | 5,225 B | 15.71 ms |
 
+### Hash-consing collision checks
+
+The decision reducer, expression optimizer, cleanup planner and native
+edge encoder share the [index implementation](../../../../src/compiler/edit/cons.nupp).
+Each chooses its own table and budget. The bucket selector takes three
+integer IDs and a boolean that forces collisions in tests. A true flag
+returns zero before any hash arithmetic. At a call boundary only zero
+and one are legal boolean words. The guard compares a typed boolean
+argument with one. Arithmetic, indexing, assignment and integer returns
+cannot read the boolean as an integer.
+
+Each bucket alternates packed keys and caller IDs. A key contains three
+20-bit fields. Its hash selects the bucket, and only an exact key match
+can reuse the first ID. Storing the ID beside its key lets rebuilds keep
+sparse IDs without a second table indexed by ID. The edge encoder uses
+the number of distinct entries to propose the next dense ID.
+
+The [probe loop](../../../../src/compiler/edit/probe.nupp) takes an
+integer array, a key and the remaining work budget. It returns the
+zero-based key position, the array length on a miss or −1 if the next
+comparison would exceed the budget. Insertion costs one unit for the
+lookup and one for each inspected key, including a matching key.
+Exhaustion leaves the bucket and count unchanged. Native probes check
+a key that also occurs as an ID, the final key with exactly enough work
+and a forced collision that bypasses overflowing hash arithmetic.
+
 ## Evidence from the loop
 
 ### What the original listings establish

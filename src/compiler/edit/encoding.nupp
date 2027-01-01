@@ -247,10 +247,10 @@ end
 -- Intern edge programs by destination and exact ordered moves. The
 -- offset keeps literal references and registers distinct from stack words.
 local function edgeKey(index: cons.Index, list: {allocation.Move}, dest: integer): integer
-    local id = cons.intern(index, 0, dest, 0, #index.keys + 1)
+    local id = cons.intern(index, 0, dest, 0, index.count + 1)
     for i = #list, 1, -1 do
         local m = list[i]
-        id = cons.intern(index, m.src + 128, m.dst + 128, id, #index.keys + 1)
+        id = cons.intern(index, m.src + 128, m.dst + 128, id, index.count + 1)
     end
 
     return id
