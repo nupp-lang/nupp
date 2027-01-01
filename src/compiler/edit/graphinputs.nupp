@@ -16,6 +16,8 @@ export type Inputs = {
     recordKeys: {[integer]: string}?,
     recordInputs: {[string]: string}?,
     ownedRecords: {[integer]: string}?,
+    ownedWidths: {[integer]: integer}?,
+    recordSizes: {[string]: integer}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
@@ -42,7 +44,12 @@ export type Inputs = {
 export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[integer]: string}
     local keys = g.ownedRecords
     if not keys then
+        assert(not g.ownedWidths and not g.recordSizes)
         return {}
+    end
+    local widths, sizes = assert(g.ownedWidths), assert(g.recordSizes)
+    for owner, width in pairs(widths) do
+        assert(keys[owner] and math.type(width) == "integer" and width >= 1 and width <= flow.MAX_FIELDS)
     end
     local arrays = assert(g.arrays)
     local producers: {[integer]: boolean} = {}
@@ -51,6 +58,7 @@ export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[in
             local owner = b.numbers[i]
             if keys[owner] then
                 assert(not producers[owner] and keys[owner] == assert(g.recordInputs)[b.names[i]])
+                assert(widths[owner] and widths[owner] == sizes[b.names[i]], "wrong owned record width")
                 producers[owner] = true
             end
         end
@@ -61,6 +69,14 @@ export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[in
     end
 
     return keys
+end
+
+export function ownedField(g: Inputs, b: rows.Body, at: integer, allocated: integer): nil
+    local owner, offset = b.operations[at].x, b.numbers[at]
+    local key = assert(assert(g.ownedRecords)[owner])
+    local width = assert(assert(g.ownedWidths)[owner])
+    assert(owner <= allocated and key == b.names[at], "wrong owned record layout")
+    assert(math.type(offset) == "integer" and offset >= 0 and offset < width, "invalid owned field offset")
 end
 
 -- A flat constructor evaluates its fields before allocating the payload.

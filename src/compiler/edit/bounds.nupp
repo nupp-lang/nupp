@@ -487,6 +487,8 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         recordKeys = g.recordKeys,
         recordInputs = g.recordInputs,
         ownedRecords = g.ownedRecords,
+        ownedWidths = g.ownedWidths,
+        recordSizes = g.recordSizes,
         optionalResult = g.optionalResult,
         pairResult = g.pairResult,
         parameters = g.parameters,

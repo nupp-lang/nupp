@@ -8,6 +8,7 @@ import compiler.edit.coloring
 import compiler.edit.control
 import compiler.edit.allocation
 import compiler.edit.flow
+import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.recovery
@@ -121,11 +122,16 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     local spanPairs: {[integer]: integer} = {}
     local checkedCalls: {[integer]: integer} = {}
     local records = g.ownedRecords or {}
-    local lastRecordCall = 0
+    -- Stores have no result ID. Match field operations in source order
+    -- and retain their ordering relative to constructors and borrows.
+    local fields: {integer} = {}
+    local fieldIndex, lastRecordUse = 0, 0
     if owned > 0 or g.byteSpan or f.facts.calls then
         for at, op in ipairs(g.body.operations) do
             if machine.stagedCall(op.kind) or op.kind == flow.RECORD_CALL or op.kind == flow.OWNED_RECORD_CALL then
                 checkedCalls[op.result] = at
+            elseif machine.ownedField(op.kind) then
+                fields[#fields + 1] = at
             elseif op.kind == flow.DECODE then
                 spanPairs[g.body.operations[at + 1].result] = at
             elseif op.kind == flow.STRUCT_CALL then
@@ -246,7 +252,22 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     end
                 end
             end
-            if records[ins.owner] then
+            if machine.ownedField(ins.kind) then
+                fieldIndex += 1
+                local at = assert(fields[fieldIndex], "unexpected record field access")
+                assert(at > lastRecordUse and at > sourceBlock.first and at < last)
+                lastRecordUse = at
+                local op = g.body.operations[at]
+                assert(ins.kind == op.kind and ins.owner == op.x and ins.y == op.y and ins.result == op.result)
+                graphinputs.ownedField(g, g.body, at, allocated)
+                assert(not results[ins.owner] and growing[ins.owner] and not params[ins.owner])
+                assert(ins.name == g.body.names[at] and ins.field == g.body.numbers[at])
+                assert(ins.x == -1 and s.left == 0 and ins.immediate == nil)
+                local read = ins.kind == flow.OWNED_GET
+                local value = read and ins.result or ins.y
+                assert(value >= 0 and g.body.types[value + 1] == ir.I64)
+                assert(read and ins.y == -1 and s.right == 0 or not read and ins.result == -1 and s.dst == 0)
+            elseif records[ins.owner] then
                 assert(ins.kind == flow.LIST or ins.kind == flow.RESULT_CALL or ins.kind == flow.OWNED_RECORD_CALL)
             end
             assert(not (ins.secondOwner and records[ins.secondOwner] or ins.thirdOwner and records[ins.thirdOwner]))
@@ -356,8 +377,8 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     op.kind == ins.kind and op.x == input and op.result == ins.result and ins.name == g.body.names[at]
                 )
                 if records[owner] then
-                    assert(at > lastRecordCall and at > sourceBlock.first and at < last)
-                    lastRecordCall = at
+                    assert(at > lastRecordUse and at > sourceBlock.first and at < last)
+                    lastRecordUse = at
                     assert(ins.kind == flow.RESULT_CALL and ins.x >= 0 and not (g.byteArrays and g.byteArrays[owner]))
                     assert(assert(g.recordInputs)[ins.name] == records[owner])
                 end
@@ -513,8 +534,8 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 elseif ins.kind == flow.OWNED_RECORD_CALL then
                     local at = assert(checkedCalls[ins.result], "unexpected owned record call")
                     checkedCalls[ins.result] = nil
-                    assert(at > sourceBlock.first and at < last and at > lastRecordCall)
-                    lastRecordCall = at
+                    assert(at > sourceBlock.first and at < last and at > lastRecordUse)
+                    lastRecordUse = at
                     local op = g.body.operations[at]
                     assert(ins.kind == op.kind and ins.name == g.body.names[at] and ins.owner == op.x)
                     assert(ins.x == -1 and s.left == 0 and ins.immediate == nil and not g.waits)
@@ -585,6 +606,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
         end
     end
+    assert(fieldIndex == #fields, "missing record field access")
     assert(allocated == #arrays and next(results) == nil and next(spanPairs) == nil and next(checkedCalls) == nil)
     if p.layout then
         assert(points == #assert(p.layout).points)

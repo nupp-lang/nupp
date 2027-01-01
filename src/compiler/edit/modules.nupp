@@ -47,6 +47,22 @@ export function equal(a: Sources, b: Sources): boolean
     return true
 end
 
+local function sameRecordProducers(a: Scope, b: Scope): boolean
+    for name, layout in pairs(a.recordProducers) do
+        local other = b.recordProducers[name]
+        if not other or other.key ~= layout.key or other.width ~= layout.width then
+            return false
+        end
+    end
+    for name in pairs(b.recordProducers) do
+        if not a.recordProducers[name] then
+            return false
+        end
+    end
+
+    return true
+end
+
 local function scope(): Scope
     return {
         strings = {},
@@ -203,7 +219,10 @@ local function bind(
         end
         local root = t.text:match("^[%a_][%w_]*") or ""
         if locals[root] == "ownedRecord" then
-            tokens.reject(d.source, t.at, "owned records may only be passed to unary record helpers")
+            if locals[t.text] ~= "ownedField" then
+                tokens.reject(d.source, t.at, "expected a declared owned record field")
+            end
+            return t.text
         end
         if records[root] then
             if not recordFields or not recordFields[t.text] then
@@ -380,7 +399,8 @@ local function bind(
             then
                 tokens.reject(d.source, t.at, "expected an inferred local binding for the owned record")
             end
-            action.kind, action.recordResult = "arrayCall", record
+            action.kind, action.recordResult, action.recordSize = "arrayCall", record.key, record.width
+            action.fields = record.fields
             d.structured = true
         elseif result == "bytes-pair" then
             if not action or action.kind ~= "bind" or not action.unpack or action.scan or #action.args ~= 1 then
@@ -480,7 +500,9 @@ local function bind(
                     action.callee = call(callee, action)
                 end
                 local target = action.key.text:match("^[%a_][%w_]*") or ""
-                if action.key.index or (action.kind == "write" and records[target]) then
+                if action.key.index
+                    or action.kind == "write" and (records[target] or locals[target] == "ownedRecord")
+                then
                     action.key = resolve(action.key)
                 elseif action.kind == "write" and action.key.text ~= target then
                     if not locals[target] or action.key.text:match("^[^.]+%.[^.]+%.") then
@@ -570,6 +592,13 @@ local function bind(
                         or (ownedArray or alias) and "array"
                         or action.decode and not miss and "presence"
                         or "value"
+                    if action.recordResult then
+                        for _, member in ipairs(action.fields) do
+                            local field = action.key.text .. "." .. member
+                            locals[field] = "ownedField"
+                            added[#added + 1] = field
+                        end
+                    end
                     if ownedArray and action.byteArray or alias and bytes[action.args[1].left.text] then
                         bytes[action.key.text] = true
                     end
@@ -706,9 +735,14 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         end
         local record = d.recordResult
         if record then
-            names.recordProducers[d.name] = record
+            local layout: constantbindings.RecordProducer = {
+                key = record,
+                width = assert(d.recordSize),
+                fields = assert(d.structFields)
+            }
+            names.recordProducers[d.name] = layout
             if raw.public then
-                public.recordProducers[d.name] = record
+                public.recordProducers[d.name] = layout
             end
         end
         if raw.public then
@@ -726,7 +760,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
         and equal(old.public.arrayProducers, public.arrayProducers)
-        and equal(old.public.recordProducers, public.recordProducers)
+        and sameRecordProducers(old.public, public)
         and equal(old.public.generics, public.generics)
     then
         public = old.public

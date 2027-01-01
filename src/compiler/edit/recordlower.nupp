@@ -23,6 +23,28 @@ export function access(
     return result
 end
 
+export type OwnedField = {
+    owner: integer,
+    offset: integer,
+    key: string
+}
+
+export function accessOwned(
+    b: rows.Body,
+    text: string,
+    pending: integer,
+    kind: integer,
+    field: OwnedField,
+    operand: integer,
+    at: integer
+): integer
+    local ty = kind == flow.OWNED_GET and ir.I64 or -1
+    local result = graphbuilder.emit(b, text, pending, kind, field.owner, operand, field.key, at, ty)
+    b.numbers[#b.operations] = field.offset
+
+    return result
+end
+
 export type ArrayBorrow = {
     path: string,
     parameter: integer,

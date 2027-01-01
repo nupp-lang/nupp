@@ -105,6 +105,8 @@ export type Graph = {
     recordKeys: {[integer]: string}?,
     recordInputs: {[string]: string}?,
     ownedRecords: {[integer]: string}?,
+    ownedWidths: {[integer]: integer}?,
+    recordSizes: {[string]: integer}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
@@ -608,6 +610,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     end
                 end
                 assert(produces or v == -1)
+            elseif k == flow.OWNED_GET or k == flow.OWNED_SET then
+                graphinputs.ownedField(g, b, cursor, allocated)
+                if k == flow.OWNED_SET then
+                    assert(v == -1)
+                    use(op.y)
+                    produces = false
+                else
+                    assert(op.y == -1)
+                end
             elseif k == flow.GETFIELD or k == flow.SETFIELD then
                 local field = k == flow.SETFIELD and op.y or v
                 local flag = b.types[field + 1] == ir.BOOL

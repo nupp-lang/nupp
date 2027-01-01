@@ -37,6 +37,7 @@ export type Action = {
     recordCall: boolean?,
     ownedRecordCall: boolean?,
     recordResult: string?,
+    recordSize: integer?,
     byteView: boolean?,
     byteArray: boolean?,
     immutable: boolean?,

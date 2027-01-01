@@ -21,19 +21,23 @@ export function run(target: native.Target): nil
     local revision = assert(workspace.refresh(work, edition))
     local path = ".nupp/recordclients_" .. target
 
-    local function check(current: session.Revision, group: string, inputs: {integer}, expected: string): nil
+    local function check(
+        current: session.Revision,
+        group: string,
+        name: string,
+        inputs: {integer},
+        expected: string
+    ): nil
         local probes: {macho.Probe} = {}
         for i, units in ipairs(inputs) do
-            probes[
-                i
-            ] = {name = recordclients.TWICE, x = units, y = 0, mode = "finish", report = true, countFrees = true}
+            probes[i] = {name = name, x = units, y = 0, mode = "finish", report = true, countFrees = true}
         end
         local image = link.update(path .. group, current, probes, nil)
         link.verify(image)
         arrayprobes.launch(image.path, expected)
     end
 
-    check(revision, "_success", {0, 19}, report(-2, task.DONE, 0) .. report(17, task.DONE, 0))
+    check(revision, "_success", recordclients.TWICE, {0, 19}, report(-2, task.DONE, 0) .. report(17, task.DONE, 0))
     local program = assert(edition[recordcalls.PROVIDER])
     local routed = arrayprobes.routedSite(
         revision,
@@ -44,14 +48,29 @@ export function run(target: native.Target): nil
     check(
         revision,
         "_underflow",
+        recordclients.TWICE,
         {math.mininteger, math.mininteger + 1},
         report(0, task.OVERFLOW, routed) .. report(0, task.OVERFLOW, routed)
     )
 
     local edited = assert(workspace.edit(work, recordcalls.PROVIDER, recordcalls.edited(program)))
-    check(edited, "_edited", {19}, report(15, task.DONE, 0))
+    check(edited, "_edited", recordclients.TWICE, {19}, report(15, task.DONE, 0))
     local restored = assert(workspace.edit(work, recordcalls.PROVIDER, program))
-    check(restored, "_restored", {19}, report(17, task.DONE, 0))
+    check(restored, "_restored", recordclients.TWICE, {19}, report(17, task.DONE, 0))
+    check(restored, "_bump", recordclients.BUMP, {-5, 19}, report(-3, task.DONE, 0) .. report(21, task.DONE, 0))
+    check(restored, "_read_across", recordclients.OBSERVED, {19}, report(1, task.DONE, 0))
+    check(
+        restored,
+        "_overflow",
+        recordclients.BUMP,
+        {math.maxinteger},
+        report(0, task.OVERFLOW, recordclients.bumpSite())
+    )
+    check(restored, "_field", recordclients.PAIR, {19}, report(1919, task.DONE, 0))
+    local swapped = assert(workspace.edit(work, recordclients.MODEL, recordclients.SWAPPED))
+    check(swapped, "_field_swapped", recordclients.PAIR, {19}, report(1919, task.DONE, 0))
+    local ordered = assert(workspace.edit(work, recordclients.MODEL, assert(edition[recordclients.MODEL])))
+    check(ordered, "_field_undo", recordclients.PAIR, {19}, report(1919, task.DONE, 0))
     workspace.close(work)
 end
 

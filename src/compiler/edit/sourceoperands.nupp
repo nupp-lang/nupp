@@ -22,6 +22,7 @@ export type Context = {
     text: string,
     byteSpan: boolean?,
     recordFields: {[string]: source.RecordField}?,
+    ownedFields: {[string]: recordlower.OwnedField},
     booleans: {[string]: integer},
     byteArrays: {[integer]: boolean},
     immutable: {[integer]: boolean},
@@ -106,6 +107,10 @@ export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
             tokens.reject(ctx.text, t.at, "cannot use a boolean field as an integer")
         end
         return recordlower.access(ctx.body, ctx.text, #ctx.constants, flow.GETFIELD, field, -1, t.at)
+    end
+    local owned = ctx.ownedFields[t.text]
+    if owned then
+        return recordlower.accessOwned(ctx.body, ctx.text, #ctx.constants, flow.OWNED_GET, owned, -1, t.at)
     end
     if t.text:sub(1, 1) == "#" then
         return arrayOp(ctx, flow.LENGTH, array(ctx, s, t.text:sub(2), t.at), -1, -1, t.at)

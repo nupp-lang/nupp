@@ -254,7 +254,17 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     local fromArgument = borrowed(f, ins.owner)
     local growing = f.graph.growing
     local owns = growing ~= nil and growing[ins.owner] == true
-    if ins.kind == flow.ARGARRAY then
+    if machine.ownedField(ins.kind) then
+        local scratch = arm and 9 or 1
+        local read = ins.kind == flow.OWNED_GET
+        local value = register(arm, read and step.dst or step.right)
+        return stack(
+            arm,
+            slot + arrayabi.DATA,
+            scratch,
+            true
+        ) .. recordWord(arm, read, scratch, value, assert(ins.field))
+    elseif ins.kind == flow.ARGARRAY then
         local base = register(arm, step.left)
         local field = ins.field
         if field then

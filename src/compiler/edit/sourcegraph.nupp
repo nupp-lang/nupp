@@ -36,6 +36,7 @@ export function lower(
     local booleans: {[string]: integer} = {}
     local arrays: {integer} = {}
     local ownedLocals: {[string]: integer} = {}
+    local ownedFields: {[string]: recordlower.OwnedField} = {}
     local byteArrays: {[integer]: boolean} = {}
     local immutable: {[integer]: boolean} = {}
     local borrowed: {[integer]: integer} = {}
@@ -81,6 +82,7 @@ export function lower(
         text = d.source,
         byteSpan = d.byteSpan,
         recordFields = recordFields,
+        ownedFields = ownedFields,
         booleans = booleans,
         byteArrays = byteArrays,
         immutable = immutable,
@@ -212,7 +214,16 @@ export function lower(
                 local owned: {[integer]: string} = g.ownedRecords or {}
                 owned[owner] = record
                 g.ownedRecords = owned
+                local width = assert(a.recordSize)
+                assert(#a.fields == width)
+                local widths: {[integer]: integer} = g.ownedWidths or {}
+                local sizes: {[string]: integer} = g.recordSizes or {}
+                widths[owner], sizes[assert(a.callee).text] = width, width
+                g.ownedWidths, g.recordSizes = widths, sizes
                 ownedLocals[key] = owner
+                for i, field in ipairs(a.fields) do
+                    ownedFields[key .. "." .. field] = {owner = owner, offset = i - 1, key = record}
+                end
             else
                 s.arrays[key] = owner
             end
@@ -437,7 +448,12 @@ export function lower(
         elseif kind == "write" then
             local bracket, callee = a.key.bracket, a.callee
             local field = recordFields and recordFields[key]
-            if field then
+            local owned = ownedFields[key]
+            if owned then
+                local x = sourceoperands.evaluate(operandContext, at, s, a.args[1])
+                local item = callee and call(s, callee, x) or x
+                recordlower.accessOwned(b, d.source, #constants, flow.OWNED_SET, owned, item, a.key.at)
+            elseif field then
                 if field.array then
                     tokens.reject(d.source, a.key.at, "cannot replace a borrowed record array field")
                 end
