@@ -2019,8 +2019,8 @@ within the constructor's verified width.
 
 A [caller](../../../../tests/compiler/ir/recordclients.nupp) that
 binds the result can lend the same payload twice. Each call receives
-the address of the fields. Mutation is visible on return. The caller
-keeps ownership of the descriptor and releases it on normal return
+the address of the fields. Mutation is visible on return. When the
+payload uses the heap, the caller releases the descriptor on return
 or at the first failure, including an overflow inside the callee.
 The [entry probes](../../../../bench/first-edit/recordresults.nupp)
 exercise transfer to a native caller. Flat integer payloads are the
@@ -2058,6 +2058,51 @@ Compile time covers a fresh workspace refresh for the same seven
 functions, with one warmup and five timed samples. It excludes loading
 the seed, source capture, linking and signing. The measurements used
 the owned-record revision before the wider call was added.
+
+### Caller storage for a local budget
+
+The [constructor proof](../../../../src/compiler/edit/localrecords.nupp)
+uses the verified operations. A one-word record constructor must
+create the payload, append parameter zero unchanged, read the length
+and return. Even a checked operation before that sequence disqualifies
+it. The caller evaluates the argument at its original site and stores
+the result in one private word. Field operations use the word directly.
+Synchronous borrowers receive its address. A managed index that retains
+its budget still needs the ordinary constructor and cleanup.
+
+The proof lives with the other declaration facts. Editing the constructor
+to return 11 instead of its argument changes the proof without changing
+the signature. This invalidates the four callers in the extended fixture.
+The borrowers keep their code. Undo recovers the old bytes from the cache.
+Signed probes on both targets count zero releases for the local budget
+and one for the constant constructor, and check overflow locations in
+the caller and borrower. The checker rejects a local slot for a captured
+budget.
+
+For comparison with the [earlier measurements](#cost-of-a-local-budget),
+the table uses the original seven functions. Three callers benefit.
+The two-field caller, its constructor, the budget constructor and the
+borrower keep their sizes. The externally callable constructor still
+returns an owned record. These are body sizes before slot padding.
+
+| Target | Storage | Twice caller | Seven bodies | Compile resolved declarations | 250,000 calls with launch |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ARM64 | Heap | 232 B | 1,572 B | 3.99 ms | 12.28 ms |
+| ARM64 | Caller | 112 B | 1,192 B | 3.70 ms | 6.23 ms |
+| x64 under Rosetta | Heap | 222 B | 1,558 B | 3.59 ms | 19.57 ms |
+| x64 under Rosetta | Caller | 97 B | 1,164 B | 3.28 ms | 13.01 ms |
+
+The reference disables sharing. Its body sizes match the original heap
+run. One worker compiled resolved declarations with fresh caches in
+alternating order for eleven timed trials after one warmup. An empty
+workspace refresh including resolution produced identical optimized
+code in 6.41 ms on ARM64 and 6.37 ms targeting x64. Each signed program
+ran once to warm up and nine more times in rotating order. Median
+paired savings per call were 23.6 ns on ARM64 and 25.9 ns under Rosetta.
+Bootstrap 95% intervals across trials were 19.7 to 26.0 ns and 22.0 to
+28.3 ns respectively. Launch times changed between sessions, so compare
+rows within this run. A sharing pass normally constructs its budget
+once. These savings cannot predict whole-compiler speed or size.
 
 ### Constructing the sharing index
 

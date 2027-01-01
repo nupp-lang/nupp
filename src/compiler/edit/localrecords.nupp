@@ -1,0 +1,52 @@
+-- A proven constructor can initialize a caller's private record word
+-- directly. Only the verified graph may decide whether that word escapes.
+import compiler.edit.control
+import compiler.edit.flow
+
+-- graphinputs.recordResult verifies the LIST, PUSH, LENGTH, RETURN
+-- suffix, the scalar parameter and the nominal field count. Nothing may
+-- precede it, even an unused checked operation. SSA value zero is the input.
+export function constructor(g: control.Graph): boolean
+    local ops = g.body.operations
+
+    return g.recordResult ~= nil
+        and g.recordSize == 1
+        and not g.managedResult
+        and #ops == 4
+        and ops[2].kind == flow.PUSH
+        and ops[2].x == 0
+end
+
+-- Run after control.verify. Owned records cannot be used as SSA values
+-- or raw arrays. A synchronous record call borrows its pointer for the
+-- call, while a managed constructor stores it in another owner.
+export function mark(g: control.Graph, constructors: {[string]: boolean}): nil
+    g.localRecords = nil
+    local keys, widths = g.ownedRecords, g.ownedWidths
+    if g.waits or not keys or not widths then
+        return
+    end
+    local managed = g.ownedManaged or {}
+    local b = g.body
+    local locals: {[integer]: boolean} = {}
+    for i, op in ipairs(b.operations) do
+        if op.kind == flow.RESULT_CALL then
+            local owner = b.numbers[i]
+            if keys[owner]
+                and widths[owner] == 1
+                and not managed[owner]
+                and owner ~= g.resultOwner
+                and op.x >= 0
+                and op.y == -1
+                and constructors[b.names[i]]
+            then
+                locals[owner] = true
+            end
+        elseif op.kind == flow.MANAGED_CALL then
+            locals[op.x] = nil
+        end
+    end
+    if next(locals) then
+        g.localRecords = locals
+    end
+end

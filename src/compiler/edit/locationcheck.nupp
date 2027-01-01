@@ -94,10 +94,19 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     local arrays = g.arrays or {}
     assert(#p.arrays == #arrays)
     local params, growing = g.arrayParams or {}, g.growing or {}
+    local records, managed = g.ownedRecords or {}, g.ownedManaged or {}
+    local localRecords = g.localRecords or {}
+    for owner, localRecord in pairs(localRecords) do
+        assert(localRecord == true and math.type(owner) == "integer" and owner >= 1 and owner <= #arrays)
+        assert(not g.waits and f.facts.calls and owner ~= g.resultOwner)
+        assert(arrays[owner] == 0 and growing[owner] and not params[owner] and not managed[owner])
+        assert(records[owner] and assert(g.ownedWidths)[owner] == 1)
+        assert(not (g.byteArrays and g.byteArrays[owner]) and not (g.immutable and g.immutable[owner]))
+    end
     local owned: integer = 0
     for owner, length in ipairs(arrays) do
         assert(length >= 0 and p.arrays[owner] == words)
-        if params[owner] then
+        if params[owner] or localRecords[owner] then
             assert(length == 0)
             words += 1
         elseif growing[owner] then
@@ -121,8 +130,6 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     -- presence flag, which survives even if the payload is discarded.
     local spanPairs: {[integer]: integer} = {}
     local checkedCalls: {[integer]: integer} = {}
-    local records = g.ownedRecords or {}
-    local managed = g.ownedManaged or {}
     -- Stores have no result ID. Match field operations in source order
     -- and retain their ordering relative to constructors and borrows.
     local fields: {integer} = {}
@@ -143,6 +150,15 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 results[owner] = at
             end
         end
+    end
+    for owner in pairs(localRecords) do
+        local at = assert(results[owner], "missing local record initializer")
+        local op = g.body.operations[at]
+        local name = g.body.names[at]
+        assert(op.kind == flow.RESULT_CALL and op.x >= 0 and op.y == -1)
+        assert(g.body.types[op.x + 1] == ir.I64 and assert(g.recordSizes)[name] == 1)
+        assert(assert(g.recordInputs)[name] == records[owner])
+        assert(at > 1 and g.body.operations[at - 1].kind == flow.LIST and g.body.numbers[at - 1] == owner)
     end
     local allocated: integer = 0
     assert(p.bytes < 4096 and p.bytes == ((words + 1) // 2) * 16)
@@ -555,6 +571,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     assert(input >= 1 and input < ins.owner and not (g.byteSpan and input == 1))
                     assert(params[input] or growing[input], "expected an initialized producer input")
                     if ins.kind == flow.MANAGED_CALL then
+                        assert(not localRecords[input], "local record escapes through a managed result")
                         local layout = assert(managed[ins.owner])
                         assert(records[ins.owner] and records[input] == layout.key and not results[input])
                         assert(not params[input] and ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)

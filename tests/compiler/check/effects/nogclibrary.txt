@@ -56,6 +56,7 @@ compiler.edit.literals readEscape
 compiler.edit.literals skipSpace
 compiler.edit.literals unicode
 compiler.edit.live position
+compiler.edit.localrecords constructor
 compiler.edit.machine arrayCall
 compiler.edit.machine arrayProducer
 compiler.edit.machine arrayTest
