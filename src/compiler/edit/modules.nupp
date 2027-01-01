@@ -1,34 +1,19 @@
 -- Resolve a closed set of source buffers. Names in IR and native slots
 -- are package qualified. Only referenced constant values enter body keys.
 import compiler.edit.arguments
-import compiler.edit.exact
+import compiler.edit.constantbindings
 import compiler.edit.arithmetic
 import compiler.edit.bitwise
 import compiler.edit.layouts
-import compiler.edit.literals
 import compiler.edit.localmaps
 import compiler.edit.mapruntime
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
-import compiler.edit.task
 import compiler.edit.tokens
 
 export type Sources = {[string]: string}
-local type ConstantMap = {
-    stringValues: boolean?,
-    keys: {string},
-    values: Sources
-}
-local type Scope = {
-    strings: Sources,
-    types: layouts.Scope,
-    maps: {[string]: ConstantMap},
-    constants: {[string]: string},
-    functions: {[string]: string},
-    arrayProducers: Sources,
-    generics: {[string]: string}
-}
+local type Scope = constantbindings.Scope
 
 local type Unit = {
     helpers: {tokens.Token}?,
@@ -616,124 +601,6 @@ local function bind(
     return d
 end
 
-local function constantValue(text: string, t: tokens.Token, names: Scope): string?
-    if t.text:match("^%-?%d+$") then
-        return exact.decimal(text, t)
-    end
-    return names.constants[t.text]
-end
-
--- Keep an untyped constant exact through other constant declarations.
--- Conversion happens when a typed initializer or a function consumes it.
-local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope): string
-    local values: {string} = {}
-    for _, t in ipairs(code) do
-        local kind = arithmetic.classify(t.text)
-        if kind == nil then
-            local value = constantValue(text, t, names)
-            if not value then
-                tokens.reject(text, t.at, "expected an integer constant, got " .. t.text)
-            end
-            values[#values + 1] = value
-        else
-            local index = #values - 1
-            local x, y = values[index], values[index + 1]
-            local a, b = literals.integer(x), literals.integer(y)
-            local result = a and b and task.compute(kind, a, b)
-            values[index] = result and tostring(result) or exact.compute(text, t, x, y)
-            table.remove(values)
-        end
-    end
-
-    return values[1]
-end
-
-local function sameMaps(a: Scope, b: Scope): boolean
-    for key, data in pairs(a.maps) do
-        local other = b.maps[key]
-        if not other or data.stringValues ~= other.stringValues or #data.keys ~= #other.keys then
-            return false
-        end
-        for i, name in ipairs(data.keys) do
-            if name ~= other.keys[i] or data.values[name] ~= other.values[name] then
-                return false
-            end
-        end
-    end
-    for key in pairs(b.maps) do
-        if not a.maps[key] then
-            return false
-        end
-    end
-
-    return true
-end
-
--- A private name for a known function binds to the original declaration.
--- Keep that target in the call dependency, without allocating a new slot.
-local function bindConstant(text: string, item: source.Constant, names: Scope, public: Scope): nil
-    local t, key = item.value, item.name.text
-    local literal = t.literal or names.strings[t.text]
-    if item.stringType or not item.typed and not item.expression and literal ~= nil then
-        if literal == nil or t.index then
-            tokens.reject(text, t.at, "expected a string constant")
-        end
-        names.strings[key] = literal
-        if item.public then
-            public.strings[key] = literal
-        end
-        return
-    end
-    if item.entries then
-        local values: ConstantMap = {keys = {}, values = {}, stringValues = item.stringValues}
-        for i, pair in ipairs(item.entries) do
-            local value: string?
-            if item.stringValues then
-                value = pair.value.literal or names.strings[pair.value.text]
-                if value == nil or pair.value.index then
-                    tokens.reject(text, pair.value.at, "expected a string constant")
-                end
-            else
-                value = constantValue(text, pair.value, names)
-                if value == nil then
-                    tokens.reject(text, pair.value.at, "expected an integer constant")
-                end
-                source.integerValue(text, {text = value, at = pair.value.at})
-            end
-            local name = assert(pair.key.literal)
-            values.keys[i], values.values[name] = name, assert(value)
-        end
-        names.maps[key] = values
-        if item.public then
-            public.maps[key] = values
-        end
-        return
-    end
-    local value = item.expression and evaluateConstant(text, item.expression, names) or constantValue(text, t, names)
-    if value then
-        if item.typed then
-            local code = item.expression
-            source.integerValue(text, {text = value, at = code and code[#code].at or t.at})
-        end
-        names.constants[key] = value
-        if item.public then
-            public.constants[key] = value
-        end
-        return
-    end
-    if not item.typed then
-        local fn, generic = names.functions[t.text], names.generics[t.text]
-        if fn then
-            names.functions[key] = fn
-            return
-        elseif generic then
-            names.generics[key] = generic
-            return
-        end
-    end
-    tokens.reject(text, t.at, "expected a constant of the declared type, got " .. t.text)
-end
-
 local function bindModule(path: string, text: string, syntax: source.Module, units: Cache, old: Unit?): Unit
     local names, public = scope(), scope()
     for _, item in ipairs(syntax.imports) do
@@ -772,7 +639,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
             if item.name.at >= at then
                 break
             end
-            bindConstant(text, item, names, public)
+            constantbindings.bind(text, item, names, public)
             nextConstant += 1
         end
     end
@@ -804,7 +671,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
     if old
         and layouts.equal(old.public.types, public.types)
         and equal(old.public.strings, public.strings)
-        and sameMaps(old.public, public)
+        and constantbindings.sameMaps(old.public, public)
         and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
         and equal(old.public.arrayProducers, public.arrayProducers)
