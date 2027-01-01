@@ -1,0 +1,74 @@
+-- Private members: a field or method of a record whose name starts with one
+-- underscore belongs to the file that declares it.
+--
+-- `__index` and the other names that start with two are the language's own
+-- protocol, read from everywhere, and `_` alone is the name of a value nobody
+-- reads. A struct's fields are spelled by the C declaration they mirror, so the
+-- rule is a record's alone.
+import nupp.compiler.types
+
+--- Whether a member called `name` is private to the file declaring it.
+export function is(name: string): boolean
+    return #name > 1 and name:byte(1) == 95 and name:byte(2) ~= 95
+end
+
+-- The record whose member a read of `t` names: the record itself, a pointer
+-- to one, or its declaration table.
+local function recordOf(t: any): any
+    t = types.unwrapOwnership(t)
+    if t.tag == "ptr" then
+        return recordOf(t.elem)
+    elseif t.tag == "metatable" or t.tag == "typeobject" then
+        return recordOf(t.of)
+    elseif t.tag ~= "nominal" then
+        return nil
+    end
+    local declaration = t.origin or t
+
+    return declaration.declKind == "record" and declaration or nil
+end
+
+--- Whether member `name` of a value of type `t`, declared at `definition` where
+--- that is known, is out of reach of the file being checked. Code the compiler
+--- wrote for a declaration (`ofCompiler`) reads what the declaration's file may.
+export function hidden(c: any, t: any, name: string, definition: any, node: any): (boolean, any)
+    if node ~= nil and node.ofCompiler then
+        return false, nil
+    end
+    local declaration = recordOf(t)
+    if declaration == nil then
+        return false, nil
+    end
+    if not is(name) and not (declaration.privateFields and declaration.privateFields[name]) then
+        return false, nil
+    end
+    if type(definition) == "table" and definition.filename ~= nil and c.filename ~= nil then
+        return definition.filename ~= c.filename, declaration
+    end
+
+    return declaration.moduleName ~= c.result.moduleName, declaration
+end
+
+--- Reports a read, write or call of a private member from outside its file, and
+--- answers whether it did.
+export function refuse(c: any, t: any, name: string, definition: any, at: any, node: any): boolean
+    local out, declaration = hidden(c, t, name, definition, node)
+    if not out then
+        return false
+    end
+    local file = type(definition) == "table" and definition.filename or nil
+    c.diag(
+        "NUPP2209",
+        at,
+        ("%s.%s is private to %s"):format(
+            declaration.name or "?",
+            name,
+            file and ("%s (module %q)"):format(file, declaration.moduleName or "?")
+            or ("module %q"):format(declaration.moduleName or "?")
+        ),
+        nil,
+        {help = "a member whose name starts with `_` is used only in the file that declares it"}
+    )
+
+    return true
+end

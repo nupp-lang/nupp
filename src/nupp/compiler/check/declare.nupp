@@ -10,6 +10,7 @@ according to what the declaration said about visibility.
 Struct declarations carry the extra requirement that every field be laid out in
 C memory, which is what makes them reifiable.
 ]]
+import nupp.compiler.check.privatenames
 import nupp.compiler.check.nativeonly
 import nupp.compiler.check.nogc
 import nupp.compiler.check.weakfields
@@ -2741,7 +2742,7 @@ export function install(
                         n.affineFields[#n.affineFields + 1] = entryName.text
                     end
                     local name = entryName.text
-                    if privacy and stat.declKind == "record" then
+                    if (privacy or privatenames.is(name)) and stat.declKind == "record" then
                         n.privateFields = n.privateFields or {}
                         n.privateFields[name] = true
                     end

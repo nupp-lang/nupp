@@ -10,6 +10,7 @@ says. The FFI intrinsics are next door; everything else is here.
 A method call is the same thing with the receiver threaded in as the first
 argument, which is all `:` means.
 ]]
+import nupp.compiler.check.privatenames
 import nupp.compiler.check.moduleaccess
 import nupp.compiler.apiidentity
 import nupp.compiler.check.snapshotcapture
@@ -2233,6 +2234,9 @@ export function install(c: Checker): ExprHandlers
             return first
         end
         local mt, fieldDef, fieldDefs = c.fieldType(ot, member.text)
+        if mt and privatenames.refuse(c, ot, member.text, fieldDef, member, node) then
+            mt = nil
+        end
         if mt and syntaxfields.MethodCall.safeMethod(c.view, node) then
             mt = withoutNil(mt)
         end
