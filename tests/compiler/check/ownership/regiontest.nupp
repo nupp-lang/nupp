@@ -1,8 +1,8 @@
 -- What keeps a value that lives in a `Region<T>` from outliving it.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")

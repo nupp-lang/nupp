@@ -1,6 +1,6 @@
 import bytes.span
-import nupp.internal.loading
-local indexed = loading.image("bytes.span")
+import tests.helpers.byname
+local indexed = byname.load("bytes.span")
 local system = {}
 local TENTH = math.f32.narrow(0.1)
 

@@ -1,7 +1,7 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 -- The `associated type` surface: parsing, round-tripping, formatting, erasure.
 --
 -- What an occurrence means -- stating a requirement or answering one -- is not the

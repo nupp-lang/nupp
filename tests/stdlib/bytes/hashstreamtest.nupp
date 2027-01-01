@@ -1,9 +1,9 @@
 import bytes.span
 
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local byteapi = loading.image("bytes")
+local byteapi = byname.load("bytes")
 local digest = byteapi.digest
 local mac = byteapi.mac
 local checksum = byteapi.checksum
@@ -14,10 +14,10 @@ function M.hashFamiliesKeepSeparateAlgorithmCatalogs(): nil
     assert(not pcall(checksum, "sha256"))
     assert(not pcall(digest, "crc32"))
     assert(not pcall(mac, "sha256"))
-    assert(checksum == loading.image("bytes").checksum)
-    assert(digest == loading.image("bytes").digest)
-    assert(mac == loading.image("bytes").mac)
-    assert(byteapi == loading.image("bytes"))
+    assert(checksum == byname.load("bytes").checksum)
+    assert(digest == byname.load("bytes").digest)
+    assert(mac == byname.load("bytes").mac)
+    assert(byteapi == byname.load("bytes"))
 end
 
 function M.descriptorsAreReusableAndDoNotRetainMacKeys(): nil

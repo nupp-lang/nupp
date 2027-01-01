@@ -7,9 +7,9 @@
 import tests.stdlib.io.gpu.gpusupport
 
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local memory: any = loader("nupp.runtime.provider.wgpumemory")
 local device: any = loader("nupp.runtime.provider.gpudevice")
 local costs: any = loader("nupp.runtime.provider.gpucosts")

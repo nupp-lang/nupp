@@ -1,7 +1,7 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local file: any = loader("io.internal.fileformat")
 local rawtmpfile: any = (io as any).tmpfile
 local M = {}

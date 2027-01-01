@@ -2,9 +2,9 @@
 -- source alone defines the library's interface to the language server, the
 -- incremental graph and the documentation extractor.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.templatefixture")
 local fs: any = loader("nupp.compiler.fs")
 local text: any = loader("nupp.tools.lsp.text")

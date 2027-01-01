@@ -1,9 +1,9 @@
 -- A provider declared inside the consumer's own package keeps its names,
 -- columns and witness capabilities.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.deriveprovider")
 local M = {}
 

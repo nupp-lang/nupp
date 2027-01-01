@@ -1,7 +1,7 @@
 -- Differential cases over the checked compiler and the pinned WebGPU adapter.
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
 local environment: any = loader("nupp.compiler.project.env")
 local parser: any = loader("nupp.compiler.syntax.parser")

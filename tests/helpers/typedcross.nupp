@@ -2,12 +2,12 @@
 A function of the portable typed IR (nupp.core.ir.graph) whose blocks read what earlier
 ones defined, made from one whose blocks have all they read as parameters. A parameter
 that every edge gives the same value is that value, which then dominates the block.
-import nupp.internal.loading
+import tests.helpers.byname
 
 A parameter stays that an operation's edge gives, as an error, and so does an unfinished
 object, whose fields its block tells.
 ]]
-local loader: any = loading.image
+local loader: any = byname.load
 local ir: any = loader("nupp.core.ir.graph")
 local operations: any = loader("nupp.core.ir.operations")
 

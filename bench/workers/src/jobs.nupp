@@ -1,5 +1,5 @@
-import nupp.internal.loading
-local byteapi = loading.image("bytes")
+import bytes
+local byteapi = bytes
 
 export record Payload
     id: integer

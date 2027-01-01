@@ -1,7 +1,7 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 -- `nupp build` and `nupp run` over multi-file projects, driven through the
 -- real binary so the CLI, the runtime loader, and the program a build stamps are
 -- all in the loop.

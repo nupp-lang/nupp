@@ -2,11 +2,11 @@
 -- Run: nupp bench --file bench/trivia-record.bench.nupp
 import debug.bench
 import debug.bench.{Invocation}
-import nupp.internal.loading
+import tests.helpers.byname
 
 -- The benchmark is outside the compiler package but intentionally measures its
 -- private lexer surface, so keep this one import dynamic.
-local loadModule: function(string): any = loading.image
+local loadModule: function(string): any = byname.load
 local lexer = loadModule("nupp.compiler.syntax.lexer")
 
 local parts: {string} = {}

@@ -1,7 +1,7 @@
 import seededbuiltin.reader
-import nupp.internal.loading
+import tests.helpers.byname
 
-local seeded = loading.image("seededbuiltin")
+local seeded = byname.load("seededbuiltin")
 
 export function read(): integer
     return seededbuiltin.reader.offset() + seeded.version() + reader.offset()

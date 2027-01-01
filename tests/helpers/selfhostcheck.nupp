@@ -3,9 +3,9 @@ The self-hosting suites' fragment checker: one environment rooted at the
 checkout, shared by every suite that loads it, and the parse, check and run
 steps over it.
 ]]
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local testAssert: any = loader("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local fragment: any = loader("tests.helpers.fragment")

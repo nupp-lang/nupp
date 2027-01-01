@@ -3,10 +3,10 @@ What `nupp.compiler.vm.provednumbers` answers, worked out the plain way: every b
 facts are copied along each of its edges, round after round, until nothing changes.
 `provednumberstest` compares the two on random graphs.
 ]]
-import nupp.internal.loading
+import tests.helpers.byname
 
 -- The compiler's own module, which a program outside it cannot name.
-local loader: any = loading.image
+local loader: any = byname.load
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 
 -- What a value may still be, one bit each: 4 is anything but a number.

@@ -3,11 +3,11 @@
 -- (nupp.compiler.vm.typedrecords): a construction only field accesses see is
 -- placed, one anything else sees keeps its table.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
-local loader: any = loading.image
+local loader: any = byname.load
 local typedrecords: any = loader("nupp.compiler.vm.typedrecords")
 local frametables: any = loader("nupp.compiler.vm.frametables")
 local placement: any = loader("nupp.compiler.placement")

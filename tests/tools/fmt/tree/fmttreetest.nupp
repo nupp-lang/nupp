@@ -17,9 +17,9 @@
 -- the floor of the whole test run whenever the formatter changed; four cases each ask
 -- about their quarter and can run at once. Every file is in exactly one part.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local envMod: any = loader("nupp.compiler.project.env")
 local incli: any = loader("tests.helpers.incli")
 

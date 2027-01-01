@@ -9,9 +9,9 @@
 -- Each build is a core binary, minutes apiece. Set NUPP_BUILTIN_CLOSURE_RECORD
 -- to a path prefix to keep each run's package sizes.
 import testjson
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local closure: any = loader("tests.tools.packaging.builtinclosure")
 
 local FIXTURES: any = loader("tests.helpers.paths").absoluteTests .. "/tools/packaging/fixtures"
@@ -23,7 +23,7 @@ local CHAIN = {"src/main.nupp", "src/app/config.nupp"}
 function M.yamlIsCarriedOnlyWhereItIsReached(): nil
     local why = closure.unavailable()
     if why then
-        return loading.image("assert").suite.skip(why)
+        return byname.load("assert").suite.skip(why)
     end
     local record = os.getenv("NUPP_BUILTIN_CLOSURE_RECORD")
     local hellos = {
@@ -60,7 +60,7 @@ end
 function M.aBrowserHostCannotProvideIt(): nil
     local why = closure.unavailable()
     if why then
-        return loading.image("assert").suite.skip(why)
+        return byname.load("assert").suite.skip(why)
     end
     local scratchdir = loader("tests.helpers.scratchdir")
     local directory = os.tmpname()

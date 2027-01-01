@@ -1,7 +1,7 @@
 --- Writes functions of the portable typed IR for tests, and the types they use.
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 
 local ir: any = loader("nupp.core.ir.graph")
 local units: any = loader("nupp.core.ir.unit")

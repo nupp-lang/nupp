@@ -2,9 +2,9 @@
 -- Invalid examples name their intended diagnostic in a leading `-- reports:`
 -- comment.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local fragment: any = loader("tests.helpers.fragment")
 local ROOT = tostring(loader("tests.helpers.paths").tests) .. "/.."

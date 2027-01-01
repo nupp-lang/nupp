@@ -1,7 +1,7 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local doc: any = loader("nupp.tools.doc")

@@ -2,9 +2,9 @@
 -- by its range count, scalar count and a hash of its ranges, so a change to
 -- the generator or the Unicode version shows up here as a deliberate edit.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local unicode: any = loader("regex.internal.unicode")
 local sets: any = loader("regex.internal.sets")
 local data: any = loader("regex.internal.unicodedata")

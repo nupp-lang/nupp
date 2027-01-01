@@ -8,10 +8,10 @@
 -- and one not. The bridge itself links no builtin's library on any platform, which
 -- is read from the scripts that build it.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
-local legacy: any = loading.image("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local json: any = loader("testjson")
 local closure: any = loader("tests.tools.packaging.builtinclosure")
 
@@ -73,8 +73,8 @@ function M.aPackageTakesNoPieceOfAnUnpackagedBuild(): nil
     os.remove(store)
     assert(fs.mkdir(store))
     local ok, problem = pcall(function()
-        loading.image("assert").eq(packaged(store, "build"), "build: path\n")
-        loading.image(
+        byname.load("assert").eq(packaged(store, "build"), "build: path\n")
+        byname.load(
             "assert"
         ).eq(packaged(store, "build package package"), "build: path\npackage: @lib\npackage: @lib\n")
     end)

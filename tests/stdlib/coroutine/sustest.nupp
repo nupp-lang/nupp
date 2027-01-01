@@ -4,10 +4,10 @@
 -- checks: a subscription that completes during the call must not build a park, must not
 -- consult a handler, and must answer straight through.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
-local legacy: any = loading.image("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
 -- The checker's view of `coroutine` names only what is declared; the cases
 -- also read members that must be absent.

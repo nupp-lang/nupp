@@ -3,12 +3,12 @@ Task scopes driven from a suite: `scoped` does what leaving a block's
 `local scope = coroutine.scope(...)` does, and `raises` answers a body's
 failure.
 ]]
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 loader("nupp.runtime.standardcoroutine")
 local testAssert: any = loader("assert")
-local tasks: any = loading.image("coroutine")
+local tasks: any = byname.load("coroutine")
 
 --- The failure `body` raises, failing when it returns.
 export function raises(body: any): any

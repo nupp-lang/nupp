@@ -3,9 +3,9 @@
 -- that missing name, so the provider was refused with NUPP2809 and the record
 -- never gained `label` (ER-018).
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.deriveprovider")
 local incli: any = loader("tests.helpers.incli")
 local scratchdir: any = loader("tests.helpers.scratchdir")

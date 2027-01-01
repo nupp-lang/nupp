@@ -7,10 +7,10 @@
 -- itself on every command. These are the tests that notice.
 import compiler.filepath
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
-local legacy: any = loading.image("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local cache: any = loader("nupp.tools.build.cache")
 local envMod: any = loader("nupp.compiler.project.env")
 local stable: any = loader("nupp.compiler.stable")

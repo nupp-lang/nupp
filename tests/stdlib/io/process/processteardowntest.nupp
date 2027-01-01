@@ -3,9 +3,9 @@
 import tests.helpers.fakeprocess
 
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 loader("nupp.runtime.standardcoroutine")
 local suspensionHost: any = loader("coroutine.host")
 
@@ -481,7 +481,7 @@ function M.aSecondCloserUnderASchedulerWaitsForTheTeardown(): nil
 end
 
 function M.aRestoredChildFailsOnFirstUseAndSettlesWhenKilled(): nil
-    local loader: any = loading.image
+    local loader: any = byname.load
     -- Named in pieces, since no process starts here.
     local process: any = loader("io.internal." .. "process")
     local context: any = {mode = "resume", path = "child"}

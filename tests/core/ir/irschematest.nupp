@@ -4,9 +4,9 @@ Whether a frame saved in one version of a function goes on in another
 ]]
 import tests.helpers.typedir
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local ir: any = loader("nupp.core.ir.graph")
 local memories: any = loader("nupp.core.ir.memory")
 local modules: any = loader("nupp.core.ir.module")

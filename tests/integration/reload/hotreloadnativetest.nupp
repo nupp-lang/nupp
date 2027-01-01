@@ -4,9 +4,9 @@
 import tests.helpers.hotreload
 
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 
 local compiler: any = loader("nupp.compiler.vm.corechunk")
 

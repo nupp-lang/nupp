@@ -3,7 +3,7 @@
 -- package.loaded holds the standard libraries, so require("coroutine") as
 -- a value is the coroutine table; and a read count with a fraction reads
 -- its whole part. Each check is a bit of the score.
-import nupp.internal.loading
+import tests.helpers.byname
 
 local score = 0
 local bit = 1
@@ -27,7 +27,7 @@ do
 end
 
 do
-    local load: function(string): any = loading.image
+    local load: function(string): any = byname.load
     local tasks: any = load("coroutine")
     check(tasks == coroutine)
     check(package.loaded.coroutine == coroutine and package.loaded.math == math and package.loaded.string == string)

@@ -1,9 +1,9 @@
 -- The storage class of every kind of allocation, one that stays in its function and
 -- one that escapes it (nupp.compiler.allocationsites, nupp.compiler.placement).
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
 local env: any = loader("nupp.compiler.project.env")

@@ -2,9 +2,9 @@
 -- one, and what running one can reach.
 import compiler
 import nupp.snapshot
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local testAssert: any = loader("assert")
 local unitcompiler: any = loader("nupp.compiler.vm.unit")
 local tasks: any = loader("nupp.tasks")

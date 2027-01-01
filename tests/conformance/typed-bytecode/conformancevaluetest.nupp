@@ -6,9 +6,9 @@
 -- instruction does.
 import tests.helpers.conformance
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local legacy: any = loading.image("tests.helpers.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 
 local type Code = {{any}}
 
@@ -296,7 +296,7 @@ conformance.case(
         local ok, sent = coroutine.resume(co, waits)
         assert(ok, tostring(sent))
         assert.eq(sent, conformance.NAME)
-        local loader: any = loading.image
+        local loader: any = byname.load
         local snapshots: any = loader("nupp.vm.snapshot")
         -- The frame has no callsite for a call its instruction only sometimes makes,
         -- as today's indexing has none.

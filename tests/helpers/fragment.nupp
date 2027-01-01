@@ -1,6 +1,6 @@
 --[[
 The checker, as the tests reach it.
-import nupp.internal.loading
+import tests.helpers.byname
 
 A test source is a fragment rather than a program. It binds what the case is
 about and stops: it does not return its module, does not use what it declares,
@@ -20,7 +20,7 @@ project's. Everything else about `nupp.compiler.check` is passed straight
 through.
 ]]
 
-local loader: any = loading.image
+local loader: any = byname.load
 local checker: any = loader("nupp.compiler.check")
 
 local FRAGMENT_LINTS: any = {["unused-binding"] = "off", ["discarded-result"] = "off", ["inline-module-path"] = "off",}

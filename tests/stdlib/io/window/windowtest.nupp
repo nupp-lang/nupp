@@ -1,7 +1,7 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 
 local window: any = loader("io.window")
 local deterministic: any = loader("nupp.window.deterministic")

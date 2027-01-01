@@ -5,7 +5,7 @@
 -- string; the first argument picks another: an error object shown by its
 -- __tostring as lua.c shows one, a text already naming the command line,
 -- and values with no string form, shown as the VM shows them.
-import nupp.internal.loading
+import tests.helpers.byname
 
 local function fails(n: integer): integer
     if n > 0 then
@@ -54,7 +54,7 @@ elseif kind == "module" then
     -- A require of a name no module has, from a function a call reached:
     -- the core's own raise, which no protected call takes either.
     local function load(name: string): any
-        local loader: function(string): any = loading.image
+        local loader: function(string): any = byname.load
         return loader("nupp.core." .. name)
     end
 

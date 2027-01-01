@@ -4,9 +4,9 @@ A directory of a test's own, made and removed in this process: a shell
 ]]
 
 import compiler.filepath
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")
 
 -- A fresh, empty directory.

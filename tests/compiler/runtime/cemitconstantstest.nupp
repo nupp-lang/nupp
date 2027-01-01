@@ -1,9 +1,9 @@
 -- The module constants the runtime's generated C has (nupp.compiler.cemit): one number
 -- becomes a macro, and a function that reads any other is told where to write it out.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local parser = loader("nupp.compiler.syntax.parser")
 local modules = loader("nupp.compiler.cemit.modules")
 local expressions = loader("nupp.compiler.cemit.expressions")

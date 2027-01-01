@@ -1,7 +1,7 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 -- Associated projections composed with type-level computation.
 --
 -- One evaluator runs both, because they nest: an indexed member over a projection

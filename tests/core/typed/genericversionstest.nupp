@@ -6,9 +6,9 @@ program answers the same with them as without.
 import tests.helpers.typedchunks
 
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
 local env: any = loader("nupp.compiler.project.env")

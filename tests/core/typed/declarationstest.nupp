@@ -2,11 +2,11 @@
 -- refusals, and the tables it writes from the repository's own families.
 import compiler.filepath
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
 -- The generator is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
-local loader: any = loading.image
+local loader: any = byname.load
 local declarations: any = loader("nupp.build.declarations")
 local numbering: any = loader("nupp.build.declarations.numbering")
 local families: any = loader("nupp.build.declarations.families")

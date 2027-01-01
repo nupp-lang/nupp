@@ -1,9 +1,9 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
 -- Lua spellings a .nupp file refuses because they read as something else:
 -- `not a == b`, and `;` between table fields.
-local loader: any = loading.image
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local M = {}
 

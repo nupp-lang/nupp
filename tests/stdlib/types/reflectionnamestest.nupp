@@ -1,8 +1,8 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
-local legacy: any = loading.image("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local shape: any = loader("nupp.runtime.reflectionshape")
 local providers: any = loader("nupp.compiler.comptime.materialize.providers")
 local reflect: any = loader("nupp.compiler.runtime.reflect")

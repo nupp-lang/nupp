@@ -4,8 +4,8 @@
 --   sh scripts/core-bridge --program=DIRECTORY
 --
 -- nupp.tools.vm.nativecompiler says what each argument is.
-import nupp.internal.loading
-local loader: any = loading.image
+import tests.helpers.byname
+local loader: any = byname.load
 local nativecompiler: any = loader("nupp.tools.vm.nativecompiler")
 
 local status: integer = nativecompiler.main(io.cli.args)

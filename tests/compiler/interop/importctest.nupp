@@ -1,7 +1,7 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
 local importc: any = loader("nupp.compiler.cinterop.importc")
 local parser: any = loader("nupp.compiler.syntax.parser")

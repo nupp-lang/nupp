@@ -1,9 +1,9 @@
 -- A task scope's failure keeps the primary failure and every sibling's
 -- cleanup failure, each with its identity and position.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 loader("nupp.runtime.standardcoroutine")
 local tasks: any = loader("coroutine")
 local time: any = tasks

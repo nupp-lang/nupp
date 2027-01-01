@@ -11,8 +11,8 @@
 -- running its own while it selects the next case; NUPP_GUEST_SHARDS=1 runs
 -- them all here. A whole run is bounded by its longest process,
 -- workloadLoops in spill mode.
-import nupp.internal.loading
-local loader: any = loading.image
+import tests.helpers.byname
+local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
 local tonumber: any = tonumber

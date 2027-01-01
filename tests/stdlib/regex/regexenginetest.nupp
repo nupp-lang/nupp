@@ -4,9 +4,9 @@
 -- program run alone at every position. Both must report the same matches with
 -- the same groups.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local regex: any = loader("regex")
 local parser: any = loader("regex.internal.parser")
 local scanner: any = loader("regex.internal.scanner")

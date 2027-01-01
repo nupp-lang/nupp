@@ -2,12 +2,12 @@
 -- frames it leaves (nupp.core.bytecode.unwind): each frame's cleanup records
 -- in release order, innermost frame first, up to the task or worker boundary.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
-local loader: any = loading.image
-local legacy: any = loading.image("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local layout: any = loader("nupp.core.bytecode.layout")
 local unwind: any = loader("nupp.core.bytecode.unwind")
 
