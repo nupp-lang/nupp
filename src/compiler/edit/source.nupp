@@ -143,7 +143,7 @@ export function requireScalarGraph(d: Declaration): nil
         reject(d.source, d.first, "expected a synchronous scalar graph with i64 results")
     end
     for _, a in ipairs(d.actions) do
-        local arrayAction = arrayPair and (a.kind == "push" or a.kind == "clear")
+        local arrayAction = (arrayPair or d.recordArrays) and (a.kind == "push" or a.kind == "clear")
             or d.arrayResult and (a.kind == "list" or a.kind == "push" or a.kind == "clear" or a.kind == "alias")
         if (not SCALAR_ACTIONS[a.kind] and not arrayAction) or a.span then
             reject(d.source, a.key.at, "expected a scalar statement in this graph")

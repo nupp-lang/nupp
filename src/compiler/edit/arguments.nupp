@@ -386,6 +386,13 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
         end
     end
     bindPredicate(d)
+    local records = false
+    for _, layout in pairs(bound) do
+        records = records or layout.kind == "record"
+    end
+    if records then
+        borrowRecords(d, bound)
+    end
     if named and not d.byteSpan then
         local wide = #d.parameters > 2
         if d.boolMask and not d.boolResult or d.pairResult and d.arrayResult ~= "bytes" or wide and d.structured then
@@ -398,12 +405,7 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
         return nil
     end
     local types = d.parameterTypes
-    local records = false
-    for _, layout in pairs(bound) do
-        records = records or layout.kind == "record"
-    end
     if records then
-        borrowRecords(d, bound)
         return nil
     end
 
