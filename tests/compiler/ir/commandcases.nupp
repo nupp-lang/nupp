@@ -214,9 +214,13 @@ export function directories(): {Case}
     }
 end
 
-local function patchPage(): nil
+export function signingFixture(): (string, string)
     local code = header(1, 16) .. signature(48, 250)
-    local image = code .. directory(#code, 0x2002000c):sub(#code + 1)
+    return code .. directory(#code, 0x2002000c):sub(#code + 1), code
+end
+
+local function patchPage(): nil
+    local image, code = signingFixture()
     local changes: {adhoc.Range} = {{at = 8, data = "x"}, {at = 10, data = "y"}}
     local signed = assert(adhoc.sign(image, changes))
     assert(#changes == 3 and changes[3].at == #code + 198)

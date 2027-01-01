@@ -67,8 +67,9 @@ export function classify(d: source.Declaration): (integer, boolean)
         return control.SPAN_PREDICATE, true
     end
     if d.digest or d.fileRead then
-        assert(d.byteSpan and d.arrayResult == "bytes" and #d.parameters == 1)
-        return control.WHOLE_SPAN_BYTES, true
+        local ranged = d.digest and #d.parameters == 3
+        assert(d.byteSpan and d.arrayResult == "bytes" and (ranged or #d.parameters == 1))
+        return ranged and control.SPAN_RANGE_DIGEST or control.WHOLE_SPAN_BYTES, true
     end
     -- Entry-only. Unary bytes producers receive a single argument at calls.
     if d.arrayResult == "bytes" and not d.byteSpan and #d.parameters == 2 then

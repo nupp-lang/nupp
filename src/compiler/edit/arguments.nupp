@@ -561,7 +561,7 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
                 tokens.reject(d.source, d.first, "expected one Array<u8> parameter for a bytes pair")
             end
         elseif d.byteSpan then
-            local arity = (d.digest or d.fileRead) and 1 or 2
+            local arity = d.digest and (#d.parameters == 3 and 3 or 1) or d.fileRead and 1 or 2
             if #d.parameters ~= arity
                 or d.arrayMask ~= 1 and (arity ~= 2 or d.arrayMask ~= 3)
                 or d.byteMask

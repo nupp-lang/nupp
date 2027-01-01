@@ -81,6 +81,7 @@ local type Index = {
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
     digestCount: integer,
+    digestRangeCount: integer,
     fileReadCount: integer,
     growthCount: integer
 }
@@ -466,6 +467,7 @@ local function newIndex(): Index
         aggregates = {},
         safeCalls = {},
         digestCount = 0,
+        digestRangeCount = 0,
         fileReadCount = 0,
         growthCount = 0
     }
@@ -745,6 +747,9 @@ local function compileBodies(
             rememberContract(index, effects, d, signature, trackFailure, flags, directRecord)
             if d.digest then
                 index.digestCount += 1
+                if #d.parameters == 3 then
+                    index.digestRangeCount += 1
+                end
             elseif d.fileRead then
                 index.fileReadCount += 1
             end

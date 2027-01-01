@@ -255,7 +255,11 @@ export function results(
     if g.digest or g.fileRead then
         assert(not g.digest or not g.fileRead)
         assert(g.byteSpan and not g.byteMask and not suspended and not g.span)
-        assert(b.arity == 2 and #b.blocks == 1 and #b.operations == 2 and #b.types == 2)
+        assert((b.arity == 2 or g.digest and b.arity == 4) and #b.types == b.arity)
+        if b.arity == 4 then
+            assert(b.types[3] == ir.I64 and b.types[4] == ir.I64)
+        end
+        assert(#b.blocks == 1 and #b.operations == 2)
         assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.SPAN_PROVIDER)
         assert(g.arrayResult == "bytes" and not resultOwner and not g.aliasResult)
         assert(not g.optionalResult and not g.pairResult and not g.boolResult)

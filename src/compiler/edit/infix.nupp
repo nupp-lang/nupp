@@ -357,7 +357,7 @@ local function lookup(c: Cursor, parameter: string): tokens.Statement?
     return {left = {text = path, at = root.at}, op = "lookup", right = key, arguments = {}}
 end
 
-export function digest(c: Cursor, parameter: string): tokens.Statement?
+export function digest(c: Cursor, parameter: string, first: string?, last: string?): tokens.Statement?
     local look = tokens.lookahead(c)
     if not take(look, "return") or look.token.text ~= "bytes" then
         return nil
@@ -377,10 +377,19 @@ export function digest(c: Cursor, parameter: string): tokens.Statement?
     expect(look, "(")
     local input = look.token
     expect(look, parameter)
+    if first then
+        expect(look, ":")
+        expect(look, "slice")
+        expect(look, "(")
+        expect(look, first)
+        expect(look, ",")
+        expect(look, assert(last))
+        expect(look, ")")
+    end
     expect(look, ")")
     tokens.accept(c, look)
 
-    return {left = root, right = input, op = "digest", arguments = {}}
+    return {left = root, right = input, op = first and "digestRange" or "digest", arguments = {}}
 end
 
 export function readSource(c: Cursor, parameter: string): tokens.Statement?

@@ -2922,8 +2922,31 @@ pages, the seed signer produced identical bytes. Six alternating
 250-call batches measured 0.459 ms per sign before the extraction and
 0.480 ms after it, including construction of the change lists.
 The pinned edition-1 package still requires capture for the array type
-and indexing. Image assembly, calls to hash pages, and executable
-publication still run on the host.
+and indexing.
+
+The production [signing gate](../../../../src/compiler/edit/adhoclayout.nupp)
+combines command lookup with directory validation and accepts only a
+directory occupying the end of the image. The production
+[page helper](../../../../src/compiler/edit/adhocdigest.nupp) hashes a
+borrowed slice of the assembled image. The seed passes the span directly
+to CommonCrypto through its counted argument. A pinned M5 Pro run of
+seven alternating 300-call batches measured 13.40 μs for a borrowed
+16 KiB page and 17.72 μs for a copied substring using the same provider.
+
+The replacement recognizes the page helper's digest of a checked
+inclusive span slice. Its entry converts the bounds to the range
+adapter's half-open interval. It rejects a decrement overflow before
+advancing the pointer. The range adapter fits in the existing digest
+slot's trailing padding, so the shared stubs and transfer offsets
+retain their widths. Images that only hash whole spans retain their
+original digest stub bytes. The
+[signed signing probes](../../../../bench/first-edit/adhoclayout.nupp)
+check the gate's result and all 32 digest bytes on both targets,
+including empty ranges and invalid signed offsets. The gate emits
+332 bytes on ARM64 and 337 on x64. The range entry emits 12 and
+21 bytes, respectively, excluding the existing shared adapter.
+
+Image assembly, orchestration and publication still run on the seed.
 
 ### Publishing compiler artifacts
 

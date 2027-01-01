@@ -714,10 +714,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 c.textSlice = nil
             elseif not complete and (not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end") then
                 local hash = byteSpan
-                    and #params == 1
+                    and (#params == 1 or #params == 3 and arrayMask == 1 and not parameterTypes)
                     and arrayResult == "bytes"
                     and not pairResult
-                    and infix.digest(c, byteSpan)
+                    and infix.digest(c, byteSpan, params[2], params[3])
                 local read = not hash
                     and byteSpan
                     and #params == 1
