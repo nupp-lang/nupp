@@ -1,3 +1,5 @@
+import assert
+import compiler.edit.scanrows
 import bench.realmodules
 import compiler.edit.callabi
 import compiler.edit.control
@@ -76,7 +78,38 @@ end]]
     assert(updated.functions[1].text:find("x + 2", 1, true))
 end
 
+local function cursor(): nil
+    local rows: {integer} = {99}
+    local count = sourcetokens.scan([["abc" ""]], rows)
+    assert(count == 2)
+    local eof, trailer = scanrows.locate(rows, 1, count, 200)
+    assert(eof == tokenrows.EOF and trailer == 9)
+    local kind, base = scanrows.locate(rows, 1, count, 2)
+    assert(kind == tokenrows.QUOTED and base == 5)
+    local start, stop = scanrows.range(rows, base, 8)
+    assert(start == 6 and stop == 8)
+    local at, size = scanrows.literal(rows, trailer, rows[base + 4])
+    assert(at == #rows and size == 0)
+    assert.raises(function()
+        scanrows.locate(rows, 1, count, 0)
+    end)
+    assert.raises(function()
+        scanrows.locate(rows, 1, count + 1, 1)
+    end)
+    assert.raises(function()
+        scanrows.range(rows, base, 7)
+    end)
+    assert.raises(function()
+        scanrows.literal(rows, trailer, 0)
+    end)
+    rows[#rows] = 1
+    assert.raises(function()
+        tokenarena.fromScan([["abc" ""]], rows, 1, count)
+    end)
+end
+
 export function adoption(): nil
+    cursor()
     parse()
     for _, text in ipairs({
         "",

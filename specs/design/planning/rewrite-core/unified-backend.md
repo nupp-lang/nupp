@@ -2589,8 +2589,18 @@ sharing and verifies releases on ARM64 and x64.
 
 `source.parseScanned` builds the same cursor as a fresh parse.
 It reads each distinct literal once, recovers names from the snapshot
-and adds a single EOF row. The next edit can reuse this arena.
-The parser and development driver still run on the seed.
+and adds a single EOF row. The [edit probe](../../../../bench/first-edit/lexedits.nupp)
+starts from that arena. It compares an edit with a clean parse and
+checks the emitted code after an edit and undo.
+
+The [cursor readers](../../../../src/compiler/edit/scanrows.nupp)
+compile for both native targets. A one-based ordinal selects a row
+within the scan. Lookahead past the end returns EOF and the starting
+offset of the literal data. The readers check source limits separately
+from payload limits. The final empty literal can point one word past
+the array because no read follows. The signed driver walks every token
+of the lexer source and reads a shared literal by its reference.
+The declaration parser and development driver still run on the seed.
 
 ### Locating the executable entry
 
