@@ -8,6 +8,9 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/sourceloops.nupp tests/compiler/ir/boundscheck.nupp tests/compiler/ir/unpackcases.nupp tests/compiler/ir/bytearrays.nupp tests/compiler/ir/byteparameters.nupp tests/compiler/ir/byteviews.nupp tests/compiler/ir/decoderbuffers.nupp \
     tests/compiler/ir/growthcases.nupp tests/compiler/ir/growthproofs.nupp \
     tests/compiler/ir/boundstestcases.nupp tests/compiler/ir/literalbounds.nupp \
+    tests/compiler/ir/recordlinks.nupp bench/first-edit/recordlinks.nupp tests/compiler/ir/mixedrecords.nupp bench/first-edit/mixedrecords.nupp \
+    tests/compiler/ir/fieldio.nupp bench/first-edit/fieldio.nupp \
+    tests/compiler/ir/widegraph.nupp tests/compiler/ir/widespills.nupp bench/first-edit/widegraph.nupp bench/first-edit/widespills.nupp \
     tests/compiler/ir/fragments.nupp tests/compiler/ir/lexemes.nupp tests/compiler/ir/rangecalls.nupp bench/first-edit/fragments.nupp \
     tests/compiler/ir/bitops.nupp tests/compiler/ir/infixcases.nupp tests/compiler/ir/fieldcases.nupp tests/compiler/ir/moduleedits.nupp \
     tests/compiler/ir/borrowcases.nupp tests/compiler/ir/spanbinding.nupp bench/first-edit/borrow.nupp \

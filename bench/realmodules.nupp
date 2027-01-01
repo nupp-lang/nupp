@@ -512,13 +512,14 @@ local function buffers(text: string, packed: boolean): string
         elseif name == "string" and tokenText(items, i - 1) == ":" then
             replace(i, "Span<u8>")
         elseif name == "{" and matches({"{", "integer", "}"}) then
-            replace(i + 2, packed and "Array<u8>" or "Array<i64>")
+            local bytes = packed and tokenText(items, i - 2) ~= "fields"
+            replace(i + 2, bytes and "Array<u8>" or "Array<i64>")
         elseif name == "assert" and tokenText(items, i + 3) == ":" then
             local input, index = tokenText(items, i + 2), tokenText(items, i + 6)
             assert(identifier(input) and identifier(index))
             assert(matches({"assert", "(", input, ":", "byte", "(", index, "+", "1", ")", ")"}))
             replace(i + 10, "i64(" .. input .. "[" .. index .. "])")
-        elseif not packed and tokenText(items, i + 1) == "[" and identifier(name) then
+        elseif (not packed or name == "fields") and tokenText(items, i + 1) == "[" and identifier(name) then
             local index = tokenText(items, i + 2)
             assert(identifier(index) and matches({name, "[", index, "+", "1", "]"}))
             replace(i + 5, name .. "[" .. index .. "]")
@@ -544,7 +545,12 @@ export function read(path: string): string
     assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
     local text = link.read("src/" .. stem .. ".nupp")
-    if path == "compiler.edit.quoted" or path == "compiler.edit.literaloffset" or path == "compiler.edit.lexeme" then
+    if path == "compiler.edit.quoted"
+        or path == "compiler.edit.literaloffset"
+        or path == "compiler.edit.lexeme"
+        or path == "compiler.edit.fieldwriter"
+        or path == "compiler.edit.fieldreader"
+    then
         return buffers(text, true)
     elseif path == "compiler.edit.probe" then
         return buffers(text, false)

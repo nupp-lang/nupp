@@ -249,7 +249,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
         local lo, hi = range(s, -owner)
         setRange(s, v, math.max(lo, 0), math.min(hi, maxLength(g, owner)))
         s.length[v] = owner
-    elseif k == ir.CALL or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
+    elseif k == ir.CALL or k == flow.PAIR_CALL or k == flow.BYTE_CALL or k == flow.BUFFER_CALL then
         for owner in ipairs(g.arrays or {}) do
             if not g.byteSpan or owner ~= 1 then
                 invalidate(s, owner, false, false)
@@ -314,6 +314,8 @@ export function check(g: control.Graph, facts: bounds.Facts): nil
         elseif op.kind == flow.SCAN then
             leaves[b.names[at]] = op.y == 0 and control.OFFSET
                 or (b.operations[at + 2].kind == flow.UNPACK and control.SCAN_PAIR or control.SCAN)
+        elseif op.kind == flow.BUFFER_CALL then
+            leaves[b.names[at]] = control.BUFFER_CALL
         elseif op.kind == flow.BYTE_CALL then
             leaves[b.names[at]] = control.BYTE_CALL
         elseif op.kind == flow.PAIR_CALL then

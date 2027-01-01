@@ -10,6 +10,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.recovery
+import compiler.edit.valueset
 
 const A = machine.A
 const B = machine.B
@@ -63,7 +64,7 @@ local function checkEdge(f: machine.Function, p: allocation.Plan, state: State, 
         params[v] = g.arguments[e][i]
     end
     for v = 0, #g.body.types - 1 do
-        if params[v] ~= nil or (f.facts.incoming[dest] & (1 << v) ~= 0 and f.facts.literals[v] == nil) then
+        if params[v] ~= nil or (valueset.has(f.facts.incoming[dest], v) and f.facts.literals[v] == nil) then
             local slot = allocation.home(p, v)
             assert(valid(p, slot) and expected[slot] == nil, "overlapping live homes")
             expected[slot] = params[v] or v
@@ -124,7 +125,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
         else
             for v = 0, #g.body.types - 1 do
-                if f.facts.incoming[i] & (1 << v) ~= 0 and f.facts.literals[v] == nil then
+                if valueset.has(f.facts.incoming[i], v) and f.facts.literals[v] == nil then
                     local slot = allocation.home(p, v)
                     assert(valid(p, slot) and state[slot] == nil)
                     state[slot] = v
@@ -139,10 +140,9 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(register(p, s.left) and state[s.left] == ins.x, "wrong left operand")
             end
             if ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
-                local width = assert(assert(g.recordWidths)[ins.x + 1])
-                local field = assert(ins.field)
                 assert(ins.x >= 0 and ins.x < g.body.arity and g.body.types[ins.x + 1] == ir.RECORD)
-                assert(field >= 0 and field < width and ins.immediate == nil)
+                assert(ins.immediate == nil)
+                control.checkField(g, ins.x + 1, assert(ins.field))
                 if ins.kind == flow.GETFIELD then
                     assert(ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
                 else
@@ -163,7 +163,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(g.pairResult and (g.byteSpan and not g.waits or control.scalarPair(g)))
                 assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
                 assert(j < #block and block[j + 1].kind == ir.RETURN)
-                assert(ins.after & (1 << block[j + 1].x) ~= 0, "first result must stay live")
+                assert(valueset.has(ins.after, block[j + 1].x), "first result must stay live")
             elseif ins.kind == ir.RETURN then
                 assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
             end
@@ -201,7 +201,14 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     assert(ins.y == -1 and s.right == 0)
                 end
                 assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
-                if ins.kind == flow.BORROW or ins.kind == flow.VIEW then
+                if ins.kind == flow.BUFFER_CALL then
+                    local other = assert(ins.secondOwner)
+                    local packed = assert(g.byteArrays)
+                    assert(not g.waits and ins.x == -1 and s.left == 0 and ins.immediate == nil)
+                    assert(packed[ins.owner] and not packed[other] and p.arrays[other] ~= nil)
+                    assert(not g.byteSpan or ins.owner ~= 1 and other ~= 1)
+                    assert((params[ins.owner] or growing[ins.owner]) and (params[other] or growing[other]))
+                elseif ins.kind == flow.BORROW or ins.kind == flow.VIEW then
                     assert(ins.x == -1 and s.left == 0 and ins.immediate == nil)
                     local packed = g.byteArrays and g.byteArrays[ins.owner]
                     assert((packed == true) == (ins.kind == flow.VIEW))
@@ -242,19 +249,20 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     if w.owner >= 0 then
                         assert(state[w.owner] == w.owner and state[w.field] == w.field)
                     end
-                    local seen: integer, used: integer = 0, 0
+                    local seen = valueset.empty()
+                    local used: integer = 0
                     assert(#point.slots == #point.values)
                     for k, v in ipairs(point.values) do
                         local slot = point.slots[k]
                         assert(slot >= recovery.FIRST and slot < recovery.WORDS and used & (1 << slot) == 0)
-                        assert(allocation.home(p, v) == v and v >= 0 and v < p.words and seen & (1 << v) == 0)
-                        seen, used = seen | (1 << v), used | (1 << slot)
+                        assert(allocation.home(p, v) == v and v >= 0 and v < p.words and not valueset.has(seen, v))
+                        seen, used = valueset.add(seen, v), used | (1 << slot)
                     end
                     local required = f.facts.incoming[point.dest]
                     for v in pairs(f.facts.literals) do
-                        required = required & ~(1 << v)
+                        required = valueset.remove(required, v)
                     end
-                    assert(seen == required and (w.pending < 0 or seen & (1 << w.pending) ~= 0))
+                    assert(valueset.equal(seen, required) and (w.pending < 0 or valueset.has(seen, w.pending)))
                 end
                 checkEdge(f, p, state, ins.edge)
                 if ins.kind == ir.BRANCH then

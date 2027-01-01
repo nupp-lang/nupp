@@ -1,0 +1,41 @@
+-- Execute the block and whole-function allocations across a native call.
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.store
+import compiler.edit.task
+import tests.compiler.ir.widespills
+
+local function run(target: native.Target): nil
+    local baseline, whole = widespills.fixture(target)
+    local helper = session.compile(widespills.HELPER, target, store.new(), nil, true).entries[1]
+    assert(session.extent(helper.code) == macho.SLOT)
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    for _, x in ipairs({7, -3}) do
+        probes[#probes + 1] = {name = "run", x = x, y = 0, report = true, mode = "finish"}
+        expected ..= arrayprobes.record(widespills.expected(x), task.DONE, 0)
+    end
+    for i, code in ipairs({baseline, whole}) do
+        local revision: session.Revision = {
+            target = target,
+            origins = {},
+            effects = {run = session.FRAMED | session.FAILS, weight = 0},
+            entries = {helper, {name = "run", arity = 1, code = code, key = code}},
+            proofs = {},
+            changed = {2},
+            checked = {"run"},
+            selected = {"run"},
+            layoutChanged = true,
+            optimizeMs = 0,
+            encodeMs = 0
+        }
+        local image = link.update(".nupp/widespills_" .. target .. "_" .. tostring(i), revision, probes, nil)
+        arrayprobes.launch(image.path, expected)
+    end
+end
+
+run("arm64")
+run("x86_64")

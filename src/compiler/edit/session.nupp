@@ -22,6 +22,8 @@ export type Entry = {
     pairResult: boolean?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
+    recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
+    recordScalars: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
     arrayMask: integer?,
@@ -111,6 +113,7 @@ end
 -- Four bits each for descriptor, byte element and boolean positions.
 -- A scalar i64 call requires all three masks to be empty.
 const FIRST_BYTE_ARRAY = 1 | (1 << 4)
+const BUFFER_ARRAYS = FIRST_BYTE_ARRAY | 2
 
 local function parameterMask(d: source.Declaration): integer
     return (d.arrayMask or 0) | ((d.byteMask or 0) << 4) | ((d.boolMask or 0) << 8)
@@ -168,8 +171,14 @@ local function summary(
                     tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>) helper returning i64")
                 end
             elseif a.byteCall then
-                if d.suspended or not synchronous or known[name] ~= 2 or masks[name] ~= FIRST_BYTE_ARRAY then
-                    tokens.reject(d.source, callee.at, "expected a synchronous (Array<u8>, i64) helper " .. name)
+                local scalar = known[name] == 2 and masks[name] == FIRST_BYTE_ARRAY
+                local buffers = known[name] == control.BUFFER_CALL and masks[name] == BUFFER_ARRAYS
+                if d.suspended or not synchronous or not (scalar or buffers) then
+                    tokens.reject(
+                        d.source,
+                        callee.at,
+                        "expected a synchronous byte writer taking i64 or Array<i64> in " .. name
+                    )
                 end
                 growth = true
             elseif a.unpack then
@@ -435,7 +444,8 @@ local function callees(d: source.Declaration, known: ir.Signatures): ir.Signatur
     for _, action in ipairs(d.actions) do
         local callee = action.callee
         if callee then
-            leaves[callee.text] = action.byteCall and control.BYTE_CALL or assert(known[callee.text])
+            local signature = assert(known[callee.text])
+            leaves[callee.text] = action.byteCall and signature == 2 and control.BYTE_CALL or signature
         end
     end
 
@@ -458,8 +468,9 @@ local function prepare(
     if hit and saved then
         return nil, saved
     end
-    local g = sourcegraph.lower(d)
-    control.verify(g, callees(d, known))
+    local leaves = callees(d, known)
+    local g = sourcegraph.lower(d, leaves)
+    control.verify(g, leaves)
     local facts = bounds.analyze(g, capacity.WORK)
     local failedAt = bounds.failure(g, facts, safeCalls)
     if failedAt and d.noraise then
@@ -487,8 +498,8 @@ local function selectionJob(
     local calls: native.Slots = {}
     local job: selection.Job
     if d.structured then
-        local graph = prepared or sourcegraph.lower(d)
         local leaves = callees(d, known)
+        local graph = prepared or sourcegraph.lower(d, leaves)
         local distances: native.Slots = {}
         for name in pairs(leaves) do
             calls[name] = assert(slots[name])
@@ -603,6 +614,7 @@ local function compileBodies(
             and not d.optionalResult
             and not d.pairResult
             and control.SCAN_RANGE
+            or #d.parameters == 2 and parameterMask(d) == BUFFER_ARRAYS and control.BUFFER_CALL
             or unaryPair and control.PAIR
             or scan and d.optionalResult and (d.pairResult and control.SCAN_PAIR or control.SCAN)
             or scan and not d.pairResult and control.OFFSET
@@ -729,6 +741,8 @@ local function compileBodies(
             pairResult = d.pairResult,
             byteSpan = d.byteSpan,
             recordWidths = d.recordWidths,
+            recordLinks = d.recordLinks,
+            recordScalars = d.recordScalars,
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
             boolMask = d.boolMask

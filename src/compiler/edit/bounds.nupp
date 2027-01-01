@@ -197,7 +197,7 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     elseif k == flow.CLEAR or k == flow.PUSH then
         mutate(g, s, owner, k == flow.PUSH)
         -- BORROW, VIEW and SCAN preserve length. Ordinary calls may resize an alias.
-    elseif k == ir.CALL or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
+    elseif k == ir.CALL or k == flow.PAIR_CALL or k == flow.BYTE_CALL or k == flow.BUFFER_CALL then
         for id in ipairs(g.arrays or {}) do
             if not g.byteSpan or id ~= 1 then
                 resize(s, id, 0, maxLength(g, id))
@@ -269,14 +269,16 @@ end
 
 local function solve(g: control.Graph, entry: State, budget: workbudget.Budget): Facts
     local entries: {State} = {entry}
-    local pending: integer = 1
+    -- Keep source-order sweeps so a backedge is revisited next pass.
+    local pending: {[integer]: boolean} = {[1] = true}
+    local count = 1
     local b = g.body
     local facts: Facts = {entries = entries, removed = {}, safe = {}, exhausted = false, work = 0}
-    while pending ~= 0 do
+    while count > 0 do
         for id, block in ipairs(b.blocks) do
-            local mask = 1 << (id - 1)
-            if pending & mask ~= 0 then
-                pending = pending & ~mask
+            if pending[id] then
+                pending[id] = false
+                count -= 1
                 local s = copy(entries[id], g)
                 local last = block.first + block.count
                 for i = block.first + 1, last do
@@ -291,8 +293,9 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget):
                     if not prior then
                         entries[dest] = edge
                     end
-                    if not prior or merge(g, prior, edge, dest <= id) then
-                        pending = pending | (1 << (dest - 1))
+                    if (not prior or merge(g, prior, edge, dest <= id)) and not pending[dest] then
+                        pending[dest] = true
+                        count += 1
                     end
                 end
             end
@@ -343,6 +346,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 k == flow.BORROW
                 or k == flow.PAIR_CALL
                 or k == flow.BYTE_CALL
+                or k == flow.BUFFER_CALL
                 or k == flow.SCAN
                 or k == flow.SCAN_RANGE
                 or k == flow.VIEW
@@ -414,6 +418,8 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         byteArrays = g.byteArrays,
         byteMask = g.byteMask,
         boolMask = g.boolMask,
+        recordLinks = g.recordLinks,
+        recordScalars = g.recordScalars,
         recordWidths = g.recordWidths,
         optionalResult = g.optionalResult,
         pairResult = g.pairResult,

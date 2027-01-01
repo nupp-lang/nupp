@@ -205,10 +205,28 @@ local function scalarOperand(c: Cursor): Token
     return name(c)
 end
 
+-- Imports qualify a single name. Longer paths can only name fields,
+-- which the binder checks against the borrowed parameter's layout.
+local function member(c: Cursor, first: Token): Token
+    local field = name(c)
+    if c.token.text ~= "." then
+        return {text = first.text .. "." .. field.text, at = first.at}
+    end
+    local path = {first.text, field.text}
+    while take(c, ".") do
+        path[#path + 1] = name(c).text
+    end
+    if c.token.text == "(" then
+        reject(c.source, first.at, "cannot call a nested field")
+    end
+
+    return {text = table.concat(path, "."), at = first.at}
+end
+
 local function indexOperand(c: Cursor): IndexOperand
     local index = scalarOperand(c)
     if index.text:match("^[%a_]") and take(c, ".") then
-        index.text ..= "." .. name(c).text
+        index = member(c, index)
     end
     local sign, digits = index.text:match("^(%-?)(%d+)$")
     if sign and digits then
@@ -224,7 +242,7 @@ local function access(c: Cursor, first: Token): Token
         return first
     end
     if take(c, ".") then
-        return {text = first.text .. "." .. name(c).text, at = first.at}
+        return member(c, first)
     end
     if c.token.text == "[" then
         local bracket = advance(c)

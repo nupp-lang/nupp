@@ -26,11 +26,14 @@ const FINISH = -2
 const CALLEE_FAILURE = -3
 const FAILURE = -100
 const FAILURE_SITE = -2000
--- Local failures use at most 128 labels below FAILURE_SITE.
-const CALLEE_SITE = -3000
+-- Keep up to 1024 local failure labels clear of routed callee sites.
+const CALLEE_SITE = -4096
 const PUSH_ENTRY = "$array.push"
 const PUSH_BYTE_ENTRY = "$array.pushByte"
 const FREE_ENTRY = "$array.free"
+const ARM_PAIR_SLOTS = 64
+const FRAME_LIMIT = 4096
+const MOVE_KEY_BIAS = control.VALUES + 3
 
 local type Failure = {
     site: integer,
@@ -90,6 +93,8 @@ local function moves(f: machine.Function, list: {allocation.Move}): string
 end
 
 local function stackFrame(arm: boolean, bytes_: integer, calls: boolean): (string, string)
+    -- ARM64 uses unshifted immediate SP adjustments and frame addresses.
+    assert(bytes_ >= 0 and bytes_ < FRAME_LIMIT and bytes_ % 16 == 0)
     if arm then
         local enter = calls and binary.words({0xa9bf7bfd, 0x910003fd}) or ""
         local leave = calls and word(0xa8c17bfd) or ""
@@ -181,11 +186,7 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
     return byte(rex(right, dst), op, 0xc0 | modrm(right, dst))
 end
 
-local function recordField(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
-    local read = ins.kind == flow.GETFIELD
-    local base = register(arm, step.left)
-    local value = register(arm, read and step.dst or step.right)
-    local field = assert(ins.field)
+local function recordWord(arm: boolean, read: boolean, base: integer, value: integer, field: integer): string
     if arm then
         return word((read and 0xf9400000 or 0xf9000000) | (base << 5) | armfields.scaled(field, value))
     end
@@ -202,6 +203,22 @@ local function recordField(arm: boolean, ins: machine.Instruction, step: allocat
     end
 
     return code
+end
+
+local function recordField(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
+    local read = ins.kind == flow.GETFIELD
+    local base = register(arm, step.left)
+    local value = register(arm, read and step.dst or step.right)
+    local field = assert(ins.field)
+    local parent = field >> 5
+    if parent == 0 then
+        return recordWord(arm, read, base, value, field)
+    end
+    -- Keep the borrowed parameter live. As with array descriptors,
+    -- x9/rcx is private to the encoder and never a value register.
+    local scratch = arm and 9 or 1
+
+    return recordWord(arm, true, base, scratch, parent - 1) .. recordWord(arm, read, scratch, value, field & 31)
 end
 
 local function borrowed(f: machine.Function, owner: integer): boolean
@@ -250,7 +267,7 @@ local function edgeKey(index: cons.Index, list: {allocation.Move}, dest: integer
     local id = cons.intern(index, 0, dest, 0, index.count + 1)
     for i = #list, 1, -1 do
         local m = list[i]
-        id = cons.intern(index, m.src + 128, m.dst + 128, id, index.count + 1)
+        id = cons.intern(index, m.src + MOVE_KEY_BIAS, m.dst + MOVE_KEY_BIAS, id, index.count + 1)
     end
 
     return id
@@ -367,7 +384,7 @@ export function encode(
     while saved <= p.saved do
         local slot = p.words + (f.facts.calls and 1 or 0) + saved - 1
         local reg = register(arm, coloring.PRESERVED + saved - 1)
-        if arm and saved < p.saved then
+        if arm and saved < p.saved and slot < ARM_PAIR_SLOTS then
             local pair = (slot << 15) | ((reg + 1) << 10) | (31 << 5) | reg
             enter ..= word(0xa9000000 | pair)
             leave = word(0xa9400000 | pair) .. leave
@@ -421,7 +438,10 @@ export function encode(
         -- Move the offset before the length can overwrite it. The third
         -- argument register x3/rcx is outside the allocator's register set.
         -- Reload the saved pointer last because x0 may hold either operand.
-        if ins.kind == flow.SCAN_RANGE then
+        if ins.kind == flow.BUFFER_CALL then
+            local other = assert(ins.secondOwner)
+            put(arraycode.descriptor(arm, p.arrays[other], borrowed(f, other), arm and 1 or 6))
+        elseif ins.kind == flow.SCAN_RANGE then
             -- x3/rcx is staged. Read the length before overwriting a
             -- possible r9 home. The second scalar cannot occupy B.
             put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))

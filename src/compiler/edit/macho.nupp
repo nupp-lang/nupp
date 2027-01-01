@@ -17,6 +17,7 @@ const word = binary.word
 const pad = binary.pad
 const byte = string.char
 export const SLOT: integer = capacity.SLOT
+export type Children = {[integer]: {integer}}
 export type Probe = {
     name: string,
     x: integer,
@@ -33,6 +34,8 @@ export type Probe = {
     byteMask: integer?,
     recordX: {integer}?,
     recordY: {integer}?,
+    childrenX: Children?,
+    childrenY: Children?,
     alias: boolean?,
     transfer: string?,
     report: boolean?,
@@ -56,6 +59,8 @@ export function wideArray(p: Probe): boolean
         and not p.byteSpan
         and not p.recordX
         and not p.recordY
+        and not p.childrenX
+        and not p.childrenY
         and not p.optionalResult
         and not p.pairResult
         and not p.textResult
@@ -153,6 +158,7 @@ local function stackStore(arm: boolean, at: integer, reg: integer): string
 end
 
 local function recordAddress(arm: boolean, at: integer, reg: integer): string
+    assert(at >= 0 and at < 4096 and at % 8 == 0, "invalid record displacement")
     if arm then
         return word(0x910003e0 | (at << 10) | reg)
     end
@@ -160,12 +166,42 @@ local function recordAddress(arm: boolean, at: integer, reg: integer): string
     return byte(0x48, 0x8d, 0x84 | (reg << 3), 0x24) .. word(at)
 end
 
-local function recordArgument(target: native.Target, items: {integer}, at: integer, reg: integer): string
+local function recordSpace(items: {integer}?, children: Children?): integer
+    local count = items and #items or 0
+    if children then
+        assert(items and next(children) ~= nil, "unexpected record children")
+        for field, child in pairs(children) do
+            assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
+            assert(#child > 0, "empty record child")
+            count += #child
+        end
+    end
+
+    return count
+end
+
+-- Children follow the parent in field order. Install only addresses
+-- computed from this invocation's stack, never a caller-supplied pointer.
+local function recordArgument(
+    target: native.Target,
+    items: {integer},
+    at: integer,
+    reg: integer,
+    children: Children?
+): string
     local arm = target == "arm64"
     local scratch = arm and 9 or 0
     local code = ""
+    local nextChild = at + #items * 8
     for i, value in ipairs(items) do
-        code ..= native.load(target, scratch, value) .. stackStore(arm, at + (i - 1) * 8, scratch)
+        local child = children and children[i]
+        if child then
+            code ..= recordArgument(target, child, nextChild, scratch, nil)
+            nextChild += #child * 8
+        else
+            code ..= native.load(target, scratch, value)
+        end
+        code ..= stackStore(arm, at + (i - 1) * 8, scratch)
     end
 
     return code .. recordAddress(arm, at, reg)
@@ -285,6 +321,8 @@ local function entry(
                 "result pairs require synchronous scalar or byte span arguments"
             )
         end
+        assert(not probe.childrenX or probe.recordX, "missing first parent record")
+        assert(not probe.childrenY or (probe.recordY and not probe.alias), "unexpected second record children")
         if probe.recordX or probe.recordY then
             assert(
                 probe.mode == "finish"
@@ -385,7 +423,7 @@ local function entry(
         if probe.iterations then
             repeated = true
         end
-        local records = (probe.recordX and #probe.recordX or 0) + (probe.recordY and #probe.recordY or 0)
+        local records = recordSpace(probe.recordX, probe.childrenX) + recordSpace(probe.recordY, probe.childrenY)
         local bytes_ = probe.byteMask or 0
         storage = math.max(storage, space(probe.xs, bytes_ & 1 ~= 0) + space(probe.ys, bytes_ & 2 ~= 0) + records)
         if probe.textResult then
@@ -404,7 +442,7 @@ local function entry(
     local counter = scratch + (framed and frame.BYTES or 0)
     local first = (counter + (repeated and 16 or 0)) // 8
     local room = ((first + storage + 1) // 2) * 16
-    assert(#probes > 0 and room <= 1024)
+    assert(#probes > 0 and room <= 1024, "invalid probe frame size")
     local code = arm and words({
         0xa9bf7bfd,
         0x910003fd,
@@ -477,12 +515,14 @@ local function entry(
             nextBuffer += #payload
         elseif recordX or recordY then
             local firstByte = first * 8
-            code ..= recordX and recordArgument(target, recordX, firstByte, a) or native.load(target, a, probe.x)
+            code ..= recordX and recordArgument(target, recordX, firstByte, a, probe.childrenX)
+                or native.load(target, a, probe.x)
             if probe.alias then
                 code ..= recordAddress(arm, firstByte, b)
             else
-                local secondByte = firstByte + (recordX and #recordX * 8 or 0)
-                code ..= recordY and recordArgument(target, recordY, secondByte, b) or native.load(target, b, probe.y)
+                local secondByte = firstByte + recordSpace(recordX, probe.childrenX) * 8
+                code ..= recordY and recordArgument(target, recordY, secondByte, b, probe.childrenY)
+                    or native.load(target, b, probe.y)
             end
         else
             code ..= xs and argument(target, xs, first, a, leftBytes) or native.load(target, a, probe.x)

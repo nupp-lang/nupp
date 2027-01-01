@@ -31,7 +31,7 @@ local function fork(scope: Scope): Scope
     return copy
 end
 
-export function lower(d: source.Declaration): control.Graph
+export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Graph
     assert(d.structured)
     if not d.byteSpan and (#d.parameters > 2 or d.pairResult or d.boolMask) then
         source.requireScalarGraph(d)
@@ -55,6 +55,8 @@ export function lower(d: source.Declaration): control.Graph
     local recordWidths, recordFields = d.recordWidths, d.recordFields
     local g: control.Graph = {
         slot = d.slot,
+        recordLinks = d.recordLinks,
+        recordScalars = d.recordScalars,
         recordWidths = recordWidths,
         byteSpan = d.byteSpan,
         byteMask = d.byteMask,
@@ -88,7 +90,7 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function open(params: {integer}): nil
-        if #b.blocks >= 62 then
+        if #b.blocks >= control.BLOCKS then
             tokens.reject(d.source, at, "too many graph blocks")
         end
         b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
@@ -110,6 +112,9 @@ export function lower(d: source.Declaration): control.Graph
             result = value(kind == ir.COMPARE and ir.BOOL or ir.I64)
         end
         local i = #b.operations + 1
+        if i + #constants > control.OPERATIONS then
+            tokens.reject(d.source, position, "too many graph operations")
+        end
         b.operations[i] = {kind = kind, result = result, x = x, y = y}
         b.positions[i], b.names[i] = position, name
         b.blocks[#b.blocks].count += 1
@@ -342,7 +347,9 @@ export function lower(d: source.Declaration): control.Graph
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
-        return emit(kind or ir.CALL, argument, kind == flow.BYTE_CALL and -1 or 1, callee.text, callee.at)
+        local arrayCall = kind == flow.BYTE_CALL or kind == flow.BUFFER_CALL
+
+        return emit(kind or ir.CALL, argument, arrayCall and -1 or 1, callee.text, callee.at)
     end
 
     local function statement(s: Scope, a: source.Action, top: boolean): nil
@@ -416,8 +423,23 @@ export function lower(d: source.Declaration): control.Graph
                 if not byteArrays[owner] then
                     tokens.reject(d.source, e.left.at, "expected an Array<u8> argument")
                 end
-                local argument = evaluate(s, a.args[2])
-                local result = call(s, target, argument, flow.BYTE_CALL)
+                local second = a.args[2]
+                local name = source.arrayName(second)
+                local fields = name and s.arrays[name]
+                if leaves and (leaves[target.text] == control.BUFFER_CALL) ~= (fields ~= nil) then
+                    local expected = fields and "i64" or "Array<i64>"
+                    tokens.reject(d.source, second.left.at, "expected " .. expected .. " as the second argument")
+                end
+                if fields then
+                    if byteArrays[fields] or d.byteSpan and fields == 1 then
+                        tokens.reject(d.source, second.left.at, "expected an Array<i64> argument")
+                    end
+                    if not borrowed[fields] then
+                        growing[fields] = true
+                    end
+                end
+                local argument = fields or evaluate(s, second)
+                local result = call(s, target, argument, fields and flow.BUFFER_CALL or flow.BYTE_CALL)
                 b.numbers[#b.operations] = owner
                 if borrowed[owner] == nil then
                     growing[owner] = true

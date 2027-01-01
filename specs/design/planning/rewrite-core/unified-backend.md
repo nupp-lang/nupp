@@ -1691,6 +1691,40 @@ compilation. The same-size edit patches the changed range alone.
 The caller reaches the reader on both targets and reports the
 reader's assertion after the move.
 
+### Larger graphs and borrowed records
+
+Synchronous functions can now use 256 values, 256 blocks and 1,024
+operations. Live sets store dense IDs in immutable 64-bit words and
+share unchanged results. A worklist propagates uses to predecessor
+blocks. The [spill test](../../../../bench/first-edit/widespills.nupp)
+keeps values live across a call beyond the first word. Suspended
+functions retain the earlier limits of 62 values, 62 blocks and 128
+operations.
+
+The binary writer passes a packed byte destination and an array of
+64-bit fields to a helper. A call that can resize either descriptor
+invalidates length facts. The [signed test](../../../../bench/first-edit/fieldio.nupp)
+reads the emitted bytes back after growth. The two readers and two
+writers occupy 1,156 bytes on ARM64 and 1,286 on x64 before padding.
+The seed still assembles the immutable output.
+
+A borrowed record can contain a map, an inline struct and a reference
+to another record. The binder indexes payloads by qualified name so an
+import can use a private field type. It follows inline fields and at
+most one nonoptional record reference. The low five bits of a field
+path identify the scalar word. The remaining bits are zero for direct
+access or the one-based slot of the reference. Both verifiers require
+a declared integer leaf. A native load or store follows the reference
+in a scratch register, preserving the borrowed base. The caller owns
+both payloads throughout the call.
+
+The [inline](../../../../bench/first-edit/mixedrecords.nupp) and
+[reference](../../../../bench/first-edit/recordlinks.nupp) tests cover
+distinct and aliased arguments, reorder fields in the imported type,
+then undo the edit. The update function changes and the unrelated
+identity function keeps its code. Optional handles and map contents
+remain inaccessible.
+
 ## Evidence from the loop
 
 ### What the original listings establish

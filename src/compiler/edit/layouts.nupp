@@ -13,7 +13,19 @@ local type Reference = {
     words: integer
 }
 
+-- A module shares one index of nominal payloads. Qualified field
+-- types are edges, including private dependencies of imported types.
+-- Record cycles never require a recursive type in the seed.
+export type Payload = {
+    kind: string,
+    fields: {string},
+    types: {string},
+    offsets: {integer},
+    words: integer
+}
+
 export type Layout = {
+    payloads: {[string]: Payload}?,
     references: {Reference}?,
     generic: boolean?,
     name: string,
@@ -273,6 +285,15 @@ export function resolve(path: string, text: string, declarations: {typesyntax.La
         return
     end
     local definitions: Definitions = {}
+    local payloads: {[string]: Payload} = {}
+    for _, imported in pairs(names) do
+        local index = imported.payloads
+        if index and not payloads[imported.name] then
+            for key, payload in pairs(index) do
+                payloads[key] = payload
+            end
+        end
+    end
     local aliases: {typesyntax.Layout}, nominal: {typesyntax.Layout} = {}, {}
     for _, raw in ipairs(declarations) do
         if raw.alias then
@@ -283,6 +304,7 @@ export function resolve(path: string, text: string, declarations: {typesyntax.La
         local name = raw.name.text
         local layout: Layout = {
             name = path .. "." .. name,
+            payloads = payloads,
             kind = raw.kind,
             generic = raw.generic ~= nil,
             fields = raw.fields,
@@ -292,6 +314,9 @@ export function resolve(path: string, text: string, declarations: {typesyntax.La
             key = ""
         }
         names[name] = layout
+        payloads[
+            layout.name
+        ] = {fields = layout.fields, types = layout.types, offsets = layout.offsets, words = 0, kind = layout.kind}
         definitions[layout.name] = {layout = layout, raw = raw, members = {}, signature = ""}
     end
     local compounds = expand(text, names, aliases)
@@ -299,6 +324,8 @@ export function resolve(path: string, text: string, declarations: {typesyntax.La
     for _, raw in ipairs(nominal) do
         local layout = assert(names[raw.name.text])
         measure(text, assert(definitions[layout.name]), definitions)
+        local payload = assert(payloads[layout.name])
+        payload.words = layout.words
         layout.key = identity(layout, definitions)
     end
     for _, layout in ipairs(compounds) do

@@ -7,6 +7,7 @@ import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.native
+import compiler.edit.valueset
 
 export const A: integer = -1
 export const B: integer = -2
@@ -22,9 +23,10 @@ export type Instruction = {
     field: integer?,
     name: string,
     owner: integer,
+    secondOwner: integer?,
     site: integer,
     edge: integer,
-    after: integer
+    after: valueset.Set
 }
 export type Function = {
     graph: control.Graph,
@@ -41,6 +43,7 @@ export function arrayCall(kind: integer): boolean
     return kind == flow.BORROW
         or kind == flow.VIEW
         or kind == flow.BYTE_CALL
+        or kind == flow.BUFFER_CALL
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
 end
@@ -71,7 +74,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
             local k = op.kind
             -- A discarded second component needs no load. The call itself
             -- must still run and propagate failure even when both are dead.
-            local deadLoad = (k == flow.LENGTH or frameRead(k)) and live & (1 << op.result) == 0
+            local deadLoad = (k == flow.LENGTH or frameRead(k)) and not valueset.has(live, op.result)
             if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLoad then
                 local ins: Instruction = {
                     kind = k,
@@ -127,7 +130,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if k == flow.SCAN_RANGE then
+                    if k == flow.BUFFER_CALL then
+                        -- Both operands name array owners, never SSA values.
+                        ins.secondOwner, ins.x = op.x, -1
+                    elseif k == flow.SCAN_RANGE then
                         ins.x, ins.y = op.y, 1
                     elseif k == flow.SCAN then
                         -- The IR uses y as a result tag. Both calls consume
@@ -162,13 +168,13 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.immediate = n
                 end
                 if ins.result >= 0 then
-                    live = live & ~(1 << ins.result)
+                    live = valueset.remove(live, ins.result)
                 end
                 if ins.x >= 0 then
-                    live = live | (1 << ins.x)
+                    live = valueset.add(live, ins.x)
                 end
                 if ins.y >= 0 then
-                    live = live | (1 << ins.y)
+                    live = valueset.add(live, ins.y)
                 end
                 reverse[#reverse + 1] = ins
                 if k == flow.SCAN_RANGE then
@@ -187,7 +193,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         edge = 0,
                         after = live
                     }
-                    live = live | (1 << op.x)
+                    live = valueset.add(live, op.x)
                 end
             end
         end
@@ -245,6 +251,10 @@ export function listing(f: Function): string
             elseif ins.kind == flow.SCAN then
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
+            elseif ins.kind == flow.BUFFER_CALL then
+                s ..= "call.buffers " .. ins.name .. "(array" .. tostring(
+                    ins.owner
+                ) .. ", array" .. tostring(ins.secondOwner) .. ")"
             elseif arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
                     or ins.kind == flow.VIEW and "view "

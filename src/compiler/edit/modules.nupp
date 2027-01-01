@@ -179,6 +179,9 @@ local function bind(
             end
             return t.text
         end
+        if locals[root] and t.text:match("^[^.]+%.[^.]+%.") then
+            tokens.reject(d.source, t.at, "expected a borrowed record field, got " .. t.text)
+        end
         if locals[root] or parameters[t.text] or t.text:match("^%-?%d+$") then
             return t.text
         end
@@ -258,8 +261,17 @@ local function bind(
 
     local function call(t: tokens.Token, action: source.Action?): tokens.Token
         local root = t.text:match("^([^.]+)") or ""
-        if action and action.byteCall and not bytes[action.args[1].left.text] then
-            tokens.reject(d.source, action.args[1].left.at, "expected an Array<u8> argument")
+        if records[root] or aggregates and aggregates[root] then
+            tokens.reject(d.source, t.at, "cannot call an aggregate parameter")
+        end
+        if action and action.byteCall then
+            if not bytes[action.args[1].left.text] then
+                tokens.reject(d.source, action.args[1].left.at, "expected an Array<u8> argument")
+            end
+            local second = source.arrayName(action.args[2])
+            if second and (bytes[second] or d.byteSpan and second == d.parameters[1]) then
+                tokens.reject(d.source, action.args[2].left.at, "expected an i64 or Array<i64> argument")
+            end
         end
         local generic = names.generics[t.text]
         if generic and not parameters[root] and not locals[root] then
@@ -354,6 +366,10 @@ local function bind(
                 local target = action.key.text:match("^[%a_][%w_]*") or ""
                 if action.key.index or (action.kind == "write" and records[target]) then
                     action.key = resolve(action.key)
+                elseif action.kind == "write" and action.key.text ~= target then
+                    if not locals[target] or action.key.text:match("^[^.]+%.[^.]+%.") then
+                        tokens.reject(d.source, action.key.at, "expected a writable field, got " .. action.key.text)
+                    end
                 end
                 action.args = {}
                 for j, original in ipairs(raw.actions[i].args) do

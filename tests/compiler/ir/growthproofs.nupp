@@ -162,4 +162,32 @@ function M.unknownCall(): nil
     end
 end
 
+function M.changedBufferLengths(): nil
+    local program = [[local function reset(out: Array<u8>, fields: Array<i64>): i64
+        out:clear()
+        fields:clear()
+        return 0
+    end
+    export function run(out: Array<u8>, fields: Array<i64>): i64
+        local first = out
+        local second = fields
+        assert(#first > 0)
+        assert(#second > 0)
+        local _ = reset(out, fields)
+        return READ
+    end]]
+    for _, read in ipairs({"i64(first[0])", "second[0]"}) do
+        local text = program:gsub("READ", read)
+        local g, facts, guard = analyze(text)
+        local child = sourcegraph.lower(source.parse(text)[1])
+        control.verify(g, {reset = control.BUFFER_CALL})
+        assert(not facts.removed[guard])
+        for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+            local a, b = {65}, {999}
+            local _, site = control.evaluate(graph, 0, 0, identity, {a, b}, {reset = child})
+            assert(#a == 0 and #b == 0 and site == flow.site(g.body, guard))
+        end
+    end
+end
+
 return M

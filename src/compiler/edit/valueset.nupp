@@ -1,0 +1,133 @@
+-- Immutable sets of dense SSA IDs. Keep the empty suffix implicit.
+-- No operation mutates a published set. Unchanged updates share it.
+export type Set = {integer}
+
+export function empty(): Set
+    return {}
+end
+
+export function isEmpty(s: Set): boolean
+    return #s == 0
+end
+
+export function has(s: Set, v: integer): boolean
+    return ((s[(v >> 6) + 1] or 0) & (1 << (v & 63))) ~= 0
+end
+
+export function add(s: Set, v: integer): Set
+    assert(v >= 0)
+    if has(s, v) then
+        return s
+    end
+    local at = (v >> 6) + 1
+    local out = table.clone(s)
+    for i = #s + 1, at do
+        out[i] = 0
+    end
+    out[at] = out[at] | (1 << (v & 63))
+
+    return out
+end
+
+export function singleton(v: integer): Set
+    assert(v >= 0)
+    local out: Set = {}
+    for i = 1, v >> 6 do
+        out[i] = 0
+    end
+    out[#out + 1] = 1 << (v & 63)
+
+    return out
+end
+
+export function prefix(count: integer): Set
+    assert(count >= 0)
+    local result: Set = {}
+    for i = 1, count >> 6 do
+        result[i] = -1
+    end
+    local tail = count & 63
+    if tail ~= 0 then
+        result[#result + 1] = ~(~0 << tail)
+    end
+
+    return result
+end
+
+local function trim(s: Set): Set
+    while #s > 0 do
+        if s[#s] ~= 0 then
+            return s
+        end
+        table.remove(s)
+    end
+
+    return s
+end
+
+export function remove(s: Set, v: integer): Set
+    if not has(s, v) then
+        return s
+    end
+    local at = (v >> 6) + 1
+    local out = table.clone(s)
+    out[at] = out[at] & ~(1 << (v & 63))
+
+    return trim(out)
+end
+
+export function equal(a: Set, b: Set): boolean
+    if a == b then
+        return true
+    end
+    if #a ~= #b then
+        return false
+    end
+    for i, word in ipairs(a) do
+        if word ~= b[i] then
+            return false
+        end
+    end
+
+    return true
+end
+
+export function disjoint(a: Set, b: Set): boolean
+    for i = 1, math.min(#a, #b) do
+        if a[i] & b[i] ~= 0 then
+            return false
+        end
+    end
+
+    return true
+end
+
+export function union(a: Set, b: Set): Set
+    if #a < #b then
+        a, b = b, a
+    end
+    local out = a
+    for i, word in ipairs(b) do
+        local combined = a[i] | word
+        if combined ~= a[i] then
+            if out == a then
+                out = table.clone(a)
+            end
+            out[i] = combined
+        end
+    end
+
+    return out
+end
+
+export function difference(a: Set, b: Set): Set
+    if disjoint(a, b) then
+        return a
+    end
+    local out = table.clone(a)
+    for i = 1, math.min(#a, #b) do
+        out[i] = a[i] & ~b[i]
+    end
+
+    return trim(out)
+end
