@@ -2182,7 +2182,25 @@ export function install(c: state.Checker): Ops
                     help = ("write %s(field = value, ...) to name the fields"):format(declared)
                 })
             end
-            for _, field in ipairs(order) do
+            -- A field an interface gave the declaration has its default too. Those come
+            -- after the declaration's own, by name, so what is built does not depend on
+            -- the order a table was walked in.
+            local defaulted: {string} = {}
+            local ordered: {[string]: boolean} = {}
+            for position, field in ipairs(order) do
+                defaulted[position], ordered[field] = field, true
+            end
+            local inheritedDefaults: {string} = {}
+            for field in pairs(calleeT.fieldDefaults or {}) do
+                if not ordered[field] then
+                    inheritedDefaults[#inheritedDefaults + 1] = field
+                end
+            end
+            table.sort(inheritedDefaults)
+            for _, field in ipairs(inheritedDefaults) do
+                defaulted[#defaulted + 1] = field
+            end
+            for _, field in ipairs(defaulted) do
                 local default = calleeT.fieldDefaults and calleeT.fieldDefaults[field] or nil
                 local fieldType = calleeT.writeByname[field] or calleeT.byname[field]
                 if bound[field] or not default then

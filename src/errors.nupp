@@ -1,0 +1,40 @@
+--[[
+Stock errors (specs/todo/language/error-handling.md#library-errors).
+
+`settle` turns a correlated result into one value, for a field, a collection or a
+task's result, none of which holds a result list.
+
+`Text` is an error that holds a message and nothing else. It lets a function that
+reported a failure as a string return a typed error before its domain has error
+records of its own. A caller cannot tell one `Text` from another by type, so a domain
+replaces it with records that callers can match.
+]]
+-- `Error` is a root name and needs no import. This one tells a parallel build that
+-- the module is read here, so that a worker checks it first.
+import nupp.runtime.errors.{Error}
+
+--- An error whose text is a message.
+export record Text is Error
+    --- What went wrong.
+    text: string
+end
+
+@override
+function Text.message(self): string
+    return self.text
+end
+
+--- The one value a correlated result comes to: `errors.settle(f())` is the value
+--- `f` returned, or its error. The checker types the call as `T | E` for a call that
+--- returns `T, E?`. Going back needs no helper: test the value with `is`.
+---
+--- @param value the success value, when there is no error
+--- @param failure the error, when there is one
+--- @return the error when there is one, and the value otherwise
+export function settle(value: any, failure: Error?): any
+    if failure ~= nil then
+        return failure
+    end
+
+    return value
+end

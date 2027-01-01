@@ -1523,7 +1523,14 @@ exitValue = function(st: any, out: {any}, node: any, residual: boolean?): any
     else
         transfer(st, exit, node.exitToken, node.exitKind, nil)
     end
-    push(out, position(node, {kind = "if", test = var(temps[1]), yes = {}, no = exit, residual = residual}))
+    -- Where the first result can be nil or false on success, the error slot says
+    -- which it was (`orExitErrorSlot`, nupp.compiler.check.expr).
+    local decider: integer? = node.orExitErrorSlot
+    local test = var(temps[1])
+    if decider ~= nil then
+        test = {kind = "binop", op = "==", lhs = var(temps[decider as integer]), rhs = const(nil)}
+    end
+    push(out, position(node, {kind = "if", test = test, yes = {}, no = exit, residual = residual}))
 
     return var(temps[protected and 2 or 1], node.inferredType)
 end
