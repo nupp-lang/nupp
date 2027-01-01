@@ -1,0 +1,163 @@
+-- Exercise the write boundary in a signed executable for each target.
+-- A file-size limit forces a real short write followed by a write error.
+import bench.arrayprobes
+import compiler.edit.filepublishruntime
+import compiler.edit.link
+import compiler.edit.machobject
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.padding
+import tests.compiler.ir.filepublishcases
+
+const word = packedfields.word
+const words = packedfields.words
+const byte = string.char
+const PAYLOAD = 2048
+const STACK = 48
+
+local type Case = {
+    directory: string,
+    name: string,
+    payload: string
+}
+
+local function entry(target: native.Target, base: integer, cases: {Case}): (string, integer)
+    local arm = target == "arm64"
+    local code = arm and words({
+        0xa9bf7bfd,
+        0x910003fd,
+        0xd100c3ff
+    }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, STACK)
+    local data = ""
+
+    local function address(reg: integer, payload: string): nil
+        local distance = PAYLOAD + #data - #code
+        if arm then
+            code ..= word(0x10000000 | ((distance & 3) << 29) | (((distance >> 2) & 0x7ffff) << 5) | reg)
+        else
+            code ..= byte(0x48, 0x8d, 5 | (reg << 3)) .. word(distance - 7)
+        end
+        data ..= payload
+    end
+
+    assert(#cases * 8 <= STACK)
+    for i, case in ipairs(cases) do
+        address(arm and 0 or 7, case.directory .. "\0")
+        address(arm and 1 or 6, case.name .. "\0")
+        address(2, case.payload)
+        code ..= native.load(target, arm and 3 or 1, #case.payload)
+        code ..= native.jump(target, -base - #code, true)
+        code ..= arm and word(0xf90003e0 | ((i - 1) << 10)) or byte(0x48, 0x89, 0x44, 0x24, (i - 1) * 8)
+    end
+    code ..= native.load(target, arm and 0 or 7, 1)
+    code ..= arm and word(0x910003e1) or byte(0x48, 0x89, 0xe6)
+    code ..= native.load(target, 2, #cases * 8)
+    local write = base + #code + (arm and 0 or 1)
+    code ..= arm and words({
+        0x94000000,
+        0x52800000,
+        0x9100c3ff,
+        0xa8c17bfd,
+        0xd65f03c0
+    }) or byte(0xe8, 0, 0, 0, 0, 0x31, 0xc0, 0xc9, 0xc3)
+
+    return padding.pad(code, PAYLOAD) .. data, write
+end
+
+local function checkStage(directory: string): nil
+    assert(#assert(os.glob(directory .. "/.nupp-*")) == 0)
+end
+
+local function report(first: integer): string
+    return packedfields.wide(
+        first
+    ) .. packedfields.wide(
+        filepublishruntime.RENAME_FAILED
+    ) .. packedfields.wide(
+        0
+    ) .. packedfields.wide(filepublishruntime.INVALID_INPUT) .. packedfields.wide(filepublishruntime.OPEN_FAILED)
+end
+
+local function binary(target: native.Target, path: string, cases: {Case}, fixed: boolean?): nil
+    local stub, calls, imports = filepublishruntime.entry(target)
+    if fixed then
+        -- Give this signed test image a deterministic candidate so it
+        -- attempts to stage at its still-absent destination basename.
+        for i, call in ipairs(calls) do
+            if imports[call.symbol] == "_arc4random" then
+                local arm = target == "arm64"
+                local instruction = call.at - (arm and 0 or 1)
+                local jump = native.jump(target, #stub - instruction, true)
+                stub = stub:sub(1, instruction) .. jump .. stub:sub(instruction + #jump + 1)
+                stub ..= native.load(target, 0, 0) .. (arm and word(0xd65f03c0) or byte(0xc3))
+                table.remove(calls, i)
+                break
+            end
+        end
+    end
+    local main, at = entry(target, #stub, cases)
+    -- The entry writes its fixed report to stdout with the existing import.
+    table.insert(calls, 1, {at = at, symbol = 5})
+    link.publish(path .. ".o", machobject.write(target == "arm64", stub .. main, #stub, imports, calls))
+    local sdk = assert(arrayprobes.capture({"/usr/bin/xcrun", "--show-sdk-path"}):match("([^\r\n]+)"))
+    arrayprobes.capture({
+        "/usr/bin/ld",
+        "-arch",
+        target,
+        "-platform_version",
+        "macos",
+        "13.0",
+        "13.0",
+        "-syslibroot",
+        sdk,
+        "-lSystem",
+        "-o",
+        path,
+        path .. ".o"
+    })
+    arrayprobes.capture({"/usr/bin/codesign", "--force", "--sign", "-", path})
+end
+
+local function run(target: native.Target, directory: string): nil
+    local artifact = directory .. "/artifact.o"
+    local arm = target == "arm64"
+    local code = arm and words({0x52800000, 0xd65f03c0}) or byte(0x31, 0xc0, 0xc3)
+    local payload = machobject.write(arm, padding.pad(code, 3072), 0, {}, {})
+    assert(os.mkdir(directory))
+    assert(os.mkdir(directory .. "/directory"))
+    link.publish(artifact, "original")
+    local path = directory .. "/probe"
+    binary(target, path, {
+        {directory = directory, name = "artifact.o", payload = payload},
+        {directory = directory, name = "directory", payload = ""},
+        {directory = directory, name = "empty", payload = ""},
+        {directory = directory, name = "nested/name", payload = ""},
+        {directory = directory .. "/missing", name = "artifact", payload = ""}
+    })
+
+    local limited = "trap \"\" XFSZ\nulimit -f 1\nexec \"$1\""
+    assert(arrayprobes.capture({"/bin/sh", "-c", limited, "publish", path}) == report(filepublishruntime.WRITE_FAILED))
+    assert(link.read(artifact) == "original")
+    checkStage(directory)
+
+    local mode = "umask 027\nexec \"$1\""
+    assert(arrayprobes.capture({"/bin/sh", "-c", mode, "publish", path}) == report(0))
+    assert(link.read(artifact) == payload and link.read(directory .. "/empty") == "")
+    assert(arrayprobes.capture({"/usr/bin/stat", "-f", "%Lp", artifact}):match("^640"))
+    assert(os.stat(directory .. "/directory") == "directory")
+    checkStage(directory)
+    local collision = directory .. "/collision"
+    binary(target, collision, {{directory = directory, name = ".NUPP-00000000", payload = payload}}, true)
+    assert(arrayprobes.capture({collision}) == packedfields.wide(filepublishruntime.OPEN_FAILED))
+    assert(not os.exists(directory .. "/.NUPP-00000000"))
+    checkStage(directory)
+    local stub = filepublishruntime.entry(target)
+    print(target, #stub, "publisher bytes", #payload, "artifact bytes")
+end
+
+filepublishcases.relocationRows()
+local scratch = assert(os.mktempdir("filepublish", nil, ".nupp"))
+local root = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+run("arm64", root .. "/arm64")
+run("x86_64", root .. "/x86_64")
+scratch:close()
