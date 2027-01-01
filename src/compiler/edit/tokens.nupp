@@ -214,7 +214,7 @@ end
 
 -- Imports qualify a single name. Longer paths can only name fields,
 -- which the binder checks against the borrowed parameter's layout.
-local function member(c: Cursor, first: Token): Token
+export function member(c: Cursor, first: Token): Token
     local field = name(c)
     if c.token.text ~= "." then
         return {text = first.text .. "." .. field.text, at = first.at}

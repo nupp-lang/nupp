@@ -1,0 +1,22 @@
+-- Select the scalar type of a borrowed record access from its bound field.
+import compiler.edit.flow
+import compiler.edit.graphbuilder
+import compiler.edit.ir
+import compiler.edit.rows
+import compiler.edit.source
+
+export function access(
+    b: rows.Body,
+    text: string,
+    pending: integer,
+    kind: integer,
+    field: source.RecordField,
+    operand: integer,
+    at: integer
+): integer
+    local ty = kind == flow.GETFIELD and (field.flag and ir.BOOL or ir.I64) or -1
+    local result = graphbuilder.emit(b, text, pending, kind, field.parameter - 1, operand, "", at, ty)
+    b.numbers[#b.operations] = field.offset
+
+    return result
+end

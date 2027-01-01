@@ -337,7 +337,13 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         args[1] = {left = key, right = infix.parse(c), op = op.text:sub(1, 1), operatorAt = op.at}
     else
         expect(c, "=")
-        args[1] = key.index and element(c) or expression(c)
+        local booleans = c.booleans
+        if not key.index and key.text:find(".", 1, true) and booleans and booleans[c.token.text] then
+            local flag = advance(c)
+            args[1] = {left = flag, right = flag, op = ""}
+        else
+            args[1] = key.index and element(c) or expression(c)
+        end
     end
 
     local result: Action = {

@@ -187,12 +187,12 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             if ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 assert(ins.x >= 0 and ins.x < g.body.arity and g.body.types[ins.x + 1] == ir.RECORD)
                 assert(ins.immediate == nil)
-                control.checkField(g, ins.x + 1, assert(ins.field))
-                if ins.kind == flow.GETFIELD then
-                    assert(ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
-                else
-                    assert(ins.result == -1 and ins.y >= 0 and g.body.types[ins.y + 1] == ir.I64)
-                end
+                local read = ins.kind == flow.GETFIELD
+                local value = read and ins.result or ins.y
+                assert(value >= 0 and (read and ins.y == -1 or not read and ins.result == -1))
+                local kind = g.body.types[value + 1]
+                assert(kind == ir.I64 or kind == ir.BOOL)
+                control.checkField(g, ins.x + 1, assert(ins.field), kind == ir.BOOL)
             end
             if ins.kind == bitwise.SHL or ins.kind == bitwise.SHR then
                 assert(ins.x >= 0 and ins.y >= 0 and ins.result >= 0)

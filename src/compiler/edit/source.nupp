@@ -22,10 +22,12 @@ const reject = tokens.reject
 local type Action = statements.Action
 local type Layouts = {[string]: typesyntax.Layout}
 export type RecordLink = {
+    flags: integer?,
     width: integer,
     scalars: integer
 }
 export type RecordField = {
+    flag: boolean?,
     parameter: integer,
     offset: integer
 }
@@ -33,6 +35,7 @@ export type Declaration = {
     slot: integer?,
     recordWidths: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
+    recordFlags: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: RecordLink}}?,
     recordKeys: {[integer]: string}?,
     recordFields: {[string]: RecordField}?,
@@ -114,7 +117,7 @@ export function requireScalarGraph(d: Declaration): nil
     end
     if d.arrayMask and not leadingArray
         or d.byteSpan
-        or d.recordWidths
+        or d.recordWidths and not d.boolMask
         or d.structInputs
         or d.textInput
         or d.textResult
@@ -463,7 +466,7 @@ export function parseModule(text: string): Module
         c.forwardWords = wordBody or nil
         c.structReturn = resultType ~= nil or nil
         if booleanGuards then
-            if pairResult or optionalResult or textResult or resultType or parameterTypes then
+            if pairResult or optionalResult or textResult or resultType then
                 reject(text, fn.at, "boolean guards require i64 and boolean inputs and an i64 result")
             end
             local booleans: {[string]: boolean} = {}

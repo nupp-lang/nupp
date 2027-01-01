@@ -95,6 +95,7 @@ export type Graph = {
     recordWidths: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordScalars: {[integer]: integer}?,
+    recordFlags: {[integer]: integer}?,
     optionalResult: boolean?,
     pairResult: boolean?,
     span: boolean?,
@@ -274,17 +275,18 @@ end
 -- Low five bits select one of at most 24 payload words. Zero in
 -- the upper bits means the original record, otherwise follow one
 -- nonoptional reference at the indicated one-based field index.
-export function checkField(g: Graph, arg: integer, path: integer): nil
+export function checkField(g: Graph, arg: integer, path: integer, flag: boolean?): nil
     assert(math.type(path) == "integer" and path >= 0)
     local width = assert(assert(g.recordWidths)[arg])
     local mask = assert(assert(g.recordScalars)[arg])
+    local flags = g.recordFlags and g.recordFlags[arg] or 0
     local parent, offset = path >> 5, path & 31
     if parent ~= 0 then
         local links = assert(assert(g.recordLinks)[arg])
         local child = assert(links[parent], "not a record reference")
-        width, mask = child.width, child.scalars
+        width, mask, flags = child.width, child.scalars, child.flags or 0
     end
-    assert(offset < width and mask & (1 << offset) ~= 0, "not an i64 field")
+    assert(offset < width and (flag and flags or mask) & (1 << offset) ~= 0, "wrong record field type")
 end
 
 -- A mask that fits in six bits leaves a count in 0..63. An SSA
@@ -307,7 +309,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local boolMask = g.boolMask or 0
     assert(boolMask >> b.arity == 0, "boolean mask exceeds parameter count")
     if boolMask ~= 0 then
-        assert(not g.span and not g.byteSpan and not g.recordWidths and not g.arrays)
+        assert(not g.span and not g.byteSpan and not g.arrays)
         assert(not g.waits and not g.optionalResult and not g.pairResult)
     end
     if g.boolResult then
@@ -374,6 +376,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     assert(byteMask == (g.byteMask or 0), "byte array parameter mismatch")
     local widths = g.recordWidths or {}
     local scalars = g.recordScalars or {}
+    local flags = g.recordFlags or {}
+    for arg, bits in pairs(flags) do
+        assert(math.type(bits) == "integer" and bits > 0 and bits >> assert(widths[arg]) == 0)
+        assert(bits & assert(scalars[arg]) == 0)
+    end
     for arg, mask in pairs(scalars) do
         assert(math.type(mask) == "integer" and mask >= 0 and mask >> assert(widths[arg]) == 0)
     end
@@ -381,13 +388,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         local width = assert(widths[arg])
         for index, child in pairs(links) do
             assert(math.type(index) == "integer" and index >= 1 and index <= width)
-            assert(assert(scalars[arg]) & (1 << (index - 1)) == 0, "reference overlaps scalar")
+            assert((assert(scalars[arg]) | (flags[arg] or 0)) & (1 << (index - 1)) == 0, "reference overlaps scalar")
             assert(math.type(child.width) == "integer" and child.width > 0 and child.width <= flow.MAX_FIELDS)
-            assert(math.type(child.scalars) == "integer" and child.scalars > 0 and child.scalars >> child.width == 0)
+            local bits = child.flags or 0
+            assert(math.type(bits) == "integer" and bits >= 0 and bits >> child.width == 0)
+            assert(math.type(child.scalars) == "integer" and child.scalars >= 0 and child.scalars >> child.width == 0)
+            assert(child.scalars & bits == 0 and (child.scalars | bits) ~= 0)
         end
     end
     for arg, width in pairs(widths) do
-        assert(scalars[arg] ~= nil, "missing record field types")
+        assert(scalars[arg] ~= nil and boolMask & (1 << (arg - 1)) == 0, "missing or conflicting record field types")
         assert(arg >= 1 and arg <= b.arity and width > 0 and width <= flow.MAX_FIELDS)
         assert(not g.waits and not g.byteSpan and not g.span and next(paramsByOwner) == nil)
     end
@@ -430,6 +440,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert((byteArrays[resultOwner] == true) == (g.arrayResult ~= "i64"))
     end
     -- Even an empty result goes through the guarded cleanup call.
+    -- Comparisons use transient machine flags. Only normalized input
+    -- parameters and typed loads may be stored or passed as booleans.
+    local loaded: {[integer]: boolean} = {}
+    if g.recordFlags or g.recordLinks then
+        for _, op in ipairs(b.operations) do
+            if op.kind == flow.GETFIELD and b.types[op.result + 1] == ir.BOOL then
+                loaded[op.result] = true
+            end
+        end
+    end
     local calls = resultOwner ~= nil
     local waits = g.waits or {}
     local seen: {[integer]: boolean} = {}
@@ -444,6 +464,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         local function use(v: integer, descriptor: boolean?): nil
             assert((borrowed[v] == true) == (descriptor == true), "array argument used as a scalar")
             assert(v >= 0 and v < #b.types and b.types[v + 1] == ir.I64)
+            if not valuepredicates.has(made, v) then
+                need = valueset.add(need, v)
+            end
+        end
+
+        local function useFlag(v: integer): nil
+            assert(loaded[v] or v >= 0 and v < b.arity and boolMask & (1 << v) ~= 0, "expected a boolean value")
             if not valuepredicates.has(made, v) then
                 need = valueset.add(need, v)
             end
@@ -620,12 +647,18 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 end
                 assert(produces or v == -1)
             elseif k == flow.GETFIELD or k == flow.SETFIELD then
-                checkField(g, op.x + 1, b.numbers[cursor])
+                local field = k == flow.SETFIELD and op.y or v
+                local flag = b.types[field + 1] == ir.BOOL
+                checkField(g, op.x + 1, b.numbers[cursor], flag)
                 assert(b.types[op.x + 1] == ir.RECORD)
                 need = valueset.add(need, op.x)
                 if k == flow.SETFIELD then
                     assert(v == -1)
-                    use(op.y)
+                    if flag then
+                        useFlag(op.y)
+                    else
+                        use(op.y)
+                    end
                     produces = false
                 else
                     assert(op.y == -1)
@@ -772,8 +805,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 for arg = 1, arity do
                     local id = arg == 1 and op.x or arg == 2 and op.y or b.operations[cursor - arity + arg - 1].x
                     if mask & (1 << (arg - 1)) ~= 0 then
-                        assert(id >= 0 and id < b.arity and boolMask & (1 << id) ~= 0)
-                        need = valueset.add(need, id)
+                        useFlag(id)
                     else
                         use(id)
                     end
@@ -804,14 +836,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(guard.kind == ir.COMPARE and guard.x == v)
                 calls = true
             elseif k == ir.COMPARE then
-                -- A boolean argument can only guard an edge. Its ABI
-                -- word is normalized at entry, never coerced to i64.
+                -- Both arguments and field reads carry normalized values.
                 local prior = j > 1 and b.operations[cursor - 1]
                 if prior and (prior.kind == flow.WORD_TEST or prior.kind == flow.SET_TEST) then
                     assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid predicate guard")
-                elseif op.x >= 0 and op.x < b.arity and boolMask & (1 << op.x) ~= 0 then
+                elseif b.types[op.x + 1] == ir.BOOL then
                     assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid boolean guard")
-                    need = valueset.add(need, op.x)
+                    useFlag(op.x)
                 else
                     use(op.x)
                 end
@@ -881,7 +912,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 end
             end
             if produces then
-                define(v, (k == ir.COMPARE or k == flow.WORD_TEST or k == flow.SET_TEST) and ir.BOOL or ir.I64)
+                define(
+                    v,
+                    (k == ir.COMPARE or k == flow.WORD_TEST or k == flow.SET_TEST or k == flow.GETFIELD and loaded[v])
+                    and ir.BOOL
+                    or ir.I64
+                )
                 made = valueset.add(made, v)
             end
         end

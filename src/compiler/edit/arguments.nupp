@@ -30,8 +30,8 @@ local function recordFields(
     name: string,
     fields: {[string]: source.RecordField},
     links: {[integer]: source.RecordLink}
-): integer
-    local mask: integer = 0
+): (integer, integer)
+    local mask: integer, flags: integer = 0, 0
     local payloads = assert(layout.payloads)
     local stack: {RecordCursor} = {{layout = assert(payloads[layout.name]), base = 0, next = 1}}
     local path: {string} = {name}
@@ -47,21 +47,30 @@ local function recordFields(
 
         cursor.next += 1
         local offset = cursor.base + cursor.layout.offsets[i]
-        local child = payloads[cursor.layout.types[i]]
+        local ty = cursor.layout.types[i]
+        local child = payloads[ty]
         local parent, link = cursor.parent, cursor.link
         if child and child.kind == "struct" and child.words > 0 then
             path[#path + 1] = member
             stack[#stack + 1] = {layout = child, base = offset, next = 1, parent = parent, link = link}
-        elseif cursor.layout.types[i] == "i64" then
+        elseif ty == "i64" or ty == "boolean" then
             path[#path + 1] = member
             local address = parent and parent * LINK_STRIDE + offset or offset
-            fields[table.concat(path, ".")] = {parameter = parameter, offset = address}
+            local flag = ty == "boolean"
+            fields[table.concat(path, ".")] = {parameter = parameter, offset = address, flag = flag or nil}
             table.remove(path)
+            local bit = 1 << offset
             if parent and link then
-                link.scalars = link.scalars | (1 << offset)
+                if flag then
+                    link.flags = (link.flags or 0) | bit
+                else
+                    link.scalars = link.scalars | bit
+                end
                 links[parent] = link
+            elseif flag then
+                flags = flags | bit
             else
-                mask = mask | (1 << offset)
+                mask = mask | bit
             end
         elseif not parent and child and child.kind == "record" then
             local target = child
@@ -80,7 +89,7 @@ local function recordFields(
         end
     end
 
-    return mask
+    return mask, flags
 end
 
 local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.Layout}): nil
@@ -88,18 +97,22 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
         or d.arrayMask
         or d.byteSpan
         or d.textInput
-        or d.boolMask
         or d.suspended
         or d.boolResult
         or d.optionalResult
         or d.pairResult
         or d.body[1].op == "call"
     then
-        tokens.reject(d.source, d.first, "expected at most two record or i64 parameters and a synchronous i64 result")
+        tokens.reject(
+            d.source,
+            d.first,
+            "expected at most two record, boolean, or i64 parameters and a synchronous i64 result"
+        )
     end
     local widths: {[integer]: integer} = {}
     local keys: {[integer]: string} = {}
     local scalars: {[integer]: integer} = {}
+    local flags: {[integer]: integer} = {}
     local links: {[integer]: {[integer]: source.RecordLink}} = {}
     local fields: {[string]: source.RecordField} = {}
     for i, param in ipairs(d.parameters) do
@@ -117,7 +130,11 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             widths[i], keys[i] = layout.words, layout.key
             d.inputs[#d.inputs + 1] = "record:" .. tostring(i) .. ":" .. layout.key
             local fieldsByParent: {[integer]: source.RecordLink} = {}
-            scalars[i] = recordFields(layout, i, param, fields, fieldsByParent)
+            local scalarMask, flagMask = recordFields(layout, i, param, fields, fieldsByParent)
+            scalars[i] = scalarMask
+            if flagMask ~= 0 then
+                flags[i] = flagMask
+            end
             if next(fieldsByParent) then
                 links[i] = fieldsByParent
             end
@@ -126,6 +143,9 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
     d.recordWidths, d.recordKeys, d.recordFields, d.recordScalars = widths, keys, fields, scalars
     if next(links) then
         d.recordLinks = links
+    end
+    if next(flags) then
+        d.recordFlags = flags
     end
     d.structured = true
 end

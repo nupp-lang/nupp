@@ -26,6 +26,14 @@ local function validateBytes(items: {integer}): nil
     end
 end
 
+local function validateFlags(words: {integer}, mask: integer?): nil
+    if mask then
+        for i, word in ipairs(words) do
+            assert(mask & (1 << (i - 1)) == 0 or word == 0 or word == 1, "expected a boolean field")
+        end
+    end
+end
+
 local function interpret(
     g: Graph,
     x: integer,
@@ -63,7 +71,19 @@ local function interpret(
         end
     end
     for arg, width in pairs(g.recordWidths or {}) do
-        assert(#assert(arguments)[arg] == width, "record argument has the wrong width")
+        local data = assert(arguments)
+        assert(#data[arg] == width, "record argument has the wrong width")
+        if g.recordFlags then
+            validateFlags(data[arg], g.recordFlags[arg])
+        end
+        if g.recordLinks then
+            local root = arg == 2 and data[1] == data[2] and 1 or arg
+            for field, link in pairs(g.recordLinks[arg] or {}) do
+                if link.flags then
+                    validateFlags(assert(assert(assert(children)[root])[field]), link.flags)
+                end
+            end
+        end
     end
     if mixed then
         local data = assert(arguments)

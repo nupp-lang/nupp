@@ -10,6 +10,7 @@ import compiler.edit.ir
 import compiler.edit.lexicalscope
 import compiler.edit.producerlower
 import compiler.edit.graphbuilder
+import compiler.edit.recordlower
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
@@ -101,11 +102,17 @@ export function lower(
         return result
     end
 
-    local function recordOp(kind: integer, field: source.RecordField, operand: integer, position: integer): integer
-        local result = emit(kind, field.parameter - 1, operand, "", position, kind == flow.GETFIELD and ir.I64 or -1)
-        b.numbers[#b.operations] = field.offset
+    local function readBoolean(t: tokens.Token): integer?
+        local parameter = booleans[t.text]
+        if parameter ~= nil then
+            return parameter
+        end
+        local field = recordFields and recordFields[t.text]
+        if field and field.flag then
+            return recordlower.access(b, d.source, #constants, flow.GETFIELD, field, -1, t.at)
+        end
 
-        return result
+        return nil
     end
 
     local function readScalar(s: Scope, t: tokens.Token): integer
@@ -121,7 +128,10 @@ export function lower(
         end
         local field = recordFields and recordFields[t.text]
         if field then
-            return recordOp(flow.GETFIELD, field, -1, t.at)
+            if field.flag then
+                tokens.reject(d.source, t.at, "cannot use a boolean field as an integer")
+            end
+            return recordlower.access(b, d.source, #constants, flow.GETFIELD, field, -1, t.at)
         end
         if t.text:sub(1, 1) == "#" then
             return arrayOp(flow.LENGTH, array(s, t.text:sub(2), t.at), -1, -1, t.at)
@@ -304,14 +314,18 @@ export function lower(
             v = emit(ir.COMPARE, result, one, "eq", position)
         elseif test.op == "nil" or test.op == "boolean" then
             local absent = test.op == "nil"
-            local name = test.left.text
-            local flags = absent and s.presences or booleans
-            local flag = flags[name]
+            local expected = readScalar(s, {text = absent and "0" or "1", at = position})
+            local flag: integer? = nil
+            if absent then
+                flag = s.presences[test.left.text]
+            else
+                flag = readBoolean(test.left)
+            end
             if flag == nil then
-                local message = absent and "expected a decoder result for a nil test" or "expected a boolean parameter"
+                local message = absent and "expected a decoder result for a nil test"
+                    or "expected a boolean parameter or field"
                 tokens.reject(d.source, test.left.at, message)
             end
-            local expected = readScalar(s, {text = absent and "0" or "1", at = position})
             v = emit(ir.COMPARE, flag, expected, "eq", position)
         else
             local name, x, y, invert = ir.comparison(test.op, read(s, test.left), read(s, test.right))
@@ -445,7 +459,7 @@ export function lower(
                     if bound(s, target.text) then
                         tokens.reject(d.source, target.at, "cannot call a local value")
                     end
-                    local result = widecall.lower(g, d.source, constants, a, arity, masks, booleans, function(
+                    local result = widecall.lower(g, d.source, constants, a, arity, masks, readBoolean, function(
                         arg: infix.Expression
                     ): integer
                         return evaluate(s, arg)
@@ -525,9 +539,28 @@ export function lower(
             local bracket, callee = a.key.bracket, a.callee
             local field = recordFields and recordFields[key]
             if field then
-                local x = evaluate(s, a.args[1])
-                local item = callee and call(s, callee, x) or x
-                recordOp(flow.SETFIELD, field, item, a.key.at)
+                local expression = a.args[1]
+                local item: integer
+                if field.flag then
+                    local flag: integer? = nil
+                    local operand = expression.left
+                    if not callee
+                        and expression.op == ""
+                        and not operand.infix
+                        and not operand.index
+                        and not operand.widenByte
+                    then
+                        flag = readBoolean(operand)
+                    end
+                    if flag == nil then
+                        tokens.reject(d.source, operand.at, "expected a boolean parameter or field")
+                    end
+                    item = flag
+                else
+                    local x = evaluate(s, expression)
+                    item = callee and call(s, callee, x) or x
+                end
+                recordlower.access(b, d.source, #constants, flow.SETFIELD, field, item, a.key.at)
             elseif bracket ~= nil then
                 local owner, index = subscript(s, a.key)
                 if byteArrays[owner] and callee then

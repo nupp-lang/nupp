@@ -26,6 +26,7 @@ export type Entry = {
     recordWidths: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordScalars: {[integer]: integer}?,
+    recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
     arrayResult: string?,
@@ -384,7 +385,7 @@ local function identity(
         parts[#parts + 1] = "optional-i64-v1"
     end
     if d.recordWidths then
-        parts[#parts + 1] = "borrowed-record-v1"
+        parts[#parts + 1] = "borrowed-record-v2"
     end
     if d.byteMask then
         parts[#parts + 1] = "byte-array-v1:" .. tostring(d.byteMask)
@@ -881,6 +882,7 @@ local function compileBodies(
             recordWidths = d.recordWidths,
             recordLinks = d.recordLinks,
             recordScalars = d.recordScalars,
+            recordFlags = d.recordFlags,
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
             arrayResult = d.arrayResult,

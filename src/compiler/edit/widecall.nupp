@@ -14,7 +14,7 @@ export function lower(
     action: statements.Action,
     arity: integer,
     masks: {[string]: integer}?,
-    booleans: {[string]: integer},
+    readBoolean: function(tokens.Token): integer?,
     evaluate: function(infix.Expression): integer
 ): integer
     local target = assert(action.callee)
@@ -29,13 +29,16 @@ export function lower(
     local words: {integer} = {}
     for i, argument in ipairs(action.args) do
         if boolMask & (1 << (i - 1)) ~= 0 then
-            local name = statements.arrayName(argument)
             local word: integer? = nil
-            if name and not argument.left.index and not argument.left.widenByte then
-                word = booleans[name]
+            if argument.op == ""
+                and not argument.left.infix
+                and not argument.left.index
+                and not argument.left.widenByte
+            then
+                word = readBoolean(argument.left)
             end
             if word == nil then
-                tokens.reject(text, argument.left.at, "expected a direct boolean parameter")
+                tokens.reject(text, argument.left.at, "expected a boolean parameter or field")
             end
             words[i] = word
         else
