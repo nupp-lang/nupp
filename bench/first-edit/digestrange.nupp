@@ -1,10 +1,10 @@
 -- Compare native, borrowed range digests to real CodeDirectory entries.
 import bench.arrayprobes
+import bench.realmodules
 import compiler.edit.arrayabi
 import compiler.edit.arrayruntime
 import compiler.edit.branches
 import compiler.edit.fieldreader
-import compiler.edit.digestrange
 import compiler.edit.digestruntime
 import compiler.edit.frame
 import compiler.edit.link
@@ -16,6 +16,7 @@ import compiler.edit.signaturecommand
 import compiler.edit.taskabi
 import compiler.edit.workspace
 import tests.compiler.ir.digestcases
+import tests.compiler.ir.digeststubs
 
 const word = packedfields.word
 const words = packedfields.words
@@ -158,12 +159,45 @@ local function entry(
     return padding.pad(code, PAYLOAD) .. sample
 end
 
+-- Compile and execute the real adapter writer. Link the returned
+-- payload into the signing probe only after checking the whole report.
+local function emit(target: native.Target, path: string, provider: integer): string
+    local root = digeststubs.RANGE
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(root)))
+    local expected = digeststubs.expectedRange(target)
+    local image = link.update(
+        path,
+        revision,
+        {
+            {
+                name = root .. (target == "arm64" and ".arm" or ".x64"),
+                x = provider,
+                y = frame.ARRAY_RESULT,
+                mode = "finish",
+                report = true,
+                countFrees = true,
+                arrayResult = "bytes",
+                reportSize = #expected
+            }
+        },
+        nil
+    )
+    link.verify(image)
+    workspace.close(work)
+    local header = arrayprobes.record(#expected, taskabi.DONE, 0, 1) .. wide(assert(expected:byte(1)))
+    local report = arrayprobes.capture({image.path})
+    assert(report == header .. padding.pad(expected, (#expected + 7) // 8 * 8))
+
+    return report:sub(#header + 1, #header + #expected)
+end
+
 local function buildProbe(target: native.Target, path: string, sample: string, ranges: {Range}, sdk: string): integer
     local arm = target == "arm64"
     local digest = arm and digestruntime.arm(frame.ARRAY_RESULT) or digestruntime.x64(frame.ARRAY_RESULT)
     local array = arm and arrayruntime.arm(0) or arrayruntime.x64(0)
     local base = #digest + #array
-    local stub = arm and digestrange.arm(-base, frame.ARRAY_RESULT) or digestrange.x64(-base, frame.ARRAY_RESULT)
+    local stub = emit(target, path .. "_writer", -base)
     local free = arm and arrayruntime.armRelease(0) or arrayruntime.x64Release(0)
     local alloc = arm and arrayruntime.ARM_ALLOCATION or arrayruntime.X64_ALLOCATION
     local sha = arm and digestruntime.ARM_SHA or digestruntime.X64_SHA

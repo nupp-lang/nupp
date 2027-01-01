@@ -680,6 +680,7 @@ const BYTE_RESULTS: {
     ["compiler.edit.branchbytes"] = 5,
     ["compiler.edit.registerbytes"] = 8,
     ["compiler.edit.digestruntime"] = 2,
+    ["compiler.edit.digestrange"] = 2,
     ["compiler.edit.sourcefileruntime"] = 2,
     ["compiler.edit.publishbytes"] = 2,
     ["compiler.edit.growthbytes"] = 2,

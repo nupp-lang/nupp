@@ -1,5 +1,8 @@
+import assert
 import bench.realmodules
 import compiler.edit.arrayabi
+import compiler.edit.arraycode
+import compiler.edit.digestrange
 import compiler.edit.digestruntime
 import compiler.edit.evaluator
 import compiler.edit.frame
@@ -7,6 +10,7 @@ import compiler.edit.native
 import compiler.edit.storage
 import tests.compiler.ir.instructiongraphs
 
+export const RANGE = "compiler.edit.digestrange"
 export const ROOT = "compiler.edit.digestruntime"
 
 -- Freeze the original call sites, descriptor stores and failure branches
@@ -32,6 +36,22 @@ export function expected(target: native.Target): string
     local code = instructiongraphs.decode(hex)
 
     return code .. string.rep("\0", 256 - #code)
+end
+
+-- The adapter follows the digest and array providers. These bytes
+-- predate native compilation of the writer.
+export function expectedRange(target: native.Target): string
+    if target == "arm64" then
+        return instructiongraphs.decode(
+            "7f0000f10b0100549f0003ebcb0000549f0001eb8c0000540000038b810003cb"
+            .. "b8feff17000080d2a10080d2230080d2410000f9408c01a95ffc03a95ffc04a9c0035fd6"
+        )
+    end
+
+    return instructiongraphs.decode(
+        "4885c978184939c87c134939f07f0e4801cf4c89c64829cee9e3faffff31c048"
+        .. "c702050000004889421848c742200100000048894238488942404889424848894250c3"
+    )
 end
 
 local function unexpected(name: string, _: integer): integer
@@ -60,9 +80,37 @@ local function verify(target: native.Target, limit: integer): nil
     end
 end
 
+local function verifyRange(target: native.Target, limit: integer): nil
+    local arm = target == "arm64"
+    local graphs = instructiongraphs.lower(RANGE, realmodules.capture(RANGE))
+    local graph = assert(graphs[RANGE .. (arm and ".arm" or ".x64")])
+    for _, provider in ipairs({arrayabi.DIGEST, 0, 4096}) do
+        for _, slot in ipairs({0, frame.ARRAY_RESULT, limit, limit + 1, -1}) do
+            local output, site = evaluator.evaluateArray(graph, provider, slot, unexpected, nil, graphs)
+            if slot < 0 or slot > limit then
+                assert(site > 0 and #output == 0)
+            else
+                local direct = arm and digestrange.arm(provider, slot) or digestrange.x64(provider, slot)
+                assert(site == 0 and storage.pack(output) == direct)
+                if provider == arrayabi.DIGEST and slot == frame.ARRAY_RESULT then
+                    assert(direct == expectedRange(target))
+                end
+            end
+        end
+    end
+    local outside = arm and 1 or -2147483648
+    local rejected, failure = evaluator.evaluateArray(graph, outside, frame.ARRAY_RESULT, unexpected, nil, graphs)
+    assert(failure > 0 and #rejected == 0)
+    assert.raises(function()
+        arraycode.captureBytes(arm, 0, 0, arraycode.CAPTURE_LIMIT + 1)
+    end)
+end
+
 export function adoption(): nil
     assert(digestruntime.ARM_ALLOC == 36 and digestruntime.ARM_SHA == 72)
     assert(digestruntime.X64_ALLOC == 27 and digestruntime.X64_SHA == 70)
+    verifyRange("arm64", 61)
+    verifyRange("x86_64", 12)
     verify("arm64", 61)
     verify("x86_64", 12)
 end

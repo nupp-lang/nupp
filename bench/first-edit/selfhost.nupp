@@ -27,6 +27,8 @@ import tests.compiler.ir.filewriters
 import tests.compiler.ir.objectcases
 
 const PAYLOAD = 6 * 8
+-- Two full windows share the entry slot with setup and teardown.
+const WINDOW: integer = 64
 const ROOT = "compiler.edit.branches"
 const ENTRY = "driver.transfer"
 
@@ -96,7 +98,7 @@ local function object(path: string, target: native.Target, root: string): nil
     local body = {"import " .. root}
     local probes: {macho.Probe} = {}
     local expected: {string} = {}
-    local width = arraycode.CAPTURE_LIMIT
+    local width = WINDOW
     for first = 0, #raw - 1, width do
         local bytes_ = raw:sub(first + 1, first + width)
         local name = "window" .. tostring(first)
@@ -146,7 +148,7 @@ local function runtime(
 ): nil
     local files = realmodules.capture(root)
     local arm = target == "arm64"
-    local width = arraycode.CAPTURE_LIMIT
+    local width = WINDOW
     local module = root:sub(#"compiler.edit." + 1)
     local call = module .. (arm and ".arm(value)" or ".x64(value)")
     files.driver = "import " .. root .. "\n" .. window("window", "value: i64, first: i64", call, "first", width)
@@ -202,12 +204,17 @@ end]]
         end
     end
     -- A partial last word makes the x64 copy longer than a short branch.
-    for width = 63, 64 do
+    for _, width in ipairs({WINDOW - 1, WINDOW, arraycode.CAPTURE_LIMIT - 1, arraycode.CAPTURE_LIMIT}) do
         local exact = result("driver.fill", width, 0, width)
         local mismatch = result("driver.fill", width - 1, 0, width)
         local exe = link.update(path .. "_capture_" .. tostring(width), revision, {exact, mismatch}, nil)
         link.verify(exe)
-        local skipped = arrayprobes.record(width - 1, task.DONE, 0, 1) .. packedfields.wide(7) .. string.rep("\0", 64)
+        local skipped = arrayprobes.record(
+            width - 1,
+            task.DONE,
+            0,
+            1
+        ) .. packedfields.wide(7) .. string.rep("\0", (width + 7) // 8 * 8)
         arrayprobes.launch(exe.path, report(string.rep("\7", width)) .. skipped)
     end
     workspace.close(work)
