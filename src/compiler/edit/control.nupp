@@ -805,7 +805,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(not g.waits and arity == staged + 2)
                 local mask = assert(assert(g.callMasks)[name])
                 assert(mask >= 0 and mask >> arity == 0)
-                local first = 1
+                local first: integer = 1
                 if arity == 5 then
                     local arg = op.x + 1
                     assert(leaves[name] == WIDE_RECORD_CALL and mask == 0 and widths[arg] and b.types[arg] == ir.RECORD)
