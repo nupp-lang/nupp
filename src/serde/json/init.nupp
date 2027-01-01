@@ -160,7 +160,9 @@ export nupp.serde.internal.json.values.{
 local contexts = loading.image(
     "nupp.serde.internal.context"
 ) as {contextbuilder: function(codec: table, profile: table, parent: Context?): {freeze: function(self: any): Context}}
-local documentValues = loading.image("nupp.serde.internal.document") as {policy: function(member: any, epoch: boolean): any}
+local documentValues = loading.image(
+    "nupp.serde.internal.document"
+) as {policy: function(member: any, epoch: boolean): any}
 const _LOADS_DOCUMENT = "@requires-dynamically nupp.serde.internal.document"
 
 --- Identifies JSON as the codec in a [](serde.Context) it attaches, so a

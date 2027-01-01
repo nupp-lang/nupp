@@ -198,7 +198,7 @@ end
         {"sizeOf<Alias>", "sizeOf<Missing>", "unknown type"},
         {"sizeOf<Alias>", "sizeOf<Alias, Alias>", "too many type arguments"},
         {"sizeOf<Alias>", "sizeOf", "native layout requires one explicit type argument"},
-        {'fieldOffset<Alias>("word")', 'fieldOffset<Alias>("missing")', "native field offset: unknown field"}
+        {"fieldOffset<Alias>(\"word\")", "fieldOffset<Alias>(\"missing\")", "native field offset: unknown field"}
     }) do
         local pattern = invalid[1]:gsub("([%(%)])", "%%%1")
         local changed, replacements = source:gsub(pattern, invalid[2], 1)

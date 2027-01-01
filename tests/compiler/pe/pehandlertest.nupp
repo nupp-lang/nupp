@@ -575,7 +575,7 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
-    local parts, derived, shippedNames, codes, declarations = {'#include "nuppcore.h"'}, {}, {}, {}, {}
+    local parts, derived, shippedNames, codes, declarations = {"#include \"nuppcore.h\""}, {}, {}, {}, {}
     for _, name in ipairs(DERIVED) do
         parts[#parts + 1] = handlergraph.emit(derive(name), "derived_" .. name)
         parts[#parts + 1] = SHIPPED[name].c
@@ -596,9 +596,9 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo(): nil
         :gsub("SHIPPED", table.concat(shippedNames, ", "))
         :gsub("CODES", table.concat(codes, ", "))
     main = main:gsub(
-        '#include "nuppcore.h"\n',
+        "#include \"nuppcore.h\"\n",
         function()
-            return '#include "nuppcore.h"\n' .. table.concat(
+            return "#include \"nuppcore.h\"\n" .. table.concat(
                 declarations,
                 "\n"
             ) .. "\n#define SERVICE_SCOPE " .. tostring(
@@ -624,8 +624,8 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo(): nil
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
--- `session` with some of its functions replaced, for a runtime that differs from a built
--- one in those alone.
+-- `session` with some of its functions replaced, for a runtime that differs from a
+-- built one in those alone.
 local function sessionWith(session, changes)
     local changed = {}
     for name, value in pairs(session) do
@@ -638,7 +638,8 @@ local function sessionWith(session, changes)
     return changed
 end
 
--- The token of the typed step module's `OPCODES`, which names each opcode and its number.
+-- The token of the typed step module's `OPCODES`, which names each opcode and its
+-- number.
 local function opcodesToken()
     for _, block in ipairs(runtime().session.tree(handlers.TYPED_STEP_MODULE).root.blocks) do
         for _, item in ipairs(block.stats) do
@@ -651,8 +652,8 @@ local function opcodesToken()
     error("the typed step module lists no opcodes")
 end
 
--- The typed step function takes over an instruction by having an arm of its number, once
--- the step function has none, as LEN.V has for Len.
+-- The typed step function takes over an instruction by having an arm of its number,
+-- once the step function has none, as LEN.V has for Len.
 function M.aTypedHandlerTakesANumberTheStepFunctionLeaves(): nil
     local names, held = guestbuild.dispatchedHandlers(runtime()), {}
     for _, name in ipairs(names) do

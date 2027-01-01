@@ -50,8 +50,8 @@ end
 -- `nupp.compiler.project.env` reaches its own host services. Concatenating two literals
 -- at the call read as computed only until something folded them back into one: the
 -- generated Lua then named the FFI arena outright, changing the embedded compiler's
--- source closure. A build step that reads this file as text looks for such names too, so
--- it is not spelled here.
+-- source closure. A build step that reads this file as text looks for such names too,
+-- so it is not spelled here.
 local function load(name: string): Provider
     return loading.image("nupp.compiler.syntax.triviaarena." .. name) as Provider
 end

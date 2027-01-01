@@ -124,10 +124,9 @@ local function coreSource(result: any, name: any, path: any): ...any
             -- A module initializer publishes one value. A fragment body runs
             -- as a function so the caller receives every result, including
             -- nils.
-            source, shape = ("%sreturn function(...: any): ...any %s\nend\n"):format(
-                head > 1 and source:sub(1, head - 1) .. " " or "",
-                source:sub(head)
-            ), "body"
+            source, shape = (
+                "%sreturn function(...: any): ...any %s\nend\n"
+            ):format(head > 1 and source:sub(1, head - 1) .. " " or "", source:sub(head)), "body"
         end
     end
 

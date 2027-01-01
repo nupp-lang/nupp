@@ -196,7 +196,8 @@ export const TEXT_OWNER_CYCLE: uint64 = 186ULL
 export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint64): uint64
     if id == 1ULL then
         -- "bad argument #"
-        return corestrings.appendWord(h, b, 0x7567726120646162ULL, 8ULL) | corestrings.appendWord(h, b, 0x2320746e656dULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x7567726120646162ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2320746e656dULL, 6ULL)
     elseif id == 2ULL then
         -- " to '"
         return corestrings.appendWord(h, b, 0x27206f7420ULL, 5ULL)
@@ -270,7 +271,8 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
             | corestrings.appendWord(h, b, 0x646e756f726120ULL, 7ULL)
     elseif id == 19ULL then
         -- "value expected"
-        return corestrings.appendWord(h, b, 0x78652065756c6176ULL, 8ULL) | corestrings.appendWord(h, b, 0x646574636570ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x78652065756c6176ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x646574636570ULL, 6ULL)
     elseif id == 20ULL then
         -- "value has no literal form"
         return corestrings.appendWord(h, b, 0x61682065756c6176ULL, 8ULL)
@@ -299,7 +301,8 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
             | corestrings.appendWord(h, b, 0x25207865646e69ULL, 7ULL)
     elseif id == 25ULL then
         -- ") at index "
-        return corestrings.appendWord(h, b, 0x646e692074612029ULL, 8ULL) | corestrings.appendWord(h, b, 0x207865ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x646e692074612029ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x207865ULL, 3ULL)
     elseif id == 26ULL then
         -- "invalid use of '%' in replacement string"
         return corestrings.appendWord(h, b, 0x2064696c61766e69ULL, 8ULL)
@@ -337,7 +340,8 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
             | corestrings.appendWord(h, b, 0x27206e6fULL, 4ULL)
     elseif id == 32ULL then
         -- "' to 'format'"
-        return corestrings.appendWord(h, b, 0x6f6627206f742027ULL, 8ULL) | corestrings.appendWord(h, b, 0x2774616d72ULL, 5ULL)
+        return corestrings.appendWord(h, b, 0x6f6627206f742027ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2774616d72ULL, 5ULL)
     elseif id == 33ULL then
         -- "specifier '%q' cannot have modifiers"
         return corestrings.appendWord(h, b, 0x6569666963657073ULL, 8ULL)
@@ -412,10 +416,12 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
         return corestrings.appendWord(h, b, 0x62757367ULL, 4ULL)
     elseif id == 54ULL then
         -- "setmetatable"
-        return corestrings.appendWord(h, b, 0x746174656d746573ULL, 8ULL) | corestrings.appendWord(h, b, 0x656c6261ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x746174656d746573ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656c6261ULL, 4ULL)
     elseif id == 55ULL then
         -- "getmetatable"
-        return corestrings.appendWord(h, b, 0x746174656d746567ULL, 8ULL) | corestrings.appendWord(h, b, 0x656c6261ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x746174656d746567ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656c6261ULL, 4ULL)
     elseif id == 56ULL then
         -- "rawget"
         return corestrings.appendWord(h, b, 0x746567776172ULL, 6ULL)
@@ -557,7 +563,8 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
         return corestrings.appendWord(h, b, 0x70617277ULL, 4ULL)
     elseif id == 98ULL then
         -- "isyieldable"
-        return corestrings.appendWord(h, b, 0x61646c6569797369ULL, 8ULL) | corestrings.appendWord(h, b, 0x656c62ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x61646c6569797369ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656c62ULL, 3ULL)
     elseif id == 99ULL then
         -- "function"
         return corestrings.appendWord(h, b, 0x6e6f6974636e7566ULL, 8ULL)
@@ -577,7 +584,8 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
         return corestrings.appendWord(h, b, 0x65736f6c63ULL, 5ULL)
     elseif id == 104ULL then
         -- "stack overflow"
-        return corestrings.appendWord(h, b, 0x766f206b63617473ULL, 8ULL) | corestrings.appendWord(h, b, 0x776f6c667265ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x766f206b63617473ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x776f6c667265ULL, 6ULL)
     elseif id == 105ULL then
         -- "object length is not an integer"
         return corestrings.appendWord(h, b, 0x6c207463656a626fULL, 8ULL)
@@ -657,7 +665,8 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
             | corestrings.appendWord(h, b, 0x27206e6f6974706fULL, 8ULL)
     elseif id == 118ULL then
         -- "collectgarbage"
-        return corestrings.appendWord(h, b, 0x677463656c6c6f63ULL, 8ULL) | corestrings.appendWord(h, b, 0x656761627261ULL, 6ULL)
+        return corestrings.appendWord(h, b, 0x677463656c6c6f63ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x656761627261ULL, 6ULL)
     elseif id == 119ULL then
         -- "parked"
         return corestrings.appendWord(h, b, 0x64656b726170ULL, 6ULL)
@@ -684,7 +693,8 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
         return corestrings.appendWord(h, b, 0x65646f6d5f5fULL, 6ULL)
     elseif id == 125ULL then
         -- "warn warn: "
-        return corestrings.appendWord(h, b, 0x726177206e726177ULL, 8ULL) | corestrings.appendWord(h, b, 0x203a6eULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x726177206e726177ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x203a6eULL, 3ULL)
     elseif id == 126ULL then
         -- "error in __gc ("
         return corestrings.appendWord(h, b, 0x6e6920726f727265ULL, 8ULL)
@@ -725,10 +735,12 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
         return corestrings.appendWord(h, b, 0x6e696e6e75727369ULL, 8ULL) | corestrings.appendWord(h, b, 0x67ULL, 1ULL)
     elseif id == 135ULL then
         -- "generational"
-        return corestrings.appendWord(h, b, 0x69746172656e6567ULL, 8ULL) | corestrings.appendWord(h, b, 0x6c616e6fULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x69746172656e6567ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c616e6fULL, 4ULL)
     elseif id == 136ULL then
         -- "incremental"
-        return corestrings.appendWord(h, b, 0x6e656d6572636e69ULL, 8ULL) | corestrings.appendWord(h, b, 0x6c6174ULL, 3ULL)
+        return corestrings.appendWord(h, b, 0x6e656d6572636e69ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c6174ULL, 3ULL)
     elseif id == 137ULL then
         -- "param"
         return corestrings.appendWord(h, b, 0x6d61726170ULL, 5ULL)
@@ -797,7 +809,8 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
         return corestrings.appendWord(h, b, 0x65756c61767075ULL, 7ULL)
     elseif id == 158ULL then
         -- "for iterator"
-        return corestrings.appendWord(h, b, 0x7265746920726f66ULL, 8ULL) | corestrings.appendWord(h, b, 0x726f7461ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x7265746920726f66ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x726f7461ULL, 4ULL)
     elseif id == 159ULL then
         -- "boolean"
         return corestrings.appendWord(h, b, 0x6e61656c6f6f62ULL, 7ULL)
@@ -806,7 +819,8 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
         return corestrings.appendWord(h, b, 0x6c696eULL, 3ULL)
     elseif id == 166ULL then
         -- "bad result ("
-        return corestrings.appendWord(h, b, 0x7573657220646162ULL, 8ULL) | corestrings.appendWord(h, b, 0x2820746cULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x7573657220646162ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x2820746cULL, 4ULL)
     elseif id == 167ULL then
         -- "index "
         return corestrings.appendWord(h, b, 0x207865646e69ULL, 6ULL)
@@ -833,7 +847,8 @@ export function append(h: heap.Heap*, borrows b: corestrings.Builder*, id: uint6
             | corestrings.appendWord(h, b, 0x73646eULL, 3ULL)
     elseif id == 172ULL then
         -- "value is nil"
-        return corestrings.appendWord(h, b, 0x73692065756c6176ULL, 8ULL) | corestrings.appendWord(h, b, 0x6c696e20ULL, 4ULL)
+        return corestrings.appendWord(h, b, 0x73692065756c6176ULL, 8ULL)
+            | corestrings.appendWord(h, b, 0x6c696e20ULL, 4ULL)
     elseif id == 173ULL then
         -- "value has another type"
         return corestrings.appendWord(h, b, 0x61682065756c6176ULL, 8ULL)
@@ -953,7 +968,9 @@ local function matchWord(s: uint64, offset: uint64, word: uint64, count: uint64)
     end
     local at: uint64 = 0ULL
     while at < count do
-        if intrinsics.word(intrinsics.load8(intrinsics.pointer(bytes), intrinsics.index(at))) ~= (word >> (at * 8ULL)) & 255ULL then
+        if intrinsics.word(intrinsics.load8(intrinsics.pointer(bytes), intrinsics.index(at))) ~= (word >> (at * 8ULL))
+            & 255ULL
+        then
             return false
         end
         at = at + 1ULL

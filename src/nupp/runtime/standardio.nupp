@@ -58,7 +58,6 @@ import io.internal.process.{Options}
 -- The process type is published from here; only types are named, so nothing is loaded.
 export io.internal.process.{Process}
 
-
 --- An immutable absolute URI with normalized components.
 export type URI = uritypes.URI
 
@@ -216,7 +215,6 @@ export type Writer = nupp.io.Writer
 export const Writer = nupp.io.Writer
 
 export const Error = nupp.io.Error
-
 
 local original: any = rawget(_G, "io")
 local luaOpen = original.open
