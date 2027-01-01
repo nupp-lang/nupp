@@ -2576,7 +2576,6 @@ export function install(
                     local entryType = syntaxfields.FieldDecl.type(view, e)
                     local entryDefault = syntaxfields.FieldDecl.defaultValue(view, e)
                     local entryBitWidth = syntaxfields.FieldDecl.bitWidth(view, e)
-                    local privacy = syntaxfields.FieldDecl.privacy(view, e)
                     if entryType and syntaxfields.Tfunc.is(view, entryType) then
                         c.raises.checkParams(e, syntaxfields.Tfunc.params(view, entryType) or {})
                     end
@@ -2589,10 +2588,6 @@ export function install(
                             local qualifier = syntaxfields.AnnotationApply.name(view, application).text
                             if qualifier == "partition" then
                                 partitionApplication = application
-                            elseif qualifier == "private" then
-                                privacy = syntaxfields.AnnotationApply.name(view, application)
-                                syntaxview.detach(view, e)
-                                e.privacy = privacy
                             elseif qualifier == "readonly" or qualifier == "writeonly" then
                                 if capabilityNode then
                                     c.diag(
@@ -2606,9 +2601,6 @@ export function install(
                                 end
                             end
                         end
-                    end
-                    if privacy and stat.declKind ~= "record" then
-                        c.diag("NUPP2209", privacy, "private fields are available only on records")
                     end
                     local ft = c.resolveType(entryType)
                     if stat.declKind ~= "struct" then
@@ -2742,7 +2734,10 @@ export function install(
                         n.affineFields[#n.affineFields + 1] = entryName.text
                     end
                     local name = entryName.text
-                    if (privacy or privatenames.is(name)) and stat.declKind == "record" then
+                    if privatenames.is(name) and stat.declKind == "record" then
+                        -- Tools that list a type's members read this mark.
+                        syntaxview.detach(view, e)
+                        e.privacy = entryName
                         n.privateFields = n.privateFields or {}
                         n.privateFields[name] = true
                     end
