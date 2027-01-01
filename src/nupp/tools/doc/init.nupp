@@ -12,7 +12,6 @@ documentation, and is rendered as markdown.
 import nupp.compiler.diagnostic
 import nupp.compiler.syntax.lexer
 import nupp.tools.doc.urls
-import nupp.compiler.syntax.docblock
 import nupp.tools.doc.strings
 import nupp.tools.doc.files
 import nupp.tools.doc.assets
@@ -21,7 +20,6 @@ import nupp.tools.doc.sweep
 import nupp.tools.doc.frontmatter
 import nupp.tools.internal.sortedjson
 import nupp.tools.doc.markdownhost
-import nupp.tools.build.manifest
 import nupp.tools.doc.html
 import nupp.tools.doc.api
 import nupp.tools.doc.page
@@ -29,16 +27,16 @@ import nupp.tools.doc.home
 import nupp.tools.cli.report
 
 local diagnosticMod = diagnostic
-const {type LexError} = lexer
+const {type LexError} = require("nupp.compiler.syntax.lexer")
 const {type Module} = require("nupp.tools.doc.internal.extract")
-const {type Page as Page2} = urls
+const {type Page as Page2} = require("nupp.tools.doc.urls")
 const {type Param} = require("nupp.tools.doc.internal.extract")
 const {type Result} = require("nupp.tools.doc.internal.extract")
-const {type Raise} = docblock
+const {type Raise} = require("nupp.compiler.syntax.docblock")
 const {type Member} = require("nupp.tools.doc.internal.extract")
-const {type Links} = urls
-const {type Config as Config2} = manifest
-const {type Target} = manifest
+const {type Links} = require("nupp.tools.doc.urls")
+const {type Config as Config2} = require("nupp.tools.build.manifest")
+const {type Target} = require("nupp.tools.build.manifest")
 
 local diagnostics = require("nupp.compiler.diagnostics")
 local stringsMod = strings

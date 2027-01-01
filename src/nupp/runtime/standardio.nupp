@@ -54,10 +54,9 @@ import nupp
 import io.internal.pathtypes
 import io.internal.uritypes
 import nupp.internal.loading
-import io.internal.process
 
 -- Only the types: an import would load the process module in every program.
-const {type Process as ChildProcess, type Options as ProcessOptions} = process
+const {type Process as ChildProcess, type Options as ProcessOptions} = require("io.internal.process")
 
 --- An immutable absolute URI with normalized components.
 export type URI = uritypes.URI

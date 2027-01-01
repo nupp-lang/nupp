@@ -6,7 +6,6 @@ by nupp.compiler.vm.coreartifact. Its chunk is a function of `...`; a name no
 declaration binds is a field of the running program's `_G`, and a module it
 requires is the running program's, found by name as the call runs.
 ]]
-import nupp.compiler.diagnosticsource
 import nupp.compiler.vm.programgraph
 import nupp.compiler.vm.coregraphexecutable
 import nupp.compiler.vm.coreartifact
@@ -41,7 +40,7 @@ const _LOADS_TRIVIATABLE = "@requires-dynamically nupp.compiler.syntax.triviaare
 
 const _LOADS_ENV = "@requires-dynamically nupp.compiler.project.env"
 
-const {lineAndColumn} = diagnosticsource
+const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 local types = require("nupp.compiler.types")
 local checker: any = check
 local environment: any = loading.image("nupp.compiler.project.env")

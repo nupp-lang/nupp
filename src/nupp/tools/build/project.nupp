@@ -7,7 +7,6 @@ and writes the result. What counts as changed is answered by the content hashes
 in the build cache, not by timestamps.
 ]]
 import nupp.internal.loading
-import nupp.compiler.project.incremental
 import nupp.compiler.comptime.materialize.observe
 import nupp.core.builtinclosure
 import nupp.compiler.targetlayout
@@ -28,9 +27,9 @@ import nupp.compiler.project.libraries
 import nupp.compiler.diagnostics
 
 const {type Stats} = require("nupp.tools.build.modules")
-const {type Inc} = incremental
+const {type Inc} = require("nupp.compiler.project.incremental")
 
-const {type Failure as ProjectFailure, type Graph as ProjectGraph} = projectgraph
+const {type Failure as ProjectFailure, type Graph as ProjectGraph} = require("nupp.tools.build.projectgraph")
 local tasks = require("nupp.tools.build.tasks")
 local modules = require("nupp.tools.build.modules")
 local buildPlatform = require("nupp.tools.build.platform")

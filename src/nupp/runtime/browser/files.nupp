@@ -1,7 +1,6 @@
 @!internal
 
 import nupp.io.internal.scalars
-import io.internal.files.contracts
 import nupp.runtime.systeminfo
 import nupp.runtime.browser.effects
 import io.internal.files.messages
@@ -19,7 +18,7 @@ local appPaths = require("io.internal.files.path")
 local privateIo = require("nupp.io")
 local scalarAdapters = scalars
 local memory = loading.image("nupp.runtime.browser.memory") as any
-const {type Entries} = contracts
+const {type Entries} = require("io.internal.files.contracts")
 
 local pending: integer = 0
 local READ_SIZE: integer = 65536
