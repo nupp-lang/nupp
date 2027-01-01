@@ -32,6 +32,7 @@ export type Action = {
     byteCall: boolean?,
     byteView: boolean?,
     byteArray: boolean?,
+    immutable: boolean?,
     arrayType: tokens.Token?,
     unpack: tokens.Token?,
     second: tokens.Token?,
@@ -194,13 +195,19 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
         if annotated and not scalar then
-            if c.token.text == "Array" then
+            local immutable = take(c, "bytes")
+            if immutable then
+                byteArray = true
+            elseif c.token.text == "Array" then
                 byteArray = tokens.arrayType(c)
             else
                 arrayType = typesyntax.namedType(c)
             end
             expect(c, "=")
             if take(c, "{") then
+                if immutable then
+                    reject(c.source, key.at, "expected a bytes producer call")
+                end
                 if not take(c, "}") then
                     repeat
                         args[#args + 1] = element(c)
@@ -219,6 +226,9 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
                         args[1] = expression(c)
                         expect(c, ")")
                     end
+                    if immutable and #args ~= 1 then
+                        reject(c.source, callee.at, "expected a bytes producer with one Array<u8> argument")
+                    end
                     return {
                         kind = "arrayCall",
                         key = key,
@@ -226,10 +236,13 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
                         args = args,
                         callee = callee,
                         byteArray = byteArray,
+                        immutable = immutable or nil,
                         arrayType = arrayType
                     }
                 end
-                if qualified then
+                if immutable then
+                    reject(c.source, callee.at, "expected a bytes producer call")
+                elseif qualified then
                     reject(c.source, callee.at, "expected an array initializer")
                 end
                 args[1] = {left = callee, right = callee, op = ""}

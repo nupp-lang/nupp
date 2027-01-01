@@ -212,7 +212,8 @@ local function interpret(
                     end
                 end
                 local bytes = g.byteArrays and g.byteArrays[owner]
-                assert(child.arrayResult == (bytes and "u8" or "i64"))
+                local frozen = g.immutable and g.immutable[owner]
+                assert(child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
                 local length, site = interpret(child, input, 0, leaf, data, helpers, nil, nil, nil, result)
                 if site ~= 0 then

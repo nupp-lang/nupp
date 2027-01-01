@@ -9,46 +9,83 @@ import compiler.edit.workspace
 
 const ROOT = "compiler.edit.storage"
 
-local function probe(data: {integer}): macho.Probe
+const CLIENT = [[import compiler.edit.storage
+import compiler.edit.utf8scan
+
+export function scan(output: Array<u8>): i64
+    local data: bytes = storage.pack(output)
+    local invalid = utf8scan.invalidOffset(data)
+    return invalid
+end
+
+export function retained(output: Array<u8>): i64
+    local data: bytes = storage.pack(output)
+    output[0] = 42
+    assert(#data > 1)
+    return i64(data[0])
+end]]
+
+local function probe(data: {integer}, caller: string?): macho.Probe
     return {
-        name = ROOT .. ".pack",
+        name = caller and "byteclient." .. caller or ROOT .. ".pack",
         x = 0,
         y = 0,
         xs = data,
         byteMask = 1,
-        arrayResult = "bytes",
+        arrayResult = caller == nil and "bytes" or nil,
         mode = "finish",
         report = true,
         countFrees = true
     }
 end
 
+local function report(value: integer, status: integer, frees: integer, site: integer): string
+    return binary.wide(value) .. binary.wide(status) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(site)
+end
+
 local function run(target: native.Target): nil
-    local work = workspace.open(ROOT, target, 1)
-    local revision = assert(workspace.refresh(work, realmodules.capture(ROOT)))
+    local sources = realmodules.capture(ROOT)
+    for path, text in pairs(realmodules.capture("compiler.edit.utf8scan")) do
+        sources[path] = text
+    end
+    sources.byteclient = CLIENT
+    local work = workspace.open("byteclient", target, 1)
+    local revision = assert(workspace.refresh(work, sources))
     local path = ".nupp/bytecopy_" .. target
 
-    local function check(group: string, data: {integer}): nil
-        local image = link.update(path .. group, revision, {probe(data)}, nil)
+    local function check(group: string, inputs: {macho.Probe}, expected: string): nil
+        local image = link.update(path .. group, revision, inputs, nil)
         link.verify(image)
-        local frees = #data > 0 and 1 or 0
-        local expected = binary.wide(
-            #data
-        ) .. binary.wide(
-            task.DONE
-        ) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(0) .. binary.wide(data[1] or 0)
         arrayprobes.launch(image.path, expected)
     end
 
-    check("_empty", {})
-    check("_nul", {0, 255, 128, 0})
-    check("_raw", {255, 128, 0, 254})
+    local function pack(group: string, data: {integer}): nil
+        local frees = #data > 0 and 1 or 0
+        check(group, {probe(data)}, report(#data, task.DONE, frees, 0) .. binary.wide(data[1] or 0))
+    end
+
+    pack("_empty", {})
+    pack("_nul", {0, 255, 128, 0})
+    pack("_raw", {255, 128, 0, 254})
     -- Cross both the seed's 256-byte chunk and several native reallocations.
     local large: {integer} = {}
     for i = 1, 257 do
         large[i] = i % 8 == 1 and 253 or 0
     end
-    check("_growth", large)
+    pack("_growth", large)
+
+    check(
+        "_scan",
+        {probe({0, 195, 169, 240, 159, 140, 141}, "scan"), probe({65, 0, 255}, "scan")},
+        report(7, task.DONE, 1, 0) .. report(2, task.DONE, 1, 0)
+    )
+    local first = assert(CLIENT:find("export function retained", 1, true))
+    local site = assert(CLIENT:find("assert(", first, true)) - first + 1
+    check(
+        "_retained",
+        {probe({255, 0}, "retained"), probe({255}, "retained")},
+        report(255, task.DONE, 1, 0) .. report(0, task.ASSERTION, 1, site)
+    )
 
     local wrong = probe({255})
     wrong.y = 1

@@ -69,6 +69,7 @@ export type Graph = {
     boolResult: boolean?,
     byteMask: integer?,
     byteArrays: {[integer]: boolean}?,
+    immutable: {[integer]: boolean}?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
@@ -309,6 +310,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         borrowed[arg - 1] = true
     end
     local byteArrays = g.byteArrays or {}
+    local immutable = g.immutable or {}
+    for owner, frozen in pairs(immutable) do
+        assert(frozen and byteArrays[owner] and growing[owner] and not paramsByOwner[owner])
+        assert(owner ~= g.resultOwner and arrays[owner] == 0, "bytes cannot escape as a mutable array")
+    end
     local byteMask: integer = 0
     for owner, packed in pairs(byteArrays) do
         assert(packed and arrays[owner] ~= nil)
@@ -433,6 +439,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             then
                 local owner = b.numbers[cursor]
                 local width = assert(arrays[owner])
+                if immutable[owner] then
+                    assert(
+                        k == flow.LIST or k == flow.LENGTH or k == flow.BOUNDS or k == flow.LOAD or k == flow.VIEW,
+                        "cannot mutate or lend mutable access to bytes"
+                    )
+                end
                 if g.arrayResult == "bytes" and owner == 1 then
                     assert(k == flow.ARGARRAY or k == flow.LENGTH or k == flow.BOUNDS or k == flow.LOAD)
                 end
@@ -610,6 +622,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     local input = op.x
                     assert(input > 0 and input < owner and not (g.byteSpan and input == 1))
                     assert((paramsByOwner[input] or growing[input]) and filled[input] == assert(arrays[input]))
+                    assert(not immutable[input], "expected a mutable array argument")
                     inputBytes = byteArrays[input] == true
                     pushed[input] = true
                 elseif op.x ~= -1 then
@@ -620,7 +633,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(growing[owner] and arrays[owner] == 0 and not paramsByOwner[owner])
                 local bytes = byteArrays[owner] == true
                 local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, inputBytes)
-                assert(leaves[b.names[cursor]] == signature)
+                if immutable[owner] then
+                    assert(k == flow.ARRAY_PRODUCER and inputBytes, "bytes must be copied from packed input")
+                    signature = BYTES_RESULT
+                end
+                assert(leaves[b.names[cursor]] == signature, "wrong producer result type")
                 pushed[owner], calls = true, true
             elseif k == flow.PAIR_CALL then
                 use(op.x)

@@ -129,14 +129,102 @@ end]]
     end
     workspace.close(work)
 
-    local client = workspace.open("publicationclient", "arm64", 1)
-    edition.publicationclient = [[import compiler.edit.storage
-export function run(output: Array<u8>): i64
-    local data: Array<u8> = storage.pack(output)
-    data:push(1)
+    local clientRoot = "publicationclient"
+    local scanner = "compiler.edit.utf8scan"
+    local invalidOffset = scanner .. ".invalidOffset"
+    local pack = root .. ".pack"
+    local imports = [[import compiler.edit.storage
+import compiler.edit.utf8scan
+]]
+    for name, text in pairs(realmodules.capture(scanner)) do
+        edition[name] = text
+    end
+    edition[
+        clientRoot
+    ] = imports
+        .. [[
+export function inspect(output: Array<u8>): i64
+    local data: bytes = storage.pack(output)
+    if #output > 0 then
+        output[0] = 255
+    end
+    output:push(0)
+    local invalid = utf8scan.invalidOffset(data)
+    local result = #data * 1000 + invalid
+    if #data > 0 then
+        result += i64(data[0])
+    end
+    return result
+end]]
+    local client = workspace.open(clientRoot, "arm64", 1)
+    local baseline = assert(workspace.refresh(client, edition))
+    local leaves: ir.Signatures = {[pack] = control.BYTES_RESULT, [invalidOffset] = control.VIEW}
+    local graphs: {[string]: control.Graph} = {}
+    for slot, d in ipairs(modules.resolve(clientRoot, edition)) do
+        local plan = sourcegraph.lower(d)
+        assert(plan.slot == slot)
+        control.verify(plan, leaves)
+        graphs[d.name] = plan
+    end
+    local inspect = assert(graphs[clientRoot .. ".inspect"])
+    local consumerFacts = bounds.analyze(inspect, 8192)
+    boundscheck.check(inspect, consumerFacts, leaves)
+    for _, plan in ipairs({inspect, bounds.reduce(inspect, consumerFacts)}) do
+        local frozen = assert(plan.immutable)
+        assert(frozen[2] and not frozen[1])
+        plan.immutable = nil
+        assert(not pcall(control.verify, plan, leaves))
+        plan.immutable = frozen
+        local redirected = false
+        for i, op in ipairs(plan.body.operations) do
+            if op.kind == flow.PUSH then
+                assert(plan.body.numbers[i] == 1)
+                plan.body.numbers[i] = 2
+                assert(not pcall(control.verify, plan, leaves))
+                plan.body.numbers[i] = 1
+                redirected = true
+            end
+        end
+        assert(redirected)
+        control.verify(plan, leaves)
+    end
+    local inputs: {{integer}} = {{}, {0}, {65, 195, 169}, {65, 255}, {255, 0}}
+    local expected: {integer} = {0, 1001, 3068, 2066, 2255}
+    for i, input in ipairs(inputs) do
+        local length = #input
+        local value, failure = evaluator.evaluate(inspect, 0, 0, unreachable, {input}, graphs)
+        assert(failure == 0 and value == expected[i])
+        assert(#input == length + 1 and input[#input] == 0)
+        if length > 0 then
+            assert(input[1] == 255)
+        end
+    end
+
+    for _, body in ipairs({
+        "local data: Array<u8> = storage.pack(output) return #data",
+        "local data: bytes = storage.pack(output) data[0] = 1 return #data",
+        "local data: bytes = storage.pack(output) data:push(1) return #data",
+        "local data: bytes = storage.pack(output) data:clear() return #data",
+        "local data: bytes = storage.pack(output) local alias = data return #alias",
+        "local data: bytes = storage.pack(output) local other: bytes = storage.pack(data) return #other"
+    }) do
+        local bad = imports .. "export function run(output: Array<u8>): i64 " .. body .. " end"
+        assert(not pcall(workspace.edit, client, clientRoot, bad), body)
+        assert(client.current == baseline)
+    end
+    local forwarded = imports
+        .. [[export function relay(output: Array<u8>): bytes
+    local data: bytes = storage.pack(output)
+    return data
+end]]
+    assert(not pcall(workspace.edit, client, clientRoot, forwarded))
+    local wrong = imports
+        .. [[export function run(output: Array<i64>): i64
+    local data: bytes = storage.pack(output)
     return #data
 end]]
-    assert(not pcall(workspace.refresh, client, edition))
+    assert(not pcall(workspace.edit, client, clientRoot, wrong))
+    assert(client.current == baseline)
     workspace.close(client)
 end
 

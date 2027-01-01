@@ -75,6 +75,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     local booleans: {[string]: integer} = {}
     local arrays: {integer} = {}
     local byteArrays: {[integer]: boolean} = {}
+    local immutable: {[integer]: boolean} = {}
     local borrowed: {[integer]: integer} = {}
     local growing: {[integer]: boolean} = {}
     local cells = 0
@@ -143,6 +144,11 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             elseif kind ~= flow.ARGARRAY and kind ~= flow.LOAD and kind ~= flow.BOUNDS then
                 tokens.reject(d.source, at, "cannot mutate a read-only byte span")
             end
+        end
+        if immutable[owner]
+            and (kind == flow.INIT or kind == flow.STORE or kind == flow.PUSH or kind == flow.CLEAR)
+        then
+            tokens.reject(d.source, at, "cannot mutate immutable bytes")
         end
         local ty = (kind == flow.LENGTH or kind == flow.LOAD) and ir.I64 or -1
         local result = emit(kind, x, y, "", at, ty)
@@ -405,6 +411,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                     if d.byteSpan and input == 1 or d.span then
                         tokens.reject(d.source, e.left.at, "expected an Array argument, got a Span")
                     end
+                    if immutable[input] then
+                        tokens.reject(d.source, e.left.at, "cannot pass immutable bytes as a mutable array")
+                    end
                     inputBytes = byteArrays[input] == true
                     if not borrowed[input] then
                         growing[input] = true
@@ -414,7 +423,14 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                     argument = evaluate(s, e)
                 end
                 local callee = assert(a.callee)
-                if leaves and leaves[callee.text] ~= control.producerSignature(a.byteArray == true, inputBytes) then
+                local signature = control.producerSignature(a.byteArray == true, inputBytes)
+                if a.immutable then
+                    if inputBytes ~= true then
+                        tokens.reject(d.source, e.left.at, "expected an Array<u8> argument for a bytes producer")
+                    end
+                    signature = control.BYTES_RESULT
+                end
+                if leaves and leaves[callee.text] ~= signature then
                     tokens.reject(d.source, e.left.at, "array producer argument type mismatch")
                 end
             end
@@ -424,6 +440,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 byteArrays[owner] = true
             end
             arrayOp(flow.LIST, owner, -1, -1, at)
+            if a.immutable then
+                immutable[owner] = true
+            end
             if argument then
                 call(s, assert(a.callee), argument, input and flow.ARRAY_PRODUCER or flow.RESULT_CALL)
                 b.numbers[#b.operations] = owner
@@ -471,8 +490,8 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             elseif a.byteCall then
                 local target = assert(callee)
                 local owner = array(s, e.left.text, e.left.at)
-                if not byteArrays[owner] then
-                    tokens.reject(d.source, e.left.at, "expected an Array<u8> argument")
+                if not byteArrays[owner] or immutable[owner] then
+                    tokens.reject(d.source, e.left.at, "expected a mutable Array<u8> argument")
                 end
                 local second = a.args[2]
                 local name = statements.arrayName(second)
@@ -511,6 +530,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 s.order[#s.order + 1] = key
                 s.values[key] = result
             elseif alias ~= nil and not a.scalar then
+                if immutable[alias] then
+                    tokens.reject(d.source, e.left.at, "cannot alias immutable bytes")
+                end
                 if kind == "alias"
                     and (d.byteSpan and alias == 1 or (a.byteArray == true) ~= (byteArrays[alias] == true))
                 then
@@ -577,7 +599,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         if result then
             local name = e and not e.left.index and not e.left.widenByte and statements.arrayName(e)
             local owner = name and s.arrays[name]
-            if not owner or borrowed[owner] or arrays[owner] ~= 0 or second then
+            if not owner or borrowed[owner] or immutable[owner] or arrays[owner] ~= 0 or second then
                 tokens.reject(d.source, at, "expected an initially empty local array by name")
             end
             if (byteArrays[owner] == true) ~= (result == "u8") then
@@ -853,6 +875,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     finishBody(1)
     if next(growing) ~= nil then
         g.growing = growing
+    end
+    if next(immutable) ~= nil then
+        g.immutable = immutable
     end
 
     -- Define each exact integer once in the entry block. It dominates

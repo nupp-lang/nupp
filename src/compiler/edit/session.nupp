@@ -164,7 +164,11 @@ local function summary(
             if a.kind == "arrayCall" then
                 local signature = known[name]
                 local bytes = a.byteArray == true
-                if #a.args == 0 then
+                if a.immutable then
+                    if d.suspended or not synchronous or signature ~= control.BYTES_RESULT then
+                        tokens.reject(d.source, callee.at, "expected a synchronous bytes producer")
+                    end
+                elseif #a.args == 0 then
                     local expected = control.nullaryProducerSignature(bytes)
                     local inferred = a.byteArray == nil and signature == control.U8_EMPTY
                     if d.suspended or not synchronous or signature ~= expected and not inferred then
