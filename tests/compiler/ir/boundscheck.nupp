@@ -262,6 +262,34 @@ local function checkAssertion(s: State, test: string, x: integer, y: integer): n
     assert(not counterexample, "unproved assertion")
 end
 
+-- Check by division, independently of the compiler's split-word multiply.
+-- A negative product may have magnitude MAX + 1. Account for that one
+-- extra unit without ever constructing the positive magnitude of MIN.
+local function product(a: integer, b: integer): integer?
+    if a == 0 or b == 0 then
+        return 0
+    end
+    if a == 1 then
+        return b
+    end
+    if b == 1 then
+        return a
+    end
+    if a == MIN or b == MIN then
+        return nil
+    end
+    local x, y = math.abs(a), math.abs(b)
+    local limit = MAX // y
+    if (a < 0) ~= (b < 0) and y > 1 and MAX % y == y - 1 then
+        limit += 1
+    end
+    if x > limit then
+        return nil
+    end
+
+    return a * b
+end
+
 local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: integer): nil
     local b = g.body
     local op = b.operations[at]
@@ -269,7 +297,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
     local proof, safe = facts.removed[at], facts.safe[at]
     assert(not proof or k == flow.BOUNDS, "bounds proof for a different opcode")
     assert(
-        not safe or k == arithmetic.ADD or k == arithmetic.SUB or k == flow.ASSERT,
+        not safe or k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL or k == flow.ASSERT,
         "overflow proof for a different opcode"
     )
     if v >= 0
@@ -285,6 +313,16 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
     if k == ir.CONSTANT then
         local n = b.numbers[at]
         setRange(s, v, n, n)
+    elseif k == arithmetic.MUL then
+        local xl, xh = range(s, x)
+        local yl, yh = range(s, y)
+        local a, b = product(xl, yl), product(xl, yh)
+        local c, d = product(xh, yl), product(xh, yh)
+        if a ~= nil and b ~= nil and c ~= nil and d ~= nil then
+            setRange(s, v, math.min(a, b, c, d), math.max(a, b, c, d))
+        else
+            assert(not safe, "invalid product overflow proof at operation " .. tostring(at))
+        end
     elseif k == arithmetic.ADD or k == arithmetic.SUB then
         local xl, xh = range(s, x)
         local yl, yh = range(s, y)

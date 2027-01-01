@@ -272,13 +272,15 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
     return comparison(c), nil, nil
 end
 
--- A chain in any arm needs the graph, including arms after the first return.
-local function hasGuardChain(c: Cursor): boolean
+-- Use the graph for a guard chain in any arm or for statements
+-- following early returns. A decision tree can only continue with a return.
+local function needsStatements(c: Cursor): boolean
     local peek = tokens.lookahead(c)
     local depth = 0
     local guardHeader = false
     repeat
-        local text = advance(peek).text
+        local text = peek.text
+        tokens.skip(peek)
         if text == "if" or text == "while" then
             depth += 1
             guardHeader = true
@@ -295,7 +297,7 @@ local function hasGuardChain(c: Cursor): boolean
         end
     until depth == 0 and peek.text ~= "if"
 
-    return false
+    return peek.text ~= "return" and peek.text ~= "end"
 end
 
 -- A leading tree of returns can keep the decision representation. If any
@@ -317,7 +319,7 @@ local function decisionPrefix(c: Cursor): boolean
         expect(peek, "then")
     end
 
-    return peek.text == "return" and not hasGuardChain(c)
+    return peek.text == "return" and not needsStatements(c)
 end
 
 -- Lookahead may scan tokens that the parser will use later. Discard its

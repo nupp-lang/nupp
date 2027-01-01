@@ -178,7 +178,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                 elseif k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     local safe = g.safe
-                    ins.site = k ~= arithmetic.MUL and safe and safe[i] and 0 or flow.site(b, i)
+                    ins.site = safe and safe[i] and 0 or flow.site(b, i)
                 elseif k == flow.BOUNDS or k == flow.ASSERT then
                     ins.x, ins.y = op.x, op.y
                     ins.name = k == flow.BOUNDS and "uge" or b.names[i]
