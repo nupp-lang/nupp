@@ -108,7 +108,28 @@ local function cursor(): nil
     end)
 end
 
+local function dependencies(): nil
+    local text = [[-- import ignored
+import alpha -- comment
+    .beta
+import gamma
+export const broken: i64 = ]]
+    local imports = source.dependencies(text)
+    assert(#imports == 2 and imports[1].path == "alpha.beta" and imports[2].path == "gamma")
+    assert(imports[1].alias.at == text:find("beta", 1, true))
+    assert.raises(function()
+        source.parseModule(text)
+    end)
+    assert.raises(
+        function()
+            source.dependencies("import alpha.beta import gamma.beta")
+        end,
+        "duplicate import name beta"
+    )
+end
+
 export function adoption(): nil
+    dependencies()
     cursor()
     parse()
     for _, text in ipairs({
