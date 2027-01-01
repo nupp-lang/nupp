@@ -18,8 +18,12 @@ import nupp.tools.debug
 import nupp.internal.loading
 import nupp.tools.build.cache
 import nupp.compiler.diagnostics
+const _LOADS_NUPP_TOOLS_CLI_ERROR = "@requires-dynamically nupp.tools.cli.error"
 
-local errors = require("nupp.tools.cli.error")
+local errors = loading.image("nupp.tools.cli.error") as {
+    forCommand: function(name: string): function(string?): integer,
+    message: function(text: unknown): string
+}
 local usageError = errors.forCommand("run")
 
 local function configureGpuCosts(path: string?): (boolean, string?)

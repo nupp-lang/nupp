@@ -18,8 +18,12 @@ import nupp.compiler.syntax.parser
 import io.cli
 import nupp.compiler.syntax.cst
 import nupp.compiler.diagnostics
+import nupp.internal.loading
+const _LOADS_NUPP_TOOLS_CLI_ERROR = "@requires-dynamically nupp.tools.cli.error"
 
-local usageError = require("nupp.tools.cli.error").forCommand("ast")
+local usageError = (
+    loading.image("nupp.tools.cli.error") as {forCommand: function(name: string): function(string?): integer}
+).forCommand("ast")
 local cliModule = cli
 
 local REPORT_SCHEMA = {
