@@ -378,7 +378,7 @@ export function parseModule(text: string): Module
         if #params == 0 and not arrayResult and not resultType then
             reject(text, fn.at, "nullary functions require an owned Array result")
         end
-        if arrayResult and (optionalResult or generic or suspended or textInput or boolMask ~= 0) then
+        if arrayResult and (optionalResult and not bytesPair or generic or suspended or textInput or boolMask ~= 0) then
             reject(text, fn.at, "expected a synchronous owned Array result")
         end
         if byteSpan then
@@ -465,7 +465,12 @@ export function parseModule(text: string): Module
             checkSpan(text, params[1], actions, body)
             structured = true
         end
-        if arrayResult == "bytes" and (#params ~= 1 or byteSpan or not parameterTypes and byteMask ~= 1) then
+        local optionalBytes = bytesPair and optionalResult
+        if optionalBytes then
+            if not byteSpan or #params ~= 2 or arrayMask ~= 1 or parameterTypes then
+                reject(text, fn.at, "expected (Span<u8>, i64) for an optional bytes result")
+            end
+        elseif arrayResult == "bytes" and (#params ~= 1 or byteSpan or not parameterTypes and byteMask ~= 1) then
             reject(text, fn.at, "expected one Array<u8> parameter for a bytes result")
         end
         if bytesPair then
@@ -473,7 +478,7 @@ export function parseModule(text: string): Module
                 reject(text, fn.at, "expected a single final return of bytes and i64")
             end
             for _, a in ipairs(actions) do
-                if a.kind == "return" then
+                if a.kind == "return" and not optionalBytes then
                     reject(text, a.key.at, "expected a single final return of bytes and i64")
                 end
             end

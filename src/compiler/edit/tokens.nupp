@@ -121,7 +121,7 @@ export function resultPair(c: Cursor): (boolean?, boolean?)
     if not bytes then
         expect(c, "i64")
     end
-    local optional = not bytes and take(c, "?")
+    local optional = take(c, "?")
     expect(c, ",")
     expect(c, "i64")
     expect(c, ")")

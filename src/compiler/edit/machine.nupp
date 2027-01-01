@@ -83,6 +83,14 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
             -- A discarded second component needs no load. The call itself
             -- must still run and propagate failure even when both are dead.
             local deadLoad = (k == flow.LENGTH or frameRead(k)) and not valuepredicates.has(live, op.result)
+            if deadLoad and frameRead(k) then
+                -- A payload-free decoder binds the flag and cursor together
+                -- before another call can overwrite either frame word.
+                local call = b.operations[i - (k == flow.PRESENCE and 1 or 2)]
+                if call and call.kind == flow.DECODE and call.result == -1 then
+                    deadLoad = false
+                end
+            end
             if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLoad then
                 local ins: Instruction = {
                     kind = k,
@@ -263,7 +271,9 @@ export function listing(f: Function): string
             elseif ins.kind == RANGE_OFFSET then
                 s = "range.offset " .. x
             elseif ins.kind == flow.DECODE then
-                s ..= "decode " .. ins.name .. "(span1, " .. y .. ", array" .. tostring(
+                s = (
+                    ins.result >= 0 and s or ""
+                ) .. "decode " .. ins.name .. "(span1, " .. y .. ", array" .. tostring(
                     ins.secondOwner
                 ) .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN_RANGE then

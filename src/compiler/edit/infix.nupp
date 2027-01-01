@@ -145,6 +145,18 @@ export function guard(c: Cursor): Expression
         return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}
     end
 
+    local left = c.token
+    if c.byteSpan and left.text:match("^[%a_][%w_]*$") then
+        local look: Cursor = {source = c.source, next = c.next, token = left}
+        advance(look)
+        local op = look.token
+        if tokens.take(look, "==") and look.token.text == "nil" then
+            local absent = advance(look)
+            c.next, c.token = look.next, look.token
+            return {left = left, right = absent, op = "nil", operatorAt = op.at}
+        end
+    end
+
     return comparison(c)
 end
 

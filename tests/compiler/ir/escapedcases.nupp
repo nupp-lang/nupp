@@ -1,0 +1,101 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.storage
+import compiler.edit.textliteral
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.escaped"
+export const SCAN = ROOT .. ".scan"
+const DIGIT = "compiler.edit.literals.digit"
+const SIMPLE = "compiler.edit.literals.simpleByte"
+
+export type Case = {
+    text: string,
+    start: integer,
+    frees: integer
+}
+
+export function cases(): {Case}
+    return {
+        {text = [[""]], start = 0, frees = 0},
+        {text = "", start = 0, frees = 0},
+        {text = [["ok"]], start = -1, frees = 0},
+        {text = [["ok"]], start = 4, frees = 0},
+        {text = [[skip "\065\x00\u{1F30D}" after]], start = 5, frees = 2},
+        {text = [["é🌍"]], start = 0, frees = 2},
+        {text = [["\xC3\169\z   A"]], start = 0, frees = 2},
+        {text = [["a\xG0"]], start = 0, frees = 2},
+        {text = [["\256"]], start = 0, frees = 0},
+        {text = [["\xFF\q"]], start = 0, frees = 2},
+        {text = [[prefix "a\xC3\q"]], start = 7, frees = 2},
+        {text = [["\xED\xA0\x80"]], start = 0, frees = 2},
+        {text = [[skip "never closes]], start = 5, frees = 2}
+    }
+end
+
+export function reference(case: Case): (string?, integer)
+    local value, cursor = textliteral.scan(case.text, case.start + 1)
+    return value, cursor - 1
+end
+
+local function bytes(text: string): {integer}
+    local data: {integer} = {}
+    for i = 1, #text do
+        data[i] = assert(text:byte(i))
+    end
+
+    return data
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = realmodules.capture(ROOT)
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local graphs: {[string]: control.Graph} = {}
+    for slot, declaration in ipairs(modules.resolve(ROOT, edition)) do
+        local graph = sourcegraph.lower(declaration)
+        assert(graph.slot == slot and revision.entries[slot].name == declaration.name)
+        graphs[declaration.name] = graph
+    end
+    local scan = assert(graphs[SCAN])
+    assert(scan.arrayResult == "bytes" and scan.optionalResult and scan.pairResult and scan.byteSpan)
+
+    local function leaf(name: string, value: integer): integer
+        assert(name == DIGIT or name == SIMPLE, name)
+        local result, site = evaluator.evaluate(assert(graphs[name]), value, 0, unexpected)
+        assert(site == 0)
+        return result
+    end
+
+    local function check(case: Case): nil
+        local expected, nextAt = reference(case)
+        local input = bytes(case.text)
+        local result, cursor, site = evaluator.evaluateOptionalBytes(scan, input, case.start, leaf, graphs)
+        assert(site == 0 and cursor == nextAt, case.text)
+        assert((result == nil) == (expected == nil), case.text)
+        if result ~= nil then
+            assert(storage.pack(result) == expected, case.text)
+        end
+        assert(storage.pack(input) == case.text)
+    end
+
+    for _, case in ipairs(cases()) do
+        check(case)
+    end
+    check({text = [["]] .. string.rep("a", 513) .. [[\x00"]], start = 0, frees = 2})
+
+    local result, at, site = evaluator.evaluateOptionalBytes(scan, bytes([["\xFF\q"]]), 0, leaf, graphs)
+    assert(result == nil and at == 1 and site == 0)
+    for _, start in ipairs({math.mininteger, math.maxinteger}) do
+        result, at, site = evaluator.evaluateOptionalBytes(scan, {34, 34}, start, leaf, graphs)
+        assert(result == nil and at == start and site == 0)
+    end
+    workspace.close(work)
+end

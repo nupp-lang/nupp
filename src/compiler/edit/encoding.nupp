@@ -605,7 +605,9 @@ export function encode(
                     or byte(rex(reg, 2), read and 0x8b or 0x89, 0x40 | modrm(reg, 2), slot * 8)
                 )
             elseif ins.kind == ir.RETURN then
-                if resultOwner then
+                -- On nil, keep the cleared frame descriptor and leave every
+                -- local heap flag set for the common cleanup path.
+                if resultOwner and ins.returnTag ~= ir.ABSENT then
                     put(arraycode.result(f.target, frame.ARRAY_RESULT, p.arrays[resultOwner]))
                 end
                 presence(ins.returnTag == ir.PRESENT)

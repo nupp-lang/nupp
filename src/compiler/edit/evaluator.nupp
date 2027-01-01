@@ -183,7 +183,10 @@ local function interpret(
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
-                values[v], presence, pending = result, present and 1 or 0, extra
+                if op.result >= 0 then
+                    values[v] = result
+                end
+                presence, pending = present and 1 or 0, extra
             elseif k == flow.SCAN or k == flow.SCAN_RANGE then
                 local child = assert(assert(helpers)[b.names[i]])
                 local range = k == flow.SCAN_RANGE
@@ -292,7 +295,7 @@ local function interpret(
             elseif k == flow.SECOND then
                 second = values[op.x + 1]
             elseif k == ir.RETURN then
-                if g.resultOwner then
+                if g.resultOwner and op.y ~= ir.ABSENT then
                     local result = assert(published)
                     result[1] = assert(arrays[g.resultOwner])
                 end
@@ -369,8 +372,28 @@ export function evaluateBytesPair(
     leaf: function(string, integer): integer,
     helpers: {[string]: Graph}?
 ): ({integer}, integer, integer)
-    assert(control.bytesPair(g))
+    assert(control.bytesPair(g) and not g.optionalResult)
     return ownedResult(g, 0, 0, leaf, {data}, helpers)
+end
+
+export function evaluateOptionalBytes(
+    g: Graph,
+    input: {integer},
+    start: integer,
+    leaf: function(string, integer): integer,
+    helpers: {[string]: Graph}?
+): ({integer}?, integer, integer)
+    assert(control.bytesPair(g) and g.optionalResult)
+    validateBytes(input)
+    local published: {{integer}} = {}
+    local length, site, present, cursor = interpret(g, 0, 0, leaf, {input}, helpers, start, nil, nil, published)
+    if site ~= 0 or not present then
+        assert(#published == 0)
+        return nil, cursor, site
+    end
+    assert(#published == 1 and #published[1] == length)
+
+    return published[1], cursor, 0
 end
 
 export function evaluateOptional(

@@ -52,6 +52,7 @@ export const I64_EMPTY: integer = -18
 export const BYTES_RESULT: integer = -19
 export const BYTES_PAIR: integer = -20
 export const DECODE: integer = -21
+export const OPTIONAL_BYTES: integer = -22
 
 export function nullaryProducerSignature(resultBytes: boolean): integer
     return resultBytes and U8_EMPTY or I64_EMPTY
@@ -225,8 +226,10 @@ export function bytesPair(g: Graph): boolean
     local params = g.arrayParams
     return g.pairResult == true
         and g.arrayResult == "bytes"
-        and g.body.arity == 1
-        and g.byteMask == 1
+        and (
+            g.body.arity == 1 and g.byteMask == 1 and not g.byteSpan and not g.optionalResult
+            or g.body.arity == 3 and g.byteSpan == true and g.optionalResult == true and not g.byteMask
+        )
         and owner ~= nil
         and immutable ~= nil
         and immutable[owner] == true
@@ -234,9 +237,7 @@ export function bytesPair(g: Graph): boolean
         and params[1] == 1
         and not params[owner]
         and not g.waits
-        and not g.byteSpan
         and not g.span
-        and not g.optionalResult
         and not g.boolResult
         and not g.recordWidths
 end
@@ -397,7 +398,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(not g.byteSpan and not g.span and not g.boolResult and not g.recordWidths)
             end
         end
-        assert(not g.waits and (not g.pairResult or snapshotPair) and not g.optionalResult)
+        assert(not g.waits and (snapshotPair or not g.pairResult and not g.optionalResult))
         assert(not paramsByOwner[resultOwner] and growing[resultOwner] and arrays[resultOwner] == 0)
         assert((byteArrays[resultOwner] == true) == (g.arrayResult ~= "i64"))
     end
@@ -641,11 +642,19 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     else
                         assert(op.y == 1 and leaves[b.names[cursor]] == (pair and SCAN_PAIR or SCAN))
                     end
-                    assert(j + (pair and 4 or 3) == block.count)
-                    local compare = block.first + block.count - 1
-                    local flag, test = b.operations[cursor + 1], b.operations[compare]
-                    assert(flag.kind == flow.PRESENCE and test.kind == ir.COMPARE and b.names[compare] == "eq")
-                    assert(test.x == flag.result and literals[test.y] == 0)
+                    local flag = b.operations[cursor + 1]
+                    assert(flag.kind == flow.PRESENCE)
+                    if k == flow.DECODE and v == -1 then
+                        -- Only the tag and cursor are bound. No SSA value
+                        -- exists for a possibly absent payload.
+                        produces = false
+                    else
+                        assert(j + (pair and 4 or 3) == block.count)
+                        local compare = block.first + block.count - 1
+                        local test = b.operations[compare]
+                        assert(test.kind == ir.COMPARE and b.names[compare] == "eq")
+                        assert(test.x == flag.result and literals[test.y] == 0)
+                    end
                 end
                 calls = true
             elseif k == flow.PRESENCE then
@@ -715,7 +724,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 if g.boolResult then
                     assert(literals[op.x] == 0 or literals[op.x] == 1, "expected a boolean result")
                 end
-                if resultOwner then
+                if resultOwner and op.y ~= ir.ABSENT then
                     local before = snapshotPair and 2 or 1
                     assert(j > before)
                     local length = b.operations[cursor - before]
@@ -792,7 +801,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     -- Include forwarded block arguments as well as direct uses.
     if g.byteSpan and calls then
         for i, op in ipairs(b.operations) do
-            if op.kind == flow.DECODE or op.kind == flow.SCAN and op.y == 1 then
+            if op.kind == flow.DECODE and op.result >= 0 or op.kind == flow.SCAN and op.y == 1 then
                 local miss = b.operations[i + (scanPair(b, i) and 4 or 3)].y + 1
                 local target = b.edges[miss] + 1
                 local block = b.blocks[target]

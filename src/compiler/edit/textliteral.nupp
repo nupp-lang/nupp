@@ -1,9 +1,7 @@
 -- Decode the adopted double-quoted literal and validate the resulting bytes.
-import compiler.edit.literaloffset
+import compiler.edit.escaped
 import compiler.edit.literals
-import compiler.edit.quoted
 import compiler.edit.utf8scan
-import compiler.edit.literalbytes
 
 -- The lexer uses one-based source positions.
 export function scan(source: string, at: integer): (string?, integer)
@@ -26,17 +24,7 @@ export function scan(source: string, at: integer): (string?, integer)
         return nil, stop
     end
 
-    local output: {integer} = {}
-    local size, cursor = quoted.scan(source, output, at - 1)
-    local text, invalid = literalbytes.checked(output)
-    if invalid < #text then
-        local fault = literaloffset.invalidSource(source, at, invalid)
-        assert(fault >= 0)
-        return nil, fault + 1
-    end
-    if size == nil then
-        return nil, cursor + 1
-    end
+    local text, cursor = escaped.scan(source, at - 1)
 
     return text, cursor + 1
 end

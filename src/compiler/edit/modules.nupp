@@ -345,7 +345,10 @@ local function bind(
             local region = action.region
             if region then
                 local test: infix.Expression = table.clone(region.test)
-                test.left, test.right = resolve(test.left), resolve(test.right)
+                test.left = resolve(test.left)
+                if test.op ~= "nil" then
+                    test.right = resolve(test.right)
+                end
                 action.region = {test = test, alternate = region.alternate, finish = region.finish}
                 bindRange(i + 1, region.alternate)
                 bindRange(region.alternate, region.finish)
@@ -673,7 +676,9 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         local visible = raw.generic and names.generics or names.functions
         visible[raw.name] = d.name
         local result = d.arrayResult
-        local producer = d.pairResult and result == "bytes" and "bytes-pair" or #d.parameters == 0 and result or nil
+        local producer = d.pairResult and not d.optionalResult and result == "bytes" and "bytes-pair"
+            or #d.parameters == 0 and result
+            or nil
         if producer then
             names.arrayProducers[d.name] = producer
             if raw.public then

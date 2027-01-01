@@ -149,7 +149,7 @@ local function callArguments(c: Cursor, action: Action): nil
             reject(c.source, key.at, "expected one i64 result from a three-argument span helper")
         end
         if not at then
-            if action.unpack then
+            if action.unpack and not action.decode then
                 reject(c.source, key.at, "expected an immediate nil guard on the first result")
             end
             return

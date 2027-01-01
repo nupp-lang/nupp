@@ -104,9 +104,14 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     end
     assert(#p.owned == owned)
     local results: {[integer]: integer} = {}
-    if owned > 0 then
+    -- The presence flag identifies a decoder even when its payload is
+    -- discarded and another call precedes the guard.
+    local decodes: {[integer]: integer} = {}
+    if owned > 0 or g.byteSpan then
         for at, op in ipairs(g.body.operations) do
-            if machine.resultCall(op.kind) then
+            if op.kind == flow.DECODE then
+                decodes[g.body.operations[at + 1].result] = at
+            elseif machine.resultCall(op.kind) then
                 local owner = g.body.numbers[at]
                 assert(not results[owner], "duplicate array result owner")
                 results[owner] = at
@@ -194,6 +199,19 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(valuepredicates.has(ins.after, block[j + 1].x), "first result must stay live")
             elseif ins.kind == ir.RETURN then
                 assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
+                if g.arrayResult then
+                    local source = g.body.blocks[i]
+                    local op = g.body.operations[source.first + source.count]
+                    assert(op.kind == ir.RETURN and ins.returnTag == op.y and ins.x == op.x)
+                    if g.optionalResult then
+                        local owner = assert(g.resultOwner)
+                        assert(control.bytesPair(g))
+                        assert(growing[owner] and not params[owner] and arrays[owner] == 0)
+                        assert(
+                            ins.returnTag == ir.PRESENT or ins.returnTag == ir.ABSENT and f.facts.literals[ins.x] == 0
+                        )
+                    end
+                end
             end
             if ins.kind == flow.LIST or ins.kind == flow.ARGARRAY then
                 allocated += 1
@@ -252,18 +270,25 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                         assert(output > 1 and output <= allocated and (params[output] or growing[output]))
                         local immutable = g.immutable
                         assert(assert(g.byteArrays)[output] and not (immutable and immutable[output]))
-                        local source = g.body.blocks[i]
-                        local at = source.first + source.count - 4
-                        local op = g.body.operations[at]
-                        assert(op.kind == flow.DECODE and op.x == ins.x and op.y == output and op.result == ins.result)
-                        assert(ins.name == g.body.names[at] and ins.scanOptional)
                         assert(j < #block and block[j + 1].kind == flow.PRESENCE)
-                        assert(block[j + 1].result == g.body.operations[at + 1].result)
+                        local flag = block[j + 1].result
+                        local at = assert(decodes[flag], "unexpected decoder call")
+                        decodes[flag] = nil
+                        local source = g.body.blocks[i]
+                        assert(at > source.first and at + 2 <= source.first + source.count)
+                        local op = g.body.operations[at]
+                        assert(op.x == ins.x and op.y == output and op.result == ins.result)
+                        assert(ins.name == g.body.names[at] and ins.scanOptional)
                         local cursor = g.body.operations[at + 2].result
-                        local unpacked = valuepredicates.has(f.facts.outgoing[i], cursor)
-                        assert(j + (unpacked and 3 or 2) == #block and block[#block].kind == ir.BRANCH)
+                        local unpacked = j + 2 <= #block and block[j + 2].kind == flow.UNPACK
+                        if ins.result >= 0 then
+                            assert(unpacked == valuepredicates.has(f.facts.outgoing[i], cursor))
+                            assert(j + (unpacked and 3 or 2) == #block and block[#block].kind == ir.BRANCH)
+                        else
+                            assert(unpacked, "missing delayed decoder cursor")
+                        end
                         if unpacked then
-                            assert(block[j + 2].kind == flow.UNPACK and block[j + 2].result == cursor)
+                            assert(block[j + 2].result == cursor)
                         end
                     elseif ins.kind == flow.SCAN_RANGE then
                         assert(j > 1 and block[j - 1].kind == machine.RANGE_OFFSET)
@@ -273,7 +298,11 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 else
                     assert(ins.y == -1 and s.right == 0)
                 end
-                assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
+                if ins.kind == flow.DECODE and ins.result == -1 then
+                    assert(s.dst == 0)
+                else
+                    assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
+                end
                 if ins.kind == flow.BUFFER_CALL or ins.kind == flow.ARRAY_PRODUCER then
                     local other = assert(ins.secondOwner)
                     assert(not g.waits and ins.x == -1 and s.left == 0 and ins.immediate == nil)
@@ -353,7 +382,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
         end
     end
-    assert(allocated == #arrays and next(results) == nil)
+    assert(allocated == #arrays and next(results) == nil and next(decodes) == nil)
     if p.layout then
         assert(points == #assert(p.layout).points)
     end

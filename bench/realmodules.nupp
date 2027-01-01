@@ -509,7 +509,10 @@ local function buffers(text: string, packed: boolean, wordArray: string?, binary
         local name = items[i].text
         if name == "integer" then
             replace(i, "i64")
-        elseif name == "string" and binaryResult then
+        elseif name == "string"
+            and binaryResult
+            and (tokenText(items, i - 1) == "(" or tokenText(items, i - 3) == "local")
+        then
             replace(i, "bytes")
         elseif name == "string" and tokenText(items, i - 1) == ":" then
             replace(i, "Span<u8>")
@@ -559,7 +562,7 @@ export function read(path: string): string
         local result, signatures = unbound:gsub("%): string", "): bytes")
         assert(signatures == 1)
         return buffers(result, true, nil)
-    elseif path == "compiler.edit.literalbytes" then
+    elseif path == "compiler.edit.literalbytes" or path == "compiler.edit.escaped" then
         return buffers(text, true, nil, true)
     elseif path == "compiler.edit.quoted"
         or path == "compiler.edit.literaloffset"

@@ -47,7 +47,22 @@ export type Probe = {
 }
 
 export function requireArrayResult(p: Probe, growth: boolean): nil
-    if p.arrayResult == "bytes" then
+    if p.optionalResult then
+        assert(
+            p.arrayResult == "bytes"
+            and p.pairResult
+            and p.byteSpan ~= nil
+            and (p.byteMask or 0) == 0
+            and not p.xs
+            and not p.ys
+            and not p.alias
+            and p.x == 0
+            and p.y == 0
+            and p.z ~= nil
+            and p.w == nil,
+            "expected a byte span and start offset for " .. p.name
+        )
+    elseif p.arrayResult == "bytes" then
         assert(
             p.xs
             and p.byteMask == 1
@@ -67,7 +82,6 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
         and p.mode == "finish"
         and p.report
         and not p.transfer
-        and not p.optionalResult
         and (not p.pairResult or p.arrayResult == "bytes")
         and not p.textResult
         and not p.text
@@ -368,7 +382,7 @@ local function entry(
                 and not probe.transfer
                 and not probe.textResult
                 and not probe.text
-                and (buffered or not probe.ys and not probe.countFrees)
+                and (buffered or probe.arrayResult == "bytes" or not probe.ys and not probe.countFrees)
                 and not probe.alias
                 and not probe.recordX
                 and not probe.recordY
@@ -485,7 +499,10 @@ local function entry(
             size += 24
         else
             size += probe.report and REPORT_BYTES or (probe.mode and 32 or 8)
-            if probe.optionalResult or probe.arrayResult then
+            if probe.arrayResult then
+                size += 8
+            end
+            if probe.optionalResult then
                 size += 8
             end
             if probe.pairResult then
@@ -639,9 +656,12 @@ local function entry(
                 code ..= arm and word(0xf9401040) or byte(0x48, 0x8b, 0x42, 32)
                 save()
             end
+            -- The first element was saved before release. Presence and
+            -- the cursor follow it, distinguishing empty bytes from nil.
             if probe.arrayResult then
                 at += 8
-            elseif probe.optionalResult then
+            end
+            if probe.optionalResult then
                 code ..= arm and word(0xf9400040 | (frame.PRESENCE << 10)) or byte(0x48, 0x8b, 0x42, frame.PRESENCE * 8)
                 save()
             end
