@@ -35,16 +35,17 @@ local function folderOf(filename: string): string
     return filename:gsub("\\", "/"):match("^(.*)/[^/]*$") or ""
 end
 
+-- The name of the module above `name`, or the empty name at the top.
+local function above(name: string): string
+    return name:match("^(.*)%.[^.]*$") or ""
+end
+
 -- Whether two modules, known by name alone, sit in one folder. A name does not
 -- say whether its module is a file or a folder's `init`, so both readings count.
 local function sameModuleFolder(a: string?, b: string?): boolean
     if a == nil or b == nil then
         return a == b
     end
-    local above = function(name: string): string
-        return name:match("^(.*)%.[^.]*$") or ""
-    end
-
     return a == b or above(a as string) == above(b as string) or above(a as string) == b or above(b as string) == a
 end
 
