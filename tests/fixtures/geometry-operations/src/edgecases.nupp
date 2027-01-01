@@ -9,24 +9,24 @@ local function vectorNormalization(): nil
     assert(f32.Vec3.length(small32) == tiny32 and f64.Vec3.length(small64) == tiny64)
     const unit32 = assert(f32.Vec3.tryNormalize(small32))
     const unit64 = assert(f64.Vec3.tryNormalize(small64))
-    assert(unit32.x == 1 and 1.0 / unit32.y == -math.huge and 1.0 / unit32.z == math.huge)
+    assert(unit32.x == 1 and (1.0 / unit32.y as f64) == -math.huge and (1.0 / unit32.z as f64) == math.huge)
     assert(unit64.x == 1 and 1.0 / unit64.y == -math.huge and 1.0 / unit64.z == math.huge)
 
     const expected = math.sqrt(0.5)
     const large32 = assert(f32.Vec3.tryNormalize(f32.Vec3(3e38, -3e38, 0)))
     const large64 = assert(f64.Vec3.tryNormalize(f64.Vec3(1e308, -1e308, 0)))
-    assert(math.abs(large32.x - expected) < 1e-7 and large32.y == -large32.x)
+    assert(math.abs((large32.x as f64) - expected) < 1e-7 and large32.y == -large32.x)
     assert(math.abs(large64.x - expected) < 1e-15 and large64.y == -large64.x)
     local out32 = f32.Vec3(5, -0.0, 7)
     local out64 = f64.Vec3(5, -0.0, 7)
     const nan = 0.0 / 0.0
-    assert(not f32.Vec3.tryNormalizeInto(out32, f32.Vec3(1, 2, nan)))
+    assert(not f32.Vec3.tryNormalizeInto(out32, f32.Vec3(1, 2, math.f32.narrow(nan))))
     assert(not f64.Vec3.tryNormalizeInto(out64, f64.Vec3(1, 2, nan)))
-    assert(not f32.Vec3.tryNormalizeInto(out32, f32.Vec3(1, -math.huge, 2)))
+    assert(not f32.Vec3.tryNormalizeInto(out32, f32.Vec3(1, math.f32.narrow(-math.huge), 2)))
     assert(not f64.Vec3.tryNormalizeInto(out64, f64.Vec3(1, -math.huge, 2)))
     assert(not f32.Vec3.tryNormalizeInto(out32, f32.Vec3(-0.0, 0.0, -0.0)))
     assert(not f64.Vec3.tryNormalizeInto(out64, f64.Vec3(-0.0, 0.0, -0.0)))
-    assert(out32.x == 5 and 1.0 / out32.y == -math.huge and out32.z == 7)
+    assert(out32.x == 5 and (1.0 / out32.y as f64) == -math.huge and out32.z == 7)
     assert(out64.x == 5 and 1.0 / out64.y == -math.huge and out64.z == 7)
 end
 
@@ -55,7 +55,7 @@ local function failedMatricesKeepEveryEntry(): nil
     local out32, out64 = f32.Mat4(), f64.Mat4()
     for index = 0, 15 do
         out32.m[index] = math.f32.narrow(index + 1)
-        out64.m[index] = index + 1
+        out64.m[index] = (index + 1) as f64
     end
     const thin32 = f32.Mat4.scale(1, 1, 1e-7)
     const thin64 = f64.Mat4.scale(1, 1, 1e-16)
@@ -68,7 +68,7 @@ local function failedMatricesKeepEveryEntry(): nil
     assert(not f32.Mat4.tryPerspectiveInto(out32, math.pi / 2, 1, 1, math.huge))
     assert(not f64.Mat4.tryPerspectiveInto(out64, math.pi / 2, 1, 1, math.huge))
     for index = 0, 15 do
-        assert(out32.m[index] == index + 1 and out64.m[index] == index + 1)
+        assert(out32.m[index] == math.f32.narrow(index + 1) and out64.m[index] == (index + 1) as f64)
     end
 
     const projection = assert(f64.Mat4.tryPerspective(math.pi / 2, 1, 1, 10))

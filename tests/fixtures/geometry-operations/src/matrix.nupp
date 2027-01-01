@@ -10,7 +10,7 @@ local function matrix32x3(): nil
     Mat.identityInto(out)
     for c = 0, 2 do
         for r = 0, 2 do
-            const expected = c == r and 1 or 0
+            const expected: f32 = c == r and 1.0 or 0.0
             assert(identity.m[3 * c + r] == expected and out.m[3 * c + r] == expected)
         end
     end
@@ -67,7 +67,7 @@ local function matrix32x4(): nil
     Mat.identityInto(out)
     for c = 0, 3 do
         for r = 0, 3 do
-            const expected = c == r and 1 or 0
+            const expected: f32 = c == r and 1.0 or 0.0
             assert(identity.m[4 * c + r] == expected and out.m[4 * c + r] == expected)
         end
     end
@@ -133,7 +133,7 @@ local function matrix64x3(): nil
     Mat.identityInto(out)
     for c = 0, 2 do
         for r = 0, 2 do
-            const expected = c == r and 1 or 0
+            const expected = c == r and 1.0 or 0.0
             assert(identity.m[3 * c + r] == expected and out.m[3 * c + r] == expected)
         end
     end
@@ -190,7 +190,7 @@ local function matrix64x4(): nil
     Mat.identityInto(out)
     for c = 0, 3 do
         for r = 0, 3 do
-            const expected = c == r and 1 or 0
+            const expected = c == r and 1.0 or 0.0
             assert(identity.m[4 * c + r] == expected and out.m[4 * c + r] == expected)
         end
     end
