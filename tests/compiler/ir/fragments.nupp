@@ -275,7 +275,37 @@ local function corrupt(): nil
     scratch:close()
 end
 
+-- Equal prefixes include embedded zeros. The last byte crosses the
+-- signed boundary, so signed ordering would miss the outer rows.
+local function directory(): nil
+    local scratch = assert(os.mktemp("fragment-keys-"))
+    local path = tostring(scratch:path())
+    local cache = store.new()
+    local prefix = ("\0"):rep(31)
+    local keys = {255, 127, 0, 128}
+    for _, byte in ipairs(keys) do
+        store.remember(cache, prefix .. string.char(byte), string.char(byte))
+    end
+    local file = assert(io.open(path, "wb"))
+    assert(file:write(store.snapshot(cache)))
+    assert(file:close())
+    local mapped, reads = store.mapped(path)
+    assert(mapped.lookup(prefix) == nil and mapped.lookup(prefix .. "xy") == nil and reads.mapped == 0)
+    assert(mapped.lookup(prefix .. "a") == nil and reads.copied == 0)
+    local before = reads.touched
+    assert(mapped.lookup(("x"):rep(32)) == nil)
+    assert(reads.copied == 0 and reads.touched - before < 32)
+    for _, byte in ipairs(keys) do
+        local code = string.char(byte)
+        local copied = reads.copied
+        assert(mapped.lookup(prefix .. code) == code)
+        assert(reads.copied - copied == #transfers.pack(code, nil) + 32)
+    end
+    scratch:close()
+end
+
 export function layout(): nil
+    directory()
     corrupt()
     relaxed("arm64")
     relaxed("x86_64")
