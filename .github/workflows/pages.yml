@@ -61,9 +61,29 @@ jobs:
         with:
           path: build/pages
 
+  current:
+    name: Confirm nothing newer is published
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # This job names no environment. A job that names one records a deployment
+    # of its revision when it starts, which is the record the guard reads.
+    outputs:
+      deploy: ${{ steps.current.outputs.deploy }}
+    steps:
+      - name: Check out the deployment guard
+        uses: actions/checkout@v4
+
+      - name: Compare with the published revision
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/pages-current.sh
+
   deploy:
     name: Deploy website
-    needs: build
+    needs: current
+    if: needs.current.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -73,16 +93,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Check out the deployment guard
-        uses: actions/checkout@v4
-
-      - name: Confirm nothing newer is published
-        id: current
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: .github/scripts/pages-current.sh
-
       - name: Deploy GitHub Pages
         id: deployment
-        if: steps.current.outputs.deploy == 'true'
         uses: actions/deploy-pages@v4

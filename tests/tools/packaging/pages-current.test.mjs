@@ -64,3 +64,13 @@ test('The main push saves the Linux x64 compiler for later builds', () => {
   const prepare = build.split('uses: ./.github/actions/prepare\n')[1].split('\n      - name:')[0];
   assert.match(prepare, /save: "true"/);
 });
+
+test('The guard runs in a job that records no deployment of its own', () => {
+  const workflow = readFileSync(path.join(ROOT, '.github/workflows/pages.yml'), 'utf8').replaceAll('\r\n', '\n');
+  const guard = workflow.split('\n  current:\n')[1].split('\n  deploy:\n')[0];
+  assert.match(guard, /run: \.github\/scripts\/pages-current\.sh\n/);
+  assert.doesNotMatch(guard, /\n    environment:/);
+  const deploy = workflow.split('\n  deploy:\n')[1];
+  assert.match(deploy, /\n    needs: current\n    if: needs\.current\.outputs\.deploy == 'true'\n/);
+  assert.doesNotMatch(deploy, /pages-current\.sh/);
+});
