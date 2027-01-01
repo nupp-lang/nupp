@@ -2,15 +2,15 @@
 The towers of Hanoi with thirteen disks. Ported from Are We Fast Yet's Towers
 (MIT, see bench/awfy/notices/).
 ]]
-import awfy.benchmark
+import awfy.benchmark.{Benchmark}
 
 export record TowersDisk
-    size: integer
+    size: i64
 
     next: TowersDisk?
 end
 
-function TowersDisk.pileSize(self): integer
+function TowersDisk.pileSize(self): i64
     local next = self.next
     if next == nil then
         return 1
@@ -19,14 +19,18 @@ function TowersDisk.pileSize(self): integer
     return 1 + next:pileSize()
 end
 
-export record Towers is benchmark.Benchmark<integer>
-    piles: {TowersDisk?} = {}
+export record Towers is Benchmark<i64>
+    piles: Array<TowersDisk?>
 
-    movesDone: integer = 0
+    movesDone: i64 = 0
+end
+
+function Towers.constructor(self)
+    self.piles = {}
 end
 
 --- @raises string when a disk would sit on a smaller one
-function Towers.pushDisk(self, disk: TowersDisk, pile: integer): nil
+function Towers.pushDisk(self, disk: TowersDisk, pile: i64): nil
     local top = self.piles[pile]
     if top ~= nil and disk.size >= top.size then
         error("Cannot put a big disk on a smaller one")
@@ -36,7 +40,7 @@ function Towers.pushDisk(self, disk: TowersDisk, pile: integer): nil
 end
 
 --- @raises string when the pile is empty
-function Towers.popDiskFrom(self, pile: integer): TowersDisk
+function Towers.popDiskFrom(self, pile: i64): TowersDisk
     local top = self.piles[pile]
     if top == nil then
         error("Attempting to remove a disk from an empty pile")
@@ -47,40 +51,40 @@ function Towers.popDiskFrom(self, pile: integer): TowersDisk
     return top
 end
 
-function Towers.moveTopDisk(self, fromPile: integer, toPile: integer): nil
+function Towers.moveTopDisk(self, fromPile: i64, toPile: i64): nil
     self:pushDisk(self:popDiskFrom(fromPile), toPile)
     self.movesDone += 1
 end
 
-function Towers.buildTowerAt(self, pile: integer, disks: integer): nil
+function Towers.buildTowerAt(self, pile: i64, disks: i64): nil
     for i = disks, 1, -1 do
         self:pushDisk(TowersDisk(size = i, next = nil), pile)
     end
 end
 
-function Towers.moveDisks(self, disks: integer, fromPile: integer, toPile: integer): nil
+function Towers.moveDisks(self, disks: i64, fromPile: i64, toPile: i64): nil
     if disks == 1 then
         self:moveTopDisk(fromPile, toPile)
     else
-        local otherPile = (6 - fromPile) - toPile
+        local otherPile = (3 - fromPile) - toPile
         self:moveDisks(disks - 1, fromPile, otherPile)
         self:moveTopDisk(fromPile, toPile)
         self:moveDisks(disks - 1, otherPile, toPile)
     end
 end
 
-function Towers.benchmark(self): integer
-    self.piles = table.new(3, 0)
-    self:buildTowerAt(1, 13)
+function Towers.benchmark(self): i64
+    self.piles = {nil, nil, nil}
+    self:buildTowerAt(0, 13)
     self.movesDone = 0
-    self:moveDisks(13, 1, 2)
+    self:moveDisks(13, 0, 1)
 
     return self.movesDone
 end
 
-function Towers.verifyResult(self, result: integer): boolean
+function Towers.verifyResult(self, result: i64): boolean
     local piles = self.piles
-    local middle = piles[2]
+    local middle = piles[1]
 
-    return result == 8191 and piles[1] == nil and middle ~= nil and middle:pileSize() == 13 and piles[3] == nil
+    return result == 8191 and piles[0] == nil and middle ~= nil and middle:pileSize() == 13 and piles[2] == nil
 end

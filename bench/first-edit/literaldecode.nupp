@@ -1,0 +1,86 @@
+-- Verify every decoded byte from the production packed-literal reader.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.sourcetokens
+import compiler.edit.task
+import compiler.edit.tokenarena
+import compiler.edit.workspace
+import tests.compiler.ir.sourcetokencases
+
+const ROOT = "compiler.edit.scanrows"
+const ENTRY = ROOT .. ".unpackLiteral"
+const SAMPLE = [["" "é\0x" "\xC3\xA9\0x" "12345678" "123456789" "abcdefghijklmno" "\u{1F600}tailxyz"]]
+
+local record Literal
+    ref: integer
+    expected: string
+end
+
+local function fixtures(): ({integer}, integer, {Literal})
+    local prefix: integer = 1
+    local words: {integer} = {123}
+    local count = sourcetokens.scan(SAMPLE, words)
+    assert(count == 7)
+    local trailer = prefix + count * 4
+    local clean = tokenarena.new(SAMPLE)
+    local probes: {Literal} = {}
+    local i: integer = 1
+    while i <= count do
+        local _, _, decoded = tokenarena.read(clean, i)
+        local base = prefix + (i - 1) * 4
+        probes[i] = Literal(ref = words[base + 4], expected = assert(decoded))
+        i += 1
+    end
+    assert(probes[2].ref == probes[3].ref)
+
+    return words, trailer, probes
+end
+
+local function run(target: native.Target, base: string, words: {integer}, trailer: integer, cases: {Literal}): nil
+    local work = workspace.open(ROOT, target, 1)
+    local files = realmodules.capture(ROOT)
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local elapsed = os.monotonic() - start
+    local size: integer = 0
+    for _, entry in ipairs(revision.entries) do
+        if entry.name == ENTRY then
+            size = #entry.code
+        end
+    end
+    assert(size > 0)
+    for i, case in ipairs(cases) do
+        local data = case.expected
+        local probe: macho.Probe = {
+            name = ENTRY,
+            x = 0,
+            y = trailer,
+            z = case.ref,
+            xs = words,
+            arrayResult = "u8",
+            mode = "finish",
+            report = true
+        }
+        local expected = arrayprobes.record(#data, task.DONE, 0) .. packedfields.wide(data:byte(1) or 0)
+        if #data > 0 then
+            probe.reportSize = #data
+            expected ..= data .. string.rep("\0", (8 - #data % 8) % 8)
+        end
+        local image = link.update(base .. "_" .. tostring(i), revision, {probe}, nil)
+        assert(arrayprobes.capture({image.path}) == expected, target .. " literal " .. tostring(i))
+    end
+    workspace.close(work)
+    print(string.format("%s: unpackLiteral %d bytes, cold refresh %.2f ms", target, size, elapsed))
+end
+
+sourcetokencases.adoption()
+local words, trailer, cases = fixtures()
+local scratch = assert(os.mktempdir("literaldecode", nil, ".nupp"))
+local base = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+run("arm64", base .. "/arm64", words, trailer, cases)
+run("x86_64", base .. "/x86_64", words, trailer, cases)
+scratch:close()

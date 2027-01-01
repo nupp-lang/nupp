@@ -3,6 +3,7 @@
 -- whose result is unused. A prior successful check may supply its value.
 import compiler.edit.budgetfactory
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.workbudget
 import compiler.edit.egraph
 import compiler.edit.arithmetic
@@ -12,7 +13,12 @@ import compiler.edit.limits
 import compiler.edit.rows
 
 local type Values = {[integer]: integer}
-local type Choices = {[integer]: egraph.Node}
+local type Node = {
+    kind: integer,
+    x: integer,
+    y: integer
+}
+local type Choices = {[integer]: Node}
 
 local function scalar(kind: integer): boolean
     return kind == ir.CONSTANT or kind >= arithmetic.ADD and kind <= arithmetic.MUL
@@ -20,26 +26,27 @@ end
 
 -- Children must already be available. Reuse costs nothing. A literal
 -- needs no checked operation. A checked double favors add over multiply.
-local function best(g: egraph.Graph, id: integer, available: Values): egraph.Node?
+local function best(g: egraph.Graph, id: integer, available: Values, budget: workbudget.Budget): Node?
     local existing = available[id]
     if existing ~= nil then
         return {kind = egraph.INPUT, x = existing, y = 0}
     end
-    local value = g.values[id]
-    if value ~= nil then
-        return {kind = egraph.LITERAL, x = value, y = 0}
+    local slot = egraph.slot(g, id)
+    if slot > 0 then
+        return {kind = egraph.LITERAL, x = g.values[slot], y = 0}
     end
-    local chosen: egraph.Node? = nil
+    local chosen: Node? = nil
     local cost = 4
-    for node, n in ipairs(g.nodes) do
-        if not cons.charge(g.unique.budget) then
+    for node = 1, #g.parents do
+        if not cons.charge(budget) then
             return nil
         end
-        if n.kind > egraph.LITERAL and egraph.root(g, node) == id then
-            local left, right = available[n.x], available[n.y]
-            local price = n.kind == arithmetic.MUL and 3 or 1
+        local kind = egraph.kind(g, node)
+        if kind > egraph.LITERAL and egraph.root(g, node) == id then
+            local left, right = available[egraph.left(g, node)], available[egraph.right(g, node)]
+            local price = kind == arithmetic.MUL and 3 or 1
             if left ~= nil and right ~= nil and price < cost then
-                chosen, cost = {kind = n.kind, x = left, y = right}, price
+                chosen, cost = {kind = kind, x = left, y = right}, price
             end
         end
     end
@@ -54,7 +61,8 @@ local function region(
     collide: boolean,
     choices: Choices
 ): integer?
-    local g = egraph.new(budget, collide)
+    local g = egraph.new()
+    local unique = indexfactory.new(budget, collide)
     local classes: Values, available: Values = {}, {}
 
     local function operand(id: integer): integer?
@@ -62,10 +70,11 @@ local function region(
         if known then
             return known
         end
-        local leaf = egraph.input(g, id)
-        if leaf ~= nil then
-            classes[id] = leaf
+        local leaf = egraph.input(g, unique, id)
+        if leaf == 0 then
+            return nil
         end
+        classes[id] = leaf
 
         return leaf
     end
@@ -73,9 +82,9 @@ local function region(
     local last = first
     while last <= #b.operations and scalar(b.operations[last].kind) do
         local op = b.operations[last]
-        local id: integer? = nil
+        local id: integer
         if op.kind == ir.CONSTANT then
-            id = egraph.literal(g, b.numbers[last])
+            id = egraph.literal(g, unique, b.numbers[last])
         else
             local x = operand(op.x)
             if x == nil then
@@ -85,26 +94,26 @@ local function region(
             if y == nil then
                 return nil
             end
-            id = egraph.apply(g, op.kind, x, y)
+            id = egraph.apply(g, unique, op.kind, x, y)
         end
-        if id == nil then
+        if id == 0 then
             return nil
         end
         classes[op.result] = id
         last += 1
     end
-    if not egraph.saturate(g) then
+    if egraph.saturate(g, unique, 64) == 0 then
         return nil
     end
-    for id, n in ipairs(g.nodes) do
-        if n.kind == egraph.INPUT then
-            available[egraph.root(g, id)] = n.x
+    for id = 1, #g.parents do
+        if egraph.kind(g, id) == egraph.INPUT then
+            available[egraph.root(g, id)] = egraph.left(g, id)
         end
     end
     for i = first, last - 1 do
         local result = b.operations[i].result
         local id = egraph.root(g, assert(classes[result]))
-        local choice = best(g, id, available)
+        local choice = best(g, id, available, budget)
         if not choice then
             return nil
         end

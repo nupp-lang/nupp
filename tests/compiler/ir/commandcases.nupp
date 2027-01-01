@@ -4,6 +4,7 @@ import compiler.edit.binary
 import compiler.edit.bounds
 import compiler.edit.callabi
 import compiler.edit.control
+import compiler.edit.entrycommand
 import compiler.edit.evaluator
 import compiler.edit.fieldreader
 import compiler.edit.ir
@@ -12,7 +13,9 @@ import compiler.edit.packedfields
 import compiler.edit.signaturecommand
 import compiler.edit.sourcegraph
 import tests.compiler.ir.boundscheck
+import tests.compiler.ir.instructiongraphs
 
+export const MAIN = "compiler.edit.entrycommand"
 export const ROOT = "compiler.edit.signaturecommand"
 export const ENTRY = ROOT .. ".locate"
 export const PAGE = ROOT .. ".pageSize"
@@ -34,11 +37,17 @@ end
 
 local type Graphs = {[string]: control.Graph}
 
-local function check(graphs: Graphs, sample: Case): nil
+local function octets(input: string): {integer}
     local data: {integer} = {}
-    for i = 1, #sample.data do
-        data[i] = assert(sample.data:byte(i))
+    for i = 1, #input do
+        data[i] = assert(input:byte(i))
     end
+
+    return data
+end
+
+local function check(graphs: Graphs, sample: Case): nil
+    local data = octets(sample.data)
     local first, size, site = evaluator.evaluatePair(
         assert(graphs[ENTRY]),
         data,
@@ -76,6 +85,54 @@ export function cases(): {Case}
         {data = header(2, 32) .. signature(64, 4) .. signature(64, 4) .. PAYLOAD, offset = 0, size = 0},
         {data = header(1, 16) .. signature(48, 0xffffffff) .. PAYLOAD, offset = 0, size = 0}
     }
+end
+
+local function main(at: integer, high: integer): string
+    return packedfields.words({0x80000028, 24, at, high, 0, 0})
+end
+
+export type Entry = {
+    data: string,
+    offset: integer,
+    start: integer?
+}
+
+export function entries(): {Entry}
+    local command = main(56, 0)
+    local image = header(1, 24) .. command .. PAYLOAD
+    local object = image:sub(1, 12) .. packedfields.word(1) .. image:sub(17)
+    local wrongSize = packedfields.words({0x80000028, 16, 48, 0})
+    local broken = packedfields.words({0x1b, 0})
+
+    return {
+        {data = image, offset = 0, start = 56},
+        {data = "abc" .. image, offset = 3, start = 59},
+        {data = header(2, 48) .. OTHER .. main(83, 0) .. PAYLOAD, offset = 0, start = 83},
+        {data = header(2, 48) .. main(80, 0) .. OTHER .. PAYLOAD, offset = 0, start = 80},
+        {data = image, offset = math.mininteger},
+        {data = image, offset = math.maxinteger},
+        {data = object, offset = 0},
+        {data = header(1, 24) .. OTHER .. PAYLOAD, offset = 0},
+        {data = header(1, 16) .. wrongSize .. PAYLOAD, offset = 0},
+        {data = header(2, 48) .. main(80, 0) .. main(81, 0) .. PAYLOAD, offset = 0},
+        {data = header(2, 32) .. main(64, 0) .. broken .. PAYLOAD, offset = 0},
+        {data = header(1, 24) .. main(55, 0) .. PAYLOAD, offset = 0},
+        {data = header(1, 24) .. main(60, 0) .. PAYLOAD, offset = 0},
+        {data = header(1, 24) .. main(56, 1) .. PAYLOAD, offset = 0},
+        {data = header(1, 24) .. main(56, 0xffffffff) .. PAYLOAD, offset = 0}
+    }
+end
+
+export function entry(): nil
+    local graphs = instructiongraphs.lower(MAIN, realmodules.capture(MAIN))
+    local graph = assert(graphs[MAIN .. ".locate"])
+    for _, sample in ipairs(entries()) do
+        local data = octets(sample.data)
+        local expected = sample.start or -1
+        assert(entrycommand.locate(sample.data, sample.offset) == expected)
+        local value, site = evaluator.evaluate(graph, 0, 0, unexpected, {data}, graphs, sample.offset)
+        assert(site == 0 and value == expected)
+    end
 end
 
 local function malformed(samples: {Case}): nil
@@ -173,10 +230,7 @@ end
 local function checkLayout(original: Graphs, reduced: Graphs): nil
     local function verify(data: string, start: integer, expected: integer): nil
         assert(signaturecommand.pageSize(data, start) == expected)
-        local bytes: {integer} = {}
-        for i = 1, #data do
-            bytes[i] = assert(data:byte(i))
-        end
+        local bytes = octets(data)
         for _, graphs in ipairs({original, reduced}) do
             local value, site = evaluator.evaluate(assert(graphs[PAGE]), 0, 0, unexpected, {bytes}, graphs, start)
             assert(site == 0 and value == expected)

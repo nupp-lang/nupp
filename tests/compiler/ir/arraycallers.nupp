@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -125,7 +126,9 @@ end]]
 
     for _, call in ipairs({"local data = helper.empty(1)", "local data: Array<i64> = helper.empty()"}) do
         local bad = "import helper\nexport function bad(): Array<i64>\n    " .. call .. "\n    return data\nend"
-        assert(not pcall(workspace.edit, work, root, bad), call)
+        assert.raises(function()
+            workspace.edit(work, root, bad)
+        end)
         assert(work.current == baseline)
     end
     workspace.close(work)
@@ -210,7 +213,9 @@ end]]
     assert(packed.boolResult and packed.byteMask == 1)
     assert(evaluator.evaluate(packed, 0, 255, unreachable, {{255}}) == 1)
     assert(evaluator.evaluate(packed, 0, 255, unreachable, {{0}}) == 0)
-    assert(not pcall(evaluator.evaluate, packed, 0, 256, unreachable, {{256}}))
+    assert.raises(function()
+        evaluator.evaluate(packed, 0, 256, unreachable, {{256}})
+    end)
 
     local edited = model:gsub("Array<i64>", "Array<u8>")
     local changed = assert(workspace.edit(work, "model", edited))
@@ -250,7 +255,9 @@ export function bad(xs: Maybe): boolean
     return false
 end]]
     }) do
-        assert(not pcall(workspace.edit, work, root, bad), bad)
+        assert.raises(function()
+            workspace.edit(work, root, bad)
+        end)
         assert(work.current == restored)
     end
     workspace.close(work)
@@ -306,7 +313,9 @@ export function adoption(): nil
         "local data: Array<i64> = maker.scalar(x)"
     }) do
         local bad = "import maker\nexport function bad(x: i64): i64\n    " .. initialize .. "\n    return #data\nend"
-        assert(not pcall(workspace.edit, work, ROOT, bad), initialize)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == original)
     end
     workspace.close(work)

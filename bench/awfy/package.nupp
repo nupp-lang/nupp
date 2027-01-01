@@ -2,7 +2,7 @@
 -- beside the other languages'. `nupp build` writes the harness to
 -- build/nupp/awfy, and `nupp test` checks each benchmark's answer.
 return Manifest(
-    edition = 1,
+    edition = 2,
     include = {"nupp"},
     build = {
         default = "awfy",

@@ -1,0 +1,48 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.egraphcases
+
+export function run(target: native.Target): nil
+    local work = workspace.open(egraphcases.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, egraphcases.sources()))
+    local path = ".nupp/egraph_" .. target
+    local empty: macho.Probe = {
+        name = egraphcases.EMPTY,
+        x = 17,
+        y = 0,
+        mode = "finish",
+        report = true,
+        countFrees = true
+    }
+    local image = link.update(path .. "_empty", revision, {empty}, nil)
+    link.verify(image)
+    arrayprobes.launch(image.path, arrayprobes.record(17, task.DONE, 0, 1))
+    for i, case in ipairs(egraphcases.cases()) do
+        local probe: macho.Probe = {
+            name = egraphcases.FOLD,
+            x = 0,
+            y = 0,
+            z = case.kind,
+            w = case.x,
+            fifth = case.y,
+            recordX = {0, 0, 0, 0, 0},
+            recordY = {0, 0, 0, 1, 0},
+            childrenY = {[5] = {case.budget}},
+            arraysX = {[1] = {}, [2] = {}, [3] = {}, [4] = {}},
+            arraysY = {[1] = {}, [2] = {}},
+            mode = "finish",
+            report = true
+        }
+        local exe = link.update(path .. "_" .. tostring(i), revision, {probe}, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, arrayprobes.record(case.result, task.DONE, 0))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

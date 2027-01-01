@@ -1,0 +1,195 @@
+import assert
+import bench.realmodules
+import compiler.edit.evaluator
+import compiler.edit.machinput
+import compiler.edit.machobject
+import compiler.edit.native
+import compiler.edit.objectheader
+import compiler.edit.objectrows
+import compiler.edit.storage
+import tests.compiler.ir.instructiongraphs
+
+export const OBJECT = "compiler.edit.machobject"
+export const TEXT = "\0\xff" .. string.rep("a", 38)
+export const HEADER = "compiler.edit.objectheader"
+export const ROWS = "compiler.edit.objectrows"
+
+-- Freeze the two layouts used by the original writer. The text is
+-- 40 bytes, the entry starts at 8 and all three imports have callers.
+export function header(target: native.Target): {integer}
+    return {target == "arm64" and 1 or 0, 40, 3, 3, 33}
+end
+
+export function rows(): {integer}
+    return {40, 8, 3, 28, 3, 17, 1, 0, 2, 7, 16, 22}
+end
+
+export function expectedHeader(target: native.Target): string
+    local cpu = target == "arm64" and "cffaedfe0c00000100000000" or "cffaedfe0700000103000000"
+    return instructiongraphs.decode(
+        cpu
+        .. "0100000004000000180100000000000000000000190000009800000000000000"
+        .. "0000000000000000000000000000000000000000280000000000000038010000"
+        .. "000000002800000000000000070000000700000001000000000000005f5f7465"
+        .. "7874000000000000000000005f5f544558540000000000000000000000000000"
+        .. "0000000028000000000000003801000003000000600100000300000000040080"
+        .. "00000000000000000000000032000000180000000100000000000d0000000d00"
+        .. "0000000002000000180000007801000004000000b8010000210000000b000000"
+        .. "5000000000000000000000000000000001000000010000000300000000000000"
+        .. "0000000000000000000000000000000000000000000000000000000000000000"
+        .. "000000000000000000000000"
+    )
+end
+
+export function expectedRows(): string
+    return instructiongraphs.decode(
+        "1c0000000300002d110000000100002d000000000200002d010000000f010000"
+        .. "0800000000000000070000000100000000000000000000001000000001000000"
+        .. "000000000000000016000000010000000000000000000000"
+    )
+end
+
+export function metadata(target: native.Target): {integer}
+    return {
+        target == "arm64" and 1 or 0,
+        8,
+        3,
+        3,
+        28,
+        3,
+        17,
+        1,
+        0,
+        2,
+        8,
+        95,
+        114,
+        101,
+        97,
+        108,
+        108,
+        111,
+        99,
+        5,
+        95,
+        102,
+        114,
+        101,
+        101,
+        10,
+        95,
+        67,
+        67,
+        95,
+        83,
+        72,
+        65,
+        50,
+        53,
+        54
+    }
+end
+
+export function expectedObject(target: native.Target): string
+    return expectedHeader(target) .. TEXT .. expectedRows() .. "\0_main\0_realloc\0_free\0_CC_SHA256\0"
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function check(root: string, values: {integer}, expected: string, invalid: {{integer}}): nil
+    local graphs = instructiongraphs.lower(root, realmodules.capture(root))
+    local graph = assert(graphs[root .. ".encode"])
+    local output, site = evaluator.evaluateArray(graph, 0, 0, unexpected, {values}, graphs)
+    assert(site == 0 and storage.pack(output) == expected)
+    for _, input in ipairs(invalid) do
+        local empty, failure = evaluator.evaluateArray(graph, 0, 0, unexpected, {input}, graphs)
+        assert(failure > 0 and #empty == 0)
+    end
+end
+
+local function verify(target: native.Target): nil
+    local layout = header(target)
+    local fields = expectedHeader(target)
+    assert(objectheader.encode(layout) == fields)
+    check(HEADER, layout, fields, {
+        {},
+        {2, 40, 3, 3, 33},
+        {0, 0, 0, 0, 7},
+        {1, 0xffffffff, 0, 0, 7},
+        {1, 1, 0, 0x1000000, 7}
+    })
+    local imports = {"_realloc", "_free", "_CC_SHA256"}
+    local calls: {machinput.Call} = {{at = 28, symbol = 3}, {at = 17, symbol = 1}, {at = 0, symbol = 2}}
+    local object = machinput.write(target == "arm64", TEXT, 8, imports, calls)
+    assert(object == expectedObject(target))
+    local graphs = instructiongraphs.lower(OBJECT, realmodules.capture(OBJECT))
+    local graph = assert(graphs[OBJECT .. ".write"])
+    local data: {integer} = {}
+    for i = 1, #TEXT do
+        data[i] = assert(TEXT:byte(i))
+    end
+    local values = metadata(target)
+    local output, site = evaluator.evaluateArray(graph, 0, 0, unexpected, {data, values}, graphs)
+    assert(site == 0 and storage.pack(output) == object)
+    -- Compare the translated join with the seed's exact expression at
+    -- both sides of the seed's packing boundary. Include non-UTF-8 names.
+    for _, size in ipairs({1, 31, 255, 256, 257, 1025}) do
+        local input: {integer} = {}
+        for i = 1, size do
+            input[i] = (i - 1) % 256
+        end
+        local text = storage.pack(input)
+        local layout = {values[1], size - 1, 0, 1, 2, 95, 255}
+        local expected = machobject.write(text, layout)
+        local actual, failure = evaluator.evaluateArray(graph, 0, 0, unexpected, {input, layout}, graphs)
+        assert(failure == 0 and storage.pack(actual) == expected)
+        assert(storage.pack(input) == text and expected:sub(313, 312 + size) == text)
+    end
+    for _, invalid in ipairs({
+        {},
+        {1, 0, -1, 0},
+        {1, 0, 1, 0},
+        {1, 0, 0, 0, 1},
+        {1, 0, 0, 1},
+        {1, 0, 0, 1, 0},
+        {1, 0, 0, 1, 2, 97},
+        {1, 0, 0, 1, 1, 0},
+        {1, 0, 0, 1, 1, 256}
+    }) do
+        local empty, failure = evaluator.evaluateArray(graph, 0, 0, unexpected, {data, invalid}, graphs)
+        assert(failure > 0 and #empty == 0)
+    end
+    for _, args in ipairs({{data}, {data, data}, {{256}, values}}) do
+        assert.raises(function()
+            evaluator.evaluateArray(graph, 0, 0, unexpected, args, graphs)
+        end)
+    end
+    assert.raises(function()
+        machinput.write(target == "arm64", TEXT, 8, {"a\0b"}, {})
+    end)
+    local leaf = machinput.write(target == "arm64", "ABCD", 0, {}, {})
+    assert(
+        #leaf == 339
+        and leaf:sub(313) == "ABCD" .. instructiongraphs.decode("010000000f0100000000000000000000") .. "\0_main\0"
+    )
+end
+
+export function adoption(): nil
+    verify("arm64")
+    verify("x86_64")
+    assert(objectrows.encode(rows()) == expectedRows())
+    check(ROWS, rows(), expectedRows(), {
+        {},
+        {40, 40, 0},
+        {40, 0, 1},
+        {40, 0, 0, 1},
+        {40, 0, 1, 37, 1, 7},
+        {40, 0, 1, 0, 0, 7},
+        {40, 0, 1, 0, 2, 7},
+        {40, 0, 1, 0, 1, 0, 1, 7},
+        {40, 0, 1, 0, 1, 4, 1, 7},
+        {40, 0, 1, 6}
+    })
+end

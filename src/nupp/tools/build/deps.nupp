@@ -6,6 +6,7 @@ to the checker as a typed module so that calling into it is checked like
 anything else. What a provider hands back is a shared library and a binding,
 with a fingerprint that says whether any of it changed.
 ]]
+import compiler.filepath
 import nupp.compiler.hash
 import serde.json
 import nupp.compiler.process
@@ -21,8 +22,8 @@ import nupp.compiler.targetlayout
 import nupp.tools.build.manifest.{Config, Dependency, Target}
 import nupp.internal.loading
 
-local normalize, join = fs.normalize, fs.join
-local dirname, basename = fs.dirname, fs.basename
+local normalize, join = filepath.normalize, filepath.join
+local dirname, basename = filepath.dirname, filepath.basename
 local readFile, writeFile = fs.readFile, fs.writeFile
 local exists, mkdir = fs.exists, fs.mkdir
 local listFiles = fs.listFiles

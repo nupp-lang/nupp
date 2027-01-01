@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.source
 import compiler.edit.native
 import compiler.edit.rows
@@ -181,11 +182,10 @@ local function exercise(target: native.Target): nil
     end
 
     if os.getenv("REOPEN") then
-        local reads = store.withMapped(path .. ".cache", function(restored: store.Cache): nil
-            cache = restored
-            step("open", original, 0)
-            step("repeat", edited, 0)
-        end)
+        local restored, reads = store.mapped(path .. ".cache")
+        cache = restored
+        step("open", original, 0)
+        step("repeat", edited, 0)
         print("reopened", reads.mapped, reads.touched, reads.copied, reads.decoded)
         assert(reads.mapped > 0)
         return
@@ -209,12 +209,13 @@ local function exercise(target: native.Target): nil
     link.publish(path .. ".cache", saved)
     local exe = assert(prior)
     link.publish(path, exe.contents:sub(1, -2))
-    assert(not pcall(link.verify, exe))
-    link.publish(path .. ".bad", saved:sub(1, -2))
-    store.withMapped(path .. ".bad", function(bad: store.Cache): nil
-        local rebuilt = session.compile(original, target, bad, nil, true)
-        assert(#rebuilt.checked == 4)
+    assert.raises(function()
+        link.verify(exe)
     end)
+    link.publish(path .. ".bad", saved:sub(1, -2))
+    local bad = store.mapped(path .. ".bad")
+    local rebuilt = session.compile(original, target, bad, nil, true)
+    assert(#rebuilt.checked == 4)
     local join = [[export function join(x: i64, y: i64): i64
         if x < 0 then
             if x == 0 then return 8 else return 9 end

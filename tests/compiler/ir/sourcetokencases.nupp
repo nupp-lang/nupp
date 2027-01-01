@@ -1,0 +1,180 @@
+import assert
+import compiler.edit.scanrows
+import bench.realmodules
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.sourcetokens
+import compiler.edit.tokenarena
+import compiler.edit.tokenrows
+
+export const ROOT = "compiler.edit.sourcetokens"
+export const ENTRY = ROOT .. ".read"
+
+local function compare(text: string): nil
+    local arena = tokenarena.new(text)
+    local rows: {integer} = {99}
+    local result = sourcetokens.scan(text, rows)
+    assert(rows[1] == 99)
+    local imported = result >= 0 and tokenarena.fromScan(text, rows, 1, result) or nil
+    local refs: {[string]: integer} = {}
+    local nextRef: integer = 1
+    local i: integer = 1
+    while true do
+        tokenarena.read(arena, i)
+        local kind = arena.rows.kinds[i]
+        if kind >= tokenrows.EOF then
+            if kind == tokenrows.EOF then
+                assert(result == i - 1 and #rows == result * 4 + nextRef)
+                assert(imported and imported.rows.kinds[i] == tokenrows.EOF)
+            else
+                assert(#rows == 1 + (i - 1) * 4)
+                assert(result == -1 - arena.rows.starts[i])
+            end
+            return
+        end
+        local base = (i - 1) * 4 + 1
+        assert(rows[base + 1] == kind)
+        assert(rows[base + 2] == arena.rows.starts[i])
+        assert(rows[base + 3] == arena.rows.stops[i])
+        if kind == tokenrows.QUOTED then
+            local value = assert(arena.literals[i])
+            if not refs[value] then
+                refs[value] = nextRef
+                nextRef += 1 + ((#value + 7) >> 3)
+            end
+            assert(rows[base + 4] == refs[value])
+        else
+            assert(rows[base + 4] == arena.rows.nameIds[i])
+        end
+        if imported then
+            local token, at, literal, stop = tokenarena.read(imported, i)
+            local expected, first, decoded, last = tokenarena.read(arena, i)
+            assert(token == expected and at == first and stop == last and literal == decoded)
+        end
+        i += 1
+    end
+end
+
+local function parse(): nil
+    local text = [[export const A: string = "a\0b"
+export const B: string = "\x61\0b"
+export function value(x: i64): i64
+    return x + 1
+end]]
+    local rows: {integer} = {99}
+    local count = sourcetokens.scan(text, rows)
+    local parsed = source.parseScanned(text, rows, 1, count)
+    assert(parsed.constants[1].value.literal == "a\0b")
+    assert(parsed.constants[2].value.literal == parsed.constants[1].value.literal)
+    assert(parsed.functions[1].name == "value")
+    local edited = text:gsub("x %+ 1", "x + 2")
+    local updated = source.parseModule(edited, parsed)
+    assert(updated.arena.reused > 0 and updated.constants[2].value.literal == "a\0b")
+    assert(updated.functions[1].text:find("x + 2", 1, true))
+end
+
+local function cursor(): nil
+    local rows: {integer} = {99}
+    local count = sourcetokens.scan([["abc" ""]], rows)
+    assert(count == 2)
+    local eof, trailer = scanrows.locate(rows, 1, count, 200)
+    assert(eof == tokenrows.EOF and trailer == 9)
+    local kind, base = scanrows.locate(rows, 1, count, 2)
+    assert(kind == tokenrows.QUOTED and base == 5)
+    local start, stop = scanrows.range(rows, base, 8)
+    assert(start == 6 and stop == 8)
+    local at, size = scanrows.literal(rows, trailer, rows[base + 4])
+    assert(at == #rows and size == 0)
+    assert.raises(function()
+        scanrows.locate(rows, 1, count, 0)
+    end)
+    assert.raises(function()
+        scanrows.locate(rows, 1, count + 1, 1)
+    end)
+    assert.raises(function()
+        scanrows.range(rows, base, 7)
+    end)
+    assert.raises(function()
+        scanrows.literal(rows, trailer, 0)
+    end)
+    rows[#rows] = 1
+    assert.raises(function()
+        tokenarena.fromScan([["abc" ""]], rows, 1, count)
+    end)
+end
+
+local function dependencies(): nil
+    local text = [[-- import ignored
+import alpha -- comment
+    .beta
+import gamma
+export const broken: i64 = ]]
+    local imports = source.dependencies(text)
+    assert(#imports == 2 and imports[1].path == "alpha.beta" and imports[2].path == "gamma")
+    assert(imports[1].alias.at == text:find("beta", 1, true))
+    assert.raises(function()
+        source.parseModule(text)
+    end)
+    assert.raises(
+        function()
+            source.dependencies("import alpha.beta import gamma.beta")
+        end,
+        "duplicate import name beta"
+    )
+end
+
+export function adoption(): nil
+    dependencies()
+    cursor()
+    parse()
+    for _, text in ipairs({
+        "",
+        "   ",
+        " --note\n export const n=7",
+        "a --[[unfinished",
+        [[a "" "name" "é" "a\"b" "\u{1F600}" + 10]],
+        [["\xC3\xA9" "\xff" after]],
+        [["\xff\q"]],
+        [["\u{d800}"]],
+        [["abc\]],
+        "a \"line\nb\"",
+        [["" "a" "\x61" "é" "\xC3\xA9" "12345678" "123456789" "\0" "c" "d" "e" "f" "g" "a" "" -- end]],
+        [["éééé" "\u{1F600}word!" "a\0b" "a\0b" "éééé"]],
+        [["valid" "valid" --[[unfinished]],
+        [[alpha "alpha" beta alpha + beta a alphabeta alpha]],
+        "x = 0xff << 1 -- end"
+    }) do
+        compare(text)
+    end
+    compare(realmodules.read("compiler.edit.lexeme"))
+
+    local declarations = modules.resolve(ROOT, realmodules.capture(ROOT))
+    local signatures: ir.Signatures = {}
+    for _, d in ipairs(declarations) do
+        signatures[d.name] = callabi.classify(d)
+    end
+    for _, d in ipairs(declarations) do
+        if d.name == ENTRY then
+            assert(signatures[d.name] == control.SPAN_WRITE)
+            local g = sourcegraph.lower(d, signatures)
+            control.verify(g, signatures)
+            local snapshot: integer? = nil
+            for i, op in ipairs(g.body.operations) do
+                if op.kind == flow.SPAN_PRODUCER then
+                    assert(g.body.names[i] == "compiler.edit.sourceinput.read")
+                    snapshot = g.body.numbers[i]
+                elseif op.kind == flow.SPAN_WRITE then
+                    assert(g.body.names[i] == ROOT .. ".scan")
+                    assert(snapshot ~= nil and g.body.numbers[i] == snapshot and op.y == 2)
+                    return
+                end
+            end
+        end
+    end
+    error("missing immutable source snapshot borrow")
+end

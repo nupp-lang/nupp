@@ -1,3 +1,5 @@
+import compiler.filepath
+
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -270,13 +272,13 @@ return marked.text
 ]],
     }
     for name, source in pairs(files) do
-        assert(fs.writeFile(fs.join(dir, name), source))
+        assert(fs.writeFile(filepath.join(dir, name), source))
     end
     local ok, problem = pcall(function()
         local cold = incremental.new(dir)
 
         local function checked(graph: any)
-            local result = graph.checkFile(fs.join(dir, "main.nupp"))
+            local result = graph.checkFile(filepath.join(dir, "main.nupp"))
             for _, diagnostic in ipairs(result.diags) do
                 assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
             end
@@ -289,10 +291,10 @@ return marked.text
         checked(restored)
         assert(restored.headerStore.stats.hits >= 2, "serialized module interfaces were read")
         restored.changeDocument(
-            fs.join(dir, "main.nupp"),
+            filepath.join(dir, "main.nupp"),
             files["main.nupp"]:gsub("const token: contract.Token", "const token: string")
         )
-        local rejected = restored.checkFile(fs.join(dir, "main.nupp"))
+        local rejected = restored.checkFile(filepath.join(dir, "main.nupp"))
         local found = false
         for _, diagnostic in ipairs(rejected.diags) do
             found = found or diagnostic.code == "NUPP2001"

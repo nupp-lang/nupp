@@ -4,7 +4,13 @@
 -- includes each idiomatic fixture's sources and runs them itself.
 return {
     -- No edition: the pinned compiler does not know the key.
-    include = {"src", "../../../awfy/nupp", "../../../benchmarks-game/nupp/src", "../frame/src", "../server/nupp/src",},
+    include = {
+        "gates/fixtures/fallbacks/src",
+        "awfy/nupp",
+        "benchmarks-game/nupp/src",
+        "gates/fixtures/frame/src",
+        "gates/fixtures/server/nupp/src"
+    },
     build = {
         default = "gateprofile",
         targets = {
@@ -12,8 +18,8 @@ return {
                 kind = "binary",
                 stub = "nupp",
                 entries = {"nupp.internal.gateprofile"},
-                outDir = "build",
-                output = "build/gateprofile"
+                outDir = "gates/fixtures/fallbacks/build",
+                output = "gates/fixtures/fallbacks/build/gateprofile"
             }
         }
     }

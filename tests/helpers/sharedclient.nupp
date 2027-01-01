@@ -3,11 +3,12 @@ The clients of the sharing pilot's server, and the one-shot answer they
 are held to. tests/helpers/sharedserver.nupp is the server.
 ]]
 
+import serde.json
+
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
 local lsp: any = loader("nupp.tools.lsp")
 local text: any = loader("nupp.tools.lsp.text")
-local json: any = loader("nupp.tools.lsp.wire").json
 local net: any = loader("nupp.runtime.provider.nativenet")
 local clock: any = loader("nupp.runtime.provider.wallclock")
 local served: any = loader("tests.helpers.sharedserver")

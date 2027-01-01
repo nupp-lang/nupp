@@ -18,6 +18,8 @@
 --
 -- ```nupp:fragment
 -- ```nupp:refused
+import compiler.filepath
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -64,7 +66,7 @@ local function listed(roots: any, suffixes: any): any
         for _, path in ipairs(fs.listFiles(ROOT .. "/" .. root)) do
             for _, suffix in ipairs(suffixes) do
                 if path:sub(-#suffix) == suffix then
-                    paths[#paths + 1] = path:sub(#fs.normalize(ROOT) + 2)
+                    paths[#paths + 1] = path:sub(#filepath.normalize(ROOT) + 2)
                     break
                 end
             end

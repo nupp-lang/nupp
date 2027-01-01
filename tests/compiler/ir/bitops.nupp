@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.allocation
 import compiler.edit.modules
@@ -150,7 +151,10 @@ function M.valueWords(): nil
     for i, op in ipairs(graph.body.operations) do
         if op.kind == bitwise.BAND then
             op.kind, graph.body.names[i] = bitwise.BOR, "|"
-            assert(not pcall(control.verify, graph, {}), "unmasked shift count")
+            -- Reject unmasked shift count.
+            assert.raises(function()
+                control.verify(graph, {})
+            end)
             return
         end
     end
@@ -160,19 +164,27 @@ end
 function M.invalidShiftsAndMetadata(): nil
     for _, shift in ipairs({" << ", " >> "}) do
         for _, count in ipairs({"-1", "64", "y"}) do
-            assert(not pcall(expression, "x" .. shift .. count))
+            assert.raises(function()
+                expression("x" .. shift .. count)
+            end)
         end
         local g = expression("x" .. shift .. "63")
         local ops = g.body.operations
         g.body.numbers[1] = 64
-        assert(not pcall(control.verify, g, {}))
+        assert.raises(function()
+            control.verify(g, {})
+        end)
         g.body.numbers[1] = 63
         ops[#ops - 1].y = 1
-        assert(not pcall(control.verify, g, {}))
+        assert.raises(function()
+            control.verify(g, {})
+        end)
     end
     local g = expression("x & y")
     g.body.names[1] = "|"
-    assert(not pcall(control.verify, g, {}))
+    assert.raises(function()
+        control.verify(g, {})
+    end)
 end
 
 local function checkTarget(target: native.Target): nil
@@ -238,7 +250,9 @@ local function buckets(d: source.Declaration): nil
     local hit, site = evaluator.evaluate(graph, math.maxinteger, math.maxinteger, unexpected, nil, nil, 3, 1)
     assert(hit == 0 and site == 0)
     for _, invalid in ipairs({-1, 2}) do
-        assert(not pcall(evaluator.evaluate, graph, 1, 2, unexpected, nil, nil, 3, invalid))
+        assert.raises(function()
+            evaluator.evaluate(graph, 1, 2, unexpected, nil, nil, 3, invalid)
+        end)
     end
     for _, body in ipairs({
         "if collide == 1 then return a end return b + c",
@@ -246,7 +260,9 @@ local function buckets(d: source.Declaration): nil
         "return collide + a"
     }) do
         local text = "export function bad(a: i64, b: i64, c: i64, collide: boolean): i64 " .. body .. " end"
-        assert(not pcall(session.compile, text, "arm64", store.new(), nil, true), body)
+        assert.raises(function()
+            session.compile(text, "arm64", store.new(), nil, true)
+        end)
     end
     local head = "local function flag(ok: boolean): i64 if ok then return 1 end return 0 end\n"
     local single = sourcegraph.lower(source.parse(head)[1])
@@ -255,7 +271,9 @@ local function buckets(d: source.Declaration): nil
     assert(evaluator.evaluate(single, 1, 0, unexpected) == 1)
     for _, misuse in ipairs({"local v = flag(n) return v", "return flag(n)"}) do
         local client = "export function client(n: i64): i64 " .. misuse .. " end"
-        assert(not pcall(session.compile, head .. client, "arm64", store.new(), nil, true), misuse)
+        assert.raises(function()
+            session.compile(head .. client, "arm64", store.new(), nil, true)
+        end)
     end
     local loop = sourcegraph.lower(
         source.parse(
@@ -272,7 +290,9 @@ local function buckets(d: source.Declaration): nil
     assert(evaluator.evaluate(loop, 1, 4, unexpected) == 0)
     local mask = graph.boolMask
     graph.boolMask = 1
-    assert(not pcall(control.verify, graph, {}))
+    assert.raises(function()
+        control.verify(graph, {})
+    end)
     graph.boolMask = mask
     for _, forced in ipairs({false, true}) do
         local zeros = indexfactory.new({left = 3}, forced)
@@ -367,7 +387,9 @@ function M.wideInputs(): nil
             assert(value == 0 and site == assert(d.text:find("assert(" .. condition .. ")", 1, true)))
         end
     end
-    assert(not pcall(evaluator.evaluate, g, 1, 2, unexpected))
+    assert.raises(function()
+        evaluator.evaluate(g, 1, 2, unexpected)
+    end)
     local four = sourcegraph.lower(
         source.parse(
             [[export function four(a: i64, b: i64, c: i64, d: i64): i64
@@ -378,7 +400,9 @@ function M.wideInputs(): nil
         )[1]
     )
     assert(evaluator.evaluate(four, 7, -1, unexpected, nil, nil, 10, 4) == -2)
-    assert(not pcall(evaluator.evaluate, four, 1, 2, unexpected, nil, nil, 3))
+    assert.raises(function()
+        evaluator.evaluate(four, 1, 2, unexpected, nil, nil, 3)
+    end)
     local unused = sourcegraph.lower(source.parse("export function f(a: i64, b: i64, c: i64): i64 return a + b end")[1])
     assert(evaluator.evaluate(unused, 2, 7, unexpected, nil, nil, 53) == 9)
     checkWide("arm64", unused)
@@ -391,13 +415,17 @@ function M.wideInputs(): nil
     local head = "local function selectValue(a: i64): i64 "
     local cache = store.new()
     local pure = session.compile(head .. "return a end\n" .. caller, "arm64", cache, nil, true)
-    assert(not pcall(session.compile, head .. "return a - 1 end\n" .. caller, "arm64", cache, pure, true))
+    assert.raises(function()
+        session.compile(head .. "return a - 1 end\n" .. caller, "arm64", cache, pure, true)
+    end)
     for _, bad in ipairs({
         "export function f(x: i64, y: i64, z: Array<i64>): i64 return #z end",
         "export function f(x: i64, y: i64, z: i64): i64 local a: Array<i64> = {x} return z end",
         "export function f(x: i64, y: i64, z: i64) yields () resumes (): i64 yield() return z end"
     }) do
-        assert(not pcall(session.compile, bad, "arm64", store.new(), nil, true))
+        assert.raises(function()
+            session.compile(bad, "arm64", store.new(), nil, true)
+        end)
     end
     checkWide("arm64", g)
     checkWide("x86_64", g)

@@ -251,6 +251,18 @@ return size("a") and not size(nil)
     assert.eq(conformance.run(source), true)
 end)
 
+conformance.case(
+    "language-core#conditions-loops-and-calls",
+    "an integer has no truth value",
+    function(): nil
+        conformance.refuses(
+            "local n: i64 = 1\nif n ~= 0 then\n    return 1\nend\nreturn 0\n",
+            "local n: i64 = 1\nif n then\n    return 1\nend\nreturn 0\n"
+        )
+    end,
+    {pending = "core-interpreter", edition = 2}
+)
+
 conformance.case("language-core#strings-and-bytes", "a string length counts its bytes", function(): nil
     assert.eq(conformance.run("local name = \"café\"\nreturn #name\n"), 5)
 end)

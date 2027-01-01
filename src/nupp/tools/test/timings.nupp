@@ -6,6 +6,7 @@ Nothing about a suite says in advance how long it takes, so the only honest
 estimate is what happened last time. A first run with no record is guessed evenly
 and slow; every one after it is planned from measurement.
 ]]
+import compiler.filepath
 import io.internal.files
 import nupp.compiler.fs
 import nupp.tools.test.json
@@ -294,7 +295,7 @@ export function remember(
             cases[suite] = measured
         end
     end
-    files.mkdir(fs.dirname(timings.path))
+    files.mkdir(filepath.dirname(timings.path))
     -- A record that cannot be written costs the next run its plan, not this one.
     fs.writeFile(timings.path, json.encode({suites = suites, cases = cases}) .. "\n")
 end

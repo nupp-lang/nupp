@@ -511,13 +511,31 @@ remains open.
 
 `for i in range(n) do` captures the bound once. The first value is zero
 and the last is `n - 1`. A nonpositive bound runs no iterations.
+`for i in range(first, stop) do` evaluates `first` and then `stop`,
+each once, and never produces `stop`. A third argument is the step. It
+is a nonzero integer literal for now. With a negative step the loop
+counts down and ends before `stop`. A step other than 1 or -1 ends the
+loop instead of trapping when the next value would pass the integer edge.
 `for i, value in xs do` captures the initial length of a word array
-and reads the element at each index. A private counter advances even
-if the body assigns to the local `i`. Neither binding escapes the body.
+and reads the element at each index. `for i, value in ipairs(xs) do`
+is the same loop. A private counter advances even if the body assigns
+to the local `i`. Neither binding escapes the body.
+
+`range` and `ipairs` are recognized in a loop header only. A parameter,
+local, function, constant or import with the same name takes the name
+away, and the header is then an error. Neither is a value yet, because
+the replacement has no function values, methods or inlining. The
+[language core](language-core.md#method-protocol) defines
+`for a, b in x` through `__iter` and `__next`. `range(...)` becomes a
+small struct with those two methods once they exist, and inlining
+`__next` must produce these same loops. The header rule must not accept
+a program that means something else under that definition.
 
 Both forms use the existing loop graph. Each element read first emits
 a bounds operation. The [tests](../../../../tests/compiler/ir/iteration.nupp)
 replay the proofs independently. The check disappears in the sum loop.
+They also compare each `range` and `ipairs` loop with the `while` loop
+a person would write: the two graphs must match operation for operation.
 Clearing the array on the first pass invalidates its length fact, so the
 next read traps at the loop header. The [binary field writer](../../../../src/compiler/edit/fieldwriter.nupp)
 uses the element form after capture discards the seed iterator wrapper.
@@ -978,7 +996,13 @@ fragment against a clean one-worker reference.
 ## Milestone 13. Signed page updates
 
 On Darwin the [development linker](../../../../src/compiler/edit/link.nupp)
-clones the live image to a private inode. Before writing, it compares the
+clones the live image to a private inode. The
+[stage-zero clone boundary](../../../../src/compiler/edit/seedclone.nupp)
+opens the source without waiting on a named pipe, checks that the
+descriptor refers to a regular file, and holds that descriptor and the
+staging directory through the Darwin clone call. APFS creates the staging
+entry exclusively, preserving any file or symlink already there. Before
+writing, the development linker compares the
 entire clone with the last published snapshot, including the bytes about
 to change. It sorts the changed slots and pads a shrinking function to
 erase its old tail. The [ad hoc signer](../../../../src/compiler/edit/adhoc.nupp)
@@ -1111,7 +1135,9 @@ two-byte instruction. It reaches a target from 126 bytes before the
 instruction to 129 bytes after its start. The
 [resolver](../../../../src/compiler/edit/native.nupp) uses its first
 layout if every edge fits. ARM64 branches, transfers to fixed slots
-and the digest stub already reserve their final widths.
+and the digest stub already reserve their final widths. While targets
+are unresolved, the emitters share one immutable placeholder per
+width. A patch replaces the whole part without mutating the placeholder.
 
 When a local branch needs more space, the resolver passes part widths
 and triples of source index, target index and long width to the
@@ -1287,6 +1313,65 @@ The root count remains 15 of 55 after migration. The literal parser's
 optional result parses, but its local bindings and byte operations still
 need lowering.
 
+### Checked integer folding
+
+A synchronous scalar graph can also return `i64?`. The frame holds
+the presence flag separately from the payload, so an absent result
+and a present zero survive the same return sequence. The verifier
+checks the tag and requires a zero payload on the absent edge.
+A caller expecting a plain integer still rejects the optional result.
+
+The [folder](../../../../src/compiler/edit/arithmetic.nupp) serves
+constant binding, the e-graph, bounds analysis and both evaluators.
+An overflow returns `nil`. A failed fold leaves the checked operation
+at its original source position. Emitters read the status values
+from the [ABI](../../../../src/compiler/edit/taskabi.nupp) directly.
+Neither the editor nor the linker needs to import the task interpreter.
+
+Addition and subtraction compare against the remaining range before
+computing the result. For multiplication, handle zero and one first.
+The minimum signed integer has no positive magnitude and every other
+factor overflows when multiplied by it. Order the remaining magnitudes
+as x ≥ y. If x ≥ 2³² and y ≥ 2³¹, the only product that can fit has
+opposite signs and magnitude exactly 2⁶³. Otherwise split x at bit 31
+and multiply each part by y. If y fits in 31 bits, either part times
+y fits in 63 bits. If y needs 32 bits, the high part of x is one.
+Check the high product before adding the carry from the low product.
+Only multiply the signed inputs after proving the result fits.
+
+The [scalar cases](../../../../tests/compiler/ir/optionalcases.nupp)
+compare both operand orders before and after bounds reduction.
+The [native probes](../../../../bench/first-edit/stringabi.nupp)
+exercise both targets, including the exact negative boundary and the
+first square above the positive limit.
+
+### Native equality saturation
+
+The [e-graph](../../../../src/compiler/edit/egraph.nupp) uses positive
+node IDs. Each row holds the operation, both ordered operands and a
+literal slot. Slot zero means the class has no known value. A separate
+array preserves all 64 bits of every literal, including zero and the
+minimum integer. The [extractor](../../../../src/compiler/edit/expressions.nupp)
+still visits nodes in source order and leaves a possibly failing operation
+at its original site.
+
+The graph and its [index](../../../../src/compiler/edit/interning.nupp)
+travel together as two borrowed records. Rebuilding clears the previous
+bucket heads, reuses storage and inserts each canonical key in order.
+A bucket collision still requires comparing the entire key. A merge
+during rebuilding can invalidate an earlier parent, so saturation needs
+a full round with no changes. Insertion returns zero on exhaustion.
+The caller discards partial choices.
+
+After capture, the module and its dependencies compile to 36 functions
+with 13,076 bytes of ARM64 code and 13,590 bytes of x64 code.
+The [direct cases](../../../../tests/compiler/ir/egraphcases.nupp)
+compare the interpreter's result and remaining budget with the host.
+The [signed probes](../../../../bench/first-edit/egraph.nupp) force
+collisions and check exhaustion, overflow and exact boundary products
+on both targets. A separate probe constructs an empty graph, reads its
+zero change flag and checks that the owner is released once.
+
 ### Constant map lookups
 
 The [bitwise classifier](../../../../src/compiler/edit/bitwise.nupp)
@@ -1414,6 +1499,13 @@ sees that store. Tests pass the same storage twice and also pass
 two distinct records. An overflow after a successful store preserves
 the first write. The [work budget](../../../../src/compiler/edit/workbudget.nupp)
 uses this path to decrement the remaining work.
+
+A synchronous helper can forward its two leading record arguments
+in parameter order, followed by up to three integers. The call key
+includes both nominal layouts. Changing just the second type invalidates
+the caller even if its field offsets stay the same. The checker rejects
+a child reference, an owned temporary or a swapped argument in either
+position. A live collection borrow must remain valid through the call.
 
 Synchronous graphs with three or four integer arguments keep the frame
 pointer in x2 or rdx. Extra inputs arrive in x3 and x4 on ARM64 and
@@ -1743,7 +1835,11 @@ the second scalar in x4 or r9. A failing nested call passes the
 original source position back through both frames.
 
 A development fragment can occupy several consecutive 1,024-byte
-slots. A sequential build emits each body in dependency order. After
+slots. The [session](../../../../src/compiler/edit/session.nupp)
+reads the stride directly from the shared [limits](../../../../src/compiler/edit/capacity.nupp).
+A workspace that only compiles fragments can skip loading the Mach-O
+writer and its runtime emitters. A sequential build emits each body in
+dependency order. After
 a cache hit or a new emission, the compiler advances the next address
 by the body's measured extent. Every callee already has its final address.
 This also applies to batches below the parallel dispatch threshold.
@@ -1757,11 +1853,14 @@ the reported error or its instruction width. The second placement
 checks that every code length stayed the same.
 
 The [native test](../../../../bench/first-edit/fragments.nupp) grows a
-static string between a checked reader and its caller, changes the
-string at the same size, then shrinks it. Each build matches fresh
-compilation. The same-size edit patches the changed range alone.
-The caller reaches the reader on both targets and reports the
-reader's assertion after the move.
+static string between a checked reader and its caller. It replaces
+the string at the same size, shortens it by eight bytes within the
+same two slots, then returns to the original single slot. Each build
+matches fresh compilation. While the slots stay fixed, the linker
+writes through the longer of the old and new bodies. The test checks
+that the shortened body ends in eight cleared bytes and that the
+previous snapshot still has the original data. The caller reaches
+the reader on both targets and reports its assertion after the move.
 
 ### Larger graphs and borrowed records
 
@@ -2005,10 +2104,39 @@ proof pass can remove it after a guard on the same field. A clear
 through a local alias invalidates that proof. A map's private backing
 array is never accessible as a word array.
 
+A [local record](../../../../tests/compiler/ir/arrayrecords.nupp)
+returned by a constructor can also lend its word arrays. The binder
+marks only the fields the caller uses. Right after construction, the
+caller saves a pointer to each of those descriptors in field order.
+Growth can change the data address. Each access reads it through the
+descriptor. The record remains the sole owner and releases the buffers
+on success and failure.
+
+The initial length is unknown. A successful push or a length guard can
+prove a later access safe. A clear or a call that may resize the array
+invalidates the old proof. The tests replay the proofs and compare the
+failure position with the bracket in the source.
+
+### Structured regions
+
+The [parser](../../../../src/compiler/edit/statements.nupp) reserves a
+[region row](../../../../src/compiler/edit/regionrows.nupp) before it
+descends into a loop or conditional. The row records three action
+positions. The header introduces the region. The alternate starts its
+second arm. The finish is the first action outside it. A loop has equal
+alternate and finish positions. In an `elseif` chain, each new header
+starts its parent's alternate arm and all the rows share one finish.
+
+Only declarations with structured regions allocate these columns.
+Binding can replace a predicate while retaining its row ID. Local map
+narrowing, the binder and graph lowering read the same boundaries.
+The [nested control test](../../../../tests/compiler/ir/postordercases.nupp)
+checks the columns and executes all three paths.
+
 ### Postorder syntax storage
 
 The [parser](../../../../src/compiler/edit/postorder.nupp) stores a token
-ordinal, child count and first subtree row in three parallel arrays.
+byte position, child count and first subtree row in three parallel arrays.
 Its constructor takes no arguments. It returns one allocation holding
 the record and its empty descriptors. Each array can grow independently.
 The [native probe](../../../../bench/first-edit/arrayrecords.nupp)
@@ -2116,6 +2244,81 @@ The times exclude source capture, linking and launch. Compiling roots
 separately produced 141 distinct code variants per target because call
 distances can differ. Neither count estimates the final compiler size.
 
+On `563ea7f4d`, the same driver found 125 roots. One compiled unchanged
+and 62 compiled after translation, including seven without bodies.
+The combined build selected 163 functions once each. The comparison
+covers a different set of inputs from the earlier experiment.
+
+| Target | Body bytes | Slot bytes | Bind | Compile |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 57,112 | 177,152 | 658 ms | 811 ms |
+| x64 | 59,620 | 179,200 | 682 ms | 813 ms |
+
+A later run on `0e9506e05` with the slot padding change, before
+removing the editor's writer import, found 136 roots. One compiled
+unchanged. After translation, 74 compiled and eight of those emitted
+no bodies. Together they produced 209 functions, totaling 84,760
+ARM64 bytes and 89,464 x64 bytes.
+
+To measure progress toward deleting the seed, match the editor and
+linker roots by module path against the earlier run. Of the 63 roots
+blocked on `563ea7f4d`, 61 still failed. The digest runtime compiled
+after translation and the seed padding module left the graph.
+All 62 previously accepted roots still compiled. Eleven of the
+twelve new roots compiled after translation. Both entry points
+remained blocked. Counting newly extracted helpers as previously
+blocked roots would overstate progress toward a self-hosted build.
+
+### Returning text in a record
+
+The [parser](../../../../src/compiler/edit/tokens.nupp) and the
+[binder](../../../../src/compiler/edit/declarationbinding.nupp) both use
+the [index operand constructor](../../../../src/compiler/edit/tokenvalue.nupp).
+The capture step translates the seed's table type to a nominal record
+and `integer` to `i64`. The function body stays the same.
+
+The current constructor takes one string and one integer and returns
+both in a two-field record. One allocation holds two field words, a
+four-word string descriptor and the UTF-8 bytes. The descriptor borrows
+the trailing bytes. Only the outer record owns memory. The input can
+change immediately after return. An empty string reads no input.
+The copy checks for overflow before adding the 48-byte header.
+
+A caller can borrow the record for a synchronous call. The callee can
+read the integer and the string's byte length. The signature identifies
+which slot contains the string, so exchanging the two fields changes
+the call contract. Neither a scalar write nor a mutable array borrow
+can expose the descriptor. The [signed client](../../../../bench/first-edit/recordtext.nupp)
+checks release counts on success and overflow, including after a layout
+edit. The overflow belongs to the addition in the reader.
+
+For strings of at least 32 bytes the encoder copies the final block
+first. The forward loop reads only complete blocks. Its last write
+can overlap the saved tail because both writes copy identical bytes
+from a separate allocation. Small strings use a byte loop on ARM64
+and `rep movsb` on x64. This increased the constructor from 188 to
+236 bytes on ARM64 and from 173 to 247 on x64.
+
+| Target | Input bytes | Original ns | Block copy ns | Clang ns |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 8 | 23.38 | 23.13 | 21.98 |
+| ARM64 | 32 | 30.87 | 20.88 | 22.68 |
+| ARM64 | 256 | 120.47 | 23.82 | 23.32 |
+| ARM64 | 1,024 | 360.57 | 29.77 | 31.05 |
+| x64 under Rosetta | 8 | 25.21 | 25.37 | 25.75 |
+| x64 under Rosetta | 32 | 33.27 | 22.80 | 27.89 |
+| x64 under Rosetta | 256 | 149.23 | 51.77 | 56.82 |
+| x64 under Rosetta | 1,024 | 358.00 | 32.34 | 40.82 |
+
+A development harness linked both versions with a C implementation
+using `memcpy` built by Apple Clang 21 at `-O2` without LTO. Each time
+is the median of 21 batches of 10,000 calls on the MacBook Pro, rotating
+the three implementations after warmup. The clock covers allocation,
+copy and release. It excludes process startup. The harness checked each
+length from 0 through 4,096, overwrote the original buffer, and injected
+allocation and size failures. The pinned compiler reproduced the block
+copy bytes on both targets. These results describe one constructor.
+
 ### Integer map storage
 
 A [local keyed literal](../../../../tests/compiler/ir/maplocals.nupp)
@@ -2222,11 +2425,19 @@ timings. No end-to-end speedup has been established.
 The [padding routine](../../../../src/compiler/edit/padding.nupp)
 checks the requested size before allocation. It copies a borrowed byte
 span into a fresh buffer, appends zeros to the requested size and
-publishes immutable bytes. The [array runtime](../../../../src/compiler/edit/arrayruntime.nupp)
-uses it to place its allocation and release stubs at fixed offsets.
+publishes immutable bytes. The [digest stub](../../../../src/compiler/edit/digestruntime.nupp)
+uses it to fill the slot before the array runtime.
 Tests cover empty output, exact fits, embedded zeros, invalid UTF-8
-as raw bytes and rejection of sizes below the input length. The seed
-still uses a raw string operation to pad large fragments.
+as raw bytes and rejection of sizes below the input length.
+
+The [development linker](../../../../src/compiler/edit/link.nupp)
+and [object writer](../../../../src/compiler/edit/macho.nupp)
+share one immutable 1,024-byte slot of zeros built by this routine.
+They append only the missing suffix. An exact fit keeps the original
+bytes. Even a fragment spanning many slots needs at most one slot of
+padding. The linker checks this limit before taking the slice.
+The frame, literal and image writers only request enough zero bytes
+for the alignment gap.
 
 ### Owned record results
 
@@ -2242,6 +2453,12 @@ go into the payload in declaration order. A change to the order or
 nominal type invalidates dependent calls. Each field operation must
 reference an initialized owner, agree with its layout key and lie
 within the constructor's verified width.
+
+A constructor with no parameters may instead initialize owned integer
+arrays and integer hash maps to empty and integer fields to zero.
+At least one collection is required. Only the collections need backing
+descriptors. The encoder clears scalar fields before publishing the
+pointers into the same allocation.
 
 A [caller](../../../../tests/compiler/ir/recordclients.nupp) that
 binds the result can lend the same payload twice. Each call receives
@@ -2385,6 +2602,19 @@ range. A missing start reports the opening offset of an unterminated
 block comment. The cursor converts it to a one-based diagnostic.
 Token allocation and cursor mutation still run on the seed.
 
+The parser also caches identifier acceptance by the interned word ID
+in each token arena. A fresh arena classifies on first use, so an edit
+that moves a name to another ID never inherits the old classification.
+The scanner's token rows and name IDs retain their layout.
+
+The [keyword cache driver](../../../../bench/first-edit/keywordcache.nupp)
+uses eight compiler modules totaling 17,412 source bytes and 1,669 word
+tokens. Thirteen in-process batches of five corpus parses had a median
+of 570.5 ms at `0ca268a3d` and 526.0 ms with the cache on the M5 Pro.
+With old and new checks run in alternating order in the same process,
+the cached-row cursor workload took 187.9 ms with the original check
+and 123.0 ms with the cache. That pair includes token traversal.
+
 ### Hashing binary input
 
 The [digest entry](../../../../src/compiler/edit/binary.nupp) takes a
@@ -2406,7 +2636,23 @@ allocation on provider failure. Failure site 1 maps to the original
 expression. The table excludes the existing array stubs, the system
 library and linker metadata. The reserved space includes the routine.
 
+The [stub writers](../../../../src/compiler/edit/digestruntime.nupp)
+take the frame's result word offset. They share the task status values,
+branch encoders and byte writers with the rest of the compiler. On each
+target the native compiler builds 21 functions including dependencies,
+occupying 8,848 bytes on ARM64 and 9,400 on x64. The
+[direct tests](../../../../tests/compiler/ir/digeststubs.nupp) compare
+every output byte with the original instructions and check the limits
+of each target's descriptor addressing mode. The
+[encoder driver](../../../../bench/first-edit/selfhost.nupp) runs
+the compiled writers and checks each 64-byte window and both releases.
+
+In the pinned compiler, building 400 stubs on alternating targets took
+32.44 ms of median CPU time, down from 131.49 ms at `314b7ea5e`. Six
+paired runs alternated which implementation ran first.
+
 The [signed probes](../../../../bench/first-edit/digestcases.nupp)
+verify that linking changes only the two external call fields. They
 compare all 32 bytes with the standard API for 12 inputs per target,
 including an empty span, embedded zeros, non-UTF-8 data and inputs
 on either side of a block boundary. Each successful call releases one
@@ -2429,8 +2675,105 @@ The [signed driver](../../../../bench/first-edit/fileread.nupp) compares
 output with the host's read of the branch encoder source. It also tests
 binary bytes, empty and missing files, a directory, and capacity limits.
 The reader occupies 200 ARM64 bytes and 163 x64 bytes before linking.
-The seed still supplies the path and buffer. Edition call lowering and
-the compiler's source loader still need to use the runtime entry.
+The [private edition source entry](../../../../src/compiler/edit/sourceinput.nupp)
+borrows the path and returns an owned byte snapshot. Its checked tail
+transfer preserves the two span arguments and task frame. The adapter
+terminates paths up to 1,023 bytes, rejects embedded zeros, and bounds
+snapshots to 1 MiB. A failed read frees unpublished storage and
+reports the source-read expression.
+
+The [source snapshot driver](../../../../bench/first-edit/sourcefile.nupp)
+loads a module in a signed image, then uses its exact 26 returned bytes
+to compile a client that reads the module's constant. The client returns
+37 on ARM64 and x64. The read entry emits one 4-byte ARM64 or 5-byte x64
+transfer. The seed still supplies the development driver and assembles
+the workspace's module map.
+
+The [source scanner](../../../../src/compiler/edit/sourcetokens.nupp)
+borrows a file snapshot until it has scanned the entire file. It
+appends four words per token to the caller's array. They hold the
+kind, zero-based byte start, exclusive byte end and a reference.
+Words use a name ID starting at one in first-use order. The name
+remains available through the original source range. Quotes use an
+offset into the literal data. Other tokens use zero. Whitespace,
+comments and EOF add no rows.
+
+On success the scanner returns the token count. The literal data
+starts after the last row. Each offset counts words from one and
+points to a byte length followed by packed words. The first byte
+of a word is its most significant used byte. A final short word
+uses the low bytes. The [literal pool](../../../../src/compiler/edit/literalpool.nupp)
+uses the same dictionary implementation as names with its own
+storage. Only the lengths and payloads survive the scan.
+`"a"` and `"a"` share a payload even across a table resize.
+
+On failure the scanner returns `-1 - offset` and leaves the completed
+ranges for diagnostics. There is no literal data on this path.
+The parser accepts only successful scans.
+
+The scanner reuses the parser's lexer, escape decoder and UTF-8
+validator. One scratch buffer holds the bytes of the current name
+or decoded literal. A synchronous helper can borrow that local
+buffer as a read-only span while writing to a separate word array.
+The encoder takes an inline array's address or loads a growing
+array's current data pointer. The call can change the destination's
+length. The bounds pass retains length facts for the input.
+
+The name table compares all the bytes of a key before reusing its ID.
+For invalid literal bytes, the scanner maps the first bad
+byte back to the source, even if a later escape also failed.
+The [arena comparison](../../../../tests/compiler/ir/sourcetokencases.nupp)
+checks each kind, boundary, name ID, decoded value and diagnostic
+position. The [signed driver](../../../../bench/first-edit/sourcetokens.nupp)
+reads the lexer module from disk, counts its tokens, checks literal
+sharing and verifies releases on ARM64 and x64.
+
+`source.parseScanned` builds the same cursor as a fresh parse.
+It reads each distinct literal once, recovers names from the snapshot
+and adds a single EOF row. The [edit probe](../../../../bench/first-edit/lexedits.nupp)
+starts from that arena. It compares an edit with a clean parse and
+checks the emitted code after an edit and undo.
+
+The [cursor readers](../../../../src/compiler/edit/scanrows.nupp)
+compile for both native targets. A one-based ordinal selects a row
+within the scan. Lookahead past the end returns EOF and the starting
+offset of the literal data. The readers check source limits separately
+from payload limits. The final empty literal can point one word past
+the array because no read follows. The signed driver walks every token
+of the lexer source and reads a shared literal by its reference.
+
+The same reader module unpacks a literal directly from the original
+word array into one owned byte buffer. The stage-zero arena packs that
+buffer once per reference and shares the immutable result across
+equivalent tokens. The [signed literal probe](../../../../bench/first-edit/literaldecode.nupp)
+checks every resulting byte, including empty literals, NUL, UTF-8 and
+full or partial final words. The decoder occupies 444 bytes on ARM64
+and 473 on x64. Cold reader-module refreshes on the M5 Pro took 36.96 ms
+and 33.34 ms, respectively.
+
+In the stage-zero path, importing already-scanned token rows took
+4.07 ms before the change and 4.00 ms afterward for `lexeme.nupp`,
+which contains no quoted literals. The corresponding medians were
+17.09 and 16.68 ms for `tokens.nupp` (78 uses, 40 distinct references)
+and 22.38 and 21.06 ms for `infix.nupp` (134 uses, 67 references).
+Each run measured eleven batches of twelve arena imports, excluding
+scanning. The declaration parser and development driver still run
+on the seed.
+
+### Locating the executable entry
+
+The [command walker](../../../../src/compiler/edit/loadcommand.nupp)
+validates the full command table and requires a single match. The
+[entry reader](../../../../src/compiler/edit/entrycommand.nupp)
+checks the executable type, the width of LC_MAIN and both words of
+the entry offset. The cold linker uses that offset to find `_main`
+and verifies each padded fragment at its assigned slot. Repeated
+instruction bytes elsewhere in the image cannot select another slot.
+
+The native entry reader and its helpers occupy 2,040 bytes on ARM64
+and 2,338 on x64. The signed probes exercise 15 images per target,
+including embedded headers, a duplicate entry, a malformed later
+command and offsets beyond the end of the image.
 
 ### Locating the signing directory
 
@@ -2459,8 +2802,77 @@ four directory probes on each target. The in-process tests change each
 checked field, try all shorter prefixes and confirm that two writes on
 one page recompute just one hash. A development run patched a real image
 on each target, verified the new signature with the system verifier and
-recovered the exact original on undo. Page assembly, hashing byte ranges
-and publishing the executable still depend on the host.
+recovered the exact original on undo.
+
+The [range adapter](../../../../src/compiler/edit/digestrange.nupp)
+validates signed offsets for a half-open slice before adjusting the
+borrowed pointer and length. It tail-calls the existing SHA-256
+provider without copying the input. Invalid ranges report a bounds
+failure and clear the result descriptor. The caller must have released
+any earlier result before reusing the frame. The adapter adds 68 bytes
+on ARM64 and 67 bytes on x64.
+
+The [signed range probe](../../../../bench/first-edit/digestrange.nupp)
+compiles and runs the adapter writer for each target. The writer
+and its helpers comprise 16 functions occupying 5,032 bytes on ARM64
+and 5,203 bytes on x64. The probe checks every emitted byte against
+the [original encodings](../../../../tests/compiler/ir/digeststubs.nupp)
+and checks that the caller released its result exactly once. It links
+the returned bytes into the next executable. This tests the writer
+independently of the editor and linker closure.
+
+That executable compares complete digests for a full and a partial page against the
+existing CodeDirectory of a linked image. It also covers empty and
+unaligned ranges, negative starts, reversed ranges, and stops beyond
+the span. The native timings compare the range adapter with the same
+provider called directly on an already-adjusted span. Each timed
+iteration includes obtaining and releasing the owned digest. Five
+runs of 2,048 iterations per case on an M5 Pro produced these medians.
+The ranged calls ran first in each size pair, so the results include
+order and warmup effects.
+
+| Target | Full page | Range / whole (ns) | Final page | Range / whole (ns) |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 16,384 bytes | 7,589 / 6,885 | 384 bytes | 376 / 378 |
+| x64 under Rosetta | 4,096 bytes | 16,051 / 15,429 | 384 bytes | 1,654 / 1,699 |
+
+The [dirty-page planner](../../../../src/compiler/edit/adhocpages.nupp)
+accepts a page shift and ordered half-open byte ranges. It checks them
+against the code limit and returns each touched page once, including
+ranges that straddle a page boundary. The development linker uses the
+same planner when updating its CodeDirectory. The
+[signed planner probe](../../../../bench/first-edit/adhocpages.nupp)
+uses the ordinary array capture to compile the production body for
+both targets. The planner occupies 596 bytes on ARM64 and 763 on x64.
+One cold refresh of the planner and its probe caller took 25.71 ms and
+23.61 ms on the M5 Pro, respectively, excluding linking and execution.
+For a 30,000-byte synthetic image with four writes touching three
+pages, the seed signer produced identical bytes. Six alternating
+250-call batches measured 0.459 ms per sign before the extraction and
+0.480 ms after it, including construction of the change lists.
+The pinned edition-1 package still requires capture for the array type
+and indexing. Image assembly, calls to hash pages, and executable
+publication still run on the host.
+
+### Publishing compiler artifacts
+
+The [Darwin publisher](../../../../src/compiler/edit/filepublishruntime.nupp)
+accepts a directory, a basename and borrowed artifact bytes. It opens
+the directory once, creates an exclusive temporary entry with mode
+0666 subject to umask, and publishes with a rename through the same
+directory descriptor. It consumes partial writes, retries interrupted
+writes, and closes the staging file before publication. A failed write
+or rename preserves the destination and attempts to remove the staging
+entry. A separate status reports a failed cleanup.
+
+The [signed driver](../../../../bench/first-edit/filepublish.nupp)
+checks replacement bytes, empty output, inherited permissions, rejected
+names, and cleanup after a failed rename. A file-size limit forces a
+partial write followed by a write error while the old artifact remains
+readable. A forced staging-name collision also exercises the case-folded
+destination comparison before exclusive creation. The stub occupies
+524 ARM64 bytes and 492 x64 bytes. The development linker still uses its
+host publisher.
 
 ### Scanning names and numbers without patterns
 
@@ -2573,8 +2985,10 @@ string. An empty interval inside a multibyte character still fails.
 A synchronous string reader receives a validated span and up to two
 integer arguments. A local string can own the result of a slice and
 lend its bytes to another reader. The [name client](../../../../tests/compiler/ir/textkeys.nupp)
-interns the slice, then the input, then the slice again. A repeated
-key keeps its ID. The dictionary may grow while the borrowed text
+checks that the slice is absent, interns the slice and the input,
+then looks up the slice again. A lookup never inserts into the
+[completed dictionary](incremental-compiler.md#revision-owned-tokens).
+The dictionary may grow while the borrowed text
 remains stable. The IR verifier checks the two operands and the
 bounds pass invalidates the dictionary length after the call.
 
@@ -2669,14 +3083,192 @@ selection, register allocation, linking and execution.
 | ARM64 layout function | 19.91 | 22.33 |
 | x64 layout function | 20.94 | 23.03 |
 
-The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 57 of 119 module roots after capture, including seven roots
+### Emitting the array release stubs
+
+The [release writers](../../../../src/compiler/edit/releasebytes.nupp)
+generate the machine code that frees heap-backed array storage. An
+inline descriptor skips both the free and the optional probe counter.
+The counter runs after saving the caller's registers and before calling
+`free`. Its instructions lengthen the skip and move the call. Each
+writer checks that the relocation offset supplied to the linker
+matches the position it reached when emitting the call.
+
+| Target | Counter | Stub bytes | Relocation offset |
+| --- | --- | ---: | ---: |
+| ARM64 | Off | 48 | 28 |
+| ARM64 | On | 60 | 40 |
+| x64 | Off | 23 | 15 |
+| x64 | On | 27 | 19 |
+
+The [direct cases](../../../../tests/compiler/ir/releasecases.nupp)
+use Clang's object bytes and relocation offsets. ARM64 relocates the
+branch instruction. x64 relocates the four bytes after the call opcode.
+The [signed driver](../../../../bench/first-edit/selfhost.nupp)
+runs both writers on each target. On the matching architecture it
+compares the result with the routine that just freed that result,
+excluding the patched call field.
+
+A probe can capture up to 72 bytes. It copies the payload only on an
+exact length match. A mismatch leaves the payload zeroed. The signed
+checks cover both outcomes at 63, 64, 71 and 72 bytes. On x64 the seven
+individual bytes at the end of a 63-byte copy require a near branch.
+A 64-byte copy uses whole words and still fits a short branch.
+
+The release writers and their helpers occupy 3,492 bytes on ARM64 and
+3,482 bytes on x64 before linking.
+
+### Building the array runtime prefix
+
+The [Darwin array runtime](../../../../src/compiler/edit/arrayruntime.nupp)
+builds its 1,024-byte prefix in one owned byte buffer. It appends a
+[word or byte push routine](../../../../src/compiler/edit/growthbytes.nupp)
+to each push slot, writes a jump to `realloc` and appends the release
+routine. Each slot must fit before the next one starts. The writer
+fills unused bytes with zeros and publishes the buffer once.
+
+| Offset | Slot | ARM64 code bytes | x64 code bytes |
+| ---: | --- | ---: | ---: |
+| 0 | Word push | 188 | 173 |
+| 256 | Byte push | 188 | 173 |
+| 504 | Jump to `realloc` | 4 | 5 |
+| 512 | Release without counter | 48 | 23 |
+
+The call inside each push uses the distance from that call to the
+shared jump. The fast path stores without allocating. On the first
+expansion the routine copies the live inline cells. Later expansions
+pass the existing allocation to `realloc`. The descriptor changes only
+after allocation succeeds.
+
+The [push fixtures](../../../../tests/compiler/ir/pushcases.nupp)
+pin the four original instruction streams. The [prefix tests](../../../../tests/compiler/ir/prefixcases.nupp)
+check every byte, including padding, against those fixtures and the
+release cases. The [signed driver](../../../../bench/first-edit/selfhost.nupp)
+reads all 1,024 bytes in 64-byte windows with counting off and on.
+When enabled, the counter records two releases per call, one for the
+temporary prefix and one for the returned window. The installed prefix
+matches the emitted bytes except for the two external call fields.
+
+The array runtime and its dependencies compile as a single root of
+30 functions. Before linking, the writers occupy 11,084 bytes on
+ARM64 and 10,924 bytes on x64. Those sizes measure the compiler code
+that builds the prefix. The resulting prefix remains 1,024 bytes.
+
+On the MBP, the pinned seed took a median 31.80 ms to build 200
+complete prefixes, down from 129.49 ms at `3de29db82`. Each run
+built 100 prefixes per target, alternating the counter setting.
+Building only the four unpadded push routines 100 times took 12.63 ms,
+up from 10.57 ms. The overall saving comes from avoiding separate
+padded snapshots and concatenation. Both comparisons used six paired
+runs in alternating order. Outputs and offsets matched before timing.
+
+### Writing Darwin object files
+
+The [typed adapter](../../../../src/compiler/edit/machinput.nupp)
+borrows the text section unchanged and packs call pairs and
+length-prefixed import names into one word array. The
+[object writer](../../../../src/compiler/edit/machobject.nupp)
+accepts this array alongside a byte span and returns owned bytes.
+The span occupies two argument words. The third holds a separate
+array descriptor. A call can change the array's length, so the
+caller must recheck any previous bound on later reads.
+
+The writer builds the [312-byte header](../../../../src/compiler/edit/objectheader.nupp),
+text, [relocations and symbol rows](../../../../src/compiler/edit/objectrows.nupp)
+and terminated string table. The seed concatenates the text between
+two packed buffers. [Capture](../../../../bench/realmodules.nupp)
+translates that return expression to two checked append loops into
+the first local buffer. The writer checks section sizes, descending
+branch addresses, symbol indices and name lengths.
+An empty name or embedded zero fails before publication.
+
+| Native writer with dependencies | Functions | ARM64 bytes | x64 bytes |
+| --- | ---: | ---: | ---: |
+| Header | 11 | 4,768 | 5,077 |
+| Rows | 9 | 2,916 | 3,031 |
+| Complete object | 17 | 8,756 | 9,704 |
+
+The [direct tests](../../../../tests/compiler/ir/objectcases.nupp)
+cover a leaf and an object with three imports and a nonzero entry.
+The [signed driver](../../../../bench/first-edit/selfhost.nupp)
+compares all 473 bytes of the latter in windows of up to 64 bytes.
+Each window releases five buffers. Two hold the header and row
+metadata. The others hold the trailer, object and returned slice.
+The evaluator also compares the captured writer with the exact seed
+join on six more text lengths from one to 1,025 bytes.
+
+In the pinned compiler the complete path includes the typed adapter.
+Building 400 three-import objects with 40 bytes of text took 86.71 ms
+of median CPU time, previously 53.62 ms. Four objects with 128 KiB
+of text each took 1.44 ms, previously 1.14 ms. Four paired runs
+alternated the writer order and target. A first version that copied
+every text byte through an integer array took 684.34 ms for the four
+large objects under the seed.
+
+Calling the signed native writer directly took 1.69 ms on ARM64 and
+3.00 ms on x64 for the 400 small objects, and 1.70 and 2.17 ms for
+the four large objects. These are medians of eleven CPU samples per
+target. The measurement starts with packed metadata and includes
+the foreign call, result length check and release. It excludes the
+typed adapter, linking and signing.
+
+### Emitting the Darwin file routines
+
+The [reader](../../../../src/compiler/edit/readbytes.nupp) appends the
+same instructions to the standalone provider and to the
+[span adapter](../../../../src/compiler/edit/sourcefileruntime.nupp).
+The adapter writes the complete 768-byte prefix into one buffer.
+The [publisher](../../../../src/compiler/edit/publishbytes.nupp)
+encodes the stage permissions before the open call. All three use
+numeric instructions, so their source contains no binary string literals.
+
+| Native writer with dependencies | Functions | ARM64 bytes | x64 bytes |
+| --- | ---: | ---: | ---: |
+| Reader | 15 | 7,052 | 7,452 |
+| Reader with span adapter | 27 | 14,700 | 15,713 |
+| File runtime with both relocation tables | 32 | 15,952 | 16,940 |
+| Publisher | 20 | 13,760 | 14,040 |
+
+The [file runtime](../../../../src/compiler/edit/fileruntime.nupp)
+returns the standalone instructions as bytes. A separate decision
+maps a one-based symbol number to a static UTF-8 name. The compiler
+accepts one `i64` parameter and requires a string literal at each
+return. A numeric caller fails checking if an edit changes its
+callee to return text.
+
+Both the standalone reader and the adapter enumerate relocations
+by zero-based row. Each pair holds the patch offset and the symbol
+number. The [signed reader probe](../../../../bench/first-edit/fileread.nupp)
+reassembles overlapping windows of instructions and links those
+bytes with the names and relocation pairs it read from native code.
+
+The [tests](../../../../tests/compiler/ir/filewriters.nupp) check the
+original instruction digests and reader call offsets. The
+[signed probes](../../../../bench/first-edit/selfhost.nupp) check
+every emitted byte in 64-byte windows, sliding the last pair back to
+cover a partial tail. Each window releases both owned results.
+
+In the pinned compiler, 200 alternating ARM64 and x64 read prefixes
+took 31.88 ms of median CPU time, down from 131.86 ms. Emitting 200
+publisher routines took 22.97 ms, up from 12.18 ms with the original
+fixed byte strings. Six paired runs alternated which writer ran first.
+The publisher remains outside the editor and linker dependency graph.
+
+### Editor and linker coverage
+
+With the equality graph on `3f8f26086`, the
+[editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
+accepts 79 of 140 module roots after capture, including 8 roots
 with no machine code. Only the keyword root compiles unchanged.
-Compiling the accepted roots together selects 139 functions once.
-Their bodies occupy 46,844 bytes on ARM64 and 49,413 bytes on x64.
-Compiling each root separately produces 155 distinct variants,
-totaling 52,712 bytes on ARM64 and 55,736 bytes on x64.
-The original source contains 761 named functions. Neither the editor
+The two filesystem imports of the seed clone routine appear as
+external edges. They are outside the compiler root count and do not
+receive stub implementations. The typed object adapter remains in
+the count. Its arrays of strings and call records still need the seed.
+
+Compiling the accepted roots together selects 249 functions once.
+Their bodies occupy 99,968 bytes on ARM64 and 105,495 bytes on x64.
+Compiling each root separately produces 271 distinct variants,
+totaling 115,600 bytes on ARM64 and 121,762 bytes on x64.
+The original source contains 883 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

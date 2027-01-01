@@ -25,6 +25,7 @@ A kind file declares, at the start of a line:
   cutoff in place of plain equality, and `export function initial(key: string):
   any`, where a recursive group starts it.
 ]]
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.tools.fmt
 
@@ -402,12 +403,12 @@ export function sourcesAt(root: string): Sources
     end
 
     local sources: Sources = {
-        list = textAt(fs.join(root, LIST_PATH)),
+        list = textAt(filepath.join(root, LIST_PATH)),
         kinds = {},
-        numbers = fs.readFile(fs.join(root, NUMBERS_PATH))
+        numbers = fs.readFile(filepath.join(root, NUMBERS_PATH))
     }
-    for _, path in ipairs(fs.listFiles(fs.join(root, DIRECTORY))) do
-        local name = fs.basename(path):match("^(.*)%.nupp$")
+    for _, path in ipairs(fs.listFiles(filepath.join(root, DIRECTORY))) do
+        local name = filepath.basename(path):match("^(.*)%.nupp$")
         if name ~= nil then
             sources.kinds[name as string] = textAt(path)
         end
@@ -424,7 +425,7 @@ export function write(root: string): {string}
     local outputs = generate(sourcesAt(root))
     local targets: {string} = {}
     for index, path in ipairs({NUMBERS_PATH, DISPATCH_PATH}) do
-        local target = fs.join(root, path)
+        local target = filepath.join(root, path)
         local wrote, problem = fs.writeFileIfChanged(target, assert(outputs[path]))
         if not wrote then
             fail("queries: cannot write " .. target .. ": " .. tostring(problem))

@@ -6,18 +6,31 @@ import compiler.edit.names
 import compiler.edit.nametext
 import compiler.edit.textliteral
 import compiler.edit.tokenrows
+import compiler.edit.scanrows
+import compiler.edit.storage
 
 export type Arena = {
     text: string,
     rows: tokenrows.Columns,
     literals: {[integer]: string},
     values: {string},
+    identifiers: {[integer]: boolean},
+    recent: {[integer]: integer},
     pool: names.Pool,
     reused: integer
 }
 
 export function new(text: string): Arena
-    return {text = text, rows = tokenrows.new(), literals = {}, values = {}, pool = names.new(), reused = 0}
+    return {
+        text = text,
+        rows = tokenrows.new(),
+        literals = {},
+        values = {},
+        identifiers = {},
+        recent = {},
+        pool = names.new(),
+        reused = 0
+    }
 end
 
 -- Ends are exclusive. Invalid rows use an empty range at the fault
@@ -49,23 +62,70 @@ local function scan(text: string, at: integer): (integer, integer, integer, stri
     return tokenrows.PUNCTUATION, start, stop, nil
 end
 
-local function append(a: Arena, at: integer): integer
-    local kind, start, stop, literal = scan(a.text, at)
-    local name: integer = 0
-    if kind == tokenrows.WORD then
-        local value = nametext.range(a.text, start, stop)
-        name = names.intern(value, a.pool)
-        assert(name > 0)
-        if name > #a.values then
-            a.values[name] = value
+local function appendWord(a: Arena, start: integer, stop: integer, value: string): integer
+    -- An entry is only a hint. A different word at the same slot
+    -- still goes through the canonical dictionary in first-use order.
+    local slot = (assert(value:byte(1)) * 31 + #value) & 255
+    local id = a.recent[slot]
+    if not id or a.values[id] ~= value then
+        id = names.intern(value, a.pool)
+        assert(id > 0)
+        if id > #a.values then
+            a.values[id] = value
         end
+        a.recent[slot] = id
     end
-    local ordinal = tokenrows.append(a.rows, kind, start, stop, name)
+
+    return tokenrows.append(a.rows, tokenrows.WORD, start, stop, id)
+end
+
+local function append(a: Arena, kind: integer, start: integer, stop: integer, literal: string?): integer
+    if kind == tokenrows.WORD then
+        return appendWord(a, start, stop, nametext.range(a.text, start, stop))
+    end
+    local ordinal = tokenrows.append(a.rows, kind, start, stop, 0)
     if literal ~= nil then
         a.literals[ordinal] = literal
+    elseif kind >= tokenrows.EOF then
+        a.recent = {}
     end
 
     return ordinal
+end
+
+-- Consume a successful scan of this snapshot. The first word follows
+-- any preexisting prefix. Decode each distinct literal only once.
+export function fromScan(text: string, words: {integer}, prefix: integer, count: integer): Arena
+    local trailer = prefix + count * 4
+    local a = new(text)
+    local decoded: {[integer]: string} = {}
+    local ordinal: integer = 1
+    while true do
+        local kind, base = scanrows.locate(words, prefix, count, ordinal)
+        if kind == tokenrows.EOF then
+            tokenrows.append(a.rows, kind, #text, #text, 0)
+            return a
+        end
+        local first, stop = scanrows.range(words, base, #text)
+        local ref = words[base + 4]
+        if kind == tokenrows.QUOTED then
+            local literal = decoded[ref]
+            if literal == nil then
+                literal = storage.pack(scanrows.unpackLiteral(words, trailer, ref))
+                decoded[ref] = literal
+            end
+            local id = tokenrows.append(a.rows, kind, first, stop, 0)
+            a.literals[id] = literal
+        else
+            if kind == tokenrows.WORD and ref > #a.values then
+                local value = nametext.range(text, first, stop)
+                assert(names.intern(value, a.pool) == ref)
+                a.values[ref] = value
+            end
+            tokenrows.append(a.rows, kind, first, stop, ref)
+        end
+        ordinal += 1
+    end
 end
 
 -- A token can inspect the byte past its end (for example, a second
@@ -107,8 +167,9 @@ local function unchangedSuffix(old: Arena, text: string, prefix: integer): integ
     return right
 end
 
--- Rebuild the dictionary in first-use order. An unchanged name pays
--- for interning once, even if the edit changed its numeric ID.
+-- IDs are assigned in first-use order. A prefix therefore uses exactly
+-- the first N names. Its rows can be copied before building a dictionary.
+-- Only a terminal arena may share another arena's dictionary.
 export function edit(old: Arena, text: string): Arena
     local a = new(text)
     local rows = old.rows
@@ -119,17 +180,35 @@ export function edit(old: Arena, text: string): Arena
     local prefix = unchangedPrefix(old, text)
     local suffix = unchangedSuffix(old, text, prefix)
     local delta = #text - #old.text
-    local remap: {[integer]: integer} = {[0] = 0}
+    local remap: {[integer]: integer} = {}
+    local prefixNames: integer = 0
+    local private = false
+
+    local function materialize(): nil
+        if private then
+            return
+        end
+        for key = 1, prefixNames do
+            local value = old.values[key]
+            local id = names.intern(value, a.pool)
+            assert(id == key)
+            a.values[id] = value
+        end
+        private = true
+    end
 
     local function reuse(i: integer, shift: integer): nil
         local key = rows.nameIds[i]
-        local id = remap[key]
-        if not id then
-            local value = old.values[key]
-            id = names.intern(value, a.pool)
-            assert(id > 0)
-            a.values[id] = value
-            remap[key] = id
+        local id = key
+        if private and key > prefixNames then
+            id = remap[key]
+            if not id then
+                local value = old.values[key]
+                id = names.intern(value, a.pool)
+                assert(id > 0)
+                a.values[id] = value
+                remap[key] = id
+            end
         end
         local ordinal = tokenrows.append(a.rows, rows.kinds[i], rows.starts[i] + shift, rows.stops[i] + shift, id)
         local literal = old.literals[i]
@@ -141,27 +220,60 @@ export function edit(old: Arena, text: string): Arena
 
     for i = 1, prefix do
         reuse(i, 0)
+        if rows.nameIds[i] > prefixNames then
+            prefixNames = rows.nameIds[i]
+        end
     end
     local at: integer = prefix > 0 and rows.stops[prefix] or 0
     while suffix < count do
         local nextAt = rows.stops[suffix] + delta
         if at == nextAt then
+            -- Convergence proves the suffix is identical, including EOF.
+            -- A deleted first use could renumber the whole suffix.
+            if not private and tokenrows.missingName(rows, prefix, suffix, prefixNames) ~= 0 then
+                materialize()
+            end
+            if not private then
+                a.pool, a.values = old.pool, old.values
+            end
             for i = suffix + 1, count do
                 reuse(i, delta)
             end
+            a.recent = {}
             return a
         elseif at < nextAt then
-            local row = append(a, at)
-            if a.rows.kinds[row] >= tokenrows.EOF then
-                return a
+            local kind, start, stop, literal = scan(text, at)
+            if kind == tokenrows.WORD and not private then
+                local word = nametext.range(text, start, stop)
+                local id = names.lookup(word, old.pool)
+                -- The next new name may keep its old ID only if all
+                -- earlier IDs have already appeared in this revision.
+                if id > 0 and id <= prefixNames + 1 then
+                    tokenrows.append(a.rows, kind, start, stop, id)
+                    if id > prefixNames then
+                        prefixNames = id
+                    end
+                else
+                    materialize()
+                    appendWord(a, start, stop, word)
+                end
+            else
+                if kind >= tokenrows.EOF then
+                    materialize()
+                end
+                append(a, kind, start, stop, literal)
+                if kind >= tokenrows.EOF then
+                    return a
+                end
             end
-            at = a.rows.stops[row]
+            at = stop
         else
             suffix += 1
         end
     end
 
-    -- The ordinary cursor discovers any remaining tokens on demand.
+    -- An incomplete cursor may still encounter a new name.
+    materialize()
 
     return a
 end
@@ -175,7 +287,8 @@ export function read(a: Arena, ordinal: integer): (string, integer, string?, int
         local count = #rows.kinds
         repeat
             local at = count == 0 and 0 or rows.stops[count]
-            count = append(a, at)
+            local kind, start, stop, literal = scan(a.text, at)
+            count = append(a, kind, start, stop, literal)
         until count >= ordinal or rows.kinds[count] >= tokenrows.EOF
         found = count
     end

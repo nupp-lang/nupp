@@ -1,0 +1,125 @@
+-- Read a real source snapshot and run the parser's lexer on it in the
+-- same signed executable on both native targets.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.tokenarena
+import compiler.edit.workspace
+import tests.compiler.ir.sourcetokencases
+
+-- Cross a dictionary resize, then read the first literal through
+-- an equivalent escape. The repeated name still has its own ID.
+const VERIFY = [[
+export function walk(path: Span<u8>, rows: Array<i64>): i64
+    local text: bytes = sourceinput.read(path)
+    local n = scan(text, rows)
+    local i: i64 = 1
+    local at: i64 = 0
+    while i <= n do
+        local kind, base = scanrows.locate(rows, 0, n, i)
+        assert(kind < tokenrows.EOF)
+        local first, stop = scanrows.range(rows, base, #text)
+        assert(first >= at)
+        at = stop
+        i += 1
+    end
+    local endKind, trailer = scanrows.locate(rows, 0, n, i)
+    assert(endKind == tokenrows.EOF and trailer == n * 4)
+    return n
+end
+
+export function verify(path: Span<u8>, rows: Array<i64>): i64
+    local n = read(path, rows)
+    assert(n == 9 and #rows == 46)
+    local eof, trailer = scanrows.locate(rows, 0, n, 100)
+    assert(eof == tokenrows.EOF and trailer == 36)
+    local kind, base = scanrows.locate(rows, 0, n, 9)
+    assert(kind == tokenrows.QUOTED and base == 32)
+    local start, stop = scanrows.range(rows, base, 72)
+    assert(start == 57 and stop == 65)
+    local ref = rows[base + 3]
+    local data, size = scanrows.literal(rows, trailer, ref)
+    assert(size == 3 and rows[data] == 7302757)
+    assert(rows[3] == 1 and rows[19] == 2 and rows[23] == 1)
+    assert(rows[7] == 1 and ref == rows[7] and rows[11] == 3 and rows[15] == 5)
+    assert(rows[27] == 7 and rows[31] == 8)
+    assert(rows[42] == 0 and rows[43] == 9 and rows[45] == 57)
+    return n
+end]]
+
+local function probe(path: string, entry: string?): macho.Probe
+    return {
+        name = entry or sourcetokencases.ENTRY,
+        x = 0,
+        y = 0,
+        byteSpan = path,
+        ys = {},
+        mode = "finish",
+        report = true,
+        countFrees = true
+    }
+end
+
+const SCANNER = "src/compiler/edit/lexeme.nupp"
+
+local function tokenCount(): integer
+    local arena = tokenarena.new(link.read(SCANNER))
+    tokenarena.read(arena, #arena.text + 1)
+
+    return #arena.rows.kinds - 1
+end
+
+local function run(target: native.Target, base: string, count: integer): nil
+    local work = workspace.open(sourcetokencases.ROOT, target, 1)
+    local cursor = "compiler.edit.scanrows"
+    local files = realmodules.captureAll({sourcetokencases.ROOT, cursor})
+    files[sourcetokencases.ROOT] = "import " .. cursor .. "\n" .. assert(files[sourcetokencases.ROOT]) .. "\n" .. VERIFY
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local elapsed = os.monotonic() - start
+    local bytes: integer = 0
+    for _, entry in ipairs(revision.entries) do
+        bytes += #entry.code
+    end
+    local missing = arrayprobes.routedSite(revision, sourcetokencases.ENTRY, "compiler.edit.sourceinput.read", 1)
+    -- The four probes and path bytes share one development entry slot.
+    local image = link.update(
+        base .. "/" .. target,
+        revision,
+        {
+            probe(SCANNER, sourcetokencases.ROOT .. ".walk"),
+            probe(base .. "/quote", sourcetokencases.ROOT .. ".verify"),
+            probe(base .. "/invalid"),
+            probe(base .. "/missing")
+        },
+        nil
+    )
+    link.verify(image)
+    local expected = arrayprobes.record(
+        count,
+        task.DONE,
+        0,
+        4
+    ) .. arrayprobes.record(
+        9,
+        task.DONE,
+        0,
+        5
+    ) .. arrayprobes.record(-4, task.DONE, 0, 4) .. arrayprobes.record(0, task.ASSERTION, missing, 0)
+    local launch = arrayprobes.launch(image.path, expected)
+    workspace.close(work)
+    print("tokens", target, count, #revision.entries, bytes, elapsed, launch)
+end
+
+sourcetokencases.adoption()
+local scratch = assert(os.mktempdir("scan", nil, ".nupp"))
+local base = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+link.publish(base .. "/quote", [[alpha "one" "two\u{20}" "a\"b" beta alpha "" "123456789" "\x6fne" -- end]])
+link.publish(base .. "/invalid", [[a "\xff\q"]])
+local count = tokenCount()
+run("arm64", base, count)
+run("x86_64", base, count)
+scratch:close()

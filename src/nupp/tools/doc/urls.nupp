@@ -293,7 +293,7 @@ export function pageLink(prefix: string, route: string): string
     return prefix .. routeFile(route)
 end
 
--- `fs.normalize` leaves ".." alone, because a path it is handed may run through a
+-- `filepath.normalize` leaves ".." alone, because a path it is handed may run through a
 -- symlink where resolving one lexically would name a different file. A markdown link is
 -- not a filesystem path: "../ownership.md" beside a page means the page one directory
 -- up, and resolving it here is what lets one link work both when the file is read where

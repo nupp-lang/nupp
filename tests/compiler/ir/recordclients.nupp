@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -121,11 +122,17 @@ local function fields(
     local widths, keys = assert(pair.ownedWidths), assert(pair.ownedRecords)
     assert(widths[1] == 2)
     widths[1] = 1
-    assert(not pcall(control.verify, pair, leaves), "accepted a field beyond declared width")
+    -- Reject a field beyond declared width.
+    assert.raises(function()
+        control.verify(pair, leaves)
+    end)
     widths[1] = 2
     local key = assert(keys[1])
     keys[1] = "forged"
-    assert(not pcall(control.verify, pair, leaves), "accepted a forged owned layout")
+    -- Reject a forged owned layout.
+    assert.raises(function()
+        control.verify(pair, leaves)
+    end)
     keys[1] = key
     local reads: integer, writes: integer = 0, 0
     for i, op in ipairs(pair.body.operations) do
@@ -133,7 +140,10 @@ local function fields(
             assert(op.x == 1 and pair.body.names[i] == key)
             local old = pair.body.numbers[i]
             pair.body.numbers[i] = 2
-            assert(not pcall(control.verify, pair, leaves), "accepted an out-of-bounds owned field")
+            -- Reject an out-of-bounds owned field.
+            assert.raises(function()
+                control.verify(pair, leaves)
+            end)
             pair.body.numbers[i] = old
             if op.kind == flow.OWNED_GET then
                 assert(op.y == -1)
@@ -214,9 +224,13 @@ local function initializerEdit(edition: modules.Sources, work: workspace.Workspa
     forged.localRecords = {[1] = true}
     local selectedBody = machine.select(forged, "arm64", control.verify(forged, leaves))
     local plan = allocation.allocate(selectedBody)
-    assert(not pcall(locationcheck.check, selectedBody, plan))
+    assert.raises(function()
+        locationcheck.check(selectedBody, plan)
+    end)
     local other: {[string]: boolean} = {[CONSUME] = true}
-    assert(not pcall(locationcheck.check, selectedBody, plan, other))
+    assert.raises(function()
+        locationcheck.check(selectedBody, plan, other)
+    end)
     forged.localRecords = nil
     local expected: {[string]: integer} = {[TWICE] = 9, [BUMP] = 13, [OBSERVED] = 1, [WIDE] = 12390}
     for name, answer in pairs(expected) do
@@ -251,10 +265,14 @@ export function adoption(): nil
             local last = wide.body.operations[i - 1]
             assert(last.kind == flow.CALL_INPUT and last.y == 5)
             last.y = 4
-            assert(not pcall(control.verify, wide, leaves))
+            assert.raises(function()
+                control.verify(wide, leaves)
+            end)
             last.y = 5
             wide.body.numbers[i] = 0
-            assert(not pcall(control.verify, wide, leaves))
+            assert.raises(function()
+                control.verify(wide, leaves)
+            end)
             wide.body.numbers[i] = 5
         end
     end
@@ -285,13 +303,18 @@ export function adoption(): nil
     local layout = assert(owned[id])
     assert(layout == records[NEW] and layout == records[CONSUME])
     owned[id] = "forged"
-    assert(not pcall(control.verify, caller, leaves), "accepted a forged owned record")
+    -- Reject a forged owned record.
+    assert.raises(function()
+        control.verify(caller, leaves)
+    end)
     owned[id] = layout
     local inputs = assert(caller.recordInputs)
     for _, target in ipairs({NEW, CONSUME}) do
         local expected = assert(inputs[target])
         inputs[target] = "forged"
-        assert(not pcall(control.verify, caller, leaves), target)
+        assert.raises(function()
+            control.verify(caller, leaves)
+        end)
         inputs[target] = expected
     end
     control.verify(caller, leaves)
@@ -327,7 +350,9 @@ export function adoption(): nil
 export function new(units: i64): Other
     return {left = units}
 end]]
-    assert(not pcall(workspace.edit, work, PRODUCER, renamed))
+    assert.raises(function()
+        workspace.edit(work, PRODUCER, renamed)
+    end)
     assert(work.current == restored)
     for _, body in ipairs({
         "local b = budgetfactory.new(units) return #b",
@@ -340,7 +365,9 @@ end]]
         "local b = budgetfactory.new(units) b.unknown = units return 0"
     }) do
         local wrong = IMPORT .. "export function bad(units: i64): i64 " .. body .. " end"
-        assert(not pcall(workspace.edit, work, ROOT, wrong), body)
+        assert.raises(function()
+            workspace.edit(work, ROOT, wrong)
+        end)
         assert(work.current == restored)
     end
     workspace.close(work)

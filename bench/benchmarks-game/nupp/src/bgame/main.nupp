@@ -8,6 +8,7 @@ output to OUTPUT, and prints each iteration's wall time in seconds, one line
 each. An iteration whose output differs in length from the first stops the run.
 ]]
 import bgame.programs
+import bytes.{SharedBytes}
 
 const args = io.cli.args
 
@@ -17,17 +18,17 @@ local function fail(message: string): never
     error(message)
 end
 
-local name = args[1]
-local size = math.tointeger(tonumber(args[2] or ""))
-local iterations = math.tointeger(tonumber(args[3] or ""))
-local outputPath = args[4]
+local name = args[0]
+local size = math.tointeger(tonumber(args[1] or ""))
+local iterations = math.tointeger(tonumber(args[2] or ""))
+local outputPath = args[3]
 if name == nil or size == nil or iterations == nil or outputPath == nil then
     fail("usage: bgame NAME N ITERATIONS OUTPUT [INPUT]")
 end
 local program = programs.find(name) or fail("no program named " .. name)
 
 local input = ""
-local inputPath = args[5]
+local inputPath = args[4]
 if inputPath ~= nil then
     local file = io.open(inputPath, "rb")
     if file == nil then
@@ -37,7 +38,7 @@ if inputPath ~= nil then
     file:close()
 end
 
-local length: integer = 0
+local length: i64 = 0
 for iteration = 1, iterations do
     local started = os.monotonic()
     local output = program(size, input)
@@ -47,11 +48,16 @@ for iteration = 1, iterations do
         if file == nil then
             fail("cannot write " .. outputPath)
         end
-        file:write(output)
+        if type(output) == "string" then
+            file:write(output)
+        else
+            local data = output as SharedBytes
+            assert(file:writer():writespan(data:view()) == data:len())
+        end
         file:close()
-        length = #output
-    elseif #output ~= length then
-        fail(string.format("iteration %d wrote %d bytes, not %d", iteration, #output, length))
+        length = programs.length(output)
+    elseif programs.length(output) ~= length then
+        fail(string.format("iteration %d wrote %d bytes, not %d", iteration, programs.length(output), length))
     end
     io.stdout:write(string.format("%.9f\n", elapsed / 1000.0))
     io.stdout:flush()

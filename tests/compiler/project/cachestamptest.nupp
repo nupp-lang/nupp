@@ -5,6 +5,7 @@
 -- callers asking the same question. Getting either wrong costs no correctness -- a miss
 -- recomputes -- so nothing else in the suite notices, and the project quietly reparses
 -- itself on every command. These are the tests that notice.
+import compiler.filepath
 import assert
 
 local loader: any = require
@@ -1008,7 +1009,7 @@ function M.aSharedCheckLendsItsInterfaceButNotItsTree(): nil
     local first = envMod.new(dir, {cache = false})
     assert(envMod.resolveModule(first, "dep"))
     local path = assert(envMod.findModulePath(first, "dep"))
-    local key = loader("nupp.compiler.fs").normalize(path)
+    local key = filepath.normalize(path)
     local owned = assert(first.loadedPaths[key])
     local tree = assert(owned.result and owned.result.root, "the checking environment keeps no tree")
 

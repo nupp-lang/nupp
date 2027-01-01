@@ -27,6 +27,10 @@ end
 
 export function classify(d: source.Declaration): (integer, boolean)
     if d.byteSpan and d.arrayMask == 3 and not d.byteMask then
+        if d.arrayResult == "bytes" then
+            assert(#d.parameters == 2 and not d.pairResult and not d.suspended and not d.optionalResult)
+            return control.SPAN_WORD_BYTES, true
+        end
         assert(not d.arrayResult and not d.suspended)
         if #d.parameters == 3 and d.pairResult and d.optionalResult then
             return control.WORD_DESTINATION_PAIR, true
@@ -40,6 +44,10 @@ export function classify(d: source.Declaration): (integer, boolean)
             return control.SPAN_WRITE, true
         end
         return SPAN_WORDS, true
+    end
+    if d.textField then
+        assert(d.recordResult and d.recordSize == 2 and d.byteSpan and #d.parameters == 2)
+        return control.recordSignature(nil, d.textField), true
     end
     if d.textReader then
         assert(d.byteSpan and not d.arrayResult and #d.parameters <= 3)
@@ -58,9 +66,9 @@ export function classify(d: source.Declaration): (integer, boolean)
         assert(#d.parameters == 1 and d.arrayMask == 1 and not d.byteMask and not d.suspended)
         return control.SPAN_PREDICATE, true
     end
-    if d.digest then
+    if d.digest or d.fileRead then
         assert(d.byteSpan and d.arrayResult == "bytes" and #d.parameters == 1)
-        return control.DIGEST_RESULT, true
+        return control.WHOLE_SPAN_BYTES, true
     end
     -- Entry-only. Unary bytes producers receive a single argument at calls.
     if d.arrayResult == "bytes" and not d.byteSpan and #d.parameters == 2 then
@@ -138,7 +146,6 @@ export function classify(d: source.Declaration): (integer, boolean)
     local keys = d.recordKeys
     local wideRecord = keys
         and keys[1]
-        and not keys[2]
         and arity >= 2
         and arity <= 5
         and mask == 0
@@ -149,7 +156,7 @@ export function classify(d: source.Declaration): (integer, boolean)
         and not d.optionalResult
         and not d.boolResult
         and not d.textResult
-    local signature = wideRecord and control.recordHelper(arity)
+    local signature = wideRecord and control.recordHelper(arity, keys and keys[2] ~= nil)
         or record and control.RECORD_CALL
         or d.structResult and control.STRUCT_PAIR
         or predicate and (mask == 1 and control.WORD_TEST or control.SET_TEST)

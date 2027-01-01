@@ -160,9 +160,11 @@ shipped; the rest are proposed.
 | `region.Region` | Keep | `close` | `root` |
 | `string` | Keep | `byte`, `char`, `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `format`, `fromcodes`, `has`, `index` |  |
 | `string` | Keep | `len`, `lines`, `lower`, `rep`, `replace`, `reverse`, `rindex`, `split`, `startswith`, `sub`, `trim`, `trimend`, `trimstart`, `upper` |  |
+| `string` | Keep | `byteat` |  |
 | `string` | Retire | `find`, `gmatch`, `gsub`, `match` |  |
 | `table` | Keep | `capacity`, `clear`, `clone`, `concat`, `contains`, `createset`, `fill`, `freeze`, `insert`, `isfrozen`, `keyset`, `move`, `new`, `newhashset` | `Array`, `Pool`, `Set` |
 | `table` | Keep | `pack`, `remove`, `reserve`, `setintersect`, `setsubtract`, `setunion`, `sort`, `unpack` |  |
+| `table` | Keep | `extend`, `getorinsert`, `toset` | `keys`, `sortedkeys` |
 | `table.Array` | Keep | `alloc`, `bytes`, `destroy`, `layoutof`, `newarray`, `read`, `scalar`, `write` | `count`, `FieldLayout`, `fingerprint`, `float`, `InstanceLayout`, `int16`, `int32`, `int64`, `int8`, `Layout`, `number`, `Scalar`, `SegmentLayout`, `storagekind` |
 | `table.Array` | Keep |  | `Token`, `uint16`, `uint32`, `uint64`, `uint8` |
 | `table.Array.FieldLayout` | Keep |  | `alignment`, `ctype`, `elementsize`, `identity`, `name`, `ordinal` |
@@ -283,6 +285,7 @@ the methods on its exported types.
 | --- | --- | --- | --- |
 | `bytes` | Keep | `base64decode`, `base64encode`, `checksum`, `compress`, `digest`, `fnv1a64`, `formats`, `hexdecode`, `hexencode`, `mac` | `Bitset`, `Buffer`, `BufferWriteLease`, `Checksum`, `ChecksumFormat`, `CompressionFormat`, `CompressionReaderOptions`, `CompressionWriter`, `CompressionWriterOptions`, `DeflateRawWriterOptions`, `Digest`, `DigestFormat`, `FormatKind`, `GzipReaderOptions` |
 | `bytes` | Keep |  | `GzipWriterOptions`, `Mac`, `MacFormat`, `SharedBytes`, `ZlibWriterOptions` |
+| `bytes` | Keep | `u16be`, `u16le`, `u32be`, `u32le`, `u64be`, `u64le` |  |
 | `bytes.allocator` | Retire | `arena`, `limit` | `Allocator`, `Arena`, `Block`, `system` |
 | `bytes.allocator.Allocator` | Retire | `allocate` |  |
 | `bytes.allocator.Arena` | Retire | `allocate`, `close`, `reset` |  |
@@ -294,6 +297,7 @@ the methods on its exported types.
 | `bytes.Buffer` | Keep | `readu16`, `readu16be`, `readu32`, `readu32be`, `readu64`, `readu64be`, `readu8`, `reserve`, `reset`, `resize`, `skip`, `span`, `tostring`, `writebits` |  |
 | `bytes.Buffer` | Keep | `writef32`, `writef32be`, `writef64`, `writef64be`, `writei16`, `writei16be`, `writei32`, `writei32be`, `writei64`, `writei64be`, `writei8`, `writer`, `writestring`, `writeu16` |  |
 | `bytes.Buffer` | Keep | `writeu16be`, `writeu32`, `writeu32be`, `writeu64`, `writeu64be`, `writeu8` |  |
+| `bytes.Buffer` | Keep | `putu16be`, `putu16le`, `putu32be`, `putu32le`, `putu64be`, `putu64le`, `putu8` |  |
 | `bytes.BufferWriteLease` | Keep | `commit`, `drop`, `span` |  |
 | `bytes.Checksum` | Keep | `algorithm`, `close`, `scalar`, `value`, `width` |  |
 | `bytes.ChecksumFormat` | Keep | `compute`, `create` | `name`, `width` |

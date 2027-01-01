@@ -6,7 +6,7 @@ half-written member access does not parse into one.
 ]]
 import nupp.compiler.syntax.syntaxtree
 import nupp.tools.lsp.tree
-import nupp.tools.lsp.wire
+import nupp.serde.internal.json.values
 import nupp.tools.lsp.semantic
 import nupp.compiler.types.generics
 import nupp.compiler.types.associated
@@ -445,7 +445,7 @@ export function install(s: Session, nav: Navigation): Api
     end
 
     local function completionItems(doc, offset)
-        local items = wire.array({})
+        local items = values.asarray({})
         local seen = {}
         local context = (completionContext(doc.result, offset) or {}) as Context
         local comptimeNode, comptimeFrom, comptimeTo = tree.comptimeAt(doc.result, offset)
@@ -525,7 +525,7 @@ export function install(s: Session, nav: Navigation): Api
                 item.detail = types.tostring(t)
             end
             if def and def.deprecated then
-                item.tags = wire.array({1})
+                item.tags = values.asarray({1})
             end
             local docs = documentationFor(def)
             if def and def.generatedBy then

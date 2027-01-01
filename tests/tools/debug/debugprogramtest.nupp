@@ -1,5 +1,6 @@
 -- Programs that fail, run as an agent runs them: each starts a process, because what
 -- is tested is what one that dies leaves behind, and how it is started and stopped.
+import compiler.filepath
 import assert
 
 local loader: any = require
@@ -22,8 +23,8 @@ const TIMEOUT = 120000
 local function run(source: string, body: function(any, any, any): nil, timeout: number?, args: {string}?): nil
     local folder = scratch.make()
     local ok, problem = pcall(function(): nil
-        fs.writeFile(fs.join(folder, "main.nupp"), source)
-        local store = runs.open(folder, fs.join(folder, "state"))
+        fs.writeFile(filepath.join(folder, "main.nupp"), source)
+        local store = runs.open(folder, filepath.join(folder, "state"))
         local job, refused = launch.start(store, {program = "main.nupp", args = args}, timeout or TIMEOUT, nupp.path)
         assert(job ~= nil, refused)
         while not job:poll(50) do
@@ -203,8 +204,8 @@ function M.aFailureInAGenericIsOfTheInstanceThatFailed(): nil
     }
     local folder = scratch.make()
     local ok, problem = pcall(function(): nil
-        fs.writeFile(fs.join(folder, "main.nupp"), GENERIC)
-        local store = runs.open(folder, fs.join(folder, "state"))
+        fs.writeFile(filepath.join(folder, "main.nupp"), GENERIC)
+        local store = runs.open(folder, filepath.join(folder, "state"))
         local host = {store = store, policy = {}}
         for _, typed in ipairs({"0", "1"}) do
             for _, case in ipairs(cases) do
@@ -266,7 +267,7 @@ end
 
 function M.noSecretIsSaved(): nil
     run(FAILING, function(host: any, reply: any): nil
-        for _, path in ipairs(fs.listFiles(fs.join(host.store:folderOf(reply.run), "reports"))) do
+        for _, path in ipairs(fs.listFiles(filepath.join(host.store:folderOf(reply.run), "reports"))) do
             assert(not (fs.readFile(path) as string):find("only in the field", 1, true), path)
         end
     end)
@@ -274,7 +275,7 @@ end
 
 function M.anEditLeavesARunsSourceAlone(): nil
     run(FAILING, function(host: any, reply: any): nil
-        fs.writeFile(fs.join(host.store.root, "main.nupp"), "-- another program\n")
+        fs.writeFile(filepath.join(host.store.root, "main.nupp"), "-- another program\n")
         local here = ""
         for _, frame in ipairs(operations.state(host, {at = reply.failures[1].at}).frames) do
             for _, line in ipairs(frame.source or {}) do

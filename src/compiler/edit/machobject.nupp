@@ -1,91 +1,89 @@
 -- A Darwin text atom with one entry point and external direct calls.
-import compiler.edit.packedfields
-import compiler.edit.padding
+import compiler.edit.objectheader
+import compiler.edit.objectrows
+import compiler.edit.storage
 
-const words = packedfields.words
-const pad = padding.pad
+const ARM: integer = 0
+const ENTRY: integer = 1
+const CALLS: integer = 2
+const IMPORTS: integer = 3
+const FIRST: integer = 4
 
-export type Call = {
-    at: integer,
-    symbol: integer
-}
-
-export function write(arm: boolean, text: string, entry: integer, symbols_: {string}, calls: {Call}): string
-    assert(entry >= 0 and entry < #text)
-    local names = "\0_main\0"
-    local imports = ""
-    for _, name in ipairs(symbols_) do
-        assert(#name > 0 and name:find("\0", 1, true) == nil)
-        imports ..= words({#names, 1, 0, 0})
-        names ..= name .. "\0"
+-- The string table begins with an empty name and _main. Each import
+-- contributes one offset to the symbol table and one terminated name.
+local function names(output: {integer}, layout: {integer}): integer
+    output[#output + 1] = 0
+    output[#output + 1] = 95
+    output[#output + 1] = 109
+    output[#output + 1] = 97
+    output[#output + 1] = 105
+    output[#output + 1] = 110
+    output[#output + 1] = 0
+    local i = FIRST + 2 * layout[CALLS + 1]
+    while i < #layout do
+        local size = layout[i + 1]
+        i += 1
+        local stop = i + size
+        while i < stop do
+            local octet = layout[i + 1]
+            assert(octet > 0)
+            assert(octet <= 255)
+            output[#output + 1] = octet
+            i += 1
+        end
+        output[#output + 1] = 0
     end
-    local rows = ""
-    local previous = #text
-    for _, call in ipairs(calls) do
-        -- Mach-O branch relocations are ordered by descending address.
-        assert(call.at >= 0 and call.at < previous and call.at + 4 <= #text)
-        assert(call.symbol > 0 and call.symbol <= #symbols_)
-        rows ..= words({call.at, 0x2d000000 | call.symbol})
-        previous = call.at
-    end
-    local count, relocations = #symbols_, #calls
-    local commands = 152 + 24 + 24 + 80
-    local offset = 32 + commands
-    local reloc = offset + #text
-    local header = words({0xfeedfacf, arm and 0x100000c or 0x1000007, arm and 0 or 3, 1, 4, commands, 0, 0})
-    local segment = words({
-        0x19,
-        152
-    }) .. pad("", 16) .. words({
-        0,
-        0,
-        #text,
-        0,
-        offset,
-        0,
-        #text,
-        0,
-        7,
-        7,
-        1,
-        0
-    }) .. pad("__text", 16) .. pad("__TEXT", 16) .. words({
-        0,
-        0,
-        #text,
-        0,
-        offset,
-        3,
-        reloc,
-        relocations,
-        0x80000400,
-        0,
-        0,
-        0
-    })
-    local build = words({0x32, 24, 1, 0x0d0000, 0x0d0000, 0})
-    local symoff = reloc + 8 * relocations
-    local symbols = words({
-        2,
-        24,
-        symoff,
-        count + 1,
-        symoff + 16 * (count + 1),
-        #names
-    }) .. pad(
-        words({
-            11,
-            80,
-            0,
-            0,
-            0,
-            1,
-            1,
-            count
-        }),
-        80
-    )
-    rows ..= words({1, 0x10f, entry, 0}) .. imports
 
-    return header .. segment .. build .. symbols .. text .. rows .. names
+    return #output
+end
+
+export function write(text: string, layout: {integer}): string
+    local header: {integer} = {}
+    local output: {integer} = {}
+    local rows: {integer} = {}
+    local tail: {integer} = {}
+    assert(#layout >= FIRST)
+    local arm = layout[ARM + 1]
+    local entry = layout[ENTRY + 1]
+    local calls = layout[CALLS + 1]
+    local imports = layout[IMPORTS + 1]
+    assert(calls >= 0)
+    assert(calls <= #text)
+    assert(#text <= 0xffffffff)
+    assert(imports >= 0)
+    assert(imports <= 0xffffff)
+    rows[#rows + 1] = #text
+    rows[#rows + 1] = entry
+    rows[#rows + 1] = imports
+    local i: integer = FIRST
+    local stop = FIRST + 2 * calls
+    assert(stop <= #layout)
+    while i < stop do
+        local value = layout[i + 1]
+        rows[#rows + 1] = value
+        i += 1
+    end
+    local length: integer = 7
+    local count: integer = 0
+    while count < imports do
+        local size = layout[i + 1]
+        i += 1
+        assert(size > 0)
+        assert(size <= #layout - i)
+        rows[#rows + 1] = length
+        length += size + 1
+        i += size
+        count += 1
+    end
+    assert(i == #layout)
+    header[#header + 1] = arm
+    header[#header + 1] = #text
+    header[#header + 1] = calls
+    header[#header + 1] = imports
+    header[#header + 1] = length
+    local _header = objectheader.append(output, header)
+    local _rows = objectrows.append(tail, rows)
+    local _names = names(tail, layout)
+
+    return storage.pack(output) .. text .. storage.pack(tail)
 end

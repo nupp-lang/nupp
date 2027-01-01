@@ -1,0 +1,36 @@
+-- Append x64 opcodes in fetch order and relative fields in little-endian order.
+import compiler.edit.fieldwriter
+
+-- A positive hexadecimal literal lists instruction bytes in fetch order.
+-- The first opcode byte is nonzero. Keep any trailing immediate zeros.
+export function instruction(output: {integer}, code: integer): integer
+    local top: integer = code
+    local shift: integer = 0
+    while top > 255 do
+        top = top >> 8
+        shift += 8
+    end
+    while shift >= 0 do
+        output[#output + 1] = (code >> (shift & 63)) & 255
+        shift -= 8
+    end
+
+    return #output
+end
+
+export function transfer(output: {integer}, encoded: integer): integer
+    output[#output + 1] = encoded & 255
+    local displacement = encoded >> 8
+    local _ = fieldwriter.append(output, displacement)
+
+    return #output
+end
+
+export function conditional(output: {integer}, encoded: integer): integer
+    output[#output + 1] = encoded & 255
+    output[#output + 1] = (encoded >> 8) & 255
+    local displacement = encoded >> 16
+    local _ = fieldwriter.append(output, displacement)
+
+    return #output
+end

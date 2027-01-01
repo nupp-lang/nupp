@@ -2,18 +2,19 @@
 The idiomatic fixtures' programs as functions a profile can run: each does its
 setup first and returns the work to measure, so setup takes no samples.
 ]]
+import bgame.fasta
 import bgame.programs
 import frame.world
 import awfy.suite
 import serverrequests
 
-const FRAME_ENTITIES: integer = 1000
-const FRAME_SCRIPTS: integer = 10
+const FRAME_ENTITIES: i64 = 1000
+const FRAME_SCRIPTS: i64 = 10
 
 --- One program's measured part.
 export type Work = function(): nil
 
-local function benchmark(name: string, size: integer): Work?
+local function benchmark(name: string, size: i64): Work?
     local found = suite.find(name)
     if found == nil then
         return nil
@@ -24,7 +25,7 @@ local function benchmark(name: string, size: integer): Work?
     end
 end
 
-local function game(name: string, size: integer): Work?
+local function game(name: string, size: i64): Work?
     local program = programs.find(name)
     if program == nil then
         return nil
@@ -32,15 +33,15 @@ local function game(name: string, size: integer): Work?
     -- These two read the fasta program's output of the same size.
     local input = ""
     if name == "k-nucleotide" or name == "reverse-complement" then
-        input = (programs.find("fasta") as programs.Program)(size, "")
+        input = fasta.run(size, "")
     end
 
     return function(): nil
-        assert(#program(size, input) > 0, name .. " wrote nothing")
+        assert(programs.length(program(size, input)) > 0, name .. " wrote nothing")
     end
 end
 
-local function frames(size: integer): Work
+local function frames(size: i64): Work
     local played = world.build(FRAME_ENTITIES, FRAME_SCRIPTS)
 
     return function(): nil
@@ -51,7 +52,7 @@ local function frames(size: integer): Work
 end
 
 -- One request as wrk2 sends it (server/requests.lua).
-local function request(index: integer): string
+local function request(index: i64): string
     local body = ("{\"key\":\"k%d\",\"delta\":%d}"):format(index * 104729 % 10000, index % 7 + 1)
 
     return (
@@ -59,15 +60,15 @@ local function request(index: integer): string
     ):format(#body, body)
 end
 
-local function server(size: integer): Work
-    local sent: {string} = {}
+local function server(size: i64): Work
+    local sent: Array<string> = {}
     for index = 1, size do
-        sent[index] = request(index)
+        sent:push(request(index))
     end
 
     return function(): nil
         local connection = serverrequests.Connection()
-        for _, bytes in ipairs(sent) do
+        for _, bytes in sent do
             connection:receive(bytes)
             assert(connection:reply(), "a request got no reply")
         end
@@ -76,7 +77,7 @@ end
 
 --- The work of fixture `fixture`'s program `name` at `size`, or nothing when
 --- there is no such program. `frame` and `server` are one program each.
-export function find(fixture: string, name: string, size: integer): Work?
+export function find(fixture: string, name: string, size: i64): Work?
     return switch fixture do
         case "awfy" -> benchmark(name, size)
         case "benchmarks-game" -> game(name, size)

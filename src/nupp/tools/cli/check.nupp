@@ -17,6 +17,7 @@ source set it is, on one line it rewrites in place. Nothing is written anywhere
 else, which is what keeps a scripted check as quiet as it has always been.
 ]]
 
+import compiler.filepath
 import io.cli
 
 import nupp.compiler.fs
@@ -91,7 +92,7 @@ local REPORT_SCHEMA = {
 -- Whether `path` is a package manifest, which is data rather than a module of the
 -- package it describes. A module may still be named `package`.
 local function holdsManifest(path: string, source: string): boolean
-    return fs.basename(path) == packagemanifest.FILE and packagemanifest.isManifest(source)
+    return filepath.basename(path) == packagemanifest.FILE and packagemanifest.isManifest(source)
 end
 
 local function run(options: any): integer

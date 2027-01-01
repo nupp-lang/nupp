@@ -1457,6 +1457,65 @@ function M.countedByReferencesThePhysicalCountParameter(): nil
     )
 end
 
+function M.renameDistinguishesReservedAndContextualWords(): nil
+    local root = scratchRoot()
+    local uri = fileUri(root .. "/rename-words.nupp")
+    local document = {uri = uri, languageId = "nupp", version = 1, text = "local old = 1\nprint(old)\n"}
+    local messages: {
+        any
+    } = {
+        {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
+        {jsonrpc = "2.0", method = "textDocument/didOpen", params = {textDocument = document}},
+    }
+    local refused = {
+        "end",
+        "cdef",
+        "continue",
+        "export",
+        "global",
+        "interface",
+        "sealed",
+        "struct",
+        "switch",
+        "3d",
+        "a-b"
+    }
+    local allowed = {"record", "const", "import", "switch2", "_field"}
+
+    local function request(name: string): nil
+        messages[
+            #messages + 1
+        ] = {
+            jsonrpc = "2.0",
+            id = #messages + 1,
+            method = "textDocument/rename",
+            params = {textDocument = {uri = uri}, position = {line = 0, character = 6}, newName = name}
+        }
+    end
+
+    for _, name in ipairs(refused) do
+        request(name)
+    end
+    for _, name in ipairs(allowed) do
+        request(name)
+    end
+    messages[#messages + 1] = {jsonrpc = "2.0", id = 2, method = "shutdown"}
+    messages[#messages + 1] = {jsonrpc = "2.0", method = "exit"}
+    local out = runSession(messages, root)
+    for index, name in ipairs(refused) do
+        local reply = responseWithId(out, 2 + index)
+        assert(
+            reply.error and reply.error.code == -32602 and reply.error.message == "new name is not a valid identifier",
+            name
+        )
+    end
+    for index, name in ipairs(allowed) do
+        local reply = responseWithId(out, 2 + #refused + index)
+        local edits = reply.result and reply.result.changes[uri]
+        assert(edits and #edits == 2 and edits[1].newText == name and edits[2].newText == name, name)
+    end
+end
+
 function M.renamingAnUnaliasedBindingPatternPreservesItsField(): nil
     local root = scratchRoot()
     local uri = fileUri(root .. "/binding-pattern-rename.nupp")
@@ -1657,7 +1716,7 @@ function M.languageFeaturesAndCdefTooling(): nil
     assert(semanticAt["2:12"] == "struct", "semantic C struct: " .. tostring(semanticAt["2:12"]))
     assert(semanticAt["3:3"] == "property", "semantic C field")
     assert(semanticAt["3:10"] == "type", "semantic C field type")
-    assert(semanticAt["10:6"] == "variable", "contextual cdef identifier remains a variable")
+    assert(semanticAt["10:6"] == "variable", "contextual from identifier remains a variable")
     assert(semanticAt["11:6"] == "variable", "contextual own identifier remains a variable")
     assert(semanticAt["12:6"] == "nuppKeyword", "semantic type keyword")
     local definition = responseWithId(out, 17).result
@@ -1669,7 +1728,7 @@ function M.languageFeaturesAndCdefTooling(): nil
     local contextualDefinition = responseWithId(out, 19).result
     assert(
         contextualDefinition.range.start.line == 10 and contextualDefinition.range.start.character == 6,
-        "contextual cdef identifier definition"
+        "contextual from identifier definition"
     )
 end
 

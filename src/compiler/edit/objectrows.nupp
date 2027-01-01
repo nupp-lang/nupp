@@ -1,0 +1,83 @@
+-- A leading text length, entry offset and import count precede the
+-- descending (offset, symbol) pairs and one name offset per import.
+import compiler.edit.fieldwriter
+import compiler.edit.storage
+
+const word = fieldwriter.append
+const LENGTH: integer = 0
+const ENTRY: integer = 1
+const IMPORTS: integer = 2
+const FIRST: integer = 3
+
+local function relocations(output: {integer}, values: {integer}): integer
+    local size = values[LENGTH + 1]
+    local count = values[IMPORTS + 1]
+    local stop = #values - count
+    local i: integer = FIRST
+    local previous = size
+    while i < stop do
+        local at = values[i + 1]
+        i += 1
+        local symbol = values[i + 1]
+        i += 1
+        assert(at >= 0)
+        assert(at < previous)
+        assert(at <= size - 4)
+        assert(symbol > 0)
+        assert(symbol <= count)
+        local relocation = 0x2d000000 | symbol
+        local _address = word(output, at)
+        local _field = word(output, relocation)
+        previous = at
+    end
+
+    return #output
+end
+
+local function symbols(output: {integer}, values: {integer}): integer
+    local entry = values[ENTRY + 1]
+    local _main = word(output, 1)
+    local _section = word(output, 0x10f)
+    local _start = word(output, entry)
+    local _high = word(output, 0)
+    local count = values[IMPORTS + 1]
+    local i = #values - count
+    while i < #values do
+        local offset = values[i + 1]
+        assert(offset >= 7)
+        assert(offset <= 0xffffffff)
+        local _name = word(output, offset)
+        local _external = word(output, 1)
+        local _low = word(output, 0)
+        local _upper = word(output, 0)
+        i += 1
+    end
+
+    return #output
+end
+
+export function append(output: {integer}, values: {integer}): integer
+    assert(#values >= FIRST)
+    local size = values[LENGTH + 1]
+    local entry = values[ENTRY + 1]
+    local count = values[IMPORTS + 1]
+    assert(size <= 0xffffffff)
+    assert(entry >= 0)
+    assert(entry < size)
+    assert(count >= 0)
+    assert(count <= 0xffffff)
+    local rows = #values - FIRST - count
+    assert(rows >= 0)
+    local odd = rows & 1
+    assert(odd == 0)
+    local _calls = relocations(output, values)
+    local _symbols = symbols(output, values)
+
+    return #output
+end
+
+export function encode(values: {integer}): string
+    local output: {integer} = {}
+    local _end = append(output, values)
+    return storage.pack(output)
+end

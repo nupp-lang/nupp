@@ -1,0 +1,145 @@
+-- A single Darwin __TEXT,__text section, followed by branch relocations,
+-- the entry point and imported symbols. Offsets are from the object start.
+import compiler.edit.fieldwriter
+import compiler.edit.storage
+
+const word = fieldwriter.append
+const fill = fieldwriter.fill
+const COMMANDS: integer = 280
+const TEXT: integer = 312
+
+-- Word positions in the layout passed by the object writer.
+const ARM: integer = 0
+const LENGTH: integer = 1
+const CALLS: integer = 2
+const IMPORTS: integer = 3
+const NAMES: integer = 4
+
+local function header(output: {integer}, arm: integer): integer
+    local cpu: integer = 0x1000007
+    local subtype: integer = 3
+    if arm == 1 then
+        cpu = 0x100000c
+        subtype = 0
+    end
+    local _magic = word(output, 0xfeedfacf)
+    local _cpu = word(output, cpu)
+    local _subtype = word(output, subtype)
+    local _object = word(output, 1)
+    local _commands = word(output, 4)
+    local _size = word(output, COMMANDS)
+    local _reserved = fill(output, 32)
+
+    return #output
+end
+
+local function segment(output: {integer}, size: integer): integer
+    local _command = word(output, 0x19)
+    local _width = word(output, 152)
+    local _address = fill(output, 64)
+    local _memory = word(output, size)
+    local _memoryHigh = word(output, 0)
+    local _file = word(output, TEXT)
+    local _fileHigh = word(output, 0)
+    local _length = word(output, size)
+    local _lengthHigh = word(output, 0)
+    local _maximum = word(output, 7)
+    local _initial = word(output, 7)
+    local _sections = word(output, 1)
+    local _flags = word(output, 0)
+
+    -- Fixed 16-byte names __text and __TEXT, then a zero start address.
+    local _section = word(output, 0x65745f5f)
+    local _sectionEnd = word(output, 0x7478)
+    local _sectionPad = fill(output, 120)
+    local _segment = word(output, 0x45545f5f)
+    local _segmentEnd = word(output, 0x5458)
+    local _sectionAddress = fill(output, 144)
+    local _sectionSize = word(output, size)
+    local _sizeHigh = word(output, 0)
+    local _offset = word(output, TEXT)
+    local _alignment = word(output, 3)
+
+    return #output
+end
+
+local function relocations(output: {integer}, values: {integer}): integer
+    local size = values[LENGTH + 1]
+    local count = values[CALLS + 1]
+    local offset = TEXT + size
+    local _offset = word(output, offset)
+    local _count = word(output, count)
+    local _attributes = word(output, 0x80000400)
+    local _reserved = fill(output, 184)
+
+    -- LC_BUILD_VERSION targets macOS 13 with no tool records.
+    local _build = word(output, 0x32)
+    local _width = word(output, 24)
+    local _macos = word(output, 1)
+    local _min = word(output, 0x0d0000)
+    local _sdk = word(output, 0x0d0000)
+    local _tools = word(output, 0)
+
+    return #output
+end
+
+local function symbols(output: {integer}, values: {integer}): integer
+    local size = values[LENGTH + 1]
+    local calls = values[CALLS + 1]
+    local imports = values[IMPORTS + 1]
+    local names = values[NAMES + 1]
+    local start = TEXT + size + 8 * calls
+    local count = imports + 1
+    local strings = start + 16 * count
+    assert(strings <= 0xffffffff)
+    local _table = word(output, 2)
+    local _width = word(output, 24)
+    local _start = word(output, start)
+    local _count = word(output, count)
+    local _strings = word(output, strings)
+    local _length = word(output, names)
+
+    -- No local symbols. One external definition precedes the imports.
+    local _dynamic = word(output, 11)
+    local _size = word(output, 80)
+    local _localRange = fill(output, 248)
+    local _entry = word(output, 0)
+    local _definitions = word(output, 1)
+    local _undefined = word(output, 1)
+    local _imports = word(output, imports)
+    local _unused = fill(output, TEXT)
+
+    return #output
+end
+
+export function append(output: {integer}, values: {integer}): integer
+    assert(#output == 0)
+    assert(#values == 5)
+    local arm = values[ARM + 1]
+    local size = values[LENGTH + 1]
+    local calls = values[CALLS + 1]
+    local imports = values[IMPORTS + 1]
+    local names = values[NAMES + 1]
+    assert(arm >= 0)
+    assert(arm <= 1)
+    assert(size > 0)
+    assert(size <= 0xffffffff)
+    assert(calls >= 0)
+    assert(calls <= size)
+    assert(imports >= 0)
+    assert(imports <= 0xffffff)
+    assert(names > 0)
+    assert(names <= 0xffffffff)
+    local _header = header(output, arm)
+    local _segment = segment(output, size)
+    local _reloc = relocations(output, values)
+    local _symbols = symbols(output, values)
+
+    return #output
+end
+
+export function encode(values: {integer}): string
+    local output: {integer} = {}
+    local _end = append(output, values)
+    return storage.pack(output)
+end

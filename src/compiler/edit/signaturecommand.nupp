@@ -1,94 +1,37 @@
 -- Walk the load commands of a little-endian Mach-O 64 image.
 import compiler.edit.fieldreader
+import compiler.edit.loadcommand
 
 -- offset is the image's zero-based header position. LC_CODE_SIGNATURE
 -- stores an image-relative offset, so the returned range is rebased
 -- into data. A missing or malformed command table has no result.
 export function locate(data: string, offset: integer): (integer?, integer)
-    if offset < 0 then
+    local command = loadcommand.find(data, offset, 0x1d)
+    if command < 0 then
         return nil, 0
     end
-    local limit = #data - 32
-    if offset > limit then
+    local sizeAt = command + 4
+    local size = fieldreader.little(data, sizeAt)
+    if size ~= 16 then
         return nil, 0
     end
-    local magic = fieldreader.little(data, offset)
-    if magic ~= 0xfeedfacf then
+    local startAt = command + 8
+    local dataSizeAt = command + 12
+    local relative = fieldreader.little(data, startAt)
+    local start = loadcommand.resolve(data, offset, relative)
+    if start < 0 then
         return nil, 0
     end
-    local countAt = offset + 16
-    local lengthAt = offset + 20
-    local remaining = fieldreader.little(data, countAt)
-    local length = fieldreader.little(data, lengthAt)
-    local at = offset + 32
-    local available = #data - at
-    if length > available then
+    local extent = fieldreader.little(data, dataSizeAt)
+    if extent == 0 then
         return nil, 0
     end
-    local finish = at + length
-    local start: integer = 0
-    local directorySize: integer = 0
-    while at < finish do
-        local left = finish - at
-        if left < 8 then
-            return nil, 0
-        end
-        if remaining == 0 then
-            return nil, 0
-        end
-        local sizeAt = at + 4
-        local size = fieldreader.little(data, sizeAt)
-        if size < 8 then
-            return nil, 0
-        end
-        if size > left then
-            return nil, 0
-        end
-        local residue = size & 7
-        if residue ~= 0 then
-            return nil, 0
-        end
-        local command = fieldreader.little(data, at)
-        if command == 0x1d then
-            if size ~= 16 then
-                return nil, 0
-            end
-            if directorySize ~= 0 then
-                return nil, 0
-            end
-            local startAt = at + 8
-            local dataSizeAt = at + 12
-            local relative = fieldreader.little(data, startAt)
-            local extent = fieldreader.little(data, dataSizeAt)
-            local headerEnd = finish - offset
-            if relative < headerEnd then
-                return nil, 0
-            end
-            local imageSize = #data - offset
-            if relative > imageSize then
-                return nil, 0
-            end
-            local room = imageSize - relative
-            if extent == 0 then
-                return nil, 0
-            end
-            if extent > room then
-                return nil, 0
-            end
-            start = offset + relative
-            directorySize = extent
-        end
-        at += size
-        remaining -= 1
-    end
-    if remaining ~= 0 then
-        return nil, 0
-    end
-    if directorySize == 0 then
+    local available = #data - start
+    if extent > available then
         return nil, 0
     end
 
-    return start, directorySize
+    return start, extent
 end
 
 -- There are three entries in the superblob. The first starts at 36

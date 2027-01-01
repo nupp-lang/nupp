@@ -1,5 +1,8 @@
 compiler.edit.allocation home
+compiler.edit.arithmetic apply
 compiler.edit.arithmetic classify
+compiler.edit.arithmetic compute
+compiler.edit.arithmetic fits
 compiler.edit.armfields indexed
 compiler.edit.armfields scaled
 compiler.edit.batchselect canDispatch
@@ -31,10 +34,18 @@ compiler.edit.control scanPair
 compiler.edit.control takesRecord
 compiler.edit.digitspan decimal
 compiler.edit.digitspan hexPrefix
+compiler.edit.egraph kind
+compiler.edit.egraph left
+compiler.edit.egraph right
+compiler.edit.egraph slot
 compiler.edit.fieldreader big
 compiler.edit.fieldreader little
 compiler.edit.fieldwriter append grows 1
+compiler.edit.fieldwriter fill grows 1
 compiler.edit.fieldwriter words grows 1
+compiler.edit.fileruntime entryCall
+compiler.edit.fileruntime name
+compiler.edit.fileruntime prefixCall
 compiler.edit.flow spanProducer
 compiler.edit.flow wordProducer
 compiler.edit.graphinputs checkRecordCall
@@ -73,26 +84,34 @@ compiler.edit.machine scalarCall
 compiler.edit.machine stagedCall
 compiler.edit.macho wideArray
 compiler.edit.modules equal
+compiler.edit.native branchSpace
 compiler.edit.native compareImmediate
 compiler.edit.native parameterRegister
 compiler.edit.nodekey bucket
 compiler.edit.nodekey triple
 compiler.edit.recovery read
 compiler.edit.refinement inRange
+compiler.edit.releasebytes armOffset
+compiler.edit.releasebytes x64Offset
+compiler.edit.scanrows literal
+compiler.edit.scanrows locate
+compiler.edit.scanrows range
 compiler.edit.session extent
 compiler.edit.source borrowedWordResult
 compiler.edit.source markAliasResult grows 1
 compiler.edit.source recordArrayField
 compiler.edit.source wordWrapper
 compiler.edit.statements arrayMethod
-compiler.edit.task compute
 compiler.edit.task readWeak
 compiler.edit.textmap find grows 2
 compiler.edit.textmap locate grows 2
 compiler.edit.textmap put grows 2
 compiler.edit.tokenrows lookup
+compiler.edit.tokenrows missingName
 compiler.edit.tokens accept grows 1
 compiler.edit.tokens hiddenFields
+compiler.edit.transfers fits
+compiler.edit.transfers size
 compiler.edit.typesyntax builtin
 compiler.edit.utf8encode pack
 compiler.edit.utf8scan invalidOffset
@@ -108,6 +127,7 @@ compiler.edit.workbudget consume grows 1
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm
 compiler.edit.x64fields rex
+compiler.edit.x64writer instruction grows 1
 debug.bench FrameSession:more
 debug.log callback
 debug.log level

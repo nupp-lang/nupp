@@ -5,6 +5,7 @@ A binary is a core program: a launcher beside the bundle its entry and the
 resources it carries compile to, the core runtime that runs the bundle, and
 the libraries the program binds (`coreBinary`).
 ]]
+import compiler.filepath
 import nupp.compiler.hash
 import nupp.compiler.process
 import nupp.compiler.fs
@@ -27,8 +28,8 @@ import nupp.tools.build.manifest.{Config, Resource, Target}
 import nupp.core.guestprogramproducer
 import nupp.compiler.project.libraries
 
-local normalize, join = fs.normalize, fs.join
-local dirname, basename = fs.dirname, fs.basename
+local normalize, join = filepath.normalize, filepath.join
+local dirname, basename = filepath.dirname, filepath.basename
 local readFile = fs.readFile
 local expandGlob = deps.expandGlob
 local resourceOutput = build.modules.resourceOutput

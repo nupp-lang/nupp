@@ -1,0 +1,36 @@
+-- Final statements use one-based forward edges. A pair of zeros
+-- terminates the path. Zero in operators means no explicit operator.
+export type Columns = {
+    operators: {integer},
+    yes: {integer},
+    no: {integer}
+}
+
+export function new(): Columns
+    return {operators = {}, yes = {}, no = {}}
+end
+
+export function append(rows: Columns, at: integer, yes: integer, no: integer): integer
+    local count = #rows.operators
+    assert(#rows.yes == count and #rows.no == count and at >= 0)
+    local row = count + 1
+    if yes == 0 then
+        assert(no == 0)
+    else
+        assert(yes > row and no > row)
+    end
+    rows.operators[row] = at
+    rows.yes[row] = yes
+    rows.no[row] = no
+
+    return row
+end
+
+-- Recursive parsing first reserves the parent and then visits its arms.
+export function connect(rows: Columns, id: integer, yes: integer, no: integer): nil
+    assert(id > 0 and id < yes and id < no)
+    assert(yes <= #rows.operators and no <= #rows.operators)
+    assert(rows.yes[id] == 0 and rows.no[id] == 0)
+    rows.yes[id] = yes
+    rows.no[id] = no
+end

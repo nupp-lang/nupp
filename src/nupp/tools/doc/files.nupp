@@ -4,11 +4,12 @@ Paths and the filesystem.
 Documentation reads a source tree and writes a site, and both halves want the
 same normalized, forward-slashed paths regardless of platform.
 ]]
+import compiler.filepath
 import nupp.compiler.fs
 
-export const normalize: function(path: string): string = fs.normalize
-export const join: function(left: string?, right: string): string = fs.join
-export const dirname: function(path: string): string = fs.dirname
+export const normalize: function(path: string): string = filepath.normalize
+export const join: function(left: string?, right: string): string = filepath.join
+export const dirname: function(path: string): string = filepath.dirname
 export const readFile: function(path: string): (string?, string?) = fs.readFile
 export const exists: function(path: string): boolean = fs.exists
 

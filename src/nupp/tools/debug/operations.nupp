@@ -14,6 +14,7 @@ import nupp.tools.debug.runs
 import nupp.tools.debug.view
 import nupp.tools.cli.report
 import nupp.tools.debug.disclosure
+import compiler.filepath
 import nupp.internal.loading
 import nupp.tools.debug.report.{Frame, Report, Value, Variable}
 const _LOADS_NUPP_TOOLS_DEBUG_REPORT = "@requires-dynamically nupp.tools.debug.report"
@@ -181,7 +182,7 @@ local function sourceLines(store: runs.Store, run: runs.Run, frame: Frame, aroun
     if file == nil or frame.unplaced then
         return nil
     end
-    local text = fs.readFile(fs.join(store:folderOf(run.name), fs.join(runs.SOURCE, file as string)))
+    local text = fs.readFile(filepath.join(store:folderOf(run.name), filepath.join(runs.SOURCE, file as string)))
     local lines: {any} = {}
     local number = 0
     for content in ((text or "") .. "\n"):gmatch("([^\n]*)\n") do
@@ -306,7 +307,7 @@ local function overviewOf(host: Host, run: runs.Run, shown: {
     for index = 1, math.min(#written, shown.failures) do
         failures[index] = failure(run.name, index, written[index], level, shown.frames, shown.text)
     end
-    local output = fs.join(store:folderOf(run.name), runs.OUTPUT)
+    local output = filepath.join(store:folderOf(run.name), runs.OUTPUT)
     local saved = run.startedBy == "agent"
     local args: {string}? = nil
     if values and run.args ~= nil then

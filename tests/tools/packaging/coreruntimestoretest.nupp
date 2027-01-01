@@ -1,6 +1,8 @@
 -- scripts/core-runtime-store, which keeps the runtime half of a self-build for the next
 -- one: what names a kept runtime, that a damaged one is not used, and that
 -- scripts/core-self-build builds a runtime only when there is none to take.
+import compiler.filepath
+
 local loader: any = require
 local test: any = loader("assert")
 local fs: any = loader("nupp.compiler.fs")
@@ -19,7 +21,7 @@ local function read(path: string): string?
 end
 
 local function write(path: string, text: string): nil
-    assert(fs.mkdir(fs.dirname(path)))
+    assert(fs.mkdir(filepath.dirname(path)))
     assert(fs.writeFile(path, text))
 end
 

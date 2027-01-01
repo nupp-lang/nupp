@@ -7,6 +7,10 @@ local legacy: any = require("tests.helpers.legacymetatables")
 local host: any = legacy.rawget(_G as any, "table")
 local originalMove: any = legacy.rawget(host, "move")
 local standard: any = loader("nupp.runtime.standardtable")
+-- Edition 2's collections, which the key functions also read.
+local HashMap: any = loader("nupp.runtime.map").HashMap
+local SortedMap: any = loader("nupp.runtime.sorted").SortedMap
+local SortedSet: any = loader("nupp.runtime.sorted").SortedSet
 local M = {}
 
 function M.keepsTheHostTableAndExistingMove(): nil
@@ -142,6 +146,206 @@ function M.removeAndSortAreValues(): nil
         return left > right
     end)
     assert.eq(table.concat(list, ","), "3,1")
+end
+
+function M.getorinsertReturnsTheStoredValueWithoutMaking(): nil
+    local groups: {[string]: {string}} = {fruit = {"pear"}}
+    local calls = 0
+    local held: any = standard.getorinsert(groups, "fruit", function(_: string): {string}
+        calls += 1
+        return {}
+    end)
+    assert.eq(held, groups.fruit)
+    assert.eq(calls, 0, "a key the map holds makes nothing")
+    local kept: {[string]: boolean} = {off = false}
+    assert.eq(
+        standard.getorinsert(kept, "off", function(_: string): boolean
+            return true
+        end),
+        false,
+        "a stored false is a value"
+    )
+end
+
+function M.getorinsertMakesOnceWithTheKeyAndStoresIt(): nil
+    local lengths: {[string]: {integer}} = {}
+    local seen: {string} = {}
+
+    local function make(key: string): {integer}
+        seen[#seen + 1] = key
+        return {#key}
+    end
+
+    local first: any = standard.getorinsert(lengths, "pear", make)
+    assert.deepeq(seen, {"pear"})
+    assert.eq(first, lengths.pear, "the stored value is the one returned")
+    assert.eq(first[1], 4)
+    assert.eq(standard.getorinsert(lengths, "pear", make), first, "a second call returns the same value")
+    assert.deepeq(seen, {"pear"})
+    local counts: {[integer]: integer} = {}
+    assert.eq(
+        standard.getorinsert(counts, 7, function(key: integer): integer
+            return key * 2
+        end),
+        14
+    )
+    assert.eq(counts[7], 14)
+end
+
+function M.getorinsertStoresNothingWhenMakeRaises(): nil
+    local values: {[string]: integer} = {}
+    assert.raises(
+        function(): any
+            return standard.getorinsert(values, "a", function(_: string): integer
+                error("no value")
+            end)
+        end,
+        "no value"
+    )
+    assert.eq(next(values), nil)
+end
+
+function M.keysCopiesEveryKey(): nil
+    local ages: {[string]: integer} = {ada = 36, grace = 45, alan = 41}
+    local names: {string} = standard.keys(ages)
+    table.sort(names)
+    assert.deepeq(names, {"ada", "alan", "grace"})
+    names[1] = "changed"
+    names[#names + 1] = "added"
+    assert.eq(ages.ada, 36, "changing the list leaves the map alone")
+    assert.eq(ages.added, nil)
+    local none: {[string]: integer} = {}
+    assert.deepeq(standard.keys(none), {})
+end
+
+function M.sortedkeysOrdersStringsAndIntegers(): nil
+    local ages: {[string]: integer} = {grace = 45, ada = 36, alan = 41}
+    assert.deepeq(standard.sortedkeys(ages), {"ada", "alan", "grace"})
+    local squares: {[integer]: integer} = {[30] = 900, [-2] = 4, [7] = 49, [1] = 1}
+    assert.deepeq(standard.sortedkeys(squares), {-2, 1, 7, 30})
+    local none: {[integer]: integer} = {}
+    assert.deepeq(standard.sortedkeys(none), {})
+    local sorted: {string} = standard.sortedkeys(ages)
+    sorted[1] = "changed"
+    assert.eq(ages.ada, 36, "the result is a copy")
+    assert.deepeq(standard.sortedkeys(ages), {"ada", "alan", "grace"})
+end
+
+function M.extendAppendsInOrder(): nil
+    local names: {string} = {"ada"}
+    standard.extend(names, {"grace", "alan"})
+    assert.deepeq(names, {"ada", "grace", "alan"})
+    standard.extend(names, {})
+    assert.deepeq(names, {"ada", "grace", "alan"})
+    local empty: {string} = {}
+    standard.extend(empty, names)
+    assert.deepeq(empty, {"ada", "grace", "alan"})
+    assert.deepeq(names, {"ada", "grace", "alan"}, "the source is left alone")
+    local nothing: {string} = {}
+    standard.extend(nothing, {})
+    assert.deepeq(nothing, {})
+end
+
+function M.extendingAListWithItselfDoublesIt(): nil
+    local values: {integer} = {1, 2, 3}
+    standard.extend(values, values)
+    assert.deepeq(values, {1, 2, 3, 1, 2, 3})
+end
+
+function M.tosetHoldsEachElementOnceInFirstOrder(): nil
+    local seen: any = standard.toset({"b", "a", "b", "c", "a"})
+    assert.eq(#seen, 3)
+    assert.truthy(seen:contains("a") and seen:contains("b") and seen:contains("c"))
+    assert.truthy(not seen:contains("d"))
+    assert.deepeq(standard.keys(seen), {"b", "a", "c"})
+    assert.deepeq(standard.sortedkeys(seen), {"a", "b", "c"})
+    local none: {string} = {}
+    assert.eq(#standard.toset(none), 0)
+end
+
+function M.addAnswersWhetherTheMemberWasNew(): nil
+    local seen: any = standard.toset({"a"})
+    assert.eq(seen:add("b"), true)
+    assert.eq(seen:add("b"), false)
+    assert.eq(seen:add("a"), false)
+    assert.eq(#seen, 2, "a repeat leaves the size alone")
+end
+
+function M.theNewFunctionsAreInTheTableLibrary(): nil
+    for _, name in ipairs({"getorinsert", "keys", "sortedkeys", "extend", "toset"}) do
+        assert.eq(host[name], standard[name], name)
+        assert.eq(type(host[name]), "function", name)
+    end
+end
+
+function M.keysAndSortedkeysReadEveryKindOfMap(): nil
+    local hashed: any = HashMap.__literal(0)
+    local sorted: any = SortedMap.__literal(0)
+    local ordered: any = SortedSet.__literal(0)
+    local bag: any = standard.toset({4, 5, 3})
+    local plain: {[string]: integer} = {}
+    for _, name in ipairs({"pear", "apple", "fig"}) do
+        hashed:__newindex(name, #name)
+        sorted:__newindex(name, #name)
+        ordered:add(#name)
+        plain[name] = #name
+    end
+    assert.deepeq(standard.keys(hashed), {"pear", "apple", "fig"}, "a hash map's keys in the order added")
+    assert.deepeq(standard.sortedkeys(hashed), {"apple", "fig", "pear"})
+    assert.deepeq(standard.keys(sorted), {"apple", "fig", "pear"})
+    assert.deepeq(standard.sortedkeys(sorted), {"apple", "fig", "pear"})
+    assert.deepeq(standard.sortedkeys(plain), {"apple", "fig", "pear"}, "the three kinds agree")
+    assert.deepeq(standard.keys(bag), {4, 5, 3})
+    assert.deepeq(standard.sortedkeys(bag), {3, 4, 5})
+    assert.deepeq(standard.sortedkeys(ordered), {3, 4, 5})
+    local copy: any = standard.sortedkeys(sorted)
+    copy[#copy + 1] = "added"
+    copy[1] = "changed"
+    assert.eq(sorted:__len(), 3, "changing the list leaves the map alone")
+    assert.truthy(sorted:contains("apple") and not sorted:contains("added"))
+    assert.deepeq(standard.keys(HashMap.__literal(0)), {})
+    assert.deepeq(standard.sortedkeys(SortedMap.__literal(0)), {})
+end
+
+local compared = 0
+
+-- A key that counts how often it is compared.
+local record Name
+    text: string
+end
+
+function Name.__cmp(self, other: Name): integer
+    compared += 1
+
+    return self.text < other.text and -1 or self.text > other.text and 1 or 0
+end
+
+function Name.__eq(self, other: Name): boolean
+    return self.text == other.text
+end
+
+-- One hash for every name, so a hash map tells them apart by `==`.
+function Name.__hash(self): uint64
+    return 7ULL
+end
+
+function M.sortedkeysOfASortedMapComparesNothing(): nil
+    local sorted: any = SortedMap.__literal(0)
+    local hashed: any = HashMap.__literal(0)
+    for _, text in ipairs({"pear", "apple", "fig", "plum"}) do
+        sorted:__newindex(Name(text = text), #text)
+        hashed:__newindex(Name(text = text), #text)
+    end
+    assert.truthy(compared > 0, "building a sorted map compares its keys")
+    compared = 0
+    local keys: any = standard.sortedkeys(sorted)
+    assert.eq(compared, 0, "a sorted map is read in its order")
+    local other: any = standard.sortedkeys(hashed)
+    assert.truthy(compared > 0, "a hash map's keys are sorted")
+    for index, text in ipairs({"apple", "fig", "pear", "plum"}) do
+        assert.eq(keys[index].text, text)
+        assert.eq(other[index].text, text)
+    end
 end
 
 return M

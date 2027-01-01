@@ -71,7 +71,7 @@ Each timed launch makes one million calls. See the
 
 Run `./bin/nupp run bench/first-edit/lexedits.nupp` to edit a comparison
 in the real scanner. The `parse` row gives source bytes, token count,
-reused rows and median milliseconds for a clean parse and an edit over
+reused rows, reused function bodies and median milliseconds for a clean parse and an edit over
 nine alternating pairs. The `compile` rows give the target, function
 count, emitted bytes and elapsed milliseconds for a fresh build, an edit
 and undo. The driver checks the token columns and native fragments
@@ -103,11 +103,31 @@ task counts for those three operations. This mode checks all fragments
 against one-worker builds. See the
 [worker measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-12-selection-batches).
 
+Use `SCALE_PHASES=1 ./bin/nupp run bench/first-edit/scaling.nupp` for
+six pairs of cold builds at one and four workers. Each pair reverses
+the previous order. The [phase measurements](../../specs/design/planning/rewrite-core/incremental-compiler.md#measuring-a-cold-build)
+cover a small-body workload that stays serial and a mixed workload that
+starts three background tasks. Neither links or launches a program.
+
+Use `./bin/nupp run bench/first-edit/batchslots.nupp` to move a checked
+call, a tail jump and array runtime calls across a slot boundary. The
+[driver](batchslots.nupp) signs and runs four revisions of 263 functions
+on each target. It starts with a two-slot string, shrinks it to one slot,
+restores the original string and repeats the shrink from a mapped cache.
+Each row gives the target, revision, bodies selected, transfers patched,
+fragments whose bytes changed, bytes written, keys built and worker tasks,
+followed by optimization, encoding and elapsed compilation time in
+milliseconds. The timer starts after parsing and stops before linking.
+
 ## Signed edits, replay and bootstrap coverage
 
 Run the following from the repository root on the MBP. Run the two
 closure commands in order. The second starts with an empty in-memory
-cache and opens the first process's mapped file.
+cache and opens the first process's mapped file. A cold lookup maps
+the file, searches the directory and copies the candidate bytes. It
+unmaps the file before checking the digest and returning to the
+compiler. The mapped counter sums the sizes of these mappings. It can
+exceed the file size. The touched counter counts requested bytes.
 
 ```sh
 SCALE_LAUNCH=1 ./bin/nupp run bench/first-edit/scaling.nupp
@@ -143,9 +163,24 @@ resident bytes and physical footprint bytes for the host process. The
 [replay driver](resume.nupp) checks a compatible patch, a refused migration
 and replay from an earlier checkpoint in each direction. It records effects in a single-writer file.
 
-The [encoder driver](selfhost.nupp) runs the production branch and
-ARM64 memory operand encoders and builds a second executable from the
-emitted jump. The [row driver](rowcode.nupp) changes the imported
+The [encoder driver](selfhost.nupp) runs the production branch,
+register and ARM64 memory operand encoders. It builds a second
+executable from the emitted jump. It also compares each 64-byte
+window of the native array, digest, file reader and publisher
+routines with the original instruction fixtures. The encoder and [digest](digestcases.nupp)
+drivers check both external relocations in each installed stub.
+The [file reader driver](fileread.nupp) captures the standalone reader
+in overlapping 64-byte windows. It links those bytes with the relocation
+pairs and UTF-8 names returned by the native writer, then runs the file
+fixtures through the result. It also checks the span adapter's six
+relocations.
+
+The encoder driver checks the 312-byte Mach-O header and relocation
+and symbol rows separately, then all 473 bytes of the complete object.
+It lends the writer the unmodified text span and a separate word
+array of call pairs and length-prefixed import names. Each window
+checks five releases, including the two temporary metadata arrays.
+The [row driver](rowcode.nupp) changes the imported
 `Block` declaration, compares the signed patch with a clean build and
 checks both clients again after undo. The [predicate driver](predicates.nupp)
 runs the compiler's own range and bitwise tests on each architecture.
@@ -200,17 +235,23 @@ substituting the driver name for `NAME`.
 | Driver | What the executable checks |
 | --- | --- |
 | [namekeys](namekeys.nupp) | Intern full names and token slices across collisions, growth, invalid UTF-8 boundaries and private edits |
+| [recordtext](recordtext.nupp) | Return an owned string field, borrow it across a call and verify cleanup and overflow after a layout edit |
 | [recordprocedures](recordprocedures.nupp) | Append and truncate parser rows, reuse terminal tokens, trap on a stale index and release all storage |
 | [arrayrecords](arrayrecords.nupp) | Empty array fields, growth through a borrow and cleanup after overflow |
 | [recordresults](recordresults.nupp) | Record construction, nominal type and field order |
-| [commandcases](commandcases.nupp) | Mach-O load commands, absolute signature ranges and malformed input |
+| [commandcases](commandcases.nupp) | Mach-O entry offsets, absolute signature ranges and malformed load commands |
 | [guardcases](guardcases.nupp) | Boolean byte-span readers, identifier segments and linker paths |
 | [scannercases](scannercases.nupp) | Name ranges, allowed path bytes and exact decimal and hexadecimal scans |
 | [keywordcases](keywordcases.nupp) | String predicates, keyword boundaries, edits and undo |
 | [digestcases](digestcases.nupp) | Full SHA-256 result, release, cache reuse and report changes |
+| [digestrange](digestrange.nupp) | Compile and run the native adapter writer, then use its output for full and partial CodeDirectory pages and time the range calls |
+| [adhocpages](adhocpages.nupp) | Dirty-page planning for ordered edits, including page boundaries and shared pages |
+| [keywordcache](keywordcache.nupp) | Parse and classify identifiers in eight compiler modules, with paired original and cached cursor checks |
+| [literaldecode](literaldecode.nupp) | Signed byte-for-byte decoding of packed scanner literals, including shared refs and partial words |
 | [indexclients](indexclients.nupp) | Owned index, shared child budget and collection cleanup |
 | [sharingresults](sharingresults.nupp) | Boolean budget charges and optional node IDs |
 | [recordclients](recordclients.nupp) | Repeated borrows, field updates and cleanup after overflow |
+| [egraph](egraph.nupp) | Native equality saturation with two record arguments, collisions, overflow and budget exhaustion |
 | [interncases](interncases.nupp) | Exact keys, collisions, budget exhaustion and record mutation through calls |
 | [mapinputs](mapinputs.nupp) | Borrowed map probes, growth and malformed storage |
 | [maplocals](maplocals.nupp) | Local maps, overwrite and miss handling |
@@ -260,9 +301,15 @@ and [shared results](setsharing.nupp) cover the compiler's SSA sets.
 transfer. Each driver builds signed ARM64 and x64 probes on the MBP.
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
-as a root, first verbatim and then after capture-time migration. The
+as a root, first verbatim and then after capture-time migration.
+The inventory and root counts cover only `compiler.edit` modules.
+Each `external` row identifies a direct import outside that set by
+group, importer and dependency. Those edges remain unresolved in
+both compilations, including the seed's file providers. The
 `annotations` label includes declaration migration and conversion of
-asserted one-based byte reads to zero-based span accesses. The `frontier` rows
+one-based byte reads to zero-based span accesses. It also lowers
+the seed's join of two packed buffers around a span into checked
+appends and one final publication. The `frontier` rows
 give each blocked module's first parse error, even when its importer
 fails earlier. The summary separates roots with no emitted functions
 and counts a shared function variant only once. Each `combined` row

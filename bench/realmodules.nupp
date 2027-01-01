@@ -3,6 +3,7 @@
 import compiler.edit.link
 import compiler.edit.modules
 import compiler.edit.source
+import compiler.edit.sourceinput
 
 local type Token = {
     text: string,
@@ -482,13 +483,42 @@ export function migrate(text: string): string
     return table.concat(result)
 end
 
+-- Join two local byte buffers around a borrowed span at publication.
+-- Reuse the first buffer. Capture rejects collisions with generated
+-- locals rather than changing the meaning of the original identifiers.
+local function appendBytes(items: {Token}, output: string, input: string): string
+    local index = "_next_" .. input
+    local octet = "_byte_" .. input
+    for _, item in ipairs(items) do
+        assert(item.text ~= index and item.text ~= octet, "byte join temporary already in use")
+    end
+
+    return (
+        [[local %s: i64 = 0
+    while %s < #%s do
+        local %s = i64(%s[%s])
+        %s:push(u8(%s))
+        %s = %s + 1
+    end
+    ]]
+    ):format(index, index, input, octet, input, index, output, octet, index, index)
+end
+
 -- The seed represents both byte buffers and full-width integer arrays
--- as {integer}. Select the element type at capture, leaving the original
--- expressions, control flow and imports intact.
-local function buffers(text: string, packed: boolean, wordArray: string?, binaryResult: boolean?, map: string?): string
+-- as {integer}. Select the element type at capture.
+local function buffers(text: string, packed: boolean, exception: string?, binaryResult: boolean?, map: string?): string
     local items = tokens(text)
     local parts: {string} = {}
     local start: integer, i: integer = 1, 1
+
+    local tail: string? = nil
+
+    local function byteArray(name: string): boolean
+        if name == exception or name == tail then
+            return not packed
+        end
+        return packed
+    end
 
     local function replace(last: integer, replacement: string): nil
         parts[#parts + 1] = text:sub(start, items[i].first - 1) .. replacement
@@ -505,24 +535,77 @@ local function buffers(text: string, packed: boolean, wordArray: string?, binary
         return true
     end
 
+    local join: integer = 0
+    if not packed and exception then
+        -- Match the entire return expression before assigning array
+        -- element types. Ordinary arithmetic and string joins stay intact.
+        local storage = false
+        local locals: {[string]: boolean} = {}
+        for at, item in ipairs(items) do
+            i = at
+            if item.text == "import" and matches({"import", "compiler", ".", "edit", ".", "storage"}) then
+                storage = true
+            elseif item.text == "local" then
+                local name = tokenText(items, at + 1)
+                if matches({"local", name, ":", "{", "integer", "}", "=", "{", "}"}) then
+                    locals[name] = true
+                end
+            elseif storage and item.text == "return" then
+                local input = tokenText(items, at + 9)
+                local suffix = tokenText(items, at + 16)
+                if matches({
+                    "return",
+                    "storage",
+                    ".",
+                    "pack",
+                    "(",
+                    exception,
+                    ")",
+                    ".",
+                    ".",
+                    input,
+                    ".",
+                    ".",
+                    "storage",
+                    ".",
+                    "pack",
+                    "(",
+                    suffix,
+                    ")",
+                    "end"
+                }) then
+                    assert(join == 0 and identifier(input) and locals[exception] and locals[suffix])
+                    assert(exception ~= suffix and input ~= exception and input ~= suffix)
+                    tail, join = suffix, at
+                end
+            end
+        end
+        i = 1
+    end
+
     while i <= #items do
         local name = items[i].text
-        if name == "integer" then
+        if i == join then
+            local output = assert(exception)
+            local copy = appendBytes(items, output, tokenText(items, i + 9))
+            local suffix = appendBytes(items, output, assert(tail))
+            replace(i + 17, copy .. suffix .. "return storage.pack(" .. output .. ")")
+        elseif name == "integer" then
             replace(i, "i64")
         elseif name == "string"
             and binaryResult
             and (tokenText(items, i - 1) == "(" or tokenText(items, i - 3) == "local")
         then
             replace(i, "bytes")
-        elseif name == "string" and tokenText(items, i - 1) == ":" then
+        elseif name == "string" and tokenText(items, i - 1) == ":" and tokenText(items, i - 2) ~= ")" then
             replace(i, "Span<u8>")
         elseif name == "{" and matches({"{", "integer", "}"}) then
-            local bytes = packed and (wordArray == nil or tokenText(items, i - 2) ~= wordArray)
+            local bytes = byteArray(tokenText(items, i - 2))
             replace(i + 2, bytes and "Array<u8>" or "Array<i64>")
-        elseif name == "ipairs" and wordArray and matches({"ipairs", "(", wordArray, ")"}) then
+        elseif name == "ipairs" and exception and packed and matches({"ipairs", "(", exception, ")"}) then
             -- The seed's one-based index is discarded. Only elements cross editions.
             assert(tokenText(items, i - 4) == "_" and tokenText(items, i - 1) == "in")
-            replace(i + 3, wordArray)
+            replace(i + 3, exception)
         elseif name == "assert" and tokenText(items, i + 3) == ":" then
             local input, index = tokenText(items, i + 2), tokenText(items, i + 6)
             assert(identifier(input) and identifier(index))
@@ -535,14 +618,14 @@ local function buffers(text: string, packed: boolean, wordArray: string?, binary
                 last += 1
             end
             local value = text:sub(items[first].first, items[last].last)
-            if packed and name ~= wordArray then
+            if byteArray(name) then
                 value = "u8(" .. value .. ")"
             end
             replace(last, name .. ":push(" .. value .. ")")
         elseif name == map and tokenText(items, i + 1) == "[" then
             -- Integer map keys retain their exact values in both languages.
             i += 1
-        elseif (not packed or name == wordArray) and tokenText(items, i + 1) == "[" and identifier(name) then
+        elseif tokenText(items, i + 1) == "[" and identifier(name) and not byteArray(name) then
             local index = tokenText(items, i + 2)
             assert(identifier(index) and matches({name, "[", index, "+", "1", "]"}))
             replace(i + 5, name .. "[" .. index .. "]")
@@ -591,8 +674,18 @@ const BYTE_RESULTS: {
 } = {
     ["compiler.edit.storage"] = 1,
     ["compiler.edit.packedfields"] = 3,
+    ["compiler.edit.objectheader"] = 1,
+    ["compiler.edit.objectrows"] = 1,
+    ["compiler.edit.machobject"] = 1,
     ["compiler.edit.branchbytes"] = 5,
     ["compiler.edit.registerbytes"] = 8,
+    ["compiler.edit.digestruntime"] = 2,
+    ["compiler.edit.digestrange"] = 2,
+    ["compiler.edit.sourcefileruntime"] = 2,
+    ["compiler.edit.publishbytes"] = 2,
+    ["compiler.edit.growthbytes"] = 2,
+    ["compiler.edit.arrayruntime"] = 2,
+    ["compiler.edit.releasebytes"] = 2,
     ["compiler.edit.immediates"] = 2,
     ["compiler.edit.padding"] = 1
 }
@@ -600,19 +693,38 @@ const BYTE_RESULTS: {
 export function read(path: string): string
     assert(path == "bench.probe" or path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
-    local text = link.read((path == "bench.probe" and "" or "src/") .. stem .. ".nupp")
+    local text = sourceinput.read((path == "bench.probe" and "" or "src/") .. stem .. ".nupp")
     if path == "compiler.edit.locations" then
         -- The pinned seed has one table type for both records and structs.
         -- Position is an immutable pair of coordinates with value semantics.
         local fields, count = migrate(text):gsub("export record Position", "export struct Position")
         assert(count == 1)
         return buffers(fields, true, nil)
+    elseif path == "compiler.edit.sourcetokens" then
+        -- The seed packs its byte tables into strings. The scanner lends
+        -- the scratch buffer directly to both readers for one call.
+        local direct, imports = text:gsub("import compiler%.edit%.storage\n", "")
+        local cleared, calls = direct:gsub("table%.clear%(output%)", "output:clear()")
+        local borrowed, views = cleared:gsub("storage%.pack%(output%)", "output")
+        assert(imports == 1 and calls == 2 and views == 3)
+        return buffers(borrowed, false, "output", true)
+    elseif path == "compiler.edit.sourceinput" then
+        local unbound, count = text:gsub("import compiler%.edit%.seedfile%s+const sourcefile = seedfile%.provider", "")
+        assert(count == 1)
+        local input, inputs = unbound:gsub("path: string", "path: Span<u8>")
+        local result, outputs = input:gsub("%): string", "): bytes")
+        assert(inputs == 1 and outputs == 1)
+        return result
     elseif path == "compiler.edit.binary" then
         local unbound, count = text:gsub("import compiler%.edit%.seeddigest%s+const bytes = seeddigest%.provider", "")
         assert(count == 1)
         local result, signatures = unbound:gsub("%): string", "): bytes")
         assert(signatures == 1)
         return buffers(result, true, nil)
+    elseif path == "compiler.edit.fileruntime" then
+        local encoded, signatures = text:gsub("(function entry%b()): string", "%1: bytes")
+        assert(signatures == 1)
+        return buffers(encoded, true, nil)
     elseif BYTE_RESULTS[path] then
         -- Only the constructor bridges the seed's unvalidated string type.
         -- Its clients retain their imports and calls.
@@ -622,9 +734,14 @@ export function read(path: string): string
             text = unbound
         end
         local result, signatures = text:gsub("%): string", "): bytes")
-        local packedFields = path == "compiler.edit.packedfields"
+        local wordInput = path == "compiler.edit.packedfields"
+            or path == "compiler.edit.objectheader"
+            or path == "compiler.edit.objectrows"
         assert(signatures == BYTE_RESULTS[path])
-        return buffers(result, true, packedFields and "values" or nil)
+        if path == "compiler.edit.machobject" then
+            return buffers(result, false, "output")
+        end
+        return buffers(result, true, wordInput and "values" or nil)
     elseif path == "compiler.edit.literalbytes"
         or path == "compiler.edit.escaped"
         or path == "compiler.edit.rawliteral"
@@ -641,32 +758,62 @@ export function read(path: string): string
         or path == "compiler.edit.digitspan"
         or path == "compiler.edit.fieldreader"
         or path == "compiler.edit.signaturecommand"
+        or path == "compiler.edit.entrycommand"
+        or path == "compiler.edit.loadcommand"
     then
         return buffers(text, true, nil)
-    elseif path == "compiler.edit.postorder" or path == "compiler.edit.tokenrows" then
+    elseif path == "compiler.edit.postorder"
+        or path == "compiler.edit.tokenrows"
+        or path == "compiler.edit.declarationrows"
+        or path == "compiler.edit.statementrows"
+        or path == "compiler.edit.regionrows"
+    then
         -- Row IDs stay one-based. Translate only the storage operations.
         local rows = migrate(text)
         local postorder = path == "compiler.edit.postorder"
         local columns = postorder and "nodes" or "rows"
-        local index = postorder and "child" or "count"
+        local index = postorder and "child"
+            or (path == "compiler.edit.statementrows" or path == "compiler.edit.regionrows") and "id"
+            or "count"
         local reads, count = rows:gsub(columns .. "%.(%a+)%[" .. index .. "%]", columns .. ".%1[" .. index .. " - 1]")
         local writes, pushes = reads:gsub(columns .. "%.(%a+)%[row%] = (%a+)", columns .. ".%1:push(%2)")
         local result, pops = writes:gsub("table%.remove%(" .. columns .. "%.(%a+)%)", columns .. ".%1:pop()")
         if postorder then
             assert(count == 1 and pushes == 3 and pops == 3)
+        elseif path == "compiler.edit.declarationrows" then
+            assert(count == 2 and pushes == 3 and pops == 0)
+        elseif path == "compiler.edit.regionrows" then
+            assert(count == 7 and pushes == 3 and pops == 0)
+        elseif path == "compiler.edit.statementrows" then
+            assert(count == 4 and pushes == 3 and pops == 0)
         else
-            assert(count == 3 and pushes == 4 and pops == 0)
+            assert(count == 4 and pushes == 4 and pops == 0)
         end
         return result
+    elseif path == "compiler.edit.egraph" then
+        local fields, count = migrate(text):gsub("literals: Map<", "literals: HashMap<")
+        assert(count == 1)
+        return buffers(fields, false, nil, nil, "literals")
     elseif path == "compiler.edit.interning" then
         -- The constructor owns a concrete hash map, never an interface.
         local fields, count = migrate(text):gsub("buckets: Map<", "buckets: HashMap<")
         assert(count == 1)
-        return buffers(fields, false, nil, nil, "buckets")
+        local reset, pops = fields:gsub("table%.remove%(cells%)", "cells:pop()")
+        assert(pops == 3)
+        return buffers(reset, false, nil, nil, "buckets")
+    elseif path == "compiler.edit.x64writer" or path == "compiler.edit.readbytes" then
+        return buffers(text, true, nil)
     elseif path == "compiler.edit.fieldwriter" then
         return buffers(text, true, "fields")
-    elseif path == "bench.probe"
+    elseif path == "compiler.edit.scanrows" then
+        local typed, count = text:gsub("(export function unpackLiteral%([^\n]+%): )%{integer%}", "%1Array<u8>")
+        assert(count == 1)
+        return buffers(typed, false, "output")
+    elseif path == "compiler.edit.adhocpages"
+        or path == "compiler.edit.selectionorder"
+        or path == "bench.probe"
         or path == "compiler.edit.names"
+        or path == "compiler.edit.literalpool"
         or path == "compiler.edit.textmap"
         or path == "compiler.edit.wordmap"
         or path == "compiler.edit.branchlayout"
@@ -681,7 +828,9 @@ export function read(path: string): string
     return migrate(text)
 end
 
-export function capture(root: string): modules.Sources
+-- Walk imports once for the entire input set. The resolver parses and
+-- checks each body when it binds the captured sources.
+export function captureAll(roots: {string}): modules.Sources
     local files: modules.Sources = {}
 
     local function visit(path: string): nil
@@ -690,14 +839,20 @@ export function capture(root: string): modules.Sources
         end
         local text = read(path)
         files[path] = text
-        for _, item in ipairs(source.parseModule(text).imports) do
+        for _, item in ipairs(source.dependencies(text)) do
             visit(item.path)
         end
     end
 
-    visit(root)
+    for _, root in ipairs(roots) do
+        visit(root)
+    end
 
     return files
+end
+
+export function capture(root: string): modules.Sources
+    return captureAll({root})
 end
 
 -- Both the portable evaluator and the signed probes use this caller.
@@ -734,12 +889,7 @@ export function width(code: i64): i64
 end]]
 
 export function decoderSources(): modules.Sources
-    local sources: modules.Sources = {}
-    for _, root in ipairs({"compiler.edit.quoted", "compiler.edit.utf8scan"}) do
-        for path, text in pairs(capture(root)) do
-            sources[path] = text
-        end
-    end
+    local sources = captureAll({"compiler.edit.quoted", "compiler.edit.utf8scan"})
     sources.byteparameters = link.read("bench/first-edit/edition/byteparameters.nupp")
     sources.decoderbuffers = link.read("bench/first-edit/edition/decoderbuffers.nupp")
 

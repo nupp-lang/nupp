@@ -12,7 +12,6 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
-import compiler.edit.task
 
 local type Values = {[integer]: integer}
 export type State = {
@@ -140,7 +139,9 @@ local function maxLength(g: control.Graph, owner: integer): integer
     end
     local params, growing = g.arrayParams, g.growing
 
-    return ((params and params[owner]) or (growing and growing[owner])) and flow.MAX_LENGTH or assert(g.arrays)[owner]
+    return ((params and params[owner]) or (growing and growing[owner]) or (g.fieldViews and g.fieldViews[owner]))
+        and flow.MAX_LENGTH
+        or assert(g.arrays)[owner]
 end
 
 local function mutate(g: control.Graph, s: State, owner: integer, kind: integer): nil
@@ -205,8 +206,8 @@ local function arithmeticFact(s: State, op: rows.Operation): boolean
     local add = op.kind == arithmetic.ADD
     local low, high = s.lo[op.y] or MIN, s.hi[op.y] or MAX
     local a, b = add and low or high, add and high or low
-    local left = task.compute(op.kind, s.lo[op.x] or MIN, a)
-    local right = task.compute(op.kind, s.hi[op.x] or MAX, b)
+    local left = arithmetic.compute(op.kind, s.lo[op.x] or MIN, a)
+    local right = arithmetic.compute(op.kind, s.hi[op.x] or MAX, b)
     s.lo[op.result] = left or ((add == (a < 0)) and MIN or MAX)
     s.hi[op.result] = right or ((add == (b < 0)) and MIN or MAX)
 
@@ -235,7 +236,7 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         s.lo[v], s.hi[v] = owner, owner
     elseif k == flow.LIST then
         local size = assert(g.arrays)[owner]
-        resize(s, owner, size, size)
+        resize(s, owner, size, g.fieldViews and g.fieldViews[owner] and flow.MAX_LENGTH or size)
     elseif k == flow.DECODE or k == flow.SPAN_WRITE then
         -- The borrowed source span cannot alias the destination. Even
         -- an absent result can leave partial output in the destination.
@@ -248,7 +249,10 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     then
         -- A scalar input cannot alias. A mutable input can also
         -- invalidate the caller's other borrowed descriptor.
-        if k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
+        if k == flow.SPAN_WORD_PRODUCER then
+            -- The word array can grow or shrink. The byte span cannot alias it.
+            resize(s, y, 0, maxLength(g, y))
+        elseif k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
             resize(s, x, 0, maxLength(g, x))
             if k == flow.WORD_PRODUCER then
                 resize(s, y, 0, maxLength(g, y))
@@ -435,7 +439,8 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
     for i, op in ipairs(g.body.operations) do
         local k = op.kind
         if k == flow.BOUNDS and not facts.removed[i]
-            or k == flow.DIGEST
+            or k == flow.TEXT_RECORD
+            or k == flow.SPAN_PROVIDER
             or k == flow.ASSERT
             or (
                 k == flow.BORROW
@@ -528,6 +533,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         slot = g.slot,
         span = g.span,
         digest = g.digest,
+        fileRead = g.fileRead,
         byteSpan = g.byteSpan,
         textSlice = g.textSlice,
         byteArrays = g.byteArrays,
@@ -541,6 +547,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         mapCalls = g.mapCalls,
         recordArrays = g.recordArrays,
         recordMaps = g.recordMaps,
+        recordStrings = g.recordStrings,
         recordScalars = g.recordScalars,
         recordFlags = g.recordFlags,
         recordWidths = g.recordWidths,
@@ -557,12 +564,15 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         arrays = g.arrays,
         arrayParams = g.arrayParams,
         arrayFields = g.arrayFields,
+        fieldViews = g.fieldViews,
         growing = g.growing,
         resultOwner = g.resultOwner,
         aliasResult = g.aliasResult,
         arrayResult = g.arrayResult,
         managedResult = g.managedResult,
         ownedManaged = g.ownedManaged,
+        ownedText = g.ownedText,
+        textField = g.textField,
         recordResult = g.recordResult,
         recordSize = g.recordSize,
         safe = safe,

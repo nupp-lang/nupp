@@ -206,6 +206,11 @@ trims use Unicode white space unless a trim is given the set of scalars to
 remove. `lines` yields each line without its `"\n"` or one `"\r"` before it,
 and `fromcodes` encodes scalars as UTF-8.
 
+`byteat` reads one byte at an offset counted from zero in every edition, and
+always answers an integer: an offset outside the string is an error, where
+`string.byte` answers nothing. `bytes.u16le`, `u16be`, `u32le`, `u32be`, `u64le`
+and `u64be` read a wider unsigned value from a string the same way.
+
 An edition 1 string may hold bytes that are not UTF-8. `codes` yields a byte
 that starts no valid sequence on its own, negated, so `"\xff"` yields `-255`;
 the trims treat such a byte as a unit of its own.

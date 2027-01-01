@@ -11,13 +11,20 @@ import compiler.edit.store
 
 local type File = {
     imports: {string},
+    external: {string},
     bodies: integer
 }
 
 local function inspect(text: string): File
-    local file: File = {imports = {}, bodies = 0}
+    local file: File = {imports = {}, external = {}, bodies = 0}
     for _, item in ipairs(source.dependencies(text)) do
-        file.imports[#file.imports + 1] = item.path
+        -- Keep the root population confined to src/compiler/edit. Do
+        -- not invent stubs for host imports in either set of sources.
+        if item.path:match("^compiler%.edit%.") then
+            file.imports[#file.imports + 1] = item.path
+        else
+            file.external[#file.external + 1] = item.path
+        end
     end
     for line in text:gmatch("[^\n]+") do
         if line:match("^%s*local function [%a_]") or line:match("^%s*export function [%a_]") then
@@ -73,7 +80,11 @@ assert(#compiler > 2)
 local function measure(label: string, paths: {string}): nil
     local functions, bytes_, changed = 0, 0, 0
     for _, name in ipairs(paths) do
-        functions += assert(inventory[name]).bodies
+        local file = assert(inventory[name])
+        for _, dependency in ipairs(file.external) do
+            print("external", label, name, dependency)
+        end
+        functions += file.bodies
         bytes_ += #assert(original[name])
         if migrated[name] ~= original[name] then
             changed += 1
@@ -316,7 +327,16 @@ local function census(mode: string, files: modules.Sources, target: native.Targe
     end
 end
 
-print("inventory columns", "group", "modules", "named-definitions", "source-bytes", "migrated-files", "paths")
+print("external columns", "group", "importer", "dependency outside compiler.edit")
+print(
+    "inventory columns",
+    "group",
+    "compiler.edit modules",
+    "named-definitions",
+    "source-bytes",
+    "migrated-files",
+    "paths"
+)
 measure("all", names)
 measure("workspace", closure({EDITOR}))
 measure("link", closure({LINKER}))

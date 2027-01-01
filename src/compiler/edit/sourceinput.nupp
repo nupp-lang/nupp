@@ -1,0 +1,8 @@
+-- Bounded source snapshots for the compiler, separate from image I/O.
+import compiler.edit.seedfile
+
+const sourcefile = seedfile.provider
+
+export function read(path: string): string
+    return (assert(sourcefile.read(path)))
+end

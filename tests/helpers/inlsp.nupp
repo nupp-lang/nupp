@@ -16,10 +16,11 @@ What a long request would read mid-answer is the rest of its own segment,
 which the transport already holds.
 ]]
 
+import serde.json
+
 local loader: any = require
 local lsp: any = loader("nupp.tools.lsp")
 local transport: any = loader("nupp.tools.lsp.transport")
-local json: any = loader("nupp.tools.lsp.wire").json
 
 --- Serves `segments` over `rootDir` and returns what the server wrote to
 --- stdout, the status `lsp serve` would exit with, and what it wrote to stderr.

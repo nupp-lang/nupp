@@ -87,6 +87,15 @@ differential tests only where the semantics still agree. When they differ,
 test the adopted rule directly. A question the spec leaves open needs a
 language decision. Agreement between compilers cannot overrule the spec.
 
+Do not carry Lua globals into the replacement or add aliases for them.
+This includes `pcall`, `xpcall`, `select`, `warn`, `require`, `rawset` and
+`rawget`. Resolve dependencies through imports. Follow the adopted
+[error model](../../../todo/language/error-handling.md) for expected
+failures, task boundaries and tests. The editor returns cancellation
+explicitly. A client panic propagates even if its message happens to
+match a cancellation diagnostic. A corrupt cache is a miss. Finish
+converting the bootstrap census to typed errors before cutover.
+
 ### What the experiments establish
 
 The executable and module edits prove a path through the backend and
@@ -488,6 +497,11 @@ type interning. A diagnostic retained by a client owns its source span or
 text. Closing a document releases its last revision once active requests,
 snapshots and explicitly retained results have finished with it.
 
+Use the [cold build measurements](incremental-compiler.md#measuring-a-cold-build)
+to prioritize worker scheduling, relocation, parsing and cache reuse.
+Compare the same declarations and emitted bytes at one and four workers.
+Keep the bootstrap interpreter and native self-build results separate.
+
 ### Ownership and execution
 
 The programmer chooses value semantics for structs and identity for records.
@@ -676,7 +690,10 @@ now unpacks that pair and appends the bytes to a
   descriptors to a helper. Its [field encoders](unified-backend.md#publishing-binary-fields)
   now return bytes directly from local buffers. The writer still needs
   the digest boundary. [Padding](unified-backend.md#padding-binary-output)
-  the array runtime stubs now exercises byte span publication. The [source location reader](unified-backend.md#returning-source-locations)
+  the digest stub exercises byte span publication. The
+  [array runtime](unified-backend.md#building-the-array-runtime-prefix)
+  emits both push widths and the release routine in one owned buffer.
+  The [source location reader](unified-backend.md#returning-source-locations)
   returns a two-field struct. [Owned arrays](unified-backend.md#owned-array-results)
   can cross synchronous calls. The field encoder, three set constructors,
   three set predicates and the budgeted bucket update compile with the
@@ -722,17 +739,35 @@ now unpacks that pair and appends the bytes to a
   calls. The [name dictionary](../../../../src/compiler/edit/textmap.nupp)
   interns exact keys in a packed insertion log. The
   [token columns](../../../../src/compiler/edit/tokenrows.nupp)
-  share the same terminal row across repeated lookahead.
+  share the same terminal row across repeated lookahead. The
+  [native scanner](../../../../src/compiler/edit/sourcetokens.nupp)
+  reads a source snapshot and writes token kinds, byte ranges,
+  interned name IDs and shared, decoded literals. The parser can
+  consume those rows and reuse the resulting arena for the next edit.
+  The cursor and declaration parser still run on the seed. Compile
+  them natively and keep the snapshot available for diagnostics.
   The [parser client census](unified-backend.md#parser-client-census)
-  on `bc374037a` accepted 55 of the 117 modules reachable from the editor and linker
-  after translation, including seven that emit no code. One root
-  compiles unchanged. Neither entry point compiles yet.
+  on `563ea7f4d` accepted 62 of 125 roots reachable from the editor and
+  linker after translation. Seven emitted no code. One root compiled
+  unchanged. Both entry points still needed the seed.
   Single-buffer edits now reuse token rows across the changed region
   when both byte content and token boundaries match. The
   [name client](unified-backend.md#consuming-owned-text-and-bytes)
   passes an owned token slice to the native dictionary.
-  Move statement and declaration nodes to the same storage.
-  Return token records that include strings.
+  [Function rows](incremental-compiler.md#reusing-function-bodies)
+  now track token intervals and signature boundaries. Edits can share
+  unchanged syntax and bindings without retaining the old source.
+  Final statements now keep branch edges and operator positions in
+  [columns](../../../../src/compiler/edit/statementrows.nupp) shared by
+  both lowering paths. [Structured regions](unified-backend.md#structured-regions)
+  keep their action boundaries in separate columns. A caller can index
+  and grow a returned record’s word arrays directly. Move the remaining
+  operands, action payloads and declaration data to columns.
+  The parser now builds an [index operand](../../../../src/compiler/edit/tokenvalue.nupp)
+  with text and a byte position. Its [native constructor](unified-backend.md#returning-text-in-a-record)
+  copies the text and returns one owned allocation. A caller can lend
+  the record to a reader and release it on either exit. Extend this to
+  optional decoded literals and the expression ranges in a full token.
   Move remaining one-based storage and substring operations to the
   adopted collection and text APIs. Finish file access, hash calls on
   byte ranges and signing in the replacement runtime.

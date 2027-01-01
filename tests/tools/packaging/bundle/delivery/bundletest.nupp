@@ -1,3 +1,5 @@
+import compiler.filepath
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.bundlefixture")
 local fs: any = loader("nupp.compiler.fs")
@@ -51,10 +53,10 @@ local function copyProgram(dir: any, destination: any): any
     copyKeepingMode(dir .. BUILT, destination .. "/" .. executable)
     local package = dir .. BUILT .. ".core"
     if os.stat(package) == "directory" then
-        local base = fs.normalize(package)
+        local base = filepath.normalize(package)
         for _, path in ipairs(fs.listFiles(base)) do
             local target = destination .. "/" .. executable .. ".core" .. path:sub(#base + 1)
-            assert(fs.mkdir(fs.dirname(target)))
+            assert(fs.mkdir(filepath.dirname(target)))
             copyKeepingMode(path, target)
         end
     end
@@ -1822,7 +1824,7 @@ return {
         several = "local function pair(): (integer, string) return 1, \"b\" end\nprint(\"several\")\nreturn pair()\n",
         early = "print(\"early\")\nif os.time() > 0 then return {1} end\nprint(\"late\")\n"
     }) do
-        fs.writeFile(fs.join(dir, "src/main.nupp"), source)
+        fs.writeFile(filepath.join(dir, "src/main.nupp"), source)
         local out, ok = run(dir, "'" .. NUPP .. "' build")
         assert(ok, name .. " builds: " .. out)
         out, ok = run(dir, EXECUTABLE)

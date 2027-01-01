@@ -41,6 +41,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/arrayrecords.nupp bench/first-edit/arrayrecords.nupp \
     tests/compiler/ir/indexclients.nupp bench/first-edit/indexclients.nupp \
     tests/compiler/ir/recordclients.nupp bench/first-edit/recordclients.nupp \
+    tests/compiler/ir/recordtext.nupp bench/first-edit/recordtext.nupp \
     tests/compiler/ir/recordarrays.nupp bench/first-edit/recordarrays.nupp \
     tests/compiler/ir/recordmaps.nupp tests/compiler/ir/mapfields.nupp bench/first-edit/recordmaps.nupp \
     tests/compiler/ir/fiveinputs.nupp bench/first-edit/fiveinputs.nupp \
@@ -50,7 +51,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/widecalls.nupp bench/first-edit/widecalls.nupp \
     bench/first-edit/widespills.nupp tests/compiler/ir/fragments.nupp tests/compiler/ir/lexemes.nupp \
     tests/compiler/ir/keywordcases.nupp bench/first-edit/keywordcases.nupp \
-    tests/compiler/ir/rangecalls.nupp bench/first-edit/fragments.nupp tests/compiler/ir/bitops.nupp \
+    tests/compiler/ir/rangecalls.nupp bench/first-edit/fragments.nupp bench/first-edit/batchslots.nupp tests/compiler/ir/bitops.nupp \
     tests/compiler/ir/infixcases.nupp tests/compiler/ir/fieldcases.nupp tests/compiler/ir/moduleedits.nupp \
     tests/compiler/ir/borrowcases.nupp tests/compiler/ir/spanbinding.nupp bench/first-edit/borrow.nupp \
     tests/compiler/ir/layoutcases.nupp tests/compiler/ir/literalcases.nupp \

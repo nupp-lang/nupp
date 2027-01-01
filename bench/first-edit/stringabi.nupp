@@ -1,8 +1,10 @@
+import assert
 -- Darwin probes for string decisions in the production operator classifiers.
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.arithmetic
-import compiler.edit.seedpad
+import compiler.edit.taskabi
+import compiler.edit.padding
 import compiler.edit.packedfields
 import compiler.edit.bitwise
 import bench.escapes
@@ -17,8 +19,9 @@ const ROOT = "compiler.edit.arithmetic"
 const ENTRY = ROOT .. ".classify"
 
 local function rejects(path: string, revision: session.Revision, p: macho.Probe): nil
-    local ok = pcall(link.update, path, revision, {p}, nil)
-    assert(not ok, "accepted wrong probe ABI for " .. p.name)
+    assert.raises(function()
+        link.update(path, revision, {p}, nil)
+    end)
 end
 
 local function launch(exe: link.Executable, expected: string): nil
@@ -55,6 +58,43 @@ local function edit(
     workspace.close(work)
 end
 
+local function folds(target: native.Target, r: session.Revision): nil
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function check(op: integer, x: integer, y: integer, result: integer?): nil
+        assert(arithmetic.compute(op, x, y) == result)
+        probes[
+            #probes + 1
+        ] = {name = ROOT .. ".compute", x = op, y = x, z = y, optionalResult = true, mode = "finish", report = true}
+        expected ..= arrayprobes.record(result or 0, taskabi.DONE, 0) .. packedfields.wide(result == nil and 0 or 1)
+    end
+
+    local function launch(): nil
+        local image = link.update(".nupp/checked_" .. target, r, probes, nil)
+        link.verify(image)
+        print("execution", target, #probes, arrayprobes.launch(image.path, expected))
+        probes, expected = {}, ""
+    end
+
+    check(arithmetic.ADD, math.maxinteger, 1, nil)
+    check(arithmetic.SUB, math.mininteger, 1, nil)
+    check(arithmetic.ADD, -1, 1, 0)
+    launch()
+    check(arithmetic.MUL, math.mininteger, -1, nil)
+    check(arithmetic.MUL, math.mininteger, 1, math.mininteger)
+    check(arithmetic.MUL, math.mininteger, 0, 0)
+    launch()
+    check(arithmetic.MUL, 4294967296, -2147483648, math.mininteger)
+    check(arithmetic.MUL, 3037000499, 3037000499, 9223372030926249001)
+    check(arithmetic.MUL, 3037000500, 3037000500, nil)
+    launch()
+    check(arithmetic.MUL, 4611686018427387904, -2, math.mininteger)
+    check(arithmetic.MUL, -4611686018427387905, 2, nil)
+    check(arithmetic.MUL, math.maxinteger, math.maxinteger, nil)
+    launch()
+end
+
 local function production(target: native.Target): nil
     local path = ".nupp/arithmetic_text_" .. target
     local files = realmodules.capture(ROOT)
@@ -69,6 +109,7 @@ local function production(target: native.Target): nil
         editedOutput ..= result(arithmetic.classify(after))
     end
     local cold = assert(workspace.refresh(work, files))
+    folds(target, cold)
     local first = link.update(path, cold, probes, nil)
     launch(first, coldOutput)
     rejects(path .. "_reject", cold, {name = ENTRY, x = 0, y = 0, text = "+"})
@@ -195,7 +236,7 @@ end
 local function stringRow(value: string?): string
     return packedfields.wide(
         value and 1 or 0
-    ) .. packedfields.wide(value and #value or 0) .. seedpad.pad((value or ""):sub(1, 8), 8)
+    ) .. packedfields.wide(value and #value or 0) .. padding.pad((value or ""):sub(1, 8), 8)
 end
 
 local function staticResults(target: native.Target): nil

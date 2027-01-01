@@ -7,6 +7,7 @@ that is not already current, and copies the resources the target declared. What
 own text, the interfaces it imported, the compiler that would compile it -- so a
 change anywhere in that set rebuilds it and a change anywhere else does not.
 ]]
+import compiler.filepath
 import nupp.tools.build.requires
 import nupp.compiler.project.incremental
 import nupp.compiler.syntax.lexer
@@ -40,7 +41,7 @@ import nupp.tools.build.cache.{DependencyRecord, State}
 import nupp.tools.build.progress.{Reporter}
 import nupp.tools.build.checkstate.{CheckState}
 
-local normalize, join = fs.normalize, fs.join
+local normalize, join = filepath.normalize, filepath.join
 local readFile, writeFile = fs.readFile, fs.writeFile
 local hashFile, jsonArray = fingerprint.hashFile, cache.jsonArray
 local isFatal, printErrors = compiler.diagnostics.isFatal, compiler.diagnostics.report

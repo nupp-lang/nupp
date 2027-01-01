@@ -194,13 +194,40 @@ already reached EOF or a lexical error. Looking ahead cannot add a
 second terminal row. Quoted values and the source text still live in
 the enclosing arena.
 A failed edit discards the new arena. Unchanged dependencies keep their
-own arenas. Neither an ID nor its numeric order carries across edits.
+own arenas. A completed revision can share the previous name table
+and reverse lookup when scanning reaches the same unchanged suffix,
+including EOF, and the names still have the same first-use order.
+Each revision has its own token rows.
+
+The unchanged prefix uses exactly the first N names. Look up each
+rescanned word in the old dictionary without inserting it. An ID
+through N repeats an earlier word. ID N + 1 extends the matching
+prefix of names by one. An unknown word or a higher ID forces a
+private dictionary. At convergence, also check the old rows that
+the edit replaced. If any ID exceeds the new N, the edit removed
+its first use and later IDs may change. In either case, copy the N
+matching entries and assign the remaining IDs in first-use order.
+An unfinished scan also needs a private dictionary because later reads
+can add names. A caller must interpret IDs within the correct revision.
 
 The [scanner edit](../../../../bench/first-edit/lexedits.nupp) changed
 one comparison in `commentEnd`. On the MacBook Pro the parser reused
 699 of 700 token rows. Across nine alternating pairs, the median parse
-took 4.1 ms with reuse and 11.8 ms from scratch. Only the edited
-function needed selection. Undo reused all six fragments on each target.
+took 4.1 ms with token reuse and 11.8 ms from scratch. After adding
+function rows, a second run reused five of six function bodies and
+took 2.63 ms versus 15.34 ms from scratch in that run. The full edit
+took 8.5 ms for ARM64 and 8.1 ms for x64. Only the edited function
+needed selection. Undo reused all six fragments on each target. These
+are seed-hosted measurements with source strings in memory. They
+exclude linking and execution.
+
+A paired run isolated dictionary reuse on the same 700-token input.
+The driver alternated the old and new implementations in one seed
+process and compared the resulting pools. Each figure is the median
+of eleven batches of five arena edits, divided by five. Changing a
+number took 1.37 ms per edit versus 1.86 ms before. Renaming an
+identifier rebuilt the dictionary and took 1.87 ms versus 1.89 ms.
+These figures exclude parsing, binding and machine code generation.
 
 A separate cold type check of the same 113 modules by the seed took
 213 seconds with structural types, 86 seconds after naming the module
@@ -234,24 +261,64 @@ producer summaries.
 
 For scalar infix expressions the parser also builds
 [postorder rows](../../../../src/compiler/edit/postorder.nupp).
-Each row holds a token ordinal, child count and the first row of
+Each row holds a token byte position, child count and the first row of
 that subtree. In `x + y * 2`, the five rows refer to `x y 2 * +`.
 The multiply covers rows two through four. The addition covers all
 five. The parser jumps over a complete child using its first row.
 Speculative parsing discards its suffix of expression rows while the
 scanned tokens remain available.
 
-Each expression refers to a contiguous interval in that module's
-array. Compound operands such as indexed reads and normalized literals
+Each expression refers to a contiguous interval in its function's
+array. Word references sit beside the positions so sharing an expression
+does not keep a previous module's token arena or source alive. Compound operands such as indexed reads and normalized literals
 keep their extra data separately. When a dependency changes the value
 of an imported constant, the binder records a replacement at that
 operand's row. The original expression, older bindings and operator
 locations stay intact. Type checking and lowering read the bound
 operands in source evaluation order.
 
-The seed still uses integer arrays. Statement and declaration storage,
-mapped 32-bit columns and compilation of the complete token arena
-through the new front end remain open.
+### Reusing function bodies
+
+The [function rows](../../../../src/compiler/edit/declarationrows.nupp)
+store the first token, last token and exclusive signature end in bytes.
+A single-buffer edit parses the name and checks for duplicates before
+it can skip the rest of a function. Earlier names and the bytes between
+functions must still match, including imports, constants and layouts.
+Reuse requires an unchanged starting byte and identical function text.
+The old token count must also land at the same end byte in the new
+token stream. Otherwise a longer identifier like `endx` could pass
+a byte comparison ending at `end`.
+
+A changed body can have a different token count without moving later
+functions in bytes. In that case the later functions get new token
+intervals but keep their expressions. A shift in bytes requires parsing
+again. Each reused declaration gets the current source for diagnostics.
+
+The [binder](../../../../src/compiler/edit/modules.nupp) also reuses
+the bound body when the full outline matches, imports are unchanged
+and the old module made no generic requests. It still rebuilds the
+scope in declaration order. Changing an array or record producer forces
+later bindings to run again because a caller can depend on a byte
+conversion or a field's ownership. A changed dependency takes the
+ordinary module binding path.
+
+[Final statements](../../../../src/compiler/edit/statementrows.nupp)
+keep three columns per function. The first identifies the operator's
+byte position. Zero means it was implicit. The other two give the true
+and false successors. Both are zero for a terminal. Recursive parsing
+reserves the parent before parsing either arm and fills its edges once.
+Predicate chains can share a terminal. A constant map expansion gets
+its own columns so binding never changes the parsed tree.
+
+Both decision lowering and structured lowering read these rows.
+The [checks](../../../../tests/compiler/ir/postordercases.nupp)
+cover nested branches, checked arithmetic at the original byte,
+a repeated edge assignment and a missing child.
+
+The seed still uses integer arrays. Structured actions, statement
+operands, the remaining declaration payloads, mapped 32-bit columns and
+compilation of the complete token arena through the new front end remain
+open.
 
 On the MacBook Pro, parsing 19 module inputs from the name, immediate,
 literal and sharing fixtures averaged 61.2 ms before token storage and
@@ -308,6 +375,133 @@ slowest queries, so a slow command names the edit that invalidated it.
 These are eventual [targets](../../../todo/performance/performance-gates.md#targets).
 The rebuild gate reports the distance to them, and no run or phase fails on one.
 Incremental core builds this record.
+
+### Measuring a cold build
+
+Run `SCALE_PHASES=1 ./bin/nupp run bench/first-edit/scaling.nupp` on the
+MacBook Pro. Compare one and four workers on both targets. Each build
+starts with a fresh workspace and fragment cache. Both inputs have 263
+functions. The leaf case measures the cost of visiting many small bodies.
+The mixed case clusters longer functions and requires three worker tasks
+alongside the caller. Compare every key and byte with the serial build.
+
+The columns after the target, input and worker limit are elapsed
+milliseconds, parsing, keys, lowering, proofs, optimization, encoding,
+keys built, bodies selected, worker tasks and unpadded bytes. Parsing
+includes scanning. Lowering includes job construction and scalar checking.
+Proof time includes graph verification, ownership marking, bounds analysis
+and reduction during preparation. Optimization includes selection,
+allocation and location checking. The last two timers sum time across
+jobs, so adding the columns does not give elapsed time. Binding, cache
+access and dispatch also cost time. Measure linking, signing and launch
+separately.
+
+The [batch planner](../../../../src/compiler/edit/selectionorder.nupp)
+uses one link per job and one head per estimated cost. Inserting jobs
+in reverse order preserves source order at equal cost. The highest
+bucket also holds larger estimates. Each worker accepts up to 128 jobs.
+A result replaces its link once assigned, and the dispatcher writes
+back to the original index.
+
+On the mixed input the four-worker build took 732 ms for ARM64 and
+751 ms for x64, against 587 and 566 ms with one worker. Parsing alone
+took 251 and 257 ms with four workers. The keys took under 5 ms.
+Output was identical at both limits, 26,928 and 24,624 bytes respectively.
+These are medians of six cold workspaces per cell on an M5 Pro MacBook
+Pro with 48 GiB running macOS 26.6, using the bootstrap interpreter
+at `96defbe64` with the timers and planner added. They include interpreter
+startup for worker tasks. Prioritize parser work and measure again on
+native threads before expanding dispatch.
+
+### Cold build work order
+
+Use the CPU techniques in the gpucc study (revision `15c7fcf`) as
+experiments. Compare each change on the same sources, including an edit,
+undo, reopen and clean build. Preserve diagnostics and machine code quality.
+
+1. Give independent functions to workers in bounded windows. Use operation
+   and block counts once lowered, token spans before lowering. Assign longer
+   jobs first to the least busy worker, breaking ties by declaration and
+   worker index. Commit results in source order. Move lowering and proofs
+   into workers only when every consumed callee summary is ready. Publish
+   failure, growth and constructor facts at the dependency boundary.
+   Recheck transformed graphs. Never restore verifier output from a job
+   belonging to another revision.
+2. Keep byte addresses out of native fragment identities. Record typed
+   external targets and fixed-width call or jump sites after local branch
+   relaxation. Retain only the winning encoding. Compute offsets from final
+   extents, patch private copies, then compare placed bytes. Logical failure
+   distances still affect instruction width and must remain in the key
+   until encoded independently. Exercise cross-slot growth and shrinkage,
+   runtime helpers and restored fragments. Count selections separately
+   from relocations and bytes written.
+3. Use integer token kinds and interned names in the parser. Preserve
+   first-use name numbering and source spans. Measure allocation and parse
+   time before converting more columns or adding a byte classification
+   table. Compare a contiguous encoder buffer against exact emitted bytes,
+   including relaxed branches and both allocation candidates.
+4. On reopen, look up a body's dependency list by source content and
+   parsing context, then validate the consumed contracts. An outline must
+   handle every nested block form and malformed input before it can skip
+   parsing. Keep diagnostics for unused code. Limit native selection to
+   reachable bodies only when the driver knows all roots, including
+   exports, callbacks, address-taken functions and runtime entries.
+5. With a session-owned mapping, validate each row on first use. Bind
+   summaries, fixups and bytes to the same versioned digest. Check bounds
+   and target kinds even on a digest match. A missing or invalid row is
+   a miss. Measure bodies parsed and proved, bytes copied and time to first
+   output before keeping a CLI workspace resident.
+
+### Reusing a live front end
+
+A native fragment cache alone leaves much of the work on the next open.
+In the bootstrap host, a new workspace with restored fragments spent
+814 ms of 1,372 ms parsing for ARM64 and 823 ms of 1,341 ms for x64.
+Both builds reused every fragment. This single run on `b1e3fa353`
+included the short-key change. A synthetic importer collected 223
+functions from 78 compiler modules after capture.
+
+[Workspace forks](../../../../src/compiler/edit/workspace.nupp) let a
+second target start from published source units in the same process.
+Each workspace owns its maps. Refresh compares source bytes and checks
+the imported scopes again. A changed export can require rebinding a
+caller whose syntax still matches. A fork starts without a target
+revision. A restored fragment supplies no proof that an index is safe.
+
+After adding the packed literal decoder, the same importer built 224
+functions. In six alternating pairs per row on the same M5 Pro, the
+other target already had a live workspace. The workspace change ran
+on `82510474f`. These medians include setup and refresh with one worker,
+excluding the first build, cache decoding, linking and launch.
+
+| Target | Native fragments | Fresh workspace | Fork |
+| --- | --- | ---: | ---: |
+| ARM64 | Empty | 1,620 ms | 853 ms |
+| x64 | Empty | 1,646 ms | 879 ms |
+| ARM64 | Restored | 1,087 ms | 281 ms |
+| x64 | Restored | 1,129 ms | 342 ms |
+
+All 79 modules including the importer skipped parsing and binding in
+each fork. Keys, effects and emitted bytes matched the corresponding
+clean build. A fresh process still has to parse. Measure it separately.
+
+### Cold name lookup
+
+The [token arena](../../../../src/compiler/edit/tokenarena.nupp) keeps
+up to 256 recent name IDs during scanning. The first byte and length
+choose a slot. Only a full word match can reuse its ID. On a miss the
+same packed dictionary assigns IDs in first-use order. Drop the hints
+at the end of the scan. An edit that changes first use must still
+renumber the suffix.
+
+On eight compiler source files with 42,521 rows including end markers,
+the bootstrap scanner median fell from 975 to 872 ms in eight alternating
+pairs. This times the token arena through the last row of each file.
+Five parses of eight captured modules took a median 422 ms before
+and 380 ms after. The cached version won ten of fourteen alternating
+pairs. The paired differences ranged from a 22 ms loss to an 85 ms
+saving. The scan result was more consistent. Both experiments used
+the bootstrap interpreter and exclude startup.
 
 ### First workload
 

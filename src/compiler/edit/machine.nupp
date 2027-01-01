@@ -27,6 +27,7 @@ export type Instruction = {
     aliasOwner: integer?,
     scanOptional: boolean?,
     field: integer?,
+    viewParent: integer?,
     name: string,
     owner: integer,
     secondOwner: integer?,
@@ -94,7 +95,8 @@ export function arrayCall(kind: integer): boolean
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
         or kind == flow.DECODE
-        or kind == flow.DIGEST
+        or kind == flow.TEXT_RECORD
+        or kind == flow.SPAN_PROVIDER
         or kind == flow.FORWARD_BYTES
         or kind == flow.STRUCT_CALL
 end
@@ -197,7 +199,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif k == flow.LIST or k == flow.CLEAR or k == flow.POP or k == flow.LENGTH then
                     ins.owner, ins.result = b.numbers[i], op.result
-                    if k == flow.LENGTH then
+                    local view = g.fieldViews and g.fieldViews[ins.owner]
+                    if k == flow.LIST and view then
+                        ins.viewParent, ins.field = view.parent, view.slot
+                    elseif k == flow.LENGTH then
                         -- Byte spans carry the length as a live argument. Arrays use
                         -- -1.
                         ins.x = op.x
@@ -228,6 +233,8 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         ins.secondOwner, ins.x, ins.y = op.x, -1, -1
                         if k == flow.TEXT_RANGE then
                             ins.secondOwner, ins.x, ins.y = 1, op.y, 1
+                        elseif k == flow.SPAN_WORD_PRODUCER then
+                            ins.thirdOwner, ins.y = op.y, op.x == 1 and 1 or -1
                         elseif flow.spanProducer(k) then
                             ins.x, ins.y = op.y, op.x == 1 and 1 or -1
                         elseif k == flow.WORD_PRODUCER then
@@ -395,8 +402,10 @@ export function listing(f: Function): string
                 s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.STRUCT_CALL then
                 s ..= "call.struct " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
-            elseif ins.kind == flow.DIGEST then
-                s = "return.digest " .. ins.name .. "(span1, " .. y .. ")"
+            elseif ins.kind == flow.TEXT_RECORD then
+                s = "return.record " .. ins.name .. "(span1, " .. x .. ")"
+            elseif ins.kind == flow.SPAN_PROVIDER then
+                s = "return.provider " .. ins.name .. "(span1, " .. y .. ")"
             elseif ins.kind == flow.FORWARD_BYTES then
                 s = "return.bytes " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN then
@@ -407,7 +416,7 @@ export function listing(f: Function): string
                     ins.secondOwner
                 ) .. ", " .. x .. ") -> owned" .. tostring(ins.owner)
             elseif flow.spanProducer(ins.kind) then
-                local size = ins.x >= 0 and ", " .. x or ""
+                local size = ins.thirdOwner and ", array" .. tostring(ins.thirdOwner) or ins.x >= 0 and ", " .. x or ""
                 local input = ins.secondOwner == 1 and "span1, " .. y or "array" .. tostring(ins.secondOwner)
                 local action = ins.kind == flow.TEXT_RANGE and "call.slice "
                     or ins.kind == flow.TEXT_PRODUCER and "call.string "

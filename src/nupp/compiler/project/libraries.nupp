@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.internal.metatable
 import serde.json
@@ -25,7 +26,7 @@ local function rooted(root: string, path: string): string
     if path:match("^[/\\]") or path:match("^%a:[/\\]") then
         return fs.absolute(path)
     end
-    return fs.absolute(fs.join(root, path))
+    return fs.absolute(filepath.join(root, path))
 end
 
 --- Returns the shared-library filename for a target triple or the current host.
@@ -100,7 +101,7 @@ local function checkoutScript(): string?
     if root == nil then
         return nil
     end
-    local script = fs.join(root, "scripts/c-library-paths")
+    local script = filepath.join(root, "scripts/c-library-paths")
 
     return os.stat(script) == "file" and script or nil
 end
@@ -182,13 +183,13 @@ local function standardNotices(name: string, path: string): {string}
     if library == nil then
         return found
     end
-    local artifact = fs.dirname(fs.dirname(path))
+    local artifact = filepath.dirname(filepath.dirname(path))
     local envMod: any = loading.image("nupp.compiler.project.env")
     local checkout = envMod.compilerRoot()
     for _, notice in ipairs(library.notices) do
-        local candidates = {fs.join(artifact, "notices/" .. notice)}
+        local candidates = {filepath.join(artifact, "notices/" .. notice)}
         if checkout ~= nil then
-            candidates[#candidates + 1] = fs.join(checkout as string, "notices/" .. notice)
+            candidates[#candidates + 1] = filepath.join(checkout as string, "notices/" .. notice)
         end
         for _, candidate in ipairs(candidates) do
             if os.stat(candidate) == "file" then
@@ -211,7 +212,7 @@ local function regularFile(path: string): boolean
 end
 
 local function completedDependencies(root: string, outDir: string): {[string]: any}
-    local text = fs.readFile(rooted(root, fs.join(outDir, ".nupp-state.json")))
+    local text = fs.readFile(rooted(root, filepath.join(outDir, ".nupp-state.json")))
     if not text then
         return {}
     end
@@ -298,7 +299,7 @@ local function deferGuest(root: string, getenv: any, options: any): string?
         "c-libraries/openssl.sh",
         "c-libraries/opensslmingwarm64.conf"
     }) do
-        inputs[#inputs + 1] = hash.digest(fs.readFile(fs.join(root, "scripts/" .. file)) or "")
+        inputs[#inputs + 1] = hash.digest(fs.readFile(filepath.join(root, "scripts/" .. file)) or "")
     end
     for _, name in ipairs({
         "NUPP_TOOLCHAIN_DIR",
@@ -364,18 +365,18 @@ export function resolve(root: string, config: any, options: any?): Plan
     local bindings: {[string]: Binding} = {}
 
     local function reference(path: string): string
-        return options.packaged and "@lib/" .. fs.basename(path) or path
+        return options.packaged and "@lib/" .. filepath.basename(path) or path
     end
 
     local script = options.script or checkoutScript()
     local runtime = script == nil and (target == nil or target == hostTarget) and getenv("NUPP_CORE_RUNTIME") or nil
     if runtime ~= nil and runtime ~= "" then
-        local directory = fs.join(fs.dirname(runtime), "lib")
+        local directory = filepath.join(filepath.dirname(runtime), "lib")
         for name in pairs(deferred) do
             if configured[name] == nil then
                 local library = assert(STANDARD[name])
                 for _, file in ipairs(installedFilenames(library.name, target)) do
-                    local path = rooted(root, fs.join(directory, file))
+                    local path = rooted(root, filepath.join(directory, file))
                     if regularFile(path) then
                         bindings[
                             name
@@ -413,7 +414,7 @@ export function resolve(root: string, config: any, options: any?): Plan
             end
         else
             for _, directory in ipairs(library.search or {}) do
-                local path = rooted(root, fs.join(directory, expected))
+                local path = rooted(root, filepath.join(directory, expected))
                 tried[#tried + 1] = path
                 if regularFile(path) then
                     binding.path, binding.reference = path, reference(path)
@@ -465,7 +466,7 @@ export function resolve(root: string, config: any, options: any?): Plan
         else
             local base = dependency.library or name
             base = base:gsub("%-", "_")
-            local produced = dependency.output or fs.join(outDir, "lib/" .. filename(base, target))
+            local produced = dependency.output or filepath.join(outDir, "lib/" .. filename(base, target))
             local at = rooted(root, produced)
             if regularFile(at) then
                 binding.path, binding.reference = at, reference(at)
@@ -516,7 +517,7 @@ export function resolve(root: string, config: any, options: any?): Plan
         deferred[name] = nil
     end
     if next(deferred) ~= nil and script ~= nil then
-        local pins = fs.readFile(fs.join(fs.dirname(script as string), "toolchain.pins")) or ""
+        local pins = fs.readFile(filepath.join(filepath.dirname(script as string), "toolchain.pins")) or ""
         local prefixes: {string} = {}
         for name in pairs(deferred) do
             for _, prefix in ipairs(assert(STANDARD[name]).pins) do

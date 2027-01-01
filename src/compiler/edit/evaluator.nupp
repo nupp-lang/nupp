@@ -3,10 +3,11 @@ import compiler.edit.arithmetic
 import compiler.edit.arrayabi
 import compiler.edit.bitwise
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.storage
-import compiler.edit.task
+import compiler.edit.seedfile
 import compiler.edit.utf8scan
 
 local type Graph = control.Graph
@@ -66,7 +67,7 @@ local function interpret(
     end
     if g.byteSpan then
         local input = assert(arguments)[1]
-        if g.textReader then
+        if g.textReader or g.textField then
             validateBytes(input)
             assert(utf8scan.invalidOffset(storage.pack(input)) == #input, "invalid UTF-8 input")
         end
@@ -162,14 +163,24 @@ local function interpret(
                     payload[at] = values[op.y + 1]
                 end
             elseif k == flow.LIST then
-                arrays[owner] = {}
+                local view = g.fieldViews and g.fieldViews[owner]
+                if view then
+                    arrays[owner] = assert(assert(ownedArrays[view.parent])[view.slot])
+                else
+                    arrays[owner] = {}
+                end
             elseif k == flow.ARGARRAY then
                 local argument = mixed and owner == 2 and 2 or op.x + 1
                 local data = assert(arguments)
                 local field = g.arrayFields and g.arrayFields[owner]
                 if field then
                     local root = argument == 2 and data[1] == data[2] and 1 or argument
-                    arrays[owner] = assert(assert(assert(recordArrays)[root])[field])
+                    local items = assert(assert(assert(recordArrays)[root])[field])
+                    if g.immutable and g.immutable[owner] then
+                        validateBytes(items)
+                        assert(utf8scan.invalidOffset(storage.pack(items)) == #items, "invalid UTF-8 field")
+                    end
+                    arrays[owner] = items
                 else
                     arrays[owner] = assert(data[argument])
                 end
@@ -228,7 +239,7 @@ local function interpret(
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
                 local a, c = values[op.x + 1], values[op.y + 1]
                 -- Keep the evaluator independent of the selector's overflow proofs.
-                local result = task.compute(k, a, c)
+                local result = arithmetic.compute(k, a, c)
                 if result == nil then
                     return 0, flow.site(b, i), false, 0
                 end
@@ -262,20 +273,37 @@ local function interpret(
                 end
                 assert(flag == 0 or flag == 1)
                 values[v] = flag
-            elseif k == flow.DIGEST then
+            elseif k == flow.TEXT_RECORD then
+                local out, field = assert(published), assert(g.textField)
+                local fields = {0, 0}
+                fields[3 - field] = values[op.x + 1]
+                out[1], out[2] = fields, table.clone(arrays[owner])
+                return #fields, 0, true, 0
+            elseif k == flow.SPAN_PROVIDER then
                 local out = assert(published)
                 local input = arrays[1]
                 validateBytes(input)
-                if #input > 0xffffffff then
+                if not g.fileRead and #input > 0xffffffff then
                     return 0, 1, false, 0
                 end
-                local hash = bytes.digest("sha256"):compute(storage.pack(input))
+                local text = storage.pack(input)
+                local result: string
+                if g.fileRead then
+                    local loaded = seedfile.provider.read(text)
+                    if loaded == nil then
+                        return 0, 1, false, 0
+                    end
+                    result = loaded
+                else
+                    result = bytes.digest("sha256"):compute(text)
+                    assert(#result == 32)
+                end
                 local octets: {integer} = {}
-                for j = 1, 32 do
-                    octets[j] = assert(hash:byte(j))
+                for j = 1, #result do
+                    octets[j] = assert(result:byte(j))
                 end
                 out[1] = octets
-                return 32, 0, true, 0
+                return #result, 0, true, 0
             elseif k == flow.FORWARD_BYTES then
                 local child = assert(assert(helpers)[b.names[i]])
                 assert(control.bytesPair(child) and child.optionalResult)
@@ -380,14 +408,19 @@ local function interpret(
                     assert(child.byteSpan and g.byteSpan and not child.optionalResult)
                     assert(op.x == 1 or assert(g.immutable)[op.x])
                     assert((child.textSlice == true) == (k == flow.TEXT_PRODUCER))
-                    assert((child.digest == true or child.textSlice == true) == (op.y == -1))
-                    if op.y ~= -1 then
+                    assert((child.digest == true or child.fileRead == true or child.textSlice == true) == (op.y == -1))
+                    assert(hasSpanDestination(child) == (k == flow.SPAN_WORD_PRODUCER))
+                    if op.y ~= -1 and k ~= flow.SPAN_WORD_PRODUCER then
                         size = values[op.y + 1]
                     end
                 end
                 assert(
                     child.body.arity == (
-                        nullary and 0 or last and 4 or size and 3 or (span or flow.wordProducer(k)) and 2 or 1
+                        nullary and 0
+                        or last and 4
+                        or (size or k == flow.SPAN_WORD_PRODUCER) and 3
+                        or (span or flow.wordProducer(k)) and 2
+                        or 1
                     )
                     and not child.recordWidths
                     and not child.boolMask
@@ -404,6 +437,8 @@ local function interpret(
                         assert(params[2] == 2)
                         data = {arrays[op.x], arrays[op.y]}
                     end
+                elseif k == flow.SPAN_WORD_PRODUCER then
+                    data = {arrays[op.x], arrays[op.y]}
                 elseif span then
                     data = {arrays[k == flow.TEXT_RANGE and 1 or op.x]}
                 elseif k == flow.ARRAY_PRODUCER then
@@ -424,7 +459,9 @@ local function interpret(
                 local key = g.ownedRecords and g.ownedRecords[owner]
                 assert(child.recordResult == key, "wrong owned record result")
                 if key then
-                    assert(k == flow.RESULT_CALL and not nullary and assert(g.recordInputs)[b.names[i]] == key)
+                    assert((k == flow.RESULT_CALL or k == flow.TEXT_RECORD_CALL) and not nullary)
+                    assert(assert(g.recordInputs)[b.names[i]] == key)
+                    assert((g.ownedText and g.ownedText[owner] or nil) == child.textField)
                     assert(assert(g.ownedWidths)[owner] == child.recordSize)
                 end
                 assert(not child.aliasResult, "a borrowed result is not a fresh allocation")
@@ -445,7 +482,13 @@ local function interpret(
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
-                assert(#result == 1 and #result[1] == length and #arrays[owner] == 0)
+                if child.textField then
+                    assert(#result == 2)
+                    ownedArrays[owner] = {[child.textField] = result[2]}
+                else
+                    assert(#result == 1)
+                end
+                assert(#result[1] == length and #arrays[owner] == 0)
                 assert(not key or length == child.recordSize)
                 arrays[owner], values[v], pending = result[1], length, extra
             elseif k == flow.MANAGED_CALL or k == flow.RESULT_CALL then
@@ -518,14 +561,24 @@ local function interpret(
                 local key = assert(assert(g.recordInputs)[name])
                 local linked: {[integer]: Fields}?, fields: {[integer]: Fields}? = nil, nil
                 local payload: {integer}
-                if owned then
+                local pair = wide and not owned and b.types[op.y + 1] == ir.RECORD
+                if pair then
+                    assert(op.x == 0 and op.y == 1)
+                    graphinputs.checkPair(g, name)
+                    payload = assert(arguments)[1]
+                    linked, fields = children, recordArrays
+                elseif owned then
                     assert(wide or b.numbers[i] == 0)
                     assert(key == assert(g.ownedRecords)[op.x])
                     payload = arrays[op.x]
                     local widths = assert(child.recordWidths)
                     assert(widths[1] == #payload and not widths[2])
                     local managed = g.ownedManaged and g.ownedManaged[op.x]
-                    if managed then
+                    local text = g.ownedText and g.ownedText[op.x]
+                    if text then
+                        assert(child.recordStrings and child.recordStrings[1] == 1 << (text - 1))
+                        fields = {assert(ownedArrays[op.x])}
+                    elseif managed then
                         local links = child.recordLinks and child.recordLinks[1]
                         for field, info in pairs(links or {}) do
                             assert(field == managed.child and info.key == managed.key)
@@ -558,7 +611,9 @@ local function interpret(
                         control.checkRecordCall(g, arg, 0, name)
                     end
                 end
-                assert(child.body.arity == arity and assert(child.recordKeys)[1] == key)
+                local recordKeys = assert(child.recordKeys)
+                local layout = pair and graphinputs.pairKey(recordKeys[1], recordKeys[2]) or recordKeys[1]
+                assert(child.body.arity == arity and layout == key)
                 if owned or wide then
                     assert((child.boolMask or 0) == 0 and not child.optionalResult and not child.boolResult)
                     assert(not child.arrayResult and not child.pairResult)
@@ -566,9 +621,9 @@ local function interpret(
                 local result, site = interpret(
                     child,
                     0,
-                    wide and values[op.y + 1] or 0,
+                    wide and not pair and values[op.y + 1] or 0,
                     leaf,
-                    {payload},
+                    pair and arguments or {payload},
                     helpers,
                     arity >= 3 and values[b.operations[i - arity + 2].x + 1] or nil,
                     arity >= 4 and values[b.operations[i - arity + 3].x + 1] or nil,
@@ -727,7 +782,7 @@ local function ownedResult(
     helpers: {[string]: Graph}?,
     z: integer?
 ): ({integer}, integer, integer)
-    assert(g.arrayResult and (g.resultOwner or g.arrayResult == "i64" or g.digest))
+    assert(g.arrayResult and (g.resultOwner or g.arrayResult == "i64" or g.digest or g.fileRead))
     local published: {{integer}} = {}
     local length, site, _, second = interpret(g, x, y, leaf, arguments, helpers, z, nil, nil, published)
     if site ~= 0 then
@@ -751,7 +806,14 @@ export function evaluateArray(
     assert(not g.pairResult and not g.recordResult and not g.textSlice)
     if g.byteSpan then
         local data = assert(arguments)
-        assert(#data == 1 and x == 0 and y == 0 and (z == nil) == (g.digest == true), "wrong byte span arguments")
+        local mixed = hasSpanDestination(g)
+        assert(
+            #data == (mixed and 2 or 1)
+            and x == 0
+            and y == 0
+            and (z == nil) == (mixed or g.digest == true or g.fileRead == true),
+            "wrong byte span arguments"
+        )
         validateBytes(data[1])
     elseif g.arrayResult == "bytes" and g.body.arity == 2 then
         assert(
@@ -807,8 +869,17 @@ export function evaluateSlice(
     return text, 0
 end
 
+export function evaluateTextRecord(g: Graph, input: {integer}, scalar: integer): ({integer}, {integer})
+    assert(g.textField and g.recordResult and g.byteSpan)
+    local output: {{integer}} = {}
+    local size, site = interpret(g, 0, 0, unexpectedLeaf, {input}, nil, scalar, nil, nil, output)
+    assert(site == 0 and size == 2 and #output == 2)
+
+    return output[1], output[2]
+end
+
 export function evaluateRecord(g: Graph, units: integer, leaf: function(string, integer): integer): ({integer}, integer)
-    assert(g.recordResult and g.arrayResult == "i64" and g.recordSize and not g.managedResult)
+    assert(g.recordResult and g.arrayResult == "i64" and g.recordSize and not g.managedResult and not g.textField)
     local fields, _, site = ownedResult(g, units, 0, leaf, nil, nil)
     assert(site ~= 0 or #fields == g.recordSize)
 
@@ -843,6 +914,20 @@ export function evaluateOptionalBytes(
     assert(#published == 1 and #published[1] == length)
 
     return published[1], cursor, 0
+end
+
+export function evaluateOptionalScalar(
+    g: Graph,
+    x: integer,
+    y: integer,
+    z: integer?,
+    w: integer?,
+    fifth: integer?,
+    helpers: {[string]: Graph}?
+): (integer?, integer)
+    assert(g.optionalResult and not g.arrays and not g.byteSpan and not g.pairResult and not g.recordWidths)
+    local value, site, present = interpret(g, x, y, unexpectedLeaf, nil, helpers, z, w, nil, nil, fifth)
+    return present and value or nil, site
 end
 
 export function evaluateOptional(

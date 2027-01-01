@@ -1,13 +1,17 @@
-import serde.json
+import nupp.serde.internal.json.values
 
 -- Stable tool serialization preserves the JSON provider's sentinel identities.
 export function encode(value: any): string
-    if type(value) ~= "table" or value == json.EMPTY_ARRAY or value == json.EMPTY_OBJECT or value == json.NULL then
-        return json.encodevalue(value)
+    if type(value) ~= "table"
+        or value == values.EMPTY_ARRAY
+        or value == values.EMPTY_OBJECT
+        or value == values.NULL
+    then
+        return values.encodevalue(value)
     end
     local entries = value as {[any]: any}
     local parts: {string} = {}
-    if json.isarray(entries) then
+    if values.isarray(entries) then
         for index = 1, #entries do
             parts[index] = encode(entries[index])
         end
@@ -23,7 +27,7 @@ export function encode(value: any): string
     end
     table.sort(keys)
     for index, key in ipairs(keys) do
-        parts[index] = json.encodevalue(key) .. ":" .. encode(entries[key])
+        parts[index] = values.encodevalue(key) .. ":" .. encode(entries[key])
     end
 
     return "{" .. table.concat(parts, ",") .. "}"

@@ -16,6 +16,7 @@ export type Inputs = {
     byteArrays: {[integer]: boolean}?,
     immutable: {[integer]: boolean}?,
     digest: boolean?,
+    fileRead: boolean?,
     textSlice: boolean?,
     textReader: boolean?,
     byteSpan: boolean?,
@@ -28,6 +29,7 @@ export type Inputs = {
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
+    recordStrings: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
     optionalResult: boolean?,
@@ -39,8 +41,15 @@ export type Inputs = {
     mapCalls: {[integer]: integer}?,
     arrayParams: {[integer]: integer}?,
     arrayFields: {[integer]: integer}?,
+    -- A local view holds only a pointer to a descriptor inside its owner.
+    fieldViews: {[integer]: {
+        parent: integer,
+        slot: integer
+    }}?,
     managedResult: tokens.Managed?,
     ownedManaged: {[integer]: tokens.Managed}?,
+    ownedText: {[integer]: integer}?,
+    textField: integer?,
     recordResult: string?,
     recordSize: integer?,
     arrayResult: string?,
@@ -49,16 +58,16 @@ export type Inputs = {
     growing: {[integer]: boolean}?
 }
 
-local function managedWidth(m: tokens.Managed, width: integer): integer
-    if m.child == 0 then
-        assert(m.key == "" and m.flags == 0 and m.maps == 0 and m.arrays == (1 << width) - 1)
-        return width * (1 + arrayabi.WORDS)
-    end
-    assert(m.child >= 1 and m.child <= width and m.key ~= "")
-    local child = 1 << (m.child - 1)
+export function managedWidth(m: tokens.Managed, width: integer): integer
     assert(m.arrays ~= 0 and m.maps & m.arrays == m.maps)
-    assert(m.flags ~= 0 and m.flags & m.arrays == 0)
-    assert((m.arrays | m.flags) >> width == 0 and (m.arrays | m.flags) & child == 0)
+    assert((m.arrays | m.flags) >> width == 0)
+    if m.child == 0 then
+        assert(m.key == "" and m.flags == 0)
+    else
+        assert(m.child >= 1 and m.child <= width and m.key ~= "")
+        assert(m.flags ~= 0 and m.flags & m.arrays == 0)
+        assert((m.arrays | m.flags) & (1 << (m.child - 1)) == 0)
+    end
     local total = width
     for i = 1, width do
         if m.arrays & (1 << (i - 1)) ~= 0 then
@@ -74,7 +83,7 @@ end
 export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[integer]: string}
     local keys = g.ownedRecords
     if not keys then
-        assert(not g.ownedWidths and not g.recordSizes and not g.ownedManaged)
+        assert(not g.ownedWidths and not g.recordSizes and not g.ownedManaged and not g.ownedText and not g.fieldViews)
         return {}
     end
     local widths, sizes = assert(g.ownedWidths), assert(g.recordSizes)
@@ -85,12 +94,36 @@ export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[in
     for owner, layout in pairs(managed) do
         managedWidth(layout, assert(widths[owner]))
     end
+    local text = g.ownedText or {}
+    for owner, field in pairs(text) do
+        assert((field == 1 or field == 2) and keys[owner] and widths[owner] == 2 and not managed[owner])
+    end
     local arrays = assert(g.arrays)
+    local views = g.fieldViews or {}
+    local used: {[integer]: integer} = {}
+    for owner, view in pairs(views) do
+        local parent, slot = view.parent, view.slot
+        assert(math.type(owner) == "integer" and math.type(parent) == "integer" and parent < owner)
+        assert(math.type(slot) == "integer" and slot >= 1 and slot <= assert(widths[parent]))
+        local layout = assert(managed[parent])
+        local bit = 1 << (slot - 1)
+        assert(layout.arrays & bit ~= 0 and layout.maps & bit == 0 and ((used[parent] or 0) & bit) == 0)
+        used[parent] = (used[parent] or 0) | bit
+        assert(arrays[owner] == 0 and not keys[owner] and owner ~= g.resultOwner)
+        assert(not (g.arrayParams and g.arrayParams[owner]) and not (g.growing and g.growing[owner]))
+        assert(not (g.byteArrays and g.byteArrays[owner]) and not maps[owner])
+    end
     local producers: {[integer]: boolean} = {}
     for i, op in ipairs(b.operations) do
-        if op.kind == flow.RESULT_CALL or op.kind == flow.MANAGED_CALL then
+        if op.kind == flow.LIST then
+            local view = views[b.numbers[i]]
+            if view then
+                assert(producers[view.parent], "array view before record construction")
+            end
+        elseif op.kind == flow.RESULT_CALL or op.kind == flow.MANAGED_CALL or op.kind == flow.TEXT_RECORD_CALL then
             local owner = b.numbers[i]
             local layout = managed[owner]
+            assert((op.kind == flow.TEXT_RECORD_CALL) == (text[owner] ~= nil))
             if op.kind == flow.MANAGED_CALL then
                 assert(
                     layout and layout.child > 0 and not managed[op.x] and keys[op.x] == layout.key and producers[op.x]
@@ -119,6 +152,7 @@ export function ownedField(g: Inputs, b: rows.Body, at: integer, allocated: inte
     local owner, offset = b.operations[at].x, b.numbers[at]
     local key = assert(assert(g.ownedRecords)[owner])
     local width = assert(assert(g.ownedWidths)[owner])
+    assert(not g.ownedText or g.ownedText[owner] ~= offset + 1, "string descriptor is not a scalar")
     local layout = g.ownedManaged and g.ownedManaged[owner]
     if layout then
         assert(offset + 1 ~= layout.child and (layout.flags | layout.arrays) & (1 << offset) == 0)
@@ -192,21 +226,37 @@ export function results(
     local byteArrays = g.byteArrays or {}
     local immutable = g.immutable or {}
     for owner, frozen in pairs(immutable) do
-        assert(frozen and byteArrays[owner] and growing[owner] and not paramsByOwner[owner])
+        assert(frozen and byteArrays[owner])
+        if paramsByOwner[owner] then
+            assert(g.arrayFields and g.arrayFields[owner] and not growing[owner])
+        else
+            assert(growing[owner])
+        end
         assert(
             (owner ~= g.resultOwner or snapshotPair) and arrays[owner] == 0,
             "bytes cannot escape as a mutable array"
         )
     end
-    if g.recordResult or g.recordSize or g.managedResult then
+    if g.textField then
+        assert(g.textField == 1 or g.textField == 2)
+        assert(g.recordResult and g.recordResult ~= "" and g.recordSize == 2 and not g.managedResult)
+        assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.recordWidths)
+        assert(b.arity == 3 and #b.blocks == 1 and #b.operations == 2 and #b.types == 3)
+        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.TEXT_RECORD)
+        assert(g.arrayResult == "i64" and not resultOwner and not g.aliasResult and not g.digest)
+        assert(not g.optionalResult and not g.pairResult and not g.boolResult and boolMask == 0)
+        assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])
+        return false
+    elseif g.recordResult or g.recordSize or g.managedResult then
         recordResult(g, b)
     end
     assert(not resultOwner or not mapOwners[resultOwner])
     local words = not resultOwner and g.arrayResult == "i64"
-    if g.digest then
+    if g.digest or g.fileRead then
+        assert(not g.digest or not g.fileRead)
         assert(g.byteSpan and not g.byteMask and not suspended and not g.span)
         assert(b.arity == 2 and #b.blocks == 1 and #b.operations == 2 and #b.types == 2)
-        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.DIGEST)
+        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.SPAN_PROVIDER)
         assert(g.arrayResult == "bytes" and not resultOwner and not g.aliasResult)
         assert(not g.optionalResult and not g.pairResult and not g.boolResult)
         assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])
@@ -224,7 +274,7 @@ export function results(
         assert(b.arity >= 2 and b.arity <= 4 and paramsByOwner[1] == 1 and not paramsByOwner[2])
     end
     if g.textSlice then
-        assert(g.byteSpan and not g.digest and g.arrayResult == "bytes" and resultOwner == 2)
+        assert(g.byteSpan and not g.digest and not g.fileRead and g.arrayResult == "bytes" and resultOwner == 2)
         assert(not g.pairResult and not g.byteMask and not g.aliasResult and #arrays == 2)
         assert(b.arity >= 2 and b.arity <= 4 and paramsByOwner[1] == 1)
     end
@@ -280,7 +330,7 @@ end
 
 -- A layout key includes its declaration identity. Equal field shapes
 -- alone do not authorize borrowing one nominal record as another.
-export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: string): nil
+local function borrowKey(g: Inputs, arg: integer, field: integer): string
     local keys = assert(g.recordKeys)
     local key = assert(keys[arg])
     if field ~= 0 then
@@ -288,7 +338,6 @@ export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: s
         assert(not link.nested)
         key = assert(link.key)
     end
-    assert(assert(g.recordInputs)[name] == key, "wrong record argument type")
     -- Same-type arguments may alias. A callee could invalidate a live
     -- descriptor borrow through either name, even on another SSA value.
     local fields = g.arrayFields
@@ -298,6 +347,22 @@ export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: s
             assert(assert(keys[assert(params[owner])]) ~= key, "record call conflicts with borrowed array field")
         end
     end
+
+    return key
+end
+
+export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: string): nil
+    assert(assert(g.recordInputs)[name] == borrowKey(g, arg, field), "wrong record argument type")
+end
+
+export function pairKey(first: string?, second: string?): string
+    assert(first and second)
+    return tostring(#first) .. ":" .. first .. second
+end
+
+export function checkPair(g: Inputs, name: string): nil
+    local key = pairKey(borrowKey(g, 1, 0), borrowKey(g, 2, 0))
+    assert(assert(g.recordInputs)[name] == key, "wrong record argument types")
 end
 
 local function records(g: Inputs, arity: integer, suspended: boolean): nil
@@ -311,10 +376,16 @@ local function records(g: Inputs, arity: integer, suspended: boolean): nil
     local flags = g.recordFlags or {}
     local arrays = g.recordArrays or {}
     local maps = g.recordMaps or {}
+    local strings = g.recordStrings or {}
+    for arg, bits in pairs(strings) do
+        assert(math.type(bits) == "integer" and bits > 0 and bits & assert(arrays[arg]) == bits)
+        assert(bits & (maps[arg] or 0) == 0, "overlapping string and map fields")
+    end
     for arg, bits in pairs(maps) do
         assert(math.type(bits) == "integer" and bits > 0 and bits & assert(arrays[arg]) == bits, "invalid map fields")
     end
     if keys[1] and keys[1] == keys[2] then
+        assert(strings[1] == strings[2], "inconsistent string fields on aliasable records")
         assert(maps[1] == maps[2], "inconsistent map fields on aliasable records")
     end
     for arg, bits in pairs(arrays) do
@@ -382,6 +453,8 @@ export function verify(
     end
     if widths and g.optionalResult then
         assert(arity == 5 and widths[1] and not widths[2], "expected a leading record and four integers")
+    elseif g.optionalResult and not g.byteSpan and not g.arrayResult then
+        assert(not suspended and not g.span and not g.arrays and not g.pairResult)
     end
     if arity > 2 then
         assert(not suspended and not g.span)
@@ -391,7 +464,6 @@ export function verify(
         else
             assert(arity <= 4)
         end
-        assert(g.byteSpan or widths or not g.optionalResult)
         if g.arrays and not g.byteSpan and not g.recordWidths then
             assert(
                 g.arrayParams and g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,
@@ -413,8 +485,10 @@ export function verify(
         local arg = assert(paramsByOwner[owner])
         local width = assert(assert(g.recordWidths)[arg])
         assert(math.type(field) == "integer" and field >= 1 and field <= width)
-        assert(not g.byteArrays or not g.byteArrays[owner])
         local bit = 1 << (field - 1)
+        local text = (g.recordStrings and g.recordStrings[arg] or 0) & bit ~= 0
+        assert(((g.byteArrays or {})[owner] == true) == text)
+        assert(((g.immutable or {})[owner] == true) == text)
         local mask = assert(assert(g.recordArrays)[arg])
         assert(mask & bit ~= 0, "not an array field")
         if (g.recordMaps and g.recordMaps[arg] or 0) & bit ~= 0 then
@@ -439,7 +513,7 @@ export function verify(
     for owner, packed in pairs(byteArrays) do
         assert(packed and arrays[owner] ~= nil)
         local arg = paramsByOwner[owner]
-        if arg then
+        if arg and not arrayFields[owner] then
             assert(not g.span and (not g.byteSpan and arg <= 2 or mixed and owner == 2 and arg == 3))
             byteMask = byteMask | (1 << (arg - (mixed and 2 or 1)))
         end
@@ -451,7 +525,12 @@ export function verify(
         assert(arity >= 2 and paramsByOwner[1] == 1 and not g.span)
         if mixed then
             assert((arity == 3 or arity == 4) and not suspended)
-            assert(byteArrays[2] or not g.arrayResult, "word destinations cannot publish array results")
+            assert(
+                byteArrays[2]
+                or not g.arrayResult
+                or (g.arrayResult == "bytes" and arity == 3 and not g.optionalResult and not g.pairResult),
+                "word array and span inputs require a single bytes result"
+            )
         end
     end
     if g.span then

@@ -1,0 +1,68 @@
+-- The fixed-width reads of a string, which give a value or stop the program and
+-- never give nil.
+import assert
+import bytes
+
+local M = {}
+
+-- `text` as a pattern that matches only itself.
+local function plain(text: string): string
+    return (text:gsub("%p", "%%%0"))
+end
+
+const TEXT = "\x01\x23\x45\x67\x89\xab\xcd\xef\xfe"
+
+-- Byte `at` of the text, counting from zero.
+local function byte(at: integer): integer
+    return TEXT:byte(at + 1) as integer
+end
+
+function M.sixteenBitReadsMatchTheShiftsAtEveryOffset(): nil
+    for at = 0, #TEXT - 2 do
+        assert.eq(bytes.u16le(TEXT, at), byte(at) | byte(at + 1) << 8, "little, offset " .. at)
+        assert.eq(bytes.u16be(TEXT, at), byte(at) << 8 | byte(at + 1), "big, offset " .. at)
+    end
+end
+
+function M.thirtyTwoBitReadsMatchTheShiftsAtEveryOffset(): nil
+    for at = 0, #TEXT - 4 do
+        local little = byte(at) | byte(at + 1) << 8 | byte(at + 2) << 16 | byte(at + 3) << 24
+        local big = byte(at) << 24 | byte(at + 1) << 16 | byte(at + 2) << 8 | byte(at + 3)
+        assert.eq(bytes.u32le(TEXT, at) as integer, little, "little, offset " .. at)
+        assert.eq(bytes.u32be(TEXT, at) as integer, big, "big, offset " .. at)
+    end
+    assert.eq(bytes.u32le("\xff\xff\xff\xff", 0) as integer, 0xffffffff, "the high bit is not a sign")
+end
+
+function M.sixtyFourBitReadsMatchTheBytesAtEveryOffset(): nil
+    assert.eq(bytes.u64be(TEXT, 0), 0x0123456789abcdefULL)
+    assert.eq(bytes.u64le(TEXT, 0), 0xefcdab8967452301ULL)
+    assert.eq(bytes.u64be(TEXT, 1), 0x23456789abcdeffeULL)
+    assert.eq(bytes.u64le(TEXT, 1), 0xfeefcdab89674523ULL)
+    assert.eq(bytes.u64le(("\xff"):rep(8), 0), 0xffffffffffffffffULL)
+end
+
+function M.aReadPastTheEndIsRefused(): nil
+    local reads: {[string]: integer} = {u16le = 2, u16be = 2, u32le = 4, u32be = 4, u64le = 8, u64be = 8}
+    local library: any = bytes
+    for name, width in pairs(reads) do
+        local read: any = library[name]
+        read(TEXT, #TEXT - width)
+        for _, at in ipairs({#TEXT - width + 1, #TEXT, -1, -width, math.maxinteger, math.mininteger}) do
+            assert.raises(
+                function(): any
+                    return read(TEXT, at)
+                end,
+                plain(("bytes.%s offset %d is outside a string of 9 bytes"):format(name, at))
+            )
+        end
+        assert.raises(
+            function(): any
+                return read("", 0)
+            end,
+            "is outside a string of 0 bytes"
+        )
+    end
+end
+
+return M

@@ -3,30 +3,30 @@ Martin Richards's operating-system task scheduler. Ported from Are We Fast
 Yet's Richards, derived from Mario Wolczko's Smalltalk and Java versions (see
 bench/awfy/notices/).
 ]]
-import awfy.benchmark
+import awfy.benchmark.{Benchmark}
 
-local IDLER: integer = 1
-local WORKER: integer = 2
-local HANDLER_A: integer = 3
-local HANDLER_B: integer = 4
-local DEVICE_A: integer = 5
-local DEVICE_B: integer = 6
+local IDLER: i64 = 1
+local WORKER: i64 = 2
+local HANDLER_A: i64 = 3
+local HANDLER_B: i64 = 4
+local DEVICE_A: i64 = 5
+local DEVICE_B: i64 = 6
 
-local DEVICE_PACKET_KIND: integer = 0
-local WORK_PACKET_KIND: integer = 1
-local DATA_SIZE: integer = 4
+local DEVICE_PACKET_KIND: i64 = 0
+local WORK_PACKET_KIND: i64 = 1
+local DATA_SIZE: i64 = 4
 
 --- A unit of work passed between tasks.
 export record Packet
     link: Packet?
 
-    identity: integer
+    identity: i64
 
-    kind: integer
+    kind: i64
 
-    datum: integer = 1
+    datum: i64 = 1
 
-    data: {integer} = {0, 0, 0, 0}
+    data: Array<i64>
 end
 
 --- Appends `packet` to the queue `queueHead` starts, answering the queue's head.
@@ -66,15 +66,15 @@ function HandlerTaskDataRecord.workInAdd(self, packet: Packet): nil
 end
 
 export record IdleTaskDataRecord
-    control: integer = 1
+    control: i64 = 1
 
-    count: integer = 10000
+    count: i64 = 10000
 end
 
 export record WorkerTaskDataRecord
-    destination: integer = 3 -- HANDLER_A
+    destination: i64 = 3 -- HANDLER_A
 
-    count: integer = 0
+    count: i64 = 0
 end
 
 --- The private data a task's function works on.
@@ -181,9 +181,9 @@ export record TaskControlBlock is TaskState
 
     link: TaskControlBlock?
 
-    identity: integer
+    identity: i64
 
-    priority: integer
+    priority: i64
 
     input: Packet?
 
@@ -195,8 +195,8 @@ end
 function TaskControlBlock.constructor(
     self,
     link: TaskControlBlock?,
-    identity: integer,
-    priority: integer,
+    identity: i64,
+    priority: i64,
     initialWorkQueue: Packet?,
     initialState: InitialState,
     privateData: TaskData,
@@ -247,16 +247,20 @@ export record Scheduler
 
     currentTask: TaskControlBlock?
 
-    currentTaskIdentity: integer = 0
+    currentTaskIdentity: i64 = 0
 
-    taskTable: {TaskControlBlock?} = {}
+    taskTable: Array<TaskControlBlock?>
 
-    queueCount: integer = 0
+    queueCount: i64 = 0
 
-    holdCount: integer = 0
+    holdCount: i64 = 0
 end
 
-function Scheduler.createDevice(self, identity: integer, priority: integer, work: Packet?, state: InitialState): nil
+function Scheduler.constructor(self)
+    self.taskTable = {}
+end
+
+function Scheduler.createDevice(self, identity: i64, priority: i64, work: Packet?, state: InitialState): nil
     self:createTask(identity, priority, work, state, DeviceTaskDataRecord(), function(
         workArg: Packet?,
         wordArg: TaskData
@@ -277,7 +281,7 @@ function Scheduler.createDevice(self, identity: integer, priority: integer, work
     end)
 end
 
-function Scheduler.createHandler(self, identity: integer, priority: integer, work: Packet?, state: InitialState): nil
+function Scheduler.createHandler(self, identity: i64, priority: i64, work: Packet?, state: InitialState): nil
     self:createTask(identity, priority, work, state, HandlerTaskDataRecord(), function(
         workArg: Packet?,
         wordArg: TaskData
@@ -305,14 +309,14 @@ function Scheduler.createHandler(self, identity: integer, priority: integer, wor
             return self:wait()
         end
         dataRecord.deviceIn = devicePacket.link
-        devicePacket.datum = workPacket.data[count]
+        devicePacket.datum = workPacket.data[count - 1]
         workPacket.datum = count + 1
 
         return self:queuePacket(devicePacket)
     end)
 end
 
-function Scheduler.createIdler(self, identity: integer, priority: integer, work: Packet?, state: InitialState): nil
+function Scheduler.createIdler(self, identity: i64, priority: i64, work: Packet?, state: InitialState): nil
     self:createTask(identity, priority, work, state, IdleTaskDataRecord(), function(
         workArg: Packet?,
         wordArg: TaskData
@@ -333,14 +337,14 @@ function Scheduler.createIdler(self, identity: integer, priority: integer, work:
     end)
 end
 
-function Scheduler.createPacket(self, link: Packet?, identity: integer, kind: integer): Packet
-    return Packet(link = link, identity = identity, kind = kind)
+function Scheduler.createPacket(self, link: Packet?, identity: i64, kind: i64): Packet
+    return Packet(link = link, identity = identity, kind = kind, data = {0, 0, 0, 0})
 end
 
 function Scheduler.createTask(
     self,
-    identity: integer,
-    priority: integer,
+    identity: i64,
+    priority: i64,
     work: Packet?,
     state: InitialState,
     data: TaskData,
@@ -348,10 +352,10 @@ function Scheduler.createTask(
 ): nil
     local tcb = TaskControlBlock(self.taskList, identity, priority, work, state, data, fn)
     self.taskList = tcb
-    self.taskTable[identity] = tcb
+    self.taskTable[identity - 1] = tcb
 end
 
-function Scheduler.createWorker(self, identity: integer, priority: integer, work: Packet?, state: InitialState): nil
+function Scheduler.createWorker(self, identity: i64, priority: i64, work: Packet?, state: InitialState): nil
     self:createTask(identity, priority, work, state, WorkerTaskDataRecord(), function(
         workArg: Packet?,
         wordArg: TaskData
@@ -368,7 +372,7 @@ function Scheduler.createWorker(self, identity: integer, priority: integer, work
             if dataRecord.count > 26 then
                 dataRecord.count = 1
             end
-            workArg.data[i] = 65 + dataRecord.count - 1
+            workArg.data[i - 1] = 65 + dataRecord.count - 1
         end
 
         return self:queuePacket(workArg)
@@ -376,6 +380,9 @@ function Scheduler.createWorker(self, identity: integer, priority: integer, work
 end
 
 function Scheduler.start(self): boolean
+    for _ = 1, 6 do
+        self.taskTable:push(nil)
+    end
     self:createIdler(IDLER, 0, nil, createRunning())
     local workQ = self:createPacket(nil, WORKER, WORK_PACKET_KIND)
     workQ = self:createPacket(workQ, WORKER, WORK_PACKET_KIND)
@@ -400,8 +407,8 @@ function Scheduler.start(self): boolean
 end
 
 --- @raises string when no task has the identity
-function Scheduler.findTask(self, identity: integer): TaskControlBlock
-    local task = self.taskTable[identity]
+function Scheduler.findTask(self, identity: i64): TaskControlBlock
+    local task = self.taskTable[identity - 1]
     if task == nil then
         error("findTask failed")
     end
@@ -430,7 +437,7 @@ function Scheduler.queuePacket(self, packet: Packet): TaskControlBlock?
     return task:addInputAndCheckPriority(packet, self:current())
 end
 
-function Scheduler.release(self, identity: integer): TaskControlBlock?
+function Scheduler.release(self, identity: i64): TaskControlBlock?
     local task = self:findTask(identity)
     task.taskHolding = false
     if task.priority > self:current().priority then
@@ -461,7 +468,7 @@ function Scheduler.schedule(self): nil
     end
 end
 
-export record Richards is benchmark.Benchmark<boolean>
+export record Richards is Benchmark<boolean>
 end
 
 function Richards.benchmark(self): boolean

@@ -11,6 +11,7 @@ its native filesystem provider. Whole-file reads and writes stay on `io.open`
 because the provider's transfer lane would add a worker handoff to every small
 compiler file.
 ]]
+import compiler.filepath
 import nupp.compiler.hostpid
 import io.internal
 import nupp.runtime.standardos.{FileKind}
@@ -36,63 +37,6 @@ export function forgetWorkingDirectory(): nil
     workingDirectory = nil
 end
 
-export function normalize(path: string): string
-    -- Most callers pass a path returned by an earlier walk. Avoid five
-    -- substitutions when no separator or dot component needs changing.
-    if path:sub(-1) ~= "/"
-        and not path:find("\\", 1, true)
-        and not path:find("//", 1, true)
-        and not path:find("./", 1, true)
-    then
-        return path
-    end
-    path = path:gsub("\\", "/"):gsub("/+", "/")
-    path = path:gsub("^%./", ""):gsub("/%./", "/")
-    if path == "/" or path:match("^[A-Za-z]:/$") then
-        return path
-    end
-
-    return (path:gsub("/$", ""))
-end
-
-export function join(left: string?, right: string): string
-    if not right then
-        return normalize(left or "")
-    end
-    right = normalize(right)
-    if not left or left == "" or left == "." then
-        return right
-    end
-    if not right or right == "" then
-        return normalize(left)
-    end
-    if right:sub(1, 1) == "/" or right:match("^[A-Za-z]:/") then
-        return right
-    end
-
-    return normalize(left .. "/" .. right)
-end
-
-export function dirname(path: string): string
-    local normalized = normalize(path)
-    if normalized == "/" or normalized:match("^[A-Za-z]:/$") then
-        return normalized
-    end
-    local parent = normalized:match("^(.*)/[^/]+$")
-    if parent == "" then
-        return "/"
-    end
-    if parent and parent:match("^[A-Za-z]:$") then
-        return parent .. "/"
-    end
-
-    return parent or "."
-end
-
-export function basename(path: string): string
-    return normalize(path):match("([^/]+)$") or path
-end
-
 --- A path a shell script printed, as this process opens it. A Windows shell
 --- (MSYS) spells a drive's root `/c/`, which Windows reads as a directory
 --- named c on the current drive, so there it is the drive's `C:/`. Any other
@@ -113,9 +57,9 @@ end
 --- answers for a path that does not exist yet, which is required when a watcher
 --- retains a deleted input.
 export function absolute(path: string): string
-    path = normalize(path)
+    path = filepath.normalize(path)
     if path:sub(1, 1) ~= "/" and not path:match("^[A-Za-z]:/") then
-        path = join(currentDirectory(), path)
+        path = filepath.join(currentDirectory(), path)
     end
     -- A normalized absolute path without dot components needs no
     -- split and reassembly. Hidden names can take the general path.
@@ -188,7 +132,7 @@ export function canonical(path: string): string
     if ok and resolved then
         local ordinary = unverbatim(resolved)
         if ordinary then
-            return normalize(ordinary)
+            return filepath.normalize(ordinary)
         end
     end
 
@@ -278,8 +222,8 @@ export function stagingSuffix(): string
 end
 
 export function writeFile(path: string, text: string): boolean?, string?
-    if not mkdir(dirname(path)) then
-        return nil, "cannot create " .. dirname(path)
+    if not mkdir(filepath.dirname(path)) then
+        return nil, "cannot create " .. filepath.dirname(path)
     end
     -- The counter as well as the process, so that one process staging the same
     -- path twice at once -- a retry, a caller that writes then rewrites -- does
@@ -376,7 +320,7 @@ export function listFiles(path: string, skipDirectory: (function(name: string, p
     while #pending > 0 do
         local directory = table.remove(pending) as string
         for name, entryKind in children(directory) do
-            local child = join(directory, name)
+            local child = filepath.join(directory, name)
             local kind = entryKind
             local link = kind == "symlink"
             if kind == "symlink" then
@@ -402,7 +346,7 @@ export function listFiles(path: string, skipDirectory: (function(name: string, p
                     end
                 end
             elseif kind == "file" then
-                files[#files + 1] = normalize(child)
+                files[#files + 1] = filepath.normalize(child)
             end
         end
     end

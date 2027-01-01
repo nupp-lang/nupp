@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.packedfields
 import compiler.edit.control
@@ -109,7 +110,9 @@ export function adoption(): nil
         local bad = "import compiler.edit.fieldwriter\nexport function bad("
             .. declaration
             .. " = fieldwriter.encode(fields) return data end"
-        assert(not pcall(workspace.edit, work, ROOT, bad), declaration)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == original)
     end
     workspace.close(work)

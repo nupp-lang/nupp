@@ -82,6 +82,10 @@ local function revision(
         selected = {"run"},
         layoutChanged = prior == nil,
         parent = prior and prior.revision.entries or nil,
+        parseMs = 0,
+        keyMs = 0,
+        lowerMs = 0,
+        proofMs = 0,
         optimizeMs = 0,
         encodeMs = 0
     }

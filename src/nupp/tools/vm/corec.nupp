@@ -4,6 +4,7 @@ NUPP_COMPILER_ROOT names, as C (nupp.compiler.cemit): a header and a source
 per runtime module and the dispatch table, written into OUTPUT, which
 scripts/core-c builds the C bridge from.
 ]]
+import compiler.filepath
 import nupp.compiler.cemit
 import nupp.compiler.fs
 import nupp.core.transportbundle
@@ -36,7 +37,7 @@ export function main(argv: {string}): integer
         if argv[2] ~= nil then
             local legacy = assert(fs.readFile(argv[2]))
             local bundle = transportbundle.promoteBootstrap(legacy)
-            assert(fs.writeFile(fs.join(output as string, "compiler.catalog.bundle"), bundle))
+            assert(fs.writeFile(filepath.join(output as string, "compiler.catalog.bundle"), bundle))
         end
     end)
     if not ok then

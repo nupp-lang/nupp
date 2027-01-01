@@ -13,7 +13,7 @@ that defines it.
 ]]
 import nupp.compiler.packagemanifest
 import nupp.tools.lsp.text
-import nupp.tools.lsp.wire
+import nupp.serde.internal.json.values
 import nupp.compiler.diagnosticsource
 import nupp.compiler.diagnostic
 import nupp.tools.build.manifest
@@ -81,13 +81,13 @@ export function install(s: Session): Api
     local notify = s.notify
 
     local function toLspDiagnostics(errors, source)
-        local out = wire.array({})
+        local out = values.asarray({})
         for _, e in ipairs(errors) do
             local offset = math.max(1, e.span.offset)
             local start = source and positionAtOffset(source, offset) or {line = 0, character = 0}
             local finish = source and positionAtOffset(source, offset + e.span.length)
                 or {line = 0, character = e.span.length}
-            local related = wire.array({})
+            local related = values.asarray({})
             for _, item in ipairs(e.related or {}) do
                 local path = item.span.file
                 local uri = path ~= "" and pathToUri(path) or nil

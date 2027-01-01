@@ -13,7 +13,7 @@ sorted order, so two runs that disagree about `pairs` order still agree about
 the digest.
 ]]
 import nupp.compiler.hash
-import serde.json
+import nupp.serde.internal.json.values
 import nupp.compiler.fs
 import nupp.compiler.project.fingerprint
 
@@ -250,7 +250,7 @@ export type State = {
 }
 
 export function jsonArray<T>(takes items: {T}): {T} preserves items
-    return json.asarray(items)
+    return values.asarray(items)
 end
 
 --- A copy of a module's record, with its lists marked as lists.
@@ -448,7 +448,7 @@ export function loadState(path: string): State
     if not text then
         return emptyState()
     end
-    local state, invalid = json.decodevalue(text, json.NULL)
+    local state, invalid = values.decodevalue(text, values.NULL)
     if invalid ~= nil then
         return emptyState()
     end
@@ -457,5 +457,5 @@ export function loadState(path: string): State
 end
 
 export function saveState(path: string, state: State): boolean?, string?
-    return writeFile(path, json.encodevalue(state) .. "\n")
+    return writeFile(path, values.encodevalue(state) .. "\n")
 end

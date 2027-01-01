@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.compiler.fs
 
 -- compilerPrivate and the incremental host-service resolver use this computed
@@ -9,7 +10,7 @@ export function reached(
 ): {[string]: string}
     local modules = reach(root, roots)
     if modules["nupp.compiler."] ~= nil then
-        local prefix = fs.normalize(root) .. "/src/"
+        local prefix = filepath.normalize(root) .. "/src/"
         local computed: {string} = {}
         for _, full in ipairs(fs.listFiles(prefix .. "nupp/compiler")) do
             if full:sub(1, #prefix) == prefix and full:match("%.nupp$") and not full:match("%.d%.nupp$") then

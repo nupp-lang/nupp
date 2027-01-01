@@ -21,3 +21,13 @@ export function intern(text: string, pool: {integer}): integer
 
     return pool[at + 1]
 end
+
+-- Look up a word without inserting into a completed revision.
+export function lookup(text: string, pool: {integer}): integer
+    local at, _ = textmap.locate(text, pool, 0)
+    if at == nil then
+        return 0
+    end
+
+    return pool[at + 1]
+end

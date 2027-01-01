@@ -1,10 +1,15 @@
 -- Native array storage. Scratch x9/rcx is excluded from the allocator.
 import compiler.edit.armfields
+import compiler.edit.branchbytes
 import compiler.edit.arrayabi
 import compiler.edit.packedfields
 import compiler.edit.native
 import compiler.edit.resumecode
 import compiler.edit.x64fields
+
+-- Nine words include the full digest range adapter. A byte offset
+-- within this payload still fits the x64 signed 8-bit displacement.
+export const CAPTURE_LIMIT: integer = 72
 
 const word = packedfields.word
 const words = packedfields.words
@@ -326,22 +331,33 @@ end
 
 -- Return element zero in x0/rax. A failed or empty result has length
 -- zero, so skip the data pointer entirely and retain that zero instead.
-export function firstElement(arm: boolean, slot: integer, packed: boolean): string
+local function readElement(arm: boolean, slot: integer, load: string): string
     local read = stack(arm, slot + arrayabi.DATA, 0, true)
     local size = length(arm, slot, false, 0)
+    read ..= load
     if arm then
-        read ..= word(packed and 0x39400000 or 0xf9400000)
         return size .. word(0xb4000000 | ((1 + #read // 4) << 5)) .. read
     end
-    read ..= packed and byte(0x0f, 0xb6, 0x00) or byte(0x48, 0x8b, 0x00)
 
     return size .. byte(0x48, 0x85, 0xc0, 0x74, #read) .. read
+end
+
+export function firstElement(arm: boolean, slot: integer, packed: boolean): string
+    local read = arm and word(packed and 0x39400000 or 0xf9400000)
+        or packed and byte(0x0f, 0xb6, 0x00)
+        or byte(0x48, 0x8b, 0x00)
+    return readElement(arm, slot, read)
+end
+
+export function recordScalar(arm: boolean, slot: integer, offset: integer): string
+    assert(offset >= 0 and offset <= 2)
+    return readElement(arm, slot, recordWord(arm, true, 0, 0, offset))
 end
 
 -- Compare the descriptor length before reading. Zero the entire report
 -- first, including padding and stale bytes from a previous invocation.
 export function captureBytes(arm: boolean, slot: integer, at: integer, size: integer): string
-    assert(at % 8 == 0 and size > 0 and size <= 32)
+    assert(at % 8 == 0 and size > 0 and size <= CAPTURE_LIMIT)
     local zero = arm and "" or byte(0x31, 0xc0)
     local copy = stack(arm, slot + arrayabi.DATA, 1, true)
     for i = 0, size - 1, 8 do
@@ -357,12 +373,18 @@ export function captureBytes(arm: boolean, slot: integer, at: integer, size: int
             0x390003e0 | ((at + i) << 10)
         }) or byte(0x8a, 0x41, i, 0x88, 0x84, 0x24) .. word(at + i)
     end
-    assert(arm or #copy <= 127)
     local check = length(arm, slot, false, 0)
-    check ..= arm and words({
-        0xf100001f | (size << 10),
-        0x54000001 | ((1 + #copy // 4) << 5)
-    }) or byte(0x48, 0x83, 0xf8, size, 0x75, #copy)
+    if arm then
+        check ..= words({0xf100001f | (size << 10), 0x54000001 | ((1 + #copy // 4) << 5)})
+    else
+        check ..= byte(0x48, 0x83, 0xf8, size)
+        -- A partial final word can require seven individual byte stores.
+        if #copy <= 127 then
+            check ..= byte(0x75, #copy)
+        else
+            check ..= branchbytes.x64Conditional(#copy + 6, 5)
+        end
+    end
 
     return zero .. check .. copy
 end

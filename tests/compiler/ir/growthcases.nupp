@@ -1,3 +1,4 @@
+import assert
 -- Compare source graphs before and after proof removal, keeping the
 -- caller's array fixtures separate so both runs observe the same inputs.
 import compiler.edit.bounds
@@ -157,7 +158,9 @@ function M.syntax(): nil
         "export function f(xs: Array<i64>): i64 xs:push(1, 2) return #xs end",
         "export function f(xs: Array<i64>): i64 xs:insert(0, 1) return #xs end"
     }) do
-        assert(not pcall(source.parse, broken))
+        assert.raises(function()
+            source.parse(broken)
+        end)
     end
     for _, broken in ipairs({
         "export function f(xs: Array<i64>): Array<i64> return xs end",
@@ -165,7 +168,9 @@ function M.syntax(): nil
         "export function f(xs: Array<i64>): i64 xs:push(xs) return #xs end",
         "export function f(xs: Array<i64>): i64 return xs end"
     }) do
-        assert(not pcall(sourcegraph.lower, source.parse(broken)[1]))
+        assert.raises(function()
+            sourcegraph.lower(source.parse(broken)[1])
+        end)
     end
 end
 
@@ -179,10 +184,14 @@ export function forward(xs: Array<i64>, i: i64): i64 return get(xs, i) end]]
         "get%(xs: Array<i64>, i: i64%): i64 return xs%[i%]",
         "get(i: i64, xs: Array<i64>): i64 return xs[i]"
     )
-    local ok, message = pcall(session.compile, moved, "arm64", cache, initial, true)
-    assert(not ok and tostring(message):find("array parameter mismatch", 1, true))
+    local message = assert.raises(function()
+        session.compile(moved, "arm64", cache, initial, true)
+    end)
+    assert(tostring(message):find("array parameter mismatch", 1, true))
     local scalar = read:gsub("forward%(xs: Array<i64>", "forward(xs: i64")
-    assert(not pcall(session.compile, scalar, "arm64", cache, initial, true))
+    assert.raises(function()
+        session.compile(scalar, "arm64", cache, initial, true)
+    end)
     local push = [[export function add(xs: Array<i64>, value: i64): i64
         local endIndex = #xs
         xs:push(value)
@@ -193,8 +202,10 @@ export function forward(xs: Array<i64>, i: i64): i64 return get(xs, i) end]]
     local site = assert(push:find("push", 1, true))
     assert(session.failure(grown, "add", site):find("array growth failed", 1, true))
     local quiet = "@noraise\n" .. push
-    ok, message = pcall(session.compile, quiet, "arm64", cache, grown, true)
-    assert(not ok and tostring(message):find("noraise", 1, true))
+    message = assert.raises(function()
+        session.compile(quiet, "arm64", cache, grown, true)
+    end)
+    assert(tostring(message):find("noraise", 1, true))
     local walk = [[@noraise
 export function run(xs: Array<i64>): i64
     local i = 0

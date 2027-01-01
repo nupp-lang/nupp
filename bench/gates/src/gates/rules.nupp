@@ -18,24 +18,24 @@ import gates.steady
 import gates
 
 --- Bootstrap draws for latency intervals, which resample whole runs.
-local LATENCY_RESAMPLES: integer = 2000
+local LATENCY_RESAMPLES: i64 = 2000
 
 --- How far above its bar, relative to it, a point may sit and still be at it.
 --- A geometric mean goes through `log` and `exp`, so a ratio exactly at its
 --- bar can come back one rounding step above it.
-local ROUNDING: number = 1e-9
+local ROUNDING: f64 = 1e-9
 
 --- One number a gate is decided on.
 export record Measure
     name: string
 
-    point: number
+    point: f64
 
-    low: number
+    low: f64
 
-    upper: number
+    upper: f64
 
-    bar: number
+    bar: f64
 
     passed: boolean
 end
@@ -47,16 +47,16 @@ export record Benchmark
     --- Which reference it was measured against.
     reference: string
 
-    ratio: number
+    ratio: f64
 
     --- Processes of each class across both sides, `flat` first.
-    flat: integer
+    flat: i64
 
-    warmup: integer
+    warmup: i64
 
-    slowdown: integer
+    slowdown: i64
 
-    noSteadyState: integer
+    noSteadyState: i64
 end
 
 --- What one implementation's processes retired on one benchmark, as a mean per
@@ -66,9 +66,9 @@ export record Count
 
     implementation: string
 
-    instructions: number?
+    instructions: f64?
 
-    cycles: number?
+    cycles: f64?
 end
 
 --- What a gate concluded.
@@ -81,28 +81,26 @@ export record Verdict
     --- Why it is unavailable or failed, or empty.
     reason: string
 
-    fixtures: {string}
+    fixtures: Array<string>
 
-    measures: {Measure}
+    measures: Array<Measure>
 
-    benchmarks: {Benchmark}
+    benchmarks: Array<Benchmark>
 
-    counts: {Count}
+    counts: Array<Count>
 end
 
 --- A gate's fixtures and how it decides.
 export record Gate
     name: string
 
-    fixtures: {string}
+    fixtures: Array<string>
 
     description: string
 end
 
 --- The gates, in report order.
-export const GATES: {
-    Gate
-} = {
+export const GATES: Array<Gate> = {
     Gate(
         name = "throughput-checkpoint",
         fixtures = {"awfy"},
@@ -133,7 +131,7 @@ export const GATES: {
 
 --- The gate named `name`, or nothing.
 export function find(name: string): Gate?
-    for _, gate in ipairs(GATES) do
+    for _, gate in GATES do
         if gate.name == name then
             return gate
         end
@@ -146,8 +144,8 @@ local function verdict(
     gate: Gate,
     status: string,
     reason: string,
-    measures: {Measure},
-    benchmarks: {Benchmark}
+    measures: Array<Measure>,
+    benchmarks: Array<Benchmark>
 ): Verdict
     return Verdict(
         gate = gate.name,
@@ -160,8 +158,8 @@ local function verdict(
     )
 end
 
-local function decided(gate: Gate, measures: {Measure}, benchmarks: {Benchmark}): Verdict
-    for _, measure in ipairs(measures) do
+local function decided(gate: Gate, measures: Array<Measure>, benchmarks: Array<Benchmark>): Verdict
+    for _, measure in measures do
         if not measure.passed then
             return verdict(gate, "failed", measure.name .. " is above its bar", measures, benchmarks)
         end
@@ -170,11 +168,11 @@ local function decided(gate: Gate, measures: {Measure}, benchmarks: {Benchmark})
     return verdict(gate, "passed", "", measures, benchmarks)
 end
 
-local function atOrBelow(value: number, bar: number): boolean
+local function atOrBelow(value: f64, bar: f64): boolean
     return value <= bar + ROUNDING * math.abs(bar)
 end
 
-local function measure(name: string, estimate: bootstrap.Estimate, bar: number): Measure
+local function measure(name: string, estimate: bootstrap.Estimate, bar: f64): Measure
     return Measure(
         name = name,
         point = estimate.point,
@@ -186,25 +184,25 @@ local function measure(name: string, estimate: bootstrap.Estimate, bar: number):
 end
 
 --- The processes one implementation ran, each classified.
-local function classified(runs: any): {steady.Classification}?
+local function classified(runs: any): Array<steady.Classification>?
     if type(runs) ~= "table" or #runs == 0 then
         return nil
     end
-    local processes: {steady.Classification} = {}
+    local processes: Array<steady.Classification> = {}
     for _, series in ipairs(runs) do
-        local times: {number} = {}
+        local times: Array<f64> = {}
         for _, time in ipairs(series) do
-            times[#times + 1] = time as number
+            times:push(time as f64)
         end
-        processes[#processes + 1] = steady.classify(times)
+        processes:push(steady.classify(times))
     end
 
     return processes
 end
 
-local function count(processes: {steady.Classification}, kind: string): integer
-    local total: integer = 0
-    for _, process in ipairs(processes) do
+local function count(processes: Array<steady.Classification>, kind: string): i64
+    local total: i64 = 0
+    for _, process in processes do
         if process.kind == kind then
             total = total + 1
         end
@@ -213,10 +211,10 @@ local function count(processes: {steady.Classification}, kind: string): integer
     return total
 end
 
-local function steadyTimes(processes: {steady.Classification}): {number}
-    local times: {number} = {}
-    for _, process in ipairs(processes) do
-        times[#times + 1] = process.steady
+local function steadyTimes(processes: Array<steady.Classification>): Array<f64>
+    local times: Array<f64> = {}
+    for _, process in processes do
+        times:push(process.steady)
     end
 
     return times
@@ -228,11 +226,11 @@ local function compared(
     gate: Gate,
     result: any,
     side: string,
-    references: {string},
-    conclude: function(bootstrap.Estimate, {Benchmark}): Verdict
+    references: Array<string>,
+    conclude: function(bootstrap.Estimate, Array<Benchmark>): Verdict
 ): Verdict
-    local pairs: {bootstrap.Pair} = {}
-    local benchmarks: {Benchmark} = {}
+    local pairs: Array<bootstrap.Pair> = {}
+    local benchmarks: Array<Benchmark> = {}
     for _, entry in ipairs(result.benchmarks or {}) do
         local name: string = entry.name
         local candidate = classified(entry.runs and entry.runs[side])
@@ -241,9 +239,9 @@ local function compared(
         end
 
         local chosen: string = ""
-        local reference: {steady.Classification} = {}
+        local reference: Array<steady.Classification> = {}
         local fastest = math.huge
-        for _, implementation in ipairs(references) do
+        for _, implementation in references do
             local processes = classified(entry.runs[implementation])
             if processes ~= nil and steady.steadyTime(processes) < fastest then
                 fastest = steady.steadyTime(processes)
@@ -255,45 +253,45 @@ local function compared(
             return verdict(
                 gate,
                 "unavailable",
-                name .. " has no " .. table.concat(references, " or ") .. " result",
+                name .. " has no " .. table.concat(references:toList(), " or ") .. " result",
                 {},
                 {}
             )
         end
 
         local pair = bootstrap.Pair(name = name, candidate = steadyTimes(candidate), reference = steadyTimes(reference))
-        pairs[#pairs + 1] = pair
-        local both: {steady.Classification} = {}
-        for _, process in ipairs(candidate) do
-            both[#both + 1] = process
+        pairs:push(pair)
+        local both: Array<steady.Classification> = {}
+        for _, process in candidate do
+            both:push(process)
         end
-        for _, process in ipairs(reference) do
-            both[#both + 1] = process
+        for _, process in reference do
+            both:push(process)
         end
-        benchmarks[
-            #benchmarks + 1
-        ] = Benchmark(
-            name = name,
-            reference = chosen,
-            ratio = bootstrap.ratio(pair),
-            flat = count(both, "flat"),
-            warmup = count(both, "warmup"),
-            slowdown = count(both, "slowdown"),
-            noSteadyState = count(both, "no-steady-state")
+        benchmarks:push(
+            Benchmark(
+                name = name,
+                reference = chosen,
+                ratio = bootstrap.ratio(pair),
+                flat = count(both, "flat"),
+                warmup = count(both, "warmup"),
+                slowdown = count(both, "slowdown"),
+                noSteadyState = count(both, "no-steady-state")
+            )
         )
     end
     if #pairs == 0 then
-        return verdict(gate, "unavailable", gate.fixtures[1] .. " has no benchmark", {}, {})
+        return verdict(gate, "unavailable", gate.fixtures[0] .. " has no benchmark", {}, {})
     end
 
     return conclude(bootstrap.geometricMean(pairs), benchmarks)
 end
 
 --- A throughput gate: Nupp's time over the fastest reference's.
-local function throughput(gate: Gate, result: any, references: {string}, bar: number): Verdict
+local function throughput(gate: Gate, result: any, references: Array<string>, bar: f64): Verdict
     return compared(gate, result, "nupp", references, function(
         mean: bootstrap.Estimate,
-        benchmarks: {Benchmark}
+        benchmarks: Array<Benchmark>
     ): Verdict
         return decided(gate, {measure("geometric mean", mean, bar)}, benchmarks)
     end)
@@ -303,73 +301,71 @@ end
 local function histogramOf(rows: any): histogram.Histogram
     local result = histogram.Histogram()
     for _, row in ipairs(rows) do
-        result:record(math.tointeger(row[1]) as integer, math.tointeger(row[2]) as integer)
+        result:record(math.tointeger(row[1]) as i64, math.tointeger(row[2]) as i64)
     end
 
     return result
 end
 
-local function merged(runs: {histogram.Histogram}): histogram.Histogram
+local function merged(runs: Array<histogram.Histogram>): histogram.Histogram
     local result = histogram.Histogram()
-    for _, run in ipairs(runs) do
+    for _, run in runs do
         result:merge(run)
     end
 
     return result
 end
 
-local function resampled(runs: {histogram.Histogram}, random: math.Random): histogram.Histogram
+local function resampled(runs: Array<histogram.Histogram>, random: math.Random): histogram.Histogram
     local result = histogram.Histogram()
-    for _ = 1, #runs do
-        result:merge(runs[random:integer(#runs)])
+    for _ = 0, #runs - 1 do
+        result:merge(runs[random:integer(#runs) - 1])
     end
 
     return result
 end
 
-local function quantile(sorted: {number}, fraction: number): number
-    local position = fraction * (#sorted - 1) + 1
-    local below = math.floor(position) as integer
-    local above: integer = math.min(below + 1, #sorted) as integer
-    local weight = position - below
-
-    return sorted[below] * (1.0 - weight) + sorted[above] * weight
-end
-
 --- The ratio of Nupp's percentile to the reference's over merged runs, with an
 --- interval bootstrapped over runs.
 local function percentileRatio(
-    candidate: {histogram.Histogram},
-    reference: {histogram.Histogram},
-    fraction: number
+    candidate: Array<histogram.Histogram>,
+    reference: Array<histogram.Histogram>,
+    fraction: f64
 ): bootstrap.Estimate
-    local point = merged(candidate):percentile(fraction) / merged(reference):percentile(fraction)
+    local point = f64(merged(candidate):percentile(fraction)) / f64(merged(reference):percentile(fraction))
     local random = math.Random(bootstrap.DEFAULT_SEED)
-    local draws: {number} = {}
-    for draw = 1, LATENCY_RESAMPLES do
-        draws[draw] = resampled(candidate, random):percentile(fraction)
-            / resampled(reference, random):percentile(fraction)
+    local draws: Array<f64> = {}
+    for _ = 1, LATENCY_RESAMPLES do
+        draws:push(
+            f64(
+                resampled(candidate, random):percentile(fraction)
+            ) / f64(resampled(reference, random):percentile(fraction))
+        )
     end
-    table.sort(draws)
+    draws:sort()
 
-    return bootstrap.Estimate(point = point, low = quantile(draws, 0.025), upper = quantile(draws, 0.975))
+    return bootstrap.Estimate(
+        point = point,
+        low = bootstrap.quantile(draws, 0.025),
+        upper = bootstrap.quantile(draws, 0.975)
+    )
 end
 
-local function runsOf(value: any): {histogram.Histogram}?
+local function runsOf(value: any): Array<histogram.Histogram>?
     if type(value) ~= "table" or #value == 0 then
         return nil
     end
-    local runs: {histogram.Histogram} = {}
+    local runs: Array<histogram.Histogram> = {}
     for _, rows in ipairs(value) do
-        runs[#runs + 1] = histogramOf(rows)
+        runs:push(histogramOf(rows))
     end
 
     return runs
 end
 
-local function latency(gate: Gate, results: any, bar: number): Verdict
-    local measures: {Measure} = {}
-    for _, fixture in ipairs(gate.fixtures) do
+local function latency(gate: Gate, results: Map<string, any>, bar: f64): Verdict
+    local measures: Array<Measure> = {}
+    for _, fixture in gate.fixtures do
         local before = #measures
         for _, configuration in ipairs(results[fixture].configurations or {}) do
             if configuration.gated ~= false then
@@ -379,8 +375,8 @@ local function latency(gate: Gate, results: any, bar: number): Verdict
                 if candidate == nil or reference == nil then
                     return verdict(gate, "unavailable", name .. " is missing a side", {}, {})
                 end
-                measures[#measures + 1] = measure(name .. " p99", percentileRatio(candidate, reference, 0.99), bar)
-                measures[#measures + 1] = measure(name .. " p999", percentileRatio(candidate, reference, 0.999), bar)
+                measures:push(measure(name .. " p99", percentileRatio(candidate, reference, 0.99), bar))
+                measures:push(measure(name .. " p999", percentileRatio(candidate, reference, 0.999), bar))
             end
         end
         if #measures == before then
@@ -391,12 +387,12 @@ local function latency(gate: Gate, results: any, bar: number): Verdict
     return decided(gate, measures, {})
 end
 
-local function exact(name: string, value: number, bar: number): Measure
+local function exact(name: string, value: f64, bar: f64): Measure
     return Measure(name = name, point = value, low = value, upper = value, bar = bar, passed = atOrBelow(value, bar))
 end
 
 --- The most sites a failed fallback verdict names. The result lists them all.
-local NAMED_FALLBACKS: integer = 5
+local NAMED_FALLBACKS: i64 = 5
 
 --- Every fixture's fallback report, read against its profile. An allocation
 --- hot in several programs counts once. A fixture without a report leaves the
@@ -406,52 +402,48 @@ local function fallbacks(gate: Gate, result: any): Verdict
     if type(fixtures) ~= "table" or #fixtures == 0 then
         return verdict(gate, "unavailable", "no compiler emitted a fallback report", {}, {})
     end
-    local found: {gates.fallbacks.Fallback} = {}
-    local seen: {[string]: boolean} = {}
+    local found: Array<gates.fallbacks.Fallback> = {}
+    local seen: Map<string, boolean> = {}
     for _, fixture in ipairs(fixtures) do
         local name: string = fixture.name
         if type(fixture.report) ~= "table" or type(fixture.profile) ~= "table" then
             return verdict(gate, "unavailable", name .. " has no fallback report and profile", {}, {})
         end
-        for _, fallback in ipairs(gates.fallbacks.hot(name, fixture.report, fixture.profile)) do
+        for _, fallback in gates.fallbacks.hot(name, fixture.report, fixture.profile) do
             local key = fallback.site .. " " .. fallback.func .. " " .. fallback.reason
             if not seen[key] then
                 seen[key] = true
-                found[#found + 1] = fallback
+                found:push(fallback)
             end
         end
     end
-    local measures = {exact("hot-path fallbacks", #found, 0.0)}
+    local measures = {exact("hot-path fallbacks", f64(#found), 0.0)}
     if #found == 0 then
         return verdict(gate, "passed", "", measures, {})
     end
-    local sites: {string} = {}
-    for index, fallback in ipairs(found) do
-        if index > NAMED_FALLBACKS then
-            sites[index] = ("and %d more"):format(#found - NAMED_FALLBACKS)
+    local sites: Array<string> = {}
+    for index, fallback in found do
+        if index >= NAMED_FALLBACKS then
+            sites:push(("and %d more"):format(#found - NAMED_FALLBACKS))
             break
         end
-        sites[
-            #sites + 1
-        ] = fallback.fixture .. " " .. fallback.func .. " at " .. fallback.site .. ": " .. fallback.reason
+        sites:push(fallback.fixture .. " " .. fallback.func .. " at " .. fallback.site .. ": " .. fallback.reason)
     end
 
-    return verdict(gate, "failed", table.concat(sites, "; "), measures, {})
+    return verdict(gate, "failed", table.concat(sites:toList(), "; "), measures, {})
 end
 
 local function rebuild(gate: Gate, result: any, budgets: any): Verdict
     if type(budgets) ~= "table" then
         return verdict(gate, "unavailable", "no rebuild budgets are fixed yet", {}, {})
     end
-    local measures: {Measure} = {}
+    local measures: Array<Measure> = {}
     for _, entry in ipairs(result.measures or {}) do
         local budget = budgets[entry.name]
         if budget == nil then
             return verdict(gate, "unavailable", "no budget for " .. tostring(entry.name), {}, {})
         end
-        measures[
-            #measures + 1
-        ] = exact(entry.name .. " (" .. tostring(entry.unit) .. ")", entry.value as number, budget as number)
+        measures:push(exact(entry.name .. " (" .. tostring(entry.unit) .. ")", entry.value as f64, budget as f64))
     end
     if #measures == 0 then
         return verdict(gate, "unavailable", "the compile fixtures recorded no measure", {}, {})
@@ -462,45 +454,45 @@ end
 
 --- The mean of `field` over one implementation's processes, or nothing when a
 --- process has no count.
-local function meanCount(processes: any, field: string): number?
+local function meanCount(processes: any, field: string): f64?
     if type(processes) ~= "table" or #processes == 0 then
         return nil
     end
-    local total: number = 0.0
+    local total: f64 = 0.0
     for _, process in ipairs(processes) do
         local value = type(process) == "table" and process[field] or nil
         if type(value) ~= "number" then
             return nil
         end
-        total = total + (value as number)
+        total = total + (value as f64)
     end
 
-    return total / #processes
+    return total / f64(#processes)
 end
 
 --- The counts of every implementation that ran, by benchmark and then by
 --- name, whether or not its fixture recorded any.
-local function countsOf(gate: Gate, results: {[string]: any}): {Count}
-    local counts: {Count} = {}
-    for _, fixture in ipairs(gate.fixtures) do
+local function countsOf(gate: Gate, results: Map<string, any>): Array<Count>
+    local counts: Array<Count> = {}
+    for _, fixture in gate.fixtures do
         local result = results[fixture]
         local entries: any = result.benchmarks or result.configurations or {}
         for _, entry in ipairs(entries) do
             local name: string = result.benchmarks and entry.name or fixture .. " " .. entry.name
-            local implementations: {string} = {}
+            local implementations: Array<string> = {}
             for implementation in pairs(entry.runs or {}) do
-                implementations[#implementations + 1] = implementation as string
+                implementations:push(implementation as string)
             end
-            table.sort(implementations)
-            for _, implementation in ipairs(implementations) do
+            implementations:sort()
+            for _, implementation in implementations do
                 local processes = entry.instructions and entry.instructions[implementation]
-                counts[
-                    #counts + 1
-                ] = Count(
-                    benchmark = name,
-                    implementation = implementation,
-                    instructions = meanCount(processes, "instructions"),
-                    cycles = meanCount(processes, "cycles")
+                counts:push(
+                    Count(
+                        benchmark = name,
+                        implementation = implementation,
+                        instructions = meanCount(processes, "instructions"),
+                        cycles = meanCount(processes, "cycles")
+                    )
                 )
             end
         end
@@ -512,20 +504,20 @@ end
 --- The verdict of `gate` on fixture `results`, keyed by fixture name.
 ---
 --- @param budgets the rebuild budgets by measure name, once the owner fixes them
-export function evaluate(gate: Gate, results: {[string]: any}, budgets: any): Verdict
-    for _, fixture in ipairs(gate.fixtures) do
+export function evaluate(gate: Gate, results: Map<string, any>, budgets: any): Verdict
+    for _, fixture in gate.fixtures do
         if results[fixture] == nil then
             return verdict(gate, "unavailable", "the " .. fixture .. " fixture has no result", {}, {})
         end
     end
 
     local concluded = switch gate.name do
-        case "throughput-checkpoint" -> throughput(gate, results.awfy, {"hotspot-c1"}, 1.0)
-        case "throughput" -> throughput(gate, results.awfy, {"hotspot", "graalvm"}, 1.0)
+        case "throughput-checkpoint" -> throughput(gate, results["awfy"], {"hotspot-c1"}, 1.0)
+        case "throughput" -> throughput(gate, results["awfy"], {"hotspot", "graalvm"}, 1.0)
         case "native-throughput" -> throughput(gate, results["benchmarks-game"], {"rust"}, 1.2)
         case "tail-latency" -> latency(gate, results, 1.1)
-        case "collector-fallbacks" -> fallbacks(gate, results.fallbacks)
-        else -> rebuild(gate, results.compile, budgets)
+        case "collector-fallbacks" -> fallbacks(gate, results["fallbacks"])
+        else -> rebuild(gate, results["compile"], budgets)
     end
     concluded.counts = countsOf(gate, results)
 

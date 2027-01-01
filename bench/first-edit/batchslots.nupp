@@ -1,0 +1,76 @@
+-- A dispatchable batch crossing the same slot boundary in both directions.
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+import compiler.edit.task
+import tests.compiler.ir.fragments
+
+local function run(target: native.Target): nil
+    local path = ".nupp/batchslots_" .. target
+    local probes: {
+        macho.Probe
+    } = {
+        {name = "tail", x = 73, y = 0},
+        {name = "grow", x = 42, y = 0, mode = "finish", report = true},
+        {name = "caller", x = 0, y = 0, z = -1, byteSpan = "abc", mode = "finish", report = true}
+    }
+    local expected = packedfields.wide(
+        73
+    ) .. arrayprobes.record(42, task.DONE, 0) .. arrayprobes.record(0, task.ASSERTION, fragments.routedSite())
+    local cache = store.new()
+    local previous: session.Revision? = nil
+    local base: link.Executable? = nil
+    local first: session.Revision? = nil
+    local large = ("a"):rep(macho.SLOT + 9)
+    for i, payload in ipairs({large, "small", large, "small"}) do
+        local declarations = source.parse(fragments.batch(payload))
+        assert(#declarations == 263)
+        if i == 4 then
+            link.publish(path .. ".cache", store.snapshot(cache))
+            cache = store.mapped(path .. ".cache")
+        end
+        local start = os.monotonic()
+        local r = session.compileDeclarations(declarations, target, cache, previous, true, 4)
+        local elapsed = os.monotonic() - start
+        assert(r.relocations == 4)
+        assert(r.keyCount == 263 and r.layoutChanged)
+        if not first then
+            assert(r.tasks == 3 and #r.selected == 263)
+            first = r
+        else
+            assert(#r.selected == (i == 2 and 1 or 0) and #r.changed == 4)
+            for j, name in ipairs({"caller", "tail", "grow"}) do
+                local at = j + 3
+                local entry = r.entries[at]
+                assert(entry.name == name and entry.key == first.entries[at].key)
+                assert(entry.code ~= assert(previous).entries[at].code)
+                assert((entry.code == first.entries[at].code) == (i == 3))
+            end
+        end
+        local image = link.update(path, r, probes, base)
+        print(
+            target,
+            i,
+            #r.selected,
+            r.relocations,
+            #r.changed,
+            image.written,
+            r.keyCount,
+            r.tasks,
+            r.optimizeMs,
+            r.encodeMs,
+            elapsed
+        )
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+        previous, base = r, image
+    end
+end
+
+run("arm64")
+run("x86_64")
