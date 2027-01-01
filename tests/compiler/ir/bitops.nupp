@@ -242,12 +242,29 @@ local function probeBounds(): nil
             for _, key in ipairs({4, 8, 12, 99}) do
                 local slot = key == 99 and 3 or key // 4 - 1
                 local cost = slot == 3 and 3 or slot + 1
-                local expected = budget < cost and -1 or slot * 2
-                local result, site = evaluator.evaluate(plan, 0, key, unexpected, {cells}, nil, budget)
-                assert(site == 0 and result == expected and result == probe.find(cells, key, budget))
+                local prior = table.clone(cells)
+                local proposed: integer = 32
+                local result, left, site = evaluator.evaluateArrayPair(plan, prior, unexpected, key, proposed, budget)
+                local seed = table.clone(cells)
+                local expected, rest = probe.intern(seed, key, proposed, budget)
+                assert(site == 0 and result == expected and left == rest)
+                assert(table.concat(prior, ",") == table.concat(seed, ","))
+                if budget < cost then
+                    assert(left == -1 and #prior == 6)
+                else
+                    assert(left == budget - cost)
+                    if slot == 3 then
+                        assert(result == proposed and #prior == 8 and prior[7] == key and prior[8] == proposed)
+                    else
+                        assert(#prior == 6 and result == cells[slot * 2 + 2])
+                    end
+                end
             end
         end
-        assert(evaluator.evaluate(plan, 0, 4, unexpected, {{}}, nil, 0) == 0)
+        local empty: {integer} = {}
+        local value, left, site = evaluator.evaluateArrayPair(plan, empty, unexpected, 4, -1, 0)
+        assert(value == -1 and left == 0 and site == 0 and #empty == 2)
+        assert(empty[1] == 4 and empty[2] == -1)
         assert(table.concat(cells, ",") == "4,99,8,17,12,23")
     end
     checkWide("arm64", graph)

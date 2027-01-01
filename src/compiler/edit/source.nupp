@@ -470,8 +470,16 @@ export function requireScalarGraph(d: Declaration): nil
         and not d.boolMask
         and not d.parameterTypes
         and not d.resultType
-    if d.pairResult and (#d.parameters < 1 or #d.parameters > 2 or d.parameterTypes or d.resultType) then
-        reject(d.source, d.first, "paired scalar results require one or two i64 parameters")
+    local arrayPair = d.pairResult and leadingArray
+    if d.pairResult
+        and not arrayPair
+        and (#d.parameters < 1 or #d.parameters > 2 or d.parameterTypes or d.resultType)
+    then
+        reject(
+            d.source,
+            d.first,
+            "expected one or two i64 parameters or a leading Array<i64> with two or three i64 parameters"
+        )
     end
     if d.arrayMask and not leadingArray
         or d.byteSpan
@@ -487,8 +495,8 @@ export function requireScalarGraph(d: Declaration): nil
         reject(d.source, d.first, "expected a synchronous scalar graph with i64 results")
     end
     for _, a in ipairs(d.actions) do
-        local arrayAction = d.arrayResult
-            and (a.kind == "list" or a.kind == "push" or a.kind == "clear" or a.kind == "alias")
+        local arrayAction = arrayPair and a.kind == "push"
+            or d.arrayResult and (a.kind == "list" or a.kind == "push" or a.kind == "clear" or a.kind == "alias")
         if (not SCALAR_ACTIONS[a.kind] and not arrayAction) or a.span then
             reject(d.source, a.key.at, "expected a scalar statement in this graph")
         end

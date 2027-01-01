@@ -28,20 +28,16 @@ export function intern(index: Index, tag: integer, x: integer, y: integer, id: i
     local key = nodekey.triple(tag, x, y)
     local hash = nodekey.bucket(tag, x, y, index.collide)
     local bucket: {integer} = index.buckets[hash] or {}
-    local at = probe.find(bucket, key, index.budget.left)
-    if at < 0 then
-        index.budget.left = -1
+    local prior = #bucket
+    local result, left = probe.intern(bucket, key, id, index.budget.left)
+    index.budget.left = left
+    if left < 0 then
         error("sharing budget", 0)
     end
-    index.budget.left -= at // 2
-    if at < #bucket then
-        index.budget.left -= 1
-        return bucket[at + 2]
+    if #bucket ~= prior then
+        index.buckets[hash] = bucket
+        index.count += 1
     end
 
-    bucket[at + 1], bucket[at + 2] = key, id
-    index.buckets[hash] = bucket
-    index.count += 1
-
-    return id
+    return result
 end

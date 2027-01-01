@@ -184,6 +184,29 @@ export function scalarPair(g: Graph): boolean
         and not g.waits
 end
 
+-- A checked pair can also borrow a leading word-array descriptor.
+export function arrayPair(g: Graph): boolean
+    local params, arrays = g.arrayParams, g.arrays
+    return g.pairResult == true
+        and (g.body.arity == 3 or g.body.arity == 4)
+        and not g.byteSpan
+        and not g.span
+        and not g.waits
+        and not g.optionalResult
+        and not g.arrayResult
+        and not g.boolResult
+        and (g.boolMask or 0) == 0
+        and (g.byteMask or 0) == 0
+        and not g.recordWidths
+        and not (g.byteArrays and g.byteArrays[1])
+        and arrays ~= nil
+        and arrays[1] == 0
+        and params ~= nil
+        and params[1] == 1
+        and next(params) == 1
+        and next(params, 1) == nil
+end
+
 -- The flag always comes first. A paired reader also writes a cursor,
 -- including when the optional payload is absent.
 export function scanPair(b: rows.Body, at: integer): boolean
@@ -237,7 +260,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(not g.arrayResult and not g.optionalResult and not g.pairResult and boolMask == 0)
     end
     if g.pairResult then
-        assert(g.byteSpan and not g.waits or scalarPair(g), "expected a synchronous byte span or scalar pair")
+        assert(
+            g.byteSpan and not g.waits or scalarPair(g) or arrayPair(g),
+            "expected a synchronous byte span, scalar, or word-array pair"
+        )
     end
     if b.arity > 2 then
         assert(not g.waits and not g.span and not g.recordWidths)

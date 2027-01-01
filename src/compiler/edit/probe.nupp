@@ -1,18 +1,25 @@
--- A bucket stores alternating keys and IDs. Return the zero-based key
--- position, the bucket length on a miss, or -1 before an unpaid probe.
-export function find(cells: {integer}, key: integer, remaining: integer): integer
+-- Each bucket alternates exact keys and sparse IDs. A negative
+-- remaining budget signals exhaustion, leaving the bucket unchanged.
+export function intern(cells: {integer}, key: integer, id: integer, remaining: integer): (integer, integer)
     local at: integer = 0
     local size = #cells
     while at < size do
         if remaining <= 0 then
-            return -1
+            return 0, -1
         end
+        remaining -= 1
         if cells[at + 1] == key then
-            return at
+            local nextId = at + 1
+            local existing = cells[nextId + 1]
+            return existing, remaining
         end
         at += 2
-        remaining -= 1
     end
+    if remaining < 0 then
+        return 0, -1
+    end
+    cells[#cells + 1] = key
+    cells[#cells + 1] = id
 
-    return size
+    return id, remaining
 end

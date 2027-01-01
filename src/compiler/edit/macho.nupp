@@ -81,7 +81,7 @@ export function wideArray(p: Probe): boolean
         and not p.childrenX
         and not p.childrenY
         and not p.optionalResult
-        and not p.pairResult
+        and not (p.pairResult and p.arrayResult)
         and not p.textResult
 end
 
@@ -342,13 +342,17 @@ local function entry(
             local arrays = (probe.xs and 1 or 0) | ((probe.ys or probe.alias) and 2 or 0)
             assert(mask & arrays == mask and (not probe.alias or mask == 3), "invalid byte array probe")
         end
-        if probe.pairResult then
+        if probe.pairResult and probe.xs then
+            assert(
+                wideArray(probe) and (not probe.countFrees or growth and probe.report),
+                "invalid wide array result pair probe"
+            )
+        elseif probe.pairResult then
             assert(
                 probe.mode == "finish"
                 and not probe.transfer
                 and not probe.textResult
                 and not probe.text
-                and not probe.xs
                 and (buffered or not probe.ys and not probe.countFrees)
                 and not probe.alias
                 and not probe.recordX

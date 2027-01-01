@@ -349,6 +349,19 @@ export function evaluatePair(
     return present and value or nil, second, site
 end
 
+export function evaluateArrayPair(
+    g: Graph,
+    data: {integer},
+    leaf: function(string, integer): integer,
+    y: integer,
+    z: integer,
+    w: integer?
+): (integer, integer, integer)
+    assert(control.arrayPair(g), "expected leading array and scalar arguments")
+    local value, site, _, second = interpret(g, 0, y, leaf, {data}, nil, z, w)
+    return value, second, site
+end
+
 export function evaluateScalarPair(
     g: Graph,
     x: integer,

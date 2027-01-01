@@ -637,7 +637,7 @@ local function compileBodies(
         if checkpoint then
             checkpoint()
         end
-        local unaryPair = d.pairResult and not d.byteSpan and #d.parameters == 1
+        local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
         local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask
         local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
         local mask = parameterMask(d)
