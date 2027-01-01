@@ -154,7 +154,7 @@ end
 
 function M.writeForwardsAllArgumentsAndReturnsTheProcess(): nil
     local output: any = {}
-    local value: any = {_state = {reaped = false}, stdin = {filemode = "no"}}
+    local value: any = {_state = {reaped = false}, stdin = {_filemode = "no"}}
     function value.stdin:write(bytes: any)
         output[#output + 1] = bytes
         return true
@@ -177,10 +177,10 @@ end
 
 function M.bufferModesFlushOnlyAtTheirConfiguredBoundaries(): nil
     local sent: any = {}
-    local output: any = {filepending = "", filemode = "full", filesize = 8}
+    local output: any = {_filepending = "", _filemode = "full", _filesize = 8}
     function output:write(bytes: any)
-        local pending = self.filepending
-        self.filepending = ""
+        local pending = self._filepending
+        self._filepending = ""
         if #pending + #bytes > 0 then
             sent[#sent + 1] = pending .. bytes
         end
@@ -203,22 +203,22 @@ function M.bufferModesFlushOnlyAtTheirConfiguredBoundaries(): nil
     assert.eq(table.concat(sent), "abcdefghij")
     assert.eq(file.write(value, "one\ntail"), value)
     assert.eq(sent[#sent], "one\n")
-    assert.eq(output.filepending, "tail")
+    assert.eq(output._filepending, "tail")
     assert.eq(file.write(value, " next\nlast"), value)
     assert.eq(sent[#sent], "tail next\n")
-    assert.eq(output.filepending, "last")
+    assert.eq(output._filepending, "last")
     assert.eq(output:write(" direct"), true)
     assert.eq(sent[#sent], "last direct")
-    assert.eq(output.filepending, "")
+    assert.eq(output._filepending, "")
     assert.eq(file.setvbuf(value, "no"), true)
     assert.eq(file.write(value, "now"), value)
     assert.eq(sent[#sent], "now")
     assert.eq(file.setvbuf(value, "full", 8), true)
     assert.eq(file.write(value, "end"), value)
-    assert.eq(output.filepending, "end")
+    assert.eq(output._filepending, "end")
     assert.eq(file.flush(value), true)
     assert.eq(sent[#sent], "end")
-    assert.eq(output.filepending, "")
+    assert.eq(output._filepending, "")
 end
 
 function M.bufferedWritesRejectClosedOrGoneStdinImmediately(): nil
@@ -229,11 +229,11 @@ function M.bufferedWritesRejectClosedOrGoneStdinImmediately(): nil
         } as any
     ) do
         local output: any = {
-            closed = state.closed,
-            gone = state.gone,
-            filemode = "full",
-            filesize = 8192,
-            filepending = "retained",
+            _closed = state.closed,
+            _gone = state.gone,
+            _filemode = "full",
+            _filesize = 8192,
+            _filepending = "retained",
         }
         function output:write()
             error("a closed or broken pipe must not receive a write")
@@ -242,16 +242,16 @@ function M.bufferedWritesRejectClosedOrGoneStdinImmediately(): nil
         local value: any = {_state = {reaped = false}, stdin = output}
         same({n = 2, nil, state.reason}, packed(file.write(value, "small")))
         same({n = 2, nil, state.reason}, packed(file.write(value)))
-        assert.eq(output.filepending, "retained")
+        assert.eq(output._filepending, "retained")
     end
 end
 
 function M.drainPreservesDataBufferedWhileTheUnderlyingWriteSuspends(): nil
     local sent: any = {}
     local paused = false
-    local output: any = {filepending = "", filemode = "line", filesize = 8192}
+    local output: any = {_filepending = "", _filemode = "line", _filesize = 8192}
     function output:write(bytes: any)
-        assert.eq(self.filepending, "")
+        assert.eq(self._filepending, "")
         sent[#sent + 1] = bytes
         if not paused then
             paused = true
@@ -268,13 +268,13 @@ function M.drainPreservesDataBufferedWhileTheUnderlyingWriteSuspends(): nil
     same({n = 2, true, "writing"}, packed(coroutine.resume(writing)))
     assert.eq(sent[1], "prefix\n")
     assert.eq(file.write(value, " later tail"), value)
-    assert.eq(output.filepending, " later tail")
+    assert.eq(output._filepending, " later tail")
     same({n = 2, true, value}, packed(coroutine.resume(writing)))
     assert.eq(coroutine.status(writing), "dead")
-    assert.eq(output.filepending, "original tail later tail")
+    assert.eq(output._filepending, "original tail later tail")
     assert.eq(file.write(value, "\n"), value)
     assert.eq(sent[2], "original tail later tail\n")
-    assert.eq(output.filepending, "")
+    assert.eq(output._filepending, "")
 end
 
 local function textchild(text: any, limit: any)
@@ -339,13 +339,13 @@ end
 
 function M.windowsTextWritesTranslateNewlinesOnlyForTheFileView(): nil
     local sent: any = {}
-    local output: any = {filepending = "", filemode = "no", filesize = 8192}
+    local output: any = {_filepending = "", _filemode = "no", _filesize = 8192}
     function output:write(bytes: any)
         sent[#sent + 1] = bytes
         return true
     end
 
-    local value: any = {state = {reaped = false, filetext = true}, stdin = output}
+    local value: any = {_state = {reaped = false, filetext = true}, stdin = output}
     assert.eq(file.write(value, "one\ntwo\r\n", 12), value)
     assert.eq(table.concat(sent), "one\r\ntwo\r\r\n12")
     assert.eq(output:write("raw\n"), true)
