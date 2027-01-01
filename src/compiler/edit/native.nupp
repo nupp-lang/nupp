@@ -4,6 +4,7 @@ import compiler.edit.transfers
 import compiler.edit.branchlayout
 import compiler.edit.branchabi
 import compiler.edit.branchpatch
+import compiler.edit.branchsplice
 import compiler.edit.padding
 import compiler.edit.immediates
 import compiler.edit.packedfields
@@ -269,22 +270,15 @@ end
 export function relocate(target: Target, code: string, fixups: transfers.List, base: integer, slots: Slots): string
     assert(fixups.arm == (target == "arm64"))
     local width = fixups.arm and 4 or 5
-    local values: {integer} = {}
+    local values: {integer} = {base, width}
     for _, item in ipairs(fixups.items) do
         local dest = item.runtime and assert(transfers.runtime[item.callee]) or assert(slots[item.callee])
-        row(values, base + item.at, dest, width, item.call and branchabi.CALL or branchabi.JUMP)
+        values[#values + 1] = item.at
+        values[#values + 1] = dest
+        values[#values + 1] = item.call and 1 or 0
     end
-    local bytes_ = branchpatch.encode(values)
-    local parts: {string} = {}
-    local cursor = 0
-    for i, item in ipairs(fixups.items) do
-        parts[#parts + 1] = code:sub(cursor + 1, item.at)
-        parts[#parts + 1] = bytes_:sub((i - 1) * width + 1, i * width)
-        cursor = item.at + width
-    end
-    parts[#parts + 1] = code:sub(cursor + 1)
 
-    return table.concat(parts)
+    return branchsplice.place(code, values)
 end
 
 -- Emit reachable nodes once. Visit the false edge first and invert when

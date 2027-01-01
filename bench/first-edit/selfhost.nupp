@@ -2,7 +2,6 @@
 -- the executable transfer into the encoder in the next image.
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.branchabi
 import compiler.edit.padding
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
@@ -20,6 +19,7 @@ import compiler.edit.sourcegraph
 import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.branchcases
+import tests.compiler.ir.splicecases
 import tests.compiler.ir.registercases
 import tests.compiler.ir.releasecases
 import tests.compiler.ir.prefixcases
@@ -314,13 +314,20 @@ local function build(target: native.Target): nil
     object(path, target, objectcases.OBJECT)
     releases(path, target)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"
-    local files = realmodules.captureAll({branchcases.ROOT, branchcases.PATCH, registercases.ROOT})
-    files.driver = "import compiler.edit.registerbytes\nimport compiler.edit.armfields\nimport compiler.edit.branchbytes\nimport compiler.edit.branchpatch\nimport compiler.edit.branches\nconst encode = branches."
+    local files = realmodules.captureAll({branchcases.ROOT, branchcases.PATCH, splicecases.ROOT, registercases.ROOT})
+    files.driver = "import compiler.edit.registerbytes\nimport compiler.edit.armfields\nimport compiler.edit.branchbytes\nimport compiler.edit.branchpatch\nimport compiler.edit.branchsplice\nimport compiler.edit.branches\nconst encode = branches."
         .. encoder
         .. "\nexport function transfer(d: i64, link: i64): i64 return encode(d, link) end"
     local w = workspace.open("driver", target, 1)
     local first = assert(workspace.refresh(w, files))
     boundaries(path, first, files)
+
+    local template, rows, placed = splicecases.sample(target, 2048)
+    local sample = result(splicecases.ENTRY, 0, 0, #placed)
+    sample.byteSpan, sample.ys = template, rows
+    local image = link.update(path .. "_splice", first, {sample}, nil)
+    link.verify(image)
+    arrayprobes.launch(image.path, report(placed))
 
     local index = assert(first.index)
     local slot = assert(index.byName[ENTRY])
@@ -330,8 +337,9 @@ local function build(target: native.Target): nil
     assert(distance < 0)
     local jump = first.entries[slot].code
     assert(jump == native.jump(target, distance, false))
-    local placement = result(branchcases.PATCH .. ".encode", 0, 0, #jump)
-    placement.xs = {source, destination, #jump, branchabi.JUMP}
+    local placement = result(splicecases.ENTRY, 0, 0, #jump)
+    placement.byteSpan = native.branchSpace(target == "arm64", true)
+    placement.ys = {source, #jump, 0, destination, 0}
     local probes: {
         macho.Probe
     } = {placement, {name = ENTRY, x = distance, y = 0, mode = "finish", report = true, countFrees = true}}
