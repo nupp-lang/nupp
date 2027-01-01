@@ -104,6 +104,9 @@ compiler.edit.removedhints lookup
 compiler.edit.scanrows literal
 compiler.edit.scanrows locate
 compiler.edit.scanrows range
+compiler.edit.signaturetypes classify
+compiler.edit.signaturetypes label
+compiler.edit.signaturetypes step
 compiler.edit.source borrowedWordResult
 compiler.edit.source markAliasResult grows 1
 compiler.edit.source recordArrayField

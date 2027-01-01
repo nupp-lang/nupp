@@ -7,6 +7,7 @@ import compiler.edit.nametext
 import compiler.edit.locations
 import compiler.edit.keywords
 import compiler.edit.removed
+import compiler.edit.signaturetypes
 import compiler.edit.tokenrows
 import compiler.edit.literals
 import compiler.edit.tokenarena
@@ -204,26 +205,40 @@ export function take(c: Cursor, text: string): boolean
     return true
 end
 
+local function expected(c: Cursor, text: string): never
+    reject(c.source, c.at, "expected '" .. text .. "', got '" .. c.text .. "'")
+end
+
 export function expect(c: Cursor, text: string): nil
     if not take(c, text) then
-        reject(c.source, c.at, "expected '" .. text .. "', got '" .. c.text .. "'")
+        expected(c, text)
     end
+end
+
+local function signature(c: Cursor, state: integer): (boolean?, boolean)
+    local optional, bytes = false, false
+    while state ~= 0 do
+        local code = signaturetypes.classify(c.text) or 0
+        state = signaturetypes.step(state, code)
+        if state == signaturetypes.ABSENT then
+            return nil, false
+        elseif state < 0 then
+            expected(c, signaturetypes.label(-state))
+        end
+        if code == signaturetypes.OPTIONAL then
+            optional = true
+        elseif code == signaturetypes.BYTES or code == signaturetypes.U8 then
+            bytes = true
+        end
+        skip(c)
+    end
+
+    return optional, bytes
 end
 
 -- A nil return means that no result pair begins at the cursor.
 export function resultPair(c: Cursor): (boolean?, boolean?)
-    if not take(c, "(") then
-        return nil, nil
-    end
-    local bytes = take(c, "bytes")
-    if not bytes then
-        expect(c, "i64")
-    end
-    local optional = take(c, "?")
-    expect(c, ",")
-    expect(c, "i64")
-    expect(c, ")")
-
+    local optional, bytes = signature(c, signaturetypes.PAIR)
     return optional, bytes or nil
 end
 
@@ -249,22 +264,11 @@ export function name(c: Cursor): Token
 end
 
 export function wordMapType(c: Cursor): nil
-    expect(c, "<")
-    expect(c, "i64")
-    expect(c, ",")
-    expect(c, "i64")
-    expect(c, ">")
+    signature(c, signaturetypes.MAP)
 end
 
 export function arrayType(c: Cursor): boolean
-    expect(c, "Array")
-    expect(c, "<")
-    local bytes = take(c, "u8")
-    if not bytes then
-        expect(c, "i64")
-    end
-    expect(c, ">")
-
+    local _, bytes = signature(c, signaturetypes.ARRAY)
     return bytes
 end
 
