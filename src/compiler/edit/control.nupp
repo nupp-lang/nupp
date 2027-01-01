@@ -356,7 +356,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             "bytes cannot escape as a mutable array"
         )
     end
-    local allocated, total = 0, 0
+    local allocated: integer, total = 0, 0
     local filled: {integer} = {}
     local defined = valuewords.empty()
     local cursor: integer, edge: integer = 0, 0

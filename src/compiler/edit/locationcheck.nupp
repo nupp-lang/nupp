@@ -125,7 +125,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     -- Stores have no result ID. Match field operations in source order
     -- and retain their ordering relative to constructors and borrows.
     local fields: {integer} = {}
-    local fieldIndex, lastRecordUse = 0, 0
+    local fieldIndex: integer, lastRecordUse = 0, 0
     if owned > 0 or g.byteSpan or f.facts.calls then
         for at, op in ipairs(g.body.operations) do
             if machine.stagedCall(op.kind) or op.kind == flow.RECORD_CALL or op.kind == flow.OWNED_RECORD_CALL then

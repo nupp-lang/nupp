@@ -80,7 +80,7 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function resolve(edition: modules.Sources): ({[string]: control.Graph}, ir.Signatures)
+local function resolve(edition: modules.Sources): ({[string]: control.Graph}, ir.Signatures, {[string]: string})
     local declarations = modules.resolve(ROOT, edition)
     local leaves: ir.Signatures = {}
     local records: {[string]: string} = {}
@@ -101,7 +101,7 @@ local function resolve(edition: modules.Sources): ({[string]: control.Graph}, ir
         graphs[d.name] = graph
     end
 
-    return graphs, leaves
+    return graphs, leaves, records
 end
 
 local function fields(
@@ -129,7 +129,7 @@ local function fields(
     widths[1] = 1
     assert(not pcall(control.verify, pair, leaves), "accepted a field beyond declared width")
     widths[1] = 2
-    local key = keys[1]
+    local key = assert(keys[1])
     keys[1] = "forged"
     assert(not pcall(control.verify, pair, leaves), "accepted a forged owned layout")
     keys[1] = key
@@ -178,7 +178,7 @@ export function adoption(): nil
     local edition = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local original = assert(workspace.refresh(work, edition))
-    local graphs, leaves = resolve(edition)
+    local graphs, leaves, records = resolve(edition)
     fields(edition, work, graphs, leaves)
     local caller = assert(graphs[TWICE])
     local callee = assert(graphs[CONSUME])
@@ -204,7 +204,7 @@ export function adoption(): nil
     owned[id] = layout
     local inputs = assert(caller.recordInputs)
     for _, target in ipairs({NEW, CONSUME}) do
-        local expected = inputs[target]
+        local expected = assert(inputs[target])
         inputs[target] = "forged"
         assert(not pcall(control.verify, caller, leaves), target)
         inputs[target] = expected
