@@ -27,6 +27,10 @@ end
 
 export function classify(d: source.Declaration): (integer, boolean)
     if d.byteSpan and d.arrayMask == 3 and not d.byteMask then
+        if d.arrayResult == "bytes" then
+            assert(#d.parameters == 2 and not d.pairResult and not d.suspended and not d.optionalResult)
+            return control.SPAN_WORD_BYTES, true
+        end
         assert(not d.arrayResult and not d.suspended)
         if #d.parameters == 3 and d.pairResult and d.optionalResult then
             return control.WORD_DESTINATION_PAIR, true

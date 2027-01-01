@@ -91,7 +91,58 @@ end]]
     end
 end
 
+-- A nested bytes producer may invalidate the previous word-array bound.
+local function producer(): nil
+    local text = [[export function take(input: Span<u8>, words: Array<i64>): bytes
+    local output: Array<u8> = {}
+    output:push(u8(words[0]))
+    words:clear()
+    return bytes(output)
+end
+
+export function caller(input: Span<u8>, words: Array<i64>): bytes
+    local output: Array<u8> = {}
+    words:push(8)
+    local code: bytes = take(input, words)
+    output:push(u8(words[0]))
+    return bytes(output)
+end]]
+    local files: modules.Sources = {bytesink = text}
+    local signatures = {["bytesink.take"] = control.SPAN_WORD_BYTES}
+    local helpers: {[string]: control.Graph} = {}
+    for _, d in ipairs(modules.resolve("bytesink", files)) do
+        assert(callabi.classify(d) == control.SPAN_WORD_BYTES)
+        helpers[d.name] = sourcegraph.lower(d, signatures)
+    end
+    local g = assert(helpers["bytesink.caller"])
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts, signatures)
+    local caller = assert(text:find("export function caller", 1, true))
+    local last = assert(text:find("[0]", caller, true))
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        control.verify(graph, signatures)
+        local words: {integer} = {}
+        local output, site = evaluator.evaluateArray(graph, 0, 0, unused, {{}, words}, helpers)
+        assert(site == last - caller + 1 and #output == 0 and #words == 0)
+    end
+    local work = workspace.open("bytesink", "arm64", 1)
+    local before = assert(workspace.refresh(work, files))
+    for _, invalid in ipairs({
+        text:gsub("take%(input, words%)", "take(input, 0)"),
+        text:gsub("take%(input, words%)", "take(input, input)"),
+        text:gsub("take%(input, words%)", "take(input, output)"),
+        (text:gsub("words: Array<i64>", "words: Array<u8>", 1))
+    }) do
+        assert.raises(function()
+            workspace.edit(work, "bytesink", invalid)
+        end)
+        assert(work.current == before)
+    end
+    workspace.close(work)
+end
+
 export function adoption(): nil
+    producer()
     localBuffers()
     local files: modules.Sources = {words = PROGRAM}
     local declarations = modules.resolve("words", files)

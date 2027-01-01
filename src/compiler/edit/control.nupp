@@ -85,6 +85,7 @@ export const TEXT_READER: integer = -54
 export const TEXT_UNARY: integer = -55
 export const SPAN_WRITE: integer = -56
 export const TEXT_RANGE: integer = -57
+export const SPAN_WORD_BYTES: integer = -60
 const TEXT_FIRST = -58
 const TEXT_SECOND = -59
 
@@ -722,7 +723,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     else
                         assert(immutable[op.x] and pushed[op.x])
                     end
-                    if op.y ~= -1 then
+                    if k == flow.SPAN_WORD_PRODUCER then
+                        assert(not inputBytes(op.y))
+                    elseif op.y ~= -1 then
                         use(op.y)
                     end
                 elseif k ~= flow.RESULT_CALL then
@@ -742,7 +745,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     signature = recordSignature(nil, assert(g.ownedText)[owner])
                 elseif flow.spanProducer(k) then
                     assert(bytes and immutable[owner] and not owned[owner])
-                    if k == flow.TEXT_RANGE then
+                    if k == flow.SPAN_WORD_PRODUCER then
+                        signature = SPAN_WORD_BYTES
+                    elseif k == flow.TEXT_RANGE then
                         signature = TEXT_RANGE
                         textOwners[owner] = true
                     elseif k == flow.TEXT_PRODUCER then

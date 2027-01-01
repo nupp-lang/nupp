@@ -582,7 +582,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             local destination = #params >= 2 and arrayMask == 2
             if #params > 3
                 or not parameterTypes and arrayMask ~= 0 and not destination
-                or destination and byteMask == 0 and (arrayResult or resultType)
+                or destination and byteMask == 0 and (arrayResult and arrayResult ~= "bytes" or resultType)
                 or boolMask ~= 0
                 or textInput
                 or suspended
@@ -787,8 +787,12 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
         elseif arrayResult == "bytes" and not digest and not fileRead then
             if byteSpan then
-                if bytesPair or #params ~= 2 or arrayMask ~= 1 or parameterTypes then
-                    reject(text, fn.at, "expected (Span<u8>, i64) for a bytes result from span input")
+                if bytesPair
+                    or #params ~= 2
+                    or arrayMask ~= 1 and (arrayMask ~= 3 or byteMask ~= 0)
+                    or parameterTypes
+                then
+                    reject(text, fn.at, "expected a byte span followed by i64 or Array<i64> for a bytes result")
                 end
             elseif #params ~= 1 and (#params ~= 2 or bytesPair or arrayMask ~= 0) then
                 reject(text, fn.at, "expected one or two i64 parameters or one array for a bytes result")

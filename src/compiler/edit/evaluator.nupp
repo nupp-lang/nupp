@@ -409,13 +409,18 @@ local function interpret(
                     assert(op.x == 1 or assert(g.immutable)[op.x])
                     assert((child.textSlice == true) == (k == flow.TEXT_PRODUCER))
                     assert((child.digest == true or child.fileRead == true or child.textSlice == true) == (op.y == -1))
-                    if op.y ~= -1 then
+                    assert(hasSpanDestination(child) == (k == flow.SPAN_WORD_PRODUCER))
+                    if op.y ~= -1 and k ~= flow.SPAN_WORD_PRODUCER then
                         size = values[op.y + 1]
                     end
                 end
                 assert(
                     child.body.arity == (
-                        nullary and 0 or last and 4 or size and 3 or (span or flow.wordProducer(k)) and 2 or 1
+                        nullary and 0
+                        or last and 4
+                        or (size or k == flow.SPAN_WORD_PRODUCER) and 3
+                        or (span or flow.wordProducer(k)) and 2
+                        or 1
                     )
                     and not child.recordWidths
                     and not child.boolMask
@@ -432,6 +437,8 @@ local function interpret(
                         assert(params[2] == 2)
                         data = {arrays[op.x], arrays[op.y]}
                     end
+                elseif k == flow.SPAN_WORD_PRODUCER then
+                    data = {arrays[op.x], arrays[op.y]}
                 elseif span then
                     data = {arrays[k == flow.TEXT_RANGE and 1 or op.x]}
                 elseif k == flow.ARRAY_PRODUCER then
@@ -791,8 +798,12 @@ export function evaluateArray(
     assert(not g.pairResult and not g.recordResult and not g.textSlice)
     if g.byteSpan then
         local data = assert(arguments)
+        local mixed = hasSpanDestination(g)
         assert(
-            #data == 1 and x == 0 and y == 0 and (z == nil) == (g.digest == true or g.fileRead == true),
+            #data == (mixed and 2 or 1)
+            and x == 0
+            and y == 0
+            and (z == nil) == (mixed or g.digest == true or g.fileRead == true),
             "wrong byte span arguments"
         )
         validateBytes(data[1])

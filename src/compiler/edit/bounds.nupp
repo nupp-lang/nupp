@@ -250,7 +250,10 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     then
         -- A scalar input cannot alias. A mutable input can also
         -- invalidate the caller's other borrowed descriptor.
-        if k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
+        if k == flow.SPAN_WORD_PRODUCER then
+            -- The word array can grow or shrink. The byte span cannot alias it.
+            resize(s, y, 0, maxLength(g, y))
+        elseif k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
             resize(s, x, 0, maxLength(g, x))
             if k == flow.WORD_PRODUCER then
                 resize(s, y, 0, maxLength(g, y))

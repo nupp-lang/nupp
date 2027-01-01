@@ -509,7 +509,12 @@ export function verify(
         assert(arity >= 2 and paramsByOwner[1] == 1 and not g.span)
         if mixed then
             assert((arity == 3 or arity == 4) and not suspended)
-            assert(byteArrays[2] or not g.arrayResult, "word destinations cannot publish array results")
+            assert(
+                byteArrays[2]
+                or not g.arrayResult
+                or (g.arrayResult == "bytes" and arity == 3 and not g.optionalResult and not g.pairResult),
+                "word array and span inputs require a single bytes result"
+            )
         end
     end
     if g.span then

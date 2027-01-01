@@ -3,7 +3,7 @@
 -- 2,147,483,646 bytes. The sentinel distinguishes
 -- an exact fit from an oversized file without a stat/read race.
 import compiler.edit.frame
-import compiler.edit.machobject
+import compiler.edit.machinput
 import compiler.edit.native
 import compiler.edit.readbytes
 import compiler.edit.sourcefileruntime
@@ -15,7 +15,7 @@ export const TOO_LARGE: integer = -3
 export const INVALID_LIMIT: integer = -4
 
 -- On x64 the external relocation points just past the CALL opcode.
-local function calls(arm: boolean, start: integer): {machobject.Call}
+local function calls(arm: boolean, start: integer): {machinput.Call}
     return {
         {at = start + (arm and readbytes.ARM_CLOSE or readbytes.X64_CLOSE), symbol = 4},
         {at = start + (arm and readbytes.ARM_ERROR or readbytes.X64_ERROR), symbol = 3},
@@ -24,7 +24,7 @@ local function calls(arm: boolean, start: integer): {machobject.Call}
     }
 end
 
-export function entry(target: native.Target): (string, {machobject.Call})
+export function entry(target: native.Target): (string, {machinput.Call})
     local arm = target == "arm64"
     local output: {integer} = {}
     local _ = arm and readbytes.arm(output, 0) or readbytes.x64(output, 0)
@@ -36,7 +36,7 @@ export function imports(): {string}
     return {"_open", "_read", "___error", "_close"}
 end
 
-export function prefix(target: native.Target): (string, {machobject.Call}, {string})
+export function prefix(target: native.Target): (string, {machinput.Call}, {string})
     local arm = target == "arm64"
     local code = arm and sourcefileruntime.arm(frame.ARRAY_RESULT) or sourcefileruntime.x64(frame.ARRAY_RESULT)
     local start = arm and sourcefileruntime.ARM_READER or sourcefileruntime.X64_READER

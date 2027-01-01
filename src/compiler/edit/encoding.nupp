@@ -590,11 +590,12 @@ export function encode(
                 put(stack(arm, slot + arrayabi.DATA, arm and 0 or 7, true))
             end
             return
-        elseif ins.kind == flow.SPAN_WRITE then
-            local output = assert(ins.secondOwner)
+        elseif ins.kind == flow.SPAN_WRITE or ins.kind == flow.SPAN_WORD_PRODUCER then
+            local output = ins.kind == flow.SPAN_WRITE and assert(ins.secondOwner) or assert(ins.thirdOwner)
             put(arraycode.descriptor(arm, p.arrays[output], borrowed(f, output), arm and 3 or 1))
             if input == 1 then
-                put(moveRegister(arm, register(arm, step.left), arm and 1 or 6))
+                local length = ins.kind == flow.SPAN_WRITE and step.left or step.right
+                put(moveRegister(arm, register(arm, length), arm and 1 or 6))
                 put(arraycode.descriptor(arm, slot, true, arm and 0 or 7))
             else
                 local growing = f.graph.growing

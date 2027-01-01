@@ -3,7 +3,7 @@
 import bench.arrayprobes
 import compiler.edit.fileruntime
 import compiler.edit.link
-import compiler.edit.machobject
+import compiler.edit.machinput
 import compiler.edit.native
 import compiler.edit.packedfields
 import compiler.edit.padding
@@ -22,7 +22,7 @@ local type Case = {
     data: string?
 }
 
-local function main(target: native.Target, cases: {Case}, base: integer): (string, {machobject.Call})
+local function main(target: native.Target, cases: {Case}, base: integer): (string, {machinput.Call})
     local arm = target == "arm64"
     local code = arm and words({
         0xa9bf7bfd,
@@ -30,7 +30,7 @@ local function main(target: native.Target, cases: {Case}, base: integer): (strin
         0xd14007ff
     }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(STACK)
     local data = ""
-    local calls: {machobject.Call} = {}
+    local calls: {machinput.Call} = {}
 
     local function output(size: integer, payload: boolean): nil
         code ..= native.load(target, arm and 0 or 7, 1)
@@ -70,7 +70,7 @@ end
 local function run(target: native.Target, output: string, cases: {Case}, expected: string): nil
     local stub, calls = fileruntime.entry(target)
     local body, writes = main(target, cases, #stub)
-    local relocations: {machobject.Call} = {}
+    local relocations: {machinput.Call} = {}
     -- The call into the stub is relative to the beginning of the atom.
     for i = #writes, 1, -1 do
         local call = writes[i]
@@ -82,7 +82,7 @@ local function run(target: native.Target, output: string, cases: {Case}, expecte
     local symbols = fileruntime.imports()
     symbols[5] = "_write"
     local path = output .. "_" .. target
-    link.publish(path .. ".o", machobject.write(target == "arm64", stub .. body, #stub, symbols, relocations))
+    link.publish(path .. ".o", machinput.write(target == "arm64", stub .. body, #stub, symbols, relocations))
     assert(
         os.execute(
             "/usr/bin/ld -arch "

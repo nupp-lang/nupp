@@ -56,7 +56,7 @@ local function symbols(output: {integer}, values: {integer}): integer
     return #output
 end
 
-export function encode(values: {integer}): string
+export function append(output: {integer}, values: {integer}): integer
     assert(#values >= FIRST)
     local size = values[LENGTH + 1]
     local entry = values[ENTRY + 1]
@@ -70,9 +70,14 @@ export function encode(values: {integer}): string
     assert(rows >= 0)
     local odd = rows & 1
     assert(odd == 0)
-    local output: {integer} = {}
     local _calls = relocations(output, values)
     local _symbols = symbols(output, values)
 
+    return #output
+end
+
+export function encode(values: {integer}): string
+    local output: {integer} = {}
+    local _end = append(output, values)
     return storage.pack(output)
 end

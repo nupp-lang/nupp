@@ -3,7 +3,7 @@
 import bench.arrayprobes
 import compiler.edit.filepublishruntime
 import compiler.edit.link
-import compiler.edit.machobject
+import compiler.edit.machinput
 import compiler.edit.native
 import compiler.edit.packedfields
 import compiler.edit.padding
@@ -98,7 +98,7 @@ local function binary(target: native.Target, path: string, cases: {Case}, fixed:
     local main, at = entry(target, #stub, cases)
     -- The entry writes its fixed report to stdout with the existing import.
     table.insert(calls, 1, {at = at, symbol = 5})
-    link.publish(path .. ".o", machobject.write(target == "arm64", stub .. main, #stub, imports, calls))
+    link.publish(path .. ".o", machinput.write(target == "arm64", stub .. main, #stub, imports, calls))
     local sdk = assert(arrayprobes.capture({"/usr/bin/xcrun", "--show-sdk-path"}):match("([^\r\n]+)"))
     arrayprobes.capture({
         "/usr/bin/ld",
@@ -122,7 +122,7 @@ local function run(target: native.Target, directory: string): nil
     local artifact = directory .. "/artifact.o"
     local arm = target == "arm64"
     local code = arm and words({0x52800000, 0xd65f03c0}) or byte(0x31, 0xc0, 0xc3)
-    local payload = machobject.write(arm, padding.pad(code, 3072), 0, {}, {})
+    local payload = machinput.write(arm, padding.pad(code, 3072), 0, {}, {})
     assert(os.mkdir(directory))
     assert(os.mkdir(directory .. "/directory"))
     link.publish(artifact, "original")

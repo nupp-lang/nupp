@@ -309,6 +309,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local second = k == flow.WORD_PRODUCER
             local alias = (params[x] or second and params[y]) and params[owner] and not (g.byteSpan and owner == 1)
             if owner == result
+                or k == flow.SPAN_WORD_PRODUCER and owner == y
                 or (k == flow.ARRAY_PRODUCER or flow.wordProducer(k)) and (owner == x or second and owner == y or alias)
             then
                 invalidate(s, owner, false, false)

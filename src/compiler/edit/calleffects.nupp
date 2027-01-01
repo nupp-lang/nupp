@@ -136,7 +136,8 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                         tokens.reject(d.source, callee.at, "expected a matching synchronous string producer")
                     end
                 elseif a.immutable or bytesPair then
-                    local span = signature == control.SPAN_BYTES or signature == control.WHOLE_SPAN_BYTES
+                    local sized = signature == control.SPAN_BYTES or signature == control.SPAN_WORD_BYTES
+                    local span = sized or signature == control.WHOLE_SPAN_BYTES
                     local snapshot = span
                         or signature == control.BYTES_RESULT
                         or signature == control.WORD_BYTES
@@ -144,7 +145,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                     if d.suspended
                         or not synchronous
                         or span and not d.byteSpan
-                        or #a.args ~= (signature == control.SPAN_BYTES and 2 or 1)
+                        or #a.args ~= (sized and 2 or 1)
                         or a.unpack and signature ~= control.BYTES_PAIR
                         or not a.unpack and not snapshot
                     then
