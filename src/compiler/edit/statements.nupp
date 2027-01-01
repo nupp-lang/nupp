@@ -61,6 +61,7 @@ export type Action = {
     byteCall: boolean?,
     wordPair: boolean?,
     mapHelper: boolean?,
+    mapHit: string?,
     recordCall: boolean?,
     ownedRecordCall: boolean?,
     recordResult: string?,
@@ -94,7 +95,7 @@ const startsDecision = infix.startsDecision
 const MAX_GUARD_TERMS = 32
 
 local function requireChainTerm(c: Cursor, test: Expression): nil
-    if test.op == "predicate" or test.op == "nil" then
+    if test.op == "predicate" or test.op == "nil" or test.op == "present" then
         reject(c.source, test.left.at, "expected a scalar comparison or boolean in a guard chain")
     end
 end
