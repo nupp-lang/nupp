@@ -86,8 +86,6 @@ import nupp.compiler.check.expr
 import nupp.compiler.check.state
 import nupp.compiler.types.generics
 
-
-
 local type View = syntaxview.View
 
 --- A type, as nupp.compiler.types builds them.
