@@ -1,0 +1,24 @@
+-- Record the parser's first token bounds without retaining the snapshot.
+import compiler.edit.lexeme
+import compiler.edit.sourceinput
+
+-- Quotes and EOF leave an empty range for the next parsing step.
+-- An unterminated comment returns the negative opening offset minus one
+-- and leaves the caller's columns untouched.
+export function bounds(text: string, ranges: {integer}): integer
+    local first, stop = lexeme.nextBounds(text, 0)
+    if first == nil then
+        return -1 - stop
+    end
+    ranges[#ranges + 1] = first
+    ranges[#ranges + 1] = stop
+
+    return stop
+end
+
+export function read(path: string, ranges: {integer}): integer
+    local snapshot: string = sourceinput.read(path)
+    local stop = bounds(snapshot, ranges)
+
+    return stop
+end

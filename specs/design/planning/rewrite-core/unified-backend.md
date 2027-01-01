@@ -2532,6 +2532,17 @@ to compile a client that reads the module's constant. The client returns
 transfer. The seed still supplies the development driver and assembles
 the workspace's module map.
 
+The [source prefix reader](../../../../src/compiler/edit/sourceprefix.nupp)
+passes the owned file snapshot to the parser's existing lexer through
+the read-only span and mutable word-array call shape. It appends the
+first token's start and stop offsets for the parser. A quote or end
+of input leaves an empty range, as it does in the existing lexer.
+An unterminated block comment returns the opening offset as
+`-1 - opening` and leaves the range columns untouched. The
+[signed driver](../../../../bench/first-edit/sourceprefix.nupp) checks
+ordinary source, a quote, an unterminated comment, and a missing file
+on both targets.
+
 ### Locating the signing directory
 
 The [load command reader](../../../../src/compiler/edit/signaturecommand.nupp)
