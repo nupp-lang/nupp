@@ -88,9 +88,9 @@ end
 export function advance(c: Cursor): Token
     local old = c.token
     local text = c.source
-    local start = lexeme.triviaEnd(text, c.next - 1)
-    if start < 0 then
-        reject(text, -start, "unterminated block comment")
+    local start, stop = lexeme.nextBounds(text, c.next - 1)
+    if start == nil then
+        reject(text, stop + 1, "unterminated block comment")
     end
     local at = start + 1
     if text:byte(at) == 34 then
@@ -103,7 +103,6 @@ export function advance(c: Cursor): Token
         c.next = nextAt
         return old
     end
-    local stop = lexeme.tokenEnd(text, start)
     c.token = {text = text:sub(at, stop), at = at}
     c.next = stop + 1
 

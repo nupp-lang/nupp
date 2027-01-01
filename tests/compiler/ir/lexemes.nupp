@@ -1,4 +1,5 @@
 import bench.realmodules
+import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.ir
@@ -7,15 +8,32 @@ import compiler.edit.modules
 import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.sourcegraph
+import compiler.edit.tokens
 
 const ROOT = "compiler.edit.lexeme"
+
+local function bytes(text: string): {integer}
+    local input: {integer} = {}
+    for i = 1, #text do
+        input[i] = assert(text:byte(i))
+    end
+
+    return input
+end
 
 export function boundaries(): nil
     local graphs: {[string]: control.Graph} = {}
     local leaves: {[string]: rows.Body} = {}
-    for _, d in ipairs(modules.resolve(ROOT, realmodules.capture(ROOT))) do
+    local declarations = modules.resolve(ROOT, realmodules.capture(ROOT))
+    local signatures: ir.Signatures = {}
+    for _, d in ipairs(declarations) do
+        signatures[d.name] = callabi.classify(d)
+    end
+    for _, d in ipairs(declarations) do
         if d.structured then
-            graphs[d.name] = sourcegraph.lower(d)
+            local graph = sourcegraph.lower(d, signatures)
+            control.verify(graph, signatures)
+            graphs[d.name] = graph
         else
             leaves[d.name] = ir.check(d.source, d, {})
         end
@@ -26,10 +44,7 @@ export function boundaries(): nil
     end
 
     local function check(kind: string, text: string, start: integer, expected: integer): nil
-        local input: {integer} = {}
-        for i = 1, #text do
-            input[i] = assert(text:byte(i))
-        end
+        local input = bytes(text)
         local direct = kind == "tokenEnd" and lexeme.tokenEnd(text, start) or lexeme.triviaEnd(text, start)
         assert(direct == expected, text)
         local result, site = evaluator.evaluate(assert(graphs[ROOT .. "." .. kind]), 0, 0, leaf, {input}, graphs, start)
@@ -53,6 +68,31 @@ export function boundaries(): nil
     for _, pair in ipairs({"++", "~~", "=>", "&&", "||", "*=", "!="}) do
         check("tokenEnd", pair, 0, 1)
     end
+    local graph = assert(graphs[ROOT .. ".nextBounds"])
+
+    local function checkPair(text: string, at: integer, first: integer?, last: integer): nil
+        local start, stop = lexeme.nextBounds(text, at)
+        assert(start == first and stop == last, text)
+        local result, endAt, site = evaluator.evaluatePair(graph, bytes(text), leaf, at, nil, graphs)
+        assert(site == 0 and result == first and endAt == last, text)
+    end
+
+    checkPair("", 0, 0, 0)
+    checkPair("name", 0, 0, 4)
+    checkPair(" \r\n--tail", 0, 9, 9)
+    checkPair(" \r\n--[[skip]] _name!", 0, 14, 19)
+    checkPair(" --[[x]", 0, nil, 1)
+    checkPair("--[[]]--[[", 0, nil, 6)
+    checkPair(" \"é\"", 0, 1, 1)
+    checkPair("é --[[", 2, nil, 3)
+    checkPair("é >>", 2, 3, 5)
+
+    local cursor: tokens.Cursor = {source = " \"é\"_end", next = 1, token = {text = "", at = 1}}
+    assert(tokens.advance(cursor).text == "")
+    assert(cursor.token.text == "\"é\"" and cursor.token.literal == "é" and cursor.token.at == 2)
+    assert(tokens.advance(cursor).literal == "é")
+    assert(cursor.token.text == "_end" and cursor.token.at == 6 and cursor.next == 10)
+
     local ok, reason = pcall(source.parse, "\n  --[[unclosed")
     assert(not ok and tostring(reason):find("2:3: unterminated block comment", 1, true))
 end
