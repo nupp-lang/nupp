@@ -1,0 +1,138 @@
+-- Runs a kernel lane on the CPU, one element at a time. This is the
+-- definition a device's results are compared with. It follows edges and
+-- never reads the regions, so it also checks that the regions the
+-- emitter printed describe the same graph.
+--
+-- Integers and booleans only. A boolean is held as 0 or 1.
+import compiler.gpu.lane
+
+-- One table of integers for each span parameter, by parameter position.
+-- Element i of a span is at index i + 1.
+export type Buffers = {[integer]: {integer}}
+
+local function wrap(t: integer, n: integer): integer
+    local low = n & 0xffffffff
+    if t == lane.I32 and low >= 0x80000000 then
+        return low - 0x100000000
+    end
+
+    return low
+end
+
+local function compute(kind: integer, t: integer, x: integer, y: integer): integer
+    if kind == lane.ADD then
+        return wrap(t, x + y)
+    elseif kind == lane.SUB then
+        return wrap(t, x - y)
+    elseif kind == lane.MUL then
+        return wrap(t, x * y)
+    elseif kind == lane.BAND then
+        return wrap(t, x & y)
+    elseif kind == lane.BOR then
+        return wrap(t, x | y)
+    elseif kind == lane.BXOR then
+        return wrap(t, x ~ y)
+    elseif kind == lane.SHL then
+        return wrap(t, x << (y & 31))
+    elseif kind == lane.SHR then
+        -- Floor division keeps the sign of an i32 and is a plain shift for a u32.
+        return wrap(t, x // (1 << (y & 31)))
+    elseif kind == lane.DIV then
+        assert(y ~= 0, "division by zero")
+
+        return wrap(t, x // y)
+    end
+    assert(kind == lane.MOD and y ~= 0, "modulo by zero")
+
+    return wrap(t, x % y)
+end
+
+local function compare(name: string, x: integer, y: integer): boolean
+    if name == "eq" then
+        return x == y
+    elseif name == "ne" then
+        return x ~= y
+    elseif name == "lt" then
+        return x < y
+    end
+
+    return x <= y
+end
+
+local function element(k: lane.Lane, index: integer, scalars: {integer}, buffers: Buffers): nil
+    local values: {integer} = {index}
+    for j, n in ipairs(scalars) do
+        values[j + 1] = n
+    end
+    local b: integer = 1
+    while true do
+        local block = k.blocks[b]
+        local last = block.first + block.count
+        for i = block.first + 1, last - 1 do
+            local op = k.operations[i]
+            local kind = op.kind
+            local t = k.types[op.result + 1]
+            local x, y = values[op.x + 1], values[op.y + 1]
+            local result: integer = 0
+            if kind == lane.CONSTANT then
+                result = assert(math.tointeger(k.numbers[i]), "the CPU route has no floats yet")
+            elseif lane.binary(kind) then
+                assert(t ~= lane.F32, "the CPU route has no floats yet")
+                result = compute(kind, t, x, y)
+            elseif kind == lane.NEG then
+                result = wrap(t, -x)
+            elseif kind == lane.NOT then
+                result = 1 - x
+            elseif kind == lane.CONVERT then
+                assert(t ~= lane.F32 and k.types[op.x + 1] ~= lane.F32, "the CPU route has no floats yet")
+                result = wrap(t, x)
+            elseif kind == lane.COMPARE then
+                result = compare(assert(k.names[i]), x, y) and 1 or 0
+            else
+                local position = assert(math.tointeger(k.numbers[i]))
+                local span = assert(buffers[position])
+                if kind == lane.LENGTH then
+                    result = #span
+                else
+                    assert(x >= 0 and x < #span, "a span index is out of bounds")
+                    if kind == lane.LOAD then
+                        result = span[x + 1]
+                    else
+                        assert(kind == lane.STORE)
+                        span[x + 1] = y
+                    end
+                end
+            end
+            if kind ~= lane.STORE then
+                values[op.result + 1] = result
+            end
+        end
+        local exit = k.operations[last]
+        if exit.kind == lane.RETURN then
+            return
+        end
+        local edge = exit.y + 1
+        if exit.kind == lane.BRANCH and values[exit.x + 1] == 0 then
+            edge = exit.y + 2
+        end
+        local target = k.edges[edge] + 1
+        local passed: {integer} = {}
+        for j, v in ipairs(k.arguments[edge] or {}) do
+            passed[j] = values[v + 1]
+        end
+        for j, p in ipairs(k.params[target] or {}) do
+            values[p + 1] = passed[j]
+        end
+        b = target
+    end
+end
+
+-- Runs the lane once for each element of its output, in index order.
+export function run(k: lane.Lane, scalars: {integer}, buffers: Buffers): nil
+    local problem = lane.verify(k)
+    assert(problem == nil, problem)
+    local count = #assert(buffers[assert(lane.output(k))])
+    for index = 0, count - 1 do
+        element(k, index, scalars, buffers)
+    end
+end

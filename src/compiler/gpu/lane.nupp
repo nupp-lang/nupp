@@ -1,0 +1,270 @@
+-- A kernel lane: the body of a GPU kernel as a function of one element
+-- index, in the shape of the portable IR (dense zero-based values, blocks
+-- that end in a terminator, arguments on edges) with the structured
+-- regions the front end knew beside it. The WGSL emitter and the CPU
+-- evaluator read the same lane, which is what lets a test compare them.
+--
+-- Value 0 is the element index, a u32. Values 1 to n are the scalar
+-- parameters in declaration order. Every other value is an operation's
+-- result or a block parameter.
+export const BOOL: integer = 1
+export const I32: integer = 6
+export const U32: integer = 7
+export const F32: integer = 8
+
+-- Kinds the portable IR already has keep its numbers.
+export const CONSTANT: integer = 1
+export const ADD: integer = 7
+export const SUB: integer = 8
+export const MUL: integer = 9
+export const BAND: integer = 10
+export const BOR: integer = 11
+export const BXOR: integer = 12
+export const SHL: integer = 13
+export const SHR: integer = 14
+-- Floor division and modulo on integers, IEEE division on f32.
+export const DIV: integer = 15
+export const MOD: integer = 16
+export const NEG: integer = 17
+export const NOT: integer = 18
+-- Converts x to the result's type.
+export const CONVERT: integer = 19
+-- The relation is the operation's name: eq, ne, lt or le.
+export const COMPARE: integer = 38
+-- The span is the operation's number, a parameter position. x is the index.
+export const LOAD: integer = 72
+-- As LOAD, with the stored value in y.
+export const STORE: integer = 73
+export const LENGTH: integer = 75
+-- x is the condition. Edge y + 1 is taken when it holds, y + 2 otherwise.
+export const BRANCH: integer = 125
+export const JUMP: integer = 126
+export const RETURN: integer = 127
+
+export const IF: integer = 1
+export const LOOP: integer = 2
+
+export type Operation = {
+    kind: integer,
+    result: integer,
+    x: integer,
+    y: integer
+}
+export type Block = {
+    first: integer,
+    count: integer
+}
+-- Blocks are numbered from one here and from zero in edges, as in the
+-- portable IR. The header ends in the region's BRANCH. An IF runs
+-- header + 1 to alternate - 1 when the condition holds and alternate to
+-- finish - 1 otherwise. A LOOP's header is its test, its body is
+-- header + 1 to finish - 1, and alternate equals finish.
+export type Region = {
+    kind: integer,
+    header: integer,
+    alternate: integer,
+    finish: integer
+}
+export type Parameter = {
+    name: string,
+    type: integer,
+    span: boolean,
+    writable: boolean
+}
+export type Lane = {
+    name: string,
+    gather: boolean,
+    parameters: {Parameter},
+    types: {integer},
+    blocks: {Block},
+    operations: {Operation},
+    numbers: {[integer]: number},
+    names: {[integer]: string},
+    edges: {integer},
+    arguments: {{integer}},
+    params: {{integer}},
+    regions: {Region}
+}
+
+export const MAX_LOOP_DEPTH: integer = 4
+
+export function integral(t: integer): boolean
+    return t == I32 or t == U32
+end
+
+export function numeric(t: integer): boolean
+    return t == I32 or t == U32 or t == F32
+end
+
+export function terminator(kind: integer): boolean
+    return kind == BRANCH or kind == JUMP or kind == RETURN
+end
+
+export function binary(kind: integer): boolean
+    return kind >= ADD and kind <= MOD
+end
+
+-- The position of the first writable span, whose elements the lane runs over.
+export function output(k: Lane): integer?
+    for i, p in ipairs(k.parameters) do
+        if p.span and p.writable then
+            return i
+        end
+    end
+
+    return nil
+end
+
+export function regionAt(k: Lane, block: integer): Region?
+    for _, r in ipairs(k.regions) do
+        if r.header == block then
+            return r
+        end
+    end
+
+    return nil
+end
+
+local function loopDepth(k: Lane, block: integer): integer
+    local depth: integer = 0
+    for _, r in ipairs(k.regions) do
+        if r.kind == LOOP and r.header <= block and block < r.finish then
+            depth += 1
+        end
+    end
+
+    return depth
+end
+
+local function operation(k: Lane, i: integer, op: Operation, primary: integer): string?
+    local kind = op.kind
+
+    local function typeOf(v: integer): integer
+        return k.types[v + 1]
+    end
+
+    if kind == CONSTANT then
+        if k.numbers[i] == nil then
+            return "a constant has no value"
+        end
+    elseif binary(kind) then
+        local t = typeOf(op.result)
+        local shift = kind == SHL or kind == SHR
+        if typeOf(op.x) ~= t or (not shift and typeOf(op.y) ~= t) then
+            return "operands of different types need a conversion"
+        end
+        if shift and typeOf(op.y) ~= U32 then
+            return "a shift count must be u32"
+        end
+        if not numeric(t) then
+            return "arithmetic needs i32, u32 or f32"
+        end
+        if t == F32 and (kind >= BAND and kind <= SHR or kind == MOD) then
+            return "f32 has no bit operations or modulo"
+        end
+    elseif kind == NEG then
+        if typeOf(op.x) ~= typeOf(op.result) or typeOf(op.x) == U32 or typeOf(op.x) == BOOL then
+            return "negation needs i32 or f32"
+        end
+    elseif kind == NOT then
+        if typeOf(op.x) ~= BOOL or typeOf(op.result) ~= BOOL then
+            return "not needs a boolean"
+        end
+    elseif kind == CONVERT then
+        if not numeric(typeOf(op.x)) or not numeric(typeOf(op.result)) then
+            return "a conversion is between i32, u32 and f32"
+        end
+    elseif kind == COMPARE then
+        local name = k.names[i]
+        if name ~= "eq" and name ~= "ne" and name ~= "lt" and name ~= "le" then
+            return "unknown comparison"
+        end
+        if typeOf(op.x) ~= typeOf(op.y) or typeOf(op.result) ~= BOOL then
+            return "a comparison needs two values of one type"
+        end
+        if typeOf(op.x) == BOOL and name ~= "eq" and name ~= "ne" then
+            return "booleans are not ordered"
+        end
+    elseif kind == LOAD or kind == STORE or kind == LENGTH then
+        local position = math.tointeger(k.numbers[i] or 0) or 0
+        local p = k.parameters[position]
+        if p == nil or not p.span then
+            return "an element access needs a span parameter"
+        end
+        if kind == LENGTH then
+            if typeOf(op.result) ~= U32 then
+                return "a span length is u32"
+            end
+            return nil
+        end
+        if typeOf(op.x) ~= U32 then
+            return "a span index must be u32"
+        end
+        if kind == STORE then
+            if position ~= primary or op.x ~= 0 then
+                return "a kernel writes only its own element of its output"
+            end
+            if typeOf(op.y) ~= p.type then
+                return "a stored value must have the span's element type"
+            end
+        else
+            if p.writable then
+                return "a kernel does not read a span it writes"
+            end
+            if op.x ~= 0 and not k.gather then
+                return "a map kernel reads only its own element"
+            end
+            if typeOf(op.result) ~= p.type then
+                return "a loaded value has the span's element type"
+            end
+        end
+    elseif kind == BRANCH then
+        if typeOf(op.x) ~= BOOL then
+            return "a branch needs a boolean"
+        end
+    elseif kind ~= JUMP and kind ~= RETURN then
+        return "operation " .. tostring(kind) .. " is outside the GPU subset"
+    end
+
+    return nil
+end
+
+-- The first reason the lane is outside the GPU subset, or nil. The
+-- answer names the operation's position so a caller can place it.
+export function verify(k: Lane): (string?, integer?)
+    local primary = output(k)
+    if primary == nil then
+        return "a kernel needs a writable span", nil
+    end
+    for _, p in ipairs(k.parameters) do
+        if not numeric(p.type) and not (p.type == BOOL and not p.span) then
+            return "parameter " .. p.name .. " is not i32, u32 or f32", nil
+        end
+    end
+    for v = 1, #k.types do
+        local t = k.types[v]
+        if t ~= BOOL and not numeric(t) then
+            return "a value's type is outside the GPU subset", nil
+        end
+    end
+    if k.types[1] ~= U32 then
+        return "the element index is u32", nil
+    end
+    for b, block in ipairs(k.blocks) do
+        if loopDepth(k, b) > MAX_LOOP_DEPTH then
+            return "loops nest deeper than " .. tostring(MAX_LOOP_DEPTH), block.first + 1
+        end
+        for i = block.first + 1, block.first + block.count do
+            local op = k.operations[i]
+            if terminator(op.kind) ~= (i == block.first + block.count) then
+                return "a block ends in exactly one terminator", i
+            end
+            local problem = operation(k, i, op, primary)
+            if problem then
+                return problem, i
+            end
+        end
+    end
+
+    return nil, nil
+end
