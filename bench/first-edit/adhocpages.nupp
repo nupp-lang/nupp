@@ -1,0 +1,110 @@
+-- Compile and execute the production dirty-page planner on both targets.
+import assert
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.adhocpages
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+
+const ROOT = "adhocpageprobe"
+const PLAN = "compiler.edit.adhocpages.plan"
+const INSPECT = ROOT .. ".inspect"
+const INSPECTOR = [[import compiler.edit.adhocpages
+export function inspect(ranges: Array<i64>, limit: i64): i64
+    local pages: Array<i64> = adhocpages.plan(ranges, limit)
+    local value: i64 = 0
+    local i: i64 = 0
+    while i < #pages do
+        value = value * 17 + pages[i] + 1
+        i += 1
+    end
+    return value
+end
+]]
+
+local record Case
+    ranges: {integer}
+    limit: integer
+    pages: {integer}
+end
+
+local function cases(): {Case}
+    return {
+        Case(ranges = {12}, limit = 0, pages = {}),
+        Case(ranges = {12, 2, 3, 8, 10, 4094, 4100, 8191, 8192, 16384, 16385}, limit = 16385, pages = {0, 1, 4}),
+        Case(ranges = {12, 4095, 4096, 4096, 8192}, limit = 8192, pages = {0, 1}),
+        Case(ranges = {14, 16382, 16385, 40000, 65000, 82000, 84000}, limit = 84000, pages = {0, 1, 2, 3, 5}),
+        Case(ranges = {12, 1, 40960}, limit = 40960, pages = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+    }
+end
+
+local function nativeCases(target: native.Target, path: string, inputs: {Case}): nil
+    local work = workspace.open(ROOT, target, 1)
+    local files = realmodules.capture("compiler.edit.adhocpages")
+    files[ROOT] = INSPECTOR
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local compiled = os.monotonic() - start
+    local probes: {macho.Probe} = {}
+    local report = ""
+    local planner: integer = 0
+    for _, entry in ipairs(revision.entries) do
+        if entry.name == PLAN then
+            planner = #entry.code
+        end
+    end
+    assert(planner > 0)
+    local batch: integer = 0
+
+    local function launch(): nil
+        batch += 1
+        local image = link.update(path .. "_" .. tostring(batch), revision, probes, nil)
+        assert(arrayprobes.capture({image.path}) == report, target)
+        probes, report = {}, ""
+    end
+
+    for _, input in ipairs(inputs) do
+        local expected: integer = 0
+        for _, page in ipairs(input.pages) do
+            expected = expected * 17 + page + 1
+        end
+        probes[
+            #probes + 1
+        ] = {name = INSPECT, x = 0, y = input.limit, xs = input.ranges, mode = "finish", report = true}
+        report ..= arrayprobes.record(expected, task.DONE, 0)
+        if #probes == 3 then
+            launch()
+        end
+    end
+    if #probes > 0 then
+        launch()
+    end
+    workspace.close(work)
+    print(string.format("%s: planner %d bytes, cold refresh %.2f ms", target, planner, compiled))
+end
+
+local function checkSeed(inputs: {Case}): nil
+    for _, input in ipairs(inputs) do
+        local pages = adhocpages.plan(input.ranges, input.limit)
+        assert(#pages == #input.pages)
+        for i, page in ipairs(input.pages) do
+            assert(pages[i] == page)
+        end
+    end
+    for _, ranges in ipairs({{}, {12, 0}, {12, -1, 2}, {12, 8, 9, 8, 10}, {12, 9, 9}, {12, 0, 201}, {13}}) do
+        assert.raises(function()
+            adhocpages.plan(ranges, 200)
+        end)
+    end
+end
+
+local inputs = cases()
+checkSeed(inputs)
+local scratch = assert(os.mktempdir("adhocpages", nil, ".nupp"))
+local root = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+nativeCases("arm64", root .. "/arm64", inputs)
+nativeCases("x86_64", root .. "/x86_64", inputs)
+scratch:close()

@@ -2694,7 +2694,15 @@ order and warmup effects.
 | ARM64 | 16,384 bytes | 7,589 / 6,885 | 384 bytes | 376 / 378 |
 | x64 under Rosetta | 4,096 bytes | 16,051 / 15,429 | 384 bytes | 1,654 / 1,699 |
 
-The development linker's page assembly, calls to hash pages, and
+The [dirty-page planner](../../../../src/compiler/edit/adhocpages.nupp)
+accepts a page shift and ordered half-open byte ranges. It checks them
+against the code limit and returns each touched page once, including
+ranges that straddle a page boundary. The development linker uses the
+same planner when updating its CodeDirectory. The
+[signed planner probe](../../../../bench/first-edit/adhocpages.nupp)
+uses the ordinary array capture to compile the production body for
+both targets. The pinned edition-1 package still requires capture for
+the array type and indexing. Image assembly, calls to hash pages, and
 executable publication still run on the host.
 
 ### Publishing compiler artifacts
