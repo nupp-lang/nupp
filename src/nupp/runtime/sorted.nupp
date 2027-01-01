@@ -188,7 +188,7 @@ end
 
 -- Moves to the next key and answers its run, or nil when none is left.
 function Cursor.step(self): Run?
-    local runs = self._runs
+    local runs = self.runs
     if runs.added ~= self.added then
         error("a collection can't gain keys or be cleared in a loop over it", 3)
     end
