@@ -1,0 +1,113 @@
+import bench.realmodules
+import compiler.edit.budgetfactory
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.indexfactory
+import compiler.edit.interning
+import compiler.edit.modules
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "indexclients"
+export const ENTRY = ROOT .. ".lookup"
+export const FACTORY = "compiler.edit.indexfactory"
+export const NEW = FACTORY .. ".new"
+export const PROGRAM = [[import compiler.edit.indexfactory
+import compiler.edit.budgetfactory
+import compiler.edit.interning
+
+export function lookup(limit: i64): i64
+    local budget = budgetfactory.new(limit)
+    local seen = indexfactory.new(budget, true)
+    local a = interning.intern(seen, 1, 2, 3, 41)
+    local b = interning.intern(seen, 4, 5, 6, 79)
+    local c = interning.intern(seen, 4, 5, 6, 91)
+    return seen.count * 10000 + budget.left * 100 + c
+end]]
+
+export function sources(): modules.Sources
+    local edition = realmodules.capture(FACTORY)
+    for name, text in pairs(realmodules.capture("compiler.edit.wordmap")) do
+        edition[name] = text
+    end
+    edition["compiler.edit.budgetfactory"] = realmodules.read("compiler.edit.budgetfactory")
+    edition[ROOT] = PROGRAM
+
+    return edition
+end
+
+export function expected(limit: integer): integer
+    local budget = budgetfactory.new(limit)
+    local seen = indexfactory.new(budget, true)
+    interning.intern(seen, 1, 2, 3, 41)
+    interning.intern(seen, 4, 5, 6, 79)
+    local c = interning.intern(seen, 4, 5, 6, 91)
+
+    return seen.count * 10000 + budget.left * 100 + c
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local graphs, leaves = mapgraphs.resolve(ROOT, edition, revision)
+    local caller = assert(graphs[ENTRY])
+    local producer = assert(graphs[NEW])
+    local layout = assert(producer.managedResult)
+    assert(leaves[NEW] == control.MANAGED_RESULT and layout.child == 5)
+    assert(layout.arrays == 3 and layout.maps == 1 and layout.flags == 8)
+    assert(expected(10) == 20479 and expected(6) == 20079)
+    for _, limit in ipairs({0, 1, 2, 3, 5, 6, 10}) do
+        local result, site = evaluator.evaluate(caller, limit, 0, unreachable, nil, graphs)
+        assert(site == 0 and result == expected(limit), "wrong managed result at " .. tostring(limit))
+    end
+    local ops = producer.body.operations
+    local altered = false
+    for i, op in ipairs(ops) do
+        if op.kind == flow.PUSH and op.x == 0 then
+            -- A child pointer in an empty descriptor would be a bad free.
+            local descriptor = ops[i + 1]
+            assert(descriptor.kind == flow.PUSH)
+            local zero = descriptor.x
+            descriptor.x = op.x
+            assert(not pcall(control.verify, producer, leaves))
+            descriptor.x = zero
+            altered = true
+        end
+    end
+    assert(altered)
+    control.verify(producer, leaves)
+    local checked = false
+    for i, op in ipairs(caller.body.operations) do
+        if op.kind == flow.MANAGED_CALL then
+            local child = op.x
+            op.x = caller.body.numbers[i]
+            assert(not pcall(control.verify, caller, leaves))
+            op.x = child
+            checked = true
+        end
+    end
+    assert(checked)
+    control.verify(caller, leaves)
+    for _, field in ipairs({"budget", "cells", "collide", "buckets"}) do
+        local invalid = PROGRAM:gsub("seen.count", "seen." .. field, 1)
+        assert(not pcall(workspace.edit, work, ROOT, invalid))
+        assert(work.current == revision)
+    end
+    local original = assert(edition[FACTORY])
+    for _, invalid in ipairs({
+        original:gsub("cells = {}", "cells = 0", 1),
+        original:gsub("collide = collide", "collide = true", 1),
+        (original:gsub("budget = budget", "budget = 0", 1))
+    }) do
+        assert(invalid ~= original)
+        assert(not pcall(workspace.edit, work, FACTORY, invalid))
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end

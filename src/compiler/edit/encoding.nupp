@@ -10,6 +10,7 @@ import compiler.edit.coloring
 import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.interning
 import compiler.edit.bitwise
 import compiler.edit.arithmetic
@@ -26,6 +27,8 @@ const word = packedfields.word
 const byte = string.char
 const FINISH = -2
 const CALLEE_FAILURE = -3
+-- One skip label per owned record, disjoint from the status exits.
+const SKIP_DROP = -10
 const FAILURE = -100
 const FAILURE_SITE = -2000
 -- Keep up to 1024 local failure labels clear of routed callee sites.
@@ -222,6 +225,25 @@ local function recordWord(arm: boolean, read: boolean, base: integer, value: int
     return code
 end
 
+-- Only after the final push can pointers into the payload be installed.
+-- Descriptor storage follows the logical fields in declaration order.
+local function finishRecord(target: native.Target, slot: integer, width: integer, arrays: integer): string
+    local arm = target == "arm64"
+    local base = arm and 9 or 1
+    local code = stack(arm, slot + arrayabi.DATA, base, true)
+    local offset = width * 8
+    for field = 0, width - 1 do
+        if arrays & (1 << field) ~= 0 then
+            -- ADD x0,x9,#offset or LEA rax,[rcx+offset].
+            code ..= arm and word(0x91000120 | armfields.scaled(offset, 0)) or byte(0x48, 0x8d, 0x81) .. word(offset)
+            code ..= recordWord(arm, false, base, 0, field)
+            offset += arrayabi.WORDS * 8
+        end
+    end
+
+    return code .. native.load(target, 0, width) .. stack(arm, slot + arrayabi.LENGTH, 0, false)
+end
+
 local function recordField(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
     local read = ins.kind == flow.GETFIELD
     local base = register(arm, step.left)
@@ -297,9 +319,15 @@ end
 
 -- Intern edge programs by destination and exact ordered moves. The
 -- offset keeps literal references and registers distinct from stack words.
-local function edgeKey(index: interning.Index, list: {allocation.Move}, dest: integer): integer
+local function edgeKey(index: interning.Index, list: {allocation.Move}, dest: integer): integer?
+    if index.budget.left < 0 then
+        return nil
+    end
     local id = cons.intern(index, 0, dest, 0, index.count + 1)
     for i = #list, 1, -1 do
+        if id == nil then
+            return nil
+        end
         local m = list[i]
         id = cons.intern(index, m.src + MOVE_KEY_BIAS, m.dst + MOVE_KEY_BIAS, id, index.count + 1)
     end
@@ -446,7 +474,7 @@ export function encode(
     local parts: {string}, patches: {native.Patch}, labels: {[integer]: integer} = {enter}, {}, {}
     local failures: {Failure}, split: {integer}, shared: {[integer]: integer} = {}, {}, {}
     local edges = f.graph.body.edges
-    local index = cons.new(budgetfactory.new(capacity.WORK), false)
+    local index = indexfactory.new(budgetfactory.new(capacity.WORK), false)
     local tests: integer, branches: integer = 0, 0
 
     local function put(s: string): nil
@@ -473,9 +501,12 @@ export function encode(
         local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.owner
         local slot = p.arrays[input]
         local fromArgument = borrowed(f, input)
-        if ins.kind == flow.OWNED_RECORD_CALL then
-            -- The callee mutates the payload. Ownership and the descriptor
-            -- stay in this frame for the common success and failure cleanup.
+        if ins.kind == flow.OWNED_RECORD_CALL or ins.kind == flow.MANAGED_CALL then
+            -- A constructor retains the borrowed pointer and takes a flag
+            -- in the second register. Read the flag before replacing x0.
+            if ins.kind == flow.MANAGED_CALL then
+                put(moveRegister(arm, register(arm, step.left), arm and 1 or 6))
+            end
             put(stack(arm, slot + arrayabi.DATA, arm and 0 or 7, true))
             return
         elseif ins.kind == flow.VIEW then
@@ -530,12 +561,20 @@ export function encode(
             return dest
         end
         local key = edgeKey(index, p.edges[e], dest)
-        if shared[key] == nil then
-            split[#split + 1] = e
-            shared[key] = #f.blocks + #split
+        if key ~= nil then
+            local existing = shared[key]
+            if existing ~= nil then
+                return existing
+            end
         end
 
-        return assert(shared[key])
+        split[#split + 1] = e
+        local label = #f.blocks + #split
+        if key ~= nil then
+            shared[key] = label
+        end
+
+        return label
     end
 
     if f.facts.calls then
@@ -606,8 +645,8 @@ export function encode(
                 guard(ins, task.ALLOCATION, "eq", false)
             elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) then
                 -- The second argument is already in B. Consume staged rdi
-                -- before it becomes the first scalar or descriptor pointer.
-                if not arm and machine.stagedCall(ins.kind) then
+                -- before loading the first scalar, descriptor or record payload.
+                if not arm and machine.stagedCall(ins.kind) and ins.y >= 0 then
                     -- All homes have now been read, so r8 and r9 are free.
                     local arity = assert(ins.arity)
                     if arity == 5 then
@@ -670,6 +709,10 @@ export function encode(
                 if ins.aliasOwner then
                     put(arraycode.aliasResult(f.target, frame.ARRAY_RESULT, p.arrays[assert(ins.aliasOwner)]))
                 elseif resultOwner and ins.returnTag ~= ir.ABSENT then
+                    local managed = f.graph.managedResult
+                    if managed then
+                        put(finishRecord(f.target, p.arrays[resultOwner], assert(f.graph.recordSize), managed.arrays))
+                    end
                     put(arraycode.result(f.target, frame.ARRAY_RESULT, p.arrays[resultOwner]))
                 end
                 presence(ins.returnTag == ir.PRESENT)
@@ -762,10 +805,34 @@ export function encode(
     end
     labels[FINISH] = #parts + 1
     put(arm and packedfields.words({0xf9000c40, 0xf9000041}) or byte(0x48, 0x89, 0x42, 24, 0x48, 0x89, 0x32))
-    for _, owner in ipairs(p.owned) do
+    -- A retained child precedes its parent in the allocation plan.
+    -- Drop parents first so every borrowed reference outlives its uses.
+    local managed = f.graph.ownedManaged
+    for i = 1, #p.owned do
         runtime = true
-        put(arraycode.descriptor(arm, p.arrays[owner], false, arm and 0 or 7))
+        local owner = p.owned[managed and #p.owned - i + 1 or i]
+        local slot, arg = p.arrays[owner], arm and 0 or 7
+        local layout = managed and managed[owner]
+        if layout then
+            -- A failed producer never transferred this descriptor. Only
+            -- HEAP is known to be initialized on every path.
+            put(stack(arm, slot + arrayabi.HEAP, arm and 9 or 1, true))
+            put(arm and word(0xf100013f) or byte(0x48, 0x85, 0xc9))
+            patch(SKIP_DROP - owner, "eq", false, "")
+            local width = assert(assert(f.graph.ownedWidths)[owner])
+            for field = 0, width - 1 do
+                if layout.arrays & (1 << field) ~= 0 then
+                    put(stack(arm, slot + arrayabi.DATA, arg, true))
+                    put(recordWord(arm, true, arg, arg, field))
+                    patch(0, "", false, FREE_ENTRY)
+                end
+            end
+        end
+        put(arraycode.descriptor(arm, slot, false, arg))
         patch(0, "", false, FREE_ENTRY)
+        if layout then
+            mark(SKIP_DROP - owner)
+        end
     end
     if #p.owned > 0 and arm then
         -- x0 carries the descriptor into free. Reload the published result.

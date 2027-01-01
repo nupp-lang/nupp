@@ -41,6 +41,13 @@ export type Import = {
     path: string,
     alias: Token
 }
+export type Managed = {
+    arrays: integer,
+    maps: integer,
+    flags: integer,
+    child: integer,
+    key: string
+}
 export type StructItem = {
     key: Token,
     value: Token

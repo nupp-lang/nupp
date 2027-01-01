@@ -3,6 +3,7 @@
 -- definitions once for each ordered pair of incoming values.
 import compiler.edit.budgetfactory
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.arithmetic
@@ -165,14 +166,7 @@ export function lower(
             local operands: producerlower.Operands? = nil
             local record = a.recordResult
             if record then
-                local target = assert(a.callee)
-                local expected = recordInputs and recordInputs[target.text]
-                if not leaves or leaves[target.text] ~= control.RECORD_RESULT or expected ~= record then
-                    tokens.reject(d.source, target.at, "expected the nominal owned record producer")
-                end
-                local input = sourceoperands.evaluate(operandContext, at, s, a.args[1])
-                operands = {kind = flow.RESULT_CALL, x = input, y = -1, bytes = false}
-                recordlower.register(g, target.text, record)
+                operands = sourceoperands.constructor(operandContext, g, s, a, at, leaves, recordInputs, ownedLocals)
             elseif kind == "arrayCall" then
                 operands = producerlower.operands(producers, s.arrays, a, frozen, bytesPair, function(
                     e: infix.Expression
@@ -211,19 +205,8 @@ export function lower(
                 end
             end
             if record then
-                local owned: {[integer]: string} = g.ownedRecords or {}
-                owned[owner] = record
-                g.ownedRecords = owned
-                local width = assert(a.recordSize)
-                assert(#a.fields == width)
-                local widths: {[integer]: integer} = g.ownedWidths or {}
-                local sizes: {[string]: integer} = g.recordSizes or {}
-                widths[owner], sizes[assert(a.callee).text] = width, width
-                g.ownedWidths, g.recordSizes = widths, sizes
                 ownedLocals[key] = owner
-                for i, field in ipairs(a.fields) do
-                    ownedFields[key .. "." .. field] = {owner = owner, offset = i - 1, key = record}
-                end
+                recordlower.bindFields(g, ownedFields, owner, a)
             else
                 s.arrays[key] = owner
             end
@@ -334,17 +317,17 @@ export function lower(
                 end
                 local expected = recordInputs and recordInputs[target.text]
                 local result: integer
+                local owner: integer? = nil
                 if a.ownedRecordCall then
-                    local owner = ownedLocals[e.left.text]
+                    owner = ownedLocals[e.left.text]
                     local owned = g.ownedRecords
-                    if wide or not owner or not expected or not owned or owned[owner] ~= expected then
+                    if not owner or not expected or not owned or owned[owner] ~= expected then
                         tokens.reject(d.source, e.left.at, "owned record argument has the wrong nominal type")
                     end
                     recordlower.register(g, target.text, expected)
-                    result = call(s, target, owner, flow.OWNED_RECORD_CALL, -1)
-                    b.numbers[#b.operations] = 0
-                elseif wide then
-                    local record = recordlower.input(g, d, target, e.left, expected, true)
+                end
+                if wide then
+                    local record = owner or recordlower.input(g, d, target, e.left, expected, true)
                     result = widecall.lower(
                         g,
                         d.source,
@@ -358,6 +341,9 @@ export function lower(
                         end,
                         record
                     )
+                elseif owner then
+                    result = call(s, target, owner, flow.OWNED_RECORD_CALL, -1)
+                    b.numbers[#b.operations] = 0
                 else
                     result = recordlower.call(g, d, #constants, target, e.left, expected)
                 end
@@ -502,16 +488,20 @@ export function lower(
     local function join(s: Scope, left: Scope, right: Scope, a: integer, z: integer): nil
         b.edges[a], b.edges[z] = #b.blocks, #b.blocks
         local params: {integer} = {}
-        local index = cons.new(budgetfactory.new(1024), false)
+        local index = indexfactory.new(budgetfactory.new(1024), false)
         for _, key in ipairs(s.order) do
             local x, y = assert(left.values[key]), assert(right.values[key])
             if x == y then
                 s.values[key] = x
             else
-                local id = cons.intern(index, 0, x, y, #b.types)
-                if id == #b.types then
+                local id: integer? = nil
+                if index.budget.left >= 0 then
+                    id = cons.intern(index, 0, x, y, #b.types)
+                end
+                if id == nil or id == #b.types then
                     local j = #params + 1
-                    params[j] = value(ir.I64)
+                    local fresh = value(ir.I64)
+                    params[j], id = fresh, fresh
                     g.arguments[a][j], g.arguments[z][j] = x, y
                 end
                 s.values[key] = id
@@ -617,15 +607,7 @@ export function lower(
     local function finishStruct(s: Scope, items: {tokens.StructItem}): nil
         local fields = assert(d.structFields)
         if d.recordResult then
-            local values: {[string]: integer} = {}
-            for _, item in ipairs(items) do
-                values[item.key.text] = sourceoperands.read(operandContext, at, s, item.value)
-            end
-            local words: {integer} = {}
-            for i, field in ipairs(fields) do
-                words[i] = assert(values[field])
-            end
-            graphbuilder.publishRecord(g, d.source, #constants, words, at)
+            sourceoperands.publish(operandContext, g, d, s, items, at)
             return
         end
         local first = sourceoperands.read(operandContext, at, s, items[1].value)

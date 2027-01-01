@@ -5,6 +5,7 @@ import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.encoding
 import compiler.edit.bitwise
 import compiler.edit.locationcheck
@@ -274,7 +275,12 @@ local function buckets(d: source.Declaration): nil
     assert(not pcall(control.verify, graph, {}))
     graph.boolMask = mask
     for _, forced in ipairs({false, true}) do
-        local index = cons.new({left = 6}, forced)
+        local zeros = indexfactory.new({left = 3}, forced)
+        assert(cons.intern(zeros, 0, 0, 1, 0) == 0)
+        assert(cons.intern(zeros, 0, 0, 1, 81) == 0)
+        assert(cons.intern(zeros, 0, 0, 1, 82) == nil)
+        assert(zeros.count == 1 and zeros.budget.left == -1)
+        local index = indexfactory.new({left = 6}, forced)
         local b = index.budget
         local other = forced and 2 or 65537
         assert(cons.intern(index, 0, 0, 1, 11) == 11 and b.left == 5)
@@ -286,7 +292,7 @@ local function buckets(d: source.Declaration): nil
         assert(ids[4] == other and ids[5] == 12 and ids[6] == 0)
         assert(index.count == 2)
         b.left = 2
-        assert(not pcall(cons.intern, index, 0, 0, other, 91))
+        assert(cons.intern(index, 0, 0, other, 91) == nil)
         assert(b.left == -1 and index.count == 2 and #ids == 6 and ids[5] == 12 and ids[6] == 0)
     end
     checkWide("arm64", graph)

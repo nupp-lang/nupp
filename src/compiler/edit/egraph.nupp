@@ -2,6 +2,7 @@
 -- An e-node names child classes. A union can make two parents congruent,
 -- so rebuild the hash-cons index before declaring a fixed point.
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.interning
 import compiler.edit.workbudget
 import compiler.edit.arithmetic
@@ -27,7 +28,14 @@ export type Graph = {
 }
 
 export function new(budget: workbudget.Budget, collide: boolean): Graph
-    return {nodes = {}, parents = {}, unique = cons.new(budget, collide), literals = {}, values = {}, changed = false}
+    return {
+        nodes = {},
+        parents = {},
+        unique = indexfactory.new(budget, collide),
+        literals = {},
+        values = {},
+        changed = false
+    }
 end
 
 export function root(g: Graph, id: integer): integer
@@ -39,10 +47,14 @@ export function root(g: Graph, id: integer): integer
     return id
 end
 
-local function merge(g: Graph, a: integer, b: integer): nil
-    a, b = root(g, a), root(g, b)
+local function merge(g: Graph, a: integer, candidate: integer?): boolean
+    if candidate == nil then
+        return false
+    end
+    local b = root(g, candidate)
+    a = root(g, a)
     if a == b then
-        return
+        return true
     end
     if a > b then
         a, b = b, a
@@ -54,16 +66,21 @@ local function merge(g: Graph, a: integer, b: integer): nil
     end
     g.parents[b] = a
     g.changed = true
+
+    return true
 end
 
-local function add(g: Graph, kind: integer, x: integer, y: integer): integer
+local function add(g: Graph, kind: integer, x: integer, y: integer): integer?
     local id = #g.nodes + 1
     local existing = cons.intern(g.unique, kind, x, y, id)
+    if existing == nil then
+        return nil
+    end
     if existing ~= id then
         return root(g, existing)
     end
     if id > MAX_NODES then
-        error("sharing budget", 0)
+        return nil
     end
     g.nodes[id] = {kind = kind, x = x, y = y}
     g.parents[id] = id
@@ -72,71 +89,80 @@ local function add(g: Graph, kind: integer, x: integer, y: integer): integer
     return id
 end
 
-export function input(g: Graph, value: integer): integer
+export function input(g: Graph, value: integer): integer?
     return add(g, INPUT, value, 0)
 end
 
 -- Literal payloads span all 64 bits. The packed key contains a local ID.
-export function literal(g: Graph, value: integer): integer
+export function literal(g: Graph, value: integer): integer?
     local prior = g.literals[value]
     if prior then
         return root(g, prior)
     end
     local id = add(g, LITERAL, #g.nodes + 1, 0)
+    if id == nil then
+        return nil
+    end
     g.literals[value], g.values[id] = id, value
 
     return id
 end
 
-export function apply(g: Graph, kind: integer, x: integer, y: integer): integer
+export function apply(g: Graph, kind: integer, x: integer, y: integer): integer?
     assert(kind >= arithmetic.ADD and kind <= arithmetic.MUL)
     return add(g, kind, root(g, x), root(g, y))
 end
 
-local function rewrite(g: Graph, id: integer, n: Node, high: integer): nil
+local function rewrite(g: Graph, id: integer, n: Node, high: integer): boolean
     local kind = n.kind
     local x, y = root(g, n.x), root(g, n.y)
     local a, b = g.values[x], g.values[y]
     if a ~= nil and b ~= nil then
         local value = task.compute(kind, a, b)
         if value ~= nil and value <= high and value >= -high - 1 then
-            merge(g, id, literal(g, value))
+            return merge(g, id, literal(g, value))
         end
-        return
+        return true
     end
-    if kind ~= arithmetic.SUB then
-        merge(g, id, apply(g, kind, y, x))
+    if kind ~= arithmetic.SUB and not merge(g, id, apply(g, kind, y, x)) then
+        return false
     end
     if kind == arithmetic.MUL then
         if b == 0 or a == 0 then
-            merge(g, id, literal(g, 0))
+            return merge(g, id, literal(g, 0))
         elseif b == 1 then
-            merge(g, id, x)
+            return merge(g, id, x)
         elseif b == 2 then
             -- Checked doubling and addition have exactly the same domain.
-            merge(g, id, apply(g, arithmetic.ADD, x, x))
+            return merge(g, id, apply(g, arithmetic.ADD, x, x))
         end
     elseif b == 0 then
-        merge(g, id, x)
+        return merge(g, id, x)
     elseif kind == arithmetic.SUB and x == y then
-        merge(g, id, literal(g, 0))
+        return merge(g, id, literal(g, 0))
     end
+
+    return true
 end
 
-local function rebuild(g: Graph): nil
-    g.unique = cons.new(g.unique.budget, g.unique.collide)
+local function rebuild(g: Graph): boolean
+    g.unique = indexfactory.new(g.unique.budget, g.unique.collide)
     for id, n in ipairs(g.nodes) do
         if n.kind > LITERAL then
             n.x, n.y = root(g, n.x), root(g, n.y)
         end
         local prior = cons.intern(g.unique, n.kind, n.x, n.y, id)
-        merge(g, id, prior)
+        if not merge(g, id, prior) then
+            return false
+        end
     end
+
+    return true
 end
 
 -- The native path uses signed 64-bit values. A narrower fold domain
 -- lets the exhaustive rule checks exercise both overflow boundaries.
-export function saturate(g: Graph, bits: integer?): nil
+export function saturate(g: Graph, bits: integer?): boolean
     local width = bits or 64
     assert(width >= 3 and width <= 64)
     local high = math.maxinteger >> (64 - width)
@@ -145,16 +171,20 @@ export function saturate(g: Graph, bits: integer?): nil
         for id = 1, #g.nodes do
             local n = g.nodes[id]
             if n.kind > LITERAL then
-                cons.charge(g.unique.budget)
-                rewrite(g, id, n, high)
+                if not cons.charge(g.unique.budget) or not rewrite(g, id, n, high) then
+                    return false
+                end
             end
         end
         -- A union during rebuilding may itself invalidate a parent key.
         -- Require an entire round with no changes, including the rebuild.
-        rebuild(g)
+        if not rebuild(g) then
+            return false
+        end
         if not g.changed then
-            return
+            return true
         end
     end
-    error("sharing budget", 0)
+
+    return false
 end

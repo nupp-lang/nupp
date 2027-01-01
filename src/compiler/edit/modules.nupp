@@ -50,7 +50,11 @@ end
 local function sameRecordProducers(a: Scope, b: Scope): boolean
     for name, layout in pairs(a.recordProducers) do
         local other = b.recordProducers[name]
-        if not other or other.key ~= layout.key or other.width ~= layout.width then
+        if not other
+            or other.key ~= layout.key
+            or other.width ~= layout.width
+            or (other.managed == nil) ~= (layout.managed == nil)
+        then
             return false
         end
     end
@@ -74,59 +78,6 @@ local function scope(): Scope
         recordProducers = {},
         generics = {}
     }
-end
-
--- Only a typed constant literal enters Scope.maps. The subset exposes
--- neither a map value nor a writable alias, so every lookup sees that
--- initializer. Preserve its order for both lowering and edit identity.
-local function lookup(d: source.Declaration, read: tokens.Statement, names: Scope): nil
-    local path, at = read.left.text, read.left.at
-    local map = names.maps[path]
-    if not map or not d.textInput or read.right.text ~= d.parameters[1] then
-        local expected = d.textResult and "Map<string, string>" or "Map<string, i64>"
-        tokens.reject(d.source, at, "expected a constant " .. expected .. " lookup")
-    end
-    if (map.stringValues == true) ~= (d.textResult == true) or not d.optionalResult then
-        local expected = map.stringValues and "a string?" or "an i64?"
-        tokens.reject(d.source, at, "map lookup requires " .. expected .. " result")
-    end
-    -- Bound expansion independently of the native target. The session
-    -- checks the final machine code against its actual slot.
-    local remaining: integer = 512
-    local parts = {map.stringValues and "string-map:" or "map:", path, ":"}
-    for i, key in ipairs(map.keys) do
-        local value = assert(map.values[key])
-        remaining -= #key
-        if map.stringValues then
-            remaining -= #value
-        end
-        if i > 32 or remaining < 0 then
-            local bytes = map.stringValues and "key and value bytes" or "key bytes"
-            tokens.reject(d.source, at, "map lookup exceeds 32 entries or 512 " .. bytes)
-        end
-        -- Length framing keeps NUL and delimiter bytes inside each string.
-        local encoded = map.stringValues and tostring(#value) .. ":" .. value or value
-        parts[#parts + 1] = tostring(#key) .. ":" .. key .. encoded .. ";"
-        local first = #d.body + 1
-        d.body[
-            first
-        ] = {
-            op = "==",
-            left = read.right,
-            right = {text = key, literal = key, at = at},
-            yes = first + 1,
-            no = first + 2,
-            arguments = {}
-        }
-        local hit: tokens.Token = {text = value, at = at}
-        if map.stringValues then
-            hit.text, hit.literal = path, value
-        end
-        d.body[first + 1] = {op = "return", left = hit, right = hit, yes = 0, no = 0, arguments = {}}
-    end
-    local miss: tokens.Token = {text = "nil", at = at}
-    d.body[#d.body + 1] = {op = "return", left = miss, right = miss, yes = 0, no = 0, arguments = {}}
-    d.inputs[#d.inputs + 1] = table.concat(parts)
 end
 
 -- Keep the parser's tokens for later bindings when imported constants change.
@@ -161,7 +112,7 @@ local function bind(
     local body = d.body
     d.body, d.actions = {}, {}
     if body[1] and body[1].op == "lookup" then
-        lookup(d, body[1], names)
+        constantbindings.lookup(d, body[1], names)
         return d
     end
     local parameters: {[string]: integer} = {}
@@ -181,6 +132,7 @@ local function bind(
     end
 
     local locals: {[string]: string} = {}
+    local ownedKeys: {[string]: string} = {}
 
     local function arrayParameter(name: string): boolean
         return (parameters[name] or 0) & mask ~= 0
@@ -314,6 +266,9 @@ local function bind(
     end
 
     local function bindStructItems(items: {tokens.StructItem}, at: integer): {tokens.StructItem}
+        if d.managedResult then
+            return items
+        end
         arguments.checkStructItems(d, items, at)
         local resolved: {tokens.StructItem} = {}
         for i, item in ipairs(items) do
@@ -389,15 +344,39 @@ local function bind(
         local result = names.arrayProducers[fn]
         local record = names.recordProducers[fn]
         if record then
+            local managed = record.managed
             if not action
                 or action.kind ~= "bind"
                 or action.scalar
                 or action.unpack
                 or action.scan
                 or action.byteView
-                or #action.args ~= 1
+                or #action.args ~= (managed and 2 or 1)
             then
                 tokens.reject(d.source, t.at, "expected an inferred local binding for the owned record")
+            end
+            if managed then
+                local child, flag = action.args[1], action.args[2]
+                if statements.arrayName(child) == nil
+                    or child.left.index
+                    or child.left.infix
+                    or child.left.widenByte
+                    or ownedKeys[child.left.text] ~= managed.key
+                then
+                    tokens.reject(
+                        d.source,
+                        child.left.at,
+                        "expected an owned child record of the constructor's nominal type"
+                    )
+                end
+                if flag.op ~= "" or flag.left.text ~= "true" and flag.left.text ~= "false" then
+                    tokens.reject(
+                        d.source,
+                        flag.left.at,
+                        "expected a boolean literal for the managed record constructor"
+                    )
+                end
+                action.managedResult, action.byteCall = managed, nil
             end
             action.kind, action.recordResult, action.recordSize = "arrayCall", record.key, record.width
             action.fields = record.fields
@@ -524,7 +503,7 @@ local function bind(
                         and j == 1
                         and callee
                         and not action.unpack
-                        and #actions[i].args == 1
+                        and (#actions[i].args == 1 or #actions[i].args == 5)
                         and arg.op == ""
                         and not arg.left.index
                         and not arg.left.infix
@@ -545,7 +524,7 @@ local function bind(
                         and borrowed[arg.left.text]
                     then
                         action.recordCall = true
-                    else
+                    elseif not action.managedResult then
                         arg.left = resolve(arg.left)
                     end
                     if arg.op ~= "" then
@@ -593,10 +572,15 @@ local function bind(
                         or action.decode and not miss and "presence"
                         or "value"
                     if action.recordResult then
-                        for _, member in ipairs(action.fields) do
-                            local field = action.key.text .. "." .. member
-                            locals[field] = "ownedField"
-                            added[#added + 1] = field
+                        ownedKeys[action.key.text] = action.recordResult
+                        local managed = action.managedResult
+                        local hidden = managed and (managed.arrays | managed.flags | (1 << (managed.child - 1))) or 0
+                        for i, member in ipairs(action.fields) do
+                            if hidden & (1 << (i - 1)) == 0 then
+                                local field = action.key.text .. "." .. member
+                                locals[field] = "ownedField"
+                                added[#added + 1] = field
+                            end
                         end
                     end
                     if ownedArray and action.byteArray or alias and bytes[action.args[1].left.text] then
@@ -611,7 +595,7 @@ local function bind(
         end
         if first > 1 then
             for _, key in ipairs(added) do
-                locals[key], bytes[key] = nil, nil
+                locals[key], bytes[key], ownedKeys[key] = nil, nil, nil
             end
         end
     end
@@ -738,7 +722,8 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
             local layout: constantbindings.RecordProducer = {
                 key = record,
                 width = assert(d.recordSize),
-                fields = assert(d.structFields)
+                fields = assert(d.structFields),
+                managed = d.managedResult
             }
             names.recordProducers[d.name] = layout
             if raw.public then

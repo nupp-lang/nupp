@@ -1,13 +1,17 @@
 -- Verify argument and result storage separately from SSA control flow. Field masks
 -- describe the full layout, even when a function borrows only a subset.
 import compiler.edit.arithmetic
+import compiler.edit.arrayabi
 import compiler.edit.bitwise
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.tokens
 
 export type Inputs = {
+    managedResult: tokens.Managed?,
+    ownedManaged: {[integer]: tokens.Managed}?,
     recordResult: string?,
     recordSize: integer?,
     resultOwner: integer?,
@@ -39,23 +43,49 @@ export type Inputs = {
     arrays: {integer}?
 }
 
+local function managedWidth(m: tokens.Managed, width: integer): integer
+    assert(m.child >= 1 and m.child <= width and m.key ~= "")
+    local child = 1 << (m.child - 1)
+    assert(m.arrays ~= 0 and m.maps & m.arrays == m.maps)
+    assert(m.flags ~= 0 and m.flags & m.arrays == 0)
+    assert((m.arrays | m.flags) >> width == 0 and (m.arrays | m.flags) & child == 0)
+    local total = width
+    for i = 1, width do
+        if m.arrays & (1 << (i - 1)) ~= 0 then
+            total += arrayabi.WORDS
+        end
+    end
+
+    return total
+end
+
 -- A record payload uses the allocator's word descriptor. The producer
 -- supplies its nominal key and is the only writer of the descriptor.
 export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[integer]: string}
     local keys = g.ownedRecords
     if not keys then
-        assert(not g.ownedWidths and not g.recordSizes)
+        assert(not g.ownedWidths and not g.recordSizes and not g.ownedManaged)
         return {}
     end
     local widths, sizes = assert(g.ownedWidths), assert(g.recordSizes)
     for owner, width in pairs(widths) do
         assert(keys[owner] and math.type(width) == "integer" and width >= 1 and width <= flow.MAX_FIELDS)
     end
+    local managed = g.ownedManaged or {}
+    for owner, layout in pairs(managed) do
+        managedWidth(layout, assert(widths[owner]))
+    end
     local arrays = assert(g.arrays)
     local producers: {[integer]: boolean} = {}
     for i, op in ipairs(b.operations) do
-        if op.kind == flow.RESULT_CALL then
+        if op.kind == flow.RESULT_CALL or op.kind == flow.MANAGED_CALL then
             local owner = b.numbers[i]
+            local layout = managed[owner]
+            if op.kind == flow.MANAGED_CALL then
+                assert(layout and not managed[op.x] and keys[op.x] == layout.key and producers[op.x])
+            else
+                assert(not layout)
+            end
             if keys[owner] then
                 assert(not producers[owner] and keys[owner] == assert(g.recordInputs)[b.names[i]])
                 assert(widths[owner] and widths[owner] == sizes[b.names[i]], "wrong owned record width")
@@ -75,6 +105,10 @@ export function ownedField(g: Inputs, b: rows.Body, at: integer, allocated: inte
     local owner, offset = b.operations[at].x, b.numbers[at]
     local key = assert(assert(g.ownedRecords)[owner])
     local width = assert(assert(g.ownedWidths)[owner])
+    local layout = g.ownedManaged and g.ownedManaged[owner]
+    if layout then
+        assert(offset + 1 ~= layout.child and (layout.flags | layout.arrays) & (1 << offset) == 0)
+    end
     assert(owner <= allocated and key == b.names[at], "wrong owned record layout")
     assert(math.type(offset) == "integer" and offset >= 0 and offset < width, "invalid owned field offset")
 end
@@ -84,10 +118,19 @@ end
 export function recordResult(g: Inputs, b: rows.Body): nil
     local key, width = assert(g.recordResult), assert(g.recordSize)
     assert(#key > 0 and math.type(width) == "integer" and width >= 1 and width <= flow.MAX_FIELDS)
-    assert(b.arity == 1 and b.types[1] == ir.I64 and #b.blocks == 1 and not g.recordWidths)
+    assert(#b.blocks == 1)
+    local managed = g.managedResult
+    local total = width
+    if managed then
+        total = managedWidth(managed, width)
+        assert(b.arity == 2 and g.boolMask == 2 and b.types[1] == ir.RECORD and b.types[2] == ir.BOOL)
+        assert(assert(g.recordKeys)[1] == managed.key and not g.recordArrays and not g.recordLinks)
+    else
+        assert(b.arity == 1 and b.types[1] == ir.I64 and not g.recordWidths)
+    end
     assert(g.arrayResult == "i64" and g.resultOwner == 1 and not g.aliasResult and #assert(g.arrays) == 1)
     local last = #b.operations
-    local first = last - width - 2
+    local first = last - total - 2
     assert(first >= 1 and b.operations[first].kind == flow.LIST and b.numbers[first] == 1)
     assert(b.operations[first].x == -1 and b.operations[first].y == -1)
     for i = 1, first - 1 do
@@ -95,6 +138,17 @@ export function recordResult(g: Inputs, b: rows.Body): nil
         assert(kind == ir.CONSTANT or kind >= arithmetic.ADD and kind <= arithmetic.MUL or bitwise.contains(kind))
     end
     for i = first + 1, last - 2 do
+        if managed then
+            local slot, value = i - first, b.operations[i].x
+            if slot == managed.child then
+                assert(value == 0)
+            elseif slot <= width and managed.flags & (1 << (slot - 1)) ~= 0 then
+                assert(value == 1)
+            else
+                assert(first == 2 and b.operations[1].kind == ir.CONSTANT and b.numbers[1] == 0)
+                assert(value == b.operations[1].result, "managed fields must start empty")
+            end
+        end
         assert(b.operations[i].kind == flow.PUSH and b.numbers[i] == 1, "expected a record field initializer")
     end
     assert(b.operations[last - 1].kind == flow.LENGTH and b.operations[last].kind == ir.RETURN)
@@ -203,12 +257,21 @@ export function verify(
     records(g, arity, suspended)
     local boolMask = g.boolMask or 0
     if boolMask ~= 0 then
-        assert(not g.span and not g.byteSpan and not g.arrays)
+        assert(not g.span and not g.byteSpan and (not g.arrays or g.managedResult))
         assert(not suspended and not g.optionalResult and not g.pairResult)
     end
+    local widths = g.recordWidths
     if g.boolResult then
-        assert(g.arrayParams and next(g.arrayParams) and not suspended and not g.byteSpan and not g.span)
+        if widths then
+            assert(arity == 1 and widths[1], "expected a unary record predicate")
+        else
+            assert(g.arrayParams and next(g.arrayParams))
+        end
+        assert(not suspended and not g.byteSpan and not g.span)
         assert(not g.arrayResult and not g.optionalResult and not g.pairResult and boolMask == 0)
+    end
+    if widths and g.optionalResult then
+        assert(arity == 5 and widths[1] and not widths[2], "expected a leading record and four integers")
     end
     if arity > 2 then
         assert(not suspended and not g.span)
@@ -218,7 +281,7 @@ export function verify(
         else
             assert(arity <= 4)
         end
-        assert(g.byteSpan or not g.optionalResult)
+        assert(g.byteSpan or widths or not g.optionalResult)
         if g.arrays and not g.byteSpan and not g.recordWidths then
             assert(
                 g.arrayParams and g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,

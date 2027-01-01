@@ -316,3 +316,58 @@ export function condition(
 
     return v, flip
 end
+
+export function constructor(
+    ctx: Context,
+    g: control.Graph,
+    s: Scope,
+    a: statements.Action,
+    at: integer,
+    leaves: ir.Signatures?,
+    recordInputs: {[string]: string}?,
+    locals: {[string]: integer}
+): producerlower.Operands
+    local target, record = assert(a.callee), assert(a.recordResult)
+    local expected = recordInputs and recordInputs[target.text]
+    local managed = a.managedResult
+    local signature = managed and control.MANAGED_RESULT or control.RECORD_RESULT
+    if not leaves or leaves[target.text] ~= signature or expected ~= record then
+        tokens.reject(ctx.text, target.at, "expected the nominal owned record producer")
+    end
+    recordlower.register(g, target.text, record)
+    if managed then
+        local child = assert(locals[a.args[1].left.text])
+        assert(assert(g.ownedRecords)[child] == managed.key)
+        local flag = a.args[2].left
+        local bit = readScalar(ctx, at, s, {text = flag.text == "true" and "1" or "0", at = flag.at})
+        return {kind = flow.MANAGED_CALL, x = child, y = bit, bytes = false}
+    end
+    local input = evaluate(ctx, at, s, a.args[1])
+
+    return {kind = flow.RESULT_CALL, x = input, y = -1, bytes = false}
+end
+
+export function publish(
+    ctx: Context,
+    g: control.Graph,
+    d: source.Declaration,
+    s: Scope,
+    items: {tokens.StructItem},
+    at: integer
+): nil
+    local fields = assert(d.structFields)
+    local words: {integer} = {}
+    if d.managedResult then
+        local zero = readScalar(ctx, at, s, {text = "0", at = at})
+        words = recordlower.initialWords(d.managedResult, #fields, zero)
+    else
+        local values: {[string]: integer} = {}
+        for _, item in ipairs(items) do
+            values[item.key.text] = read(ctx, at, s, item.value)
+        end
+        for i, field in ipairs(fields) do
+            words[i] = assert(values[field])
+        end
+    end
+    graphbuilder.publishRecord(g, d.source, #ctx.constants, words, at)
+end

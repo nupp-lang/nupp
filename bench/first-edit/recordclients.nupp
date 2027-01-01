@@ -38,6 +38,15 @@ export function run(target: native.Target): nil
     end
 
     check(revision, "_success", recordclients.TWICE, {0, 19}, report(-2, task.DONE, 0) .. report(17, task.DONE, 0))
+    check(revision, "_wide", recordclients.WIDE, {10}, report(12389, task.DONE, 0))
+    local apply = assert(edition.recordapply)
+    local overflow = arrayprobes.routedSite(
+        revision,
+        recordclients.WIDE,
+        recordclients.APPLY,
+        assert(apply:find("+=", 1, true)) - assert(apply:find("export function", 1, true)) + 1
+    )
+    check(revision, "_wide_overflow", recordclients.WIDE, {math.maxinteger - 4}, report(0, task.OVERFLOW, overflow))
     local program = assert(edition[recordcalls.PROVIDER])
     local routed = arrayprobes.routedSite(
         revision,

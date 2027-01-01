@@ -41,8 +41,10 @@ export type Function = {
     blocks: {{Instruction}}
 }
 
+-- Owned record calls use the same staged convention when wide.
+-- Their unary form has arity tag zero and no second SSA input.
 export function stagedCall(kind: integer): boolean
-    return kind == flow.SCALAR_CALL or kind == flow.WORD_PAIR_CALL
+    return kind == flow.SCALAR_CALL or kind == flow.WORD_PAIR_CALL or kind == flow.OWNED_RECORD_CALL
 end
 
 export function scalarCall(kind: integer): boolean
@@ -54,7 +56,10 @@ export function scalarCall(kind: integer): boolean
 end
 
 export function arrayProducer(kind: integer): boolean
-    return kind == flow.ARRAY_PRODUCER or kind == flow.WORD_PRODUCER or kind == flow.WORD_UPDATE
+    return kind == flow.ARRAY_PRODUCER
+        or kind == flow.WORD_PRODUCER
+        or kind == flow.WORD_UPDATE
+        or kind == flow.MANAGED_CALL
 end
 
 export function resultCall(kind: integer): boolean
@@ -188,11 +193,9 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if k == flow.OWNED_RECORD_CALL then
-                        ins.owner, ins.x = op.x, -1
-                    elseif k == flow.WORD_PAIR_CALL then
-                        -- Only the second input is SSA. Keep it tied to B
-                        -- just like a staged scalar call.
+                    if k == flow.OWNED_RECORD_CALL or k == flow.WORD_PAIR_CALL then
+                        -- Only the second input, when present, is SSA. Keep it tied to
+                        -- B just like a staged scalar call.
                         ins.owner, ins.x, ins.arity = op.x, -1, b.numbers[i]
                     elseif arrayTest(k) or forwardWords(k) then
                         -- Descriptors have owner slots. Only a scalar second
@@ -204,12 +207,12 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                             ins.x = op.y
                         end
                     elseif k == flow.BUFFER_CALL or arrayProducer(k) then
-                        -- Keep owner IDs out of SSA liveness. Only an update
-                        -- uses a scalar in the second argument register.
+                        -- Keep owner IDs out of SSA liveness. Updates and
+                        -- managed constructors take a scalar second input.
                         ins.secondOwner, ins.x, ins.y = op.x, -1, -1
                         if k == flow.WORD_PRODUCER then
                             ins.thirdOwner = op.y
-                        elseif k == flow.WORD_UPDATE then
+                        elseif k == flow.WORD_UPDATE or k == flow.MANAGED_CALL then
                             ins.x = op.y
                         end
                     elseif k == flow.DECODE then
@@ -364,6 +367,10 @@ export function listing(f: Function): string
             elseif ins.kind == flow.SCAN then
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
+            elseif ins.kind == flow.MANAGED_CALL then
+                s ..= "call.managed " .. ins.name .. "(owned" .. tostring(
+                    ins.secondOwner
+                ) .. ", " .. x .. ") -> owned" .. tostring(ins.owner)
             elseif resultCall(ins.kind) then
                 local input = arrayProducer(ins.kind) and "array" .. tostring(ins.secondOwner) or x
                 if ins.kind == flow.WORD_PRODUCER then
@@ -386,7 +393,8 @@ export function listing(f: Function): string
                     ins.arity
                 ) .. "(array" .. tostring(ins.owner) .. ", " .. y .. ")"
             elseif ins.kind == flow.OWNED_RECORD_CALL then
-                s ..= "call.record " .. ins.name .. "(owned" .. tostring(ins.owner) .. ")"
+                local extra = ins.arity == 5 and ", " .. y or ""
+                s ..= "call.record " .. ins.name .. "(owned" .. tostring(ins.owner) .. extra .. ")"
             elseif arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
                     or ins.kind == flow.VIEW and "view "

@@ -1,11 +1,10 @@
 import bench.realmodules
-import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.modules
-import compiler.edit.sourcegraph
+import tests.compiler.ir.mapgraphs
 import compiler.edit.workspace
 import tests.compiler.ir.recordcalls
 import tests.compiler.ir.recordresults
@@ -14,6 +13,8 @@ export const ROOT = "recordclients"
 export const TWICE = ROOT .. ".twice"
 export const BUMP = ROOT .. ".bump"
 export const OBSERVED = ROOT .. ".observed"
+export const WIDE = ROOT .. ".wide"
+export const APPLY = "recordapply.apply"
 export const PAIR = ROOT .. ".pair"
 export const MODEL = "recordfieldmodel"
 export const SWAPPED = "export record Pair second: i64 first: i64 end"
@@ -24,6 +25,7 @@ const CONSUME = recordcalls.CONSUME
 const IMPORT = [[import compiler.edit.budgetfactory
 import compiler.edit.workbudget
 import recordfieldfactory
+import recordapply
 ]]
 const CLIENT = IMPORT
     .. [[
@@ -48,6 +50,13 @@ export function observed(units: i64): i64
     return before - b.left
 end
 
+export function wide(units: i64): i64
+    local b = budgetfactory.new(units)
+    local first = recordapply.apply(b, 1, 2, 3, 4)
+    local second = recordapply.apply(b, first, 6, 7, 8)
+    return second + b.left
+end
+
 export function pair(units: i64): i64
     local p = recordfieldfactory.new(units)
     local old = p.second
@@ -59,6 +68,11 @@ end]]
 export function sources(): modules.Sources
     local edition = realmodules.capture(PRODUCER)
     edition[ROOT] = CLIENT
+    edition.recordapply = [[import compiler.edit.workbudget
+export function apply(b: workbudget.Budget, a: i64, c: i64, d: i64, e: i64): i64
+    b.left += e
+    return a * 100 + c * 10 + d
+end]]
     edition[MODEL] = "export record Pair first: i64 second: i64 end"
     edition[
         FACTORY
@@ -78,30 +92,6 @@ end
 
 local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
-end
-
-local function resolve(edition: modules.Sources): ({[string]: control.Graph}, ir.Signatures, {[string]: string})
-    local declarations = modules.resolve(ROOT, edition)
-    local leaves: ir.Signatures = {}
-    local records: {[string]: string} = {}
-    local graphs: {[string]: control.Graph} = {}
-    for _, d in ipairs(declarations) do
-        leaves[d.name] = callabi.classify(d)
-        if d.recordResult then
-            records[d.name] = assert(d.recordResult)
-        elseif d.name == CONSUME then
-            records[d.name] = assert(assert(d.recordKeys)[1])
-        end
-    end
-    assert(leaves[NEW] == control.RECORD_RESULT and leaves[CONSUME] == control.RECORD_CALL)
-    for slot, d in ipairs(declarations) do
-        local graph = sourcegraph.lower(d, leaves, nil, nil, records)
-        assert(graph.slot == slot)
-        control.verify(graph, leaves)
-        graphs[d.name] = graph
-    end
-
-    return graphs, leaves, records
 end
 
 local function fields(
@@ -158,7 +148,7 @@ local function fields(
     assert(recordresults.entry(edited, PAIR).key ~= before.key)
     local changed = table.clone(edition)
     changed[MODEL] = SWAPPED
-    local updated = resolve(changed)
+    local updated = mapgraphs.resolve(ROOT, changed, edited)
     local updatedPair = assert(updated[PAIR])
     local value, site = evaluator.evaluate(updatedPair, 19, 0, unreachable, nil, updated)
     assert(site == 0 and value == 1919)
@@ -178,8 +168,29 @@ export function adoption(): nil
     local edition = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local original = assert(workspace.refresh(work, edition))
-    local graphs, leaves, records = resolve(edition)
+    local graphs, leaves, records = mapgraphs.resolve(ROOT, edition, original)
+    assert(leaves[NEW] == control.RECORD_RESULT and leaves[CONSUME] == control.RECORD_CALL)
     fields(edition, work, graphs, leaves)
+    local wide = assert(graphs[WIDE])
+    local wideCalls: integer = 0
+    for i, op in ipairs(wide.body.operations) do
+        if op.kind == flow.OWNED_RECORD_CALL then
+            wideCalls += 1
+            assert(wide.body.names[i] == APPLY and wide.body.numbers[i] == 5)
+            local last = wide.body.operations[i - 1]
+            assert(last.kind == flow.CALL_INPUT and last.y == 5)
+            last.y = 4
+            assert(not pcall(control.verify, wide, leaves))
+            last.y = 5
+            wide.body.numbers[i] = 0
+            assert(not pcall(control.verify, wide, leaves))
+            wide.body.numbers[i] = 5
+        end
+    end
+    assert(wideCalls == 2)
+    control.verify(wide, leaves)
+    local result, offset = evaluator.evaluate(wide, 10, 0, unreachable, nil, graphs)
+    assert(result == 12389 and offset == 0)
     local caller = assert(graphs[TWICE])
     local callee = assert(graphs[CONSUME])
     local resultCalls: integer, borrowedCalls: integer = 0, 0

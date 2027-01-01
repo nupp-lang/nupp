@@ -3,6 +3,7 @@
 -- A load snapshots the field's current SSA value even through an alias.
 import compiler.edit.budgetfactory
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.workbudget
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -25,9 +26,9 @@ export type Plan = {
     data: {string}
 }
 
-local function build(b: rows.Body, collide: boolean, limit: integer): Plan
+local function build(b: rows.Body, collide: boolean, limit: integer): Plan?
     local budget: workbudget.Budget = budgetfactory.new(limits.budget(limit))
-    local tails, records = cons.new(budget, collide), cons.new(budget, collide)
+    local tails, records = indexfactory.new(budget, collide), indexfactory.new(budget, collide)
     local plan: Plan = {values = {}, owners = 0, tails = {}, heads = {}, exits = {}, data = {}}
     local fields: {[integer]: {[integer]: integer}} = {}
     local initialized: integer, ended: integer = 0, 0
@@ -35,7 +36,7 @@ local function build(b: rows.Body, collide: boolean, limit: integer): Plan
 
     -- Zero is the empty tail. Distinguish a sealed owner from an empty
     -- prefix. Only the head can still be under construction.
-    local function exit(i: integer, status: integer): nil
+    local function exit(i: integer, status: integer): boolean
         local head: integer = 0
         if status ~= task.WAITING then
             local drops = assert(lists[i])
@@ -45,6 +46,9 @@ local function build(b: rows.Body, collide: boolean, limit: integer): Plan
                 local partial = id < 0 and initialized or -1
                 local nextId = #plan.tails + 1
                 local node = cons.intern(tails, owner, partial + 1, head, nextId)
+                if node == nil then
+                    return false
+                end
                 if node == nextId then
                     local count = head == 0 and 0 or plan.tails[head].count
                     plan.tails[node] = {owner = owner, partial = partial, rest = head, count = count + 1}
@@ -65,14 +69,21 @@ local function build(b: rows.Body, collide: boolean, limit: integer): Plan
         end
         assert(count <= flow.MAX_VALUES and prefix <= flow.MAX_FIELDS)
         local index = cons.intern(records, status, count, prefix, #plan.data + 1)
+        if index == nil then
+            return false
+        end
         if index > #plan.data then
             plan.data[index] = string.char(status, count, prefix)
         end
         plan.exits[i] = index
+
+        return true
     end
 
     for i, op in ipairs(b.operations) do
-        cons.charge(budget)
+        if not cons.charge(budget) then
+            return nil
+        end
         local k, x, y = op.kind, op.x, op.y
         if k == flow.NEW or k == flow.LIST then
             fields[op.result] = {}
@@ -90,15 +101,21 @@ local function build(b: rows.Body, collide: boolean, limit: integer): Plan
         elseif k == flow.RELEASE then
             ended += 1
         elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
-            exit(i, task.OVERFLOW)
+            if not exit(i, task.OVERFLOW) then
+                return nil
+            end
         elseif k == flow.BOUNDS then
-            exit(i, task.BOUNDS)
+            if not exit(i, task.BOUNDS) then
+                return nil
+            end
         elseif k == flow.YIELD then
-            exit(i, task.CANCELLED)
+            if not exit(i, task.CANCELLED) then
+                return nil
+            end
             -- The caller already zeroed the counters. The common pause
             -- before any explicit release has no cleanup to decode.
-            if ended > 0 then
-                exit(0, task.WAITING)
+            if ended > 0 and not exit(0, task.WAITING) then
+                return nil
             end
         elseif k == 127 then
             -- All claims have ended on success. The native return
@@ -117,13 +134,6 @@ export function analyze(b: rows.Body, collide: boolean, limit: integer): Plan?
     if next(assert(b.widths)) == nil then
         return nil
     end
-    local ok, result = pcall(build, b, collide, limit)
-    if ok then
-        return result
-    end
-    if result ~= "sharing budget" then
-        error(result, 0)
-    end
 
-    return nil
+    return build(b, collide, limit)
 end

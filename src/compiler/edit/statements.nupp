@@ -38,6 +38,7 @@ export type Action = {
     ownedRecordCall: boolean?,
     recordResult: string?,
     recordSize: integer?,
+    managedResult: tokens.Managed?,
     byteView: boolean?,
     byteArray: boolean?,
     immutable: boolean?,
@@ -126,7 +127,7 @@ end
 
 local function callOperand(c: Cursor): Expression
     local booleans = c.booleans
-    if booleans and booleans[c.token.text] then
+    if c.token.text == "true" or c.token.text == "false" or booleans and booleans[c.token.text] then
         local flag = advance(c)
         if c.token.text ~= "," and c.token.text ~= ")" then
             reject(c.source, flag.at, "expected a direct boolean call argument")

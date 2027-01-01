@@ -1,0 +1,65 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.interncases
+import tests.compiler.ir.sharingresults
+
+local function report(value: integer, releases: integer): string
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(task.DONE) .. packedfields.wide(releases) .. packedfields.wide(0) .. packedfields.wide(0)
+end
+
+export function run(target: native.Target): nil
+    local work = workspace.open(sharingresults.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, sharingresults.sources()))
+    local path = ".nupp/sharingresults_" .. target
+
+    local charges: {macho.Probe} = {}
+    local expected = ""
+    for _, left in ipairs({-7, 0, 1, math.maxinteger}) do
+        charges[
+            #charges + 1
+        ] = {name = sharingresults.CHARGE, x = 0, y = 0, recordX = {left}, mode = "finish", report = true}
+        expected ..= report(left > 0 and 1 or 0, 0)
+    end
+    local image = link.update(path .. "_charge", revision, charges, nil)
+    link.verify(image)
+    arrayprobes.launch(image.path, expected)
+
+    for i, case in ipairs(interncases.cases()) do
+        local index = interncases.seed(case)
+        local query = case.query
+        local probe: macho.Probe = {
+            name = sharingresults.INTERN,
+            x = 0,
+            y = query.tag,
+            z = query.x,
+            w = query.y,
+            fifth = query.id,
+            recordX = {0, 0, index.count, index.collide and 1 or 0, 0},
+            childrenX = {[interncases.BUDGET] = {index.budget.left}},
+            arraysX = {[interncases.BUCKETS] = interncases.packed(index), [interncases.CELLS] = index.cells},
+            optionalResult = true,
+            mode = "finish",
+            report = true,
+            countFrees = true
+        }
+        image = link.update(path .. "_intern_" .. tostring(i), revision, {probe}, nil)
+        link.verify(image)
+        local present = case.left >= 0 and 1 or 0
+        arrayprobes.launch(image.path, report(case.result, case.releases) .. packedfields.wide(present))
+        if i == 1 then
+            probe.optionalResult = nil
+            assert(not pcall(link.update, path .. "_missing_optional", revision, {probe}, nil))
+        end
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

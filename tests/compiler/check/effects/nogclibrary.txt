@@ -4,6 +4,7 @@ compiler.edit.armfields indexed
 compiler.edit.armfields scaled
 compiler.edit.bitwise classify
 compiler.edit.bitwise contains
+compiler.edit.blockflow successors
 compiler.edit.bounds failure
 compiler.edit.branches armConditional
 compiler.edit.branches armTransfer
@@ -12,6 +13,7 @@ compiler.edit.branches x64Short
 compiler.edit.branches x64Transfer
 compiler.edit.callabi parameterMask
 compiler.edit.callabi wordPairArity
+compiler.edit.calleffects callsBytesPair
 compiler.edit.constantbindings sameMaps
 compiler.edit.control arrayPair
 compiler.edit.control bytesPair
@@ -54,6 +56,7 @@ compiler.edit.machine arrayTest
 compiler.edit.machine clobbers
 compiler.edit.machine forwardWords
 compiler.edit.machine frameRead
+compiler.edit.machine ownedField
 compiler.edit.machine resultCall
 compiler.edit.machine scalarCall
 compiler.edit.machine stagedCall
