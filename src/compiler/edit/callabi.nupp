@@ -6,6 +6,8 @@ import compiler.edit.control
 -- A scalar i64 call requires all three masks to be empty.
 export const RECORD_PREDICATE: integer = -41
 export const OPTIONAL_RECORD: integer = -42
+-- Distinct from an offset reader or a decoder borrowing Array<u8>.
+export const SPAN_WORDS: integer = -49
 export const FIRST_BYTE_ARRAY: integer = 1 | (1 << 4)
 export const BUFFER_ARRAYS: integer = FIRST_BYTE_ARRAY | 2
 
@@ -24,7 +26,32 @@ export function wordPairArity(signature: integer?): integer?
 end
 
 export function classify(d: source.Declaration): (integer, boolean)
+    if d.byteSpan and d.arrayMask == 3 and not d.byteMask then
+        assert(not d.arrayResult and not d.suspended)
+        if #d.parameters == 3 and d.pairResult and d.optionalResult then
+            return control.WORD_DESTINATION_PAIR, true
+        end
+        if #d.parameters == 2
+            and not d.optionalResult
+            and not d.pairResult
+            and not d.boolResult
+            and not d.nilResult
+        then
+            return control.SPAN_WRITE, true
+        end
+        return SPAN_WORDS, true
+    end
+    if d.textReader then
+        assert(d.byteSpan and not d.arrayResult and #d.parameters <= 3)
+        return control.TEXT_READER, true
+    end
     if d.textSlice then
+        if not d.optionalResult and #d.parameters == 3 then
+            return control.TEXT_RANGE, true
+        end
+        if not d.optionalResult and #d.parameters == 1 then
+            return control.TEXT_UNARY, true
+        end
         return d.optionalResult and control.OPTIONAL_TEXT_SLICE or control.TEXT_SLICE, true
     end
     if d.byteSpan and d.boolResult then
@@ -112,7 +139,8 @@ export function classify(d: source.Declaration): (integer, boolean)
     local wideRecord = keys
         and keys[1]
         and not keys[2]
-        and arity == 5
+        and arity >= 2
+        and arity <= 5
         and mask == 0
         and not d.suspended
         and not d.arrayResult
@@ -121,7 +149,7 @@ export function classify(d: source.Declaration): (integer, boolean)
         and not d.optionalResult
         and not d.boolResult
         and not d.textResult
-    local signature = wideRecord and control.WIDE_RECORD_CALL
+    local signature = wideRecord and control.recordHelper(arity)
         or record and control.RECORD_CALL
         or d.structResult and control.STRUCT_PAIR
         or predicate and (mask == 1 and control.WORD_TEST or control.SET_TEST)

@@ -9,11 +9,8 @@ export function append(output: {integer}, n: integer): integer
 end
 
 export function words(output: {integer}, fields: {integer}): integer
-    local i: integer = 0
-    while i < #fields do
-        local n = fields[i + 1]
+    for _, n in ipairs(fields) do
         local _ = append(output, n)
-        i += 1
     end
 
     return #output

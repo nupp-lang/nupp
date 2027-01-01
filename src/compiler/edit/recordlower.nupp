@@ -3,6 +3,7 @@ import compiler.edit.arrayabi
 import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.graphbuilder
+import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.rows
 import compiler.edit.source
@@ -108,7 +109,9 @@ export function input(
 
     local keys, params = assert(d.recordKeys), g.arrayParams
     for owner in pairs(g.arrayFields or {}) do
-        if keys[assert(assert(params)[owner])] == actual then
+        if keys[assert(assert(params)[owner])] == actual
+            and (link or not graphinputs.stableDescriptors(g, parameter))
+        then
             tokens.reject(d.source, argument.at, "cannot call through a record with a live borrowed array field")
         end
     end

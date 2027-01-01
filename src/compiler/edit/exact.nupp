@@ -43,6 +43,18 @@ export function decimal(text: string, token: tokens.Token): string
     return value == "" and "0" or (negative and "-" or "") .. value
 end
 
+-- Multiply the current decimal magnitude by the radix and add a digit.
+local function accumulate(text: string, at: integer, digits: {integer}, radix: integer, carry: integer): nil
+    for j = 1, #digits do
+        local n = digits[j] * radix + carry
+        digits[j], carry = n % 10, n // 10
+    end
+    while carry > 0 do
+        digits[#digits + 1], carry = carry % 10, carry // 10
+    end
+    check(text, at, #digits)
+end
+
 export function hex(text: string, token: tokens.Token): string
     local prefix = digitspan.hexPrefix(token.text, 0)
     local first = digitspan.hex(token.text, prefix)
@@ -51,15 +63,7 @@ export function hex(text: string, token: tokens.Token): string
     end
     local digits: {integer} = {}
     for i = first + 1, #token.text do
-        local carry = literals.digit(assert(token.text:byte(i)))
-        for j = 1, #digits do
-            local n = digits[j] * 16 + carry
-            digits[j], carry = n % 10, n // 10
-        end
-        while carry > 0 do
-            digits[#digits + 1], carry = carry % 10, carry // 10
-        end
-        check(text, token.at, #digits)
+        accumulate(text, token.at, digits, 16, literals.digit(assert(token.text:byte(i))))
     end
 
     return format(text, token.at, digits, false)
@@ -107,4 +111,126 @@ export function compute(text: string, op: tokens.Token, left: string, right: str
     end
 
     return format(text, op.at, digits, negative)
+end
+
+-- A 256-digit decimal integer needs at most 851 magnitude bits.
+-- Use 24-bit limbs and one sign limb. Multiplying a limb by ten
+-- or shifting it by at most 23 bits stays inside signed i64.
+const BITS = 24
+const RADIX = 16777216
+const MASK = 16777215
+const MAX_BITS = 851
+
+local function negate(words: {integer}): nil
+    local carry: integer = 1
+    for i, word in ipairs(words) do
+        local nextWord = (word ~ MASK) + carry
+        words[i], carry = nextWord & MASK, nextWord >> BITS
+    end
+end
+
+local function binary(value: string): {integer}
+    local negative = value:sub(1, 1) == "-"
+    local words: {integer} = {}
+    for i = negative and 2 or 1, #value do
+        local carry = assert(value:byte(i)) - ZERO
+        for j, word in ipairs(words) do
+            local n = word * 10 + carry
+            words[j], carry = n & MASK, n >> BITS
+        end
+        if carry > 0 then
+            words[#words + 1] = carry
+        end
+    end
+    words[#words + 1] = 0
+    if negative then
+        negate(words)
+    end
+
+    return words
+end
+
+local function decimalWords(text: string, at: integer, words: {integer}): string
+    local negative = words[#words] == MASK
+    if negative then
+        negate(words)
+    end
+    local digits: {integer} = {}
+    for i = #words, 1, -1 do
+        accumulate(text, at, digits, RADIX, words[i])
+    end
+
+    return format(text, at, digits, negative)
+end
+
+local function shift(text: string, op: tokens.Token, left: string, right: string): string
+    local amount = literals.integer(right)
+    if right:sub(1, 1) == "-" then
+        tokens.reject(text, op.at, "negative constant shift count")
+    end
+    if left == "0" or amount == 0 then
+        return left
+    end
+    local down = op.text == ">>"
+    if down and left:sub(1, 1) == "-" then
+        -- A logical shift needs a width for the leading zero bits.
+        local signed = literals.integer(left)
+        if not signed then
+            tokens.reject(text, op.at, "logical right shift of a negative constant requires an i64 operand")
+        end
+        if not amount or amount >= 64 then
+            return "0"
+        end
+        return tostring(assert(signed) >> assert(amount))
+    end
+    if not amount or amount >= MAX_BITS then
+        if down then
+            return "0"
+        end
+        tokens.reject(text, op.at, "constant exceeds 256 decimal digits")
+    end
+    local distance = assert(amount)
+    local skip, rest = distance // BITS, distance % BITS
+    local words = binary(left)
+    local out: {integer} = {}
+    if down then
+        for i = skip + 1, #words do
+            local nextWord = words[i + 1] or 0
+            out[#out + 1] = ((words[i] >> rest) | (nextWord << (BITS - rest))) & MASK
+        end
+        out[#out + 1] = 0
+    else
+        for i = 1, skip do
+            out[i] = 0
+        end
+        local carry: integer = 0
+        for _, word in ipairs(words) do
+            local n = (word << rest) | carry
+            out[#out + 1], carry = n & MASK, n >> BITS
+        end
+        out[#out + 1] = words[#words]
+    end
+
+    return decimalWords(text, op.at, out)
+end
+
+export function bits(text: string, op: tokens.Token, left: string, right: string): string
+    if op.text == "<<" or op.text == ">>" then
+        return shift(text, op, left, right)
+    end
+    local a, b = binary(left), binary(right)
+    local out: {integer} = {}
+    for i = 1, math.max(#a, #b) do
+        local x, y = a[i] or a[#a], b[i] or b[#b]
+        if op.text == "&" then
+            out[i] = x & y
+        elseif op.text == "|" then
+            out[i] = x | y
+        else
+            assert(op.text == "~")
+            out[i] = x ~ y
+        end
+    end
+
+    return decimalWords(text, op.at, out)
 end

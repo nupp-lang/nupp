@@ -49,6 +49,7 @@ export function start(d: source.Declaration): (control.Graph, integer)
         digest = d.digest,
         byteSpan = d.byteSpan,
         textSlice = d.textSlice,
+        textReader = d.textReader,
         byteMask = d.byteMask,
         boolMask = d.boolMask,
         boolResult = d.boolResult,

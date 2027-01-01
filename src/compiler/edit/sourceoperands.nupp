@@ -22,6 +22,7 @@ export type Context = {
     body: rows.Body,
     text: string,
     byteSpan: boolean?,
+    textOwners: {[integer]: boolean},
     recordFields: {[string]: source.RecordField}?,
     ownedFields: {[string]: recordlower.OwnedField},
     booleans: {[string]: integer},
@@ -148,6 +149,9 @@ end
 export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
     local sub = assert(t.index)
     local owner = array(ctx, s, sub.path, t.at)
+    if ctx.textOwners[owner] then
+        tokens.reject(ctx.text, t.at, "expected a byte span for indexing a string")
+    end
     local index = readScalar(ctx, origin, s, {text = sub.left.text, at = sub.left.at})
     local right = sub.right
     if right then

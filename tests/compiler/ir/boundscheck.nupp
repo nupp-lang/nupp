@@ -8,12 +8,19 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
 
-local type State = bounds.State
+local type Values = {[integer]: integer}
+local type State = {
+    lo: Values,
+    hi: Values,
+    length: Values,
+    below: Values,
+    margins: {[integer]: Values}
+}
 const MIN = math.mininteger
 const MAX = math.maxinteger
 
 local function empty(): State
-    return {lo = {}, hi = {}, length = {}, below = {}}
+    return {lo = {}, hi = {}, length = {}, below = {}, margins = {}}
 end
 
 local function copy(s: State): State
@@ -30,6 +37,9 @@ local function copy(s: State): State
     for v, owners in pairs(s.below) do
         out.below[v] = owners
     end
+    for v, margins in pairs(s.margins) do
+        out.margins[v] = table.clone(margins)
+    end
 
     return out
 end
@@ -40,6 +50,7 @@ end
 
 local function forget(s: State, v: integer): nil
     s.lo[v], s.hi[v], s.length[v], s.below[v] = nil, nil, nil, nil
+    s.margins[v] = nil
 end
 
 local function setRange(s: State, v: integer, lo: integer, hi: integer): nil
@@ -59,6 +70,14 @@ local function recordBelow(s: State, index: integer, owner: integer): nil
     s.below[index] = (s.below[index] or 0) | ownerBit(owner)
 end
 
+-- The checker can keep several independent claims for an index. It
+-- need only imply the one the production analysis chooses to retain.
+local function recordMargin(s: State, v: integer, owner: integer, distance: integer): nil
+    local margins = s.margins[v] or {}
+    margins[owner] = math.max(margins[owner] or 0, distance)
+    s.margins[v] = margins
+end
+
 local function invalidate(s: State, owner: integer, monotone: boolean, grows: boolean): nil
     local bit = ownerBit(owner)
     for v, array in pairs(s.length) do
@@ -68,6 +87,9 @@ local function invalidate(s: State, owner: integer, monotone: boolean, grows: bo
                 recordBelow(s, v, owner)
             end
         end
+    end
+    for _, margins in pairs(s.margins) do
+        margins[owner] = nil
     end
     if not monotone then
         for v, owners in pairs(s.below) do
@@ -155,6 +177,9 @@ local function compare(s: State, name: string, x: integer, y: integer): nil
     elseif name == "ge" then
         constrain(s, x, yl, MAX)
         constrain(s, y, MIN, xh)
+        for owner, distance in pairs(s.margins[x] or {}) do
+            recordMargin(s, y, owner, distance)
+        end
     elseif name == "eq" then
         constrain(s, x, yl, yh)
         constrain(s, y, xl, xh)
@@ -165,7 +190,7 @@ local function compare(s: State, name: string, x: integer, y: integer): nil
     reflectLength(s, y)
 end
 
-local function imply(actual: State, claimed: State, block: integer): nil
+local function imply(actual: State, claimed: bounds.State, block: integer): nil
     for v, n in pairs(claimed.lo) do
         local lo = range(actual, v)
         assert(lo >= n, "unproved lower bound at block " .. tostring(block))
@@ -179,6 +204,13 @@ local function imply(actual: State, claimed: State, block: integer): nil
     end
     for v, mask in pairs(claimed.below) do
         assert((actual.below[v] or 0) & mask == mask, "unproved length relation at block " .. tostring(block))
+    end
+    for v, margin in pairs(claimed.margins) do
+        local owners = actual.margins[v] or {}
+        assert(
+            margin.distance > 0 and (owners[margin.owner] or 0) >= margin.distance,
+            "unproved distance below length at block " .. tostring(block)
+        )
     end
 end
 
@@ -201,7 +233,11 @@ local function checkRemoval(
     local sizeLo = range(s, size)
     assert(proof.minimumLength <= sizeLo)
     if proof.relational then
-        assert((s.below[index] or 0) & ownerBit(owner) ~= 0, "unproved index-to-length relation")
+        local margins = s.margins[index] or {}
+        assert(
+            (s.below[index] or 0) & ownerBit(owner) ~= 0 or (margins[owner] or 0) > 0,
+            "unproved index-to-length relation"
+        )
     else
         assert(proof.upper < proof.minimumLength, "unproved index below minimum length")
     end
@@ -239,6 +275,13 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local owner = s.length[x]
             if owner then
                 recordBelow(s, v, owner)
+                recordMargin(s, v, owner, yl)
+            end
+        elseif not subtract and yh >= 0 then
+            for owner, distance in pairs(s.margins[x] or {}) do
+                if distance > yh then
+                    recordMargin(s, v, owner, distance - yh)
+                end
             end
         end
     elseif k == flow.LIST or k == flow.ARGARRAY then
@@ -250,10 +293,11 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local n = assert(g.arrays)[owner]
             setRange(s, -owner, n, n)
         end
-    elseif k == flow.DECODE then
+    elseif k == flow.DECODE or k == flow.SPAN_WRITE then
         invalidate(s, y, false, false)
         setRange(s, -y, 0, maxLength(g, y))
     elseif k == flow.ARRAY_PRODUCER
+        or flow.spanProducer(k)
         or k == flow.RESULT_CALL
         or k == flow.MANAGED_CALL
         or k == flow.WORD_PRODUCER
@@ -265,7 +309,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local second = k == flow.WORD_PRODUCER
             local alias = (params[x] or second and params[y]) and params[owner] and not (g.byteSpan and owner == 1)
             if owner == result
-                or k ~= flow.RESULT_CALL and k ~= flow.MANAGED_CALL and (owner == x or second and owner == y or alias)
+                or (k == flow.ARRAY_PRODUCER or flow.wordProducer(k)) and (owner == x or second and owner == y or alias)
             then
                 invalidate(s, owner, false, false)
                 setRange(s, -owner, 0, maxLength(g, owner))
@@ -287,7 +331,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
         or k == flow.WORD_PAIR_CALL
         or k == flow.RECORD_CALL
         or k == flow.OWNED_RECORD_CALL
-        or k == flow.SCALAR_CALL and b.numbers[at] == 5
+        or k == flow.SCALAR_CALL and b.types[op.x + 1] == ir.RECORD
         or k == flow.BYTE_CALL
         or k == flow.BUFFER_CALL
         or k == flow.WORD_TEST
@@ -315,7 +359,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
     end
 end
 
-local function checkEdge(g: control.Graph, entries: {State}, before: State, at: integer, n: integer): nil
+local function checkEdge(g: control.Graph, entries: {bounds.State}, before: State, at: integer, n: integer): nil
     local b = g.body
     local op = b.operations[at]
     local out = copy(before)
@@ -342,6 +386,12 @@ local function checkEdge(g: control.Graph, entries: {State}, before: State, at: 
             passed.length[param] = owner
         end
         passed.below[param] = out.below[arg] or 0
+        local margins = out.margins[arg]
+        if margins then
+            passed.margins[param] = table.clone(margins)
+        else
+            passed.margins[param] = nil
+        end
     end
     imply(passed, entries[target], target)
 end
@@ -353,21 +403,28 @@ export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Sign
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
         elseif op.kind == flow.RECORD_CALL or op.kind == flow.OWNED_RECORD_CALL then
-            leaves[b.names[at]] = control.RECORD_CALL
+            leaves[b.names[at]] = op.kind == flow.OWNED_RECORD_CALL
+                and b.numbers[at] > 0
+                and control.recordHelper(b.numbers[at])
+                or control.RECORD_CALL
         elseif op.kind == flow.WORD_PAIR_CALL then
             leaves[b.names[at]] = b.numbers[at] == 3 and control.WORD_PAIR_THREE or control.WORD_PAIR_FOUR
         elseif op.kind == flow.SCALAR_CALL then
-            leaves[b.names[at]] = b.numbers[at] == 5 and control.WIDE_RECORD_CALL or b.numbers[at]
+            leaves[b.names[at]] = b.types[op.x + 1] == ir.RECORD and control.recordHelper(b.numbers[at])
+                or b.numbers[at]
         elseif op.kind == flow.WORD_PRODUCER or op.kind == flow.FORWARD_WORDS then
             leaves[b.names[at]] = control.WORD_PRODUCER
         elseif op.kind == flow.WORD_UPDATE or op.kind == flow.FORWARD_UPDATE then
             leaves[b.names[at]] = control.WORD_UPDATE
-        elseif op.kind == flow.ARRAY_PRODUCER or op.kind == flow.RESULT_CALL then
+        elseif op.kind == flow.ARRAY_PRODUCER or flow.spanProducer(op.kind) or op.kind == flow.RESULT_CALL then
             leaves[b.names[at]] = assert(assert(signatures)[b.names[at]])
         elseif op.kind == flow.FORWARD_BYTES then
             leaves[b.names[at]] = control.OPTIONAL_BYTES
+        elseif op.kind == flow.SPAN_WRITE then
+            leaves[b.names[at]] = control.SPAN_WRITE
         elseif op.kind == flow.DECODE then
-            leaves[b.names[at]] = control.DECODE
+            leaves[b.names[at]] = g.byteArrays and g.byteArrays[op.y] and control.DECODE
+                or control.WORD_DESTINATION_PAIR
         elseif op.kind == flow.WORD_TEST then
             leaves[b.names[at]] = control.WORD_TEST
         elseif op.kind == flow.SET_TEST then
@@ -405,7 +462,17 @@ export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Sign
     assert(not g.waits and #facts.entries == #b.blocks)
     imply(empty(), facts.entries[1], 1)
     for id, block in ipairs(b.blocks) do
-        local s = copy(facts.entries[id])
+        local entry = facts.entries[id]
+        local s: State = {
+            lo = table.clone(entry.lo),
+            hi = table.clone(entry.hi),
+            length = table.clone(entry.length),
+            below = table.clone(entry.below),
+            margins = {}
+        }
+        for v, margin in pairs(entry.margins) do
+            recordMargin(s, v, margin.owner, margin.distance)
+        end
         local last = block.first + block.count
         for at = block.first + 1, last do
             operate(s, g, facts, at)

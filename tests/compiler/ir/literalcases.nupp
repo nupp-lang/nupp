@@ -190,7 +190,51 @@ end]]
     assert(invalid.status == task.BOUNDS)
 end
 
+local function masks(): nil
+    local program = [[
+const MASK = 1 << 40
+const LARGE = 1 << 128
+const HIGH = LARGE | MASK
+export const FIRST_BYTE_ARRAY: i64 = 1 | (1 << 4)
+export const BUFFER_ARRAYS: i64 = FIRST_BYTE_ARRAY | 2
+export const BIT: i64 = HIGH & MASK
+export const REST: i64 = (HIGH ~ MASK) >> 128
+export const NEG: i64 = (-LARGE | 17) + LARGE
+export const SIGN: i64 = (-1 >> 1)
+export const ORDER: i64 = 1 | 3 ~ 7 & 1 << 1 + 1 * 2
+export const CHAIN: i64 = 24 >> 2 >> 1
+export const FRACTION: i64 = ((1 << 850) - 1) >> 849
+export const FAR: i64 = 1 >> LARGE
+export const EMPTY: i64 = 0 << LARGE
+]]
+    local staged = modules.stage("mask", {mask = program}, {})
+    local values = assert(staged.units.mask).public.constants
+    assert(values.FIRST_BYTE_ARRAY == "17" and values.BUFFER_ARRAYS == "19")
+    assert(values.BIT == "1099511627776" and values.REST == "1")
+    assert(values.NEG == "17" and values.SIGN == tostring(math.maxinteger))
+    assert(values.ORDER == "3" and values.CHAIN == "3" and values.FRACTION == "1")
+    assert(values.FAR == "0" and values.EMPTY == "0")
+    for _, expression in ipairs({"1 << 63", "1 << -1", "1 >> -1", "1 << 851", "1 << (1 << 100)"}) do
+        local text = "const X: i64 = " .. expression
+        local ok, problem = pcall(modules.resolve, "bad", {bad = text})
+        assert(not ok and tostring(problem):match("^1:18: "), expression)
+    end
+
+    local root = "import flags export function load(x: i64): i64 return flags.MASK end"
+    local w = workspace.open("client", "arm64", 1)
+    local original = "export const MASK: i64 = 1 << 40"
+    local cold = assert(workspace.refresh(w, {client = root, flags = original}))
+    local edited = assert(workspace.edit(w, "flags", "export const MASK: i64 = 1 << 41"))
+    assert(edited.entries[1].key ~= cold.entries[1].key)
+    assert(not pcall(workspace.edit, w, "flags", "export const MASK: i64 = 1 << 63"))
+    assert(w.current == edited)
+    local undo = assert(workspace.edit(w, "flags", original))
+    assert(#undo.checked == 0 and undo.entries[1].key == cold.entries[1].key)
+    workspace.close(w)
+end
+
 export function arithmetic(): nil
+    masks()
     local files: modules.Sources = {
         flow = "export const MAX_VALUES: i64 = 32 export const MAX_FIELDS: i64 = 24",
         frame = [[import flow

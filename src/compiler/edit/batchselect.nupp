@@ -12,6 +12,11 @@ export type Work = {
 const MIN_PARALLEL = 256
 const MAX_BATCH = 128
 
+-- Below this threshold even an entirely cold batch runs in the caller.
+export function canDispatch(workers: integer, count: integer): boolean
+    return workers > 1 and count >= MIN_PARALLEL
+end
+
 -- Handles borrow their scope. Keep at most three on the call stack and
 -- let the caller handle the last range. Await order cannot affect slots.
 local function dispatch(work: {Work}, results: {selection.Result}, first: integer, last: integer, workers: integer): nil
@@ -59,7 +64,7 @@ export function schedule(work: {Work}, workers: integer, checkpoint: (function()
     local window = workers * MAX_BATCH
     for first = 1, #work, window do
         local last = math.min(#work, first + window - 1)
-        if workers > 1 and last - first + 1 >= MIN_PARALLEL and worthDispatch(work, first, last) then
+        if canDispatch(workers, last - first + 1) and worthDispatch(work, first, last) then
             dispatch(work, results, first, last, workers)
             tasks += workers - 1
             if checkpoint then

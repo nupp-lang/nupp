@@ -14,6 +14,8 @@ import compiler.edit.session
 import compiler.edit.sourcegraph
 import compiler.edit.task
 import compiler.edit.workspace
+import tests.compiler.ir.branchcases
+import tests.compiler.ir.registercases
 
 const ROOT = "compiler.edit.branches"
 const ENTRY = "driver.transfer"
@@ -22,20 +24,37 @@ local function noCall(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
+local function result(name: string, distance: integer, field: integer, size: integer?): macho.Probe
+    return {
+        name = name,
+        x = distance,
+        y = field,
+        mode = "finish",
+        report = true,
+        arrayResult = "bytes",
+        countFrees = true,
+        reportSize = size
+    }
+end
+
+local function report(bytes_: string): string
+    local first = assert(bytes_:byte(1))
+    return arrayprobes.record(#bytes_, task.DONE, 0, 1) .. packedfields.wide(first) .. seedpad.pad(bytes_, 8)
+end
+
 local function boundaries(path: string, r: session.Revision, files: modules.Sources): nil
     local graphs: {[string]: control.Graph} = {}
-    for _, d in ipairs(modules.resolve("driver", files)) do
-        if d.name == ENTRY then
-            continue
+    for _, root in ipairs({ROOT, "compiler.edit.armfields"}) do
+        for _, d in ipairs(modules.resolve(root, files)) do
+            local graph = sourcegraph.lower(d)
+            control.verify(graph, {})
+            graphs[d.name] = graph
         end
-        local graph = sourcegraph.lower(d)
-        control.verify(graph, {})
-        graphs[d.name] = graph
     end
     local probes: {macho.Probe} = {}
     local expected = ""
 
-    local function check(fn: string, distance: integer, field: integer, instruction: integer?): nil
+    local function check(fn: string, distance: integer, field: integer, instruction: integer?): integer
         local name = (fn == "scaled" or fn == "indexed") and "compiler.edit.armfields." .. fn or ROOT .. "." .. fn
         local value, site = evaluator.evaluate(assert(graphs[name]), distance, field, noCall)
         if instruction ~= nil then
@@ -45,7 +64,9 @@ local function boundaries(path: string, r: session.Revision, files: modules.Sour
             assert(session.failure(r, name, site):find("assertion failed", 1, true))
         end
         expected ..= arrayprobes.record(value, site == 0 and task.DONE or task.ASSERTION, site)
-        probes[#probes + 1] = {name = name, x = distance, y = field, mode = "finish", report = true}
+        probes[#probes + 1] = {name = name, x = distance, y = field, mode = "finish", report = true, countFrees = true}
+
+        return site
     end
 
     local function run(group: string): nil
@@ -65,42 +86,44 @@ local function boundaries(path: string, r: session.Revision, files: modules.Sour
     check("indexed", 0, -1)
     run("_offsets")
 
-    check("armTransfer", -134217728, 0, 0x16000000)
-    check("armTransfer", 134217724, 1, 0x95ffffff)
-    check("armTransfer", -134217732, 0)
-    check("armTransfer", 134217728, 1)
-    check("armTransfer", -2, 0)
-    run("_b")
-    check("armConditional", -1048576, 1, 0x54800001)
-    check("armConditional", 1048572, 0, 0x547fffe0)
-    check("armConditional", -1048580, 0)
-    check("armConditional", 1048576, 1)
-    check("armConditional", 3, 0)
-    run("_cond")
+    for i, case in ipairs(registercases.cases()) do
+        local name = registercases.ROOT .. "." .. case.name
+        probes[#probes + 1] = result(name, case.x, case.y, #case.bytes_)
+        expected ..= report(case.bytes_)
+        if #probes == 2 then
+            run("_register_" .. tostring(i))
+        end
+    end
+    if #probes > 0 then
+        run("_register_last")
+    end
 
-    -- x64 displacements start at the end of each instruction.
-    check("x64Transfer", -2147483643, 0, 0x80000000e9)
-    check("x64Transfer", 2147483652, 1, 0x7fffffffe8)
-    check("x64Transfer", -2147483644, 1)
-    check("x64Transfer", 2147483653, 0)
-    check("x64Conditional", -2147483642, 5, 0x80000000850f)
-    check("x64Conditional", 2147483653, 4, 0x7fffffff840f)
-    check("x64Conditional", -2147483643, 5)
-    check("x64Conditional", 2147483654, 4)
-    run("_near")
-    check("x64Short", -126, 0xeb, 0x80eb)
-    check("x64Short", 129, 0x75, 0x7f75)
-    check("x64Short", -127, 0xeb)
-    check("x64Short", 130, 0x75)
-    run("_short")
+    for i, case in ipairs(branchcases.cases()) do
+        local name = branchcases.ROOT .. "." .. case.name
+        local site = check(case.name, case.distance, case.field, case.instruction)
+        local width: integer? = nil
+        local row = ""
+        if case.instruction then
+            local bytes_ = branchcases.expected(case)
+            width, row = #bytes_, report(bytes_)
+        else
+            local routed = arrayprobes.routedSite(r, name, ROOT .. "." .. case.name, site)
+            row = arrayprobes.record(0, task.ASSERTION, routed) .. packedfields.wide(0)
+        end
+        probes = {result(name, case.distance, case.field, width), probes[1]}
+        expected = row .. expected
+        run("_instruction_" .. tostring(i))
+    end
 end
 
 local function build(target: native.Target): nil
     local path = ".nupp/selfhost_" .. target
-    local files = realmodules.capture(ROOT)
+    local files = realmodules.capture(branchcases.ROOT)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"
-    files["compiler.edit.armfields"] = realmodules.read("compiler.edit.armfields")
-    files.driver = "import compiler.edit.armfields\nimport compiler.edit.branches\nconst encode = branches."
+    for module, text in pairs(realmodules.capture(registercases.ROOT)) do
+        files[module] = text
+    end
+    files.driver = "import compiler.edit.registerbytes\nimport compiler.edit.armfields\nimport compiler.edit.branchbytes\nimport compiler.edit.branches\nconst encode = branches."
         .. encoder
         .. "\nexport function transfer(d: i64, link: i64): i64 return encode(d, link) end"
     local w = workspace.open("driver", target, 1)
@@ -113,14 +136,20 @@ local function build(target: native.Target): nil
     assert(distance < 0)
     local jump = first.entries[slot].code
     assert(jump == native.jump(target, distance, false))
-    local probes: {macho.Probe} = {{name = ENTRY, x = distance, y = 0, mode = "finish", report = true}}
-    local expected = seedpad.pad(jump, 8) .. packedfields.wide(task.DONE) .. string.rep("\0", 24)
+    local probes: {
+        macho.Probe
+    } = {
+        result(branchcases.ROOT .. "." .. encoder, distance, 0, #jump),
+        {name = ENTRY, x = distance, y = 0, mode = "finish", report = true, countFrees = true}
+    }
+    local payload = 6 * 8
+    local expected = report(jump) .. seedpad.pad(jump, 8) .. packedfields.wide(task.DONE) .. string.rep("\0", 24)
 
     local function emit(revision: session.Revision, suffix: string): string
         local exe = link.update(path .. suffix, revision, probes, nil)
         link.verify(exe)
         arrayprobes.launch(exe.path, expected)
-        return link.read(exe.path .. ".out"):sub(1, #jump)
+        return link.read(exe.path .. ".out"):sub(payload + 1, payload + #jump)
     end
 
     -- Relink from the emitted bytes, preserving the first snapshot.
@@ -129,6 +158,7 @@ local function build(target: native.Target): nil
     second.entries[slot] = table.clone(first.entries[slot])
     second.entries[slot].code = emit(first, "_first")
     assert(emit(second, "_second") == jump)
+    workspace.close(w)
     print("branch_encoder", target, #first.checked - 1, distance, #jump)
 end
 

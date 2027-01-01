@@ -66,6 +66,8 @@ export type Declaration = {
     pairResult: boolean?,
     textInput: boolean?,
     textSlice: boolean?,
+    textReader: boolean?,
+    signatureEnd: integer,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
     resultType: tokens.Token?,
@@ -106,18 +108,17 @@ export type Constant = {
     public: boolean,
     value: tokens.Token
 }
-export type Module = {
-    expressions: tokens.Syntax,
-    arena: tokenarena.Arena,
-    layouts: {typesyntax.Layout},
-    imports: {tokens.Import},
-    constants: {Constant},
+export record Module
+    expressions: tokens.Syntax
+    arena: tokenarena.Arena
+    layouts: {typesyntax.Layout}
+    imports: {tokens.Import}
+    constants: {Constant}
     functions: {Declaration}
-}
+end
 
 const ORDERS = infix.ORDERS
 const structuredOperand = infix.structuredOperand
-const binaryOperator = infix.binaryOperator
 
 const SCALAR_ACTIONS: {
     [string]: boolean
@@ -277,8 +278,8 @@ export function markAliasResult(d: Declaration): nil
     end
 end
 
-export function parseModule(text: string): Module
-    local c: Cursor = tokens.cursor(text)
+export function parseModule(text: string, previous: tokenarena.Arena?): Module
+    local c: Cursor = tokens.cursor(text, previous)
     local known: {[string]: boolean} = {}
     local layouts: Layouts = {}
     local ordered: {typesyntax.Layout} = {}
@@ -495,6 +496,8 @@ export function parseModule(text: string): Module
             end
         end
         local optionalResult = optionalPair or not pairResult and not booleanResult and take(c, "?")
+        -- A zero-based exclusive token end is the seed's inclusive byte index.
+        local signatureEnd = c.arena.rows.stops[c.ordinal - 1]
         if nilResult and (optionalResult or suspended or generic or textInput or byteSpan or borrowedMap) then
             reject(text, fn.at, "expected a synchronous nil result")
         end
@@ -506,10 +509,11 @@ export function parseModule(text: string): Module
             reject(text, fn.at, "expected a synchronous owned Array result")
         end
         if byteSpan then
-            -- With a destination, the only further parameter can be i64.
-            local destination = #params >= 2 and arrayMask == 2 and byteMask == 2
+            -- A descriptor after the two span words leaves one scalar argument.
+            local destination = #params >= 2 and arrayMask == 2
             if #params > 3
                 or not parameterTypes and arrayMask ~= 0 and not destination
+                or destination and byteMask == 0 and (arrayResult or resultType)
                 or boolMask ~= 0
                 or textInput
                 or suspended
@@ -519,13 +523,30 @@ export function parseModule(text: string): Module
                 reject(
                     text,
                     fn.at,
-                    "expected a synchronous byte span reader with scalar arguments or an Array<u8> destination and optional i64 offset"
+                    "expected a synchronous byte span reader with scalar arguments or an array destination and optional i64"
                 )
             end
             arrayMask = arrayMask | 1
         end
         local slice = textInput and textResult and textslice.starts(c)
-        if slice then
+        local reader = textInput and not textResult and c.token.text == "local"
+        if reader then
+            if #params > 3
+                or parameterTypes
+                or boolMask ~= 0
+                or arrayMask ~= 0
+                or arrayResult
+                or resultType
+                or booleanResult
+                or nilResult
+                or pairResult
+                or optionalResult
+                or suspended
+            then
+                reject(text, fn.at, "expected a synchronous string reader returning i64")
+            end
+            byteSpan, arrayMask, textInput = textInput, 1, nil
+        elseif slice then
             if suspended or generic or parameterTypes or boolMask ~= 0 or arrayMask ~= 0 or #params > 3 then
                 reject(text, fn.at, "expected a string and up to two i64 parameters")
             end
@@ -662,7 +683,7 @@ export function parseModule(text: string): Module
             end
             structured = structured
                 or bitwise.classify(s.op) ~= nil
-                or (wide or #body > 1) and binaryOperator(s.op)
+                or (wide or #body > 1) and infix.precedence(s.op) > 0
                 or structuredOperand(s.left)
                 or structuredOperand(s.right)
                 or s.second ~= nil and structuredOperand(s.second)
@@ -700,15 +721,13 @@ export function parseModule(text: string): Module
             local call = body[1]
             if #body ~= 1
                 or call.op ~= "call"
-                or call.left.text ~= "bytes"
                 or #call.arguments ~= 1
-                or params[1] == "bytes"
-                or params[2] == "bytes"
-                or known.bytes
+                or call.left.index
+                or call.left.text == "bytes" and (params[1] == "bytes" or params[2] == "bytes" or known.bytes)
             then
                 reject(text, fn.at, "expected a final bytes conversion of an Array<u8> buffer")
             end
-            call.op = "publish"
+            call.op = call.left.text == "bytes" and "publish" or "publishCall"
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured
@@ -747,6 +766,8 @@ export function parseModule(text: string): Module
             nilResult = nilResult or nil,
             arrayResult = slice and "bytes" or arrayResult,
             textSlice = slice or nil,
+            textReader = reader or nil,
+            signatureEnd = signatureEnd,
             digest = digest or nil,
             localMaps = maps or nil,
             wordMapMask = borrowedMap and 1 or nil,
@@ -781,14 +802,14 @@ export function parseModule(text: string): Module
         end
     end
 
-    return {
+    return Module(
         arena = c.arena,
         expressions = c.syntax,
         imports = imports,
         constants = constants,
         functions = result,
         layouts = ordered
-    }
+    )
 end
 
 export function parse(text: string): {Declaration}

@@ -1,0 +1,59 @@
+-- Read all final positions inside the signed image, including the end offset.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.branchlayoutcases
+
+const CLIENT = [[import compiler.edit.branchlayout
+export function check(widths: Array<i64>, edges: Array<i64>): i64
+    local offsets: Array<i64> = branchlayout.positions(widths, edges)
+    assert(#offsets == #widths)
+    local cursor = 0
+    local sum = 0
+    local i = 0
+    while i < #widths do
+        local start = offsets[i]
+        assert(start == cursor)
+        local width = widths[i]
+        cursor += width
+        i += 1
+        local term = cursor * i
+        sum += term
+    end
+    return sum
+end]]
+
+local function run(target: native.Target): nil
+    local files = realmodules.capture(branchlayoutcases.ROOT)
+    files.client = CLIENT
+    local work = workspace.open("client", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    for i, case in ipairs(branchlayoutcases.cases()) do
+        local probe: macho.Probe = {
+            name = "client.check",
+            x = 0,
+            y = 0,
+            xs = case.widths,
+            ys = case.edges,
+            mode = "finish",
+            report = true,
+            countFrees = true
+        }
+        local expected: integer = 0
+        for j, offset in ipairs(case.offsets) do
+            expected += offset * (j - 1)
+        end
+        local path = ".nupp/branchlayout_" .. target .. "_" .. tostring(i)
+        local image = link.update(path, revision, {probe}, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, arrayprobes.record(expected, task.DONE, 0, #case.widths == 0 and 0 or 1))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

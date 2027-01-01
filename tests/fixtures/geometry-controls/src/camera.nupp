@@ -9,21 +9,23 @@
 -- this copy calls both by name. The arithmetic is unchanged.
 
 export type Camera = {
-    x: number,
-    y: number,
-    z: number,
-    rotationX: number,
-    rotationY: number,
-    rotationZ: number,
-    rotationW: number,
-    verticalFov: number,
-    near: number,
-    far: number,
-    matrix: {[integer]: number},
-    inverseMatrix: {[integer]: number}
+    x: f64,
+    y: f64,
+    z: f64,
+    rotationX: f64,
+    rotationY: f64,
+    rotationZ: f64,
+    rotationW: f64,
+    verticalFov: f64,
+    near: f64,
+    far: f64,
+    matrix: Map<i64, f64>,
+    inverseMatrix: Map<i64, f64>
 }
 
-export function newCamera(x: number, y: number, z: number, verticalFov: number, near: number, far: number): Camera
+export function newCamera(x: f64, y: f64, z: f64, verticalFov: f64, near: f64, far: f64): Camera
+    local matrix: Map<i64, f64> = {}
+    local inverseMatrix: Map<i64, f64> = {}
     return {
         x = x,
         y = y,
@@ -35,14 +37,14 @@ export function newCamera(x: number, y: number, z: number, verticalFov: number, 
         verticalFov = verticalFov,
         near = near,
         far = far,
-        matrix = {},
-        inverseMatrix = {}
+        matrix = matrix,
+        inverseMatrix = inverseMatrix
     }
 end
 
 -- Writes the world-to-clip matrix and the matrix the Tecs code calls the
 -- clip-to-world inverse into the camera's own tables.
-export function writeMatrices(self: Camera, width: number, height: number): nil
+export function writeMatrices(self: Camera, width: f64, height: f64): nil
     local qx, qy, qz, qw = self.rotationX, self.rotationY, self.rotationZ, self.rotationW
     const magnitude = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
     const inverseMagnitude = 1.0 / magnitude
@@ -87,22 +89,12 @@ export function writeMatrices(self: Camera, width: number, height: number): nil
 end
 
 -- Column-vector product of a column-major matrix and (x, y, z, w).
--- Each read is cast because a `{[integer]: number}` read may be nil.
-export function transform4(
-    m: {[integer]: number},
-    x: number,
-    y: number,
-    z: number,
-    w: number
-): (number, number, number, number)
-    local out: {number} = {}
+-- Each read is cast because a `Map<i64, f64>` read may be nil.
+export function transform4(m: Map<i64, f64>, x: f64, y: f64, z: f64, w: f64): (f64, f64, f64, f64)
+    local out: Array<f64> = {0.0, 0.0, 0.0, 0.0}
     for row = 0, 3 do
-        out[
-            row + 1
-        ] = (
-            m[row] as number
-        ) * x + (m[4 + row] as number) * y + (m[8 + row] as number) * z + (m[12 + row] as number) * w
+        out[row] = (m[row] as f64) * x + (m[4 + row] as f64) * y + (m[8 + row] as f64) * z + (m[12 + row] as f64) * w
     end
 
-    return out[1], out[2], out[3], out[4]
+    return out[0], out[1], out[2], out[3]
 end

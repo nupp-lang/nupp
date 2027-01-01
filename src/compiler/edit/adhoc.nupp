@@ -2,7 +2,6 @@
 -- The cold system signer defines the layout. The system verifier still
 -- checks every candidate before publication. All offsets are zero-based.
 import compiler.edit.binary
-import compiler.edit.fieldreader
 import compiler.edit.signaturecommand
 
 export type Range = {
@@ -15,65 +14,21 @@ local type Directory = {
     page: integer
 }
 
--- Accept only the single SHA-256 directory from our own thin, unsigned
--- identity (no certificate, entitlements, alternate directories or CMS).
-local function directory(data: string, start: integer, size: integer): Directory?
-    local function big(at: integer): integer
-        return fieldreader.big(data, start + at)
-    end
-
-    if size < 36
-        or start + size ~= #data
-        or big(0) ~= 0xfade0cc0
-        or big(4) > size
-        or big(8) ~= 3
-        or big(12) ~= 0
-        or big(16) ~= 36
-        or big(20) ~= 2
-        or big(28) ~= 0x10000
-    then
-        return nil
-    end
-    local cd, requirements, wrapper = big(16), big(24), big(32)
-    if wrapper + 8 ~= big(4)
-        or requirements + 12 ~= wrapper
-        or cd + 98 > requirements
-        or big(wrapper) ~= 0xfade0b01
-        or big(wrapper + 4) ~= 8
-        or big(requirements) ~= 0xfade0c01
-        or big(requirements + 4) ~= 12
-        or big(requirements + 8) ~= 0
-        or big(cd) ~= 0xfade0c02
-        or big(cd + 4) + cd ~= requirements
-        or big(cd + 8) ~= 0x20400
-        or big(cd + 12) ~= 2
-        or big(cd + 20) ~= 88
-        or big(cd + 24) ~= 2
-        or big(cd + 32) ~= start
-        or data:sub(start + cd + 89, start + cd + 98) ~= "nupp.edit\0"
-    then
-        return nil
-    end
-    local format = big(cd + 36)
-    if format ~= 0x2002000c and format ~= 0x2002000e then
-        return nil
-    end
-    local page = 1 << (format & 255)
-    local count, hashes = big(cd + 28), big(cd + 16)
-    if hashes ~= 162 or count ~= (start + page - 1) // page or cd + hashes + count * 32 ~= requirements then
-        return nil
-    end
-
-    return {limit = start, hashes = start + cd + hashes, page = page}
-end
-
 local function layout(data: string): Directory?
     local start, size = signaturecommand.locate(data, 0)
     if start == nil then
         return nil
     end
 
-    return directory(data, start, size)
+    if size ~= #data - start then
+        return nil
+    end
+    local page = signaturecommand.pageSize(data, start)
+    if page == 0 then
+        return nil
+    end
+
+    return {limit = start, hashes = start + signaturecommand.FIRST_HASH, page = page}
 end
 
 -- Build the next immutable snapshot from slices. Page hashes have to
