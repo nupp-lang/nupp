@@ -5,11 +5,19 @@ export const BOR: integer = 11
 export const BXOR: integer = 12
 export const SHL: integer = 13
 export const SHR: integer = 14
+-- Shifts right and fills with the sign.
+export const SAR: integer = 15
 
-export const operators: {[string]: integer} = {["&"] = BAND, ["|"] = BOR, ["~"] = BXOR, ["<<"] = SHL, [">>"] = SHR}
+export const operators: {
+    [string]: integer
+} = {["&"] = BAND, ["|"] = BOR, ["~"] = BXOR, ["<<"] = SHL, [">>"] = SHR, ["~>>"] = SAR}
 
 export function contains(kind: integer): boolean
-    return kind >= BAND and kind <= SHR
+    return kind >= BAND and kind <= SAR
+end
+
+export function shifts(kind: integer): boolean
+    return kind >= SHL and kind <= SAR
 end
 
 export function classify(op: string): integer?

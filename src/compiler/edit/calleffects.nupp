@@ -49,7 +49,7 @@ local function provenCount(parts: tokens.Range, id: integer): boolean
 end
 
 local function shiftFails(op: string, count: tokens.Token): boolean
-    return (op == "<<" or op == ">>") and not literalCount(count)
+    return (op == "<<" or op == ">>" or op == "~>>") and not literalCount(count)
 end
 
 local function mayFail(t: tokens.Token?): boolean
@@ -65,7 +65,7 @@ local function mayFail(t: tokens.Token?): boolean
                 return true
             end
             if nodes.children[id] == 2
-                and (term.text == "<<" or term.text == ">>")
+                and (term.text == "<<" or term.text == ">>" or term.text == "~>>")
                 and not provenCount(parts, id - 1)
             then
                 return true

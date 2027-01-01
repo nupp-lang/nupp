@@ -237,6 +237,7 @@ local function interpret(
                     case "~" -> a ~ c
                     case "<<" -> a << c
                     case ">>" -> a >> c
+                    case "~>>" -> a ~>> c
                     else -> error("invalid bit operation")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then

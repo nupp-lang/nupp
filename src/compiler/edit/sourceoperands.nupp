@@ -224,8 +224,9 @@ local function operand(ctx: Context, origin: integer, s: Scope, t: tokens.Token)
 end
 
 -- A count that is not known to be in 0..63 is checked where it runs:
--- a negative count fails, and a count of 64 or more gives 0. The
--- mask is all ones exactly when the count is below 64.
+-- a negative count fails, and a count of 64 or more gives 0, or the
+-- sign fill for `~>>`. The mask is all ones exactly when the count is
+-- below 64.
 local function shift(
     ctx: Context,
     origin: integer,
@@ -255,8 +256,16 @@ local function shift(
     local count = emit(ctx, bitwise.BAND, y, number("63"), "&", at)
     control.countFact(ctx.counts, count, bitwise.BAND, y, number("63"))
     local moved = emit(ctx, kind, x, count, op, at)
+    local kept = emit(ctx, bitwise.BAND, moved, mask, "&", at)
+    if kind ~= bitwise.SAR then
+        return kept
+    end
+    -- At 64 or more every bit is the sign.
+    local fill = emit(ctx, bitwise.SAR, x, number("63"), op, at)
+    local outside = emit(ctx, bitwise.BXOR, mask, number("-1"), "~", at)
+    local signs = emit(ctx, bitwise.BAND, fill, outside, "&", at)
 
-    return emit(ctx, bitwise.BAND, moved, mask, "&", at)
+    return emit(ctx, bitwise.BOR, kept, signs, "|", at)
 end
 
 local function binary(
@@ -270,7 +279,7 @@ local function binary(
     at: integer,
     right: tokens.Token
 ): integer
-    if (kind == bitwise.SHL or kind == bitwise.SHR) and not ctx.counts[y] then
+    if bitwise.shifts(kind) and not ctx.counts[y] then
         return shift(ctx, origin, s, kind, x, y, op, at, right)
     end
     local v = emit(ctx, kind, x, y, op, at)

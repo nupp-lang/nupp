@@ -185,22 +185,23 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
     local left = register(arm, step.left)
     local dst = register(arm, step.dst)
     local k = ins.kind
-    if k == bitwise.SHL or k == bitwise.SHR then
+    if bitwise.shifts(k) then
         local n = ins.immediate
+        local digit: integer = k == bitwise.SHL and 4 or k == bitwise.SHR and 5 or 7
         if n == nil then
             local count = register(arm, step.right)
             if arm then
-                local op = k == bitwise.SHL and 0x9ac02000 or 0x9ac02400
+                local op = k == bitwise.SHL and 0x9ac02000 or k == bitwise.SHR and 0x9ac02400 or 0x9ac02800
                 return word(op | (count << 16) | (left << 5) | dst)
             end
             -- CL is reserved. Copy the count after the allocator has
             -- established the destination tie, preserving the count's home.
             assert(dst == left and dst ~= 1 and count ~= 1)
-            return moveRegister(
-                false,
-                count,
-                1
-            ) .. byte(rex(0, dst), 0xd3, 0xc0 | modrm(k == bitwise.SHL and 4 or 5, dst))
+            return moveRegister(false, count, 1) .. byte(rex(0, dst), 0xd3, 0xc0 | modrm(digit, dst))
+        end
+        if arm and k == bitwise.SAR then
+            -- ASR is an alias of SBFM.
+            return word(0x9340fc00 | (n << 16) | (left << 5) | dst)
         end
         if arm then
             -- LSL and LSR are aliases of UBFM with different source bit ranges.
@@ -208,7 +209,7 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
             local last = k == bitwise.SHL and 63 - n or 63
             return word(0xd3400000 | (rotate << 16) | (last << 10) | (left << 5) | dst)
         end
-        return byte(rex(0, dst), 0xc1, 0xc0 | modrm(k == bitwise.SHL and 4 or 5, dst), n)
+        return byte(rex(0, dst), 0xc1, 0xc0 | modrm(digit, dst), n)
     end
     local right = register(arm, step.right)
     if arm then
@@ -392,7 +393,7 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
             size += transferFloor(p.blocks[i][j].moves, arm)
             if ins.kind == control.JUMP then
                 size += transferFloor(p.edges[ins.edge], arm)
-            elseif ins.kind == bitwise.SHL or ins.kind == bitwise.SHR then
+            elseif bitwise.shifts(ins.kind) then
                 -- The register form on x64 also copies the count into rcx.
                 size += (arm or ins.immediate ~= nil) and 4 or 6
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then

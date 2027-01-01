@@ -49,7 +49,7 @@ same job" is not a reason, so `string.len` stays beside `#s`.
 | `c and a or b` as a ternary | A compile error when the type of `a` is a boolean or an optional, where it can give `b` for a true `c`. Legal otherwise |
 | `..` converts numbers | Accepts strings, integers and floats. Anything else is refused |
 | `^` on any number | Floats only. `math.<width>.pow` raises an integer |
-| `>>` | Logical. `~>>` is arithmetic. A count at or past the width gives 0, and a negative count traps |
+| `>>` | Logical. `~>>` is arithmetic. A count at or past the width gives 0 for `<<` and `>>` and the sign fill for `~>>` (0, or -1 for a negative value). A negative count traps |
 | `//`, `%` | Kept on integers and floats |
 | Operator metamethods for every operator | Methods for `+`, `-`, `*`, `/` and unary `-` only. `%`, `^`, `//`, `..`, the shifts and the bitwise operators always mean numbers or strings |
 | The right operand's metamethod as a fallback | The left operand's type alone decides. `2 * v` is an error that says to write `v * 2` |
