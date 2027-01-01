@@ -793,6 +793,49 @@ local function littleEndian(bytes: string): string
     return bytes
 end
 
+const U8_MAX = 0xff
+const U16_MAX = 0xffff
+
+-- The `count` bytes of `text` from the zero-based offset `at`, all of which
+-- have to be there.
+local function wide(text: string, at: integer, count: integer, what: string): string
+    if at < 0 or at > #text - count then
+        error(("nupp: bytes.%s offset %d is outside a string of %d bytes"):format(what, at, #text), 3)
+    end
+
+    return string.sub(text, at + 1, at + count)
+end
+
+--- The two bytes of `text` at the zero-based offset `at`, low byte first.
+export function u16le(text: string, at: integer): integer
+    return physical.decodeUint16(littleEndian(wide(text, at, 2, "u16le"))) as integer
+end
+
+--- The two bytes of `text` at the zero-based offset `at`, high byte first.
+export function u16be(text: string, at: integer): integer
+    return physical.decodeUint16(bigEndian(wide(text, at, 2, "u16be"))) as integer
+end
+
+--- The four bytes of `text` at the zero-based offset `at`, low byte first.
+export function u32le(text: string, at: integer): uint32
+    return math.u32.wrap(physical.decodeUint32(littleEndian(wide(text, at, 4, "u32le"))) as integer)
+end
+
+--- The four bytes of `text` at the zero-based offset `at`, high byte first.
+export function u32be(text: string, at: integer): uint32
+    return math.u32.wrap(physical.decodeUint32(bigEndian(wide(text, at, 4, "u32be"))) as integer)
+end
+
+--- The eight bytes of `text` at the zero-based offset `at`, low byte first.
+export function u64le(text: string, at: integer): uint64
+    return physical.decodeUint64(littleEndian(wide(text, at, 8, "u64le"))) as uint64
+end
+
+--- The eight bytes of `text` at the zero-based offset `at`, high byte first.
+export function u64be(text: string, at: integer): uint64
+    return physical.decodeUint64(bigEndian(wide(text, at, 8, "u64be"))) as uint64
+end
+
 local writeAt: function(exclusive self: Buffer, bytes: string, offset: integer?): nil
 
 --- Growable byte storage whose pointer and logical length never escape separately.
@@ -936,6 +979,30 @@ export sealed interface Buffer is own.Closeable
     --- Fills a checked byte range with a byte value.
     --- @raises string when the value is not a byte or the range is invalid
     fill: function(exclusive self, offset: integer, value: integer, count: integer?): nil
+
+    --- Appends a u8 value after the last byte, growing the buffer.
+    --- @raises string when the value is outside 0 to 255
+    putu8: function(exclusive self, value: integer): nil
+
+    --- Appends a u16 value after the last byte, low byte first.
+    --- @raises string when the value is outside 0 to 65535
+    putu16le: function(exclusive self, value: integer): nil
+
+    --- Appends a u16 value after the last byte, high byte first.
+    --- @raises string when the value is outside 0 to 65535
+    putu16be: function(exclusive self, value: integer): nil
+
+    --- Appends a u32 value after the last byte, low byte first.
+    putu32le: function(exclusive self, value: uint32): nil
+
+    --- Appends a u32 value after the last byte, high byte first.
+    putu32be: function(exclusive self, value: uint32): nil
+
+    --- Appends a u64 value after the last byte, low byte first.
+    putu64le: function(exclusive self, value: uint64): nil
+
+    --- Appends a u64 value after the last byte, high byte first.
+    putu64be: function(exclusive self, value: uint64): nil
 
     --- Reads bytes at a zero-based storage offset.
     readstring: function(borrows self: Buffer, offset: integer, count: integer?): string
@@ -1167,6 +1234,51 @@ end
 function Buffer.writef64be(exclusive self, offset: integer, value: number): nil
     self:readstring(offset, 8)
     writeAt(self, bigEndian(physical.encodeFloat64(value)), offset)
+end
+
+-- `value` when an unsigned field of `limit` at most holds it, which a write at an
+-- offset wraps instead.
+local function fitting(value: integer, limit: integer, what: string): integer
+    if value < 0 or value > limit then
+        error("nupp: bytes.Buffer " .. what .. " value " .. tostring(value) .. " is out of range", 3)
+    end
+
+    return value
+end
+
+@default
+function Buffer.putu8(exclusive self, value: integer): nil
+    self:put(physical.encodeUint8(math.u32.wrap(fitting(value, U8_MAX, "putu8"))))
+end
+
+@default
+function Buffer.putu16le(exclusive self, value: integer): nil
+    self:put(littleEndian(physical.encodeUint16(math.u32.wrap(fitting(value, U16_MAX, "putu16le")))))
+end
+
+@default
+function Buffer.putu16be(exclusive self, value: integer): nil
+    self:put(bigEndian(physical.encodeUint16(math.u32.wrap(fitting(value, U16_MAX, "putu16be")))))
+end
+
+@default
+function Buffer.putu32le(exclusive self, value: uint32): nil
+    self:put(littleEndian(physical.encodeUint32(value)))
+end
+
+@default
+function Buffer.putu32be(exclusive self, value: uint32): nil
+    self:put(bigEndian(physical.encodeUint32(value)))
+end
+
+@default
+function Buffer.putu64le(exclusive self, value: uint64): nil
+    self:put(littleEndian(physical.encodeUint64(value)))
+end
+
+@default
+function Buffer.putu64be(exclusive self, value: uint64): nil
+    self:put(bigEndian(physical.encodeUint64(value)))
 end
 
 @default
