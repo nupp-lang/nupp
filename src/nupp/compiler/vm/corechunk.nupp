@@ -383,6 +383,14 @@ end
 -- which its kept chunk read beside what its check did.
 local factoryRead: string? = nil
 
+-- Whether `stat` is a constant that only names modules for a build to carry
+-- (`@requires-dynamically`), which nothing reads as the program runs.
+local function carriesNames(stat: any): boolean
+    local value: any = stat.kind == "localStmt" and stat.exprs and #stat.exprs == 1 and stat.exprs[1] or nil
+
+    return value ~= nil and value.kind == "string" and value.token.text:find("@requires%-dynamically") ~= nil
+end
+
 -- The one runtime implementation, in a private lexical function of this
 -- chunk. Tokens, rather than lines, keep comments out and strings intact;
 -- the opening stays on one line, preserving the user's source lines.
@@ -452,11 +460,12 @@ local function recordOpening(text: string): (string, string)
                 parts[
                     #parts + 1
                 ] = "local " .. bound .. " = require(" .. string.format("%q", table.concat(path, ".")) .. ")"
-            elseif stat.kind ~= "moduleStmt" then
+            elseif stat.kind ~= "moduleStmt" and not carriesNames(stat) then
                 local actual: any = stat.kind == "exportStmt" and stat.stat or stat
                 assert(
-                    actual and (actual.kind == "localFuncStmt" or actual.kind == "funcStmt"),
-                    "record factory source has a non-function statement"
+                    actual
+                        and (actual.kind == "localFuncStmt" or actual.kind == "funcStmt" or actual.kind == "typeAlias"),
+                    "record factory source has a statement that is neither a function nor a type"
                 )
                 if stat.kind == "exportStmt" then
                     assert(not exported and actual.name.base.text == "create", "record factory export differs")
