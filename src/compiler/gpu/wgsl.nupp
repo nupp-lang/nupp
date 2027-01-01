@@ -349,6 +349,10 @@ export function emit(k: lane.Lane): Module
             line(target .. ("%s %s %s;"):format(value(op.x), RELATIONS[assert(k.names[i])], value(op.y)))
         elseif kind == lane.VECTOR then
             line(target .. typeName(t) .. "(" .. list(i) .. ");")
+        elseif kind == lane.SELECT then
+            local choices = assert(k.operands[i])
+            -- WGSL lists the value for false first.
+            line(target .. ("select(%s, %s, %s);"):format(value(choices[2]), value(choices[1]), value(op.x)))
         elseif kind == lane.CALL then
             line(target .. assert(k.names[i]) .. "(" .. list(i) .. ");")
         elseif kind == lane.SAMPLE then
