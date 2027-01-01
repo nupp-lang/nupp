@@ -511,13 +511,31 @@ remains open.
 
 `for i in range(n) do` captures the bound once. The first value is zero
 and the last is `n - 1`. A nonpositive bound runs no iterations.
+`for i in range(first, stop) do` evaluates `first` and then `stop`,
+each once, and never produces `stop`. A third argument is the step. It
+is a nonzero integer literal for now. With a negative step the loop
+counts down and ends before `stop`. A step other than 1 or -1 ends the
+loop instead of trapping when the next value would pass the integer edge.
 `for i, value in xs do` captures the initial length of a word array
-and reads the element at each index. A private counter advances even
-if the body assigns to the local `i`. Neither binding escapes the body.
+and reads the element at each index. `for i, value in ipairs(xs) do`
+is the same loop. A private counter advances even if the body assigns
+to the local `i`. Neither binding escapes the body.
+
+`range` and `ipairs` are recognized in a loop header only. A parameter,
+local, function, constant or import with the same name takes the name
+away, and the header is then an error. Neither is a value yet, because
+the replacement has no function values, methods or inlining. The
+[language core](language-core.md#method-protocol) defines
+`for a, b in x` through `__iter` and `__next`. `range(...)` becomes a
+small struct with those two methods once they exist, and inlining
+`__next` must produce these same loops. The header rule must not accept
+a program that means something else under that definition.
 
 Both forms use the existing loop graph. Each element read first emits
 a bounds operation. The [tests](../../../../tests/compiler/ir/iteration.nupp)
 replay the proofs independently. The check disappears in the sum loop.
+They also compare each `range` and `ipairs` loop with the `while` loop
+a person would write: the two graphs must match operation for operation.
 Clearing the array on the first pass invalidates its length fact, so the
 next read traps at the loop header. The [binary field writer](../../../../src/compiler/edit/fieldwriter.nupp)
 uses the element form after capture discards the seed iterator wrapper.
