@@ -628,7 +628,12 @@ now unpacks that pair and appends the bytes to a
   accept chains of signed comparisons. For `assert(a or b and c)`,
   success of `a` skips both remaining comparisons. Otherwise `b` and
   `c` must pass in that order. A false assertion reports the call site.
-  A trapping operand keeps its own source location.
+  A trapping operand keeps its own source location. A literal
+  [assertion message](../../../todo/language/error-handling.md)
+  lives in the revision's diagnostic data, keyed by the call's byte
+  offset within its function. Relocating the function changes the
+  source coordinates without rewriting its machine code. Computed
+  messages and assertions on correlated result pairs remain open.
   The UTF-8 validator can read a packed array as a borrowed span.
   A [decoder](unified-backend.md#decoding-into-a-byte-array) can
   grow a separate destination without invalidating input bounds.

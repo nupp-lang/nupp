@@ -53,6 +53,7 @@ export type ScanMiss = {
     at: integer
 }
 export type Action = {
+    assertionMessage: string?,
     structItems: {tokens.StructItem}?,
     scan: boolean?,
     decode: boolean?,
@@ -256,12 +257,19 @@ end
 
 -- Each comparison in the last and-group must succeed. Emit a guard
 -- for earlier alternatives so any success skips the entire final group.
-local function assertion(c: Cursor, key: tokens.Token, actions: {Action}): {Expression}
+local function assertion(c: Cursor, key: tokens.Token, actions: {Action}): ({Expression}, string?)
     local first = comparison(c)
     local tail = guardTail(c, first, true)
+    local message: string? = nil
+    if take(c, ",") then
+        if c.token.literal == nil then
+            reject(c.source, c.token.at, "expected a string literal as the assertion message")
+        end
+        message = advance(c).literal
+    end
     expect(c, ")")
     if not tail then
-        return {first}
+        return {first}, message
     end
     local lastOr: integer = 0
     for i, term in ipairs(tail) do
@@ -284,7 +292,7 @@ local function assertion(c: Cursor, key: tokens.Token, actions: {Action}): {Expr
         tests[#tests + 1] = tail[i].test
     end
 
-    return tests
+    return tests, message
 end
 
 local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}): Action
@@ -299,6 +307,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
     local args: {Expression} = {}
     local kind = "write"
     local methodAt: integer? = nil
+    local assertionMessage: string? = nil
     if binding then
         if not nameguards.identifier(key.text) then
             reject(c.source, key.at, "expected a local name")
@@ -415,7 +424,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         expect(c, ")")
     elseif key.text == "assert" and take(c, "(") then
         kind = "assert"
-        args = assertion(c, key, actions)
+        args, assertionMessage = assertion(c, key, actions)
     elseif take(c, ":") then
         if not nameguards.identifier(key.text) then
             reject(c.source, key.at, "expected an array name")
@@ -459,6 +468,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         args = args,
         scalar = scalar,
         methodAt = methodAt,
+        assertionMessage = assertionMessage,
         byteArray = byteArray,
         arrayType = arrayType
     }

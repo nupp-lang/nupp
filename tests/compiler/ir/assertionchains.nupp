@@ -2,7 +2,9 @@ import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
+import compiler.edit.session
 import compiler.edit.source
+import compiler.edit.workspace
 import compiler.edit.sourcegraph
 import tests.compiler.ir.boundscheck
 
@@ -21,7 +23,34 @@ local function check(graph: control.Graph, x: integer, y: integer, expected: int
     assert(value == expected and site == failure, ("(%d, %d) returned %d at %d"):format(x, y, value, site))
 end
 
+local function messages(): nil
+    local text = [[export function run(x: i64): i64
+    assert(x >= 0 and x < 10, "small\x20index")
+    assert(x ~= 4)
+    return x
+end]]
+    local site = assert(text:find("assert", 1, true))
+    local other = assert(text:find("assert", site + 1, true))
+    local work = workspace.open("app", "arm64", 1)
+    local original = assert(workspace.refresh(work, {app = text}))
+    local first = session.failure(original, "app.run", site)
+    assert(first:find("small index: assertion failed in app.run", 1, true), first)
+    assert(session.failure(original, "app.run", other) == "3:5: assertion failed in app.run")
+    local moved = assert(workspace.edit(work, "app", "\n" .. text))
+    assert(session.failure(moved, "app.run", site) == "3:5: small index: assertion failed in app.run")
+    local edited = text:gsub("small", "valid")
+    local changed = assert(workspace.edit(work, "app", edited))
+    assert(session.failure(changed, "app.run", site) == "2:5: valid index: assertion failed in app.run")
+    assert(changed.entries[1].code == original.entries[1].code)
+    assert(session.failure(original, "app.run", site) == first)
+    local invalid = text:gsub("\"small.-\"", "x")
+    assert(not pcall(workspace.edit, work, "app", invalid))
+    assert(work.current == changed)
+    workspace.close(work)
+end
+
 export function adoption(): nil
+    messages()
     local mixed = [[export function run(x: i64, y: i64): i64
         assert(x == 0 or x == 1 and y == 1)
         return 42
