@@ -2070,9 +2070,12 @@ the result in one private word. Field operations use the word directly.
 Synchronous borrowers receive its address. A managed index that retains
 its budget still needs the ordinary constructor and cleanup.
 
-The proof lives with the other declaration facts. Editing the constructor
-to return 11 instead of its argument changes the proof without changing
-the signature. This invalidates the four callers in the extended fixture.
+The proof lives with the other declaration facts. Selection workers
+receive the proved callee names separately. The location checker rejects
+a graph that requests a local slot without the corresponding callee proof.
+Editing the constructor to return 11 instead of its argument changes
+the proof without changing the signature. This invalidates the four
+callers in the extended fixture.
 The borrowers keep their code. Undo recovers the old bytes from the cache.
 Signed probes on both targets count zero releases for the local budget
 and one for the constant constructor, and check overflow locations in
@@ -2104,8 +2107,13 @@ Bootstrap 95% intervals across trials were 24.7 to 33.0 ns and 34.8 to
 idle. In an earlier run alongside validation, paired savings were
 23.6 ns and 25.9 ns. Launch and compile times varied between runs.
 The x64 compile difference included zero in its paired interval.
-A sharing pass normally constructs its budget
-once. These savings cannot predict whole-compiler speed or size.
+Compilation was timed before adding the independent callee proof check.
+
+Five of the six budget creation sites in the compiler pass the budget
+into an index, directly or through the expression graph. The remaining
+site in bounds analysis still needs support for the arguments to `solve`.
+This fixture shows the cost of a short-lived record. It establishes no
+speedup on the compiler itself.
 
 ### Constructing the sharing index
 

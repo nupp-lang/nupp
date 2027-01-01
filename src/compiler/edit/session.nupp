@@ -357,11 +357,24 @@ local function selectionJob(
         local leaves = callees(d, index)
         local graph = prepared or sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
         local distances: native.Slots = {}
+        -- Send only relevant callee proofs to a worker. The graph by
+        -- itself cannot establish what a different declaration returns.
+        local constructors: {[string]: boolean}? = nil
+        if graph.localRecords then
+            local verified: {[string]: boolean} = {}
+            for name in pairs(leaves) do
+                if index.localConstructors[name] then
+                    verified[name] = true
+                end
+            end
+            constructors = verified
+        end
         for name in pairs(leaves) do
             calls[name] = assert(slots[name])
             distances[name] = position - assert(index.byName[name])
         end
         job = {
+            localConstructors = constructors,
             graph = graph,
             leaves = leaves,
             distances = distances,

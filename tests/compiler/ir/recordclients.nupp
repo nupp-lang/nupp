@@ -3,6 +3,9 @@ import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
+import compiler.edit.allocation
+import compiler.edit.locationcheck
+import compiler.edit.machine
 import compiler.edit.localrecords
 import compiler.edit.modules
 import tests.compiler.ir.mapgraphs
@@ -204,8 +207,17 @@ local function initializerEdit(edition: modules.Sources, work: workspace.Workspa
         assert(before.key == after.key and before.code == after.code, name)
     end
 
-    local graphs = mapgraphs.resolve(ROOT, files, changed)
+    local graphs, leaves = mapgraphs.resolve(ROOT, files, changed)
     assert(not localrecords.constructor(assert(graphs[NEW])))
+    -- A forged local flag cannot replace the constant with the argument.
+    local forged = assert(graphs[TWICE])
+    forged.localRecords = {[1] = true}
+    local selectedBody = machine.select(forged, "arm64", control.verify(forged, leaves))
+    local plan = allocation.allocate(selectedBody)
+    assert(not pcall(locationcheck.check, selectedBody, plan))
+    local other: {[string]: boolean} = {[CONSUME] = true}
+    assert(not pcall(locationcheck.check, selectedBody, plan, other))
+    forged.localRecords = nil
     local expected: {[string]: integer} = {[TWICE] = 9, [BUMP] = 13, [OBSERVED] = 1, [WIDE] = 12390}
     for name, answer in pairs(expected) do
         for _, units in ipairs({math.mininteger, math.maxinteger}) do

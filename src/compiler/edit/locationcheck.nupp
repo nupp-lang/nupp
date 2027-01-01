@@ -85,7 +85,7 @@ local function scalar(g: control.Graph, v: integer): boolean
     return v >= 0 and (kind == ir.I64 or kind == ir.BOOL)
 end
 
-export function check(f: machine.Function, p: allocation.Plan): nil
+export function check(f: machine.Function, p: allocation.Plan, constructors: {[string]: boolean}?): nil
     local g = f.graph
     assert(#p.blocks == #f.blocks and #p.edges == #g.arguments)
     assert(p.words >= 0 and p.words <= #g.body.types + 1)
@@ -155,6 +155,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
         local at = assert(results[owner], "missing local record initializer")
         local op = g.body.operations[at]
         local name = g.body.names[at]
+        assert(constructors and constructors[name] == true, "unproved local record constructor")
         assert(op.kind == flow.RESULT_CALL and op.x >= 0 and op.y == -1)
         assert(g.body.types[op.x + 1] == ir.I64 and assert(g.recordSizes)[name] == 1)
         assert(assert(g.recordInputs)[name] == records[owner])
