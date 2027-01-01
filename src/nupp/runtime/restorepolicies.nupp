@@ -223,7 +223,7 @@ local loadingModules: integer = 0
 
 --- Whether a module is loading only for a type or policy it declares, which a restore
 --- needs.
-export function loading(): boolean
+export function isLoading(): boolean
     return loadingModules > 0
 end
 

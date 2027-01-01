@@ -498,7 +498,7 @@ function Recording.checkpoint(self): string
 end
 
 export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine(Game)
-    if restorepolicies.loading() then
+    if restorepolicies.isLoading() then
         -- The program's own first module, say, loaded again for a policy it declares.
         error("nupp.vm.spawn: this module is loading for a restore policy it declares", 0)
     end
