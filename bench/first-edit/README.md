@@ -251,6 +251,7 @@ substituting the driver name for `NAME`.
 | [indexclients](indexclients.nupp) | Owned index, shared child budget and collection cleanup |
 | [sharingresults](sharingresults.nupp) | Boolean budget charges and optional node IDs |
 | [recordclients](recordclients.nupp) | Repeated borrows, field updates and cleanup after overflow |
+| [bdd](bdd.nupp) | Shannon expansion, exact collision budgets and source-order versus selected code |
 | [egraph](egraph.nupp) | Native equality saturation with two record arguments, collisions, overflow and budget exhaustion |
 | [interncases](interncases.nupp) | Exact keys, collisions, budget exhaustion and record mutation through calls |
 | [mapinputs](mapinputs.nupp) | Borrowed map probes, growth and malformed storage |
