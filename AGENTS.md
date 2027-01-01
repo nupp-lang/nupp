@@ -444,5 +444,4 @@ edit/check loop.
 A `nupp check` that gates a merge starts from emptied caches. The cold build
 fills the cache `nupp check` reads, so a check run after it can repeat answers an
 older compiler gave and pass code the new compiler rejects. Empty the check
-cache and the compiler cache first, and treat a whole-project check that
-finishes in well under its usual time as not having run.
+cache and the compiler cache first.
