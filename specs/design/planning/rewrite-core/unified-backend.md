@@ -1448,9 +1448,28 @@ comparisons. It binds local and imported tables, preserving key order
 and recording each key's byte count, bytes and value for invalidation.
 A change to an unrelated table leaves the caller's code intact.
 
-Only literal maps with no writable alias qualify. Expansion stops at
-32 entries or 512 key bytes, and each target still checks its final
-slot size. General map operations need runtime storage.
+Only literal maps with no writable alias qualify. A private, nonempty
+literal can infer its value type from the first constant. The remaining
+values must agree. An empty map and an exported map need a declared type.
+Expansion stops at 32 entries, 512 key bytes or 512 distinct string
+result bytes. Each target still checks its final slot size.
+
+The [diagnostic dictionary](../../../../src/compiler/edit/removedhints.nupp)
+compiles directly from the file the seed reads. Its 30 keys share 16
+returns through the same interning code as identifiers. A separate
+return for a miss keeps an absent name distinct from an empty hint.
+The result strings occupy 386 bytes before alignment, down from 701
+when counted once per key.
+
+Both encoders check length first, compare complete four-byte words and
+test the last zero to three bytes individually. No read crosses the
+end of the input. On the same dictionary graph this reduced the
+comparison count from 264 to 123. The fragment shrank from 3,724 to
+2,408 bytes on ARM64 and from 2,209 to 1,489 on x64. The keyword
+classifier went from 2,064 to 1,392 bytes and from 1,144 to 778,
+respectively. One fresh dictionary compilation in the seed on the MBP
+took 32.2 ms for ARM64 and 32.9 ms for x64. The native probes checked
+results without timing the lookups.
 
 The five operators take 196 ARM64 bytes and 133 x64 bytes. The native
 probe changes the result of `>>`, checks that only the classifier is

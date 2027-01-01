@@ -6,6 +6,7 @@ import compiler.edit.branchabi
 import compiler.edit.branchpatch
 import compiler.edit.branchsplice
 import compiler.edit.branchslots
+import compiler.edit.fieldreader
 import compiler.edit.padding
 import compiler.edit.immediates
 import compiler.edit.packedfields
@@ -84,12 +85,20 @@ local function compare(target: Target, n: decisions.Node): (string, string)
     return a .. b .. registerbytes.x64Compare(left, right), order
 end
 
+local function textWord(target: Target, offset: integer, value: integer): string
+    if target == "arm64" then
+        return registerbytes.armTextWord(offset, value)
+    else
+        return registerbytes.x64TextWord(offset, value)
+    end
+end
+
 local function textByte(target: Target, offset: integer, value: integer): string
     if target == "arm64" then
         return registerbytes.armTextByte(offset, value)
+    else
+        return registerbytes.x64TextByte(offset, value)
     end
-
-    return registerbytes.x64TextByte(offset, value)
 end
 
 -- Keep each literal immediately after its RET so branch relaxation moves
@@ -360,7 +369,7 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
             local length = #n.target
             assert(length <= 4096, "text comparison exceeds native byte displacement")
             tests += 1
-            comparisons += length + 1
+            comparisons += 1
             parts[#parts + 1] = compare(target, {
                 order = "eq",
                 left = n.right,
@@ -371,9 +380,19 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
             })
             local yes, no = exits[n.yes] or n.yes, exits[n.no] or n.no
             patch(no, "ne", false, "")
-            for offset = 0, length - 1 do
+            -- A matching length makes each complete word and trailing byte safe.
+            local offset: integer = 0
+            while offset <= length - 4 do
+                parts[#parts + 1] = textWord(target, offset, fieldreader.little(n.target, offset))
+                patch(no, "ne", false, "")
+                comparisons += 1
+                offset += 4
+            end
+            while offset < length do
                 parts[#parts + 1] = textByte(target, offset, assert(n.target:byte(offset + 1)))
                 patch(no, "ne", false, "")
+                comparisons += 1
+                offset += 1
             end
             place(yes)
             if labels[no] == nil then
