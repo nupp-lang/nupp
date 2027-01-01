@@ -1,3 +1,5 @@
+import compiler.filepath
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.projectfixture")
 local providerState: any = loader("tests.helpers.providerstate")
@@ -45,24 +47,32 @@ function M.canonicalPathsFollowLinksAndKeepMissingOnesObservable(): nil
 end
 
 function M.lexicalRootsRemainAbsolute(): nil
-    testAssert.eq(fs.normalize("/"), "/", "the POSIX root survives normalization")
-    testAssert.eq(fs.join("ignored", "/"), "/", "a joined POSIX root replaces its left side")
+    testAssert.eq(filepath.normalize("/"), "/", "the POSIX root survives normalization")
+    testAssert.eq(filepath.join("ignored", "/"), "/", "a joined POSIX root replaces its left side")
     testAssert.eq(fs.absolute("/"), "/", "the POSIX root does not become the working directory")
-    testAssert.eq(fs.dirname("/file"), "/", "a file directly under the POSIX root has the root as its parent")
-    testAssert.eq(fs.normalize("C:\\"), "C:/", "a drive root survives normalization")
-    testAssert.eq(fs.join("ignored", "C:/"), "C:/", "a joined drive root replaces its left side")
+    testAssert.eq(filepath.dirname("/file"), "/", "a file directly under the POSIX root has the root as its parent")
+    testAssert.eq(filepath.normalize("C:\\"), "C:/", "a drive root survives normalization")
+    testAssert.eq(filepath.join("ignored", "C:/"), "C:/", "a joined drive root replaces its left side")
     testAssert.eq(fs.absolute("C:/"), "C:/", "a drive root remains absolute")
-    testAssert.eq(fs.dirname("C:/file"), "C:/", "a file directly under a drive root has that root as its parent")
+    testAssert.eq(filepath.dirname("C:/file"), "C:/", "a file directly under a drive root has that root as its parent")
 end
 
 -- base-passes: the allocation shortcut must keep the lexical path rules.
 function M.cleanPathsAndDotComponentsKeepTheirMeaning(): nil
     for _, path in ipairs({"/a/file.nupp", "D:/foo/a.b", "/a/.hidden/...", "c:/a/b.c/..extension"}) do
-        testAssert.eq(fs.normalize(path), path)
+        testAssert.eq(filepath.normalize(path), path)
         testAssert.eq(fs.absolute(path), path)
     end
-    testAssert.eq(fs.normalize("a\\b//./c/"), "a/b/c")
-    testAssert.eq(fs.normalize("./a/../b"), "a/../b")
+    testAssert.eq(filepath.normalize("a\\b//./c/"), "a/b/c")
+    testAssert.eq(filepath.normalize("./a/../b"), "a/../b")
+    testAssert.eq(filepath.normalize("./a//././b/"), "a/./b")
+    testAssert.eq(filepath.basename("./a\\b/"), "b")
+    testAssert.eq(filepath.basename("c:\\"), "c:\\")
+    testAssert.eq(filepath.basename("./"), "./")
+    testAssert.eq(filepath.dirname("relative"), ".")
+    testAssert.eq(filepath.dirname("1:/file"), "1:")
+    testAssert.eq(filepath.join("d:/root", "c:\\target"), "c:/target")
+    testAssert.eq(filepath.join("d:/root", "1:/target"), "d:/root/1:/target")
     testAssert.eq(fs.absolute("/a/b/.."), "/a")
     testAssert.eq(fs.absolute("D:/a/../b/."), "D:/b")
     testAssert.eq(fs.absolute("/../a"), "/a")

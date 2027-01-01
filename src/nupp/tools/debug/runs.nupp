@@ -13,6 +13,7 @@ A run is a folder in the user's state folder, never in the project:
 The folders are their owner's alone. A deleted run's name goes in the project's `names`
 file first, so asking for it answers that it expired and it is never given out again.
 ]]
+import compiler.filepath
 import serde.json
 import nupp.runtime.entropy
 import nupp.compiler.fs
@@ -105,18 +106,18 @@ export function stateFolder(platform: string, getenv: function(string): string?)
     if platform == "windows" then
         local data = named("LOCALAPPDATA")
 
-        return data ~= nil and fs.join(fs.normalize(data as string), "nupp/debug") or nil
+        return data ~= nil and filepath.join(filepath.normalize(data as string), "nupp/debug") or nil
     end
     local home = named("HOME")
     if platform == "macos" then
-        return home ~= nil and fs.join(home as string, "Library/Application Support/nupp/debug") or nil
+        return home ~= nil and filepath.join(home as string, "Library/Application Support/nupp/debug") or nil
     end
     local state = named("XDG_STATE_HOME")
     if state ~= nil then
-        return fs.join(state as string, "nupp/debug")
+        return filepath.join(state as string, "nupp/debug")
     end
 
-    return home ~= nil and fs.join(home as string, ".local/state/nupp/debug") or nil
+    return home ~= nil and filepath.join(home as string, ".local/state/nupp/debug") or nil
 end
 
 -- Makes `path` and what it is in, each its owner's alone where this makes it.
@@ -124,7 +125,7 @@ local function private(path: string): boolean
     if fs.exists(path) then
         return true
     end
-    local parent = fs.dirname(path)
+    local parent = filepath.dirname(path)
     if parent ~= path and not private(parent) then
         return false
     end
@@ -172,13 +173,13 @@ end
 
 --- Where the run `name` keeps its files.
 function Store.folderOf(self, name: string): string
-    return fs.join(self.folder, name)
+    return filepath.join(self.folder, name)
 end
 
 -- The names of runs that were deleted.
 function Store.spent(self): {[string]: boolean}
     local names: {[string]: boolean} = {}
-    for name in (fs.readFile(fs.join(self.folder, NAMES)) or ""):gmatch("%S+") do
+    for name in (fs.readFile(filepath.join(self.folder, NAMES)) or ""):gmatch("%S+") do
         names[name] = true
     end
 
@@ -187,7 +188,7 @@ end
 
 --- Writes what is known of `run`.
 function Store.save(self, run: Run): (boolean, string?)
-    local path = fs.join(self:folderOf(run.name), RECORD)
+    local path = filepath.join(self:folderOf(run.name), RECORD)
     local wrote, problem = fs.writeFile(path, report.encodePretty(run) .. "\n")
     if wrote then
         filesystem.chmod(path, PRIVATE_FILE)
@@ -198,8 +199,8 @@ end
 
 --- Writes `text` to the run's file at `path`.
 function Store.put(self, name: string, path: string, text: string): boolean
-    local full = fs.join(self:folderOf(name), path)
-    if not private(fs.dirname(full)) or not fs.writeFile(full, text) then
+    local full = filepath.join(self:folderOf(name), path)
+    if not private(filepath.dirname(full)) or not fs.writeFile(full, text) then
         return false
     end
     filesystem.chmod(full, PRIVATE_FILE)
@@ -221,7 +222,7 @@ function Store.create(self, run: Run): (Run?, string?)
             run.version = VERSION
             run.root = self.root
             run.startedAt = self.now()
-            if not private(fs.join(self:folderOf(name), reporting.REPORTS)) then
+            if not private(filepath.join(self:folderOf(name), reporting.REPORTS)) then
                 return nil, "cannot create " .. self:folderOf(name)
             end
             local saved, problem = self:save(run)
@@ -238,7 +239,7 @@ function Store.find(self, name: string): (Run?, string?)
     if not isName(name) then
         return nil, "unknown"
     end
-    local path = fs.join(self:folderOf(name), RECORD)
+    local path = filepath.join(self:folderOf(name), RECORD)
     -- Windows can refuse the file for the moment a new one takes its place.
     local text: string? = nil
     for _ = 1, EXISTS_TRIES do
@@ -307,7 +308,7 @@ function Store.delete(self, name: string): (boolean, string?)
     elseif self:status(run) == "running" then
         return false, "running"
     end
-    local path = fs.join(self.folder, NAMES)
+    local path = filepath.join(self.folder, NAMES)
     local names, openProblem = io.open(path, "ab")
     if names == nil then
         return false, openProblem
@@ -344,7 +345,7 @@ end
 --- The run's reports in the order they were written, by path. A failure's number
 --- in a moment is its place here, which no later report changes.
 function Store.reports(self, name: string): {string}
-    local folder = fs.join(self:folderOf(name), reporting.REPORTS)
+    local folder = filepath.join(self:folderOf(name), reporting.REPORTS)
     local found: {{
         path: string,
         at: number,
@@ -353,7 +354,7 @@ function Store.reports(self, name: string): {string}
     for child, kind in fs.children(folder) do
         local number = tostring(child):match("^%d+%-(%d+)%.report$")
         if kind == "file" and number ~= nil then
-            local path = fs.join(folder, child as string)
+            local path = filepath.join(folder, child as string)
             local info = filesystem.info(path, false)
             found[
                 #found + 1
@@ -387,7 +388,7 @@ end
 
 --- Adds an answer to what has been sent about the run `name`.
 function Store.sent(self, name: string, reply: string): nil
-    local path = fs.join(self:folderOf(name), REPLIES)
+    local path = filepath.join(self:folderOf(name), REPLIES)
     local log = io.open(path, "ab")
     if log ~= nil then
         log:write(reply, "\n")
@@ -402,7 +403,7 @@ export function open(root: string, state: string, limits: Limits?, now: (functio
 
     return Store(
         root = full,
-        folder = fs.join(state, hash.sha256(full):sub(1, 16)),
+        folder = filepath.join(state, hash.sha256(full):sub(1, 16)),
         limits = limits or LIMITS,
         now = now or os.walltime,
         alive = function(process: integer): boolean

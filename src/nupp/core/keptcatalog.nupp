@@ -24,13 +24,13 @@
 -- a checked module's interface or callable facts changed, the modules that
 -- read it, transitively, are checked again with it: their pieces' keys hold
 -- its interface.
+import compiler.filepath
 import nupp.core.piecestore
 import nupp.core.kernelcompiler
 import nupp.compiler.vm.programgraph
 import nupp.compiler.vm.stubmodules
 import nupp.compiler.vm.forwardedexports
 import nupp.compiler.project.fingerprint
-import nupp.compiler.fs
 import nupp.compiler.vm.corepiece
 import nupp.compiler.vm.coretarget
 import nupp.compiler.project.checkinputs
@@ -257,7 +257,7 @@ export function addCheckedDependencies(
     for _, records in ipairs({record.modules, record.outside}) do
         for _, entry in pairs(records) do
             if entry.path ~= nil then
-                local path = fs.normalize(entry.path)
+                local path = filepath.normalize(entry.path)
                 local object = byPath[path]
                 if object == nil then
                     object = {path = path, moduleName = entry.name, dependencies = {}}

@@ -30,6 +30,7 @@ the two paths compute their file sets differently, which is exactly what the
 test comparing them is supposed to be able to catch. A shallow clone has no
 untracked files for the two definitions to disagree about anyway.
 ]]
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.packagemanifest
 import nupp.compiler.process
@@ -39,8 +40,8 @@ import nupp.compiler.shellsyntax
 import compiler.edit.keywords
 import compiler.edit.nameguards
 
-local join, normalize = fs.join, fs.normalize
-local basename = fs.basename
+local join, normalize = filepath.join, filepath.normalize
+local basename = filepath.basename
 local readFile, writeFile, exists = fs.readFile, fs.writeFile, fs.exists
 
 ----------------------------------------------------------------------------

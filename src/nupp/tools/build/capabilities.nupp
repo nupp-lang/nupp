@@ -1,6 +1,7 @@
 -- Static package metadata for build-time generators.
 -- Discovery never loads provider code. The capability entry point is required
 -- only after the build has selected and validated one descriptor entry.
+import compiler.filepath
 import nupp.compiler.fs
 import serde.json
 
@@ -21,7 +22,7 @@ local function readDescriptor(record, dependencyName): {Entry}?, string?
     if not record or not record.typeRoot then
         return nil, "dependency " .. dependencyName .. " does not install Nupp capability metadata"
     end
-    local path = fs.join(record.typeRoot, "capabilities.json")
+    local path = filepath.join(record.typeRoot, "capabilities.json")
     local text = fs.readFile(path)
     if not text then
         return nil, "dependency " .. dependencyName .. " has no nupp/capabilities.json"

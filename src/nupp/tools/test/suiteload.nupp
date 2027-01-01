@@ -1,6 +1,7 @@
 --[[
 Loads a suite's file and reads its hooks and cases.
 ]]
+import compiler.filepath
 import nupp.tools.test.audit
 import nupp.compiler.vm.corechunk
 import nupp.compiler.fs
@@ -42,7 +43,7 @@ local project: any = nil
 -- whose environment is made once for every suite. An earlier suite may have left
 -- another in use, where the next one's helpers aren't found.
 local function useProject(root: string): nil
-    project ??= env.new(fs.dirname(fs.absolute(root)))
+    project ??= env.new(filepath.dirname(fs.absolute(root)))
     if corechunk.environmentInUse() ~= project then
         corechunk.useEnvironment(project)
     end

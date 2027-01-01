@@ -1,4 +1,5 @@
 -- Checked interfaces published by projects for the members that depend on them.
+import compiler.filepath
 import nupp.compiler.packagemanifest
 import nupp.compiler.project.interfaceimage
 import nupp.compiler.fs
@@ -37,7 +38,7 @@ export type Context = {
 
 local function relative(root: string, target: string): string
     local rel = internal.path.newpath(target):relativeto(root)
-    return rel and fs.normalize(rel:tostring()) or target
+    return rel and filepath.normalize(rel:tostring()) or target
 end
 
 local function manifestInsertion(filename: string): (integer?, string?)
@@ -128,7 +129,7 @@ export function plan(
                 )
             end
             owners[name] = entry
-            via[name] = via[name] or fs.basename(directory)
+            via[name] = via[name] or filepath.basename(directory)
         end
         for name, entry in pairs(assert(exported[directory])) do
             visible[name] = entry
@@ -141,11 +142,11 @@ export function plan(
     local searched = false
     for name, owner in pairs(owners) do
         if visible[name] == nil then
-            local key = fs.basename(owner.root)
+            local key = filepath.basename(owner.root)
             local suffix = 1
             while dependencies[key] ~= nil do
                 suffix = suffix + 1
-                key = fs.basename(owner.root) .. tostring(suffix)
+                key = filepath.basename(owner.root) .. tostring(suffix)
             end
             local entry = ("[%q] = { kind = \"project\", path = %q }"):format(key, relative(root, owner.root))
             if not searched then
@@ -193,7 +194,7 @@ export function open(root: string, outDir: string, compiler: string, configurati
         "\0"
     )
 
-    return project.store.openValue(fs.join(root, fs.join(outDir, "cache/interfaces.buf")), stamp)
+    return project.store.openValue(filepath.join(root, filepath.join(outDir, "cache/interfaces.buf")), stamp)
 end
 
 --- Publishes only modules in this project's checked source set. The existing

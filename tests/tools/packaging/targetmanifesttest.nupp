@@ -1,3 +1,4 @@
+import compiler.filepath
 import assert
 
 local loader: any = require
@@ -15,7 +16,7 @@ local function tempProject(files: any): any
     os.remove(dir)
     assert(fs.mkdir(dir))
     for name, text in pairs(files) do
-        write(fs.join(dir, name), text)
+        write(filepath.join(dir, name), text)
     end
 
     return dir
@@ -119,7 +120,7 @@ function M.aBinaryBuildWithoutACoreRuntimeIsRefused(): nil
         calls.setenv("NUPP_CORE_RUNTIME", runtime, 1)
     end
     local outputs = produced.outputs or {}
-    local built = fs.exists(fs.join(dir, "build"))
+    local built = fs.exists(filepath.join(dir, "build"))
     remove(dir)
     assert(ok, status)
     assert.eq(status, 1, "the build fails")

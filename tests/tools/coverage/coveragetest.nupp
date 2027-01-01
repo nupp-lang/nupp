@@ -1,5 +1,6 @@
 -- The report is deliberately static: exercise it as a user does, through the public
 -- command, and inspect the artifacts rather than reaching into its implementation.
+import compiler.filepath
 import assert
 
 local loader: any = require
@@ -487,13 +488,13 @@ function M.aCoverageBuildPackagesAnInstrumentedProgram(): nil
     assert(fs.mkdir(dir))
     assert(
         fs.writeFile(
-            fs.join(dir, "nupp.lua"),
+            filepath.join(dir, "nupp.lua"),
             [[return {build = {kind = "binary", stub = "nupp", entries = {"main"}}}]]
         )
     )
     assert(
         fs.writeFile(
-            fs.join(dir, "main.nupp"),
+            filepath.join(dir, "main.nupp"),
             table.concat(
                 {
                     "local function pick(n: integer): string",
@@ -529,10 +530,10 @@ function M.aCoverageBuildPackagesAnInstrumentedProgram(): nil
         for _, output in ipairs(produced.outputs or {}) do
             if output:match("%.bundle$") then
                 assert(bundle == nil, "a binary has one program bundle")
-                bundle = read(fs.join(dir, output))
+                bundle = read(filepath.join(dir, output))
             end
         end
-        local state = loader("nupp.tools.build.cache").loadState(fs.join(dir, "build/.nupp-state.json"))
+        local state = loader("nupp.tools.build.cache").loadState(filepath.join(dir, "build/.nupp-state.json"))
         local manifest: any = nil
         for _, record in pairs(state.modules or {}) do
             if record.coverage ~= nil then

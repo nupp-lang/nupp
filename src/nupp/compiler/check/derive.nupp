@@ -1,6 +1,7 @@
 --[[
 Declaration derives use one closed provider and recipe pipeline.
 ]]
+import compiler.filepath
 import nupp.compiler.apiidentity
 import nupp.compiler.syntax.syntaxview
 import nupp.compiler.types.relations
@@ -545,7 +546,7 @@ export function install(c: state.Checker): Ops
         local root = fs and fs.canonical(fs.absolute(c.env and c.env.rootDir or ".")) or "."
         local rootPrefix = root:sub(-1) == "/" and root or root .. "/"
         for _, authoredPath in ipairs(filePaths) do
-            local absolute = fs.canonical(fs.absolute(fs.join(root, authoredPath)))
+            local absolute = fs.canonical(fs.absolute(filepath.join(root, authoredPath)))
             if absolute ~= root and absolute:sub(1, #rootPrefix) ~= rootPrefix then
                 c.diag(
                     "NUPP2810",

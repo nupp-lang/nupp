@@ -12,6 +12,7 @@ is therefore unknown to operations that do not take it, rather than known
 everywhere and rejected afterwards.
 ]]
 
+import compiler.filepath
 import io.cli
 
 import nupp.compiler.packagemanifest
@@ -71,7 +72,7 @@ local function jsonArray<T is table>(takes items: T): T preserves items
     return json.asarray(items)
 end
 
-local normalizePath = fs.normalize
+local normalizePath = filepath.normalize
 
 local function absolutePath(path)
     return path:match("^/") or path:match("^[A-Za-z]:[/\\]")

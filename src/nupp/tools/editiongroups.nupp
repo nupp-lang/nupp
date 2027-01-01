@@ -6,6 +6,7 @@ only its name changes. It moves when it checks as Nupp and means the same in
 either edition. Otherwise it stays, and each thing in the way is flagged at its
 position in `groups.lua`.
 ]]
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.syntax.parser
 import nupp.compiler.check
@@ -46,7 +47,7 @@ export function plan(
     env: any,
     readDifferently: function(source: string, path: string): (string?, integer?)
 ): Plan?
-    local source, destination = fs.join(root, LUA_FILE), fs.join(root, FILE)
+    local source, destination = filepath.join(root, LUA_FILE), filepath.join(root, FILE)
     local text = fs.readFile(source)
     if text == nil or fs.exists(destination) then
         return nil

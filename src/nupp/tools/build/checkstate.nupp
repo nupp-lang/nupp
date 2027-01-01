@@ -6,8 +6,8 @@ that file reaches, and writes the ones that changed. What was found of a module'
 functions is larger than the rest of its record and is wanted only when the module is
 checked again, so each module's is a file of its own.
 ]]
+import compiler.filepath
 import nupp.tools.build.cache
-import nupp.compiler.fs
 import nupp.compiler.hash
 import nupp.internal.metatable
 import nupp.compiler.project.store
@@ -62,7 +62,7 @@ end
 
 --- Opens the state kept in `directory` by the module compiler `compiler` names.
 export function open(directory: string, compiler: string): CheckState
-    local file = store.openTable(fs.join(directory, "checks.buf"), STAMP .. "\0" .. compiler)
+    local file = store.openTable(filepath.join(directory, "checks.buf"), STAMP .. "\0" .. compiler)
     local head = file.head
     local state = cache.adoptState(type(head) == "table" and headOf(head) or nil)
     local names = file.names()
@@ -81,7 +81,7 @@ export function open(directory: string, compiler: string): CheckState
 
     local function bodyFile(path: string, config: string): store.Value
         return store.openValue(
-            fs.join(directory, "bodies/" .. hash.digest(path) .. ".buf"),
+            filepath.join(directory, "bodies/" .. hash.digest(path) .. ".buf"),
             STAMP .. "\0" .. compiler .. "\0" .. config
         )
     end
