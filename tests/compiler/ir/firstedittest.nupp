@@ -15,6 +15,7 @@ import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
 import tests.compiler.ir.wordclients
+import tests.compiler.ir.bucketcalls
 import tests.compiler.ir.wordpredicates
 import tests.compiler.ir.wordguards
 import tests.compiler.ir.setsharing
@@ -1222,6 +1223,7 @@ M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption
 M.wordClients = wordclients.adoption
+M.bucketCalls = bucketcalls.adoption
 M.wordPredicates = wordpredicates.adoption
 M.wordGuards = wordguards.adoption
 M.setSharing = setsharing.adoption

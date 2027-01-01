@@ -276,6 +276,16 @@ local function summary(
                 if wide and not d.byteSpan or d.suspended or not synchronous or known[name] ~= control.VIEW then
                     tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>) helper returning i64")
                 end
+            elseif a.wordPair then
+                local arity = callabi.wordPairArity(known[name])
+                if d.suspended or not synchronous or arity ~= #a.args or masks[name] ~= 1 then
+                    tokens.reject(
+                        d.source,
+                        callee.at,
+                        "expected a synchronous Array<i64> pair helper matching the arguments"
+                    )
+                end
+                growth = true
             elseif a.byteCall then
                 local scalar = known[name] == 2 and masks[name] == callabi.FIRST_BYTE_ARRAY
                 local buffers = known[name] == control.BUFFER_CALL and masks[name] == callabi.BUFFER_ARRAYS
@@ -437,6 +447,7 @@ local function identity(
             if action.kind == "push"
                 or action.kind == "arrayCall"
                 or action.byteCall
+                or action.wordPair
                 or action.region and action.callee
                 or callsBytesPair(action, known)
             then

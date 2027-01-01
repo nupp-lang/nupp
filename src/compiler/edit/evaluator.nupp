@@ -419,23 +419,35 @@ local function interpret(
             elseif k == flow.CALL_INPUT then
                 -- Read staged operands together at the call, independent of native
                 -- register moves.
-            elseif k == flow.SCALAR_CALL then
+            elseif k == flow.SCALAR_CALL or k == flow.WORD_PAIR_CALL then
                 local name = b.names[i]
                 local child = assert(assert(helpers)[name])
                 local arity = b.numbers[i]
-                assert(arity == child.body.arity and not child.arrayParams and not child.recordWidths)
-                assert((child.boolMask or 0) == assert(g.callMasks)[name])
-                assert(
-                    not child.optionalResult and not child.boolResult and not child.arrayResult and not child.pairResult
-                )
+                assert(arity == child.body.arity)
+                local first: integer = 0
+                local descriptors: {{integer}}? = nil
+                if k == flow.WORD_PAIR_CALL then
+                    assert(control.arrayPair(child))
+                    descriptors = {arrays[op.x]}
+                else
+                    assert(not child.arrayParams and not child.recordWidths)
+                    assert((child.boolMask or 0) == assert(g.callMasks)[name])
+                    assert(
+                        not child.optionalResult
+                        and not child.boolResult
+                        and not child.arrayResult
+                        and not child.pairResult
+                    )
+                    first = values[op.x + 1]
+                end
                 local third = arity >= 3 and values[b.operations[i - arity + 2].x + 1] or nil
                 local fourth = arity == 4 and values[b.operations[i - 1].x + 1] or nil
-                local result, site = interpret(
+                local result, site, _, extra = interpret(
                     child,
-                    values[op.x + 1],
+                    first,
                     values[op.y + 1],
                     leaf,
-                    nil,
+                    descriptors,
                     helpers,
                     third,
                     fourth
@@ -443,7 +455,7 @@ local function interpret(
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
-                values[v] = result
+                values[v], pending = result, extra
             elseif k == ir.CALL then
                 values[v] = leaf(b.names[i], values[op.x + 1])
             elseif k == ir.COMPARE then

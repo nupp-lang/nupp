@@ -32,6 +32,7 @@ export type Action = {
     decode: boolean?,
     scanMiss: ScanMiss?,
     byteCall: boolean?,
+    wordPair: boolean?,
     recordCall: boolean?,
     byteView: boolean?,
     byteArray: boolean?,
@@ -141,10 +142,7 @@ local function callArguments(c: Cursor, action: Action): nil
         end
         local span = not argument.left.index and not argument.left.widenByte and arrayName(argument)
         action.scan = span ~= nil and span == c.byteSpan or nil
-        if action.unpack and not action.scan then
-            reject(c.source, argument.left.at, "expected the borrowed byte span in a two-argument pair call")
-        end
-        action.byteCall = not action.scan or nil
+        action.byteCall = not action.scan and not action.unpack or nil
         action.args[2] = callOperand(c)
         if action.scan and take(c, ",") then
             action.args[3] = callOperand(c)
@@ -162,6 +160,12 @@ local function callArguments(c: Cursor, action: Action): nil
         end
     end
     expect(c, ")")
+    if action.unpack and not action.scan and #action.args > 1 then
+        if #action.args < 3 then
+            reject(c.source, argument.left.at, "expected an Array<i64> and two or three i64 arguments for a pair call")
+        end
+        action.wordPair = true
+    end
     if action.scan then
         local key = action.key
         local at = tokens.scanGuard(c, key.text)

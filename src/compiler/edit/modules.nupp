@@ -283,6 +283,13 @@ local function bind(
                 tokens.reject(d.source, target.at, "expected an Array<u8> decoder destination")
             end
         end
+        if action and action.wordPair then
+            local first = action.args[1]
+            local input = not first.left.index and not first.left.widenByte and statements.arrayName(first)
+            if not input or not array(input) or bytes[input] or d.byteSpan and input == d.parameters[1] then
+                tokens.reject(d.source, first.left.at, "expected an Array<i64> argument for a word pair call")
+            end
+        end
         if action and action.byteCall then
             local first = action.args[1]
             local input = not first.left.index and not first.left.widenByte and statements.arrayName(first)

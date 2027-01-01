@@ -15,6 +15,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/growthproofs.nupp tests/compiler/ir/boundstestcases.nupp \
     tests/compiler/ir/literalbounds.nupp tests/compiler/ir/immutablebytes.nupp tests/compiler/ir/arrayproducers.nupp \
     tests/compiler/ir/wordclients.nupp bench/first-edit/wordclients.nupp \
+    tests/compiler/ir/bucketcalls.nupp bench/first-edit/bucketcalls.nupp \
     bench/first-edit/arrayproducers.nupp bench/first-edit/bytecopy.nupp bench/first-edit/valuewords.nupp \
     tests/compiler/ir/wordpredicates.nupp bench/first-edit/wordpredicates.nupp \
     tests/compiler/ir/wordguards.nupp bench/first-edit/wordguards.nupp \

@@ -165,7 +165,7 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
         elseif ins.x >= 0 then
             left = operand(ins.x, A)
         end
-        if ins.kind == flow.SCALAR_CALL then
+        if machine.stagedCall(ins.kind) then
             -- Finish reading all homes before the call setup can reuse r9.
             right = B
             move(p, moves, source(f, p, ins.y), B)

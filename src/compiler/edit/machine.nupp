@@ -41,6 +41,10 @@ export type Function = {
     blocks: {{Instruction}}
 }
 
+export function stagedCall(kind: integer): boolean
+    return kind == flow.SCALAR_CALL or kind == flow.WORD_PAIR_CALL
+end
+
 export function scalarCall(kind: integer): boolean
     return kind == ir.CALL
         or kind == flow.PAIR_CALL
@@ -68,6 +72,7 @@ end
 export function arrayCall(kind: integer): boolean
     return kind == flow.BORROW
         or kind == flow.VIEW
+        or kind == flow.WORD_PAIR_CALL
         or kind == flow.BYTE_CALL
         or kind == flow.BUFFER_CALL
         or arrayProducer(kind)
@@ -171,7 +176,11 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if arrayTest(k) or forwardWords(k) then
+                    if k == flow.WORD_PAIR_CALL then
+                        -- Only the second input is SSA. Keep it tied to B
+                        -- just like a staged scalar call.
+                        ins.owner, ins.x, ins.arity = op.x, -1, b.numbers[i]
+                    elseif arrayTest(k) or forwardWords(k) then
                         -- Descriptors have owner slots. Only a scalar second
                         -- argument belongs in the register allocator.
                         ins.owner, ins.x, ins.y = op.x, -1, -1
@@ -355,6 +364,10 @@ export function listing(f: Function): string
                 s ..= "call.buffers " .. ins.name .. "(array" .. tostring(
                     ins.owner
                 ) .. ", array" .. tostring(ins.secondOwner) .. ")"
+            elseif ins.kind == flow.WORD_PAIR_CALL then
+                s ..= "call.words.pair " .. ins.name .. "/" .. tostring(
+                    ins.arity
+                ) .. "(array" .. tostring(ins.owner) .. ", " .. y .. ")"
             elseif arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
                     or ins.kind == flow.VIEW and "view "

@@ -2,6 +2,7 @@
 -- assigned in the loop get header parameters. A branch joins distinct
 -- definitions once for each ordered pair of incoming values.
 import compiler.edit.cons
+import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.bitwise
 import compiler.edit.arithmetic
@@ -448,8 +449,42 @@ export function lower(
                 if bound(s, extra.text) then
                     tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
                 end
-                local argument = evaluate(s, e)
-                local first = call(s, assert(callee), argument, flow.PAIR_CALL)
+                local first: integer
+                if a.wordPair then
+                    local target = assert(callee)
+                    local count = callabi.wordPairArity(leaves and leaves[target.text])
+                    if count ~= #a.args or bound(s, target.text) then
+                        tokens.reject(
+                            d.source,
+                            target.at,
+                            "expected a synchronous Array<i64> pair helper matching the arguments"
+                        )
+                    end
+                    local name = not e.left.index and not e.left.widenByte and statements.arrayName(e)
+                    local owner = name and s.arrays[name]
+                    if not owner or byteArrays[owner] or immutable[owner] or d.byteSpan and owner == 1 or d.span then
+                        tokens.reject(d.source, e.left.at, "expected a mutable Array<i64> argument")
+                    end
+                    if not borrowed[owner] then
+                        growing[owner] = true
+                    end
+                    first = widecall.wordPair(
+                        g,
+                        d.source,
+                        constants,
+                        a,
+                        owner,
+                        assert(
+                            count
+                        ),
+                        function(arg: infix.Expression): integer
+                            return evaluate(s, arg)
+                        end
+                    )
+                else
+                    local argument = evaluate(s, e)
+                    first = call(s, assert(callee), argument, flow.PAIR_CALL)
+                end
                 local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
                 s.order[#s.order + 1], s.values[key] = key, first
                 s.order[#s.order + 1], s.values[extra.text] = extra.text, second

@@ -4,8 +4,55 @@ import compiler.edit.flow
 import compiler.edit.graphbuilder
 import compiler.edit.infix
 import compiler.edit.ir
+import compiler.edit.rows
 import compiler.edit.statements
 import compiler.edit.tokens
+
+local function stageInputs(
+    b: rows.Body,
+    text: string,
+    constants: {integer},
+    words: {integer},
+    arity: integer,
+    at: integer
+): nil
+    for i = 3, arity do
+        graphbuilder.emit(b, text, #constants, flow.CALL_INPUT, words[i], i, "", at, -1)
+        b.numbers[#b.operations] = 0
+    end
+end
+
+export function wordPair(
+    g: control.Graph,
+    text: string,
+    constants: {integer},
+    action: statements.Action,
+    owner: integer,
+    arity: integer,
+    evaluate: function(infix.Expression): integer
+): integer
+    local target = assert(action.callee)
+    local words: {integer} = {0}
+    for i = 2, arity do
+        words[i] = evaluate(action.args[i])
+    end
+    local b = g.body
+    stageInputs(b, text, constants, words, arity, target.at)
+    local first = graphbuilder.emit(
+        b,
+        text,
+        #constants,
+        flow.WORD_PAIR_CALL,
+        owner,
+        words[2],
+        target.text,
+        target.at,
+        ir.I64
+    )
+    b.numbers[#b.operations] = arity
+
+    return first
+end
 
 export function lower(
     g: control.Graph,
@@ -47,10 +94,7 @@ export function lower(
     end
 
     local b = g.body
-    for i = 3, arity do
-        graphbuilder.emit(b, text, #constants, flow.CALL_INPUT, words[i], i, "", target.at, -1)
-        b.numbers[#b.operations] = 0
-    end
+    stageInputs(b, text, constants, words, arity, target.at)
     local result = graphbuilder.emit(
         b,
         text,

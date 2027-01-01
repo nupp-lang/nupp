@@ -1,0 +1,55 @@
+import bench.arrayprobes
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.bucketcalls
+
+local function record(value: integer, frees: integer): string
+    return binary.wide(value) .. binary.wide(task.DONE) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(0)
+end
+
+local function run(target: native.Target): nil
+    local work = workspace.open(bucketcalls.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, bucketcalls.sources()))
+    local path = ".nupp/bucketcalls_" .. target
+
+    local function check(group: string, probes: {macho.Probe}, expected: string): nil
+        for _, probe in ipairs(probes) do
+            probe.mode, probe.report, probe.countFrees = "finish", true, true
+        end
+        local image = link.update(path .. group, revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    for i, case in ipairs(bucketcalls.cases()) do
+        local id, left, output = bucketcalls.reference(case)
+        check(
+            "_" .. tostring(i),
+            {
+                {
+                    name = bucketcalls.INTERN,
+                    x = 0,
+                    y = case.key,
+                    z = case.id,
+                    w = case.remaining,
+                    xs = case.cells,
+                    pairResult = true
+                },
+                {name = bucketcalls.BORROWED, x = 0, y = case.key, z = case.id, w = case.remaining, xs = case.cells}
+            },
+            record(id, case.frees) .. binary.wide(left) .. record(id * 100 + left * 10 + #output, case.frees)
+        )
+    end
+    check("_local", {{name = bucketcalls.LOCAL, x = -7, y = 0}}, record(-705, 1))
+    check("_three", {{name = bucketcalls.THREE, xs = {11, 40}, x = 0, y = 23, z = 60}}, record(3723, 1))
+    local missing: macho.Probe = {name = bucketcalls.BORROWED, x = 0, y = 3, z = 87, xs = {}, mode = "finish"}
+    assert(not pcall(link.update, path .. "_invalid", revision, {missing}, nil))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

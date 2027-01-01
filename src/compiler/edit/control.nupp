@@ -64,6 +64,8 @@ export const SHARED_WORDS: integer = -29
 export const SCALAR_BYTES: integer = -30
 export const WORD_BYTES: integer = -31
 export const RECORD_CALL: integer = -32
+export const WORD_PAIR_THREE: integer = -33
+export const WORD_PAIR_FOUR: integer = -34
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -527,7 +529,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 )
             )
             if staged > 0 then
-                assert(k == flow.CALL_INPUT or k == flow.SCALAR_CALL, "interrupted scalar call")
+                assert(k == flow.CALL_INPUT or k == flow.SCALAR_CALL or k == flow.WORD_PAIR_CALL, "interrupted call")
             end
             local produces = not last
             if g.span then
@@ -810,6 +812,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local previous = b.operations[cursor - 1].kind
                 assert(
                     previous == flow.PAIR_CALL
+                    or previous == flow.WORD_PAIR_CALL
                     or previous == flow.STRUCT_CALL
                     or previous == flow.PRESENCE
                     or previous == flow.ARRAY_PRODUCER and immutable[b.numbers[cursor - 1]]
@@ -825,6 +828,19 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(staged < 2 and op.y == staged + 3 and v == -1 and b.numbers[cursor] == 0)
                 staged += 1
                 produces = false
+            elseif k == flow.WORD_PAIR_CALL then
+                local owner, arity = op.x, b.numbers[cursor]
+                assert(not g.waits and staged >= 1 and arity == staged + 2)
+                assert(leaves[b.names[cursor]] == (arity == 3 and WORD_PAIR_THREE or WORD_PAIR_FOUR))
+                assert(owner > 0 and owner <= allocated and not byteArrays[owner] and not immutable[owner])
+                assert(not g.span and not (g.byteSpan and owner == 1))
+                assert((paramsByOwner[owner] or growing[owner]) and filled[owner] == arrays[owner])
+                assert(j < block.count and b.operations[cursor + 1].kind == flow.UNPACK)
+                use(op.y)
+                for input = cursor - staged, cursor - 1 do
+                    use(b.operations[input].x)
+                end
+                pushed[owner], staged, calls = true, 0, true
             elseif k == flow.SCALAR_CALL then
                 local name = b.names[cursor]
                 local arity = b.numbers[cursor]
