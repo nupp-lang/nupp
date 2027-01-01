@@ -1245,7 +1245,7 @@ end
 local function lineEnds(text: string): integer
     local _, count = text:gsub("\n", "")
 
-    return count
+    return whole(count)
 end
 
 --- `text` as the literal that `opener` and `closer` write, or nil when they cannot
@@ -1687,7 +1687,7 @@ local function settled(
     env: any,
     mine: boolean,
     index: integer,
-    started: integer
+    started: number
 ): (FilePlan?, Flag?)
     local earlier = kept(root, path, source)
     if earlier or not mine then
