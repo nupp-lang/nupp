@@ -43,7 +43,7 @@ export function encode(target: native.Target, base: integer, field: integer, sit
             callee = call and "allocate" or "",
             call = call
         }
-        put(string.rep("\0", arm and 4 or call and 5 or 2))
+        put(native.branchSpace(arm, call))
     end
 
     -- Preserve the span, frame and scalar across realloc(NULL, header+n).

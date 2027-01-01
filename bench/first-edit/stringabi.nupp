@@ -3,7 +3,7 @@ import assert
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.arithmetic
-import compiler.edit.seedpad
+import compiler.edit.padding
 import compiler.edit.packedfields
 import compiler.edit.bitwise
 import bench.escapes
@@ -197,7 +197,7 @@ end
 local function stringRow(value: string?): string
     return packedfields.wide(
         value and 1 or 0
-    ) .. packedfields.wide(value and #value or 0) .. seedpad.pad((value or ""):sub(1, 8), 8)
+    ) .. packedfields.wide(value and #value or 0) .. padding.pad((value or ""):sub(1, 8), 8)
 end
 
 local function staticResults(target: native.Target): nil

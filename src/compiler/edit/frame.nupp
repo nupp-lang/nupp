@@ -2,7 +2,7 @@
 -- The fourth is nonzero only when dropping a suspended task. A terminal
 -- call returns its result again without re-entering the cleanup path.
 import compiler.edit.armfields
-import compiler.edit.seedpad
+import compiler.edit.padding
 import compiler.edit.packedfields
 import compiler.edit.cleanup
 import compiler.edit.capacity
@@ -276,7 +276,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
     if descriptors then
         code ..= table.concat(descriptors.data)
         if arm then
-            code = seedpad.pad(code, ((#code + 3) // 4) * 4)
+            code ..= padding.pad("", (-#code) & 3)
         end
     end
     for _, p in ipairs(patches) do

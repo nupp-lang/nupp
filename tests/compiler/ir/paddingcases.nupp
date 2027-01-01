@@ -1,6 +1,6 @@
 import assert
 import bench.realmodules
-import compiler.edit.seedpad
+import compiler.edit.padding
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.modules
@@ -108,7 +108,7 @@ export function adoption(): nil
         local data = bytes(case.data)
         local output, failed = evaluator.evaluateArray(graph, 0, 0, unreachable, {data}, nil, case.size)
         local expected = case.data .. string.rep("\0", case.size - #case.data)
-        assert(seedpad.pad(case.data, case.size) == expected)
+        assert(padding.pad(case.data, case.size) == expected)
         assert(failed == 0 and #output == case.size and storage.pack(output) == expected)
         assert(storage.pack(data) == case.data)
         if #data > 0 then
@@ -118,7 +118,7 @@ export function adoption(): nil
     end
     for _, case in ipairs(failures()) do
         assert.raises(function()
-            seedpad.pad(case.data, case.size)
+            padding.pad(case.data, case.size)
         end)
         local data = bytes(case.data)
         local output, failed = evaluator.evaluateArray(graph, 0, 0, unreachable, {data}, nil, case.size)
