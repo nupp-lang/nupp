@@ -5,6 +5,10 @@ import serde.json
 import nupp.compiler.hash
 import nupp.compiler.targetlayout
 import nupp.compiler
+import nupp.compiler.process
+import nupp.internal.loading
+
+const _LOADS_ENV = "@requires-dynamically nupp.compiler.project.env"
 
 export type Binding = {
     name: string,
@@ -92,7 +96,7 @@ local type Provisioned = {
 local provisioned: {[string]: Provisioned} = {}
 
 local function checkoutScript(): string?
-    local envMod: any = require("nupp.compiler.project.env")
+    local envMod: any = loading.image("nupp.compiler.project.env")
     local root = envMod.compilerRoot()
     if root == nil then
         return nil
@@ -133,7 +137,6 @@ end
 local function provision(script: string, variable: string): (string?, string?)
     local known = provisioned[script .. "\0" .. variable]
     if known == nil then
-        local process: any = require("nupp.compiler.process")
         local code, text = process.capture(provisionCommand(script, variable))
         known = settle(script, variable, code, text)
     end
@@ -166,7 +169,6 @@ export function provisionAll(bindings: {[string]: Binding}, names: {string}): ni
             commands[#commands + 1] = provisionCommand(script as string, library.env)
         end
     end
-    local process: any = require("nupp.compiler.process")
     for index, answer in ipairs(process.captureAll(commands)) do
         settle(script as string, variables[index], answer.code, answer.output)
     end
@@ -182,7 +184,7 @@ local function standardNotices(name: string, path: string): {string}
         return found
     end
     local artifact = filepath.dirname(filepath.dirname(path))
-    local envMod: any = require("nupp.compiler.project.env")
+    local envMod: any = loading.image("nupp.compiler.project.env")
     local checkout = envMod.compilerRoot()
     for _, notice in ipairs(library.notices) do
         local candidates = {filepath.join(artifact, "notices/" .. notice)}

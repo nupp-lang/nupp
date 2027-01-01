@@ -114,42 +114,49 @@ export function main(argv: {string}): integer
     if root == nil or root == "" then
         return fail("__core-compiler builds the checkout NUPP_COMPILER_ROOT names, and none is named", FAILURE_STATUS)
     end
-    local ok, problem = pcall(function(): nil
-        -- The build's workers read every source under the checkout, and give up
-        -- where one changes meanwhile, so the generated ones come first.
-        declarations.write(root as string, {declarations.STEP_PATH, declarations.BUILDERS_PATH})
-        local caseName, name = COMPILER_CASE, COMPILER_BUNDLE
-        -- Each lookup takes a second or more even when its library is built.
-        -- Ask for both at once; libffi is staged once the bundle is written.
-        local lookups = {{"sh", filepath.join(root, "scripts/native-libraries"), "libffi"}}
-        local named = os.getenv("NUPP_MARKDOWN_LIBRARY")
-        if named == nil or named == "" then
-            lookups[2] = {"sh", filepath.join(root, "scripts/toolchain"), "cmark"}
+    -- NUPP_CORE_BUILD_TRACE=1 adds where a failure was raised to what it says.
+    local tracing = os.getenv("NUPP_CORE_BUILD_TRACE") == "1"
+    local ok, problem = xpcall(
+        function(): nil
+            -- The build's workers read every source under the checkout, and give up
+            -- where one changes meanwhile, so the generated ones come first.
+            declarations.write(root as string, {declarations.STEP_PATH, declarations.BUILDERS_PATH})
+            local caseName, name = COMPILER_CASE, COMPILER_BUNDLE
+            -- Each lookup takes a second or more even when its library is built.
+            -- Ask for both at once; libffi is staged once the bundle is written.
+            local lookups = {{"sh", filepath.join(root, "scripts/native-libraries"), "libffi"}}
+            local named = os.getenv("NUPP_MARKDOWN_LIBRARY")
+            if named == nil or named == "" then
+                lookups[2] = {"sh", filepath.join(root, "scripts/toolchain"), "cmark"}
+            end
+            local found = process.captureAll(lookups, {cwd = root})
+            if found[2] ~= nil then
+                stageMarkdown(root as string, found[2].code, found[2].output)
+            end
+            -- What the bundle binds, it loads from beside itself: no path of
+            -- this machine is part of it.
+            guestbuild.packageLibraries()
+            guestbuild.singleProgram()
+            guestbuild.reportProgress()
+            if entry ~= nil then
+                local fixture = (entry as string):gsub("%.nupp$", "")
+                local base = filepath.basename(fixture)
+                caseName, name = guestbuild.declareProgram(fixture), base .. ".bundle"
+            end
+            local bytes = guestprogramproducer.bundle(caseName, SCRATCH)
+            assert(fs.exists(output as string) or fs.mkdir(output as string), "cannot create " .. output)
+            local path = filepath.join(output, name)
+            local written, why = fs.writeFile(path, bytes)
+            assert(written, "cannot write " .. path .. ": " .. tostring(why))
+            stageFfi(output as string, found[1].code, found[1].output)
+            for relative, source in pairs(guestbuild.packagedLibraryFiles(bytes)) do
+                stage(output as string, relative, source)
+            end
+        end,
+        function(failure: any): any
+            return tracing and debug.traceback(tostring(failure)) or failure
         end
-        local found = process.captureAll(lookups, {cwd = root})
-        if found[2] ~= nil then
-            stageMarkdown(root as string, found[2].code, found[2].output)
-        end
-        -- What the bundle binds, it loads from beside itself: no path of
-        -- this machine is part of it.
-        guestbuild.packageLibraries()
-        guestbuild.singleProgram()
-        guestbuild.reportProgress()
-        if entry ~= nil then
-            local fixture = (entry as string):gsub("%.nupp$", "")
-            local base = filepath.basename(fixture)
-            caseName, name = guestbuild.declareProgram(fixture), base .. ".bundle"
-        end
-        local bytes = guestprogramproducer.bundle(caseName, SCRATCH)
-        assert(fs.exists(output as string) or fs.mkdir(output as string), "cannot create " .. output)
-        local path = filepath.join(output, name)
-        local written, why = fs.writeFile(path, bytes)
-        assert(written, "cannot write " .. path .. ": " .. tostring(why))
-        stageFfi(output as string, found[1].code, found[1].output)
-        for relative, source in pairs(guestbuild.packagedLibraryFiles(bytes)) do
-            stage(output as string, relative, source)
-        end
-    end)
+    )
     if not ok then
         return fail("the core bundle did not build: " .. tostring(problem), FAILURE_STATUS)
     end

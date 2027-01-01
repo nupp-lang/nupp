@@ -13,8 +13,9 @@ import sqlite.internal.contracts
 import nupp.runtime.filetransfers
 import nupp.runtime.restorepolicies
 import nupp.runtime.core.sqlitecodec
+import nupp.digest.digest
 
-const digests = require("nupp.digest.digest")
+const digests = digest
 
 -- A failure the codec answered for a statement, raised.
 local function statementFailure(borrows statement: sqlitecodec.Statement, status: int32, sql: string): never
@@ -330,14 +331,14 @@ export const databaseRestore = restorepolicies.policy<Database, DatabaseState>({
             return Database(handle = sqlitecodec.closeddatabase(), path = state.path, readonly = state.readonly)
         end
         local made = connect(state.path, state.readonly, false, state.busytimeout)
-        local contents, digest = state.contents, state.digest
+        local contents, digestValue = state.contents, state.digest
         if contents ~= nil and #contents > 0 then
             local status = made.handle:deserialize(contents)
             if status ~= sqlitecodec.OK then
                 made:close()
                 error(contracts.failure(status, sqlitecodec.errstr(status), nil, nil), 0)
             end
-        elseif digest ~= nil and digestOf(serialized(made, state.path)) ~= digest then
+        elseif digestValue ~= nil and digestOf(serialized(made, state.path)) ~= digestValue then
             made:close()
             refuse(state.path, "changed since the capture")
         end

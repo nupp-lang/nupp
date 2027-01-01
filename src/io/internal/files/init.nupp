@@ -11,11 +11,12 @@ import io.internal.files.contracts
 import io.internal.files.messages
 import io.internal
 import bytes.span.{Span}
+import nupp.runtime.bindings.files
 
 -- Its own modules, whose names this file uses for something else.
 local pathModule = require("io.internal.files.path")
 
-local provider: contracts.Provider = require("nupp.runtime.bindings.files")
+local provider: contracts.Provider = files
 
 export type FileKind = messages.FileKind
 export type AppDir = messages.AppDir

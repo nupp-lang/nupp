@@ -1,0 +1,280 @@
+--[[
+`@gpu` functions from source: the kernel lane each lowers to, the WGSL
+printed for it, and the CPU evaluator's values against the same loop
+written here in plain code. Also what a kernel refuses, and where.
+]]
+
+import assert
+import compiler.edit.kernelsource
+import compiler.edit.source
+import compiler.gpu.evaluate
+import compiler.gpu.lane
+import compiler.gpu.wgsl
+
+local M = {}
+
+local function kernel(text: string): lane.Lane
+    local kernels = kernelsource.parseAll(text)
+    assert.eq(#kernels, 1)
+    assert.eq((lane.verify(kernels[1].lane)), nil)
+
+    return kernels[1].lane
+end
+
+local function has(text: string, needle: string): nil
+    assert(text:find(needle, 1, true), "expected to find: " .. needle .. "\nin:\n" .. text)
+end
+
+local function refused(text: string, message: string, marker: string): nil
+    local ok, problem = pcall(kernelsource.parseAll, text)
+    assert(not ok, "expected a refusal: " .. message)
+    local got = tostring(problem)
+    has(got, message)
+    local line: integer = 1
+    local at = assert(text:find(marker, 1, true), "no marker " .. marker)
+    for _ in text:sub(1, at):gmatch("\n") do
+        line += 1
+    end
+    assert.eq(got:match("^(%d+):"), tostring(line))
+end
+
+const BRIGHTEN = [[
+@gpu
+export function brighten(exclusive out: Span<u32>, pixels: Span<u32>, amount: u32): nil
+    assert(#out == #pixels)
+    for i in range(#out) do
+        out[i] = math.u32.wrapadd(pixels[i], amount)
+    end
+end
+]]
+
+function M.aMapKernelCompilesFromSource(): nil
+    local k = kernel(BRIGHTEN)
+    assert.eq(k.name, "brighten")
+    assert.eq(k.gather, false)
+    assert.eq(#k.operations, 4)
+    local text = wgsl.emit(k).text
+    has(text, "fn brighten(")
+    has(text, "  v2 = storage_2[uniforms.offset_2 + v0];\n  v3 = v2 + v1;\n  storage_1[uniforms.offset_1 + v0] = v3;\n")
+    local out: {integer} = {0, 0, 0}
+    local pixels: {integer} = {1, 4294967295, 4294967290}
+    evaluate.run(k, {integers = {[1] = out, [2] = pixels}, floats = {}, scalars = {[3] = 10}, reals = {}})
+    for i, pixel in ipairs(pixels) do
+        assert.eq(out[i], (pixel + 10) & 0xffffffff)
+    end
+end
+
+const ROOTS = [[
+@gpu
+export function roots(exclusive out: Span<u32>, parents: Span<u32>, hops: u32): nil
+    for i in range(#out) do
+        local at = i
+        for hop in range(hops) do
+            if at < #parents then
+                at = parents[at]
+            end
+        end
+        out[i] = at
+    end
+end
+]]
+
+function M.aGatherKernelCompilesFromSource(): nil
+    local k = kernel(ROOTS)
+    assert.eq(k.gather, true)
+    local text = wgsl.emit(k).text
+    has(text, "fn roots(")
+    has(text, "loop {")
+    local parents: {integer} = {0, 0, 1, 2, 9, 4, 6, 3}
+    for hops = 0, 4 do
+        local out: {integer} = {0, 0, 0, 0, 0, 0, 0, 0}
+        evaluate.run(k, {integers = {[1] = out, [2] = parents}, floats = {}, scalars = {[3] = hops}, reals = {}})
+        for i = 1, #out do
+            local at: integer = i - 1
+            for _ = 1, hops do
+                if at < #parents then
+                    at = parents[at + 1]
+                end
+            end
+            assert.eq(out[i], at)
+        end
+    end
+end
+
+const SHADE = [[
+@gpu
+local function shade(exclusive out: Span<f32>, light: Span<f32>, gain: f32, steps: u32): nil
+    assert(#light == #out)
+    for i in range(#out) do
+        local x = light[i] * gain + 0.5
+        if x > 1 then
+            x = 1.0
+        elseif x < 0.0 then
+            x = -x / 2
+        else
+            x = math.sqrt(x) - f32(steps)
+        end
+        out[i] = x
+    end
+end
+]]
+
+function M.floatsBranchAndConvert(): nil
+    local k = kernel(SHADE)
+    has(wgsl.emit(k).text, "sqrt(")
+    local light: {number} = {0.25, 4.0, -3.0, 0.0}
+    local out: {number} = {0.0, 0.0, 0.0, 0.0}
+    evaluate.run(k, {integers = {}, floats = {[1] = out, [2] = light}, scalars = {[4] = 2}, reals = {[3] = 0.5}})
+    for i, item in ipairs(light) do
+        local x = math.f32.narrow(math.f32.narrow(item * 0.5) + 0.5)
+        if x > 1 then
+            x = 1.0
+        elseif x < 0.0 then
+            x = math.f32.narrow(-x / 2)
+        else
+            x = math.f32.narrow(math.f32.narrow(math.sqrt(x)) - 2.0)
+        end
+        assert.eq(out[i], x)
+    end
+end
+
+const MIX = [[
+@gpu
+export function mix(exclusive out: Span<i32>, keys: Span<u32>, table: Span<i32>, bias: i32): nil
+    assert(#out == #keys)
+    for i in range(#out) do
+        local key = keys[i]
+        local bits: u32 = 0
+        local rest = key
+        while rest ~= 0 do
+            bits = math.u32.wrapadd(bits, rest & 1)
+            rest = rest >> 1
+        end
+        local slot = key % 8
+        local found = bias
+        if slot < #table and table[slot] ~= 0 then
+            found = math.i32.wrapmul(table[slot], math.i32.wrap(bits))
+        elseif not (key // 3 >= 2) or bits == 31 then
+            found = math.i32.wrapsub(bias, 7) ~>> 1
+        end
+        out[i] = (found ~ -1) | i32(0) & math.i32.saturate(key << 2)
+    end
+end
+]]
+
+local function wrapped(n: integer): integer
+    local low = n & 0xffffffff
+
+    return low >= 0x80000000 and low - 0x100000000 or low
+end
+
+function M.integersLoopGuardAndWrap(): nil
+    local k = kernel(MIX)
+    assert.eq(k.gather, true)
+    local text = wgsl.emit(k).text
+    has(text, "fn mix(")
+    local keys: {integer} = {0, 1, 2, 5, 6, 7, 11, 255, 4294967295, 1073741824, 12, 3}
+    local table_: {integer} = {3, 0, -5, 2147483647, 0, 9}
+    local out: {integer} = {}
+    for i = 1, #keys do
+        out[i] = 0
+    end
+    local bias: integer = -2147483645
+    evaluate.run(k, {integers = {[1] = out, [2] = keys, [3] = table_}, floats = {}, scalars = {[4] = bias}, reals = {}})
+    for i, key in ipairs(keys) do
+        local bits: integer = 0
+        local rest = key
+        while rest ~= 0 do
+            bits += rest & 1
+            rest = rest >> 1
+        end
+        local slot = key % 8
+        local found = bias
+        if slot < #table_ and table_[slot + 1] ~= 0 then
+            found = wrapped(table_[slot + 1] * bits)
+        elseif not (key // 3 >= 2) or bits == 31 then
+            found = wrapped(bias - 7) // 2
+        end
+        local shifted = (key << 2) & 0xffffffff
+        local saturated = shifted > 2147483647 and 2147483647 or shifted
+        assert.eq(out[i], wrapped((found ~ -1) | 0 & saturated))
+    end
+end
+
+function M.aModuleKeepsItsKernelsApart(): nil
+    local unit = source.parseModule(
+        BRIGHTEN .. "\nexport function twice(x: i64): i64\n    return x + x\nend\n" .. ROOTS
+    )
+    assert.eq(#unit.functions, 1)
+    assert.eq(unit.functions[1].name, "twice")
+    assert.eq(#unit.kernels, 2)
+    assert.eq(unit.kernels[1].name, "brighten")
+    assert.eq(unit.kernels[1].public, true)
+    assert.eq(unit.kernels[2].lane.gather, true)
+    local ok, problem = pcall(source.parseModule, BRIGHTEN .. BRIGHTEN)
+    assert(not ok)
+    has(tostring(problem), "duplicate declaration brighten")
+end
+
+local function body(lines: string): string
+    return "@gpu\nexport function f(exclusive out: Span<u32>, input: Span<u32>, far: Span<u32>, n: u32, s: i32, r: f32): nil\n"
+        .. "    assert(#out == #input)\n    for i in range(#out) do\n"
+        .. lines
+        .. "\n    end\nend\n"
+end
+
+function M.aKernelRefusesWhatAShaderCannotDo(): nil
+    refused(
+        body("out[i] = far[n]"),
+        "cannot prove that index n is inside far: test it first with `if n < #far then`",
+        "far[n]"
+    )
+    refused(body("out[i] = far[i]"), "cannot prove that index i is inside far", "far[i]")
+    refused(
+        body("out[i] = input[i] + n"),
+        "a shader cannot trap: nothing proves this cannot overflow, so write math.u32.wrapadd(a, b)",
+        "+ n"
+    )
+    refused(body("out[i] = input[i] // n"), "a shader cannot trap: divide by a literal above zero", "// n")
+    refused(body("out[i] = n & s"), "cannot mix u32 and i32; convert one with u32(...) or i32(...)", "& s")
+    refused(body("out[i] = u32(s)"), "a shader cannot trap: use math.u32.saturate(...) or math.u32.wrap(...)", "u32(s)")
+    refused(body("out[i] = u32(r)"), "a shader cannot trap: use math.u32.saturate(...)", "u32(r)")
+    refused(body("out[i] = math.u32.wrap(r)"), "an f32 has no low bits to keep", "wrap(r)")
+    refused(body("out[n] = n"), "a kernel writes only its own element of its output", "out[n]")
+    refused(body("input[i] = n"), "a kernel writes only its own element of its output", "input[i]")
+    refused(body("n = 1\nout[i] = n"), "cannot assign n: a parameter and a loop index do not change", "n = 1")
+    refused(body("if n == 0 then\nreturn\nend"), "return is not in a kernel", "return")
+    refused(body("local x = 1\nout[i] = x"), "a literal has no type here", "1\nout")
+    refused(body("out[i] = 4294967296"), "constant 4294967296 does not fit u32", "4294967296")
+    refused(body("out[i] = 1.5"), "a number is not u32", "1.5")
+    refused(body("out[i] = n << s"), "expected u32, got i32; convert it with u32(...)", "s\n")
+    refused(body("out[i] = -s"), "unary - is for f32 here", "-s")
+    refused(body("out[i] = math.u32.saturate(math.tan(r))"), "function tan is outside the GPU subset", "math.tan")
+    refused(body("out[i] = twice(n)"), "a kernel calls only conversions and math functions", "twice")
+    refused(
+        body("while n ~= 0 and s ~= 0 do\nend"),
+        "a loop test is one comparison: move `and` and `or` into the body",
+        "n ~= 0"
+    )
+    refused(
+        "@gpu\nexport function g(out: Span<u32>): nil\n    for i in range(#out) do\n    end\nend\n",
+        "a kernel needs a writable span: mark its output exclusive",
+        "g("
+    )
+    refused(
+        "@gpu\nexport function g(exclusive out: Span<u64>): nil\n    for i in range(#out) do\n    end\nend\n",
+        "u64 is refused in a kernel: it takes i32, u32, f32 and boolean",
+        "u64"
+    )
+end
+
+function M.loopsNestToTheShaderLimit(): nil
+    local open_, close = "", ""
+    for depth = 1, lane.MAX_LOOP_DEPTH + 1 do
+        open_ = open_ .. "for j" .. tostring(depth) .. " in range(n) do\n"
+        close = close .. "end\n"
+    end
+    refused(body(open_ .. "out[i] = n\n" .. close), "loops nest deeper than 4", "for j5")
+end
+
+return M

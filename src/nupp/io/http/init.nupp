@@ -95,8 +95,9 @@ import nupp.io.http.messages
 import io.internal.pathtypes
 import nupp.io.{Reader}
 import io.internal.files.path.{Path}
+import nupp.runtime.bindings.http
 
-local provider: contracts.Provider = require("nupp.runtime.bindings.http")
+local provider: contracts.Provider = http
 
 export type Client = contracts.Client
 export type Response = contracts.Response

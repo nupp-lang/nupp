@@ -16,8 +16,9 @@ provider.
 ]]
 import nupp.gpu.api
 import nupp.gpu.contracts.{Provider}
+import nupp.runtime.bindings.gpu
 
-local provider: Provider = require("nupp.runtime.bindings.gpu")
+local provider: Provider = gpu
 
 --- Reports whether the selected provider can open a compute device now.
 ---

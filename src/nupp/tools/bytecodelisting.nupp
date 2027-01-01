@@ -59,7 +59,7 @@ end
 export const TRUNCATED = "~"
 
 local function fit(text: string, column: integer): string
-    local measure: any = require("nupp.tools.fmt.displaywidth")
+    local measure: any = displaywidth
     local kept = measure.clip(text, column)
     if kept == text then
         return text

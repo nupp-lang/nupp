@@ -1,5 +1,6 @@
 -- Adopted precedence, lowest first. All supported binary operators associate left.
 import compiler.edit.operatorclass
+import compiler.edit.guardpaths
 import compiler.edit.statementrows
 import compiler.edit.nameguards
 import compiler.edit.nametext
@@ -307,7 +308,9 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
                     operatorAt = target.at
                 }, target, {first, second}
             end
-            if target ~= left and (look.text == "then" or look.text == "do" or guardJoin(look.text)) then
+            if target ~= left
+                and (look.text == "then" or look.text == "do" or look.text == ")" or guardJoin(look.text))
+            then
                 tokens.accept(c, look)
                 return {left = target, right = target, op = "boolean", operatorAt = target.at}, nil, nil
             end
@@ -325,6 +328,9 @@ local function needsStatements(c: Cursor): boolean
     local guardHeader = false
     repeat
         local text = peek.text
+        if guardHeader and (guardJoin(text) or text == "not" or guardpaths.grouped(peek)) then
+            return true
+        end
         tokens.skip(peek)
         if text == "if" or text == "while" then
             depth += 1
@@ -337,8 +343,6 @@ local function needsStatements(c: Cursor): boolean
             depth -= 1
         elseif text == "" then
             return false
-        elseif guardHeader and guardJoin(text) then
-            return true
         end
     until depth == 0 and peek.text ~= "if"
 
@@ -352,6 +356,9 @@ local function decisionPrefix(c: Cursor): boolean
     peek.booleans = c.booleans
     peek.localMaps = c.localMaps
     while take(peek, "if") do
+        if peek.text == "not" or guardpaths.grouped(peek) then
+            return false
+        end
         local test, callee = guard(peek)
         if callee
             or test.op == "nil"

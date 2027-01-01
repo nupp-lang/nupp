@@ -1,7 +1,8 @@
 @!internal
 import nupp.runtime.contracts
+import nupp.runtime.bindings.entropy
 
-local provider: contracts.EntropyProvider = require("nupp.runtime.bindings.entropy")
+local provider: contracts.EntropyProvider = entropy
 
 --- Returns cryptographically secure random bytes from the selected host.
 --- @param count the requested byte count, from zero through 1048576

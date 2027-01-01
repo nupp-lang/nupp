@@ -29,11 +29,12 @@ import nupp.compiler.hash
 import nupp.compiler.pe.numeric
 import nupp.internal.metatable
 import nupp.compiler.pe.coreform.{Module}
+import nupp.compiler.pe.coreform
 
 -- A body's identity holds a node's `type` as the rules read it (`typeShape`). They
 -- read the other annotations only in a guest graph or a unit, whose evaluations no
 -- cache keeps (`evaluate.specialize`).
-local ANNOTATIONS: {[string]: boolean} = require("nupp.compiler.pe.coreform").ANNOTATIONS
+local ANNOTATIONS: {[string]: boolean} = coreform.ANNOTATIONS
 
 -- A canonical spelling of a scalar: kind and exact bits.
 local function scalar(v: any): string?

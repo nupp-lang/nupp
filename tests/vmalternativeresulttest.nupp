@@ -4,6 +4,7 @@ local checker: any = loader("nupp.compiler.check")
 local environment: any = loader("nupp.compiler.project.env")
 local program: any = loader("nupp.compiler.vm.programgraph")
 local route: any = loader("nupp.compiler.pe.route")
+local graphcalls: any = loader("nupp.compiler.vm.graphcalls")
 local graph: any = loader("nupp.compiler.vm.graph")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local recordfactory: any = loader("tests.helpers.recordfactory")
@@ -407,7 +408,7 @@ function M.invalidFiniteArmsCannotBecomeCallableMetadata(): nil
         {
             function(s: any, a: any)
                 a.head, a.modes = {}, {}
-                for at = 1, graph.MAX_RESULTS + 1 do
+                for at = 1, graphcalls.MAX_RESULTS + 1 do
                     a.head[at], a.modes[at] = {tag = "nil"}, "plain"
                 end
             end,
@@ -417,7 +418,7 @@ function M.invalidFiniteArmsCannotBecomeCallableMetadata(): nil
     for _, row in ipairs(invalid) do
         refuses(
             function()
-                graph.validatesignature(forged(row[1]))
+                graphcalls.validatesignature(forged(row[1]))
             end,
             row[2]
         )
@@ -425,7 +426,7 @@ function M.invalidFiniteArmsCannotBecomeCallableMetadata(): nil
     for _, mode in ipairs({"scoped", "borrows", "takes", "exclusive"}) do
         refuses(
             function()
-                graph.validatesignature(
+                graphcalls.validatesignature(
                     forged(function(s: any, a: any)
                         a.head, a.modes = {{tag = "func"}}, {mode}
                     end)

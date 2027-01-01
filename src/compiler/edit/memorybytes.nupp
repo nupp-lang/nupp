@@ -1,0 +1,37 @@
+-- Serialize the scalar encoders at the seed's instruction-string boundary.
+import compiler.edit.memoryfields
+
+local byte = string.char
+
+export function arm(slot: integer, base: integer, reg: integer, kind: integer): string
+    local bits = memoryfields.arm(slot, base, reg, kind)
+
+    return byte(bits & 255, (bits >> 8) & 255, (bits >> 16) & 255, bits >> 24)
+end
+
+export function x64(slot: integer, base: integer, reg: integer, form: integer): string
+    local bits = memoryfields.x64(slot, base, reg, form)
+    local rex, opcode, modrm = bits & 255, (bits >> 8) & 255, (bits >> 16) & 255
+    local mode = modrm & 0xc0
+    local sib = modrm & 7 == 4
+    local fourth = (bits >> 24) & 255
+    if mode == 0 then
+        if sib then
+            return byte(rex, opcode, modrm, fourth)
+        end
+        return byte(rex, opcode, modrm)
+    end
+    local fifth = (bits >> 32) & 255
+    if mode == 0x40 then
+        if sib then
+            return byte(rex, opcode, modrm, fourth, fifth)
+        end
+        return byte(rex, opcode, modrm, fourth)
+    end
+    local sixth, seventh = (bits >> 40) & 255, (bits >> 48) & 255
+    if sib then
+        return byte(rex, opcode, modrm, fourth, fifth, sixth, seventh, bits >> 56)
+    end
+
+    return byte(rex, opcode, modrm, fourth, fifth, sixth, seventh)
+end

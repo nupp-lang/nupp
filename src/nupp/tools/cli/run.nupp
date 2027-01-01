@@ -17,6 +17,8 @@ import nupp.tools.version
 import nupp.tools.cli.projectroot
 import nupp.tools.debug
 import nupp.internal.loading
+import nupp.tools.build.cache
+import nupp.compiler.diagnostics
 
 local errors = require("nupp.tools.cli.error")
 local usageError = errors.forCommand("run")
@@ -109,10 +111,10 @@ local function runProgram(options: any, directory: string): integer
         if nativeCompiler == nil then
             return usageError("--watch needs the native chunk compiler")
         end
-        local diagnostics
-        coreWatch, diagnostics = watchcore.open(path, nativeCompiler)
+        local diagnosticsValue
+        coreWatch, diagnosticsValue = watchcore.open(path, nativeCompiler)
         if coreWatch == nil then
-            require("nupp.compiler.diagnostics").report(diagnostics or {})
+            diagnostics.report(diagnosticsValue or {})
             return 1
         end
         chunk = coreWatch.run
@@ -177,7 +179,7 @@ local function runProgram(options: any, directory: string): integer
         if identity == nil then
             local current: any = rawget(_G, "arg")
             rawset(_G, "arg", toolArg)
-            local ok, digest = pcall(require("nupp.tools.build.cache").moduleCompilerFingerprint)
+            local ok, digest = pcall(cache.moduleCompilerFingerprint)
             rawset(_G, "arg", current)
             if not ok then
                 error(digest, 0)

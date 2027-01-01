@@ -33,6 +33,7 @@ import io.internal.fileformat
 import io.internal.process.types
 import nupp.io.internal.bytes.{Buffer}
 import nupp.internal.loading
+import io.internal.fileviews
 
 const _LOADED_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativeprocess"
 
@@ -761,17 +762,13 @@ end
 
 --- Borrows stdout through the shared byte-reader contract.
 function Process.reader(exclusive self): affine(nupp.io.Reader) borrows (self)
-    local create: function(
-        exclusive file: any
-    ): affine(nupp.io.Reader) borrows (file) = require("io.internal.fileviews").reader
+    local create: function(exclusive file: any): affine(nupp.io.Reader) borrows (file) = fileviews.reader
     return create(self)
 end
 
 --- Borrows stdin through the shared byte-writer contract.
 function Process.writer(exclusive self): affine(nupp.io.Writer) borrows (self)
-    local create: function(
-        exclusive file: any
-    ): affine(nupp.io.Writer) borrows (file) = require("io.internal.fileviews").writer
+    local create: function(exclusive file: any): affine(nupp.io.Writer) borrows (file) = fileviews.writer
     return create(self)
 end
 

@@ -29,6 +29,7 @@ import nupp.compiler.standardsurface
 import nupp.tools.build.parallelcheckprotocol
 import nupp.compiler.diagnostics
 import nupp.tools.build.progress
+import nupp.core.keptcatalog
 
 const arg2 = io.cli.args
 
@@ -447,7 +448,7 @@ export function run(input: any): (any?, string?)
     local coreProgram = input.coreProgram
     local discovering = coreProgram ~= nil and coreProgram.discovery == true
     local coldLowering = discovering and input.assembleCoreProgram ~= nil
-    local keptcatalog: any = coreProgram and require("nupp.core.keptcatalog") or nil
+    local keptcatalogValue: any = coreProgram and keptcatalog or nil
     -- Queued modules a retained build checks that the program does not carry.
     local coreOutside: {[string]: boolean} = input.coreOutside or {}
     -- Queued modules a retained build checks only when a module they read,
@@ -785,7 +786,7 @@ export function run(input: any): (any?, string?)
     end
 
     if input.coreCatalog ~= nil then
-        keptcatalog.addCheckedDependencies(input.coreCatalog, objects, declarations, coreProgram.savedInitializers)
+        keptcatalogValue.addCheckedDependencies(input.coreCatalog, objects, declarations, coreProgram.savedInitializers)
     end
 
     -- Linking is plain data, but a malformed object must still end in the serial
@@ -1163,7 +1164,7 @@ export function run(input: any): (any?, string?)
                 assigned.previous = input.coreRecords[source.name]
                 assigned.facts = input.coreFacts[source.name]
                 assigned.outside = coreOutside[source.name] == true
-                keptcatalog.inputModules(assigned.previous, function(name: string): nil
+                keptcatalogValue.inputModules(assigned.previous, function(name: string): nil
                     direct[name] = true
                     consider(name)
                 end)
@@ -1189,7 +1190,7 @@ export function run(input: any): (any?, string?)
             end
             local entry = catalogEntries[name]
             if entry ~= nil then
-                keptcatalog.inputModules(entry, consider)
+                keptcatalogValue.inputModules(entry, consider)
             end
         end
         local request = {kind = "check", sources = checkSources, imports = imports,}
@@ -1352,7 +1353,7 @@ export function run(input: any): (any?, string?)
             end
             local found = false
             if facts then
-                keptcatalog.inputModules(entry, function(read: string): nil
+                keptcatalogValue.inputModules(entry, function(read: string): nil
                     found = found or not members[read] and factsChanged[read] == true
                 end)
             end

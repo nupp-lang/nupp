@@ -39,7 +39,6 @@ local catalog = taggedvalues.catalog
 local cleanupProfile = taggedstatements.cleanupProfile
 local construct = taggedcalls.construct
 local coroutinepack = taggedcalls.coroutinepack
-local coroutinepacked = taggedcalls.coroutinepacked
 local defaultConstant = taggedcalls.defaultConstant
 local fieldSlot = taggedvalues.fieldSlot
 local keyedByName = taggedvalues.keyedByName
@@ -384,10 +383,10 @@ local function setup(fn: any, options: any): any
     -- Plain type parameters erase, and so do const ones (`const N: integer`):
     -- a const parameter is a type, never a value the body reads.
     if fn.node.kind ~= "constructorDecl" and fn.signature.retPack.alternatives then
-        graph.validatesignature(fn.signature)
+        graphcalls.validatesignature(fn.signature)
     else
         refuseUnless(
-            fn.node.kind == "constructorDecl" or #fn.signature.rets <= graph.MAX_RESULTS,
+            fn.node.kind == "constructorDecl" or #fn.signature.rets <= graphcalls.MAX_RESULTS,
             "a function returns at most sixteen results"
         )
     end
@@ -2769,7 +2768,7 @@ export function hooks(keepRecords: boolean?): any
                 ) as integer
             end
             return libraryCall(ctx, node, corelibrary.id("COLLECTGARBAGE"), args)
-        elseif coroutinepacked[library or ""] then
+        elseif taggedcalls.coroutinepacked[library or ""] then
             -- Kept as one value: its pack's first.
             local pack = coroutinepack(ctx, node)
             if pack == nil then
@@ -2887,7 +2886,7 @@ export function hooks(keepRecords: boolean?): any
         end
         local library = graph.coreLibraryCall(node)
         -- A thread's methods (`co:resume(x)`) are the coroutine library's.
-        if coroutinepacked[library or ""] then
+        if taggedcalls.coroutinepacked[library or ""] then
             local pack = coroutinepack(ctx, node)
             if pack == nil then
                 return nil
@@ -2928,7 +2927,7 @@ export function hooks(keepRecords: boolean?): any
             profile.methodCall(ctx, node, nil)
         elseif node.kind == "methodCall" and site and site.method then
             invokeMethod(ctx, node, false)
-        elseif node.kind == "methodCall" and coroutinepacked[graph.coreLibraryCall(node) or ""] then
+        elseif node.kind == "methodCall" and taggedcalls.coroutinepacked[graph.coreLibraryCall(node) or ""] then
             profile.methodCall(ctx, node, nil)
         elseif graph.coreLibraryCall(node) == "pcall" or graph.coreLibraryCall(node) == "xpcall" then
             invokeProtected(ctx, node, false)

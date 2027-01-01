@@ -12,9 +12,10 @@ import nupp.tools.search.declarations
 import nupp.tools.search.index
 import nupp.tools.search.names
 import nupp.tools.search.resolve
+import nupp.tools.search.kept
 
 -- Its own modules, whose names this file uses for something else.
-local keptModule = require("nupp.tools.search.kept")
+local keptModule = kept
 
 --- A 1-based byte position.
 export type Position = {
@@ -208,7 +209,7 @@ local type Source = {
 ---     can be asked to stop
 export function new(inc: any, checkpoint: (function(): nil)?): Search
     local project = index.new(inc)
-    local kept = keptModule.new(project)
+    local keptValue = keptModule.new(project)
     local forwards = resolve.publisher(project)
     local sources: {[string]: Source} = {}
 
@@ -665,7 +666,7 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
             if checkpoint then
                 checkpoint()
             end
-            local entry = kept.of(path)
+            local entry = keptValue.of(path)
             local module = project.moduleOf(path)
             if entry.broken then
                 result.incomplete[#result.incomplete + 1] = project.shown(path)
@@ -789,14 +790,14 @@ export function new(inc: any, checkpoint: (function(): nil)?): Search
     return {
         find = find,
         checked = function(): integer
-            return kept.checked()
+            return keptValue.checked()
         end,
         parsed = function(): integer
             return project.parsed()
         end,
         save = function(): nil
             project.save()
-            kept.save()
+            keptValue.save()
         end,
     }
 end

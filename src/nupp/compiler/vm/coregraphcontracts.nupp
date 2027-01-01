@@ -198,7 +198,7 @@ local function typeSignature(signature: any, numeric: boolean, dynamic: boolean,
     local alternatives = not resultsIgnored and signature.retPack and signature.retPack.alternatives ~= nil
     if alternatives then
         need(dynamic, "finite result alternatives require dynamic values")
-        graph.validatesignature(signature)
+        graphcalls.validatesignature(signature)
     end
     for _, pack in ipairs((
         resultsIgnored or alternatives
@@ -237,7 +237,7 @@ local function typeSignature(signature: any, numeric: boolean, dynamic: boolean,
         results = 0
         result = "value"
     else
-        results = dense(signature.rets, dynamic and graph.MAX_RESULTS or 1)
+        results = dense(signature.rets, dynamic and graphcalls.MAX_RESULTS or 1)
         if signature.retPack.tail ~= nil and #signature.retPack.head == 0 then
             results = 0
         end

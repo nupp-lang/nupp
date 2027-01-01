@@ -526,6 +526,79 @@ export function analyze(g: control.Graph, limit: integer, kept: {[string]: boole
     return facts
 end
 
+local function known(s: State, v: integer, label: string): string
+    local low, high = s.lo[v] or MIN, s.hi[v] or MAX
+    local text = "has no known bound"
+    if low == high then
+        text = "is " .. tostring(low)
+    elseif low ~= MIN and high ~= MAX then
+        text = "is between " .. tostring(low) .. " and " .. tostring(high)
+    elseif low ~= MIN then
+        text = "is at least " .. tostring(low)
+    elseif high ~= MAX then
+        text = "is at most " .. tostring(high)
+    end
+    if s.length[v] then
+        text = text .. " and is an array's current length"
+    end
+
+    return "the " .. label .. " side " .. text
+end
+
+const SYMBOLS: {[string]: string} = {lt = "<", ge = ">=", eq = "==", ne = "~="}
+const MISSING: {
+    [string]: string
+} = {
+    lt = "nothing puts the left side below the right side",
+    ge = "nothing puts the left side at or above the right side",
+    eq = "nothing makes the two sides equal",
+    ne = "nothing keeps the two sides apart"
+}
+
+--- Why the assertion at operation `at` keeps its test: the comparison, what
+--- is known of each side where it runs, and the fact that is missing, or
+--- that the work budget ran out first. Nil when `at` is not an assertion the
+--- facts leave in place. `kept` must be the set `analyze` was given.
+export function unproved(g: control.Graph, facts: Facts, at: integer, kept: {[string]: boolean}?): string?
+    local b = g.body
+    local op = b.operations[at]
+    if not op or op.kind ~= flow.ASSERT or facts.safe[at] then
+        return nil
+    end
+    local symbol: string, missing: string = SYMBOLS[b.names[at]] or "", MISSING[b.names[at]] or ""
+    if symbol == "" then
+        return nil
+    end
+    if g.waits then
+        return "the assertion's `" .. symbol .. "` is not proved: no fact is kept in a function that suspends"
+    end
+    if facts.exhausted then
+        return "the assertion's `" .. symbol .. "` is not proved: the work budget of " .. tostring(
+            facts.work
+        ) .. " units ran out before it was decided"
+    end
+    for id, block in ipairs(b.blocks) do
+        if at > block.first and at <= block.first + block.count then
+            local entry = facts.entries[id]
+            if not entry then
+                return nil
+            end
+            local s = copy(entry, g)
+            for i = block.first + 1, at - 1 do
+                step(g, s, i, nil, kept)
+            end
+
+            return "the assertion's `" .. symbol .. "` is not proved: " .. known(
+                s,
+                op.x,
+                "left"
+            ) .. ", " .. known(s, op.y, "right") .. ", and " .. missing
+        end
+    end
+
+    return nil
+end
+
 -- Effects and array storage use the same certificate. Keep all owner
 -- identities stable across compaction, including accesses through aliases.
 export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: boolean}?): integer?

@@ -1,0 +1,53 @@
+-- Pack a word-sized load, store or address instruction at a word offset.
+-- Record operands omit a zero displacement when the base allows it.
+import compiler.edit.armfields
+import compiler.edit.x64fields
+
+export const LOAD: integer = 0
+export const STORE: integer = 1
+export const ADDRESS: integer = 2
+export const EXPLICIT: integer = 4
+export const WIDE: integer = 8
+
+export function arm(slot: integer, base: integer, reg: integer, kind: integer): integer
+    local opcode: integer = 0xf9400000
+    local offset = slot
+    if kind == STORE then
+        opcode = 0xf9000000
+    elseif kind == ADDRESS then
+        opcode = 0x91000000
+        offset = slot * 8
+    end
+    local fields = armfields.scaled(offset, reg)
+
+    return opcode | fields | (base << 5)
+end
+
+export function x64(slot: integer, base: integer, reg: integer, form: integer): integer
+    local kind = form & 3
+    local opcode: integer = 0x8b
+    if kind == STORE then
+        opcode = 0x89
+    elseif kind == ADDRESS then
+        opcode = 0x8d
+    end
+    local offset = slot * 8
+    local mode: integer = 0x80
+    local low = base & 7
+    if form & WIDE == 0 then
+        if offset == 0 and form & EXPLICIT == 0 and low ~= 5 then
+            mode = 0
+        elseif offset < 128 then
+            mode = 0x40
+        end
+    end
+    local prefix = x64fields.rex(reg, base)
+    local operand = x64fields.modrm(reg, base)
+    local modrm = mode | operand
+    local header = prefix | (opcode << 8) | (modrm << 16)
+    if low == 4 then
+        return header | 0x24000000 | (offset << 32)
+    end
+
+    return header | (offset << 24)
+end

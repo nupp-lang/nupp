@@ -1141,7 +1141,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             for _, stat in ipairs(block.stats or {}) do
                 local declared = stat.kind == "exportStmt" and stat.stat or stat
                 topLevel[declared] = true
-                local name = graph.hoistedFunctionName(stat)
+                local name = graphcalls.hoistedFunctionName(stat)
                 if name and name.definition then
                     p.hoistedFunctions[name.definition] = true
                 end
@@ -3293,7 +3293,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     -- An image carrying the module behind `warn` and the finalizers loads it
     -- as its entry starts, so it is installed before any finalizer runs: one
     -- eager require, as a qualified path's.
-    local warns = moduleNames[graph.WARN_MODULE]
+    local warns = moduleNames[graphcalls.WARN_MODULE]
     local entry = p.modules[#p.modules]
     if warns and entry and warns ~= entry and not p.stubs[entry.name] then
         eagerLoad(p.owners[entry.chunk + 1], warns, cst.firstToken(entry.parsed.root), true)
