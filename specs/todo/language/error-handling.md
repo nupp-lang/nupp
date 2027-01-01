@@ -323,8 +323,10 @@ The `pcall` and `xpcall` operand forms are deleted with those functions.
 `Panic` is a root record:
 
 ```nupp
+export type PanicKind = "assert" | "bounds" | "overflow" | "conversion" | "admission" | "error" | "cancelled"
+
 export record Panic is Error
-    kind: "assert" | "bounds" | "overflow" | "conversion" | "admission" | "error" | "cancelled"
+    kind: PanicKind
     text: string
     traceback: string
 end
