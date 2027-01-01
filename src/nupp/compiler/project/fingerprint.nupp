@@ -13,6 +13,7 @@ Reading and digesting a whole compiler tree costs about five milliseconds
 and no need for one. A shortcut would only be able to make this cheaper by
 making it wrong.
 ]]
+import compiler.filepath
 import nupp.compiler.hash
 import nupp.compiler.fs
 import nupp.compiler.syntax.lexer
@@ -21,8 +22,8 @@ import nupp.compiler.bundledlist
 import nupp.compiler
 import nupp.compiler.project.carried
 
-local join = fs.join
-local dirname = fs.dirname
+local join = filepath.join
+local dirname = filepath.dirname
 local readFile = fs.readFile
 local listFiles = fs.listFiles
 

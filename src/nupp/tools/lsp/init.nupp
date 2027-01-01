@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.compiler.packagemanifest
 import nupp.compiler.project.incremental
 import nupp.compiler.fs
@@ -348,7 +349,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     local nestedRoots: {[string]: string} = {}
 
     local function projectRootFor(folder: string, path: string): string
-        local dir = fs.dirname(fs.absolute(path))
+        local dir = filepath.dirname(fs.absolute(path))
         local memo = nestedRoots[dir]
         if memo ~= nil then
             return memo
@@ -367,7 +368,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 found = at
                 break
             end
-            local up = fs.dirname(at)
+            local up = filepath.dirname(at)
             if up == at then
                 break
             end

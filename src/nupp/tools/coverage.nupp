@@ -6,13 +6,14 @@ hot path. It reads the coverage build state and the one shard the built-in
 runner wrote, turns them into one aggregate model, then writes JSON, LCOV, and
 HTML from that model.
 ]]
+import compiler.filepath
 import serde.json
 import nupp.compiler.fs
 import nupp.tools.build.cache
 import nupp.tools.doc.internal.highlight
 import nupp.tools.cli.report
 
-local readFile, writeFile, normalize = fs.readFile, fs.writeFile, fs.normalize
+local readFile, writeFile, normalize = fs.readFile, fs.writeFile, filepath.normalize
 
 local function percent(covered, total)
     if total == 0 then

@@ -5,6 +5,7 @@ Only a package that tests/groups.nupp gives an input contract is eligible, and
 only when every suite of it is selected. Whatever cannot be read costs a fresh run
 rather than failing one.
 ]]
+import compiler.filepath
 import nupp.tools.test.cacheinputs
 import io.internal.files
 import nupp.compiler.project.fingerprint
@@ -327,7 +328,7 @@ export function save(cache: Cache, results: {any}, suites: {any}): nil
         local tests, rows = rowsOf(results, package.members), rowsOf(suites, package.members)
         local after: Key = cacheinputs.keyOf(cache.keyer, directory, package.policy)
         if passed(tests, rows, package.members) and after.digest == package.key and not after.recent then
-            files.mkdir(fs.dirname(package.path))
+            files.mkdir(filepath.dirname(package.path))
             fs.writeFile(package.path, json.encode({key = package.key, tests = tests, suites = rows}))
         end
     end

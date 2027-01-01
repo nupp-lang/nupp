@@ -9,7 +9,7 @@ none. Otherwise a source checkout runs `scripts/markdown-library`, which builds
 the library once per machine and prints its path. A compiler with no checkout
 behind it has no library, and says so rather than writing a site without one.
 ]]
-import nupp.compiler.fs
+import compiler.filepath
 import nupp.compiler.process
 import nupp.runtime.provider.markdownlibrary
 import nupp.compiler.project.env
@@ -27,7 +27,7 @@ local function provision(): string?
     if root == nil then
         return markdownlibrary.unavailable
     end
-    local script = fs.join(root, "scripts/markdown-library")
+    local script = filepath.join(root, "scripts/markdown-library")
     local code, text = process.capture({windows and "sh.exe" or "sh", script})
     -- Progress goes to standard error and the path to standard output; the
     -- capture merges them, so the path is the last line that says anything.

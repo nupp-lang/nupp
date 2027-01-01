@@ -2,6 +2,7 @@
 -- discovery, inputs, caching, and publication. This child gives the provider a
 -- request API that restricts declared reads and stages supported writes. Process
 -- isolation bounds time and memory; it is not an operating-system sandbox.
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.serde.internal.json
 import nupp.internal.loading
@@ -55,7 +56,7 @@ export function main(argv: {string}): integer
         options = wire.options or {},
     }
     function request.read(path: string): string
-        local resolved = fs.canonical(fs.join(wire.inputRoot, path))
+        local resolved = fs.canonical(filepath.join(wire.inputRoot, path))
         if not inputs[resolved] then
             error("generator read is not a declared input: " .. path, 2)
         end
@@ -68,7 +69,7 @@ export function main(argv: {string}): integer
     end
 
     function request.write(path: string, contents: string): nil
-        local resolved = fs.absolute(fs.join(wire.outputRoot, path))
+        local resolved = fs.absolute(filepath.join(wire.outputRoot, path))
         if not contained(wire.outputRoot, resolved) or resolved == fs.absolute(wire.outputRoot) then
             error("generator output must stay inside outputRoot: " .. path, 2)
         end

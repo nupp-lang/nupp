@@ -6,6 +6,7 @@ modules it reaches, compiles what has changed, copies the resources it declares,
 and writes the result. What counts as changed is answered by the content hashes
 in the build cache, not by timestamps.
 ]]
+import compiler.filepath
 import nupp.internal.loading
 
 const {type Stats} = require("nupp.tools.build.modules")
@@ -136,7 +137,7 @@ export type FixpointOptions = {
     diagnostics: {any}?
 }
 
-local normalize, join = fs.normalize, fs.join
+local normalize, join = filepath.normalize, filepath.join
 local readFile, writeFile = fs.readFile, fs.writeFile
 local listFiles = fs.listFiles
 
@@ -845,7 +846,7 @@ buildWorkspace = function(root: string, opts: BuildOptions, graph: ProjectGraph<
     local queryCounts: {any} = {}
     local queryIndex: {[string]: any} = {}
     for _, member in ipairs(graph.order) do
-        local label = member.config.name or fs.basename(member.root)
+        local label = member.config.name or filepath.basename(member.root)
         local context, conflict = workspaceinterfaces.plan(
             member.root,
             label,

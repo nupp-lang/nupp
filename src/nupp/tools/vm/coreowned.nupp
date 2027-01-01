@@ -4,6 +4,7 @@ from the checkout NUPP_COMPILER_ROOT names, built by Nupp's own backends
 (nupp.core.ownedruntime): the assembler text and the header scripts/core-bridge
 links it by. `--ready` answers whether this compiler has the command.
 ]]
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.core.ownedruntime
 import nupp.compiler.project.nativeplaincodec
@@ -40,11 +41,13 @@ export function main(argv: {string}): integer
                 publishFacts(factsPath, facts)
             end or nil
         )
-        assert(fs.writeFile(fs.join(output, "runtime.s"), table.concat(assembly)))
-        assert(fs.writeFile(fs.join(output, "runtime-layout.h"), header))
+        assert(fs.writeFile(filepath.join(output, "runtime.s"), table.concat(assembly)))
+        assert(fs.writeFile(filepath.join(output, "runtime-layout.h"), header))
         if bootstrap then
             local legacy = assert(fs.readFile(bootstrap))
-            assert(fs.writeFile(fs.join(output, "compiler.catalog.bundle"), transportbundle.promoteBootstrap(legacy)))
+            assert(
+                fs.writeFile(filepath.join(output, "compiler.catalog.bundle"), transportbundle.promoteBootstrap(legacy))
+            )
         end
         io.stderr:write(("nupp: selected %d runtime functions\n"):format(count))
     end)

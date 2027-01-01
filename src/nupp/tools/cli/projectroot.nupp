@@ -1,4 +1,5 @@
 -- Selects the manifest root while leaving file arguments relative to the caller.
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.packagemanifest
 
@@ -19,7 +20,7 @@ export function choose(requested: string?, quiet: boolean?): (string?, string?)
                 selected = directory
                 break
             end
-            local parent = fs.dirname(directory)
+            local parent = filepath.dirname(directory)
             if parent == directory then
                 break
             end

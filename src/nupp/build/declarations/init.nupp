@@ -18,6 +18,7 @@ core-interpreter.md, "The generator"). It reads the family files under
 `generate` is pure over the sources it is given, so the same declarations give
 byte-identical output.
 ]]
+import compiler.filepath
 import nupp.build.declarations.families
 import nupp.build.declarations.bindingtimes
 import nupp.build.declarations.builders
@@ -829,7 +830,7 @@ end
 --- its sources make to code compiled ahead of time: 0 where they are not written.
 --- @raises string when the builders there have none
 export function digestAt(root: string): integer
-    local text = fs.readFile(fs.join(root, BUILDERS_PATH))
+    local text = fs.readFile(filepath.join(root, BUILDERS_PATH))
 
     return text ~= nil and builders.digestIn(text) or 0
 end
@@ -870,7 +871,7 @@ end
 --- The sources under repository root `root`.
 --- @raises string when a file cannot be read
 export function sourcesAt(root: string): Sources
-    local directory = fs.join(root, FAMILY_DIRECTORY)
+    local directory = filepath.join(root, FAMILY_DIRECTORY)
 
     local function read(path: string): string
         local text, problem = fs.readFile(path)
@@ -881,12 +882,12 @@ export function sourcesAt(root: string): Sources
         return text
     end
 
-    local sources: Sources = {list = read(fs.join(directory, LIST_NAME)), families = {}}
+    local sources: Sources = {list = read(filepath.join(directory, LIST_NAME)), families = {}}
     local runtime: {[string]: string} = {}
 
     local function readRuntime(module: string): nil
         if runtime[module] == nil then
-            runtime[module] = read(fs.join(root, "src/" .. module:gsub("%.", "/") .. ".nupp"))
+            runtime[module] = read(filepath.join(root, "src/" .. module:gsub("%.", "/") .. ".nupp"))
         end
     end
 
@@ -897,12 +898,12 @@ export function sourcesAt(root: string): Sources
     readRuntime(builders.STORAGES)
     readRuntime(builders.ARENAS)
     for _, path in ipairs(fs.listFiles(directory)) do
-        local name = fs.basename(path)
+        local name = filepath.basename(path)
         if name:match("%.nupp$") then
             local text = read(path)
             sources.families[name] = text
             for _, module in ipairs(namedmodules.inText(text)) do
-                local file = fs.join(root, "src/" .. module:gsub("%.", "/") .. ".nupp")
+                local file = filepath.join(root, "src/" .. module:gsub("%.", "/") .. ".nupp")
                 if module:sub(1, #RUNTIME_PREFIX) == RUNTIME_PREFIX and fs.exists(file) then
                     readRuntime(module)
                 end
@@ -964,8 +965,8 @@ export function write(root: string, paths: {string}): {string}
         if text == nil then
             error("declarations: no output " .. path, 0)
         end
-        local target = fs.join(root, path)
-        fs.mkdir(fs.dirname(target))
+        local target = filepath.join(root, path)
+        fs.mkdir(filepath.dirname(target))
         local wrote, problem = fs.writeFileIfChanged(target, text)
         if not wrote then
             error("declarations: cannot write " .. target .. ": " .. tostring(problem), 0)

@@ -2,6 +2,7 @@
 The suites under a project's test directory, the groups and scopes its
 configuration gives them, and the ones a command line selects.
 ]]
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.tools.test.options
 
@@ -75,7 +76,7 @@ local function discover(root: string): ({Suite}, {[string]: Suite})
     end)
     for _, file in ipairs(paths) do
         local path = file:sub(#prefix + 1)
-        local name, extension = fs.basename(path):match("^(.*test)%.([^.]+)$")
+        local name, extension = filepath.basename(path):match("^(.*test)%.([^.]+)$")
         if name ~= nil and (extension == "lua" or extension == "nupp") then
             local other = byName[name]
             if other ~= nil then

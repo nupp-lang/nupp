@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.hash
 import nupp.compiler.process
@@ -10,7 +11,7 @@ const SEED_FORMATS: {[string]: string} = {["nupp-core-seed-1"] = "core"}
 --- @param pair the seed's directory
 --- @return "core", or nil when the manifest names no known seed format
 export function seedRuntime(pair: string): string?
-    local manifest = fs.readFile(fs.join(pair, "manifest.json"))
+    local manifest = fs.readFile(filepath.join(pair, "manifest.json"))
     if manifest == nil then
         return nil
     end
@@ -155,7 +156,7 @@ export function coreRuntime(path: string): boolean
 end
 
 export function stageRuntime(directory: string, fallback: string): string
-    local runtime = fs.join(directory, "runtime")
+    local runtime = filepath.join(directory, "runtime")
     local windows = runtime .. ".exe"
     if fs.exists(windows) and coreRuntime(windows) then
         return windows
@@ -181,7 +182,7 @@ end
 
 --- Every file a stage emitted, by its path within `directory`, in order.
 export function stageFiles(directory: string): {string}
-    local prefix = fs.normalize(directory) .. "/"
+    local prefix = filepath.normalize(directory) .. "/"
     local found: {string} = {}
     if not fs.exists(directory) then
         return found
@@ -227,7 +228,7 @@ export function compareStages(second: string, third: string): string?
         end
     end
     for _, name in ipairs(secondFiles) do
-        if fs.readFile(fs.join(second, name)) ~= fs.readFile(fs.join(third, name)) then
+        if fs.readFile(filepath.join(second, name)) ~= fs.readFile(filepath.join(third, name)) then
             return "stages two and three differ at " .. name
         end
     end
@@ -248,14 +249,14 @@ local function stageRecord(
 ): Stage
     local files: {[string]: string} = {}
     for _, name in ipairs(stageFiles(directory)) do
-        files[name] = digestFile(fs.join(directory, name))
+        files[name] = digestFile(filepath.join(directory, name))
     end
 
     return {
         index = index,
         runtime = runtime,
         executorSha256 = executor and digestFile(executor as string) or nil,
-        compilerSha256 = digestFile(fs.join(directory, compiler)),
+        compilerSha256 = digestFile(filepath.join(directory, compiler)),
         files = files
     }
 end
@@ -285,7 +286,7 @@ export function runCore(root: string, outDir: string, say: function(line: string
     fs.mkdir(outDir)
     -- Each stage builds its own runtime, or the comparison would say nothing of it.
     local env: {[string]: string} = {NUPP_COMPILER_ROOT = root, NUPP_CORE_RUNTIME_STORE = "0"}
-    local first = fs.join(outDir, "stage1")
+    local first = filepath.join(outDir, "stage1")
     removeTree(first)
     fs.mkdir(first)
     say(("stage 1: the pinned %s seed builds %s"):format(recipe.seedRuntime, root))
@@ -293,7 +294,7 @@ export function runCore(root: string, outDir: string, say: function(line: string
     if problem ~= nil then
         return coreFailed(problem as string, stages)
     end
-    local previous = fs.join(first, recipe.compiler)
+    local previous = filepath.join(first, recipe.compiler)
     if not coreBundle(previous) then
         return coreFailed("stage 1 emitted no core compiler at " .. recipe.compiler, stages)
     end
@@ -304,36 +305,36 @@ export function runCore(root: string, outDir: string, say: function(line: string
         -- sources again, which is stage two again. Stage one can differ, as
         -- when the pinned seed lowers code differently, and then stage three
         -- is what decides.
-        if index == 3 and compareStages(first, fs.join(outDir, "stage2")) == nil then
+        if index == 3 and compareStages(first, filepath.join(outDir, "stage2")) == nil then
             say("stage 3: not run; stage 2 rebuilt stage 1 byte for byte on the core")
             return {
                 ok = true,
-                directory = fs.join(outDir, "stage2"),
+                directory = filepath.join(outDir, "stage2"),
                 image = previous,
                 digest = stages[2].compilerSha256,
                 fixedAt = 2,
                 stages = stages
             }
         end
-        local directory = fs.join(outDir, "stage" .. index)
+        local directory = filepath.join(outDir, "stage" .. index)
         removeTree(directory)
         fs.mkdir(directory)
-        local executor = stageRuntime(fs.dirname(previous), recipe.runtime)
+        local executor = stageRuntime(filepath.dirname(previous), recipe.runtime)
         say(("stage %d: stage %d's compiler builds %s on the core"):format(index, index - 1, root))
         env.NUPP_CORE_FEWER_JOBS = index == 3 and "1" or "0"
         local status = process.run(recipe.command(executor, previous, directory), {cwd = root, env = env})
         if status ~= 0 then
             return coreFailed(("stage %d did not build (status %d)"):format(index, status), stages)
         end
-        local compiler = fs.join(directory, recipe.compiler)
+        local compiler = filepath.join(directory, recipe.compiler)
         if not coreBundle(compiler) then
             return coreFailed(("stage %d emitted no core compiler at %s"):format(index, recipe.compiler), stages)
         end
         stages[index] = stageRecord(index, "core", executor, directory, recipe.compiler)
         previous = compiler
     end
-    local third = fs.join(outDir, "stage3")
-    local differs = compareStages(fs.join(outDir, "stage2"), third)
+    local third = filepath.join(outDir, "stage3")
+    local differs = compareStages(filepath.join(outDir, "stage2"), third)
     if differs ~= nil then
         return coreFailed(differs as string, stages)
     end
@@ -356,7 +357,7 @@ end
 --- @param runtime the core runtime stages two and three run on
 --- @return the recipe
 export function compilerRecipe(root: string, pair: string, runtime: string): CoreRecipe
-    local script = fs.join(root, "scripts/core-self-build")
+    local script = filepath.join(root, "scripts/core-self-build")
     local kind = seedRuntime(pair) or "unknown"
 
     return {
@@ -379,8 +380,8 @@ export function compilerRecipe(root: string, pair: string, runtime: string): Cor
                 "sh",
                 script,
                 "core",
-                fs.join(pair, "runtime"),
-                fs.join(pair, "compiler.bundle"),
+                filepath.join(pair, "runtime"),
+                filepath.join(pair, "compiler.bundle"),
                 directory
             }
             if process.run(command, {cwd = root, env = env}) ~= 0 then
@@ -418,9 +419,9 @@ export function coldBootstrap(
 ): CoreResult
     removeTree(outDir)
     fs.mkdir(outDir)
-    local cache = fs.join(outDir, "toolchain")
+    local cache = filepath.join(outDir, "toolchain")
     local status, output = process.capture(
-        {"sh", fs.join(root, "scripts/toolchain"), "core-seed-install", archive, sha256},
+        {"sh", filepath.join(root, "scripts/toolchain"), "core-seed-install", archive, sha256},
         {cwd = root, env = {NUPP_TOOLCHAIN_DIR = cache, NUPP_HOST_OFFLINE = "1"}}
     )
     if status ~= 0 then
@@ -434,7 +435,7 @@ export function coldBootstrap(
         return coreFailed("the installed seed is not a core seed", {})
     end
     say("cold bootstrap from " .. archive)
-    local found = runCore(root, fs.join(outDir, "stages"), say, recipeFor(pair as string))
+    local found = runCore(root, filepath.join(outDir, "stages"), say, recipeFor(pair as string))
     if not found.ok then
         return found
     end

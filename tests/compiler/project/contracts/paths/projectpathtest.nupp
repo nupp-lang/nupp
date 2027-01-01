@@ -1,6 +1,7 @@
 -- Paths in a project: a Windows mkdir uses the native spelling and is
 -- idempotent, a drive path is never a module beneath the current root, and a
 -- relative path that climbs out of its root is not a module beneath it.
+import compiler.filepath
 import assert
 
 local loader: any = require
@@ -17,7 +18,7 @@ local function inProject(root: string, path: string): boolean
 end
 
 function M.windowsMkdirUsesNativePathAndIsIdempotent(): nil
-    assert.eq(fixture.fs.join("C:/one", "D:/two"), "D:/two", "joining an absolute Windows path does not prefix it")
+    assert.eq(filepath.join("C:/one", "D:/two"), "D:/two", "joining an absolute Windows path does not prefix it")
     assert.eq(
         table.concat(process.mkdirCommand("build/nupp", true), " "),
         "cmd /d /c if not exist build\\nupp mkdir build\\nupp"

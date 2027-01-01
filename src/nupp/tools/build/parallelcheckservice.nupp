@@ -6,6 +6,7 @@ The persistent child process for cold semantic checking.
 One frame in is one request and one frame out is its answer, carrying the request's
 id back so the coordinator can tell an answer from a stale one.
 ]]
+import compiler.filepath
 import nupp.compiler.project.fingerprint
 import nupp.compiler.fs
 import nupp.tools.build.modules
@@ -35,7 +36,7 @@ import nupp.compiler.vm.scalartypeof
 import nupp.tools.build.catalogsupport
 import nupp.compiler.types
 
-local normalize, join = fs.normalize, fs.join
+local normalize, join = filepath.normalize, filepath.join
 local readFile = fs.readFile
 
 -- Required lazily so ordinary check workers need no core lowering modules.
@@ -681,7 +682,7 @@ local function checkBatch(request: any): any
                 local files = context.checkedFiles as {string}
                 local shown: {string} = {}
                 for index = 1, math.min(#files, 40) do
-                    shown[index] = fs.basename(files[index])
+                    shown[index] = filepath.basename(files[index])
                 end
                 io.stderr:write(
                     (
