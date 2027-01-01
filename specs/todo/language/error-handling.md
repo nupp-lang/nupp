@@ -515,7 +515,7 @@ graph TD
       reports a diagnostic with an `explain` entry.
     - The reference has an `Error` section the checker's diagnostics
       point at.
-  - [ ] `errors-correlated` Correlate a trailing error result (R3, R4)
+  - [x] `errors-correlated` Correlate a trailing error result (R3, R4)
     - Door: one-way: `T, E?` with an `Error` type gains a meaning signatures outside this repository rely on.
     - A signature ending in an optional `Error` type checks as the pack
       union the design gives, for one and for several success values,
@@ -525,7 +525,7 @@ graph TD
       result still does.
     - The packs reference section documents the shorthand and slot
       selection.
-  - [ ] `errors-dropped` Refuse a dropped error (R5)
+  - [x] `errors-dropped` Refuse a dropped error (R5)
     - A binding list without the error slot and a statement call are
       refused with a diagnostic whose fixes bind the slot, wrap the call
       in `assert` and append `or return`, and `_` and `assert` are
@@ -547,7 +547,7 @@ graph TD
       operand are refused with diagnostics and `explain` entries.
     - The exit suffix reference describes the error slot rule and the
       wrapping operand.
-  - [ ] `errors-library-helpers` Add `errors.Text` and `errors.settle` (R10, R12)
+  - [x] `errors-library-helpers` Add `errors.Text` and `errors.settle` (R10, R12)
     - Door: one-way: the `errors` module and its two names are public library surface.
     - `errors.settle(f())` checks to `T | E` and returns the value or the
       error, and `errors.Text` prints its text through `tostring`, in
