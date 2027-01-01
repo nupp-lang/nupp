@@ -325,7 +325,7 @@ end
 
 function M.keepsInnerAnnotationsBeforeImports(): nil
     local output = userOrganized("@!internal\nreturn app.files.read(\"a\")\n")
-    assert(output:find("@!internal\nconst files", 1, true), output)
+    assert(output:find("@!internal\nimport app.files", 1, true), output)
 end
 
 function M.keepsDirectBuiltinTypeAliases(): nil
