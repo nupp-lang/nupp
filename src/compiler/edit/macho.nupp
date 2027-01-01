@@ -502,10 +502,10 @@ local function entry(
         local buffered = probe.byteSpan ~= nil and probe.ys ~= nil
         if buffered then
             assert(
-                mask == 2
+                (mask == 0 or mask == 2)
                 and (probe.optionalResult == true) == (probe.pairResult == true)
                 and (not probe.countFrees or growth and probe.report),
-                "invalid byte destination probe"
+                "invalid array destination probe"
             )
         end
         if mask ~= 0 then
@@ -583,7 +583,15 @@ local function entry(
         if payload ~= nil then
             assert(probe.x == 0 and probe.y == 0)
             assert(not probe.xs and not probe.alias and not probe.transfer)
-            assert(buffered or not probe.ys and (not probe.countFrees or probe.arrayResult ~= nil))
+            assert(
+                buffered
+                or not probe.ys
+                and (
+                    not probe.countFrees
+                    or probe.arrayResult ~= nil
+                    or probe.byteSpan ~= nil and growth and probe.report
+                )
+            )
             if probe.byteSpan ~= nil then
                 assert(probe.text == nil and probe.mode == "finish", "invalid byte span probe")
             else

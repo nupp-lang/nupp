@@ -1,4 +1,5 @@
 import tests.compiler.ir.procedures
+import tests.compiler.ir.recordprocedures
 import tests.compiler.ir.arraypop
 import tests.compiler.ir.arrayrecords
 -- The existing reader is an independent wire oracle only. No production
@@ -14,6 +15,8 @@ import tests.compiler.ir.scannercases
 import tests.compiler.ir.slicecases
 import tests.compiler.ir.lexemes
 import tests.compiler.ir.arenacases
+import tests.compiler.ir.spanwords
+import tests.compiler.ir.textkeys
 import tests.compiler.ir.commandcases
 import tests.compiler.ir.locationcases
 import tests.compiler.ir.fieldio
@@ -70,6 +73,7 @@ import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
 import tests.compiler.ir.assertionchains
 import tests.compiler.ir.moduleedits
+import tests.compiler.ir.iteration
 import tests.compiler.ir.sourceloops
 import tests.compiler.ir.unpackcases
 import tests.compiler.ir.bytearrays
@@ -1174,6 +1178,7 @@ M.boundsEffects = boundstestcases.effects
 M.boundsDependencies = boundstestcases.dependencies
 M.literalBoundsProofs = literalbounds.certificates
 M.literalBoundsCleanup = literalbounds.cleanup
+M.zeroBasedIteration = iteration.adoption
 M.sourceLoopValues = sourceloops.values
 M.sourceLoopMultiply = sourceloops.multiply
 M.sourceByteSpan = sourceloops.byteSpan
@@ -1182,6 +1187,7 @@ M.sourceLoopReuse = sourceloops.reuse
 
 M.boundedIdentities = moduleedits.boundedIdentities
 M.constantBindings = moduleedits.constantBindings
+M.declaredSignature = moduleedits.declaredSignature
 M.moduleReuse = moduleedits.reuseAndEviction
 M.transactionalRebinding = moduleedits.transactionalRebinding
 M.editEquivalence = localedits.editEquivalence
@@ -1251,6 +1257,7 @@ M.infixPrecedence = infixcases.precedence
 M.arrayrecords = arrayrecords.adoption
 M.arraypop = arraypop.adoption
 M.procedures = procedures.adoption
+M.recordProcedures = recordprocedures.adoption
 M.postorderExpressions = postordercases.adoption
 M.logicalGuards = logicalguards.adoption
 M.assertionChains = assertionchains.adoption
@@ -1290,6 +1297,7 @@ M.mapFields = mapfields.adoption
 M.fiveInputs = fiveinputs.adoption
 M.managedIndex = indexclients.adoption
 M.binaryDigest = digestcases.adoption
+M.spanByteResults = digestcases.consumer
 M.sharingResults = sharingresults.adoption
 M.packedInterning = interncases.adoption
 M.arrayResults = arrayresults.adoption
@@ -1315,6 +1323,9 @@ M.wideSpills = widespills.spills
 M.keywordDecisions = keywordcases.adoption
 M.lexemeBoundaries = lexemes.boundaries
 M.revisionTokenArenas = arenacases.adoption
+M.spanWordArrays = spanwords.adoption
+M.packedTextKeys = textkeys.adoption
+M.nameConsumers = textkeys.calls
 M.fileRelocations = filecases.relocationRows
 M.typedScanners = scannercases.adoption
 M.spanGuards = guardcases.adoption

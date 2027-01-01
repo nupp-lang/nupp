@@ -29,3 +29,16 @@ export function head(text: string): string
 
     return text:sub(1, stop)
 end
+
+-- Token positions use a half-open byte interval. The end of an empty
+-- interval at zero must not become a negative index into the string.
+export function range(text: string, first: integer, stop: integer): string
+    assert(first >= 0)
+    assert(stop >= first)
+    assert(stop <= #text)
+    if stop == 0 then
+        return ""
+    end
+
+    return text:sub(first + 1, stop)
+end

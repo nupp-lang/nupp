@@ -3,28 +3,21 @@
 -- but only the caller decides whether to report it.
 import compiler.edit.lexeme
 import compiler.edit.names
+import compiler.edit.nametext
 import compiler.edit.textliteral
-
-const WORD = 1
-const NUMBER = 2
-const PUNCTUATION = 3
-const QUOTED = 4
-const EOF = 5
-const COMMENT_ERROR = 6
-const STRING_ERROR = 7
+import compiler.edit.tokenrows
 
 export type Arena = {
     text: string,
-    kinds: {integer},
-    starts: {integer},
-    stops: {integer},
-    nameIds: {integer},
+    rows: tokenrows.Columns,
     literals: {[integer]: string},
-    pool: names.Pool
+    values: {string},
+    pool: names.Pool,
+    reused: integer
 }
 
 export function new(text: string): Arena
-    return {text = text, kinds = {}, starts = {}, stops = {}, nameIds = {}, literals = {}, pool = names.new()}
+    return {text = text, rows = tokenrows.new(), literals = {}, values = {}, pool = names.new(), reused = 0}
 end
 
 -- Ends are exclusive. Invalid rows use an empty range at the fault
@@ -32,68 +25,171 @@ end
 local function scan(text: string, at: integer): (integer, integer, integer, string?)
     local start, stop = lexeme.nextBounds(text, at)
     if start == nil then
-        return COMMENT_ERROR, stop, stop, nil
+        return tokenrows.COMMENT_ERROR, stop, stop, nil
     end
     if start == #text then
-        return EOF, start, stop, nil
+        return tokenrows.EOF, start, stop, nil
     end
     local lead = assert(text:byte(start + 1))
     if lead == 34 then
         local value, cursor = textliteral.scan(text, start)
         if value == nil then
-            return STRING_ERROR, cursor, cursor, nil
+            return tokenrows.STRING_ERROR, cursor, cursor, nil
         end
 
-        return QUOTED, start, cursor, value
+        return tokenrows.QUOTED, start, cursor, value
     end
     local kind = lexeme.wordClass(lead)
     if kind == 1 then
-        return WORD, start, stop, nil
+        return tokenrows.WORD, start, stop, nil
     elseif kind == 2 then
-        return NUMBER, start, stop, nil
+        return tokenrows.NUMBER, start, stop, nil
     end
 
-    return PUNCTUATION, start, stop, nil
+    return tokenrows.PUNCTUATION, start, stop, nil
 end
 
-local function append(a: Arena, ordinal: integer, at: integer): nil
+local function append(a: Arena, at: integer): integer
     local kind, start, stop, literal = scan(a.text, at)
     local name: integer = 0
-    if kind == WORD then
-        name = names.intern(a.pool, a.text:sub(start + 1, stop))
+    if kind == tokenrows.WORD then
+        local value = nametext.range(a.text, start, stop)
+        name = names.intern(value, a.pool)
+        assert(name > 0)
+        if name > #a.values then
+            a.values[name] = value
+        end
     end
-    a.kinds[ordinal], a.starts[ordinal], a.stops[ordinal], a.nameIds[ordinal] = kind, start, stop, name
+    local ordinal = tokenrows.append(a.rows, kind, start, stop, name)
     if literal ~= nil then
         a.literals[ordinal] = literal
     end
+
+    return ordinal
+end
+
+-- A token can inspect the byte past its end (for example, a second
+-- minus can start a comment). Restart before that token. Compare only
+-- the part of the prefix not already known equal.
+local function unchangedPrefix(old: Arena, text: string): integer
+    local left: integer, right: integer = 0, #old.rows.kinds
+    local first: integer = 1
+    while right - left > 1 do
+        local mid = left + ((right - left) >> 1)
+        local last = old.rows.stops[mid] + 1
+        if last <= #old.text and last <= #text and old.text:sub(first, last) == text:sub(first, last) then
+            left, first = mid, last + 1
+        else
+            right = mid
+        end
+    end
+
+    return left
+end
+
+-- Find the first old token end followed by an identical tail. Include
+-- all trivia in the comparison. A byte match alone is insufficient:
+-- scanning the edit must reach a token end at the same relative offset.
+local function unchangedSuffix(old: Arena, text: string, prefix: integer): integer
+    local delta = #text - #old.text
+    local left: integer, right: integer = prefix, #old.rows.kinds
+    local last = #old.text
+    while right - left > 1 do
+        local mid = left + ((right - left) >> 1)
+        local at = old.rows.stops[mid]
+        if at + delta >= 0 and old.text:sub(at + 1, last) == text:sub(at + delta + 1, last + delta) then
+            right, last = mid, at
+        else
+            left = mid
+        end
+    end
+
+    return right
+end
+
+-- Rebuild the dictionary in first-use order. An unchanged name pays
+-- for interning once, even if the edit changed its numeric ID.
+export function edit(old: Arena, text: string): Arena
+    local a = new(text)
+    local rows = old.rows
+    local count = #rows.kinds
+    if count == 0 or rows.kinds[count] ~= tokenrows.EOF then
+        return a
+    end
+    local prefix = unchangedPrefix(old, text)
+    local suffix = unchangedSuffix(old, text, prefix)
+    local delta = #text - #old.text
+    local remap: {[integer]: integer} = {[0] = 0}
+
+    local function reuse(i: integer, shift: integer): nil
+        local key = rows.nameIds[i]
+        local id = remap[key]
+        if not id then
+            local value = old.values[key]
+            id = names.intern(value, a.pool)
+            assert(id > 0)
+            a.values[id] = value
+            remap[key] = id
+        end
+        local ordinal = tokenrows.append(a.rows, rows.kinds[i], rows.starts[i] + shift, rows.stops[i] + shift, id)
+        local literal = old.literals[i]
+        if literal ~= nil then
+            a.literals[ordinal] = literal
+        end
+        a.reused += 1
+    end
+
+    for i = 1, prefix do
+        reuse(i, 0)
+    end
+    local at: integer = prefix > 0 and rows.stops[prefix] or 0
+    while suffix < count do
+        local nextAt = rows.stops[suffix] + delta
+        if at == nextAt then
+            for i = suffix + 1, count do
+                reuse(i, delta)
+            end
+            return a
+        elseif at < nextAt then
+            local row = append(a, at)
+            if a.rows.kinds[row] >= tokenrows.EOF then
+                return a
+            end
+            at = a.rows.stops[row]
+        else
+            suffix += 1
+        end
+    end
+
+    -- The ordinary cursor discovers any remaining tokens on demand.
+
+    return a
 end
 
 -- Ordinal 1 is the first real token, with no row for the cursor's
 -- initial placeholder. Reads past EOF or a lexical error repeat that row.
 export function read(a: Arena, ordinal: integer): (string, integer, string?, integer, string?)
-    assert(ordinal >= 1)
-    local count: integer = #a.kinds
-    while count < ordinal do
-        if count > 0 and a.kinds[count] >= EOF then
-            ordinal = count
-            break
-        end
-        local at = count == 0 and 0 or a.stops[count]
-        count += 1
-        append(a, count, at)
+    local rows = a.rows
+    local found = tokenrows.lookup(rows, ordinal)
+    if found == 0 then
+        local count = #rows.kinds
+        repeat
+            local at = count == 0 and 0 or rows.stops[count]
+            count = append(a, at)
+        until count >= ordinal or rows.kinds[count] >= tokenrows.EOF
+        found = count
     end
-
-    local kind, start, stop, name = a.kinds[ordinal], a.starts[ordinal], a.stops[ordinal], a.nameIds[ordinal]
+    local kind, start, stop, name = rows.kinds[found], rows.starts[found], rows.stops[found], rows.nameIds[found]
     local first, nextAt = start + 1, stop + 1
-    if kind == COMMENT_ERROR then
+    if kind == tokenrows.COMMENT_ERROR then
         return "", first, nil, nextAt, "unterminated block comment"
-    elseif kind == STRING_ERROR then
+    elseif kind == tokenrows.STRING_ERROR then
         return "", first, nil, nextAt, "invalid string literal"
-    elseif kind == EOF then
+    elseif kind == tokenrows.EOF then
         return "", first, nil, nextAt, nil
     elseif name ~= 0 then
-        return a.pool.values[name], first, nil, nextAt, nil
+        return a.values[name], first, nil, nextAt, nil
     end
 
-    return a.text:sub(first, stop), first, a.literals[ordinal], nextAt, nil
+    return nametext.range(a.text, first - 1, stop), first, a.literals[found], nextAt, nil
 end

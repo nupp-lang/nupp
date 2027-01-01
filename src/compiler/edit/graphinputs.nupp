@@ -10,16 +10,15 @@ import compiler.edit.source
 import compiler.edit.tokens
 
 export type Inputs = {
+    boolMask: integer?,
+    boolResult: boolean?,
+    byteMask: integer?,
+    byteArrays: {[integer]: boolean}?,
     immutable: {[integer]: boolean}?,
     digest: boolean?,
     textSlice: boolean?,
-    growing: {[integer]: boolean}?,
-    managedResult: tokens.Managed?,
-    ownedManaged: {[integer]: tokens.Managed}?,
-    recordResult: string?,
-    recordSize: integer?,
-    resultOwner: integer?,
-    aliasResult: boolean?,
+    textReader: boolean?,
+    byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     recordInputs: {[string]: string}?,
@@ -29,22 +28,25 @@ export type Inputs = {
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
-    wordMapMask: integer?,
-    mapCalls: {[integer]: integer}?,
-    optionalResult: boolean?,
-    pairResult: boolean?,
-    arrayResult: string?,
-    boolResult: boolean?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
-    arrayFields: {[integer]: integer}?,
-    arrayParams: {[integer]: integer}?,
-    byteArrays: {[integer]: boolean}?,
-    byteMask: integer?,
-    boolMask: integer?,
-    byteSpan: boolean?,
+    optionalResult: boolean?,
+    pairResult: boolean?,
     span: boolean?,
-    arrays: {integer}?
+    arrays: {integer}?,
+    wordMapMask: integer?,
+    -- Synthetic map calls keyed by SSA result, stable across bounds reduction.
+    mapCalls: {[integer]: integer}?,
+    arrayParams: {[integer]: integer}?,
+    arrayFields: {[integer]: integer}?,
+    managedResult: tokens.Managed?,
+    ownedManaged: {[integer]: tokens.Managed}?,
+    recordResult: string?,
+    recordSize: integer?,
+    arrayResult: string?,
+    resultOwner: integer?,
+    aliasResult: boolean?,
+    growing: {[integer]: boolean}?
 }
 
 local function managedWidth(m: tokens.Managed, width: integer): integer
@@ -156,6 +158,9 @@ local function recordResult(g: Inputs, b: rows.Body): nil
     for i = first + 1, last - 2 do
         if managed then
             local slot, value = i - first, b.operations[i].x
+            if managed.child == 0 then
+                assert(flow.site(b, i) == flow.site(b, first + 1), "distinct record allocation sites")
+            end
             if slot == managed.child then
                 assert(value == 0)
             elseif slot <= width and managed.flags & (1 << (slot - 1)) ~= 0 then
@@ -213,6 +218,11 @@ export function results(
         assert(not g.byteSpan and not g.span and not g.recordWidths and (g.byteMask or 0) == 0 and boolMask == 0)
         assert(not g.pairResult and not g.optionalResult and not g.boolResult and not suspended)
     end
+    if g.textReader then
+        assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.optionalResult)
+        assert(not g.pairResult and not g.arrayResult and not g.boolResult and not g.recordWidths)
+        assert(b.arity >= 2 and b.arity <= 4 and paramsByOwner[1] == 1 and not paramsByOwner[2])
+    end
     if g.textSlice then
         assert(g.byteSpan and not g.digest and g.arrayResult == "bytes" and resultOwner == 2)
         assert(not g.pairResult and not g.byteMask and not g.aliasResult and #arrays == 2)
@@ -258,6 +268,16 @@ export function checkField(g: Inputs, arg: integer, path: integer, flag: boolean
     assert(offset < width and (flag and flags or mask) & (1 << offset) ~= 0, "wrong record field type")
 end
 
+-- Every slot of an array-only record is a stable descriptor reference.
+-- SETFIELD cannot replace one. Growth can change the buffer and length,
+-- so callers reload both through the descriptor after each call.
+export function stableDescriptors(g: Inputs, arg: integer): boolean
+    local width = assert(assert(g.recordWidths)[arg])
+    local arrays = g.recordArrays and g.recordArrays[arg] or 0
+    local maps = g.recordMaps and g.recordMaps[arg] or 0
+    return maps == 0 and arrays == (1 << width) - 1
+end
+
 -- A layout key includes its declaration identity. Equal field shapes
 -- alone do not authorize borrowing one nominal record as another.
 export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: string): nil
@@ -272,7 +292,7 @@ export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: s
     -- Same-type arguments may alias. A callee could invalidate a live
     -- descriptor borrow through either name, even on another SSA value.
     local fields = g.arrayFields
-    if fields and next(fields) then
+    if fields and next(fields) and (field ~= 0 or not stableDescriptors(g, arg)) then
         local params = assert(g.arrayParams)
         for owner in pairs(fields) do
             assert(assert(keys[assert(params[owner])]) ~= key, "record call conflicts with borrowed array field")
@@ -381,7 +401,7 @@ export function verify(
     end
     local arrays = g.arrays or {}
     local paramsByOwner = g.arrayParams or {}
-    local mixed = g.byteSpan == true and g.byteMask == 2
+    local mixed = g.byteSpan == true and paramsByOwner[2] == 3
     local borrowed: {[integer]: boolean} = {}
     local mapOwners: {[integer]: boolean} = {}
     if g.wordMapMask then
@@ -426,11 +446,12 @@ export function verify(
     end
     assert(byteMask == (g.byteMask or 0), "byte array parameter mismatch")
     if g.byteSpan then
-        -- The span occupies two words. A mutable byte destination uses
+        -- The span occupies two words. A mutable array destination uses
         -- the third word, leaving the fourth for an optional scalar.
         assert(arity >= 2 and paramsByOwner[1] == 1 and not g.span)
         if mixed then
-            assert((arity == 3 or arity == 4) and paramsByOwner[2] == 3 and byteArrays[2] and not suspended)
+            assert((arity == 3 or arity == 4) and not suspended)
+            assert(byteArrays[2] or not g.arrayResult, "word destinations cannot publish array results")
         end
     end
     if g.span then

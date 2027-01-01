@@ -58,7 +58,7 @@ export function parse(c: tokens.Cursor): tokens.Token
     if first == last then
         return value
     end
-    local range: tokens.Range = {syntax = c.syntax, first = first, last = last}
+    local range = tokens.Range(syntax = c.syntax, first = first, last = last)
 
     return {text = "@infix", at = at, infix = range}
 end
@@ -86,8 +86,8 @@ export function structuredOperand(t: tokens.Token): boolean
         or index ~= nil and (index.op ~= nil or nameguards.start(index.left.text))
 end
 
-export function binaryOperator(op: string): boolean
-    return PRECEDENCE[op] ~= nil
+export function precedence(op: string): integer
+    return PRECEDENCE[op] or 0
 end
 
 export const ORDERS: {

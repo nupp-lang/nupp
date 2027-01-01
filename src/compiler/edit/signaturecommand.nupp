@@ -90,3 +90,90 @@ export function locate(data: string, offset: integer): (integer?, integer)
 
     return start, directorySize
 end
+
+-- There are three entries in the superblob. The first starts at 36
+-- and contains 162 bytes before its first code hash.
+export const FIRST_HASH: integer = 198
+
+-- Read only the thin ad hoc layout the development linker emits.
+-- Check every relative offset before rebasing it into the image.
+-- A different layout goes through the full system signer.
+export function pageSize(data: string, start: integer): integer
+    if start < 0 or start > #data then
+        return 0
+    end
+    local size = #data - start
+    if size < 36 then
+        return 0
+    end
+    local magic = fieldreader.big(data, start)
+    local total = fieldreader.big(data, start + 4)
+    local entries = fieldreader.big(data, start + 8)
+    if magic ~= 0xfade0cc0 or total > size or entries ~= 3 then
+        return 0
+    end
+    local first = fieldreader.big(data, start + 12)
+    local cd = fieldreader.big(data, start + 16)
+    local second = fieldreader.big(data, start + 20)
+    local requirements = fieldreader.big(data, start + 24)
+    local third = fieldreader.big(data, start + 28)
+    local wrapper = fieldreader.big(data, start + 32)
+    if first ~= 0 or cd ~= 36 or second ~= 2 or third ~= 0x10000 then
+        return 0
+    end
+    if wrapper + 8 ~= total or requirements + 12 ~= wrapper or cd + 98 > requirements then
+        return 0
+    end
+    local tail = start + wrapper
+    local signature = fieldreader.big(data, tail)
+    local extent = fieldreader.big(data, tail + 4)
+    if signature ~= 0xfade0b01 or extent ~= 8 then
+        return 0
+    end
+    local list = start + requirements
+    local listMagic = fieldreader.big(data, list)
+    local listSize = fieldreader.big(data, list + 4)
+    local items = fieldreader.big(data, list + 8)
+    if listMagic ~= 0xfade0c01 or listSize ~= 12 or items ~= 0 then
+        return 0
+    end
+    local base = start + cd
+    local kind = fieldreader.big(data, base)
+    local length = fieldreader.big(data, base + 4)
+    local version = fieldreader.big(data, base + 8)
+    if kind ~= 0xfade0c02 or length + cd ~= requirements or version ~= 0x20400 then
+        return 0
+    end
+    local flags = fieldreader.big(data, base + 12)
+    local hashes = fieldreader.big(data, base + 16)
+    local identifier = fieldreader.big(data, base + 20)
+    local special = fieldreader.big(data, base + 24)
+    if flags ~= 2 or hashes + cd ~= FIRST_HASH or identifier ~= 88 or special ~= 2 then
+        return 0
+    end
+    local count = fieldreader.big(data, base + 28)
+    local limit = fieldreader.big(data, base + 32)
+    local format = fieldreader.big(data, base + 36)
+    if limit ~= start or FIRST_HASH + count * 32 ~= requirements then
+        return 0
+    end
+    if format ~= 0x2002000c and format ~= 0x2002000e then
+        return 0
+    end
+    -- The identifier must be exactly "nupp.edit" including its terminator.
+    local name = base + identifier
+    local prefix = fieldreader.big(data, name)
+    local suffix = fieldreader.big(data, name + 4)
+    local last = fieldreader.big(data, name + 6)
+    if prefix ~= 0x6e757070 or suffix ~= 0x2e656469 or last ~= 0x64697400 then
+        return 0
+    end
+    local shift = format & 63
+    local page = 1 << shift
+    local expected = (start + page - 1) >> shift
+    if count ~= expected then
+        return 0
+    end
+
+    return page
+end
