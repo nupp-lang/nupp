@@ -9,6 +9,7 @@ import compiler.edit.bitwise
 import compiler.edit.consteval
 import compiler.edit.infix
 import compiler.edit.operatorclass
+import compiler.edit.kernelsource
 import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.statements
@@ -129,6 +130,8 @@ export record Module
     bodyStart: integer
     constants: {Constant}
     functions: {Declaration}
+    -- `@gpu` functions. They are lowered apart from the native ones.
+    kernels: {kernelsource.Kernel}
 end
 
 const structuredOperand = infix.structuredOperand
@@ -352,7 +355,17 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         previous and previous.bodyStart or nil
     )
     local bodyStart = c.ordinal
+    local kernels: {kernelsource.Kernel} = {}
     while c.text ~= "" do
+        if kernelsource.starts(c) then
+            local kernel = kernelsource.parse(c)
+            if known[kernel.name] then
+                reject(text, kernel.first, "duplicate declaration " .. kernel.name)
+            end
+            known[kernel.name] = true
+            kernels[#kernels + 1] = kernel
+            continue
+        end
         local first, start = c.at, c.ordinal
         local noraise, public, constant = tokens.declarationPrefix(c)
         if constant then
@@ -956,6 +969,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         bodyStart = bodyStart,
         constants = constants,
         functions = result,
+        kernels = kernels,
         layouts = ordered
     )
 end
