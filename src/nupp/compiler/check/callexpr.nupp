@@ -10,6 +10,7 @@ says. The FFI intrinsics are next door; everything else is here.
 A method call is the same thing with the receiver threaded in as the first
 argument, which is all `:` means.
 ]]
+import nupp.compiler.check.errorresults
 import nupp.compiler.check.moduleaccess
 import nupp.compiler.apiidentity
 import nupp.compiler.check.snapshotcapture
@@ -1555,8 +1556,43 @@ export function install(c: Checker): ExprHandlers
                 local function asserted(source: types.Pack): types.Pack
                     if source.alternatives then
                         local alternatives: {types.Pack} = {}
+                        -- An arm that holds an error is the one `assert` panics on, so
+                        -- only the others come back.
+                        -- The slots those arms kept their errors in hold nothing in the
+                        -- others, so what comes back ends before them: the success
+                        -- values, as `return assert(f())` wants them.
+                        local emptied: {[integer]: boolean} = {}
                         for _, alternative in ipairs(source.alternatives) do
-                            alternatives[#alternatives + 1] = asserted(alternative)
+                            if errorresults.holdsError(c, alternative) then
+                                for position, value in ipairs(alternative.head) do
+                                    if value ~= types.nil_ and errorresults.isError(c, value) then
+                                        emptied[position] = true
+                                    end
+                                end
+                            end
+                        end
+                        for _, alternative in ipairs(source.alternatives) do
+                            if not errorresults.holdsError(c, alternative) then
+                                local kept = asserted(alternative)
+                                local count = #kept.head
+                                while count > 1
+                                    and not kept.tail
+                                    and emptied[count]
+                                    and kept.head[count] == types.nil_ do
+                                    count = count - 1
+                                end
+                                if count < #kept.head then
+                                    local head: {Type}, modes: {string} = {}, {}
+                                    for position = 1, count do
+                                        head[position], modes[position] = kept.head[position], kept.modes[position]
+                                    end
+                                    kept = types.pack(head, nil, modes)
+                                end
+                                alternatives[#alternatives + 1] = kept
+                            end
+                        end
+                        if #alternatives == 0 then
+                            return types.pack({types.never})
                         end
                         return types.packUnion(alternatives)
                     end
@@ -1574,6 +1610,24 @@ export function install(c: Checker): ExprHandlers
                 rets = pack.head
                 local dynamicNode: any = node
                 dynamicNode.assertNever = first == types.never
+            end
+        end
+        -- `errors.settle(f())` is the one value a correlated result comes to: the
+        -- success value or the error. Generic inference does not bind a type from the
+        -- columns of a pack union, so the call is typed here, as `assert` is.
+        if calleeIdentity == "errors.settle" then
+            local given = node.argumentPack
+            local succeeded, failed = nil, nil
+            if given then
+                succeeded, failed = errorresults.arms(c, given)
+            end
+            if succeeded and failed and #succeeded.head == 2 then
+                local settled = types.union({succeeded.head[1], failed.head[2]})
+                first, rets, pack = settled, {settled}, types.pack({settled})
+            else
+                c.diag("NUPP2181", node, "errors.settle takes a call that returns one value or an error", nil, {
+                    help = "pass a call whose results are `T, E?` for an Error type `E`"
+                })
             end
         end
         -- A plain `.lua` file's metatable is whatever the program put there, so

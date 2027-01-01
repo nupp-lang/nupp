@@ -11,6 +11,7 @@ because the useful thing to say is rarely "unknown type": it is that the name
 belongs to a module this file has not required, or that a declaration of it
 exists but is not visible here.
 ]]
+import nupp.compiler.check.errorresults
 import nupp.compiler.check.moduleaccess
 import nupp.compiler.apiidentity
 import nupp.compiler.check.editiontypes
@@ -2060,7 +2061,8 @@ export function install(c: state.Checker): nil
                 paramModes
             )
             local returnPack = syntaxfields.Tfunc.returnPack(view, node)
-            local retPack = returnPack and c.resolvePack(returnPack) or compiler.types.pack({})
+            local retPack = returnPack and errorresults.correlate(c, c.resolvePack(returnPack))
+                or compiler.types.pack({})
             -- A callable field and a bodyless declaration say what they produce here.
             -- Packs are interned. A result relation adjusts the callable's view of a
             -- slot, so never write through the canonical pack's `head` array: doing

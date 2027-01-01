@@ -1,0 +1,975 @@
+-- Typed errors, checked and run in process.
+--
+-- A function that can fail in a way its caller should handle returns a typed error
+-- as its last result. The rules are specs/todo/language/error-handling.md's.
+import assert
+import errors
+
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+
+local env: any = envMod.new(loader("tests.helpers.paths").tests .. "/..")
+local M = {}
+
+-- The stock error, used as a caller of the library would use it.
+local record ConfigError is Error
+end
+
+local function measure(text: string): integer, errors.Text?
+    if text == "" then
+        return nil, errors.Text(text = "empty input")
+    end
+
+    return #text
+end
+
+local function problems(source: string): {any}
+    local result: any = parser.parse(source, "test.nupp")
+    local found: {any} = {}
+    for _, diagnostic in ipairs(result.errors) do
+        found[#found + 1] = diagnostic
+    end
+    for _, diagnostic in ipairs(check.check(result, "test.nupp", env)) do
+        if diagnostic.severity == "error" then
+            found[#found + 1] = diagnostic
+        end
+    end
+
+    return found
+end
+
+local function runs(source: string): any
+    local result: any = parser.parse(source, "test.nupp")
+    assert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax")
+    for _, diagnostic in ipairs(check.check(result, "test.nupp", env)) do
+        if diagnostic.severity == "error" then
+            error(("%s: %s\n%s"):format(diagnostic.code, diagnostic.message, source), 2)
+        end
+    end
+    local chunk: any, failure: any = program.load(result, "test")
+    if not chunk then
+        error("does not load: " .. tostring(failure), 2)
+    end
+
+    return chunk()
+end
+
+-- Holds `source` to one error, with `code`, whose text and help contain `text`.
+local function refuses(source: string, code: string, text: string): nil
+    local found = problems(source)
+    local all: {string} = {}
+    for index, diagnostic in ipairs(found) do
+        all[index] = diagnostic.code .. ": " .. diagnostic.message .. " " .. tostring(diagnostic.help)
+    end
+    assert.eq(#found, 1, "one error: " .. table.concat(all, "\n"))
+    assert.eq(found[1].code, code, all[1])
+    assert.truthy(all[1]:find(text, 1, true), all[1] .. "\nlacks " .. text)
+end
+
+function M.anInterfaceStatesAFieldDefault(): nil
+    assert.eq(
+        runs(
+            [[
+local interface Failure
+    failed: true = true
+    cause: Failure?
+end
+
+local record Timeout is Failure
+end
+
+local record NotFound is Failure
+    path: string
+end
+
+local inner = NotFound(path = "app.toml")
+local outer = Timeout(cause = inner)
+local held: any = outer
+return tostring(outer.failed) .. tostring(inner.failed) .. tostring(held is Failure) .. (outer.cause as NotFound).path
+]]
+        ),
+        "truetruetrueapp.toml"
+    )
+end
+
+function M.aRecordWithoutTheConstantIsNoFailure(): nil
+    assert.eq(
+        runs(
+            [[
+local interface Failure
+    failed: true = true
+end
+
+local record Plain
+    text: string
+end
+
+local record Marked
+    failed: true = true
+end
+
+local plain: any = Plain(text = "x")
+local marked: any = Marked()
+return tostring(plain is Failure) .. tostring(marked is Failure)
+]]
+        ),
+        "falsetrue"
+    )
+    refuses(
+        [[
+local interface Failure
+    failed: true = true
+end
+
+local record Plain
+    text: string
+end
+
+local function report(failure: Failure): nil
+end
+
+report(Plain(text = "x"))
+]],
+        "NUPP2006",
+        "failed"
+    )
+end
+
+function M.anImplementorReplacesAnInheritedDefault(): nil
+    assert.eq(
+        runs(
+            [[
+local interface Limited
+    limit: integer = 3
+end
+
+local record Small is Limited
+end
+
+local record Large is Limited
+    limit: integer = 9
+end
+
+return Small().limit * 10 + Large().limit + Small(limit = 1).limit * 100
+]]
+        ),
+        139
+    )
+end
+
+function M.anInterfaceDefaultFitsItsField(): nil
+    refuses([[
+local interface Limited
+    limit: integer = "three"
+end
+]], "NUPP2202", "does not fit")
+end
+
+function M.aFieldDefaultNamesItsDeclaration(): nil
+    assert.eq(
+        runs(
+            [[
+local interface Named
+    label: string = types.nameof(self)
+end
+
+local record Apple is Named
+end
+
+local record Pear is Named
+    weight: integer
+end
+
+local record Own
+    label: string = types.nameof(self)
+end
+
+return Apple().label .. Pear(weight = 1).label .. Own().label .. Apple(label = "x").label
+]]
+        ),
+        "ApplePearOwnx"
+    )
+    refuses([[
+local interface Named
+    label: integer = types.nameof(self)
+end
+]], "NUPP2202", "a name is a string")
+end
+
+function M.anErrorPrintsItsNameAndItsCauses(): nil
+    assert.eq(
+        runs(
+            [[
+local record Timeout is Error
+end
+
+local record NotFound is Error
+    path: string
+end
+
+@override
+function NotFound.message(self): string
+    return "NotFound: " .. self.path
+end
+
+local record ConfigError is Error
+    path: string
+end
+
+local inner = NotFound(path = "app.toml")
+local outer = ConfigError(path = "app.toml", cause = inner)
+return tostring(Timeout()) .. "|" .. tostring(outer) .. "|" .. outer:message() .. "|" .. tostring(outer.error)
+]]
+        ),
+        "Timeout|ConfigError: NotFound: app.toml|ConfigError|true"
+    )
+end
+
+function M.anErrorWalksAndSearchesItsChain(): nil
+    assert.eq(
+        runs(
+            [[
+local record Timeout is Error
+end
+
+local record NotFound is Error
+    path: string
+end
+
+local record ConfigError is Error
+end
+
+local inner = NotFound(path = "app.toml")
+local outer = ConfigError(cause = inner)
+local names: {string} = {}
+for current in outer:chain() do
+    names[#names + 1] = current.typename
+end
+local found = outer:find(NotFound)
+local own = outer:find(ConfigError)
+return table.concat(names, ">")
+    .. "|"
+    .. (found and found.path or "none")
+    .. "|"
+    .. tostring(own == outer)
+    .. "|"
+    .. tostring(outer:find(Timeout) == nil)
+    .. "|"
+    .. tostring(inner:find(ConfigError) == nil)
+]]
+        ),
+        "ConfigError>NotFound|app.toml|true|true|true"
+    )
+end
+
+function M.onlyADeclaredErrorIsOne(): nil
+    assert.eq(
+        runs(
+            [[
+local record Timeout is Error
+end
+
+local record Printable
+    text: string
+end
+
+function Printable.__tostring(self): string
+    return self.text
+end
+
+local timeout: any = Timeout()
+local printable: any = Printable(text = "x")
+return tostring(timeout is Error) .. tostring(printable is Error)
+]]
+        ),
+        "truefalse"
+    )
+    refuses(
+        [[
+local record Printable
+    text: string
+end
+
+function Printable.__tostring(self): string
+    return self.text
+end
+
+local function report(failure: Error): string
+    return tostring(failure)
+end
+
+report(Printable(text = "x"))
+]],
+        "NUPP2006",
+        "Error"
+    )
+end
+
+function M.aFileMayDeclareItsOwnError(): nil
+    assert.eq(runs([[
+local record Error
+    code: integer
+end
+
+return Error(code = 7).code
+]]), 7)
+end
+
+function M.aTrailingErrorNarrowsTheValueBesideIt(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function double(text: string): integer
+    local size, err = parse(text)
+    if err then
+        return -err.at - 1
+    end
+
+    return size * 2
+end
+
+local function triple(text: string): integer
+    local size, err = parse(text)
+    if not size then
+        return -1
+    end
+
+    return size * 3
+end
+
+return double("abc") * 100 + double("") + triple("ab") * 1000 + triple("") * 10000
+]]
+        ),
+        -3401
+    )
+end
+
+function M.aFalseSuccessIsNotAFailure(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function flag(known: boolean): boolean, ParseError?
+    if known then
+        return false
+    end
+
+    return nil, ParseError(at = 1)
+end
+
+local function read(known: boolean): string
+    local value, err = flag(known)
+    if err then
+        return "failed"
+    end
+    local exact: boolean = value
+
+    return tostring(exact)
+end
+
+return read(true) .. read(false)
+]]
+        ),
+        "falsefailed"
+    )
+end
+
+function M.everySuccessValueIsNarrowed(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function stat(path: string): string, integer, ParseError?
+    if path == "" then
+        return nil, nil, ParseError(at = 2)
+    end
+
+    return path, #path
+end
+
+local function describe(path: string): string
+    local name, size, err = stat(path)
+    if err ~= nil then
+        return "error " .. tostring(err.at)
+    end
+    local exactName: string = name
+    local exactSize: integer = size
+
+    return exactName .. tostring(exactSize)
+end
+
+return describe("ab") .. describe("")
+]]
+        ),
+        "ab2error 2"
+    )
+end
+
+function M.anOptionalSuccessStaysOptional(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function lookup(key: string): string?, ParseError?
+    if key == "" then
+        return nil, ParseError(at = 3)
+    end
+
+    return nil
+end
+
+local function read(key: string): string
+    local entry, err = lookup(key)
+    if err then
+        return "failed"
+    end
+    local exact: string = entry
+
+    return exact
+end
+]],
+        "NUPP2001",
+        "string"
+    )
+end
+
+function M.aStringReasonIsNotCorrelated(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function old(): integer?, string?
+    return nil, "bad"
+end
+
+local function read(): integer
+    local value, reason = old()
+    if reason then
+        return 0
+    end
+    local exact: integer = value
+
+    return exact
+end
+]],
+        "NUPP2001",
+        "integer"
+    )
+end
+
+function M.aFunctionTypeCorrelatesItsResults(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local record Reader
+    read: function(text: string): (integer, ParseError?)
+end
+
+local reader = Reader(
+    read = function(text: string): integer, ParseError?
+        if text == "" then
+            return nil, ParseError(at = 4)
+        end
+
+        return #text
+    end
+)
+
+local function size(text: string): integer
+    local value, err = reader.read(text)
+    if err then
+        return -err.at
+    end
+
+    return value
+end
+
+return size("abc") * 10 + size("")
+]]
+        ),
+        26
+    )
+end
+
+function M.aBindingListCannotLeaveTheErrorOut(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local size = parse("abc")
+]],
+        "NUPP2179",
+        "bind the error"
+    )
+end
+
+function M.aStatementCallCannotDropItsError(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+parse("abc")
+]],
+        "NUPP2179",
+        "nothing takes"
+    )
+end
+
+function M.anArgumentListCannotDropTheError(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function show(size: integer?, scale: integer): nil
+end
+
+show(parse("abc"), 2)
+]],
+        "NUPP2179",
+        "nothing takes"
+    )
+end
+
+function M.anErrorBoundToAnUnderscoreIsDroppedOnPurpose(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local size, _ = parse("abc")
+local other, err = parse("")
+
+return tostring(size) .. tostring(other) .. tostring(err ~= nil)
+]]
+        ),
+        "3niltrue"
+    )
+end
+
+function M.aStringReasonMayBeLeftUnbound(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function old(text: string): integer?, string?
+    return #text, nil
+end
+
+local size = old("abcd")
+old("x")
+
+return size
+]]
+        ),
+        4
+    )
+end
+
+function M.assertGivesTheSuccessValues(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function stat(path: string): string, integer, ParseError?
+    if path == "" then
+        return nil, nil, ParseError(at = 2)
+    end
+
+    return path, #path
+end
+
+local size: integer = assert(parse("abc"))
+local name, length = assert(stat("ab"))
+local exactName: string = name
+local exactLength: integer = length
+assert(size == 3, "size")
+
+return exactName .. tostring(exactLength + size)
+]]
+        ),
+        "ab5"
+    )
+end
+
+function M.assertStopsOnTheError(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function size(text: string): integer
+    return assert(parse(text))
+end
+
+local ok = pcall(size, "")
+
+return tostring(ok) .. tostring(size("ab"))
+]]
+        ),
+        "false2"
+    )
+end
+
+function M.orReturnForwardsTheError(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function double(text: string): integer, ParseError?
+    local size = parse(text) or return
+
+    return size * 2
+end
+
+local doubled, _ = double("abc")
+local missing, err = double("")
+
+return tostring(doubled) .. tostring(missing) .. tostring(err and err.at)
+]]
+        ),
+        "6nil0"
+    )
+end
+
+function M.orReturnHoldsTheErrorToTheDeclaredResults(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local record OtherError is Error
+end
+
+local function double(text: string): integer, OtherError?
+    local size = parse(text) or return
+
+    return size * 2
+end
+]],
+        "NUPP2002",
+        "ParseError"
+    )
+end
+
+function M.orContinueCannotDropAnError(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local total = 0
+for _, text in ipairs({"a", ""}) do
+    local size = parse(text) or continue
+    total += size
+end
+]],
+        "NUPP2180",
+        "or continue"
+    )
+end
+
+function M.orBreakCannotDropAnError(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local total = 0
+for _, text in ipairs({"a", ""}) do
+    local size = parse(text) or break
+    total += size
+end
+]],
+        "NUPP2180",
+        "or break"
+    )
+end
+
+function M.orContinueStillSkipsAnOptional(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local sizes: {[string]: integer} = {a = 1, b = 2}
+local total = 0
+for _, key in ipairs({"a", "c", "b"}) do
+    local size = sizes[key] or continue
+    total += size
+end
+
+return total
+]]
+        ),
+        3
+    )
+end
+
+function M.aTextErrorPrintsItsMessage(): nil
+    local size, err = measure("")
+    local wrapped = ConfigError(cause = err)
+    assert.eq(tostring(err), "empty input")
+    assert.eq(size, nil)
+    assert.eq(tostring(wrapped), "ConfigError: empty input")
+    assert.truthy(wrapped:find(errors.Text) == err)
+    local length, none = measure("abc")
+    assert.eq(length, 3)
+    assert.eq(none, nil)
+end
+
+function M.settleMakesOneValueOfAResult(): nil
+    local outcomes: {integer | errors.Text} = {}
+    outcomes[1] = errors.settle(measure("abc"))
+    outcomes[2] = errors.settle(measure(""))
+    local first, second = outcomes[1], outcomes[2]
+    assert.truthy(not (first is errors.Text))
+    assert.eq(first, 3)
+    assert.truthy(second is errors.Text)
+    assert.eq(tostring(second), "empty input")
+end
+
+function M.aPanicNamesItsKindAndKeepsWhatWasRaised(): nil
+    local raised: any = loader("nupp.runtime.errors")
+    local plain: Panic = raised.panicked("boom", "here")
+    assert.eq(plain.kind, "error")
+    assert.eq(tostring(plain), "panic: error: boom")
+    assert.eq(plain.traceback, "here")
+    assert.eq(plain.cause, nil)
+
+    local failure = errors.Text(text = "empty input")
+    local wrapped: Panic = raised.panicked(failure, "there", "assert")
+    assert.eq(tostring(wrapped), "panic: assert: empty input")
+    assert.eq(wrapped.cause, failure)
+    assert.eq(wrapped:find(errors.Text), failure)
+    assert.eq(raised.panicked(wrapped, "elsewhere"), wrapped)
+end
+
+function M.containAnswersThePanicThatEndedABody(): nil
+    local raised: any = loader("nupp.runtime.errors")
+    local finished: Panic? = raised.contain(function(): any
+        return 1
+    end)
+    assert.eq(finished, nil)
+
+    local failure = errors.Text(text = "empty input")
+    local stopped: Panic? = raised.contain(function(): any
+        error(failure)
+    end)
+    assert.truthy(stopped ~= nil)
+    local panic = stopped as Panic
+    assert.eq(panic.kind, "error")
+    assert.eq(panic.cause, failure)
+    assert.truthy(panic.traceback ~= "")
+
+    local text: Panic? = raised.contain(function(): any
+        error("boom", 0)
+    end)
+    assert.eq(tostring(text), "panic: error: boom")
+end
+
+function M.aBoundaryResultEndingInAPanicIsCorrelated(): nil
+    assert.eq(
+        runs(
+            [[
+local function settle(stopped: Panic?): integer, Panic?
+    if stopped then
+        return nil, stopped
+    end
+
+    return 1
+end
+
+local value, panic = settle(nil)
+if panic then
+    return tostring(panic)
+end
+
+return tostring(value + 1)
+]]
+        ),
+        "2"
+    )
+end
+
+function M.orReturnReadsAValueThatCanBeNilOrFalse(): nil
+    assert.eq(
+        runs(
+            [[
+local record LookupError is Error
+end
+
+local function flag(name: string): boolean, LookupError?
+    if name == "" then
+        return nil, LookupError()
+    end
+
+    return name == "on"
+end
+
+local function describe(name: string): string, LookupError?
+    local set = flag(name) or return
+
+    return set and "set" or "clear"
+end
+
+local on, _ = describe("on")
+local off, _ = describe("off")
+local missing, err = describe("")
+
+return tostring(on) .. tostring(off) .. tostring(missing) .. tostring(err)
+]]
+        ),
+        "setclearnilLookupError"
+    )
+end
+
+return M

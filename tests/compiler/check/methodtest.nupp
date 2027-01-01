@@ -1608,7 +1608,12 @@ function M.fieldDefaultsMustBeClosedAndFitTheirFields(): nil
         ),
         "NUPP2202:3 NUPP2202:4"
     )
-    testAssert.eq(diagsOf(table.concat({"local interface Bad", "    value: integer = 1", "end",}, "\n")), "NUPP2202:2")
+    -- An interface states a default that its implementors inherit, and it has to fit.
+    testAssert.eq(diagsOf(table.concat({"local interface Good", "    value: integer = 1", "end",}, "\n")), "")
+    testAssert.eq(
+        diagsOf(table.concat({"local interface Bad", "    value: integer = \"one\"", "end",}, "\n")),
+        "NUPP2202:2"
+    )
 end
 
 -- A metamethod declaration is a contract, and a metatable literal is where the
