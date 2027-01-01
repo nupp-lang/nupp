@@ -509,7 +509,7 @@ end
 --- @return true
 --- @return nothing
 function http.Body.close(takes self): nil
-    self:release()
+    self:_release()
 end
 
 function http.Body._next(self: http.Body, count: integer): (string?, string?)

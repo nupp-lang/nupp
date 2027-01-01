@@ -100,11 +100,11 @@ function Encoder.write(
     borrows input: span.Span<uint8>,
     exclusive output: span.ByteWriteSpan
 ): (integer?, integer?, integer?, string?)
-    return self:run(input, output, compressioncodec.noflush)
+    return self:_run(input, output, compressioncodec.noflush)
 end
 
 function Encoder.flush(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
-    local delivered, pending = self:deliver(output)
+    local delivered, pending = self:_deliver(output)
     if delivered > 0 or pending then
         return delivered, pending and contracts.needoutput or contracts.needinput
     end
@@ -113,7 +113,7 @@ function Encoder.flush(exclusive self, exclusive output: span.ByteWriteSpan): (i
     end
     if #output >= FLUSH_ROOM then
         const empty = EMPTY
-        local _, written, status, reason = self:run(span.fromstring(empty), output, compressioncodec.syncflush)
+        local _, written, status, reason = self:_run(span.fromstring(empty), output, compressioncodec.syncflush)
         return written, status, reason
     end
     -- Too little room to flush in place: flush into a staging buffer,
@@ -134,14 +134,14 @@ function Encoder.flush(exclusive self, exclusive output: span.ByteWriteSpan): (i
         end
     end
     self._staged, self._delivered = table.concat(parts), 0
-    delivered, pending = self:deliver(output)
+    delivered, pending = self:_deliver(output)
 
     return delivered, pending and contracts.needoutput or contracts.needinput
 end
 
 function Encoder.finish(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
     const empty = EMPTY
-    local _, written, status, reason = self:run(span.fromstring(empty), output, compressioncodec.finishflush)
+    local _, written, status, reason = self:_run(span.fromstring(empty), output, compressioncodec.finishflush)
     return written, status, reason
 end
 
@@ -168,7 +168,7 @@ function Encoder.run(
     exclusive output: span.ByteWriteSpan,
     flush: int32
 ): (integer?, integer?, integer?, string?)
-    local written, pending = self:deliver(output)
+    local written, pending = self:_deliver(output)
     if pending then
         return 0, written, contracts.needoutput
     end

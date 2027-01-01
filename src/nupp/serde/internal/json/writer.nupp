@@ -34,7 +34,7 @@ end
 
 export record Output<M is internal.value.Member> is internal.value.Writer<M>
     @readonly _anchor: unknown
-    _sink: values.Writer borrows (anchor)
+    _sink: values.Writer borrows (_anchor)
     @readonly _factory: PolicyFactory
     @readonly _policy: Policy<M>
     @readonly _root: Plan<M>
