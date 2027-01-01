@@ -191,6 +191,12 @@ substituting the driver name for `NAME`.
 
 | Driver | What the executable checks |
 | --- | --- |
+| [interncases](interncases.nupp) | Exact keys, collisions, budget exhaustion and record mutation through calls |
+| [mapinputs](mapinputs.nupp) | Borrowed map probes, growth and malformed storage |
+| [maplocals](maplocals.nupp) | Local maps, overwrite and miss handling |
+| [wordmapcases](wordmapcases.nupp) | Probing and growth of ordered map storage |
+| [recordmaps](recordmaps.nupp) | Map fields and alias visibility |
+| [paddingcases](paddingcases.nupp) | Borrowed bytes, padding, size checks and independent publication |
 | [arrayresults](arrayresults.nupp) | Empty and grown byte and word results, including failure cleanup |
 | [arraycallers](arraycallers.nupp) | Transfer to a caller, forwarding and failure after transfer |
 | [arrayproducers](arrayproducers.nupp) | Borrowed array inputs and the compiler's binary field encoder |

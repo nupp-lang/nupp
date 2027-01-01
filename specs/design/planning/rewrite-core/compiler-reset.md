@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 92
-modules. Thirty-eight compile as roots after capture migrates the
+as a prerequisite to milestone 17. The editor and linker reach 94
+modules. Thirty-nine compile as roots after capture migrates the
 supported seed declarations and storage operations. Seven emit no
 functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
@@ -635,15 +635,20 @@ now unpacks that pair and appends the bytes to a
   A bucket helper can mutate a borrowed array and return two integers.
   [Integer maps](unified-backend.md#integer-map-storage) support
   insertion, updates and guarded lookups on local and borrowed maps.
-  The full index still needs bucket storage, construction and a
-  recoverable budget failure.
+  The [index](unified-backend.md#compiling-the-hash-consing-index)
+  uses an integer map of bucket heads and a flat array of entries.
+  Lookup, insertion, exact comparison and budget exhaustion compile
+  together. The seed still constructs the index and handles fallback.
+  Lower the constructor and the callers that abandon an optimization
+  on exhaustion.
   [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
   support integer and boolean fields through inline structs and one
   nonoptional record reference. A local can borrow a direct word-array
   field. The binary writer can pass two array
   descriptors to a helper. Its [field encoders](unified-backend.md#publishing-binary-fields)
   now return bytes directly from local buffers. The writer still needs
-  the digest boundary and padding. The [source location reader](unified-backend.md#returning-source-locations)
+  the digest boundary. [Padding](unified-backend.md#padding-binary-output)
+  the array runtime stubs now exercises byte span publication. The [source location reader](unified-backend.md#returning-source-locations)
   returns a two-field struct. [Owned arrays](unified-backend.md#owned-array-results)
   can cross synchronous calls. The field encoder, three set constructors,
   three set predicates and the budgeted bucket update compile with the
