@@ -150,7 +150,32 @@ function M.anIpairsLoopKeepsAnIndexThatOnlyIndexesTheArray()
         )
     )
     contains(plan.text, "    print(t[i], v)", "an index that keys its array is the same in both editions")
-    testAssert.eq(rules(plan.flagged), "loop@5", "an index printed as a number is flagged")
+    contains(plan.text, "    print((i + 1), v)", "an index printed as a number is the count it was")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
+end
+
+function M.anIpairsIndexUsedAsANumberIsWrittenAsTheCountItWas()
+    local plan = planned(
+        table.concat(
+            {
+                "local t: {string} = {\"a\", \"b\"}",
+                "local u: {string} = {\"c\", \"d\", \"e\", \"f\"}",
+                "local s = \"hello\"",
+                "for i, v in ipairs(t) do",
+                "    print(i - 1, i + 2, i * 2, u[i * 2], s:sub(i, i + 1), v)",
+                "end",
+                "return t",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(
+        plan.text,
+        "    print(i, i + 3, (i + 1) * 2, u[(i + 1) * 2 - 1], s:sub(i, i + 1), v)",
+        "each use reads what edition 1 read"
+    )
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.anExpressionOfAPositionThatMovesIsFlaggedRatherThanShifted()

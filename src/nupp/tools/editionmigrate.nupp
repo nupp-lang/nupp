@@ -741,7 +741,8 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
     -- handled, since the index and the array both count from 0 in edition 2, and
     -- an open table it keys is known to be a list. Otherwise the index keeps its
     -- count and each key is left to be written one less.
-    local function keysOnly(body: any, definition: any, moves: boolean): boolean
+    -- `others`, when given, takes the uses that key nothing.
+    local function keysOnly(body: any, definition: any, moves: boolean, others: {any}?): boolean
         local all = true
         local sites: {any} = {}
         local localParents: {[any]: any} = {}
@@ -751,6 +752,9 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                 sites[#sites + 1] = site
             else
                 all = false
+                if others then
+                    others[#others + 1] = use
+                end
             end
         end
         if all or moves then
@@ -778,6 +782,64 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
     -- from 1: an `ipairs` loop's index and a local a reported position binds.
     -- An expression of one is not one less than itself once it moves.
     local moving: {[any]: boolean} = {}
+
+    -- The `ipairs` indexes among them, which are never nil: one more than such
+    -- an index is what edition 1 held in it.
+    local shifted: {[any]: boolean} = {}
+
+    -- The uses of those indexes that key nothing, and the ones among them that a
+    -- rewrite of what encloses them has already written.
+    local counted: {any} = {}
+    local written: {[any]: boolean} = {}
+
+    -- Whether every moving name under `node` is an `ipairs` index.
+    local function onlyShifted(node: any): boolean
+        local all = true
+        eachNode(node, function(inner: any): nil
+            local definition = definitionOf(inner)
+            if definition and moving[definition] and not shifted[definition] then
+                all = false
+            end
+        end)
+
+        return all
+    end
+
+    -- The source of `node` with each `ipairs` index under it written as the
+    -- count edition 1 held, `(i + 1)`. The uses are marked as written.
+    local function asCounted(node: any): string
+        local first, last = cst.firstToken(node), cst.lastToken(node)
+        if not first or not last then
+            return ""
+        end
+        local parts: {string} = {}
+        local at = first.offset
+        eachNode(node, function(inner: any): nil
+            local definition = definitionOf(inner)
+            if definition and shifted[definition] then
+                local token = inner.token
+                parts[#parts + 1] = source:sub(at, token.offset - 1)
+                parts[#parts + 1] = "(" .. token.text .. " + 1)"
+                at = token.offset + #token.text
+                written[inner] = true
+            end
+        end)
+        parts[#parts + 1] = source:sub(at, last.offset + #last.text - 1)
+
+        return table.concat(parts)
+    end
+
+    -- Whether `node` is an `ipairs` index, or one plus or minus a constant: as a
+    -- position it is the same text in both editions.
+    local function shiftedPosition(node: any): any
+        local name = node
+        if node.kind == "binop" and (offsetBy(node, "+") or offsetBy(node, "-")) then
+            name = node.lhs
+        end
+        local definition = definitionOf(name)
+
+        return definition and shifted[definition] and name or nil
+    end
 
     local function mentionsMoving(node: any): boolean
         local found = false
@@ -872,15 +934,12 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                 if index and index.text ~= "_" and walked and node.body then
                     if index.definition then
                         moving[index.definition] = true
+                        shifted[index.definition] = true
                     end
-                    if not keysOnly(node.body, index.definition, true) then
-                        p.flag(
-                            node,
-                            "loop",
-                            (
-                                "`%s` counts from 0 in edition 2 and is used other than as an index of `%s`"
-                            ):format(index.text, p.text(walked))
-                        )
+                    -- A use that keys nothing reads the count edition 1 gave it,
+                    -- which is one more than the index now holds.
+                    if not keysOnly(node.body, index.definition, true, counted) then
+                        p.rewrote(node, "loop")
                     end
                 end
             end
@@ -946,12 +1005,21 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                         "`%s` has no declared type, so the tool cannot tell whether `%s` is a position or a key"
                     ):format(p.text(node.obj), p.text(node.expr))
                 )
-            elseif positional(objType) and mentionsMoving(node.expr) then
-                p.flag(
-                    node,
-                    "position",
-                    ("the key `%s` holds a position that counts from 0 in edition 2"):format(p.text(node.expr))
-                )
+            elseif (positional(objType) or open(objType) and measured(node)) and mentionsMoving(node.expr) then
+                local key = node.expr
+                local countable = numeric(key.inferredType) and not untyped(key.inferredType)
+                if countable and onlyShifted(key) then
+                    local arithmetic = key.kind == "binop" and key.op ~= nil and ARITHMETIC[key.op.kind as string] == true
+                    local was = asCounted(key)
+                    p.replace(key, arithmetic and was .. " - 1" or "(" .. was .. ") - 1")
+                    p.rewrote(node, "position")
+                else
+                    p.flag(
+                        node,
+                        "position",
+                        ("the key `%s` holds a position that counts from 0 in edition 2"):format(p.text(key))
+                    )
+                end
             elseif positional(objType) or open(objType) and measured(node) then
                 local moved = oneBefore(p, node.expr)
                 if moved then
@@ -1001,7 +1069,12 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                         if not moved and definition and counters[definition] then
                             moved = p.text(argument) .. " - 1"
                         end
-                        if moved then
+                        local index = not moved and shiftedPosition(argument) or nil
+                        if index then
+                            -- The index counts from 0 as the position does.
+                            written[index] = true
+                            p.rewrote(argument, "position")
+                        elseif moved then
                             p.replace(argument, moved)
                             p.rewrote(argument, "position")
                         else
@@ -1034,6 +1107,27 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
             end
         end
     end)
+
+    -- What is left of the uses that key nothing: each reads one more than the
+    -- index holds, and `i - 1` and `i + n` are written as the sums they come to.
+    for _, use in ipairs(counted) do
+        if not written[use] then
+            local parent = parents[use]
+            local sum = parent ~= nil and parent.kind == "binop" and parent.lhs == use
+            local minus = sum and offsetBy(parent, "-") or nil
+            local plus = sum and offsetBy(parent, "+") or nil
+            local name = p.text(use)
+            if minus == 1 then
+                p.replace(parent, name)
+            elseif minus ~= nil and minus > 1 then
+                p.replace(parent, ("%s - %d"):format(name, minus - 1))
+            elseif plus ~= nil then
+                p.replace(parent, ("%s + %d"):format(name, plus + 1))
+            else
+                p.replace(use, "(" .. name .. " + 1)")
+            end
+        end
+    end
 end
 
 --- Apply `edits` to `source`, refusing overlapping ones: the later of two edits
