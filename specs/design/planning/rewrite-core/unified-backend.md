@@ -1345,6 +1345,46 @@ The [native probes](../../../../bench/first-edit/stringabi.nupp)
 exercise both targets, including the exact negative boundary and the
 first square above the positive limit.
 
+### Native decision construction
+
+The [selector](../../../../src/compiler/edit/selection.nupp) decodes a
+pure decision once. [Typed atoms](../../../../src/compiler/edit/decisions.nupp)
+distinguish text, integers, booleans, optional result tags and opaque
+calls. Sorting their existing comparison keys gives each test an integer
+rank. Equal keys receive the same rank. Atom IDs still follow discovery
+order, so the unique table sees the same keys and collision chains.
+
+The [BDD engine](../../../../src/compiler/edit/bdd.nupp) stores atom IDs
+and the two outgoing edges in integer arrays. Shannon expansion charges
+the budget before testing for equal branches or a memoized result. On a
+tie the negative child wins over the positive child and the current test
+wins over either child. A reusable stack saves the child pair, the least
+predicate and the completed positive cofactor. Only a completed expansion
+enters the memo table. A final positive-first walk numbers reachable
+nodes in postorder, excluding discarded cofactors from flag analysis.
+
+Exhaustion returns the source-order plan. Otherwise the selector can
+price the same plan against the shared one after branch relaxation and
+flag reuse. A tie retains source order. A terminal needs no comparison.
+
+After capture, the engine and its dependencies compile to 24 functions
+occupying 9,432 ARM64 bytes and 10,650 x64 bytes. The typed adapter
+still needs the seed. In particular, the native path cannot construct
+typed rank strings from a record argument.
+
+The [native driver](../../../../bench/first-edit/bdd.nupp) constructs ten
+unique nodes. The same five remain reachable with ordinary hashing and
+forced collisions. Construction needs 22 and 67 work units respectively.
+One fewer unit in each case reports exhaustion. The driver also runs the
+source-order and selected versions of three functions against the same
+inputs. Sizes include only the emitted function body.
+
+| Case | ARM64 source | ARM64 selected | x64 source | x64 selected |
+| --- | ---: | ---: | ---: | ---: |
+| Reordering duplicates a test | 40 B | 40 B | 29 B | 29 B |
+| Equal size on ARM64 | 48 B | 48 B | 35 B | 34 B |
+| Repeated predicate | 36 B | 24 B | 24 B | 16 B |
+
 ### Native equality saturation
 
 The [e-graph](../../../../src/compiler/edit/egraph.nupp) uses positive
@@ -2615,6 +2655,37 @@ With old and new checks run in alternating order in the same process,
 the cached-row cursor workload took 187.9 ms with the original check
 and 123.0 ms with the cache. That pair includes token traversal.
 
+### Import headers
+
+The [header scanner](../../../../src/compiler/edit/importrows.nupp)
+stops at the first declaration. It writes the role and half-open byte
+range of each token into a caller-owned buffer. Dependency discovery
+and module parsing use these same rows. A cold parse interns names in
+the token arena as usual. A body edit can reuse the parsed imports
+once the unchanged token prefix includes the first token after them.
+That extra token matters because a new dot can extend the last path.
+
+The binder checks the [type list](../../../todo/language/imports.md#types-only)
+against exported types. A named record constructor follows the type
+into scope. A call through the module name still needs a module
+import. Name validation, binding and diagnostics run on the seed.
+
+The [signed probe](../../../../bench/first-edit/imports.nupp)
+compiles the scanner and lexer after source capture. The nine bodies
+occupy 2,724 ARM64 bytes and 2,740 x64 bytes, excluding the probe and
+file reader. Both executables checked token positions, distinguished
+a missing separator from a missing path component and counted the
+12 imports of `control.nupp` on the MacBook Pro. The x64 run used
+Rosetta. The one-shot timings include launch and file access.
+
+Eight alternating pairs of 20 body edits took a median 28.91 ms
+when the parser reread the imports and 6.20 ms when it reused them.
+The input had 12 imports with two types each and a single function
+whose return expression changed from `x + 1` to `x + 2`. Both cases
+reused the same token prefix. Only the control set the prior body
+ordinal past the end of the buffer. This measures parsing on the
+bootstrap host and excludes binding, code generation and linking.
+
 ### Hashing binary input
 
 The [digest entry](../../../../src/compiler/edit/binary.nupp) takes a
@@ -3255,20 +3326,20 @@ The publisher remains outside the editor and linker dependency graph.
 
 ### Editor and linker coverage
 
-With the equality graph on `3f8f26086`, the
+With the BDD engine on `836bc5129`, the
 [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 79 of 140 module roots after capture, including 8 roots
+accepts 80 of 141 module roots after capture, including 8 roots
 with no machine code. Only the keyword root compiles unchanged.
 The two filesystem imports of the seed clone routine appear as
 external edges. They are outside the compiler root count and do not
 receive stub implementations. The typed object adapter remains in
 the count. Its arrays of strings and call records still need the seed.
 
-Compiling the accepted roots together selects 249 functions once.
-Their bodies occupy 99,968 bytes on ARM64 and 105,495 bytes on x64.
-Compiling each root separately produces 271 distinct variants,
-totaling 115,600 bytes on ARM64 and 121,762 bytes on x64.
-The original source contains 883 named functions. Neither the editor
+Compiling the accepted roots together selects 263 functions once.
+Their bodies occupy 104,788 bytes on ARM64 and 111,035 bytes on x64.
+Compiling each root separately produces 285 distinct variants,
+totaling 120,420 bytes on ARM64 and 127,251 bytes on x64.
+The original source contains 897 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

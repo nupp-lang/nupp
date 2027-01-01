@@ -1,0 +1,201 @@
+import assert
+import bench.realmodules
+import compiler.edit.bdd
+import compiler.edit.capacity
+import compiler.edit.decisions
+import compiler.edit.ir
+import compiler.edit.evaluator
+import compiler.edit.indexfactory
+import compiler.edit.modules
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "shannon"
+export const RUN = ROOT .. ".run"
+-- Reachable triples (atom, positive, negative) in positive-first
+-- postorder. Five of the ten unique nodes survive at the root.
+export const SHAPE: integer = 100200512431342
+export const PROGRAM = [[
+export function narrow(x: i64, y: i64): i64
+    if x == y then return 1 end
+    if x < 0 then return 2 end
+    return 3
+end
+
+export function tied(x: i64, y: i64): i64
+    if x == y then
+        if x == y then return 1 else return x end
+    end
+    if x < 0 then return 2 end
+    return 3
+end
+
+export function shared(x: i64, y: i64): i64
+    if x < 0 then return y end
+    if x < 0 then return 4 end
+    return 5
+end
+]]
+
+-- The fifth predicate sorts last. Both cofactors need expansion,
+-- the repeat hits the computed table, and the final test restricts
+-- an earlier occurrence of the third predicate.
+const CLIENT = [[
+import compiler.edit.bdd
+import compiler.edit.interning
+
+local function setup(d: bdd.Diagram): i64
+    local ranks = d.ranks
+    ranks:push(4)
+    ranks:push(4)
+    ranks:push(1)
+    ranks:push(2)
+    ranks:push(3)
+    return #ranks
+end
+
+local function summary(d: bdd.Diagram): i64
+    local order = d.order
+    local variables = d.variables
+    local positive = d.positive
+    local negative = d.negative
+    local numbers = d.numbers
+    local result: i64 = 0
+    local i: i64 = 0
+    while i < #order do
+        local at = order[i] - 1
+        local row = variables[at] * 100
+        if positive[at] > 0 then
+            local y = positive[at] - 1
+            local n = negative[at] - 1
+            row += numbers[y] * 10 + numbers[n]
+        end
+        result = result * 1000 + row
+        i += 1
+    end
+    return result
+end
+
+export function run(d: bdd.Diagram, index: interning.Index): i64
+    local n = setup(d)
+    assert(n == 5)
+    local t = bdd.terminal(d, index, 1)
+    local f = bdd.terminal(d, index, 2)
+    local a = bdd.choose(d, index, 3, t, f)
+    local b = bdd.choose(d, index, 4, f, t)
+    local c = bdd.choose(d, index, 5, a, b)
+    local cached = bdd.choose(d, index, 5, a, b)
+    local same = bdd.choose(d, index, 3, cached, c)
+    local repeated = bdd.choose(d, index, 3, same, f)
+    if repeated == 0 then
+        return -1
+    end
+    local count = bdd.visit(d, repeated)
+    assert(count == 5)
+    local result = summary(d)
+    return result
+end
+]]
+
+export function sources(): modules.Sources
+    local files = realmodules.captureAll({"compiler.edit.bdd", "compiler.edit.wordmap"})
+    files[ROOT] = CLIENT
+    return files
+end
+
+export function columns(): {[integer]: {integer}}
+    return {[1] = {}, [2] = {}, [3] = {}, [4] = {}, [5] = {}, [6] = {}, [7] = {}, [8] = {}}
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected helper " .. name)
+end
+
+local function build(limit: integer, collide: boolean): (integer, integer)
+    local budget = {left = limit}
+    local index = indexfactory.new(budget, collide)
+    local d = bdd.new()
+    d.ranks = {4, 4, 1, 2, 3}
+    local t = bdd.terminal(d, index, 1)
+    local f = bdd.terminal(d, index, 2)
+    local a = bdd.choose(d, index, 3, t, f)
+    local b = bdd.choose(d, index, 4, f, t)
+    local c = bdd.choose(d, index, 5, a, b)
+    local cached = bdd.choose(d, index, 5, a, b)
+    local same = bdd.choose(d, index, 3, cached, c)
+    assert(cached == c and same == c and c == 9)
+    local repeated = bdd.choose(d, index, 3, same, f)
+    if repeated == 0 then
+        assert(#d.order == 0)
+        return -1, budget.left
+    end
+    assert(#d.variables == 10)
+    assert(bdd.visit(d, repeated) == 5)
+    assert(table.concat(d.order, ",") == "1,2,5,6,10")
+
+    return SHAPE, budget.left
+end
+
+local function candidates(): nil
+    for _, d in ipairs(modules.resolve("choices", {choices = PROGRAM})) do
+        local body = ir.check(PROGRAM, d, {})
+        local raw, spare = decisions.candidates(body, false, false, 0)
+        local shared, original = decisions.candidates(body, true, true, capacity.WORK)
+        local fallback, unused = decisions.candidates(body, true, false, 0)
+        assert(not raw.exhausted and not spare)
+        assert(not shared.exhausted and original and original.root == raw.root)
+        assert(fallback.exhausted and not unused and fallback.root == raw.root)
+        for i, n in ipairs(raw.nodes) do
+            for _, control in ipairs({assert(original), fallback}) do
+                local actual = control.nodes[i]
+                assert(actual.order == n.order and actual.target == n.target)
+                assert(actual.yes == n.yes and actual.no == n.no)
+                assert(actual.left.parameter == n.left.parameter and actual.left.literal == n.left.literal)
+                assert(actual.right.parameter == n.right.parameter and actual.right.literal == n.right.literal)
+            end
+        end
+    end
+end
+
+export function adoption(): nil
+    candidates()
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs = mapgraphs.resolve(ROOT, files, revision)
+    local caller = assert(graphs[RUN])
+    for _, collide in ipairs({false, true}) do
+        local cost: integer = collide and 67 or 22
+        for limit = cost - 1, cost do
+            local value, left = build(limit, collide)
+            assert(value == (limit == cost and SHAPE or -1) and left == limit - cost)
+            local budget = {limit}
+            local fields = columns()
+            local result, site = evaluator.evaluate(
+                caller,
+                0,
+                0,
+                unexpected,
+                {{0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, collide and 1 or 0, 0}},
+                graphs,
+                nil,
+                nil,
+                {[2] = {[5] = budget}},
+                nil,
+                {[1] = fields, [2] = {[1] = {}, [2] = {}}}
+            )
+            assert(site == 0 and result == value and budget[1] == left)
+            assert(table.concat(assert(fields[7]), ",") == (left == 0 and "1,2,5,6,10" or ""))
+        end
+    end
+    workspace.close(work)
+
+    -- A hit at capacity remains a hit. Reject only a fresh node.
+    local index = indexfactory.new({left = capacity.WORK}, false)
+    local d = bdd.new()
+    for i = 1, capacity.NODES do
+        assert(bdd.terminal(d, index, i) == i)
+    end
+    assert(bdd.terminal(d, index, 1) == 1)
+    assert(bdd.terminal(d, index, capacity.NODES + 1) == 0 and #d.variables == capacity.NODES)
+end

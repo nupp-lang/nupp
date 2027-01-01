@@ -2,6 +2,7 @@
 -- The columns are append-only. Lookahead can discover a lexical error,
 -- but only the caller decides whether to report it.
 import compiler.edit.lexeme
+import compiler.edit.importrows
 import compiler.edit.names
 import compiler.edit.nametext
 import compiler.edit.textliteral
@@ -17,6 +18,7 @@ export type Arena = {
     identifiers: {[integer]: boolean},
     recent: {[integer]: integer},
     pool: names.Pool,
+    prefix: integer,
     reused: integer
 }
 
@@ -29,6 +31,7 @@ export function new(text: string): Arena
         identifiers = {},
         recent = {},
         pool = names.new(),
+        prefix = 0,
         reused = 0
     }
 end
@@ -91,6 +94,24 @@ local function append(a: Arena, kind: integer, start: integer, stop: integer, li
     end
 
     return ordinal
+end
+
+-- Seed a cold cursor with the tokens already scanned for the header.
+-- Edited and pre-scanned arenas can already own some or all of them.
+export function header(a: Arena): ({integer}, integer)
+    local rows: {integer} = {}
+    local count = importrows.scan(a.text, rows)
+    local scanned = #a.rows.kinds
+    for i = 1 + scanned * 3, #rows, 3 do
+        local role = rows[i]
+        local word = role == importrows.START
+            or role == importrows.ROOT
+            or role == importrows.PART
+            or role == importrows.TYPE
+        append(a, word and tokenrows.WORD or tokenrows.PUNCTUATION, rows[i + 1], rows[i + 2], nil)
+    end
+
+    return rows, count
 end
 
 -- Consume a successful scan of this snapshot. The first word follows
@@ -178,6 +199,7 @@ export function edit(old: Arena, text: string): Arena
         return a
     end
     local prefix = unchangedPrefix(old, text)
+    a.prefix = prefix
     local suffix = unchangedSuffix(old, text, prefix)
     local delta = #text - #old.text
     local remap: {[integer]: integer} = {}

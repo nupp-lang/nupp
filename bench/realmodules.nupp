@@ -678,6 +678,7 @@ const BYTE_RESULTS: {
     ["compiler.edit.objectrows"] = 1,
     ["compiler.edit.machobject"] = 1,
     ["compiler.edit.branchbytes"] = 5,
+    ["compiler.edit.branchpatch"] = 1,
     ["compiler.edit.registerbytes"] = 8,
     ["compiler.edit.digestruntime"] = 2,
     ["compiler.edit.digestrange"] = 3,
@@ -750,6 +751,7 @@ export function read(path: string): string
         local wordInput = path == "compiler.edit.packedfields"
             or path == "compiler.edit.objectheader"
             or path == "compiler.edit.objectrows"
+            or path == "compiler.edit.branchpatch"
         assert(signatures == BYTE_RESULTS[path])
         if path == "compiler.edit.machobject" then
             return buffers(result, false, "output")
@@ -804,10 +806,11 @@ export function read(path: string): string
             assert(count == 4 and pushes == 4 and pops == 0)
         end
         return result
-    elseif path == "compiler.edit.egraph" then
-        local fields, count = migrate(text):gsub("literals: Map<", "literals: HashMap<")
+    elseif path == "compiler.edit.egraph" or path == "compiler.edit.bdd" then
+        local map = path == "compiler.edit.bdd" and "computed" or "literals"
+        local fields, count = migrate(text):gsub(map .. ": Map<", map .. ": HashMap<")
         assert(count == 1)
-        return buffers(fields, false, nil, nil, "literals")
+        return buffers(fields, false, nil, nil, map)
     elseif path == "compiler.edit.interning" then
         -- The constructor owns a concrete hash map, never an interface.
         local fields, count = migrate(text):gsub("buckets: Map<", "buckets: HashMap<")
@@ -825,6 +828,7 @@ export function read(path: string): string
         return buffers(typed, false, "output")
     elseif path == "compiler.edit.adhocpages"
         or path == "compiler.edit.selectionorder"
+        or path == "compiler.edit.importrows"
         or path == "bench.probe"
         or path == "compiler.edit.names"
         or path == "compiler.edit.literalpool"

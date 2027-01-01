@@ -2,6 +2,7 @@
 -- the executable transfer into the encoder in the next image.
 import bench.arrayprobes
 import bench.realmodules
+import compiler.edit.branchabi
 import compiler.edit.padding
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
@@ -276,6 +277,12 @@ local function boundaries(path: string, r: session.Revision, files: modules.Sour
         run("_register_last")
     end
 
+    local values, batch = branchcases.batch()
+    local patch = result(branchcases.PATCH .. ".encode", 0, 0, #batch)
+    patch.xs = values
+    probes, expected = {patch}, report(batch)
+    run("_placement")
+
     for i, case in ipairs(branchcases.cases()) do
         local name = branchcases.ROOT .. "." .. case.name
         local site = check(case.name, case.distance, case.field, case.instruction)
@@ -307,8 +314,8 @@ local function build(target: native.Target): nil
     object(path, target, objectcases.OBJECT)
     releases(path, target)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"
-    local files = realmodules.captureAll({branchcases.ROOT, registercases.ROOT})
-    files.driver = "import compiler.edit.registerbytes\nimport compiler.edit.armfields\nimport compiler.edit.branchbytes\nimport compiler.edit.branches\nconst encode = branches."
+    local files = realmodules.captureAll({branchcases.ROOT, branchcases.PATCH, registercases.ROOT})
+    files.driver = "import compiler.edit.registerbytes\nimport compiler.edit.armfields\nimport compiler.edit.branchbytes\nimport compiler.edit.branchpatch\nimport compiler.edit.branches\nconst encode = branches."
         .. encoder
         .. "\nexport function transfer(d: i64, link: i64): i64 return encode(d, link) end"
     local w = workspace.open("driver", target, 1)
@@ -317,16 +324,17 @@ local function build(target: native.Target): nil
 
     local index = assert(first.index)
     local slot = assert(index.byName[ENTRY])
-    local distance = assert(index.slots[ROOT .. "." .. encoder]) - assert(index.slots[ENTRY])
+    local source = assert(index.slots[ENTRY])
+    local destination = assert(index.slots[ROOT .. "." .. encoder])
+    local distance = destination - source
     assert(distance < 0)
     local jump = first.entries[slot].code
     assert(jump == native.jump(target, distance, false))
+    local placement = result(branchcases.PATCH .. ".encode", 0, 0, #jump)
+    placement.xs = {source, destination, #jump, branchabi.JUMP}
     local probes: {
         macho.Probe
-    } = {
-        result(branchcases.ROOT .. "." .. encoder, distance, 0, #jump),
-        {name = ENTRY, x = distance, y = 0, mode = "finish", report = true, countFrees = true}
-    }
+    } = {placement, {name = ENTRY, x = distance, y = 0, mode = "finish", report = true, countFrees = true}}
     local expected = report(jump) .. padding.pad(jump, 8) .. packedfields.wide(task.DONE) .. string.rep("\0", 24)
 
     local function emit(revision: session.Revision, suffix: string): string

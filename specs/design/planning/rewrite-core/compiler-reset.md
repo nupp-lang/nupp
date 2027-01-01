@@ -744,6 +744,8 @@ now unpacks that pair and appends the bytes to a
   reads a source snapshot and writes token kinds, byte ranges,
   interned name IDs and shared, decoded literals. The parser can
   consume those rows and reuse the resulting arena for the next edit.
+  The [import scanner](unified-backend.md#import-headers) now compiles
+  for both targets. Discovery and parsing use its token roles and ranges.
   The cursor and declaration parser still run on the seed. Compile
   them natively and keep the snapshot available for diagnostics.
   The [parser client census](unified-backend.md#parser-client-census)

@@ -17,6 +17,7 @@ import tests.compiler.ir.filepublishcases
 import tests.compiler.ir.filewriters
 import tests.compiler.ir.sourcefilecases
 import tests.compiler.ir.sourcetokencases
+import tests.compiler.ir.importcases
 import tests.compiler.ir.scannercases
 import tests.compiler.ir.slicecases
 import tests.compiler.ir.lexemes
@@ -51,6 +52,7 @@ import tests.compiler.ir.indexclients
 import tests.compiler.ir.sharingresults
 import tests.compiler.ir.interncases
 import tests.compiler.ir.egraphcases
+import tests.compiler.ir.bddcases
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
@@ -1429,6 +1431,7 @@ M.spanByteResults = digestcases.consumer
 M.sharingResults = sharingresults.adoption
 M.packedInterning = interncases.adoption
 M.nativeSaturation = egraphcases.adoption
+M.nativeDecisions = bddcases.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption
@@ -1445,6 +1448,7 @@ M.fieldInputOutput = fieldio.adoption
 M.packedFields = packedcases.adoption
 M.nativeImmediates = immediatecases.adoption
 M.branchBytes = branchcases.adoption
+M.branchPlacement = branchcases.placement
 M.registerBytes = registercases.adoption
 M.releaseBytes = releasecases.adoption
 M.pushBytes = pushcases.adoption
@@ -1464,6 +1468,7 @@ M.objectEncoding = objectcases.adoption
 M.filePublishRelocations = filepublishcases.relocationRows
 M.fileWriters = filewriters.adoption
 M.editionFileReader = sourcefilecases.adoption
+M.nativeImportHeaders = importcases.adoption
 M.nativeSourceTokens = sourcetokencases.adoption
 M.typedScanners = scannercases.adoption
 M.spanGuards = guardcases.adoption

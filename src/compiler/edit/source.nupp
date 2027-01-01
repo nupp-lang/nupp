@@ -121,6 +121,7 @@ export record Module
     arena: tokenarena.Arena
     layouts: {typesyntax.Layout}
     imports: {tokens.Import}
+    bodyStart: integer
     constants: {Constant}
     functions: {Declaration}
 end
@@ -341,7 +342,13 @@ local function parseCursor(c: Cursor, previous: Module?): Module
     local ordered: {typesyntax.Layout} = {}
     local result: {Declaration} = {}
     local constants: {Constant} = {}
-    local imports = tokens.readImports(c, known)
+    local imports = tokens.readImports(
+        c,
+        known,
+        previous and previous.imports or nil,
+        previous and previous.bodyStart or nil
+    )
+    local bodyStart = c.ordinal
     while c.token.text ~= "" do
         local first, start = c.token.at, c.ordinal
         local noraise = take(c, "@")
@@ -913,6 +920,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         arena = c.arena,
         rows = rows,
         imports = imports,
+        bodyStart = bodyStart,
         constants = constants,
         functions = result,
         layouts = ordered
