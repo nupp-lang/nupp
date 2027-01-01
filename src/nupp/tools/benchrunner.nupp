@@ -10,10 +10,10 @@ import nupp.bench.internal.statistics
 import nupp.tools.cli.report
 import nupp.compiler.process
 import nupp.bench.internal
+import serde.json
+import assert
 
 const _LOADS_BENCH = "@requires-dynamically debug.bench"
-
-const assert2 = require("assert")
 
 --- Runs the benchmark set and merges what each case reported.
 ---
@@ -31,8 +31,6 @@ const assert2 = require("assert")
 --- Called by `nupp bench`.
 
 const terminal = cli
-
-local json = require("serde.json")
 
 local buildProcess = process
 local processValue = standardio
@@ -1199,7 +1197,7 @@ local function machineKey(): string?
             return trimmed
         end
     end
-    local generator = random.Random(assert2(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000000))))
+    local generator = random.Random(assert(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000000))))
     local letters = "0123456789abcdef"
     local built: {string} = {}
     for _ = 1, 32 do
@@ -1556,7 +1554,7 @@ export function run(options: Options): integer
         variantPatterns,
         executionFailures
     )
-    local seed = options.seed or assert2(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000) % 0x7FFFFFFF))
+    local seed = options.seed or assert(math.tointeger(math.floor(os.time() * 1000 + os.clock() * 1000) % 0x7FFFFFFF))
     local shuffler = random.Random(seed)
 
     -- Rounds outside, benchmarks inside. Running every fork of one benchmark back to

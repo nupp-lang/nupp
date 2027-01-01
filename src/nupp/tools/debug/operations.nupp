@@ -13,8 +13,8 @@ import nupp.tools.debug.reporting
 import nupp.tools.debug.runs
 import nupp.tools.debug.view
 import nupp.tools.cli.report
+import nupp.tools.debug.disclosure
 
-local disclosure = require("nupp.tools.debug.disclosure")
 local encoding = report
 local reports = require("nupp.tools.debug.report")
 

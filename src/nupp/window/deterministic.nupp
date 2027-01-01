@@ -17,8 +17,7 @@ frame loop's rules are tested here and not only on a machine with a display.
 import nupp.window.contracts
 import nupp.window.surfaces
 import nupp.window.types
-
-local pump = require("nupp.window.pump")
+import nupp.window.pump
 
 const DEFAULT_WIDTH = 800
 const DEFAULT_HEIGHT = 600
