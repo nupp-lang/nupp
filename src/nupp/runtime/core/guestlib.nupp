@@ -490,6 +490,8 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guesttables.tableReserve(ctx, framedtables.roomy(ctx, a, sizeAsked(b) + sizeAsked(c) * 4ULL), b, c)
     elseif id == tablelibrary.TABLE_CAPACITY then
         return guesttables.tableCapacity(ctx, a, b)
+    elseif id == tablelibrary.TABLE_ISEMPTY then
+        return guesttables.tableIsEmpty(ctx, a)
     elseif id == tablelibrary.TABLE_CLONE then
         return guesttables.tableClone(ctx, a)
     elseif id == tablelibrary.NEXT_PAIR then

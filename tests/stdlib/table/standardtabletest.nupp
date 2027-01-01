@@ -144,4 +144,18 @@ function M.removeAndSortAreValues(): nil
     assert.eq(table.concat(list, ","), "3,1")
 end
 
+function M.isemptyAsksWhetherATableHoldsAnyEntry(): nil
+    local counts: {[string]: integer} = {}
+    assert(table.isempty(counts))
+    counts.first = 1
+    assert(not table.isempty(counts))
+    counts.first = nil
+    assert(table.isempty(counts))
+    local flags: {boolean} = {false}
+    assert(not table.isempty(flags))
+    local asValue: any = table.isempty
+    assert.eq(asValue({}), true)
+    assert.eq(asValue({1}), false)
+end
+
 return M

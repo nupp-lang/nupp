@@ -269,6 +269,8 @@ local subjectrows: {Subject} = {
                 borrows = true
             },
             {name = "TABLE_CAPACITY", id = 258, call = "hostcalls.tablecapacity", min = 2, max = 2, borrows = true},
+            -- table.isempty(t): whether a raw walk of t would find no entry.
+            {name = "TABLE_ISEMPTY", id = 295, call = "table.isempty", min = 1, max = 1, borrows = true},
             {
                 name = "TABLE_CLONE",
                 id = 225,

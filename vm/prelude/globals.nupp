@@ -809,7 +809,15 @@ local record Globals
         ---
         --- @param t the table to ask about
         --- @return true when writing to `t` raises
-        @readonly isfrozen: @nosuspend function(t: table): boolean
+        @readonly isfrozen: @nosuspend function(t: table): boolean,
+
+        --- Returns whether `t` holds no entry at all, in its sequence or under any
+        --- key. The look is raw: neither `__index` nor `__pairs` is consulted. It
+        --- takes the same time whatever the table holds.
+        ---
+        --- @param t the table to ask about
+        --- @return true when `t` has no entry
+        @readonly isempty: @nosuspend function(t: table): boolean
     }
 
     ----------------------------------------------------------------------------

@@ -135,6 +135,10 @@ entries the table can accommodate under its load policy. It reads both counts
 without scanning entries or allocating. The counts include unused slots and
 use the same units as `table.reserve`. Frozen general tables allow inspection.
 
+`table.isempty(t)` returns whether `t` holds no entry, in its sequence or under
+any key. It looks at the table itself, without consulting `__index` or
+`__pairs`, and takes the same time whatever the table holds.
+
 These operations support general tables with open integer keys on the native
 core. Packed arrays, sets, and closed records use their own operations.
 `table.fill`, `table.reserve`, and `table.capacity` are available on macOS

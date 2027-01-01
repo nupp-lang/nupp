@@ -107,6 +107,7 @@ for _, name in ipairs({
     "TABLE_PACKEDKIND",
     "TABLE_CONTAINS",
     "TABLE_CAPACITY",
+    "TABLE_ISEMPTY",
     "MATH_ABS",
     "MATH_CEIL",
     "MATH_MAX",
