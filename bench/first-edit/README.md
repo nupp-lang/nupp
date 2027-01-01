@@ -176,6 +176,9 @@ and disjoint record storage, checks visible mutation and a failed
 addition, then edits an executable. It also runs the compiler's
 work budget and three-part hash-consing key on both targets. The
 four-argument case keeps all inputs live across checked arithmetic.
+The same driver checks a boolean guard on the hash calculation and
+the [collision scan](../../src/compiler/edit/probe.nupp) over an
+integer array, with exact and exhausted budgets.
 The driver checks assertion positions relative to the declaration.
 
 Run only the signed probes for literal offsets with
@@ -285,7 +288,8 @@ checks each declaration key. The linker visits only the changed slots.
 | Add an unused parameter to `run` | `run` | 1 | 0 | 0 |
 | Repeat the edit after reopening | None | 0 | 32 | 26 |
 
-Each declaration occupies a 1024-byte development slot. Apple `ld` places
+Each declaration occupies one or more 1024-byte development slots.
+Crossing a slot boundary triggers a new layout. Apple `ld` places
 the text on the first link. An edit clones the executable on APFS, patches
 the changed code, signs the copy, verifies the signature and publishes it
 by rename. Counts include the ranges written in declaration slots. They

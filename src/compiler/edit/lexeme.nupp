@@ -1,0 +1,163 @@
+-- Scan ASCII lexemes in source bytes. Offsets are zero based.
+
+local function commentEnd(text: string, at: integer): integer
+    local size = #text
+    local body = at + 2
+    local second = body + 1
+    if second < size then
+        if assert(text:byte(body + 1)) == 91 then
+            if assert(text:byte(second + 1)) == 91 then
+                local cursor = second + 1
+                while cursor < size do
+                    if assert(text:byte(cursor + 1)) == 93 then
+                        local nextAt = cursor + 1
+                        if nextAt < size then
+                            if assert(text:byte(nextAt + 1)) == 93 then
+                                return nextAt + 1
+                            end
+                        end
+                    end
+                    cursor += 1
+                end
+                return -1 - at
+            end
+        end
+    end
+    while body < size do
+        if assert(text:byte(body + 1)) == 10 then
+            return body
+        end
+        body += 1
+    end
+
+    return body
+end
+
+-- A negative result identifies an unterminated block's opening offset.
+export function triviaEnd(text: string, at: integer): integer
+    assert(at >= 0)
+    local size = #text
+    while at < size do
+        local byte = assert(text:byte(at + 1))
+        if byte == 45 then
+            local nextAt = at + 1
+            if nextAt >= size then
+                return at
+            end
+            if assert(text:byte(nextAt + 1)) ~= 45 then
+                return at
+            end
+            local after = commentEnd(text, at)
+            if after < 0 then
+                return after
+            end
+            at = after
+        else
+            if byte ~= 32 then
+                if byte < 9 then
+                    return at
+                end
+                if byte > 13 then
+                    return at
+                end
+            end
+            at += 1
+        end
+    end
+
+    return at
+end
+
+-- A name byte starts an identifier. Digits only continue one.
+local function wordClass(byte: integer): integer
+    if byte < 48 then
+        return 0
+    elseif byte <= 57 then
+        return 2
+    elseif byte < 65 then
+        return 0
+    elseif byte <= 90 then
+        return 1
+    elseif byte == 95 then
+        return 1
+    elseif byte < 97 then
+        return 0
+    elseif byte <= 122 then
+        return 1
+    end
+
+    return 0
+end
+
+local function equalLead(byte: integer): integer
+    if byte == 43 then
+        return 1
+    elseif byte == 45 then
+        return 1
+    elseif byte == 60 then
+        return 1
+    elseif byte == 61 then
+        return 1
+    elseif byte == 62 then
+        return 1
+    elseif byte == 126 then
+        return 1
+    end
+
+    return 0
+end
+
+-- Scan a nonquoted token. Keep the whole alphanumeric suffix after a
+-- hexadecimal prefix so the integer parser can report invalid digits.
+export function tokenEnd(text: string, at: integer): integer
+    assert(at >= 0)
+    local size = #text
+    if at >= size then
+        return at
+    end
+    local byte = assert(text:byte(at + 1))
+    local nextAt = at + 1
+    local kind = wordClass(byte)
+    if kind ~= 0 then
+        if byte == 48 then
+            if nextAt < size then
+                local prefix = assert(text:byte(nextAt + 1))
+                if (prefix | 32) == 120 then
+                    kind = 1
+                    nextAt += 1
+                end
+            end
+        end
+        while nextAt < size do
+            local part = wordClass(assert(text:byte(nextAt + 1)))
+            if part == 0 then
+                return nextAt
+            end
+            if kind == 2 then
+                if part ~= 2 then
+                    return nextAt
+                end
+            end
+            nextAt += 1
+        end
+        return nextAt
+    end
+    if nextAt < size then
+        local second = assert(text:byte(nextAt + 1))
+        if second == byte then
+            if byte == 60 then
+                return nextAt + 1
+            elseif byte == 62 then
+                return nextAt + 1
+            end
+        end
+        if second == 61 then
+            local compound = equalLead(byte)
+            if compound == 1 then
+                return nextAt + 1
+            end
+        end
+    end
+
+    return nextAt
+end

@@ -1,6 +1,9 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import tests.compiler.ir.predicatecases
+import tests.compiler.ir.fragments
+import tests.compiler.ir.lexemes
+import tests.compiler.ir.rangecalls
 import tests.compiler.ir.layoutcases
 import tests.compiler.ir.literalcases
 import tests.compiler.ir.rowlayouts
@@ -213,6 +216,29 @@ function M.declarationKeysAndCorruption(): nil
         local clean = store.restore(bad)
         assert(#session.compile(PROGRAM, "arm64", clean, nil, true).checked == 3)
     end
+end
+
+function M.variableSizeCachedFragments(): nil
+    local c = store.new()
+    local key = binary.digest("large fragment")
+    local code = ("abc\0"):rep(1024)
+    store.remember(c, key, code)
+    local saved = store.snapshot(c)
+    store.remember(c, binary.digest("oversize"), ("x"):rep(4194304))
+    assert(store.snapshot(c) == saved)
+    assert(store.restore(saved).entries[key] == code)
+
+    local scratch = assert(os.mktemp("compiler-fragment-"))
+    local path = tostring(scratch:path())
+    local file = assert(io.open(path, "wb"))
+    assert(file:write(saved))
+    assert(file:close())
+    local mapped: string? = nil
+    local reads = store.withMapped(path, function(cache: store.Cache): nil
+        mapped = cache.lookup(key)
+    end)
+    scratch:close()
+    assert(reads.mapped == #saved and mapped == code)
 end
 
 function M.transitiveImportsAndConstantReads(): nil
@@ -1143,5 +1169,8 @@ M.infixConstants = infixcases.constants
 M.shiftChecks = bitops.invalidShiftsAndMetadata
 M.bitSelection = bitops.nativeSelection
 M.wideScalarInputs = bitops.wideInputs
+M.lexemeBoundaries = lexemes.boundaries
+M.spanRangeCalls = rangecalls.run
+M.fragmentLayout = fragments.layout
 
 return M

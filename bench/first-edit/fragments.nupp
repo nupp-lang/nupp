@@ -1,0 +1,43 @@
+-- Sign and execute cold layouts and a retained multi-slot patch.
+import bench.arrayprobes
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.task
+import tests.compiler.ir.fragments
+
+local function run(target: native.Target): nil
+    local revisions, payloads = fragments.fixture(target)
+    local path = ".nupp/fragments_" .. target
+    local probes: {
+        macho.Probe
+    } = {
+        {name = fragments.PAYLOAD, x = 0, y = 0, text = "hit", textResult = true},
+        {name = fragments.CALLER, x = 0, y = 0, z = 0, byteSpan = "abc", mode = "finish", report = true},
+        {name = fragments.CALLER, x = 0, y = 0, z = -1, byteSpan = "abc", mode = "finish", report = true}
+    }
+    local base: link.Executable? = nil
+    for i, revision in ipairs(revisions) do
+        local image = link.update(path, revision, probes, base)
+        local payload = payloads[i]
+        local text = binary.wide(1) .. binary.wide(#payload) .. binary.pad(payload:sub(1, 8), 8)
+        local expected = text .. arrayprobes.record(
+            3,
+            task.DONE,
+            0
+        ) .. arrayprobes.record(0, task.ASSERTION, fragments.routedSite())
+        arrayprobes.launch(image.path, expected)
+        if i == 3 then
+            local old = assert(base)
+            assert(image.start == old.start and image.written == #revision.entries[2].code)
+        else
+            assert(image.written == session.extent(revision.entries[2].code) + 2 * macho.SLOT)
+        end
+        base = image
+    end
+end
+
+run("arm64")
+run("x86_64")

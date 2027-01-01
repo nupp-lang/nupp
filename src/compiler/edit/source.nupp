@@ -183,7 +183,10 @@ local function statement(
     local acceptsText = branch and parameter ~= nil or not branch and textResult == true
     local value: tokens.Token
     local returned: Expression? = nil
-    if acceptsText or parameter then
+    local boolean = branch and infix.takeBooleanGuard(c) or nil
+    if boolean then
+        value = boolean
+    elseif acceptsText or parameter then
         value = acceptsText and c.token.literal ~= nil and advance(c) or operand(c)
     elseif branch then
         value = infix.parse(c)
@@ -202,18 +205,20 @@ local function statement(
     }
     body[id] = item
     if branch then
-        if not ORDERS[c.token.text] then
-            reject(c.source, c.token.at, "expected a signed comparison")
-        end
-        local op = advance(c)
-        item.op, item.operatorAt = op.text, op.at
-        if parameter then
-            item.right = c.token.literal ~= nil and advance(c) or operand(c)
+        if boolean then
+            item.op, item.operatorAt = "boolean", boolean.at
         else
-            item.right = infix.parse(c)
-        end
-        if parameter then
-            tokens.textComparison(c, item, parameter)
+            if not ORDERS[c.token.text] then
+                reject(c.source, c.token.at, "expected a signed comparison")
+            end
+            local op = advance(c)
+            item.op, item.operatorAt = op.text, op.at
+            if parameter then
+                item.right = c.token.literal ~= nil and advance(c) or operand(c)
+                tokens.textComparison(c, item, parameter)
+            else
+                item.right = infix.parse(c)
+            end
         end
         expect(c, "then")
         item.yes = statement(c, body, depth + 1, parameter, textResult)
@@ -312,11 +317,17 @@ local function callArguments(c: Cursor, action: Action): nil
         end
         action.byteCall = not action.scan or nil
         action.args[2] = expression(c)
+        if action.scan and take(c, ",") then
+            action.args[3] = expression(c)
+        end
     end
     expect(c, ")")
     if action.scan then
         local key = action.key
         local at = tokens.scanGuard(c, key.text)
+        if action.args[3] and (at or action.unpack) then
+            reject(c.source, key.at, "expected one i64 result from a three-argument span helper")
+        end
         if not at then
             if action.unpack then
                 reject(c.source, key.at, "expected an immediate nil guard on the first result")
@@ -354,7 +365,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         end
         if take(c, ",") then
             local second = name(c)
-            if second.text == key.text then
+            if second.text == key.text or (c.booleans and c.booleans[second.text]) then
                 reject(c.source, second.at, "expected two distinct local names")
             end
             expect(c, "=")
@@ -505,7 +516,7 @@ local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: 
                 if depth + #chain >= 16 then
                     reject(c.source, header.at, "control nesting exceeds 16")
                 end
-                local test = comparison(c)
+                local test = infix.guard(c)
                 expect(c, kind == "while" and "do" or "then")
                 local region: Region = {test = test, alternate = 0, finish = 0}
                 chain[#chain + 1] = region
@@ -551,22 +562,27 @@ const SCALAR_ACTIONS: {
 } = {bind = true, write = true, call = true, assert = true, ["if"] = true, ["while"] = true, ["return"] = true}
 
 export function requireScalarGraph(d: Declaration): nil
+    local leadingArray = #d.parameters > 2
+        and d.arrayMask == 1
+        and not d.byteMask
+        and not d.boolMask
+        and not d.parameterTypes
+        and not d.resultType
     if d.pairResult and (#d.parameters < 1 or #d.parameters > 2 or d.parameterTypes or d.resultType) then
         reject(d.source, d.first, "paired scalar results require one or two i64 parameters")
     end
-    if d.arrayMask
+    if d.arrayMask and not leadingArray
         or d.byteSpan
         or d.recordWidths
         or d.structInputs
         or d.textInput
         or d.textResult
-        or d.boolMask
         or d.boolResult
         or d.generic
         or d.suspended
         or d.optionalResult
     then
-        reject(d.source, d.first, "expected a synchronous scalar graph with i64 inputs and results")
+        reject(d.source, d.first, "expected a synchronous scalar graph with i64 results")
     end
     for _, a in ipairs(d.actions) do
         if not SCALAR_ACTIONS[a.kind] or a.span then
@@ -825,14 +841,24 @@ export function parseModule(text: string): Module
         if textInput and (#params ~= 1 or booleanResult) or textResult and not textInput then
             reject(text, fn.at, "expected a single string parameter and an i64 or string result")
         end
-        if boolMask ~= 0 and not booleanResult then
-            reject(text, fn.at, "expected a boolean result")
-        end
+        local booleanGuards = boolMask ~= 0 and not booleanResult
         local body: {tokens.Statement} = {}
         local actions: {Action}, inputs: {string} = {}, {}
         local structured = false
         local wide = #params > 2 and not byteSpan
         c.byteSpan, c.pairResult = byteSpan, pairResult or nil
+        if booleanGuards then
+            if pairResult or optionalResult or textResult or resultType or parameterTypes then
+                reject(text, fn.at, "boolean guards require i64 and boolean inputs and an i64 result")
+            end
+            local booleans: {[string]: boolean} = {}
+            for i, key in ipairs(params) do
+                if boolMask & (1 << (i - 1)) ~= 0 then
+                    booleans[key] = true
+                end
+            end
+            c.booleans = booleans
+        end
         if booleanResult then
             body = predicates.parse(c, params, boolMask)
         else
@@ -841,7 +867,7 @@ export function parseModule(text: string): Module
             end
             statement(c, body, 1, textInput, textResult)
         end
-        c.byteSpan, c.pairResult = nil, nil
+        c.byteSpan, c.pairResult, c.booleans = nil, nil, nil
         if byteMask ~= 0 then
             for _, a in ipairs(actions) do
                 if a.kind == "yield" then
@@ -866,6 +892,7 @@ export function parseModule(text: string): Module
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured
+            or booleanGuards
             or byteSpan ~= nil
             or byteMask ~= 0
             or pairResult
@@ -912,7 +939,7 @@ export function parseModule(text: string): Module
             first = first
         }
         local d = result[#result]
-        if pairResult and not byteSpan or wide and d.structured then
+        if booleanGuards or pairResult and not byteSpan or wide and d.structured then
             requireScalarGraph(d)
         elseif wide or booleanResult or textInput or optionalResult and not byteSpan then
             requireDecision(d)

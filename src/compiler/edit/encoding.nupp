@@ -247,10 +247,10 @@ end
 -- Intern edge programs by destination and exact ordered moves. The
 -- offset keeps literal references and registers distinct from stack words.
 local function edgeKey(index: cons.Index, list: {allocation.Move}, dest: integer): integer
-    local id = cons.intern(index, 0, dest, 0, #index.keys + 1)
+    local id = cons.intern(index, 0, dest, 0, index.count + 1)
     for i = #list, 1, -1 do
         local m = list[i]
-        id = cons.intern(index, m.src + 128, m.dst + 128, id, #index.keys + 1)
+        id = cons.intern(index, m.src + 128, m.dst + 128, id, index.count + 1)
     end
 
     return id
@@ -302,12 +302,9 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += ins.site > 0 and (arm and 12 or 10) or (arm and 4 or 3)
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
                 size += arm and 8 or 5
-            elseif ins.kind == flow.BORROW
-                or ins.kind == flow.BYTE_CALL
-                or ins.kind == flow.SCAN
-                or ins.kind == flow.VIEW
-                or ins.kind == flow.PAIR_CALL
-            then
+            elseif ins.kind == machine.RANGE_OFFSET then
+                size += arm and 4 or 3
+            elseif machine.arrayCall(ins.kind) or ins.kind == flow.PAIR_CALL then
                 -- Argument setup, call, frame reload, status test and branch.
                 size += arm and (ins.kind == flow.PAIR_CALL and 20 or 24) or 22
             elseif ins.owner > 0 then
@@ -357,7 +354,13 @@ local function advanceSite(target: native.Target, distance: integer): string
     return byte(0x81, 0x42, 36) .. word(distance)
 end
 
-export function encode(f: machine.Function, p: allocation.Plan, base: integer, slots: native.Slots): native.Fragment
+export function encode(
+    f: machine.Function,
+    p: allocation.Plan,
+    base: integer,
+    slots: native.Slots,
+    distancesByName: native.Slots?
+): native.Fragment
     local arm = f.target == "arm64"
     local enter, leave = stackFrame(arm, p.bytes, f.facts.calls)
     local saved: integer = 1
@@ -418,7 +421,12 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
         -- Move the offset before the length can overwrite it. The third
         -- argument register x3/rcx is outside the allocator's register set.
         -- Reload the saved pointer last because x0 may hold either operand.
-        if ins.kind == flow.SCAN then
+        if ins.kind == flow.SCAN_RANGE then
+            -- x3/rcx is staged. Read the length before overwriting a
+            -- possible r9 home. The second scalar cannot occupy B.
+            put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))
+            put(moveRegister(arm, register(arm, step.left), arm and 4 or 9))
+        elseif ins.kind == flow.SCAN then
             put(moveRegister(arm, register(arm, step.left), arm and 3 or 1))
             put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))
         elseif ins.x >= 0 then
@@ -501,6 +509,8 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
                 guard(ins, bounds and task.BOUNDS or task.ASSERTION, ins.name, not bounds)
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 put(recordField(arm, ins, step))
+            elseif ins.kind == machine.RANGE_OFFSET then
+                put(moveRegister(arm, register(arm, step.left), arm and 3 or 1))
             elseif ins.kind == flow.PUSH then
                 runtime = true
                 tests += 1
@@ -517,7 +527,9 @@ export function encode(f: machine.Function, p: allocation.Plan, base: integer, s
                 patch(0, "", false, ins.name)
                 put(stack(arm, p.words, 2, true))
                 if ins.kind ~= ir.CALL then
-                    local distance = slotDistance(base, assert(slots[ins.name]))
+                    local distance = distancesByName and assert(distancesByName[ins.name])
+                        or slotDistance(base, assert(slots[ins.name]))
+                    assert(distance > 0 and distance <= 0x7fffffff)
                     if not seen[distance] then
                         seen[distance] = true
                         distances[#distances + 1] = distance

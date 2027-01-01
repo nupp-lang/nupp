@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 63
-modules. Twenty-one compile as roots after the measurement harness migrates
+as a prerequisite to milestone 17. The editor and linker reach 66
+modules. Twenty-four compile as roots after the measurement harness migrates
 supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
@@ -621,11 +621,15 @@ now unpacks that pair and appends the bytes to a
   the [quoted literal scanner](unified-backend.md#scanning-a-quoted-literal)
   for escaped literals. Its 15-function dependency closure compiles
   on both targets after the capture harness translates byte storage.
-  The seed still assembles the string and maps invalid UTF-8 back to
-  the source.
+  The [lexer](unified-backend.md#lexer-offsets-and-larger-functions)
+  scans token boundaries and maps invalid UTF-8 back to the source
+  on both targets. The seed still assembles the string.
   Publish an owned string after validation succeeds. Use these
   operations to compile the complete string literal decoder, the
-  hash-consing index and the binary writer.
+  hash-consing index and the binary writer. The [bucket selector and
+  collision loop](unified-backend.md#hash-consing-collision-checks)
+  now compile from the production functions. The index still needs
+  a record containing a map of arrays and a shared budget reference.
   Borrowed records currently hold only integer fields. Add general
   argument and result types, managed fields, calls with struct values, function
   values, optional narrowing and operations on strings, bytes and maps. Extend

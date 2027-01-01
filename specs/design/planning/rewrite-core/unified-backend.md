@@ -1632,6 +1632,65 @@ running concurrently.
 | ARM64 | 45.26 ms | 632 B | 5,072 B | 7.60 ms |
 | x64 through Rosetta | 64.68 ms | 660 B | 5,225 B | 15.71 ms |
 
+### Hash-consing collision checks
+
+The decision reducer, expression optimizer, cleanup planner and native
+edge encoder share the [index implementation](../../../../src/compiler/edit/cons.nupp).
+Each chooses its own table and budget. The bucket selector takes three
+integer IDs and a boolean that forces collisions in tests. A true flag
+returns zero before any hash arithmetic. At a call boundary only zero
+and one are legal boolean words. The guard compares a typed boolean
+argument with one. Arithmetic, indexing, assignment and integer returns
+cannot read the boolean as an integer.
+
+Each bucket alternates packed keys and caller IDs. A key contains three
+20-bit fields. Its hash selects the bucket, and only an exact key match
+can reuse the first ID. Storing the ID beside its key lets rebuilds keep
+sparse IDs without a second table indexed by ID. The edge encoder uses
+the number of distinct entries to propose the next dense ID.
+
+The [probe loop](../../../../src/compiler/edit/probe.nupp) takes an
+integer array, a key and the remaining work budget. It returns the
+zero-based key position, the array length on a miss or −1 if the next
+comparison would exceed the budget. Insertion costs one unit for the
+lookup and one for each inspected key, including a matching key.
+Exhaustion leaves the bucket and count unchanged. Native probes check
+a key that also occurs as an ID, the final key with exactly enough work
+and a forced collision that bypasses overflowing hash arithmetic.
+
+### Lexer offsets and larger functions
+
+The [byte scanner](../../../../src/compiler/edit/lexeme.nupp) skips
+whitespace, line comments and block comments, then finds the end of
+a name, number or operator. The compiler now uses those byte offsets
+in place of pattern matches in the token loop. The scanner leaves
+malformed hexadecimal digits with the prefix so the integer parser
+can point at the error. An unterminated block comment reports its
+opening delimiter.
+
+After an invalid byte, the [literal reader](../../../../src/compiler/edit/literaloffset.nupp)
+replays escapes from the first byte of the literal body. Its caller
+passes a span, the body start and the failing decoded offset. The
+machine instruction stages the start in x3 or rcx before preparing
+the second scalar in x4 or r9. A failing nested call passes the
+original source position back through both frames.
+
+A development fragment can occupy several consecutive 1,024-byte
+slots. The first placement uses the last known extents or one slot
+for a new function. If a size crosses a boundary, the compiler places
+the fragments again using measured extents. External transfers have
+fixed widths. The high word of an error site counts declarations,
+so moving a function changes the transfer distance without changing
+the reported error or its instruction width. The second placement
+checks that every code length stayed the same.
+
+The [native test](../../../../bench/first-edit/fragments.nupp) grows a
+static string between a checked reader and its caller, changes the
+string at the same size, then shrinks it. Each build matches fresh
+compilation. The same-size edit patches the changed range alone.
+The caller reaches the reader on both targets and reports the
+reader's assertion after the move.
+
 ## Evidence from the loop
 
 ### What the original listings establish

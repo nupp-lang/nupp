@@ -1,0 +1,87 @@
+import compiler.edit.control
+import compiler.edit.macho
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.store
+
+const BEFORE = [[export function checked(text: Span<u8>, at: i64): i64
+    assert(at >= 0)
+    return #text
+end
+
+export function payload(key: string): string
+    if key == "hit" then return "]]
+const AFTER = [[" end
+    return ""
+end
+
+export function caller(text: Span<u8>, at: i64): i64
+    local count = checked(text, at)
+    return count
+end]]
+
+export const CHECKED = "fixture.checked"
+export const PAYLOAD = "fixture.payload"
+export const CALLER = "fixture.caller"
+
+local function assertionSite(): integer
+    local at = assert(BEFORE:find("assert", 1, true))
+    return at
+end
+
+export function routedSite(): integer
+    return 2 * control.BORROW_SITE + assertionSite()
+end
+
+local function same(a: session.Revision, b: session.Revision): nil
+    local left, right = assert(a.index), assert(b.index)
+    assert(#a.entries == #b.entries)
+    for i, entry in ipairs(a.entries) do
+        assert(entry.name == b.entries[i].name and entry.code == b.entries[i].code)
+        assert(entry.key == b.entries[i].key and left.slots[entry.name] == right.slots[entry.name])
+    end
+end
+
+-- The returning string is embedded in its function's native fragment.
+export function fixture(target: native.Target): ({session.Revision}, {string})
+    local cache = store.new()
+    local payloads: {string} = {"short", ("a"):rep(macho.SLOT + 9), ("b"):rep(macho.SLOT + 9), "short"}
+    local revisions: {session.Revision} = {}
+    local previous: session.Revision? = nil
+    for i, payload in ipairs(payloads) do
+        local declarations = modules.resolve("fixture", {fixture = BEFORE .. payload .. AFTER})
+        local r = session.compileDeclarations(declarations, target, cache, previous, true)
+        local index = assert(r.index)
+        local payloadExtent = i == 2 or i == 3
+        assert(
+            #r.entries == 3
+            and r.entries[1].name == CHECKED
+            and r.entries[2].name == PAYLOAD
+            and r.entries[3].name == CALLER
+        )
+        assert(index.slots[CHECKED] == macho.SLOT and index.slots[PAYLOAD] == 2 * macho.SLOT)
+        assert(index.slots[CALLER] == (payloadExtent and 4 or 3) * macho.SLOT)
+        assert(r.layoutChanged == (i ~= 3))
+        assert(session.failure(r, CALLER, routedSite()) == session.failure(r, CHECKED, assertionSite()))
+        local clean = session.compileDeclarations(declarations, target, store.new(), nil, true)
+        same(r, clean)
+        local retained = session.compileDeclarations(declarations, target, cache, r, true)
+        assert(#retained.changed == 0 and #retained.selected == 0 and not retained.layoutChanged)
+        same(retained, clean)
+        if i == 3 then
+            assert(#r.changed == 1 and r.changed[1] == 2)
+        end
+        previous = r
+        revisions[i] = r
+    end
+    assert(revisions[2].entries[3].code ~= revisions[1].entries[3].code)
+    same(revisions[4], revisions[1])
+
+    return revisions, payloads
+end
+
+export function layout(): nil
+    fixture("arm64")
+    fixture("x86_64")
+end

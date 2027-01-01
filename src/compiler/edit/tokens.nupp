@@ -1,5 +1,6 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.lexeme
 import compiler.edit.literals
 import compiler.edit.textliteral
 
@@ -49,6 +50,7 @@ export type Statement = {
     arguments: {Token}
 }
 export type Cursor = {
+    booleans: {[string]: boolean}?,
     pairResult: boolean?,
     byteSpan: string?,
     source: string,
@@ -74,23 +76,12 @@ end
 export function advance(c: Cursor): Token
     local old = c.token
     local text = c.source
-    local at = c.next
-    while at <= #text do
-        if text:sub(at, at):match("%s") then
-            at += 1
-        elseif text:sub(at, at + 3) == "--[[" then
-            local last = text:find("]]", at + 4, true)
-            if last == nil then
-                reject(text, at, "unterminated block comment")
-            end
-            at = last + 2
-        elseif text:sub(at, at + 1) == "--" then
-            at = text:find("\n", at + 2, true) or #text + 1
-        else
-            break
-        end
+    local start = lexeme.triviaEnd(text, c.next - 1)
+    if start < 0 then
+        reject(text, -start, "unterminated block comment")
     end
-    if text:sub(at, at) == "\"" then
+    local at = start + 1
+    if text:byte(at) == 34 then
         local value, nextAt = textliteral.scan(text, at)
         if value == nil then
             reject(text, nextAt, "invalid string literal")
@@ -99,15 +90,9 @@ export function advance(c: Cursor): Token
         c.next = nextAt
         return old
     end
-    local word = text:match("^[%a_][%w_]*", at)
-        or text:match("^0[xX][%w_]*", at)
-        or text:match("^%d+", at)
-        or text:match("^<<", at)
-        or text:match("^>>", at)
-        or text:match("^[<>=~+%-]=", at)
-        or text:sub(at, at)
-    c.token = {text = word as string, at = at}
-    c.next = at + #c.token.text
+    local stop = lexeme.tokenEnd(text, start)
+    c.token = {text = text:sub(at, stop), at = at}
+    c.next = stop + 1
 
     return old
 end
@@ -186,8 +171,16 @@ end
 
 local function scalarOperand(c: Cursor): Token
     local t = c.token
+    local booleans = c.booleans
+    if booleans and booleans[t.text] then
+        reject(c.source, t.at, "a boolean parameter is only valid as a guard")
+    end
     if take(c, "#") then
-        local key = name(c).text
+        local root = name(c)
+        if booleans and booleans[root.text] then
+            reject(c.source, root.at, "a boolean parameter is only valid as a guard")
+        end
+        local key = root.text
         if take(c, ".") then
             key ..= "." .. name(c).text
         end
