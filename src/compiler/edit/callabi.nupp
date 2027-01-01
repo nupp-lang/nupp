@@ -15,6 +15,11 @@ export const BUFFER_ARRAYS: integer = FIRST_BYTE_ARRAY | 2
 -- Above the three position masks: which parameters and result are i32 or u32.
 export const TYPED: integer = 16
 
+-- Distinct entry signatures prevent a producer from being called through
+-- the unary producer ABI or reusing an entry with a different arity.
+const THREE_BYTES = -66
+const FOUR_BYTES = -67
+
 export function parameterMask(d: source.Declaration): integer
     local arrays, bytes_, booleans = d.arrayMask, d.byteMask, d.boolMask
     if arrays == nil then
@@ -87,10 +92,14 @@ export function classify(d: source.Declaration): (integer, boolean)
         return ranged and control.SPAN_RANGE_DIGEST or control.WHOLE_SPAN_BYTES, true
     end
     -- Entry-only. Unary bytes producers receive a single argument at calls.
-    if d.arrayResult == "bytes" and not d.byteSpan and #d.parameters == 2 then
+    if d.arrayResult == "bytes" and not d.byteSpan and #d.parameters >= 2 then
         assert(parameterMask(d) == 0 and not d.recordWidths and not d.structInputs and not d.span)
         assert(not d.pairResult and not d.optionalResult and not d.suspended and not d.textInput)
-        return control.BINARY_BYTES, true
+        if #d.parameters == 2 then
+            return control.BINARY_BYTES, true
+        end
+        assert(#d.parameters <= 4)
+        return #d.parameters == 3 and THREE_BYTES or FOUR_BYTES, true
     end
     if d.managedResult then
         assert(d.recordResult and d.arrayResult == "i64" and d.recordSize)

@@ -834,10 +834,15 @@ export function evaluateArray(
             "wrong byte span arguments"
         )
         validateBytes(data[1])
-    elseif g.arrayResult == "bytes" and g.body.arity == 2 then
+    elseif g.arrayResult == "bytes" and g.body.arity >= 2 then
         assert(
-            not g.arrayParams and not arguments and math.type(x) == "integer" and math.type(y) == "integer",
-            "expected two i64 arguments for bytes conversion"
+            not g.arrayParams
+            and not arguments
+            and math.type(x) == "integer"
+            and math.type(y) == "integer"
+            and (z == nil or math.type(z) == "integer")
+            and (w == nil or math.type(w) == "integer"),
+            "expected i64 arguments for bytes conversion"
         )
     end
     local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers, z, w)
