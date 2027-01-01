@@ -2315,23 +2315,18 @@ emitted C, ownership refinements, and supported limits.
 ### `migrate`
 
 ```text [nupp migrate --help]
-Migrates retired serialization APIs, imports, methods, or a package's edition.
+Migrates retired serialization APIs, or a package's edition.
 
 Serialization migrations update `.nupp` files only after the replacement
 type-checks.
-`--dialect imports` rewrites `require` calls as imports, and warns about each
-one it leaves. `--edition 2` rewrites the package in a directory, `.` by default, to
+`--edition 2` rewrites the package in a directory, `.` by default, to
 edition 2 and flags each site it cannot rewrite.
-`--methods` moves each function in a type's block to after the block, as
-`function Type.name(...)`, and lists each one it cannot move with its reason.
 
 Examples:
 
     nupp migrate --dry-run src/legacy.nupp
     nupp migrate src/legacy.nupp
-    nupp migrate --dialect imports src/one.nupp src/two.nupp
     nupp migrate --edition 2 --dry-run
-    nupp migrate --methods src/shapes.nupp
 
 Usage:
   nupp migrate [options] [FILE...]
@@ -2343,8 +2338,6 @@ Options:
   --dry-run          Print the migration plan without changing files.
   --dialect DIALECT  Select the source migration dialect.
   --edition EDITION  Migrate a package to this edition.
-  --methods          Move the functions in each type's block to after the
-                     block.
   --format FORMAT, --json, --text
                      Select the report representation.
   --schema           Print the JSON Schema of JSON output and exit.
@@ -2744,8 +2737,7 @@ Commands:
   mcp              Serve this project's debugger and compiler to an agent, over
                    MCP.
   import-c         Generate typed Nupp bindings from a C header.
-  migrate          Migrates retired serialization APIs, imports, methods, or a
-                   package's edition.
+  migrate          Migrates retired serialization APIs, or a package's edition.
   export-c         Export canonical C declarations for Nupp structs.
   lsp              Language-server and semantic source operations.
   snapshot         Read a save that `nupp.snapshot` wrote.

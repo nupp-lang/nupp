@@ -9,7 +9,24 @@ A long comment at the very top of a file, this one included, is that file's modu
 documentation, and is rendered as markdown.
 ]]
 
-local diagnosticMod = require("nupp.compiler.diagnostic")
+import nupp.compiler.diagnostic
+import nupp.compiler.syntax.lexer
+import nupp.tools.doc.urls
+import nupp.tools.doc.strings
+import nupp.tools.doc.files
+import nupp.tools.doc.assets
+import nupp.tools.doc.collection
+import nupp.tools.doc.sweep
+import nupp.tools.doc.frontmatter
+import nupp.tools.internal.sortedjson
+import nupp.tools.doc.markdownhost
+import nupp.tools.doc.html
+import nupp.tools.doc.api
+import nupp.tools.doc.page
+import nupp.tools.doc.home
+import nupp.tools.cli.report
+
+local diagnosticMod = diagnostic
 const {type LexError} = require("nupp.compiler.syntax.lexer")
 const {type Module} = require("nupp.tools.doc.internal.extract")
 const {type Page as Page2} = require("nupp.tools.doc.urls")
@@ -22,26 +39,25 @@ const {type Config as Config2} = require("nupp.tools.build.manifest")
 const {type Target} = require("nupp.tools.build.manifest")
 
 local diagnostics = require("nupp.compiler.diagnostics")
-local stringsMod = require("nupp.tools.doc.strings")
-local filesMod = require("nupp.tools.doc.files")
+local stringsMod = strings
+local filesMod = files
 local extractMod = require("nupp.tools.doc.internal.extract")
-local lexerMod = require("nupp.compiler.syntax.lexer")
+local lexerMod = lexer
 local markdownMod = require("nupp.tools.doc.internal.markdown")
 local highlightMod = require("nupp.tools.doc.internal.highlight")
-local htmlMod = require("nupp.tools.doc.html")
-local markdownhost = require("nupp.tools.doc.markdownhost")
-local assetsMod = require("nupp.tools.doc.assets")
-local urlsMod = require("nupp.tools.doc.urls")
-local apiMod = require("nupp.tools.doc.api")
-local pageMod = require("nupp.tools.doc.page")
-local collectionMod = require("nupp.tools.doc.collection")
-local sweepMod = require("nupp.tools.doc.sweep")
-local homeMod = require("nupp.tools.doc.home")
-local frontmatterMod = require("nupp.tools.doc.frontmatter")
+local htmlMod = html
+local assetsMod = assets
+local urlsMod = urls
+local apiMod = api
+local pageMod = page
+local collectionMod = collection
+local sweepMod = sweep
+local homeMod = home
+local frontmatterMod = frontmatter
 local diagnosticsMod = require("nupp.tools.doc.diagnostics")
 local stdlibMod = require("nupp.tools.doc.stdlib")
 local jsonCodec = require("serde.json")
-local sortedJson = require("nupp.tools.internal.sortedjson").encode
+local sortedJson = sortedjson.encode
 
 local trim, htmlEscape = stringsMod.trim, stringsMod.htmlEscape
 local escapeJs = stringsMod.escapeJs
@@ -1414,14 +1430,14 @@ end
 -- Every prose field is rewritten rather than only the leading text, because a `@param`
 -- description carries a link as readily as the sentence above it does.
 local function rewriteModuleDocLinks(module: Module, pages: {Page2}, file: string): nil
-    local page: Page2 = {path = ""}
+    local pageValue: Page2 = {path = ""}
 
     local function rewrite(text: string?): string
         if not text or text == "" then
             return text or ""
         end
 
-        return rewriteConfiguredPageLinks(text, page, pages, file)
+        return rewriteConfiguredPageLinks(text, pageValue, pages, file)
     end
 
     local function rewriteParts(params: {Param}, returns: {Result}, raises: {Raise}): nil
@@ -1536,7 +1552,7 @@ end
 
 local function configuredPages(root, settings, title, standardLibrary: stdlibMod.Page?): {BuiltPage}?, string?
     local pages: {BuiltPage} = {}
-    local seen, home = {}, false
+    local seen, homeValue = {}, false
     -- A collection publishes the documents in its directory itself. A glob over the
     -- tree that holds it would publish every one of them a second time at a route of
     -- its own, so the directories are collected before any file is matched.
@@ -1566,7 +1582,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
                 if seen[swept.path] then
                     return nil, "duplicate documentation page path: " .. swept.path
                 end
-                seen[swept.path], home = true, home or swept.path == ""
+                seen[swept.path], homeValue = true, homeValue or swept.path == ""
                 pages[#pages + 1] = swept
             end
         elseif configured.directory then
@@ -1603,7 +1619,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
             if seen[route] then
                 return nil, "duplicate documentation page path: " .. route
             end
-            seen[route], home = true, home or route == ""
+            seen[route], homeValue = true, homeValue or route == ""
             local candidate = {}
             for key, value in pairs(configured) do
                 candidate[key] = value
@@ -1646,7 +1662,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
     local function addGenerated(
         generated: Generated?,
         what: string,
-        api: boolean?,
+        apiValue: boolean?,
         navigationTitle: string?,
         navigation: stdlibMod.Navigation?
     ): boolean?, string?
@@ -1672,7 +1688,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
             source = generated.source,
             redirects = generated.redirects,
             symbols = generated.symbols,
-            api = api
+            api = apiValue
         }
 
         return true
@@ -1715,7 +1731,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
     if not added then
         return nil, addErr
     end
-    if not home then
+    if not homeValue then
         table.insert(pages, 1, {
             path = "",
             title = title,
@@ -2044,7 +2060,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
                 end
             end
         end
-        local html = renderPage(
+        local htmlValue = renderPage(
             candidate.title,
             title,
             table.concat(body, "\n"),
@@ -2058,7 +2074,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
             candidate.layout
         )
         appendSearchEntries(searchEntries, candidate, file, markdown)
-        ok, err = writeFile(join(outDir, file), html)
+        ok, err = writeFile(join(outDir, file), htmlValue)
         if not ok then
             return nil, err
         end
@@ -2125,7 +2141,7 @@ end
 -- Writing the output
 ----------------------------------------------------------------------------
 
-local function report(errors)
+local function reportValue(errors)
     for _, err in ipairs(errors) do
         io.stderr:write(diagnostics.where(err) .. ": error: " .. err.message .. "\n")
     end
@@ -2231,11 +2247,11 @@ end
 --- declared above, which describe the same tables in the detail this module needs.
 export function build(root: string?, config: Config2, settings: Target?, opts: table?): integer, string?, string?
     root = root or "."
-    local manifest = config as Config
-    local page = (settings or {}) as Settings
+    local manifestValue = config as Config
+    local pageValue = (settings or {}) as Settings
     local request = opts as BuildOptions or {} as BuildOptions
-    local modules, errors = loadModules(root, manifest or {}, page, request.sources)
-    local standardLibrary = stdlibMod.page(page.stdlib)
+    local modules, errors = loadModules(root, manifestValue or {}, pageValue, request.sources)
+    local standardLibrary = stdlibMod.page(pageValue.stdlib)
     stdlibMod.merge(modules, standardLibrary)
     if #errors > 0 then
         if request.diagnostics then
@@ -2244,18 +2260,18 @@ export function build(root: string?, config: Config2, settings: Target?, opts: t
                 collected[#collected + 1] = err
             end
         else
-            report(errors)
+            reportValue(errors)
         end
         return 1
     end
     if request.checkOnly then
         return 0
     end
-    local format = request.format or page.format or "site"
-    local title = request.title or page.title or manifest.name or "Nupp API"
+    local format = request.format or pageValue.format or "site"
+    local title = request.title or pageValue.title or manifestValue.name or "Nupp API"
     -- The manifest's outDir is where its own format goes. Another format asked for
     -- on the command line writes to that format's default rather than over it.
-    local configuredOutDir = format == (page.format or "site") and page.outDir or nil
+    local configuredOutDir = format == (pageValue.format or "site") and pageValue.outDir or nil
     local output = normalize(request.output or configuredOutDir or defaultOutDir(format))
     output = join(root, output)
     -- Recording is on for the writes below and off again before returning, so a later
@@ -2275,12 +2291,12 @@ export function build(root: string?, config: Config2, settings: Target?, opts: t
             code, message = 1, tostring(err)
         end
     elseif format == "site" then
-        local ok, err = renderSite(root, output, modules, title, page, standardLibrary)
+        local ok, err = renderSite(root, output, modules, title, pageValue, standardLibrary)
         if not ok then
             code, message = 1, tostring(err)
         end
     elseif format == "both" then
-        local ok, err = renderSite(root, output, modules, title, page, standardLibrary)
+        local ok, err = renderSite(root, output, modules, title, pageValue, standardLibrary)
         if ok then
             ok, err = writeFile(
                 join(output, "api.md"),
@@ -2308,7 +2324,7 @@ export function build(root: string?, config: Config2, settings: Target?, opts: t
     end
     if message and request.diagnostics then
         local collected = request.diagnostics as {any}
-        collected[#collected + 1] = require("nupp.tools.cli.report").runDiagnostic("NUPP0001", message, nil, output)
+        collected[#collected + 1] = report.runDiagnostic("NUPP0001", message, nil, output)
     elseif message then
         io.stderr:write("nupp: " .. message .. "\n")
     end

@@ -8,6 +8,7 @@ creates an arena. Ordinary native compiler entry points need no setup and resolv
 LuaJIT provider lazily, or the table provider where there is no LuaJIT FFI. Selection therefore costs one branch per parsed file and no
 branch per token or trivia record.
 ]]
+import nupp.internal.loading
 
 export interface Arena
     @readonly source: string
@@ -51,7 +52,7 @@ end
 -- generated Lua then said `require("nupp.compiler.syntax.triviaarena.ffi")` outright,
 -- changing the embedded compiler's source closure.
 local function load(name: string): Provider
-    return require("nupp.compiler.syntax.triviaarena." .. name) as Provider
+    return loading.image("nupp.compiler.syntax.triviaarena." .. name) as Provider
 end
 
 local function provider(): Provider
@@ -60,7 +61,7 @@ local function provider(): Provider
         -- normal compiler entry points default to the FFI one where LuaJIT's FFI
         -- exists. The VM has none, so it takes the table arena.
         local hasFfi = pcall(function(): any
-            return require("ffi")
+            return loading.program("ffi")
         end)
         selected = load(hasFfi and "ffi" or "table")
     end

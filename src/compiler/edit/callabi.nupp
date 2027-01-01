@@ -2,6 +2,7 @@
 import compiler.edit.callmasks
 import compiler.edit.source
 import compiler.edit.control
+import compiler.edit.widths
 
 -- Four bits each for descriptor, byte element and boolean positions.
 -- A scalar i64 call requires all three masks to be empty.
@@ -11,6 +12,8 @@ export const OPTIONAL_RECORD: integer = -42
 export const SPAN_WORDS: integer = -49
 export const FIRST_BYTE_ARRAY: integer = 1 | (1 << 4)
 export const BUFFER_ARRAYS: integer = FIRST_BYTE_ARRAY | 2
+-- Above the three position masks: which parameters and result are i32 or u32.
+export const TYPED: integer = 16
 
 export function parameterMask(d: source.Declaration): integer
     local arrays, bytes_, booleans = d.arrayMask, d.byteMask, d.boolMask
@@ -24,7 +27,7 @@ export function parameterMask(d: source.Declaration): integer
         booleans = 0
     end
 
-    return callmasks.pack(arrays, bytes_, booleans)
+    return callmasks.pack(arrays, bytes_, booleans) | (widths.signature(d.scalarTypes, d.scalarResult) << TYPED)
 end
 
 export function wordPairArity(signature: integer?): integer?

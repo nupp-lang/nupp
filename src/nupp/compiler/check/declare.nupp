@@ -2163,7 +2163,7 @@ export function install(
                             nil,
                             {
                                 help = (
-                                    "write `function %s.%s(...)` below the block; `nupp migrate --methods` moves it"
+                                    "write `function %s.%s(...)` below the block"
                                 ):format(statName and statName.text or "Type", entryName)
                             }
                         )

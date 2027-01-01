@@ -21,27 +21,29 @@ because the compiler answers most of it directly. What the bootstrap installs is
 `install`, below.
 ]]
 
-local bitops: any = require("nupp.runtime.bitops")
+import nupp.runtime.bitops
 
-const band = bitops.band
-const bnot = bitops.bnot
-const bor = bitops.bor
-const bxor = bitops.bxor
-const lshift = bitops.lshift
-const rshift = bitops.rshift
-const arshift = bitops.arshift
+local bits: any = bitops
+
+const band = bits.band
+const bnot = bits.bnot
+const bor = bits.bor
+const bxor = bits.bxor
+const lshift = bits.lshift
+const rshift = bits.rshift
+const arshift = bits.arshift
 
 --- Rotations and signed conversion use the required bit operations.
-const tobit: function(number): number = bitops.tobit or function(value: number): number
+const tobit: function(number): number = bits.tobit or function(value: number): number
     return band(value, -1)
 end
 
-const rol: function(number, number): number = bitops.rol or function(value: number, count: number): number
+const rol: function(number, number): number = bits.rol or function(value: number, count: number): number
     local places = count % 32
 
     return bor(lshift(value, places), rshift(value, (32 - places) % 32))
 end
-const ror: function(number, number): number = bitops.ror or function(value: number, count: number): number
+const ror: function(number, number): number = bits.ror or function(value: number, count: number): number
     local places = count % 32
 
     return bor(rshift(value, places), lshift(value, (32 - places) % 32))

@@ -24,6 +24,7 @@ which the CLI takes from `io.cli`, so redirected output is plain by the same
 rule every other command follows.
 ]]
 import nupp.tools.syntaxstyle
+import nupp.tools.fmt.displaywidth
 
 --- Paints a run of text in a style.
 export type Paint = function(string): string
@@ -151,7 +152,7 @@ end
 --- @return the painted line
 --- @raises never
 export function paintRow(row: Row?, text: string, palette: Palette, column: integer, marker: string): string
-    local measure: any = require("nupp.tools.fmt.displaywidth")
+    local measure: any = displaywidth
     if row == nil then
         local clipped = measure.clip(text, column)
         return clipped == text and text or (measure.clip(text, column - #marker) .. marker)

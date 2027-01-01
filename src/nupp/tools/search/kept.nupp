@@ -20,8 +20,9 @@ import nupp.compiler.stable
 import nupp.tools.search.index
 import nupp.tools.search.uses
 import nupp.compiler.project.store
+import nupp.compiler.project.env
 
-local envMod = require("nupp.compiler.project.env")
+local envMod = env
 
 --- What one module uses.
 export type Entry = {
@@ -63,7 +64,7 @@ local type Surface = {
 --- Opens the uses kept for the project that `project` reads.
 export function new(project: index.Index): Kept
     local inc = project.inc
-    local env = inc.env
+    local envValue = inc.env
     local digest = edges.contentDigest
     -- The entries known to hold, those read from the cache, and those made here.
     local current: {[string]: Entry} = {}
@@ -72,7 +73,7 @@ export function new(project: index.Index): Kept
     local checkedCount: integer = 0
     local surfaces: {[string]: Surface} = {}
     local stampMemo: string? = nil
-    local directory = (env.cacheDir or envMod.outDirFor(env) .. "/cache") .. "/uses"
+    local directory = (envValue.cacheDir or envMod.outDirFor(envValue) .. "/cache") .. "/uses"
 
     -- Everything besides a module's recorded inputs that what it uses depends on:
     -- this compiler and the project's settings.
@@ -83,13 +84,13 @@ export function new(project: index.Index): Kept
                     {
                         fingerprint.subsystemFingerprint(
                             {"nupp.tools.search.uses", "nupp.compiler.project.incremental"},
-                            env.cacheDir,
+                            envValue.cacheDir,
                             nil,
-                            env.cacheReadOnly
+                            envValue.cacheReadOnly
                         ),
                         fingerprint.declarationFingerprint(),
-                        stable(env.config),
-                        env.nativeLibraryFingerprint or "",
+                        stable(envValue.config),
+                        envValue.nativeLibraryFingerprint or "",
                     },
                     "\0"
                 )
@@ -104,7 +105,7 @@ export function new(project: index.Index): Kept
     end
 
     local function lookup(path: string): Entry?
-        if env.cacheDisabled then
+        if envValue.cacheDisabled then
             return nil
         end
         local known = stored[path]
@@ -275,7 +276,7 @@ export function new(project: index.Index): Kept
             return checkedCount
         end,
         save = function(): nil
-            if env.cacheDisabled or env.cacheReadOnly then
+            if envValue.cacheDisabled or envValue.cacheReadOnly then
                 return
             end
             for _, entry in ipairs(made) do

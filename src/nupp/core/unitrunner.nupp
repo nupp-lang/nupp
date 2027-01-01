@@ -19,9 +19,10 @@ import nupp.compiler.vm.nativegraph
 import nupp.compiler.vm.nativecleanup
 import nupp.core.transportbundle
 import nupp.compiler.pe
+import nupp.compiler.backend.list
 
 local records = require("nupp.compiler.backend.backend")
-local backends = require("nupp.compiler.backend.list")
+local backends = list
 local sink = require("nupp.compiler.backend.nativegraph")
 
 -- Cache keys use the build's content digest, which the CLI answers natively:
@@ -38,13 +39,13 @@ end
 local function moduleDigests(sources: {[string]: string}): {[string]: string}
     local requires = {}
     for name, source in pairs(sources) do
-        local list = {}
+        local listValue = {}
         for _, required in ipairs(namedmodules.inText(source)) do
             if sources[required] then
-                list[#list + 1] = required
+                listValue[#listValue + 1] = required
             end
         end
-        requires[name] = list
+        requires[name] = listValue
     end
     local result = {}
     for name in pairs(sources) do
@@ -74,8 +75,8 @@ local function now(): number
 end
 
 -- Units run arm64 code, natively or emulated.
-local backend = assert(backends.find("aarch64"), "this build has no arm64 backend")
-local guest = assert(backend.guest)
+local backendValue = assert(backends.find("aarch64"), "this build has no arm64 backend")
+local guest = assert(backendValue.guest)
 
 -- The scratch a unit runs in (nupp.compiler.backend.arm64.unitentry lays it out).
 local SCRATCH: integer = 1048576
@@ -102,7 +103,7 @@ export type Place = {
     replaced: {[string]: boolean}?
 }
 
-local unitPlace: Place = {backend = backend, options = {}, triple = nil, checked = nil}
+local unitPlace: Place = {backend = backendValue, options = {}, triple = nil, checked = nil}
 
 --- Where code for `triple` runs.
 export function placeOf(triple: string): Place
@@ -116,7 +117,7 @@ export function placeOf(triple: string): Place
                         darwin = triple:find("darwin", 1, true) ~= nil
                     },
                     triple = triple,
-                    checked = candidate ~= backend and triple or nil
+                    checked = candidate ~= backendValue and triple or nil
                 }
             end
         end

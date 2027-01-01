@@ -9,6 +9,7 @@ import compiler.edit.bitwise
 import compiler.edit.consteval
 import compiler.edit.infix
 import compiler.edit.operatorclass
+import compiler.edit.kernelsource
 import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.statements
@@ -17,6 +18,7 @@ import compiler.edit.tokens
 import compiler.edit.typesyntax
 import compiler.edit.predicates
 import compiler.edit.localmaps
+import compiler.edit.widths
 
 local type Cursor = tokens.Cursor
 const take = tokens.take
@@ -76,6 +78,9 @@ export type Declaration = {
     textReader: boolean?,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
+    -- The i32 and u32 parameters and result, by the numbers in widths.nupp.
+    scalarTypes: {[integer]: integer}?,
+    scalarResult: integer?,
     resultType: tokens.Token?,
     structInputs: boolean?,
     textField: integer?,
@@ -125,6 +130,8 @@ export record Module
     bodyStart: integer
     constants: {Constant}
     functions: {Declaration}
+    -- `@gpu` functions. They are lowered apart from the native ones.
+    kernels: {kernelsource.Kernel}
 end
 
 const structuredOperand = infix.structuredOperand
@@ -348,7 +355,17 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         previous and previous.bodyStart or nil
     )
     local bodyStart = c.ordinal
+    local kernels: {kernelsource.Kernel} = {}
     while c.text ~= "" do
+        if kernelsource.starts(c) then
+            local kernel = kernelsource.parse(c)
+            if known[kernel.name] then
+                reject(text, kernel.first, "duplicate declaration " .. kernel.name)
+            end
+            known[kernel.name] = true
+            kernels[#kernels + 1] = kernel
+            continue
+        end
         local first, start = c.at, c.ordinal
         local noraise, public, constant = tokens.declarationPrefix(c)
         if constant then
@@ -448,6 +465,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         expect(c, "(")
         local params: {string} = {}
         local parameterTypes: {[integer]: tokens.Token}? = nil
+        local scalarTypes: {[integer]: integer}? = nil
+        local firstNode = #c.syntax.nodes.tokens
         local arrayMask: integer, byteMask: integer, boolMask: integer = 0, 0, 0
         local textInput: string? = nil
         local textPair = false
@@ -521,6 +540,9 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                     byteMask = byteMask | bit
                 end
                 arrayMask = arrayMask | bit
+            elseif widths.named(c.text) then
+                local types = scalarTypes or {}
+                types[#params], scalarTypes = assert(widths.named(advance(c).text)), types
             elseif not take(c, "i64") then
                 parameterTypes = parameterTypes or {}
                 parameterTypes[#params] = typesyntax.namedType(c)
@@ -557,8 +579,27 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local textResult = not pairResult and not booleanResult and take(c, "string")
         local resultType: tokens.Token? = nil
         local arrayResult: string? = bytesPair and "bytes" or nil
+        local scalarResult: integer? = nil
+        if not pairResult and not booleanResult and not textResult then
+            scalarResult = widths.named(c.text)
+        end
+        if scalarResult then
+            advance(c)
+            if c.text == "?" then
+                reject(text, c.at, "an optional i32 or u32 result is not supported yet")
+            end
+        end
+        if (scalarTypes or scalarResult) and (suspended or generic or textInput or borrowedMap) then
+            reject(text, fn.at, "i32 and u32 need a synchronous function of scalars, arrays or a byte span")
+        end
         local nilResult = not pairResult and not booleanResult and not textResult and take(c, "nil")
-        if not pairResult and not booleanResult and not textResult and not nilResult and not take(c, "i64") then
+        if not pairResult
+            and not booleanResult
+            and not textResult
+            and not nilResult
+            and not scalarResult
+            and not take(c, "i64")
+        then
             if c.text == "Array" then
                 arrayResult = tokens.arrayType(c) and "u8" or "i64"
             elseif take(c, "bytes") then
@@ -689,11 +730,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                     end
                 end
             end
-            if textInput and c.text == "if" then
-                infix.statement(c, body, edges, 1, textInput, false, nil, true)
-            else
-                body = predicates.parse(c, edges, params, boolMask, textInput)
-            end
+            body = predicates.parse(c, edges, params, boolMask, textInput)
         else
             if not textInput and not textResult then
                 structured, complete = statements.sequence(c, layouts, inputs, actions, builder, 0, arrayPredicate)
@@ -832,7 +869,15 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             call.op = call.left.text == "bytes" and "publish" or "publishCall"
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
+        -- The typed forms are lowered only by the graph.
+        local typed = scalarTypes ~= nil or scalarResult ~= nil or c.typedScalars == true
+        local children = c.syntax.nodes.children
+        for i = firstNode + 1, #children do
+            typed = typed or children[i] == 1
+        end
+        c.typedScalars = nil
         structured = structured
+            or typed
             or nilResult
             or booleanGuards
             or arrayPredicate
@@ -876,6 +921,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             wordMapMask = borrowedMap and 1 or nil,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
+            scalarTypes = scalarTypes,
+            scalarResult = scalarResult,
             resultType = resultType,
             suspended = suspended or nil,
             boolMask = boolMask ~= 0 and boolMask or nil,
@@ -922,6 +969,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         bodyStart = bodyStart,
         constants = constants,
         functions = result,
+        kernels = kernels,
         layouts = ordered
     )
 end

@@ -27,6 +27,9 @@ import nupp.compiler.types
 import nupp.compiler.comptime.materialize.providers
 import nupp.compiler.comptime.render
 import nupp.compiler.syntax.parser
+import nupp.internal.loading
+
+const _LOADS_ASSERT = "@requires-dynamically assert"
 
 ----------------------------------------------------------------------------
 -- Type functions
@@ -361,7 +364,7 @@ end
 export function environment(state: any): (any, any)
     local env: any = {}
 
-    local assertion: any = require("assert")
+    local assertion: any = loading.image("assert")
     if type(assertion) == "table" then
         env.assert = {eq = assertion.eq, ne = assertion.ne, deepeq = assertion.deepeq, matches = assertion.matches,}
         state.callableValues[env.assert] = function(...)

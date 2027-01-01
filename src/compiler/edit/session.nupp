@@ -341,6 +341,13 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
         local callee = action.callee
         if callee then
             local signature = assert(known[callee.text])
+            if (index.masks[callee.text] or 0) >> callabi.TYPED ~= 0 then
+                tokens.reject(
+                    d.source,
+                    callee.at,
+                    "a call to a function with i32 or u32 in its signature is not supported yet"
+                )
+            end
             leaves[callee.text] = action.byteCall
                 and signature == 2
                 and index.masks[callee.text] == callabi.FIRST_BYTE_ARRAY
@@ -389,7 +396,12 @@ local function prepare(
     local facts = bounds.analyze(g, capacity.WORK, index.keptLengths)
     local failedAt = bounds.failure(g, facts, safeCalls)
     if failedAt and d.noraise then
-        tokens.reject(d.source, g.body.positions[failedAt], "possible failure in @noraise function " .. d.name)
+        local why = bounds.unproved(g, facts, failedAt, index.keptLengths)
+        tokens.reject(
+            d.source,
+            g.body.positions[failedAt],
+            "possible failure in @noraise function " .. d.name .. (why and ": " .. why or "")
+        )
     end
     local checked: store.Checked = {
         facts = facts,

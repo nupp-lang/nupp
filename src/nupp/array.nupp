@@ -5,13 +5,14 @@ import bytes.internal.allocatorstorage
 import nupp.runtime
 import nupp.mem.span
 import nupp.mem.span.{Span, Writable, WriteSpan}
+import nupp.internal.loading
 
 const _STORAGE_REQUIRES = "@requires-dynamically nupp.array.internal.storage"
 local nativeStorage: any = nil
 
 local function storage(): any
     if nativeStorage == nil then
-        nativeStorage = require("nupp.array.internal.storage")
+        nativeStorage = loading.image("nupp.array.internal.storage")
     end
     return nativeStorage
 end

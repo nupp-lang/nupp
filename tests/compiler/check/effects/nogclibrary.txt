@@ -38,6 +38,8 @@ compiler.edit.control recordSignature
 compiler.edit.control scalarPair
 compiler.edit.control scanPair
 compiler.edit.control takesRecord
+compiler.edit.declarationprefix classify
+compiler.edit.declarationprefix step
 compiler.edit.digitspan decimal
 compiler.edit.digitspan hexPrefix
 compiler.edit.egraph kind

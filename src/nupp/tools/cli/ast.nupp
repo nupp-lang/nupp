@@ -11,9 +11,15 @@ often than by a person; `--json-pretty` indents the same document for the
 times it is a person.
 ]]
 
+import nupp.compiler.syntax.lexer
+import nupp.tools.cli.report
+import nupp.compiler.fs
+import nupp.compiler.syntax.parser
+import io.cli
+import nupp.compiler.syntax.cst
+
 local usageError = require("nupp.tools.cli.error").forCommand("ast")
-local cliModule = require("io.cli")
-local report = require("nupp.tools.cli.report")
+local cliModule = cli
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -62,11 +68,11 @@ local REPORT_SCHEMA = {
 }
 
 --- A node or token as plain data. Recursive, because the tree is.
-local function syntaxTreeValue(cst: any, value: any): any
-    if cst.isToken(value) then
+local function syntaxTreeValue(cstValue: any, value: any): any
+    if cstValue.isToken(value) then
         local trivia: {any} = {}
         for index = 1, value.triviaCount do
-            trivia[#trivia + 1] = require("nupp.compiler.syntax.lexer").triviaRecord(value, index)
+            trivia[#trivia + 1] = lexer.triviaRecord(value, index)
         end
         return {
             tag = "token",
@@ -81,7 +87,7 @@ local function syntaxTreeValue(cst: any, value: any): any
     end
     local children: {any} = {}
     for _, child in ipairs(value) do
-        children[#children + 1] = syntaxTreeValue(cst, child)
+        children[#children + 1] = syntaxTreeValue(cstValue, child)
     end
 
     return {tag = "node", kind = value.kind, children = children}
@@ -94,7 +100,6 @@ local function run(options: any): integer
         return usageError("exactly one source file is required")
     end
     local path = paths[1]
-    local fs = require("nupp.compiler.fs")
     local source, readErr = fs.readFile(path)
     if not source then
         return report.failure(
@@ -103,8 +108,7 @@ local function run(options: any): integer
             {file = path}
         )
     end
-    local parser = require("nupp.compiler.syntax.parser")
-    local cst = require("nupp.compiler.syntax.cst")
+    local cstValue = cst
     local result = parser.parse(source, path)
     -- The tree is written either way, because a recovered tree is what explains a
     -- failed parse; the parse errors travel with it as ordinary diagnostics.
@@ -117,7 +121,7 @@ local function run(options: any): integer
     local value = {
         ok = not failed,
         file = path,
-        root = syntaxTreeValue(cst, result.root),
+        root = syntaxTreeValue(cstValue, result.root),
         diagnostics = report.diagnosticValues(result.errors),
     }
     io.write((options.jsonPretty and report.encodePretty(value) or report.encode(value)) .. "\n")
