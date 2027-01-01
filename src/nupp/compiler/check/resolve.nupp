@@ -1320,7 +1320,7 @@ export function install(c: state.Checker): nil
                     -- the spelling would throw away which declaration the reader asked
                     -- about -- and `Lines.Item` and `string` are not the same question.
                     local written = compiler.types.projection(step, typeName)
-                    local projected = require("nupp.compiler.types.generics").normalize(written).type
+                    local projected = generics.normalize(written).type
                     local sites = c.associatedDefinitions(step, typeName)
                     c.markToken(lastTok, sites[1], written, "type")
                     lastTok.additionalDefinitions = #sites > 1 and sites or nil
@@ -1386,7 +1386,7 @@ export function install(c: state.Checker): nil
                             -- the checker, the written projection and its deciding
                             -- declaration to tooling.
                             local written = compiler.types.projection(owner, typeName)
-                            local projected = require("nupp.compiler.types.generics").normalize(written).type
+                            local projected = generics.normalize(written).type
                             local sites = c.associatedDefinitions(owner, typeName)
                             c.markToken(lastTok, sites[1], written, "type")
                             lastTok.additionalDefinitions = #sites > 1 and sites or nil

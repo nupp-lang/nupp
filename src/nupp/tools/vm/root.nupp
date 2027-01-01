@@ -1,5 +1,8 @@
+import nupp.compiler.syntax.triviaarena
+import nupp.tools.cli
+
 export function main(argv: {string}): integer
-    require("nupp.compiler.syntax.triviaarena").install(require("nupp.compiler.syntax.triviaarena.table"))
+    triviaarena.install(require("nupp.compiler.syntax.triviaarena.table"))
     -- The VM's carried resources; a host without them, as the native core is,
     -- reads the checkout's (`nupp.compiler.bundled`).
     package.preload["nupp.embedded"] = function(): any
@@ -10,5 +13,5 @@ export function main(argv: {string}): integer
         return found and resources or nil
     end
 
-    return require("nupp.tools.cli").main(argv)
+    return cli.main(argv)
 end

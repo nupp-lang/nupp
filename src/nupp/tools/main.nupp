@@ -7,6 +7,9 @@ typed records. What is left here is the two things a program has to do that a
 library cannot: read `io.cli.args`, and exit with a status.
 ]]
 import nupp.internal.loading
+import nupp.compiler.syntax.triviaarena
+import nupp.compiler.bundled
+import io.cli
 
 -- Windows opens the inherited standard streams in text mode. That changes LF
 -- output to CRLF and, more seriously, changes the bytes and Content-Length of
@@ -25,13 +28,13 @@ end
 -- nothing to answer with, so a checkout without one, or with a stale one, simply
 -- loads the way it always did.
 -- What the CLI's root sets up too: the trivia store the parser writes into.
-require("nupp.compiler.syntax.triviaarena").install(require("nupp.compiler.syntax.triviaarena.table"))
+triviaarena.install(require("nupp.compiler.syntax.triviaarena.table"))
 
 local carriesResources, resources = pcall(loading.program, "nupp.embedded")
 if carriesResources and type(resources) == "table" then
-    require("nupp.compiler.bundled").bind(resources as {[string]: string})
+    bundled.bind(resources as {[string]: string})
 end
 
-local arguments = require("io.cli").args
+local arguments = cli.args
 local code = require("nupp.tools.cli").main(arguments)
 os.exit(code)

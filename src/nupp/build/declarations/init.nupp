@@ -26,6 +26,7 @@ import nupp.compiler.fs
 import nupp.build.declarations.families.{Family}
 import nupp.build.declarations.numbering.{Numbering}
 import nupp.compiler.syntax.namedmodules
+import nupp.tools.fmt
 
 --- Where the family files and their list are, from the repository root.
 export const FAMILY_DIRECTORY = "src/nupp/runtime/typed/handlers"
@@ -853,7 +854,7 @@ export function generate(sources: Sources, only: {string}?): {[string]: string}
     end
     if wanted(TABLE_PATH) then
         -- The table is checked in, so it is formatted as `nupp fmt` writes it.
-        local formatter: any = require("nupp.tools.fmt")
+        local formatter: any = fmt
         local formatted, problems = formatter.format(compilerTable(list, all), TABLE_PATH)
         if #problems > 0 then
             fail(("%s does not format: %s"):format(TABLE_PATH, tostring(problems[1].message or problems[1])))

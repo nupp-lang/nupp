@@ -1,11 +1,14 @@
 @!internal
 
 import nupp.internal.loading
-local immutable = require("bytes.internal.bytestypes")
-local physical = require("nupp.runtime.storage")
+import bytes.internal.bytestypes
+import nupp.runtime.storage
+import bytes.internal.allocatorcontract
+local immutable = bytestypes
+local physical = storage
 local span = require("bytes.span")
 local bufferstate = require("nupp.io.internal.bufferstate")
-local allocation = require("bytes.internal.allocatorcontract")
+local allocation = allocatorcontract
 local metatable = require("nupp.internal.metatable")
 -- Raw storage stays private; every lent view retains the buffer as its anchor.
 local foreignRead: function(
@@ -1531,7 +1534,7 @@ function BufferWriter.writespan(exclusive self, borrows source: span.Span<uint8>
             local sourcePointer = source:ref()
             -- A cached module lookup avoids adding a provider upvalue to
             -- every protected cleanup closure on the native interpreter.
-            require("nupp.runtime.storage").copy(destinationPointer, sourcePointer, count)
+            storage.copy(destinationPointer, sourcePointer, count)
         end
         own.drop(output)
     end

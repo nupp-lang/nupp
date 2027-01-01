@@ -7,9 +7,14 @@ and writes the result. What counts as changed is answered by the content hashes
 in the build cache, not by timestamps.
 ]]
 import nupp.internal.loading
+import nupp.compiler.project.incremental
+import nupp.compiler.comptime.materialize.observe
+import nupp.core.builtinclosure
+import nupp.compiler.targetlayout
+import nupp.tools.build.testbuild
 
 const {type Stats} = require("nupp.tools.build.modules")
-const {type Inc} = require("nupp.compiler.project.incremental")
+const {type Inc} = incremental
 
 local packagemanifest = require("nupp.compiler.packagemanifest")
 local process = require("nupp.compiler.process")
@@ -26,7 +31,7 @@ local modules = require("nupp.tools.build.modules")
 local buildPlatform = require("nupp.tools.build.platform")
 local checkstate = require("nupp.tools.build.checkstate")
 local libraryConfig = require("nupp.compiler.project.libraries")
-local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
+local materializeObserve = observe
 local progressMod = require("nupp.tools.build.progress")
 local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
 
@@ -296,7 +301,7 @@ local function buildOne(
             end
         end
         table.sort(without)
-        local problems = require("nupp.core.builtinclosure").unknown(without)
+        local problems = builtinclosure.unknown(without)
         if #problems > 0 then
             say(opts, "NUPP0003", "nupp: " .. problems[1] .. "\n")
             return 1
@@ -367,7 +372,7 @@ local function buildOne(
         and target.platforms == nil
         and target.layoutTarget == nil
     then
-        target.layoutTarget = require("nupp.compiler.targetlayout").hostKey()
+        target.layoutTarget = targetlayout.hostKey()
     end
     config._target = target
     config._platform = selectedPlatform
@@ -545,7 +550,7 @@ local function buildOne(
         return 1
     end
     newState.generators = generated
-    local testBuild = require("nupp.tools.build.testbuild")
+    local testBuild = testbuild
     local testInput: string? = nil
     if opts.testBuild and not checkOnly and workspace == nil and not selectedPlatform and opts.paths == nil then
         report:at("test-build:lookup")

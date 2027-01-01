@@ -26,6 +26,7 @@ A kind file declares, at the start of a line:
   any`, where a recursive group starts it.
 ]]
 import nupp.compiler.fs
+import nupp.tools.fmt
 
 --- Where the kind files are, from the repository root.
 export const DIRECTORY = "src/nupp/compiler/queries/kinds"
@@ -375,7 +376,7 @@ end
 export function generate(sources: Sources): {[string]: string}
     local all = read(sources)
     local outputs: {[string]: string} = {[NUMBERS_PATH] = numbersText(all), [DISPATCH_PATH] = dispatchText(all)}
-    local formatter: any = require("nupp.tools.fmt")
+    local formatter: any = fmt
     for path, text in pairs(outputs) do
         local formatted, problems = formatter.format(text, path)
         if #problems > 0 then

@@ -11,6 +11,8 @@ often than by a person; `--json-pretty` indents the same document for the
 times it is a person.
 ]]
 
+import nupp.compiler.syntax.lexer
+
 local usageError = require("nupp.tools.cli.error").forCommand("ast")
 local cliModule = require("io.cli")
 local report = require("nupp.tools.cli.report")
@@ -66,7 +68,7 @@ local function syntaxTreeValue(cst: any, value: any): any
     if cst.isToken(value) then
         local trivia: {any} = {}
         for index = 1, value.triviaCount do
-            trivia[#trivia + 1] = require("nupp.compiler.syntax.lexer").triviaRecord(value, index)
+            trivia[#trivia + 1] = lexer.triviaRecord(value, index)
         end
         return {
             tag = "token",

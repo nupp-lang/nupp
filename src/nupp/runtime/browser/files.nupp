@@ -1,5 +1,8 @@
 @!internal
 
+import nupp.io.internal.scalars
+import io.internal.files.contracts
+
 local byteapi = require("nupp.io.internal.bytes")
 
 const systeminfo = require("nupp.runtime.systeminfo")
@@ -9,11 +12,11 @@ local messages = require("io.internal.files.messages")
 const paths = require("io.internal.path")
 local appPaths = require("io.internal.files.path")
 local privateIo = require("nupp.io")
-local scalarAdapters = require("nupp.io.internal.scalars")
+local scalarAdapters = scalars
 local span = require("bytes.span")
 local suspension = require("nupp.suspension")
 local memory = require("nupp.runtime.browser.memory") as any
-const {type Entries} = require("io.internal.files.contracts")
+const {type Entries} = contracts
 
 local pending: integer = 0
 local READ_SIZE: integer = 65536

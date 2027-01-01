@@ -24,6 +24,7 @@ import nupp.core.guestbuild
 import nupp.compiler.project.incremental
 import nupp.tools.build.cache.{ModuleRecord}
 import nupp.tools.build.manifest.{Config, Resource, Target}
+import nupp.core.guestprogramproducer
 
 local normalize, join = fs.normalize, fs.join
 local dirname, basename = fs.dirname, fs.basename
@@ -626,7 +627,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
 
     local function bundleProgram(): (boolean, any)
         return pcall(
-            require("nupp.core.guestprogramproducer").projectBundle,
+            guestprogramproducer.projectBundle,
             name,
             guestPath,
             guestInc,

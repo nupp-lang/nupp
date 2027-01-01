@@ -1,14 +1,18 @@
 @!internal
 
+import bytes.internal.bytestypes
+import nupp.runtime.provider.heapstorage
+import nupp.runtime.storagecalls
+
 local span = require("bytes.span")
-local byteTypes = require("bytes.internal.bytestypes")
+local byteTypes = bytestypes
 local metatable = require("nupp.internal.metatable")
 export type SharedBytes = byteTypes.SharedBytes
 export const SharedBytes = byteTypes.SharedBytes
 local spanImplementation = require("nupp.mem.span")
 local files = require("nupp.vm.files")
-local storage = require("nupp.runtime.provider.heapstorage")
-local calls = require("nupp.runtime.storagecalls")
+local storage = heapstorage
+local calls = storagecalls
 
 const SCALAR_KIND_COUNT = 10
 

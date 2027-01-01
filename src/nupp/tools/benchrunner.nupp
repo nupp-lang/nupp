@@ -1,4 +1,8 @@
 import nupp.internal.loading
+import io.cli
+import nupp.runtime.standardio
+import nupp.compiler.diagnostic
+import nupp.compiler.hash
 
 const assert2 = require("assert")
 
@@ -17,13 +21,13 @@ const assert2 = require("assert")
 ---
 --- Called by `nupp bench`.
 
-const terminal = require("io.cli")
+const terminal = cli
 
 local json = require("serde.json")
 
 local buildProcess = require("nupp.compiler.process")
 local fs = require("nupp.compiler.fs")
-local process = require("nupp.runtime.standardio")
+local process = standardio
 local random = require("math.internal.random")
 local version = require("nupp.tools.version")
 local statistics = require("nupp.bench.internal.statistics")
@@ -1368,7 +1372,7 @@ end
 --- A reason as the diagnostic a `--json` document carries: coded, and positioned at
 --- nothing, because what failed is the run rather than a line of a program.
 local function problem(code: string, message: string, file: string?): any
-    return require("nupp.compiler.diagnostic").about(file, code, message)
+    return diagnostic.about(file, code, message)
 end
 
 --- The document a `--json` run writes to stdout: what it measured, if anything, with
@@ -1578,7 +1582,7 @@ export function run(options: Options): integer
                     .. "/"
                     .. tostring(round)
                     .. "-"
-                    .. require("nupp.compiler.hash").digest(entry.path .. "\0" .. entry.name):sub(1, 16)
+                    .. hash.digest(entry.path .. "\0" .. entry.name):sub(1, 16)
                     .. "-"
                     .. slug(entry.name):sub(1, 72)
                 )

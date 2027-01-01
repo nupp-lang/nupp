@@ -9,39 +9,51 @@ A long comment at the very top of a file, this one included, is that file's modu
 documentation, and is rendered as markdown.
 ]]
 
-local diagnosticMod = require("nupp.compiler.diagnostic")
-const {type LexError} = require("nupp.compiler.syntax.lexer")
+import nupp.compiler.diagnostic
+import nupp.compiler.syntax.lexer
+import nupp.tools.doc.urls
+import nupp.compiler.syntax.docblock
+import nupp.tools.doc.strings
+import nupp.tools.doc.files
+import nupp.tools.doc.assets
+import nupp.tools.doc.collection
+import nupp.tools.doc.sweep
+import nupp.tools.doc.frontmatter
+import nupp.tools.internal.sortedjson
+
+local diagnosticMod = diagnostic
+const {type LexError} = lexer
 const {type Module} = require("nupp.tools.doc.internal.extract")
-const {type Page as Page2} = require("nupp.tools.doc.urls")
+const {type Page as Page2} = urls
 const {type Param} = require("nupp.tools.doc.internal.extract")
 const {type Result} = require("nupp.tools.doc.internal.extract")
-const {type Raise} = require("nupp.compiler.syntax.docblock")
+const {type Raise} = docblock
 const {type Member} = require("nupp.tools.doc.internal.extract")
-const {type Links} = require("nupp.tools.doc.urls")
+const {type Links} = urls
 const {type Config as Config2} = require("nupp.tools.build.manifest")
 const {type Target} = require("nupp.tools.build.manifest")
 
 local diagnostics = require("nupp.compiler.diagnostics")
-local stringsMod = require("nupp.tools.doc.strings")
-local filesMod = require("nupp.tools.doc.files")
+local stringsMod = strings
+local filesMod = files
 local extractMod = require("nupp.tools.doc.internal.extract")
-local lexerMod = require("nupp.compiler.syntax.lexer")
+local lexerMod = lexer
 local markdownMod = require("nupp.tools.doc.internal.markdown")
 local highlightMod = require("nupp.tools.doc.internal.highlight")
 local htmlMod = require("nupp.tools.doc.html")
 local markdownhost = require("nupp.tools.doc.markdownhost")
-local assetsMod = require("nupp.tools.doc.assets")
-local urlsMod = require("nupp.tools.doc.urls")
+local assetsMod = assets
+local urlsMod = urls
 local apiMod = require("nupp.tools.doc.api")
 local pageMod = require("nupp.tools.doc.page")
-local collectionMod = require("nupp.tools.doc.collection")
-local sweepMod = require("nupp.tools.doc.sweep")
+local collectionMod = collection
+local sweepMod = sweep
 local homeMod = require("nupp.tools.doc.home")
-local frontmatterMod = require("nupp.tools.doc.frontmatter")
+local frontmatterMod = frontmatter
 local diagnosticsMod = require("nupp.tools.doc.diagnostics")
 local stdlibMod = require("nupp.tools.doc.stdlib")
 local jsonCodec = require("serde.json")
-local sortedJson = require("nupp.tools.internal.sortedjson").encode
+local sortedJson = sortedjson.encode
 
 local trim, htmlEscape = stringsMod.trim, stringsMod.htmlEscape
 local escapeJs = stringsMod.escapeJs

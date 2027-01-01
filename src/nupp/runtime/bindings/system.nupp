@@ -2,11 +2,12 @@
 import nupp.runtime.contracts
 import nupp.runtime.target
 import nupp.internal.loading
+import nupp.vm.systembinding
 
 const _LOADED_REQUIRES = "@requires-dynamically nupp.runtime.browser.system"
 
 -- Native is the VM's adapter, required by name so every image carries it.
-local native: contracts.SystemProvider = require("nupp.vm.systembinding")
+local native: contracts.SystemProvider = systembinding
 local implementation: contracts.SystemProvider = do
     if target.host == "native" then
         yield native

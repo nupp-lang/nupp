@@ -4,10 +4,14 @@ the native core's delivery path runs. `nupp test` runs the same runner in the
 compiler (nupp.tools.cli.testrunner).
 ]]
 
-const byteapi = require("bytes")
+import bytes
+import io.cli
+import serde.json
+
+const byteapi = bytes
 const runner = require("nupp.tools.test.runner")
 const shell = require("nupp.tools.test.shell")
-const terminal = require("io.cli")
+const terminal = cli
 
 -- What suites load by name, which nothing here says to carry: a suite's `require`
 -- of a compiler module is then the carried one rather than a compile from source.
@@ -38,7 +42,7 @@ const _CARRIED: {
     require("utf8"),
     byteapi.compress,
     byteapi.Buffer,
-    require("serde.json"),
+    json,
     io.Path.of,
     io.URI.of,
     require("coroutine"),

@@ -2,9 +2,12 @@
 -- the one table of the core's library texts: edit that table, not this file.
 -- A leaf has no data, so each text is its bytes as little-endian words,
 -- eight to a word.
-const native = require("nupp.runtime.vm.intrinsics")
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
+
+const native = intrinsics
 const heap = require("nupp.runtime.vm.heap")
-const strings = require("nupp.runtime.core.corestrings")
+const strings = corestrings
 
 export const TEXT_BAD: uint64 = 1ULL
 export const TEXT_TO: uint64 = 2ULL
