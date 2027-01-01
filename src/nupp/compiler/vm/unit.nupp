@@ -24,6 +24,7 @@ import nupp.compiler.diagnostic
 import nupp.compiler
 import nupp.internal.metatable
 import nupp.runtime.provider.corereflection
+import nupp.internal.loading
 
 local type Diagnostic = diagnostic.Diagnostic
 
@@ -391,7 +392,7 @@ local function findDeclarations(): nil
     end
     declarationsFound = true
     if bundled.source(DECLARATION) == nil then
-        local found, files = pcall(require, "nupp.embedded")
+        local found, files = pcall(loading.program, "nupp.embedded")
         if found and type(files) == "table" then
             bundled.bind(files as {[string]: string})
         end

@@ -6,6 +6,7 @@ What a run can record of its cases beside their results: which case started each
 import nupp.tools.test.host
 import nupp.tools.test.json
 import nupp.tools.test.tempnames
+import nupp.internal.loading
 
 const CASE = "NUPP_BUILD_TRACE_CASE"
 
@@ -26,7 +27,7 @@ export function start(): nil
     local directory = setting("NUPP_TEST_WORKTRACE")
     if directory ~= nil then
         -- The project's own, since it wraps the compiler modules its suites reach.
-        local loadHelper: any = require
+        local loadHelper: any = loading.program
         work = loadHelper("tests.helpers.worktrace")
         work.install(directory)
     end

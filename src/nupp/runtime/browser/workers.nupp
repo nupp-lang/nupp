@@ -27,6 +27,7 @@ import nupp.runtime.browser.effects
 import nupp.workers.internal.valuecodec
 import nupp.runtime.browser.channels
 import nupp.workers.internal.support
+import nupp.internal.loading
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"
@@ -745,7 +746,7 @@ local function runFrame(frame: any): any
         function(): Packed
             local moduleName = frame.module as string
             local member = frame.member as string
-            local callable = support.resolve(moduleName, member, outlinedSendables, require)
+            local callable = support.resolve(moduleName, member, outlinedSendables, loading.program)
             local arguments = valuecodec.decode((assert(bytes.base64decode(frame.payload as string))))
             if #(frame.endpoints or {}) > 0 then
                 startup = arguments

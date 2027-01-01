@@ -4,6 +4,7 @@
 -- isolation bounds time and memory; it is not an operating-system sandbox.
 import nupp.compiler.fs
 import nupp.serde.internal.json
+import nupp.internal.loading
 
 local function contained(root, path)
     root = fs.absolute(root)
@@ -17,7 +18,7 @@ end
 -- (nupp.runtime.luaload), whose package table is the library values'.
 local function programLoader(): (any, function(string): any)
     local ambient: any = package
-    local loader: any = require
+    local loader: any = loading.program
     local loaded, luaload = pcall(loader, "nupp.runtime.luaload")
     local found, values = pcall(loader, "nupp.runtime.libraryvalues")
     if loaded and found and type(luaload) == "table" and type(values) == "table" then

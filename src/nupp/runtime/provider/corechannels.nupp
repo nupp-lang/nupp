@@ -289,7 +289,7 @@ end
 local function declare(key: string): nil
     local module = corereflection.declaringModule(key)
     if module ~= nil then
-        local _ = pcall(_G.require, module)
+        local _ = pcall(loading.program, module)
     end
 end
 

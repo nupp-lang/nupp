@@ -1,6 +1,7 @@
 @!internal
 import nupp.window.contracts
 import nupp.runtime.target
+import nupp.internal.loading
 
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativewindow"
 
@@ -9,7 +10,7 @@ const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativewin
 --- when a window opens, so a program that opens none never loads SDL3.
 export const provider: contracts.Provider? = do
     if target.host == "native" then
-        local ok, native = pcall(_G.require, "nupp.runtime.provider.nativewindow")
+        local ok, native = pcall(loading.program, "nupp.runtime.provider.nativewindow")
         if ok then
             local loaded = native as {provider: contracts.Provider}
             yield loaded.provider

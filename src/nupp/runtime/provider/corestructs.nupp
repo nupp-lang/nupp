@@ -20,6 +20,7 @@ import nupp.protocol
 import nupp.runtime.storagecalls
 import nupp.runtime.provider.heapstorage
 import nupp.runtime.provider.corereflection
+import nupp.internal.loading
 
 const _ARRAY_REQUIRES = "@requires-dynamically nupp.array"
 
@@ -354,7 +355,7 @@ local function facts(raw: any, element: any): any
 end
 
 local function arrays(): any
-    local loader: function(string): any = require
+    local loader: function(string): any = loading.program
     return loader("nupp.array")
 end
 

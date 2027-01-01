@@ -101,6 +101,7 @@ import nupp.compiler.hash
 import nupp.compiler.syntax.triviaarena
 import nupp.compiler.types
 import nupp.internal
+import nupp.internal.loading
 
 --- The roots `nupp.compiler.project.env` restores, in the order they are written.
 local ROOT_NAMES = {
@@ -279,7 +280,7 @@ local function resolveOwned(entry: any): any
     end
     local loaded = package.loaded[entry[1] as string]
     if loaded == nil then
-        local ok, required = pcall(require, entry[1] as string)
+        local ok, required = pcall(loading.program, entry[1] as string)
         if not ok then
             return nil
         end
