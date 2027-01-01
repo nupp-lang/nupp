@@ -186,7 +186,7 @@ is all-or-nothing. Only unambiguous rewrites qualify: where a message lists
 alternatives, each alternative is its own fix rather than a guess between them.
 
 The checker offers fixes for misspelled variables, type names, fields, methods,
-and metamethods; missing module qualifications and `require` statements;
+and metamethods; missing module qualifications and imports;
 declaration visibility; explicit
 casts for intended lossy narrowing; and the conversion that establishes a
 fixed-width value.

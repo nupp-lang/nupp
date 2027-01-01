@@ -49,7 +49,7 @@ A root task installs the host's handler, then ordinary functions beneath it can
 park without accepting a scheduler parameter:
 
 ```nupp:fragment [main.nupp]
-local frame = require("scheduler")
+import scheduler
 
 local function printcompilerversion(): nil
     local child = assert(io.popen({"cc", "--version"}))
@@ -58,14 +58,14 @@ local function printcompilerversion(): nil
 end
 
 local function application(): nil
-    local installation = coroutine.host.install(frame.handler)
+    local installation = coroutine.host.install(scheduler.handler)
     printcompilerversion()
 end
 
-frame.run(application)
+scheduler.run(application)
 ```
 
-`frame.handler` is an ordinary value. It is not a keyword, a global scheduler,
+`scheduler.handler` is an ordinary value. It is not a keyword, a global scheduler,
 or a handler built into Nupp. The `application` function defines its dynamic
 scope. Most application code only consumes a handler this way. Framework authors
 and scheduler integrations implement one, as [Writing a frame
@@ -84,7 +84,7 @@ trip:
 
 1. The process library registers its readiness source and cancellation
    function.
-2. The suspension runtime calls `frame.handler.park` with the pending wait.
+2. The suspension runtime calls `scheduler.handler.park` with the pending wait.
 3. The handler records the current coroutine and yields it to the event loop,
    which runs another coroutine, request, or frame.
 4. `coroutine.host.poll()` discovers that the child has completed, the library
@@ -161,9 +161,6 @@ end
 error: NUPP2701: `pause` may suspend, and this region forbids suspending
 ```
 
-`@nosuspend do ... end` and `@nosuspend` on a loop check the same thing for a
-block. They are being retired in favor of the function form.
-
 A cleanup running at a scope boundary is held to the same rule, because an
 obligation is being discharged there and the discharge cannot be left half done.
 
@@ -212,14 +209,14 @@ wraps its root application task, which makes that handler application-wide in
 practice:
 
 ```nupp:fragment
-local frame = require("scheduler")
+import scheduler
 
 local function childwork(): nil
     print(coroutine.cansuspend())
 end
 
 local function application(): nil
-    local installation = coroutine.host.install(frame.handler)
+    local installation = coroutine.host.install(scheduler.handler)
     local task = coroutine.create(childwork)
     local ok, problem = coroutine.resume(task)
     if not ok then
@@ -227,7 +224,7 @@ local function application(): nil
     end
 end
 
-frame.run(application)
+scheduler.run(application)
 ```
 
 `coroutine.create` captures the handler active when the coroutine is created,
@@ -429,10 +426,10 @@ Structured exits leave the region only after its installation has been closed.
 them, and `goto` may reach a label outside:
 
 ```nupp:fragment
-local frame = require("scheduler")
+import scheduler
 
 local function choose(): integer
-    local installation = coroutine.host.install(frame.handler)
+    local installation = coroutine.host.install(scheduler.handler)
     return 1
 end
 

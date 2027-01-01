@@ -14,8 +14,8 @@ print(string.format("%02x", high)) -- ab
 ## Library modules
 
 The VM provides `table.new` and `table.clear` on the `table` library.
-Nupp has no built-in `bit` module or global. An import of `bit` now
-requires a module supplied by your project.
+Nupp has no built-in `bit` module. An import of `bit`
+needs a module supplied by your project.
 For foreign functions, use [checked C declarations](../../runtime/c-interop/index.md).
 
 ## Library dependencies

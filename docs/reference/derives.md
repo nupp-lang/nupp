@@ -179,7 +179,7 @@ may accompany the provider and remain compile-time metadata, not runtime values.
 A consumer applies the resolved exported symbol, not a runtime function value:
 
 ```nupp:fragment
-local inspect = require("inspect")
+import inspect
 
 @derive(inspect.derive)
 local record Credentials

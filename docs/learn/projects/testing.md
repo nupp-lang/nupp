@@ -21,8 +21,8 @@ No test configuration is needed for the bundled runner and the default build
 target. A `test` table can select another target to build first or add
 environment variables; its `argv` replaces the bundled runner:
 
-```lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
    include = { "src" },
 
    build = {
@@ -34,8 +34,8 @@ return {
    test = {
       build = "app",
       env = { NUPP_TEST_MODE = "ci" },
-   },
-}
+   }
+)
 ```
 
 | Key | Required | Means |
@@ -65,9 +65,8 @@ to the test command. The consequences:
 
 The bundled runner is what `nupp test` uses when the manifest does not select
 another harness; the compiler's own suite uses the same implementation. It
-discovers `*test.lua` and `*test.nupp` recursively under `tests/`. Lua suites
-load directly and Nupp suites compile first; both return a table of test
-functions. `nupp test --schema` describes its JSON report.
+discovers `*test.nupp` recursively under `tests/` and compiles each suite,
+whose exported functions are its cases. `nupp test --schema` describes its JSON report.
 
 ```bash
 nupp test              # ordinary tests
@@ -79,7 +78,7 @@ Suite names are unique file stems, regardless of directory. Put test inputs in
 these directories are excluded from discovery, as are `build/`, `node_modules/`,
 `.git/`, and `.rocks/`. A duplicate suite name is an error.
 
-It puts the build output directory and `tests` on `package.path` first, which
+It makes the build output directory and `tests` module roots first, which
 is how a suite reaches both. While it runs it prints `.` for a pass, `S` for a
 skip, `N` for a case that could not execute, and `E` for a failure on stderr.
 As each suite finishes, it reports failed cases and their captured output on
@@ -91,15 +90,14 @@ passing tests stays captured unless `--verbose` is set.
 A scope states what a suite proves, independently of its execution lane.
 A project can declare scopes in the second value returned by `tests/groups.nupp`:
 
-```lua
+```nupp:fragment [tests/groups.nupp]
 return {smoke = {"parsertest"}}, {
    scopes = {parsertest = "component", releasetest = "delivery"},
 }
 ```
 
-The file keeps to the syntax that Lua and Nupp share, because the runner reads it
-without compiling it. A project that has only a `groups.lua` in `tests`, the file's
-earlier name, keeps working.
+The runner reads the file without compiling it, so it holds only table
+literals.
 
 `unit` covers a module without invoking the compiler, `component` covers a
 compiler or library behavior in process, `integration` covers real projects and
@@ -122,7 +120,7 @@ The runner can reuse complete passing test packages whose declared inputs have
 not changed. A package is a directory containing suites; a nested suite directory
 is a separate package.
 
-```lua
+```nupp:fragment [tests/groups.nupp]
 return {}, {
    packages = {
       ["unit/parser"] = {cache = true, inputs = {"tests/fixtures/parser"}},
@@ -142,7 +140,7 @@ modules prevent reuse unless the package declares a closed input contract.
 A closed contract names every input used by generated code or child processes.
 Use it when static module dependencies cannot describe the package's reads:
 
-```lua
+```nupp:fragment
 packages = {
    ["component/serializer"] = {
       cache = true,
@@ -162,7 +160,7 @@ reads them. Live network and hardware checks stay uncached.
 
 Repository contracts can use `sources` for Git source roots, including untracked
 files and excluding ignored build output. `optionalInputs` records both present
-and missing paths. `toolchain = true` also hashes the provisioned Lua tools under
+and missing paths. `toolchain = true` also hashes the provisioned tools under
 `NUPP_LAUNCHER_TOOLCHAIN_PREFIX`. These declarations replace dependency inference;
 an incomplete declaration can reuse an obsolete pass.
 
@@ -210,7 +208,7 @@ Timing: 94.2s wall, 615.3s of suite work
 ```
 
 A suite is more than the sum of its cases, so its cost is broken into the three
-places time goes: `load` compiles a Nupp suite or runs a Lua one's top level,
+places time goes: `load` compiles a suite and runs its top level,
 `hooks` is `beforeAll` and `afterAll`, and `cases` is the rest. Wall clock is
 what was waited for and suite work is what was spent, so the distance between
 them is the parallelism a run actually achieved, and the busiest shard is the
@@ -226,18 +224,15 @@ The `app` and `lib` templates include a real suite using `assert`.
 
 ### Writing a test
 
-A test is a function on the table a suite returns:
+A test is a function a suite exports:
 
-```lua
+```nupp:fragment
 local test = assert
-local M = {}
 
-function M.narrowing()
-   local got = checkOf("local s: string | number = 'x' if s is string then end")
-   test.eq(got, "")
+export function narrowing(): nil
+    local got = checkOf("local s: string | number = \"x\" if s is string then end")
+    test.eq(got, "")
 end
-
-return M
 ```
 
 `assert` is a callable table and a shipped module. Calling it returns every
@@ -255,7 +250,7 @@ other leaves use native equality. `test.suite.skip("reason")` records a skipped 
 `test.suite.cases` expands data rows into ordinary named cases. Each name is stable,
 unique within the suite, and independent of execution order:
 
-```lua
+```nupp:fragment
 local test = assert
 
 return test.suite.cases(
@@ -297,7 +292,7 @@ case.
 `test.suite.fixture` produces an expensive artifact once for a complete content key.
 The runner publishes the directory only after the producer succeeds:
 
-```lua:norun
+```nupp:fragment
 local path, manifest, reused = test.suite.fixture("parser-9d30c2-linux-x64", function(dir)
    buildparser(dir)
    return { executable = "parser" }
@@ -344,7 +339,7 @@ unsliced suite.
 A case reports unavailable hardware or software as not executed. The result is
 distinct from a pass, an authored skip, and a failure:
 
-```lua:norun
+```nupp:fragment
 test.suite.requirecapability("cpu.avx2", hasAvx2, { probe = probeOutput })
 ```
 
@@ -358,7 +353,7 @@ coverage obligation.
 Cases can attach JSON-compatible facts, additive metrics, and integer work
 counts:
 
-```lua:norun
+```nupp:fragment
 test.suite.fact("simd.operation", { type = "int32", operation = "add" })
 test.suite.metric("generated.source", #source, "bytes")
 test.suite.work("compiler.invocations", 1)
@@ -370,46 +365,40 @@ regressions visible when wall time varies between machines.
 
 ### Lifecycle hooks
 
-A suite may define JUnit-style lifecycle functions. They are not ordinary test
+A suite may export JUnit-style lifecycle functions. They are not ordinary test
 cases; a failing hook becomes an explicit synthetic failure:
 
-```lua
-local M = {}
-
-function M.beforeAll()
-   -- once, before this suite's cases
+```nupp:fragment
+export function beforeAll(): nil
+    -- once, before this suite's cases
 end
 
-function M.beforeEach()
-   -- before every case
+export function beforeEach(): nil
+    -- before every case
 end
 
-function M.afterEach()
-   -- after every case, including a failed setup or case
+export function afterEach(): nil
+    -- after every case, including a failed setup or case
 end
 
-function M.afterAll()
-   -- once, even when beforeAll fails
+export function afterAll(): nil
+    -- once, even when beforeAll fails
 end
 
-function M.connect()
-   -- test body
+export function connect(): nil
+    -- test body
 end
-
-return M
 ```
 
 A `beforeAll` failure prevents the suite's cases from running and is reported
 as `beforeAll`; `afterAll` still runs. A failing `afterEach` is reported with
 the case failure, if there was one, so cleanup failures do not hide the
-original problem. The same four names work as exports from a declared Nupp
-suite.
+original problem.
 
-### Suites in Nupp
+### Reaching project modules
 
-A `*test.nupp` file under `tests/` is a suite like any other. The runner compiles
-it when it loads it and keeps the project's runtime loader installed while its
-cases run, so it can require project modules the same way the code under test
+The runner compiles a suite when it loads it and keeps the project's runtime loader installed while its
+cases run, so it can reach project modules the same way the code under test
 does:
 
 ```nupp:fragment
@@ -425,15 +414,15 @@ export function imports(): nil
 end
 ```
 
-Cases and lifecycle hooks need a `: nil` return annotation, since a `.nupp`
-file's exports are typed. See
+Cases and lifecycle hooks need a `: nil` return annotation, since a
+module's exports are typed. See
 [file-types.md](../language/file-types.md#unknown-variables-and-untyped-exports)
-for what a `.nupp` file is held to, and
+for what a module is held to, and
 [modules.md](../language/modules.md) for what `export` publishes. The
 compiler's own suite carries `tests/tools/test/nuppsuitetest.nupp`,
 `tests/stdlib/io/streamadapterstest.nupp`, and
 `tests/stdlib/io/process/processcompat_test.nupp`, which keep discovery,
-compilation, and runtime loading of Nupp suites covered by the ordinary run.
+compilation, and runtime loading of suites covered by the ordinary run.
 
 ## Parallel runs
 
@@ -509,7 +498,7 @@ a summary plus a record per test:
 
 A failing record carries the message and the file and line the error came from,
 plus its captured `output.stdout` and `output.stderr`. Lines are 1-based, as
-everywhere else; a Lua error carries no column, so none is invented. With
+everywhere else; a runtime error carries no column, so none is invented. With
 `--json`, progress and failure details are written to stderr and the one JSON
 document remains clean on stdout.
 
@@ -519,13 +508,13 @@ serial run, and otherwise one record per worker process.
 
 ## Bringing your own harness
 
-`test.argv` is the whole interface, so busted, a shell script, or a bare Lua
-file is configured the same way as the runner above:
+`test.argv` is the whole interface, so a shell script or another test
+program is configured the same way as the runner above:
 
-```lua
+```nupp:fragment
 test = {
    build = "app",
-   argv = { "busted", "--output", "utfTerminal" },
+   argv = { "sh", "scripts/test.sh" },
 }
 ```
 

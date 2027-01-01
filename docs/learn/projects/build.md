@@ -32,11 +32,7 @@ data: strings, numbers, booleans, tables of them, strings joined with `..`, and
 names a `const` line above the `return` gives a value. It calls nothing, so
 reading it reads no other file, clock or environment, and a mistake is reported
 at the key it concerns. The directory that holds it is the package's root.
-
-A project with no `package.nupp` is read from `nupp.lua`, a Lua program that
-returns the same table: `return {include = {"src"}}`. Where both exist,
-`package.nupp` is the one read. Examples below that show a `nupp.lua` table give
-the same keys to `Manifest`.
+Examples below that show one key give it to `Manifest`.
 
 ## Source sets
 
@@ -48,7 +44,7 @@ A target with no `kind` is a library, which is its source: building one checks
 its modules and records them, and produces nothing beside them, so it needs no
 entry. A binary requires `entries` to say where execution starts. Entries do
 not say what exists. A build compiles what the project is written in, the way a
-compiler compiles a source set, rather than walking `require` edges out from an
+compiler compiles a source set, rather than walking imports out from an
 entry.
 
 ### Target source sets
@@ -56,7 +52,7 @@ entry.
 A target may narrow the initial source set with `sources`. Files and
 directories use the same recursive expansion as a documentation target:
 
-```lua
+```nupp:fragment
 targets = {
    tool = {
       kind = "binary",
@@ -67,15 +63,9 @@ targets = {
 }
 ```
 
-The target checks and carries every selected `.nupp` and `.lua` file. It
-also adds dependencies reached through a constant `require`, even when they sit
-outside the selected paths. Omitting `sources` retains the whole project
-source set.
-
-A computed `require(name)` cannot add a source during the build. Its eventual
-module must have been selected independently, or the built program reports an
-ordinary module-not-found error when that call runs. The build does not claim
-that every possible computed name is present.
+The target checks and carries every selected `.nupp` file. It also adds
+dependencies reached through an `import`, even when they sit outside the
+selected paths. Omitting `sources` retains the whole project source set.
 
 Every source entry must match at least one compilable file inside the project.
 The normalized set participates in the target cache key.
@@ -84,8 +74,7 @@ The normalized set participates in the target cache key.
 
 The `edition` key in the manifest selects a package's language rules.
 A `package.nupp` without the key is edition 2, which has the numeric and
-indexing changes below, and `edition = 1` keeps the older rules. A `nupp.lua`
-without the key is edition 1.
+indexing changes below, and `edition = 1` selects the edition 1 rules.
 
 ```nupp:fragment [package.nupp]
 return Manifest(
@@ -274,10 +263,6 @@ the two sides is changed afterward, where a function changes a parameter it take
 where one returns a struct that outlives the call, a table used as both a list and a map, a
 list that holds `nil`, and an array passed where an edition 1 module takes a table.
 
-The `groups.lua` in the package's `tests` directory is renamed `groups.nupp`
-when it checks as Nupp and reads the same in both editions. Otherwise it stays, and the `groups` warnings
-say what is in the way.
-
 The manifest takes `edition = 2`, so
 the tool run on its own output finds an edition 2 package and changes nothing.
 `--dry-run` reports the same plan without writing.
@@ -286,7 +271,7 @@ the tool run on its own output finds an edition 2 package and changes nothing.
 
 A target names its kind, where execution starts, and the inputs it needs:
 
-```lua
+```nupp:fragment
 build = {
    outDir = "build",
    default = "app",
@@ -330,7 +315,7 @@ invocation. Nothing builds a program a browser runs.
 A target's `dependencies` are names, declared once at the top level of the
 manifest and shared by every target that lists them:
 
-```lua
+```nupp:fragment
 dependencies = {
    fast = {
       kind = "c",
@@ -348,7 +333,7 @@ tool. See [code generators](code-generators.md) for build-time generation.
 `nupp test` uses the default target and bundled runner. The optional `test` action names a
 different target to build first, and `argv` replaces the runner:
 
-```lua
+```nupp:fragment
 test = {
    build = "app"
 }
@@ -364,7 +349,7 @@ modules read them from. Resource globs preserve paths relative to the nearest
 include root. A resource table gives one source an explicit target-relative
 destination when its runtime lookup is relative to another module:
 
-```lua
+```nupp:fragment
 resources = {
    {
       source = "src/public/schema.nupp",
@@ -469,7 +454,7 @@ for the files a package needs.
 A `kind = "docs"` target runs the parse-only documentation generator through
 the same `nupp build --target` interface:
 
-```lua
+```nupp:fragment
 docs = {
    kind = "docs",
    sources = { "src" },
@@ -524,7 +509,7 @@ the directory holding it rather than a route ending in `index`. `base` is the
 directory routes are named from, defaulting to the fixed part the pattern opens
 with, and `exclude` drops files the tree holds and the site does not publish.
 
-```lua:fragment
+```nupp:fragment
 {
    glob = "docs/**.md",
    exclude = { "docs/drafts/**.md" }
@@ -560,7 +545,7 @@ by the file name without its extension, plus an index generated at `path`
 itself. A document is published by existing, so nothing has to be added to the
 manifest when one is written.
 
-```lua:fragment
+```nupp:fragment
 {
    path = "adrs",
    title = "ADRs",
@@ -626,11 +611,10 @@ name depends on the program bundle and the files that run it.
 being reused, not changing any part of it. Module artifacts are keyed on what
 compiling a module reaches; parsed headers on the parser; formatting verdicts
 on the formatter; comptime type blueprints on the checker. Each is the digest
-of that module and everything it requires, read off the compiler's own tree, so
+of that module and everything it imports, read off the compiler's own tree, so
 a new command, a language-server change, or an edit to a diagnostic's prose
 leaves all four reusable. Anything that cannot be read that way, such as a
-compiler that is one bundled file or a `require` naming a computed module,
-falls back to the digest of the whole compiler, which invalidates more than it
+compiler that is one bundled file, falls back to the digest of the whole compiler, which invalidates more than it
 has to and never less.
 
 ### Shared content caches
@@ -706,7 +690,7 @@ for project-owned libraries, runtime dependencies, and relocation.
 `kind = "c"` supports local sources, `pkgConfig`, compiler and linker flags,
 include directories, exact-revision Git sources, and shared or static linkage:
 
-```lua
+```nupp:fragment
 zstd = {
    kind = "c",
    source = {
@@ -733,7 +717,7 @@ C dependencies default to `linkage = "shared"` and emit a `.so`, `.dylib`, or
 `.dll` under `outDir/lib`. `linkage = "static"` emits `lib<name>.a` instead,
 while `linkage = "both"` emits both from one set of compiled objects:
 
-```lua
+```nupp:fragment
 image = {
    kind = "c",
    linkage = "both",
@@ -770,7 +754,7 @@ A library publisher can provide authenticated shared, static, or paired
 artifacts per target triple instead of asking an application build to compile
 the library again:
 
-```lua
+```nupp:fragment
 image = {
    kind = "c",
    linkage = "both",
@@ -798,7 +782,7 @@ An API made entirely from `static inline` functions and function-like macros has
 no native symbol to load. Opt its binding into a generated bridge; no
 empty `.c` source is required:
 
-```lua
+```nupp:fragment
 image = {
    kind = "c",
    includeDirs = { "native" },
@@ -841,7 +825,7 @@ independently.
 The header above is then consumed under the dependency name:
 
 ```nupp:fragment
-local image = require("image")
+import image
 
 local tripled = image.image_triple(14)
 local clamped = image.IMAGE_CLAMP(20, 2, 8)

@@ -128,16 +128,16 @@ the watch set.
 
 C declarations describe a contract; they do not identify the binary that
 implements it. Watch mode can pin authored loader names to exact artifacts in
-`nupp.lua`:
+`package.nupp`:
 
-```lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
   hotreload = {
     libraries = {
       mini = "build/lib/libmini.dylib",
     },
-  },
-}
+  }
+)
 ```
 
 The mapping applies to `cdef ... from "mini"`, and only watch mode consults it:

@@ -142,7 +142,7 @@ The environment allows `assert`, `error`, `ipairs`, `pairs`, `select`,
 `tonumber`, `tostring`, `type`, and named members of `math`, `string`, and
 `table`. The checker reports unavailable members by name. Use bitwise
 operators inside the block.
-There is no `io`, `os`, `require`, `ffi`, `debug`, `load`, clock, or randomness.
+There is no `io`, `os`, `ffi`, `debug`, `load`, clock, or randomness.
 
 Evaluation is deterministic: `pairs` is sorted, platform-varying libm functions
 are excluded, and `tostring` of a table address is not available. Each block

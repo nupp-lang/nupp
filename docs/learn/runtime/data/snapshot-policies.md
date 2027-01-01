@@ -10,7 +10,7 @@ saved and rebuilt through a restore policy. The policy is declared once, apart
 from the type: the type carries no snapshot methods, interfaces or fields.
 
 ```nupp
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 export record Channel
     name: string
@@ -101,7 +101,7 @@ in any mode that does not start with `r` or one nothing proves, and a call whose
 external effects nothing proves are `NUPP2836`:
 
 ```nupp
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 export record Journal
     path: string
@@ -148,7 +148,7 @@ A restore either resumes the captured program or forks another one from it.
 `mode` in the load options chooses, and `"resume"` is the default:
 
 ```nupp
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 local bytes = snapshot.save({score = 3})
 local copy = snapshot.load(bytes, {mode = "fork"})
@@ -206,7 +206,7 @@ work as a task of a scope, or keep it inside `nupp.snapshot.atomic`.
 falls inside it, and a drain lets it finish:
 
 ```nupp
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 local function save(text: string): nil
     snapshot.atomic(function(): nil
@@ -292,7 +292,7 @@ A program that sets the same world up every time it starts need not save it.
 base holds only what changed since:
 
 ```nupp
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 local world = {tiles = {}}
 for index = 1, 1000 do

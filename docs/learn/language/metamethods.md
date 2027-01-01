@@ -9,7 +9,7 @@ A type's behavior is in its declaration. A method with a reserved name says how
 the type's values add, compare, hash, index, loop, print or close:
 
 ```nupp
-local protocol = require("nupp.protocol")
+import nupp.protocol
 
 local record Vec
     x: float
@@ -36,8 +36,8 @@ The checker holds each method to its signature and types every use by it. A
 value reached through `any` finds the same methods as the program runs. Nothing
 can change a type's methods after its first value is made.
 
-Nupp has no metatables. [Retired names](#retired-names) lists what replaces each
-of Lua's.
+Nupp has no metatables. [Refused names](#refused-names) lists what to write in
+place of each metatable function.
 
 ## Methods
 
@@ -103,7 +103,7 @@ when every field does, and hashes the same way. A type that defines `__eq` or
 all come from it, so they can't disagree. It needs `__eq`:
 
 ```nupp
-local protocol = require("nupp.protocol")
+import nupp.protocol
 
 local record Version
     major: integer
@@ -322,12 +322,12 @@ assert(largest({"b", "c", "a"}) == "c")
 
 A declaration of your own with the same name as one of these shadows it.
 
-## Retired names
+## Refused names
 
-A `.nupp` module can't use these. Each reports the diagnostic shown, with a fix
-where the rewrite is mechanical. `.lua` files keep them.
+A module can't use these. Each reports the diagnostic shown, with a fix
+where the rewrite is mechanical.
 
-| Retired | Use instead | Diagnostic |
+| Refused | Write | Diagnostic |
 | --- | --- | --- |
 | `setmetatable` | A record with methods | `NUPP2161` |
 | `getmetatable` | `value is T` | `NUPP2161` |
@@ -335,11 +335,11 @@ where the rewrite is mechanical. `.lua` files keep them.
 | `rawset(t, k, v)` | `t[k] = v` | `NUPP2162` |
 | `rawequal(a, b)` | `a == b` | `NUPP2162` |
 | `rawlen(t)` | `#t` | `NUPP2162` |
-| `metamethod __add: ...` | `function __add(self, ...) ... end` in the body | `NUPP2160` |
+| `metamethod __add: ...` | `function Type.__add(self, ...) ... end` after the block | `NUPP2160` |
 | `__lt`, `__le` | `__cmp` | `NUPP2118` |
 | `__pairs` | `__iter` | `NUPP2160` |
 | `__gc` | `__drop` | `NUPP2160` |
 | `__mode` | Remove an entry when its owner is done with it | `NUPP2160` |
 
-A fallback table under `__index` becomes a method that looks the key up, or an
-[interface](types/interfaces.md) with default methods.
+In place of a fallback table under `__index`, write a method that looks the key
+up, or an [interface](types/interfaces.md) with default methods.

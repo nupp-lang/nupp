@@ -357,7 +357,7 @@ cannot name a change that fails to compile.
 
 The lint is off until a project asks for it:
 
-```lua
+```nupp:fragment
 lints = { performance = "note" }
 ```
 
@@ -524,8 +524,8 @@ end
 
 That compiles to:
 
-```lua
-function total()
+```nupp:fragment
+function total(): integer
     return 140
 end
 ```
@@ -548,7 +548,7 @@ only the runtime's own modules can open one; the example shows that code.
 
 ::: code-group
 ```nupp:fragment [src/one-growable-arena.nupp]
-const arena = require("nupp.runtime.vm.arena")
+import nupp.runtime.vm.arena
 
 local function work(): uint64
     local stack = arena.openGrowable(4096)
@@ -621,7 +621,7 @@ Only a path the checker resolved to a module is reported. Builtin namespaces and
 the public modules the compiler carries keep their qualified spelling, as do
 ordinary table fields, shadowed package roots, unresolved references, compiler
 intrinsics and compile-time code. A path with a comment inside it is left as
-written. Legacy `.lua` files and generated source are not linted, and
+written. Generated source is not linted, and
 a file that assigns the global `require` gets no fix, since the import could not
 be trusted to call the builtin.
 
@@ -649,7 +649,7 @@ again.
 
 ### `false-default`
 
-`and` and `or` select one of their operands, as in Lua, and the lint leaves that
+`and` and `or` select one of their operands, and the lint leaves that
 alone except where an explicit `false` is silently replaced. `x or d` with `x`
 of a type that may be `false` or `nil`, and a `d` that is always truthy, can
 never be `false`; `??` replaces only `nil`. `c and x or y` with an `x` that may
@@ -695,7 +695,7 @@ the lint where the override is deliberate.
 
 ::: code-group
 ```nupp:fragment [src/snapshot-field-override.nupp]
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 local record Cache
     value: string
@@ -737,8 +737,8 @@ That is how a project opts into a whole category without listing it.
 
 A project moves levels in the manifest, by name or by category:
 
-```lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
    include = { "src" },
 
    lints = {
@@ -748,8 +748,8 @@ return {
 
       -- by category, applied before names, so a name still wins
       style = "off",
-   },
-}
+   }
+)
 ```
 
 Resolution runs registry default, then category setting, then name setting, then
