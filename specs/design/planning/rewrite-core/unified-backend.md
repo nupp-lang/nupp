@@ -1309,7 +1309,7 @@ compiles. The decoder still needs a map of strings and string construction.
 
 ### Static string results
 
-The [simple escape decoder](../../../../src/compiler/edit/escapes.nupp)
+The [simple escape fixture](../../../../bench/escapes.nupp)
 maps a string to an optional UTF-8 literal. Constant maps use the
 declared value type. The binder tracks the exact decoded bytes and
 the identity of every referenced constant. Decision nodes share equal
@@ -1324,7 +1324,7 @@ result returns a null pointer and zero length.
 
 Both native probes check the range before reading a prefix. They cover
 the ten escapes, two misses, an empty value, the literal word `nil`,
-embedded zero and multibyte UTF-8. The production lookup uses 372 ARM64
+embedded zero and multibyte UTF-8. The original lookup used 372 ARM64
 bytes and 261 x64 bytes before padding.
 
 The editor and linker reach 410 definitions in 58 modules. Capture
@@ -1588,6 +1588,75 @@ offset on success. For `\256` it points at the 6, the first digit that
 made the value exceed 255. The tests cover all 256 decimal byte values
 before and after bounds reduction. Native probes check that `\195\z   \169`
 produces the two UTF-8 bytes of é in a caller's array.
+
+### Scanning a quoted literal
+
+The lexer calls [quoted.scan](../../../../src/compiler/edit/quoted.nupp)
+for a literal containing escapes. The scanner accepts the complete input,
+a separate byte destination and a zero-based start. It returns the total
+destination length and the offset past the closing quote. A missing
+opener, raw line feed, malformed escape or missing closing quote returns
+nil and the first offending offset. An error leaves the decoded prefix
+in the destination. The start travels in the fourth argument word.
+
+The [escape reader](../../../../src/compiler/edit/literals.nupp) handles
+simple escapes, paired line endings, hex and decimal bytes, Unicode
+scalars and whitespace skipping. Only Unicode escapes go through
+`utf8encode.pack`. A hex escape such as `\xFF` must still produce a
+single byte, even though that byte cannot stand alone in a string.
+
+The [capture harness](../../../../bench/realmodules.nupp) marks the
+scanner's input as a borrowed byte span and its output as a packed byte
+array. The seed represents the latter as an integer array. Capture
+translates a one-based byte read to a zero-based index and an assignment
+at the end of the array to a checked byte push. It retains the production
+loops, calls and branches. The old string-to-string lookup remains an
+independent test of static string results.
+
+The seed still materializes and validates the final string. It copies
+an unescaped run directly. For escaped runs, it reconstructs source
+positions only on invalid UTF-8. A malformed escape later in the same
+literal cannot hide an earlier encoding error.
+
+On the MBP a single worker compiled the 15 functions reached by the
+scanner after capture. The table excludes linking from refresh time
+and padding from code size. The last column is the median of three
+warm launches after one warm-up. Each launch scans the same literal
+10,000 times, resets the frame, grows and releases the output and
+reports the final result. The input begins at offset seven and yields
+eight bytes including a four-byte scalar and NUL. Other checks were
+running concurrently.
+
+| Target | Refresh | Scanner | All 15 functions | Launch |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 45.26 ms | 632 B | 5,072 B | 7.60 ms |
+| x64 through Rosetta | 64.68 ms | 660 B | 5,225 B | 15.71 ms |
+
+### Hash-consing collision checks
+
+The decision reducer, expression optimizer, cleanup planner and native
+edge encoder share the [index implementation](../../../../src/compiler/edit/cons.nupp).
+Each chooses its own table and budget. The bucket selector takes three
+integer IDs and a boolean that forces collisions in tests. A true flag
+returns zero before any hash arithmetic. At a call boundary only zero
+and one are legal boolean words. The guard compares a typed boolean
+argument with one. Arithmetic, indexing, assignment and integer returns
+cannot read the boolean as an integer.
+
+Each bucket alternates packed keys and caller IDs. A key contains three
+20-bit fields. Its hash selects the bucket, and only an exact key match
+can reuse the first ID. Storing the ID beside its key lets rebuilds keep
+sparse IDs without a second table indexed by ID. The edge encoder uses
+the number of distinct entries to propose the next dense ID.
+
+The [probe loop](../../../../src/compiler/edit/probe.nupp) takes an
+integer array, a key and the remaining work budget. It returns the
+zero-based key position, the array length on a miss or −1 if the next
+comparison would exceed the budget. Insertion costs one unit for the
+lookup and one for each inspected key, including a matching key.
+Exhaustion leaves the bucket and count unchanged. Native probes check
+a key that also occurs as an ID, the final key with exactly enough work
+and a forced collision that bypasses overflowing hash arithmetic.
 
 ## Evidence from the loop
 

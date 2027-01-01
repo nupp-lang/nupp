@@ -32,6 +32,7 @@ export type Wait = {
 }
 export type Graph = {
     slot: integer?,
+    boolMask: integer?,
     byteMask: integer?,
     byteArrays: {[integer]: boolean}?,
     byteSpan: boolean?,
@@ -119,12 +120,24 @@ end
 export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
     assert(b.framed and b.arity >= 1 and b.arity <= 4 and #g.parameters[1] == b.arity)
+    local boolMask = g.boolMask or 0
+    assert(boolMask >> b.arity == 0, "boolean mask exceeds parameter count")
+    if boolMask ~= 0 then
+        assert(not g.span and not g.byteSpan and not g.recordWidths and not g.arrays)
+        assert(not g.waits and not g.optionalResult and not g.pairResult)
+    end
     if g.pairResult then
         assert(g.byteSpan and not g.waits or scalarPair(g), "expected a synchronous byte span or scalar pair")
     end
     if b.arity > 2 then
         assert(not g.waits and not g.span and not g.recordWidths)
-        assert(g.byteSpan or not g.arrays and not g.optionalResult)
+        assert(g.byteSpan or not g.optionalResult)
+        if g.arrays and not g.byteSpan then
+            assert(
+                g.arrayParams and g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,
+                "expected a leading Array<i64> in a wide frame"
+            )
+        end
     end
     assert(#b.types <= VALUES and #b.blocks >= 1 and #b.blocks <= 62 and #b.operations <= 128)
     assert(#g.parameters == #b.blocks and #g.arguments == #b.edges)
@@ -143,6 +156,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
         assert(arg >= 1 and arg <= b.arity and not borrowed[arg - 1])
         assert(not g.byteSpan or owner == 1 or (mixed and owner == 2 and arg == 3))
+        assert(b.arity <= 2 or g.byteSpan or (owner == 1 and arg == 1), "unexpected wide array parameter")
         borrowed[arg - 1] = true
     end
     local byteArrays = g.byteArrays or {}
@@ -163,10 +177,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     end
     if g.byteSpan then
         -- The span occupies two words. A mutable byte destination uses
-        -- the third word instead of an extra scalar.
+        -- the third word, leaving the fourth for an optional scalar.
         assert(b.arity >= 2 and paramsByOwner[1] == 1 and not g.span)
         if mixed then
-            assert(b.arity == 3 and paramsByOwner[2] == 3 and byteArrays[2] and not g.waits)
+            assert((b.arity == 3 or b.arity == 4) and paramsByOwner[2] == 3 and byteArrays[2] and not g.waits)
         end
     end
     if g.span then
@@ -200,7 +214,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
 
         for j, v in ipairs(g.parameters[i]) do
             assert(i ~= 1 or v == j - 1)
-            define(v, i == 1 and widths[j] and ir.RECORD or ir.I64)
+            local booleanArg = i == 1 and boolMask & (1 << v) ~= 0
+            define(v, booleanArg and ir.BOOL or i == 1 and widths[j] and ir.RECORD or ir.I64)
             bound = bound | (1 << v)
         end
         assert(block.first == cursor and block.count > 0)
@@ -405,7 +420,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")
                 calls = true
             elseif k == ir.COMPARE then
-                use(op.x)
+                -- A boolean argument can only guard an edge. Its ABI
+                -- word is normalized at entry, never coerced to i64.
+                if op.x >= 0 and op.x < b.arity and boolMask & (1 << op.x) ~= 0 then
+                    assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid boolean guard")
+                    need = need | ((1 << op.x) & ~made)
+                else
+                    use(op.x)
+                end
                 use(op.y)
                 assert(b.names[cursor] == "eq" or b.names[cursor] == "lt")
                 assert(j + 1 == block.count and b.operations[cursor + 1].kind == ir.BRANCH)
@@ -552,6 +574,9 @@ local function interpret(
     local b, values = g.body, {x, y}
     local mixed = hasSpanDestination(g)
     assert((z ~= nil) == (b.arity >= 3 and not mixed) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
+    if b.arity > 2 and not g.byteSpan and g.arrayParams then
+        assert(arguments and #arguments == 1, "expected one leading Array<i64> argument")
+    end
     if g.byteSpan then
         values[2] = #assert(arguments)[1]
     end
@@ -560,6 +585,14 @@ local function interpret(
     end
     if w ~= nil then
         values[4] = w
+    end
+    if g.boolMask then
+        for arg = 1, b.arity do
+            if g.boolMask & (1 << (arg - 1)) ~= 0 then
+                local word = values[arg]
+                assert(word == 0 or word == 1, "expected a boolean argument")
+            end
+        end
     end
     for arg, width in pairs(g.recordWidths or {}) do
         assert(#assert(arguments)[arg] == width, "record argument has the wrong width")
@@ -785,10 +818,13 @@ export function evaluatePairInto(
     input: {integer},
     output: {integer},
     leaf: function(string, integer): integer,
-    helpers: {[string]: Graph}?
+    helpers: {[string]: Graph}?,
+    start: integer?
 ): (integer?, integer, integer)
     assert(g.pairResult and hasSpanDestination(g), "expected a span and destination pair signature")
-    local value, site, present, second = interpret(g, 0, 0, leaf, {input, output}, helpers)
+    local arity = g.body.arity
+    assert((arity == 3 or arity == 4) and (start ~= nil) == (arity == 4), "wrong destination start arity")
+    local value, site, present, second = interpret(g, 0, 0, leaf, {input, output}, helpers, nil, start)
 
     return present and value or nil, second, site
 end

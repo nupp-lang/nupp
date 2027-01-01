@@ -1,5 +1,6 @@
 import byteparameters
 import compiler.edit.literals
+import compiler.edit.quoted
 import compiler.edit.utf8scan
 
 -- Return a UTF-8 offset in the output, or -1 minus the bad escape offset

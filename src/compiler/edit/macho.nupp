@@ -41,6 +41,26 @@ export type Probe = {
     mode: ("pause" | "resume" | "cancel" | "finish")?
 }
 
+-- Only the first argument can be a descriptor in a wide scalar call.
+-- Its address takes the place of x. The remaining words are all i64.
+export function wideArray(p: Probe): boolean
+    return p.xs ~= nil
+        and p.x == 0
+        and p.z ~= nil
+        and not p.ys
+        and not p.alias
+        and (p.byteMask or 0) == 0
+        and p.mode == "finish"
+        and not p.transfer
+        and not p.text
+        and not p.byteSpan
+        and not p.recordX
+        and not p.recordY
+        and not p.optionalResult
+        and not p.pairResult
+        and not p.textResult
+end
+
 -- Materialize a validated destination frame. Each executable receives
 -- just its own locations and reports the complete logical-frame buffer.
 local function checkpoint(target: native.Target, dest: integer, p: Probe): (string, integer)
@@ -315,9 +335,10 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             end
             buffers[#buffers + 1] = payload
         end
-        assert(probe.w == nil or probe.z ~= nil, "the fourth argument requires a third")
+        assert(probe.w == nil or probe.z ~= nil or buffered, "the fourth argument requires a third")
         assert(
             probe.z == nil
+            or wideArray(probe)
             or (
                 (not probe.mode or probe.mode == "finish")
                 and not probe.transfer

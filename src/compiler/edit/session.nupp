@@ -108,12 +108,12 @@ export function failure(r: Revision, entry: string, site: integer): string
     return tokens.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
 end
 
--- Keep the descriptor positions in the low four bits, and the
--- positions with one-byte elements in the next four.
+-- Four bits each for descriptor, byte element and boolean positions.
+-- A scalar i64 call requires all three masks to be empty.
 const FIRST_BYTE_ARRAY = 1 | (1 << 4)
 
-local function arraySignature(d: source.Declaration): integer
-    return (d.arrayMask or 0) | ((d.byteMask or 0) << 4)
+local function parameterMask(d: source.Declaration): integer
+    return (d.arrayMask or 0) | ((d.byteMask or 0) << 4) | ((d.boolMask or 0) << 8)
 end
 
 local function mayFail(t: tokens.Token?): boolean
@@ -216,7 +216,11 @@ local function summary(
         if s.op == "call" then
             -- Tail transfers forward the leading ABI arguments unchanged.
             local prefix = (1 << #s.arguments) - 1
-            if arraySignature(d) & (prefix | (prefix << 4)) ~= (masks[s.left.text] or 0) then
+            local target = masks[s.left.text] or 0
+            if (d.boolMask or 0) & prefix ~= target >> 8 then
+                tokens.reject(d.source, s.left.at, "boolean parameter mismatch in call to " .. s.left.text)
+            end
+            if parameterMask(d) & (prefix | (prefix << 4)) ~= target & 255 then
                 tokens.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
             end
             local called = effects[s.left.text] or 0
@@ -576,7 +580,7 @@ local function compileBodies(
         local i = position
         if reuse then
             local slot = index.byName[d.name]
-            if not slot or known[d.name] ~= signature or masks[d.name] ~= arraySignature(d) then
+            if not slot or known[d.name] ~= signature or masks[d.name] ~= parameterMask(d) then
                 return nil
             end
             i = slot
@@ -591,7 +595,6 @@ local function compileBodies(
                 or revision.entries[i].textResult ~= d.textResult
                 or revision.entries[i].pairResult ~= d.pairResult
                 or revision.entries[i].byteSpan ~= d.byteSpan
-                or revision.entries[i].boolMask ~= d.boolMask
             )
         then
             return nil
@@ -609,7 +612,7 @@ local function compileBodies(
         end
         local flags, growth = summary(d, effects, known, masks)
         if not reuse then
-            masks[d.name] = arraySignature(d)
+            masks[d.name] = parameterMask(d)
             if d.structInputs or d.textInput or d.byteSpan or d.recordWidths then
                 index.aggregates[d.name] = true
             end

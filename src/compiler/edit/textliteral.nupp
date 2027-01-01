@@ -1,77 +1,82 @@
 -- Decode the adopted double-quoted literal and validate the resulting bytes.
-import compiler.edit.escapes
 import compiler.edit.literals
+import compiler.edit.quoted
 import compiler.edit.utf8encode
 import compiler.edit.utf8scan
 
-local function escape(source: string, at: integer): (string?, integer)
-    local kind = source:sub(at, at)
-    local simple = escapes.simple(kind)
-    if simple then
-        return simple, at + 1
-    elseif kind == "\n" or kind == "\r" then
-        local following = source:sub(at + 1, at + 1)
-        local pair = following ~= kind and (following == "\n" or following == "\r")
-        return "\n", at + (pair and 2 or 1)
-    end
-    local code, nextAt = literals.escapedCode(source, at - 1)
-    if code == nil then
-        return nil, nextAt + 1
-    elseif code < 0 then
-        return "", nextAt + 1
-    elseif kind ~= "u" then
-        return string.char(code), nextAt + 1
-    end
-    -- The seed assembles chunks as strings. Trim the zero padding
-    -- by byte count so that a scalar NUL survives the conversion.
-    local packed, size = utf8encode.pack(code)
-    local bytes = string.char(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255, packed >> 24)
+const CHUNK: integer = 256
 
-    return bytes:sub(1, size), nextAt + 1
+local function decodedText(output: {integer}): string
+    local chunks: {string} = {}
+    for first = 1, #output, CHUNK do
+        chunks[#chunks + 1] = string.char(table.unpack(output, first, math.min(#output, first + CHUNK - 1)))
+    end
+
+    return table.concat(chunks)
 end
 
--- Offsets refer to the source, including when several escapes make one scalar.
+-- Replay only for an invalid UTF-8 byte, including bytes decoded before
+-- a later malformed escape. Offsets within raw runs map directly.
+local function invalidSource(source: string, at: integer, offset: integer): integer
+    while true do
+        local stop = literals.chunkEnd(source, at - 1) + 1
+        local raw = stop - at
+        if offset < raw then
+            return at + offset
+        end
+        offset -= raw
+
+        assert(source:byte(stop) == 92)
+        local code, nextAt = literals.readEscape(source, stop)
+        assert(code ~= nil)
+        local width: integer = 0
+        if code >= 0 then
+            if source:byte(stop + 1) == 117 then
+                local _, size = utf8encode.pack(code)
+                width = size
+            else
+                width = 1
+            end
+        end
+        if offset < width then
+            return stop + offset
+        end
+        offset -= width
+        at = nextAt + 1
+    end
+end
+
+-- The lexer uses one-based source positions.
 export function scan(source: string, at: integer): (string?, integer)
-    if source:sub(at, at) ~= "\"" then
+    if at < 1 or source:byte(at) ~= 34 then
         return nil, at
     end
-    local chunks: {string}, starts: {integer} = {}, {}
-    local closed = false
-    at += 1
-    while at <= #source do
-        local stop = literals.chunkEnd(source, at - 1) + 1
-        if stop > at then
-            starts[#chunks + 1] = at
-            chunks[#chunks + 1] = source:sub(at, stop - 1)
+    local first = at + 1
+    local stop = literals.chunkEnd(source, at) + 1
+    local marker = source:byte(stop)
+    if marker ~= 92 then
+        local text = source:sub(first, stop - 1)
+        local invalid = utf8scan.invalidOffset(text)
+        if invalid < #text then
+            return nil, first + invalid
         end
-        local ch = source:sub(stop, stop)
-        if ch == "\\" then
-            local bytes, nextAt = escape(source, stop + 1)
-            at = nextAt
-            if bytes == nil then
-                break
-            end
-            starts[#chunks + 1] = stop
-            chunks[#chunks + 1] = bytes
-        else
-            closed = ch == "\""
-            at = closed and stop + 1 or stop
-            break
+        if marker == 34 then
+            return text, stop + 1
         end
-    end
-    local decoded = table.concat(chunks)
-    local offset: integer = utf8scan.invalidOffset(decoded)
-    if offset < #decoded then
-        for i, chunk in ipairs(chunks) do
-            if offset < #chunk then
-                return nil, starts[i] + offset
-            end
-            offset -= #chunk
-        end
-    end
-    if closed then
-        return decoded, at
+
+        return nil, stop
     end
 
-    return nil, at
+    local output: {integer} = {}
+    local size, cursor = quoted.scan(source, output, at - 1)
+    local text = decodedText(output)
+    local invalid = utf8scan.invalidOffset(text)
+    if invalid < #text then
+        return nil, invalidSource(source, first, invalid)
+    end
+    if size == nil then
+        return nil, cursor + 1
+    end
+
+    return text, cursor + 1
 end
