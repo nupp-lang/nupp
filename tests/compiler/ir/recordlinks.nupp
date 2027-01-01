@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
@@ -62,17 +63,15 @@ export function adoption(): nil
     })
     assert(value == math.mininteger and site == 0 and firstChild[1] == math.mininteger)
 
-    assert(
-        not pcall(evaluator.evaluate, graph, 0, 0, unreachable, {first, second}, nil, nil, nil, {
-            [1] = {[CHILD] = firstChild}
-        })
-    )
-    assert(
-        not pcall(evaluator.evaluate, graph, 0, 0, unreachable, {first, second}, nil, nil, nil, {
+    assert.raises(function()
+        evaluator.evaluate(graph, 0, 0, unreachable, {first, second}, nil, nil, nil, {[1] = {[CHILD] = firstChild}})
+    end)
+    assert.raises(function()
+        evaluator.evaluate(graph, 0, 0, unreachable, {first, second}, nil, nil, nil, {
             [1] = {[CHILD] = firstChild},
             [2] = {[CHILD] = {45}}
         })
-    )
+    end)
 
     local childOffset = CHILD * 32
     local reads: integer, writes: integer = 0, 0
@@ -80,7 +79,10 @@ export function adoption(): nil
         if (op.kind == flow.GETFIELD or op.kind == flow.SETFIELD) and graph.body.numbers[i] == childOffset then
             for _, forged in ipairs({0, 32, childOffset + 2, childOffset + 32}) do
                 graph.body.numbers[i] = forged
-                assert(not pcall(control.verify, graph, {}), "accepted forged field offset")
+                -- Reject forged field offset.
+                assert.raises(function()
+                    control.verify(graph, {})
+                end)
             end
             graph.body.numbers[i] = childOffset
             if op.kind == flow.GETFIELD then
@@ -106,11 +108,15 @@ export function adoption(): nil
         "first.budget = 1\n    return 0"
     }) do
         local bad = "import model\nexport function update(first: model.Index): i64\n    " .. body .. "\nend"
-        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == changed)
     end
     local optional = MODEL:gsub("budget: Budget", "budget: Budget?")
-    assert(not pcall(workspace.edit, work, "model", optional))
+    assert.raises(function()
+        workspace.edit(work, "model", optional)
+    end)
     assert(work.current == changed)
 
     local restored = assert(workspace.edit(work, "model", MODEL))

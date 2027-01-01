@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.bounds
 import compiler.edit.callabi
 import compiler.edit.control
@@ -55,8 +56,12 @@ export function adoption(): nil
             if d.name == "words.store" then
                 local n, site = evaluator.evaluate(graph, 0, 0, unused, {key, cells}, nil, nil, 65537)
                 assert(n == 65542 and site == 0 and table.concat(cells, ",") == "65537,3,97,0,255")
-                assert(not pcall(evaluator.evaluate, graph, 0, 0, unused, {key, key}, nil, nil, 2))
-                assert(not pcall(evaluator.evaluate, graph, 0, 0, unused, {{256}, cells}, nil, nil, 2))
+                assert.raises(function()
+                    evaluator.evaluate(graph, 0, 0, unused, {key, key}, nil, nil, 2)
+                end)
+                assert.raises(function()
+                    evaluator.evaluate(graph, 0, 0, unused, {{256}, cells}, nil, nil, 2)
+                end)
             else
                 cells = {-9000, 3, 97, 0, 255}
                 local n, site = evaluator.evaluate(graph, 0, 0, unused, {key, cells})
@@ -77,7 +82,9 @@ export function adoption(): nil
         PROGRAM:gsub("cells:push%(value%)", "key[0] = value", 1),
         (PROGRAM:gsub("Array<i64>", "Array<u8>", 1))
     }) do
-        assert(not pcall(workspace.edit, w, "words", invalid))
+        assert.raises(function()
+            workspace.edit(w, "words", invalid)
+        end)
         assert(w.current == before)
     end
     workspace.close(w)

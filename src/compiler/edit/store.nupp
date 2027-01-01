@@ -1,5 +1,5 @@
 -- Read-only compiler cache. The only host boundary here is the bootstrap
--- file mapping ABI. A reader owns its mapping until the import returns.
+-- file mapping ABI. A mapping never crosses a call back into the compiler.
 import compiler.edit.binary
 import compiler.edit.packedfields
 import compiler.edit.bounds
@@ -163,29 +163,44 @@ local function field(v: View, offset: integer): integer
     return fieldreader.little(v.data, offset)
 end
 
-local function header(v: View): integer
-    assert(v.size >= HEADER and v.size <= LIMIT + HEADER and read(v, 0, 8) == MAGIC)
-    assert(field(v, 8) == 0 and field(v, 16) == ROW and field(v, 20) == v.size)
+local function header(v: View): integer?
+    if v.size < HEADER or v.size > LIMIT + HEADER or read(v, 0, 8) ~= MAGIC then
+        return nil
+    end
+    if field(v, 8) ~= 0 or field(v, 16) ~= ROW or field(v, 20) ~= v.size then
+        return nil
+    end
     local count = field(v, 12)
-    assert(count <= (v.size - HEADER) // ROW)
+    if count > (v.size - HEADER) // ROW then
+        return nil
+    end
 
     return count
 end
 
-local function decode(v: View): Cache
+local function decode(v: View): Cache?
     local count = header(v)
+    if not count then
+        return nil
+    end
     local start = HEADER + ROW * count
     local c = new()
     for i = 0, count - 1 do
         local row = HEADER + i * ROW
         local length = field(v, row + 36)
-        assert(field(v, row + 32) == start and length > 0 and length <= MAX_FRAGMENT and length <= v.size - start)
+        if field(v, row + 32) ~= start or length <= 0 or length > MAX_FRAGMENT or length > v.size - start then
+            return nil
+        end
         local key, code = read(v, row, 32), read(v, start, length)
-        assert(c.entries[key] == nil and binary.digest(key .. code) == read(v, row + 40, 32))
+        if c.entries[key] or binary.digest(key .. code) ~= read(v, row + 40, 32) then
+            return nil
+        end
         remember(c, key, code)
         start += length
     end
-    assert(start == v.size)
+    if start ~= v.size then
+        return nil
+    end
 
     return c
 end
@@ -196,18 +211,13 @@ end
 
 export function restore(data: string): Cache
     local v: View = {data = data, handle = nil, size = #data, reads = counters(0)}
-    local ok, result = pcall(decode, v)
-    if ok then
-        return result
-    end
-
-    return new()
+    return decode(v) or new()
 end
 
 -- Binary search the mapped directory without reconstructing an index.
 -- An unused bad row can only cause a miss. Verify every selected payload
--- against its requested key before copying it into the session.
-local function find(v: View, count: integer, key: string): string?
+-- against its requested key after releasing the mapping.
+local function find(v: View, count: integer, key: string): (string?, string?)
     local lo: integer, hi: integer = 0, count
     while lo < hi do
         local mid = (lo + hi) // 2
@@ -220,41 +230,40 @@ local function find(v: View, count: integer, key: string): string?
         else
             local first, n = field(v, row + 32), field(v, row + 36)
             if first < HEADER + count * ROW or n <= 0 or n > MAX_FRAGMENT or first > v.size - n then
-                return nil
+                return nil, nil
             end
-            local code = read(v, first, n)
-            if binary.digest(key .. code) == read(v, row + 40, 32) then
-                return code
-            end
-            return nil
+            return read(v, first, n), read(v, row + 40, 32)
         end
     end
 
-    return nil
+    return nil, nil
 end
 
-export function withMapped(path: string, use: function(Cache): nil): Reads
+-- A cold miss owns the mapping only while reading the requested row.
+-- No caller can retain its address or exit with a live mapping.
+export function mapped(path: string): (Cache, Reads)
     local cache = new()
-    local handle = nupp_core_map_file(path)
-    if handle == nil then
-        use(cache)
-        return counters(0)
-    end
-    local reads = counters(nupp_core_mapped_bytes(handle))
-    local view: View = {data = "", handle = handle, size = reads.mapped, reads = reads}
-    local valid, count = pcall(header, view)
-    if valid then
-        cache.lookup = function(key: string): string?
-            return find(view, count, key)
+    local reads = counters(0)
+    cache.lookup = function(key: string): string?
+        local handle = nupp_core_map_file(path)
+        if handle == nil then
+            return nil
         end
-    end
-    local ok, message = pcall(use, cache)
-    view.handle, view.size = nil, 0
-    nupp_core_unmap_file(handle)
-    cache.lookup = new().lookup
-    if not ok then
-        error(message, 0)
+        local size = nupp_core_mapped_bytes(handle) as integer
+        local view: View = {data = "", handle = handle, size = size, reads = reads}
+        local count = header(view)
+        local code: string?, digest: string? = nil, nil
+        if count then
+            code, digest = find(view, count, key)
+        end
+        nupp_core_unmap_file(handle)
+        reads.mapped += size
+        if code and binary.digest(key .. code) == digest then
+            return code
+        end
+
+        return nil
     end
 
-    return reads
+    return cache, reads
 end

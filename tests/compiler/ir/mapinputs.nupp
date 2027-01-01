@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -113,7 +114,9 @@ end]],
     return result
 end]]
     }) do
-        assert(not pcall(workspace.edit, work, ROOT, PROGRAM .. "\n" .. replacement), replacement)
+        assert.raises(function()
+            workspace.edit(work, ROOT, PROGRAM .. "\n" .. replacement)
+        end)
         assert(work.current == initial)
     end
     workspace.close(work)

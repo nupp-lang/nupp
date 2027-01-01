@@ -1,3 +1,4 @@
+import assert
 -- Measure the source path including module resolution, declaration keys
 -- and fragment publication. Both executables come from workspace edits.
 import bench.arrayprobes
@@ -351,8 +352,10 @@ local function nativeByteOffsets(path: string, revision: session.Revision): nil
         {name = root .. "decimalEnd", x = 0, y = 0, w = 0, byteSpan = "5", mode = "finish"}
     }
     for _, p in ipairs(invalid) do
-        local accepted, reason = pcall(link.update, path .. "_invalid", revision, {p}, nil)
-        assert(not accepted and tostring(reason):find("wrong scalar arity", 1, true), tostring(reason))
+        local reason = assert.raises(function()
+            link.update(path .. "_invalid", revision, {p}, nil)
+        end)
+        assert(tostring(reason):find("wrong scalar arity", 1, true), tostring(reason))
     end
     local wrongResult: macho.Probe = {
         name = root .. "unicode",
@@ -363,8 +366,10 @@ local function nativeByteOffsets(path: string, revision: session.Revision): nil
         optionalResult = true,
         mode = "finish"
     }
-    local accepted, reason = pcall(link.update, path .. "_invalid", revision, {wrongResult}, nil)
-    assert(not accepted and tostring(reason):find("wrong result pair ABI", 1, true), tostring(reason))
+    local reason = assert.raises(function()
+        link.update(path .. "_invalid", revision, {wrongResult}, nil)
+    end)
+    assert(tostring(reason):find("wrong result pair ABI", 1, true), tostring(reason))
 end
 
 local function nativeScanFailures(target: native.Target): nil
@@ -674,8 +679,10 @@ local function scalarUtf8(target: native.Target): nil
     run("_nested")
 
     local wrong: macho.Probe = {name = name, x = 0, y = 0, mode = "finish"}
-    local accepted, reason = pcall(link.update, path .. "_invalid", revision, {wrong}, nil)
-    assert(not accepted and tostring(reason):find("wrong result pair ABI", 1, true), tostring(reason))
+    local reason = assert.raises(function()
+        link.update(path .. "_invalid", revision, {wrong}, nil)
+    end)
+    assert(tostring(reason):find("wrong result pair ABI", 1, true), tostring(reason))
     workspace.close(work)
 end
 
@@ -805,7 +812,9 @@ local function nativeByteParameters(target: native.Target): nil
         {name = root .. ".mixed", x = 0, y = 0, xs = {0}, alias = true, byteMask = 1, mode = "finish"}
     }
     for _, probe in ipairs(invalid) do
-        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+        assert.raises(function()
+            link.update(path .. "_invalid", revision, {probe}, nil)
+        end)
     end
     workspace.close(work)
 end

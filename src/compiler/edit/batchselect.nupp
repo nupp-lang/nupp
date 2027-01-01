@@ -58,7 +58,11 @@ local function worthDispatch(work: {Work}, first: integer, last: integer): boole
     return false
 end
 
-export function schedule(work: {Work}, workers: integer, checkpoint: (function(): nil)?): ({selection.Result}, integer)
+export function schedule(
+    work: {Work},
+    workers: integer,
+    cancelled: (function(): boolean)?
+): ({selection.Result}?, integer)
     local results: {selection.Result} = {}
     local tasks: integer = 0
     local window = workers * MAX_BATCH
@@ -67,14 +71,14 @@ export function schedule(work: {Work}, workers: integer, checkpoint: (function()
         if canDispatch(workers, last - first + 1) and worthDispatch(work, first, last) then
             dispatch(work, results, first, last, workers)
             tasks += workers - 1
-            if checkpoint then
-                checkpoint()
+            if cancelled and cancelled() then
+                return nil, tasks
             end
         else
             for i = first, last do
                 results[i] = selection.selectBody(work[i].job)
-                if checkpoint then
-                    checkpoint()
+                if cancelled and cancelled() then
+                    return nil, tasks
                 end
             end
         end

@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.allocation
 import compiler.edit.bounds
@@ -40,7 +41,9 @@ local function plans(g: control.Graph, target: native.Target): nil
                 local stage = block[i - 1]
                 assert(stage.kind == machine.RANGE_OFFSET and stage.x == 2 and ins.x == 3 and ins.y == 1)
                 stage.x = 0
-                assert(not pcall(locationcheck.check, f, plan))
+                assert.raises(function()
+                    locationcheck.check(f, plan)
+                end)
                 return
             end
         end
@@ -50,18 +53,24 @@ end
 
 local function malformed(g: control.Graph): nil
     local signatures = {[FIND] = control.SCAN_RANGE}
-    assert(not pcall(control.verify, g, {[FIND] = control.OFFSET}))
+    assert.raises(function()
+        control.verify(g, {[FIND] = control.OFFSET})
+    end)
     local b = g.body
     for i, op in ipairs(b.operations) do
         if op.kind == flow.SCAN_RANGE then
             assert(op.x == 2 and op.y == 3 and b.numbers[i] == 1 and b.names[i] == FIND)
             for _, wrong in ipairs({0, op.result, #b.types}) do
                 op.y = wrong
-                assert(not pcall(control.verify, g, signatures))
+                assert.raises(function()
+                    control.verify(g, signatures)
+                end)
             end
             op.y = 3
             b.numbers[i] = 2
-            assert(not pcall(control.verify, g, signatures))
+            assert.raises(function()
+                control.verify(g, signatures)
+            end)
             b.numbers[i] = 1
             control.verify(g, signatures)
             return
@@ -102,34 +111,48 @@ local function replay(graphs: Graphs, assertion: integer): nil
     local _, failure = evaluator.evaluate(caller, 0, 0, leaf, {{65}}, graphs, -1, 0)
     local distance = assert(caller.slot) - assert(chunk.slot)
     assert(distance >= 2 and failure == distance * control.BORROW_SITE + assertion)
-    assert(not pcall(evaluator.evaluate, caller, 0, 0, leaf, {{65}}, graphs, 0))
+    assert.raises(function()
+        evaluator.evaluate(caller, 0, 0, leaf, {{65}}, graphs, 0)
+    end)
     graphs[FIND] = chunk
-    assert(not pcall(evaluator.evaluate, caller, 0, 0, leaf, {{65}}, graphs, 0, 0))
+    assert.raises(function()
+        evaluator.evaluate(caller, 0, 0, leaf, {{65}}, graphs, 0, 0)
+    end)
     graphs[FIND] = find
 end
 
 local function rejected(): nil
     local work = workspace.open("app", "arm64", 1)
 
-    local function attempt(helper: string, args: string, guard: string?): boolean
+    local function attempt(helper: string, args: string, guard: string?): nil
         local head = "export function read(t: Span<u8>, a: i64"
         local body = "export function use(t: Span<u8>, a: i64, b: i64): i64 local v = read("
         local text = head .. helper .. " end\n" .. body .. args .. ") " .. (guard or "") .. " return v end"
-        local ok = pcall(workspace.refresh, work, {app = text})
-
-        return ok
+        assert(workspace.refresh(work, {app = text}))
     end
 
     local plain = ", b: i64): i64 return a + b"
     local short = "): i64 return a"
-    assert(attempt(plain, "t, a, b"))
-    assert(not attempt(plain, "t, a"))
-    assert(not attempt(short, "t, a, b"))
-    assert(attempt(short, "t, a"))
-    assert(not attempt(plain, "t, a, t"))
-    assert(not attempt(plain, "t, a, b", "if v == nil then return 0 end"))
-    assert(not attempt(", b: i64): i64? return a", "t, a, b"))
-    assert(not attempt(", b: i64): (i64, i64) return a, b", "t, a, b"))
+    attempt(plain, "t, a, b")
+    assert.raises(function()
+        attempt(plain, "t, a")
+    end)
+    assert.raises(function()
+        attempt(short, "t, a, b")
+    end)
+    attempt(short, "t, a")
+    assert.raises(function()
+        attempt(plain, "t, a, t")
+    end)
+    assert.raises(function()
+        attempt(plain, "t, a, b", "if v == nil then return 0 end")
+    end)
+    assert.raises(function()
+        attempt(", b: i64): i64? return a", "t, a, b")
+    end)
+    assert.raises(function()
+        attempt(", b: i64): (i64, i64) return a, b", "t, a, b")
+    end)
     workspace.close(work)
 end
 

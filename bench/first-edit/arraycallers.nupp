@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import compiler.edit.packedfields
 import compiler.edit.link
@@ -63,7 +64,9 @@ local function run(target: native.Target): nil
     )
 
     local invalid: macho.Probe = {name = relay, x = 1, y = 0, arrayResult = "u8", mode = "finish", report = true}
-    assert(not pcall(link.update, path .. "_invalid", revision, {invalid}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {invalid}, nil)
+    end)
     workspace.close(work)
 end
 

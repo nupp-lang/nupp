@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -124,7 +125,9 @@ export function run(words: Array<i64>, value: i64): Array<i64>
     output:push(1)
     return output
 end]]
-        assert(not pcall(workspace.refresh, client, edition), call)
+        assert.raises(function()
+            workspace.refresh(client, edition)
+        end)
     end
     workspace.close(client)
 end

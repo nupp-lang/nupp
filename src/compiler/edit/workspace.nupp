@@ -95,72 +95,79 @@ local function update(
     w.generation += 1
     local generation = w.generation
 
-    local function checkpoint(): nil
+    -- Cancellation is a normal result, not a diagnostic. Latch the first
+    -- request so a cancelled fast path never starts a full build.
+    local aborted = false
+
+    local function stopped(): boolean
         if cancelled and cancelled() or w.generation ~= generation then
-            error("edit cancelled", 0)
+            aborted = true
         end
+        return aborted
     end
 
-    local function build(): session.Revision
-        checkpoint()
-        local previous = w.current
-        local candidate: modules.Edit? = nil
-        if previous and path and w.units[path] and w.files[path] ~= text then
-            local attempt = modules.prepareEdit(path, assert(text), w.units)
-            local unit, declarations = attempt.unit, attempt.changes
-            if unit and declarations then
-                checkpoint()
-                local staged = stage(w.cache)
-                local revision = session.reselect(previous, declarations, staged, w.workers, checkpoint)
-                if revision then
-                    session.relocate(revision, previous, unit.declarations)
-                    checkpoint()
-                    publish(w.cache, staged)
-                    w.files[path], w.units[path], w.current = unit.text, unit, revision
-                    w.visited, w.parsed, w.bound = 1, {path}, {path}
-
-                    return revision
-                end
+    if stopped() then
+        return nil
+    end
+    local previous = w.current
+    local candidate: modules.Edit? = nil
+    if previous and path and w.units[path] and w.files[path] ~= text then
+        local attempt = modules.prepareEdit(path, assert(text), w.units)
+        local unit, declarations = attempt.unit, attempt.changes
+        if unit and declarations then
+            if stopped() then
+                return nil
             end
-            candidate = attempt
-        end
-        if previous and ((path and w.files[path] == text) or (changes and modules.equal(w.files, changes))) then
-            w.visited, w.parsed, w.bound = 0, {}, {}
-            return unchanged(previous)
-        end
-        local files: modules.Sources = table.clone(changes or w.files)
-        if path then
-            files[path] = assert(text)
-        end
-        local staged = stage(w.cache)
-        local resolved = modules.stage(w.root, files, w.units, checkpoint, candidate)
-        local nextRevision = session.compileDeclarations(
-            resolved.declarations,
-            w.target,
-            staged,
-            previous,
-            true,
-            w.workers,
-            checkpoint
-        )
-        checkpoint()
-        publish(w.cache, staged)
-        w.visited = resolved.visited
-        w.files, w.current = files, nextRevision
-        w.units, w.parsed, w.bound = resolved.units, resolved.parsed, resolved.bound
+            local staged = stage(w.cache)
+            local revision = session.reselect(previous, declarations, staged, w.workers, stopped)
+            if aborted then
+                return nil
+            end
+            if revision then
+                session.relocate(revision, previous, unit.declarations)
+                if stopped() then
+                    return nil
+                end
+                publish(w.cache, staged)
+                w.files[path], w.units[path], w.current = unit.text, unit, revision
+                w.visited, w.parsed, w.bound = 1, {path}, {path}
 
-        return nextRevision
+                return revision
+            end
+        end
+        candidate = attempt
     end
+    if previous and ((path and w.files[path] == text) or (changes and modules.equal(w.files, changes))) then
+        w.visited, w.parsed, w.bound = 0, {}, {}
+        return unchanged(previous)
+    end
+    local files: modules.Sources = table.clone(changes or w.files)
+    if path then
+        files[path] = assert(text)
+    end
+    local staged = stage(w.cache)
+    local resolved = modules.stageEdit(w.root, files, w.units, stopped, candidate)
+    if not resolved then
+        return nil
+    end
+    local nextRevision = session.compileEdit(
+        resolved.declarations,
+        w.target,
+        staged,
+        previous,
+        true,
+        w.workers,
+        stopped
+    )
+    if not nextRevision or stopped() then
+        return nil
+    end
+    publish(w.cache, staged)
+    w.visited = resolved.visited
+    w.files, w.current = files, nextRevision
+    w.units, w.parsed, w.bound = resolved.units, resolved.parsed, resolved.bound
 
-    local ok, value = pcall(build)
-    if ok then
-        return value
-    end
-    if value ~= "edit cancelled" then
-        error(value, 0)
-    end
-
-    return nil
+    return nextRevision
 end
 
 export function refresh(w: Workspace, changes: modules.Sources, cancelled: (function(): boolean)?): session.Revision?

@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import compiler.edit.link
 import compiler.edit.macho
@@ -55,7 +56,9 @@ export function run(target: native.Target): nil
         arrayprobes.launch(image.path, report(case.result, case.releases) .. packedfields.wide(present))
         if i == 1 then
             probe.optionalResult = nil
-            assert(not pcall(link.update, path .. "_missing_optional", revision, {probe}, nil))
+            assert.raises(function()
+                link.update(path .. "_missing_optional", revision, {probe}, nil)
+            end)
         end
     end
     workspace.close(work)

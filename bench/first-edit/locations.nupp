@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import compiler.edit.packedfields
 import compiler.edit.link
@@ -85,7 +86,9 @@ local function run(target: native.Target): nil
         mode = "finish",
         report = true
     }
-    assert(not pcall(link.update, path .. "_invalid", restored, {invalid}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", restored, {invalid}, nil)
+    end)
     workspace.close(work)
 end
 

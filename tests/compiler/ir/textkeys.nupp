@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.callabi
@@ -186,7 +187,9 @@ export function calls(): nil
             count += 1
             local output = op.y
             op.y = 1
-            assert(not pcall(control.verify, graph, signatures))
+            assert.raises(function()
+                control.verify(graph, signatures)
+            end)
             op.y = output
         end
     end
@@ -194,7 +197,9 @@ export function calls(): nil
     control.verify(graph, signatures)
     for _, invalid in ipairs({"pool, key", "input, input", "input, key", "input, 0"}) do
         local bad = CLIENT_SOURCE:gsub("key, pool", invalid, 1)
-        assert(not pcall(workspace.edit, work, CLIENT, bad), invalid)
+        assert.raises(function()
+            workspace.edit(work, CLIENT, bad)
+        end)
         assert(work.current == revision)
     end
     local edited = assert(workspace.edit(work, CLIENT, (CLIENT_SOURCE:gsub("100", "200", 1))))

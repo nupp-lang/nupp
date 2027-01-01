@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -125,6 +126,8 @@ export function adoption(): nil
         "xs: Span<u8>): i64 xs:pop() return 0",
         "xs: i64): i64 xs:pop() return 0"
     }) do
-        assert(not pcall(lower, "export function run(" .. invalid .. " end"), invalid)
+        assert.raises(function()
+            lower("export function run(" .. invalid .. " end")
+        end)
     end
 end

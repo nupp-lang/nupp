@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
@@ -66,7 +67,10 @@ export function adoption(): nil
         if op.kind == flow.GETFIELD or op.kind == flow.SETFIELD then
             local old = graph.body.numbers[i]
             graph.body.numbers[i] = 0
-            assert(not pcall(control.verify, graph, {}), "accepted hidden field access")
+            -- Reject hidden field access.
+            assert.raises(function()
+                control.verify(graph, {})
+            end)
             graph.body.numbers[i] = old
             if op.kind == flow.GETFIELD then
                 reads += 1
@@ -92,7 +96,9 @@ export function adoption(): nil
         "return left.cache.value"
     }) do
         local bad = "import model\nexport function update(left: model.Row): i64\n    " .. body .. "\nend"
-        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == changed)
     end
     local restored = assert(workspace.edit(work, "model", MODEL))

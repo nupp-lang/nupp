@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.ir
 import compiler.edit.keywords
@@ -64,7 +65,9 @@ export function adoption(): nil
         "continue"
     }) do
         assert(keywords.reserved(word) and ir.evaluateText(body, word) == 1, word)
-        assert(not pcall(name, word), word)
+        assert.raises(function()
+            name(word)
+        end)
         local longer = word .. "_"
         assert(not keywords.reserved(longer) and ir.evaluateText(body, longer) == 0, longer)
         assert(name(longer).text == longer)
@@ -74,7 +77,9 @@ export function adoption(): nil
         assert(not keywords.reserved(word) and ir.evaluateText(body, word) == 0, word)
     end
     for _, word in ipairs({"", "1if", "0xif", [["if"]]}) do
-        assert(not pcall(name, word), word)
+        assert.raises(function()
+            name(word)
+        end)
     end
     assert(name("const").text == "const")
     assert(name("record").text == "record")
@@ -115,7 +120,9 @@ export function adoption(): nil
         [[word == "]] .. string.char(255) .. [["]]
     }) do
         local text = "export function accept(word: string): boolean return " .. bad .. " end"
-        assert(not pcall(modules.resolve, "bad", {bad = text}), bad)
+        assert.raises(function()
+            modules.resolve("bad", {bad = text})
+        end)
     end
 
     local always = decision("always", {always = [[export function accept(word: string): boolean return true end]]})

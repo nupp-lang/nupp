@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.ir
@@ -111,13 +112,17 @@ export function adoption(): nil
     local direct = recordcalls.failureSite(assert(edition[recordcalls.PROVIDER]))
     assert(result == 0 and site == direct + (assert(graph.slot) - assert(callee.slot)) * control.BORROW_SITE)
     assert(child[1] == math.mininteger)
-    assert(not pcall(evaluator.evaluate, graph, 0, 12, unreachable, {record}, graphs, 47, 8, {[1] = {[CHILD] = child}}))
+    assert.raises(function()
+        evaluator.evaluate(graph, 0, 12, unreachable, {record}, graphs, 47, 8, {[1] = {[CHILD] = child}})
+    end)
 
     for _, bad in ipairs({
         "export function invalid(index: catalog.Index, a: i64, b: i64, c: i64, d: i64, e: i64): i64 return a end",
         "export function invalid(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64): i64 return a end"
     }) do
-        assert(not pcall(workspace.edit, work, ROOT, IMPORTS .. bad), bad)
+        assert.raises(function()
+            workspace.edit(work, ROOT, IMPORTS .. bad)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)

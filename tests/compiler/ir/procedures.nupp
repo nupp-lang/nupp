@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.modules
@@ -51,14 +52,18 @@ export function adoption(): nil
         "export function bad(x: i64): nil? end",
         head .. "end"
     }) do
-        assert(not pcall(workspace.edit, w, "app", invalid), invalid)
+        assert.raises(function()
+            workspace.edit(w, "app", invalid)
+        end)
         assert(w.current == before)
     end
     local scalar = "local function discard(x: i64): i64 return x end\n"
     local use = head .. "return discard(x) end"
     local changed = assert(workspace.edit(w, "app", scalar .. use))
     assert(not changed.entries[1].nilResult)
-    assert(not pcall(workspace.edit, w, "app", fn .. use))
+    assert.raises(function()
+        workspace.edit(w, "app", fn .. use)
+    end)
     assert(w.current == changed)
     local undo = assert(workspace.edit(w, "app", valid))
     assert(undo.entries[1].nilResult and undo.entries[1].code == before.entries[1].code)

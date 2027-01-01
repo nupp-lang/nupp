@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.ir
 import compiler.edit.image
 import compiler.edit.modules
@@ -24,19 +25,29 @@ export function decisions(): nil
     local lookup = ir.check(declarations[2].source, declarations[2], {})
     ir.verify(pick, {})
     ir.verify(lookup, {})
-    assert(not pcall(ir.evaluateText, lookup, ""))
-    assert(not pcall(ir.evaluate, {pick = pick}, "pick", 0, 1, 2))
+    assert.raises(function()
+        ir.evaluateText(lookup, "")
+    end)
+    assert.raises(function()
+        ir.evaluate({pick = pick}, "pick", 0, 1, 2)
+    end)
     local alias = "local type Index = i64 local type Result = Index? export function get(x: Index): Result return x end"
     local get = modules.resolve("aliases", {aliases = alias})[1]
     local aliased = ir.check(alias, get, {})
     assert(ir.evaluateOptional(aliased, 0, 0) == 0)
-    local accepted, reason = pcall(image.write, {get = aliased})
-    assert(not accepted and tostring(reason):find("wire signatures require plain i64 results", 1, true))
+    local reason = assert.raises(function()
+        image.write({get = aliased})
+    end)
+    assert(tostring(reason):find("wire signatures require plain i64 results", 1, true))
     local returned = aliased.operations[#aliased.operations]
     returned.y = ir.ABSENT
-    assert(not pcall(ir.verify, aliased, {}))
+    assert.raises(function()
+        ir.verify(aliased, {})
+    end)
     returned.y = 3
-    assert(not pcall(ir.verify, aliased, {}))
+    assert.raises(function()
+        ir.verify(aliased, {})
+    end)
 
     assert(ir.evaluateOptional(pick, -1, 5, 7, nil) == nil)
     assert(ir.evaluateOptional(pick, 0, 0, 7, nil) == 0)
@@ -57,7 +68,9 @@ export function decisions(): nil
         [[export function f(x: i64): i64? return true end]],
         [[export function f(x: i64): i64? return "x" end]]
     }) do
-        assert(not pcall(session.compile, text, "arm64", store.new(), nil, true, 1), text)
+        assert.raises(function()
+            session.compile(text, "arm64", store.new(), nil, true, 1)
+        end)
     end
 end
 
@@ -69,8 +82,10 @@ export function dependencies(): nil
     local baseline = assert(workspace.refresh(work, {model = original, app = app}))
     assert(#baseline.entries == 2 and #baseline.selected == 2)
 
-    local ok, message = pcall(workspace.edit, work, "model", optional)
-    assert(not ok and tostring(message):find("expected an integer result", 1, true), tostring(message))
+    local message = assert.raises(function()
+        workspace.edit(work, "model", optional)
+    end)
+    assert(tostring(message):find("expected an integer result", 1, true), tostring(message))
     assert(work.current == baseline and work.files.model == original)
 
     local unchanged = assert(workspace.refresh(work, {model = original, app = app}))
@@ -120,7 +135,9 @@ export function empty(s: string): i64? return data.empty[s] end]]
         [[export function get(data: string): i64? return data.values[data] end]]
     }) do
         local text = "import data\n" .. localData .. "\n" .. bad
-        assert(not pcall(modules.resolve, "app", {app = text, data = MAP_DATA}), bad)
+        assert.raises(function()
+            modules.resolve("app", {app = text, data = MAP_DATA})
+        end)
     end
 
     local w = workspace.open("app", "arm64", 1)
@@ -152,7 +169,9 @@ export function empty(s: string): i64? return data.empty[s] end]]
     end
     local units = w.units
     local hidden = MAP_DATA:gsub("export const values", "const values")
-    assert(not pcall(workspace.edit, w, "data", hidden))
+    assert.raises(function()
+        workspace.edit(w, "data", hidden)
+    end)
     assert(w.current == restored and w.units == units and w.files.data == MAP_DATA)
     assert(lookup(assert(w.units.app).declarations[1], "café") == 7)
     workspace.close(w)

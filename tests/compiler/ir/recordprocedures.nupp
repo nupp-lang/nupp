@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -96,7 +97,10 @@ export function adoption(): nil
                 calls += 1
                 local count = g.body.numbers[i]
                 g.body.numbers[i] = count + 1
-                assert(not pcall(control.verify, g, leaves), "accepted a forged record call count")
+                -- Reject a forged record call count.
+                assert.raises(function()
+                    control.verify(g, leaves)
+                end)
                 g.body.numbers[i] = count
             end
         end
@@ -107,7 +111,10 @@ export function adoption(): nil
     local truncate = STORE .. ".truncate"
     local trim = assert(graphs[TRIM])
     leaves[truncate] = 2
-    assert(not pcall(control.verify, trim, leaves), "accepted a scalar signature for a borrowed record")
+    -- Reject a scalar signature for a borrowed record.
+    assert.raises(function()
+        control.verify(trim, leaves)
+    end)
     leaves[truncate] = control.recordHelper(2)
     control.verify(trim, leaves)
 
@@ -119,7 +126,10 @@ export function adoption(): nil
         "postorder.append(nodes, first)"
     }) do
         local invalid, replaced = CLIENT:gsub("postorder%.truncate%(nodes, first%)", call)
-        assert(replaced == 1 and not pcall(workspace.edit, work, ROOT, invalid), call)
+        assert(replaced == 1, call)
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
         assert(work.current == original)
     end
     workspace.close(work)

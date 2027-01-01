@@ -1,3 +1,4 @@
+import assert
 -- Observe the bootstrap guest heap separately from the replacement's
 -- explicit owner drops. Managed aliases observe a snapshot lease only.
 import compiler.edit.ir
@@ -85,7 +86,10 @@ local function suspend(cancel: boolean): nil
     task.step(frame, cancel)
     assert(frame.status == (cancel and task.CANCELLED or task.DONE))
     assert(frame.drops == 2 and next(frame.objects) == nil)
-    assert(not pcall(task.step, frame, false) and frame.drops == 2)
+    assert.raises(function()
+        task.step(frame, false)
+    end)
+    assert(frame.drops == 2)
 end
 
 local function exercise(w: workspace.Workspace, edits: integer): integer
