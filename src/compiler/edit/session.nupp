@@ -180,7 +180,9 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and a.region then
+        if callee and known[callee.text] == control.SPAN_BYTES then
+            tokens.reject(d.source, callee.at, "calls returning bytes from a span are unsupported")
+        elseif callee and a.region then
             local signature = known[callee.text]
             local called = effects[callee.text] or 0
             if d.suspended

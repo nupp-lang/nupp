@@ -69,6 +69,7 @@ export const WORD_PAIR_THREE: integer = -33
 export const WORD_PAIR_FOUR: integer = -34
 export const WORD_MAP: integer = -35
 export const WORD_MAP_KEY: integer = -36
+export const SPAN_BYTES: integer = -37
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -391,7 +392,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(g.arrayResult == "u8" or g.arrayResult == "i64" or g.arrayResult == "bytes")
         if g.arrayResult == "bytes" then
             if not snapshotPair then
-                assert(b.arity == 1 and not g.byteSpan and not g.span and not g.boolResult and not g.recordWidths)
+                if g.byteSpan then
+                    assert(b.arity == 3 and not g.byteMask and paramsByOwner[1] == 1)
+                else
+                    assert(b.arity == 1)
+                end
+                assert(not g.span and not g.boolResult and not g.recordWidths)
                 assert(boolMask == 0 and not immutable[resultOwner])
             end
         end

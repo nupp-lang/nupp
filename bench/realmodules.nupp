@@ -560,7 +560,10 @@ export function read(path: string): string
         local fields, count = migrate(text):gsub("export record Position", "export struct Position")
         assert(count == 1)
         return buffers(fields, true, nil)
-    elseif path == "compiler.edit.storage" or path == "compiler.edit.packedfields" then
+    elseif path == "compiler.edit.storage"
+        or path == "compiler.edit.packedfields"
+        or path == "compiler.edit.padding"
+    then
         -- Strip only the frozen seed binding. The constructor and its
         -- argument must come from the actual source being compiled.
         local unbound, count = text:gsub("import compiler%.edit%.seedbytes%s+const bytes = seedbytes%.copy", "")
