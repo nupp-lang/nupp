@@ -11,6 +11,10 @@ export const BOOL: integer = 1
 export const I32: integer = 6
 export const U32: integer = 7
 export const F32: integer = 8
+-- Vectors of two, three and four f32 lanes. They are values.
+export const F32X2: integer = 9
+export const F32X3: integer = 10
+export const F32X4: integer = 11
 
 -- Kinds the portable IR already has keep its numbers.
 --
@@ -46,6 +50,12 @@ export const ASHR: integer = 23
 export const WRAPCONVERT: integer = 24
 -- Clamps to the result's range. A NaN becomes 0.
 export const SATURATE: integer = 25
+-- A vector from one f32 for each lane, listed in `operands`.
+export const VECTOR: integer = 26
+-- Lane y of vector x, counted from zero. y is not a value.
+export const EXTRACT: integer = 27
+-- A vector with x in every lane.
+export const SPLAT: integer = 28
 -- The relation is the operation's name: eq, ne, lt or le.
 export const COMPARE: integer = 38
 -- The span is the operation's number, a parameter position. x is the index.
@@ -98,6 +108,7 @@ export type Lane = {
     numbers: {[integer]: number},
     names: {[integer]: string},
     proved: {[integer]: boolean},
+    operands: {[integer]: {integer}},
     edges: {integer},
     arguments: {{integer}},
     params: {{integer}},
@@ -112,6 +123,16 @@ end
 
 export function numeric(t: integer): boolean
     return t == I32 or t == U32 or t == F32
+end
+
+-- How many f32 lanes a vector type has, and 0 for any other type.
+export function lanes(t: integer): integer
+    return t >= F32X2 and t <= F32X4 and t - F32X2 + 2 or 0
+end
+
+-- f32 and the vectors of it, which share their arithmetic.
+export function float(t: integer): boolean
+    return t == F32 or lanes(t) > 0
 end
 
 export function terminator(kind: integer): boolean
@@ -188,10 +209,10 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
         if shift(kind) and typeOf(op.y) ~= U32 then
             return "a shift count must be u32"
         end
-        if not numeric(t) then
-            return "arithmetic needs i32, u32 or f32"
+        if not numeric(t) and not float(t) then
+            return "arithmetic needs i32, u32, f32 or a vector"
         end
-        if t == F32 and kind ~= ADD and kind ~= SUB and kind ~= MUL and kind ~= DIV then
+        if float(t) and kind ~= ADD and kind ~= SUB and kind ~= MUL and kind ~= DIV then
             return "f32 has only + - * and /"
         end
         if traps(kind, t, t) and not k.proved[i] then
@@ -202,7 +223,7 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
         end
     elseif kind == NEG then
         if typeOf(op.x) ~= typeOf(op.result) or typeOf(op.x) == U32 or typeOf(op.x) == BOOL then
-            return "negation needs i32 or f32"
+            return "negation needs i32, f32 or a vector"
         end
         if traps(kind, typeOf(op.x), typeOf(op.x)) and not k.proved[i] then
             return "a shader cannot trap: prove this cannot overflow or use the wrapping operation"
@@ -230,8 +251,26 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
         if typeOf(op.x) ~= typeOf(op.y) or typeOf(op.result) ~= BOOL then
             return "a comparison needs two values of one type"
         end
-        if typeOf(op.x) == BOOL and name ~= "eq" and name ~= "ne" then
-            return "booleans are not ordered"
+        if (typeOf(op.x) == BOOL or lanes(typeOf(op.x)) > 0) and name ~= "eq" and name ~= "ne" then
+            return "booleans and vectors are not ordered"
+        end
+    elseif kind == VECTOR then
+        local list = k.operands[i] or {}
+        if lanes(typeOf(op.result)) == 0 or #list ~= lanes(typeOf(op.result)) then
+            return "a vector is built from one f32 for each lane"
+        end
+        for _, v in ipairs(list) do
+            if typeOf(v) ~= F32 then
+                return "a vector is built from one f32 for each lane"
+            end
+        end
+    elseif kind == EXTRACT then
+        if typeOf(op.result) ~= F32 or op.y < 0 or op.y >= lanes(typeOf(op.x)) then
+            return "a lane read names a lane the vector has"
+        end
+    elseif kind == SPLAT then
+        if typeOf(op.x) ~= F32 or lanes(typeOf(op.result)) == 0 then
+            return "a splat copies an f32 into a vector"
         end
     elseif kind == LOAD or kind == STORE or kind == LENGTH then
         local position = math.tointeger(k.numbers[i] or 0) or 0
@@ -285,13 +324,14 @@ export function verify(k: Lane): (string?, integer?)
         return "a kernel needs a writable span", nil
     end
     for _, p in ipairs(k.parameters) do
-        if not numeric(p.type) and not (p.type == BOOL and not p.span) then
-            return "parameter " .. p.name .. " is not i32, u32 or f32", nil
+        local known = numeric(p.type) or p.type == BOOL and not p.span or lanes(p.type) > 0 and p.span
+        if not known then
+            return "parameter " .. p.name .. " is not i32, u32, f32 or a span of vectors", nil
         end
     end
     for v = 1, #k.types do
         local t = k.types[v]
-        if t ~= BOOL and not numeric(t) then
+        if t ~= BOOL and not numeric(t) and lanes(t) == 0 then
             return "a value's type is outside the GPU subset", nil
         end
     end

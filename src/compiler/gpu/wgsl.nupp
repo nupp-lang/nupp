@@ -32,6 +32,8 @@ local function typeName(t: integer): string
         return "u32"
     elseif t == lane.F32 then
         return "f32"
+    elseif lane.lanes(t) > 0 then
+        return ("vec%d<f32>"):format(lane.lanes(t))
     end
     assert(t == lane.BOOL)
 
@@ -231,12 +233,40 @@ export function emit(k: lane.Lane): Module
                 line(target .. ("u32(max(%s, 0i));"):format(value(op.x)))
             elseif from == lane.U32 and t == lane.I32 then
                 line(target .. ("i32(min(%s, 2147483647u));"):format(value(op.x)))
+            elseif from == lane.F32 and t ~= lane.F32 then
+                -- WGSL's own conversion clamps to the largest f32 below
+                -- the integer's top, not to the top, and leaves a NaN's
+                -- result open. A device may also assume no NaN in a
+                -- comparison, so the NaN test reads the bits.
+                local top = t == lane.I32 and "2147483647i, %s >= 2147483648.0f" or "4294967295u, %s >= 4294967296.0f"
+                line(
+                    target .. (
+                        "select(select(%s(%s), %s), %s, (bitcast<u32>(%s) & 0x7fffffffu) > 0x7f800000u);"
+                    ):format(typeName(t), value(op.x), top:format(value(op.x)), literal(t, 0), value(op.x))
+                )
             else
-                -- WGSL clamps a float to the integer's range itself.
                 line(target .. typeName(t) .. "(" .. value(op.x) .. ");")
             end
+        elseif kind == lane.COMPARE and lane.lanes(k.types[op.x + 1]) > 0 then
+            -- WGSL compares vectors by lane. Nupp compares the whole value.
+            local equal = k.names[i] == "eq"
+            line(
+                target .. (
+                    "%s(%s %s %s);"
+                ):format(equal and "all" or "any", value(op.x), equal and "==" or "!=", value(op.y))
+            )
         elseif kind == lane.COMPARE then
             line(target .. ("%s %s %s;"):format(value(op.x), RELATIONS[assert(k.names[i])], value(op.y)))
+        elseif kind == lane.VECTOR then
+            local parts: {string} = {}
+            for j, v in ipairs(assert(k.operands[i])) do
+                parts[j] = value(v)
+            end
+            line(target .. typeName(t) .. "(" .. table.concat(parts, ", ") .. ");")
+        elseif kind == lane.EXTRACT then
+            line(target .. value(op.x) .. "." .. ("xyzw"):sub(op.y + 1, op.y + 1) .. ";")
+        elseif kind == lane.SPLAT then
+            line(target .. typeName(t) .. "(" .. value(op.x) .. ");")
         elseif kind == lane.LOAD then
             line(target .. element(i, op) .. ";")
         elseif kind == lane.STORE then
