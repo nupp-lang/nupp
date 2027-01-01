@@ -778,10 +778,49 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         g.arrayParams = borrowed
     end
 
+    local function publish(ret: tokens.Statement): nil
+        local input = array(scope, ret.arguments[1].text, at)
+        assert(b.arity == 1 and borrowed[input] == 1 and byteArrays[input])
+        local output = #arrays + 1
+        arrays[output], byteArrays[output], growing[output] = 0, true, true
+        g.resultOwner = output
+        arrayOp(flow.LIST, output, -1, -1, at)
+
+        local zero = readScalar(scope, {text = "0", at = at})
+        local one = readScalar(scope, {text = "1", at = at})
+        local header = #b.blocks
+        local entry = jump()
+        b.edges[entry], g.arguments[entry] = header, {zero}
+        local index = value(ir.I64)
+        open({index})
+        local length = arrayOp(flow.LENGTH, input, -1, -1, at)
+        local more = emit(ir.COMPARE, index, length, "lt", at)
+        emit(ir.BRANCH, more, #b.edges, "", at)
+        local yes, no = edge(), edge()
+
+        b.edges[yes] = #b.blocks
+        open({})
+        length = arrayOp(flow.LENGTH, input, -1, -1, at)
+        arrayOp(flow.BOUNDS, input, index, length, at)
+        local byte = arrayOp(flow.LOAD, input, index, -1, at)
+        arrayOp(flow.PUSH, output, byte, -1, at)
+        local nextIndex = emit(arithmetic.ADD, index, one, "+", at)
+        local back = jump()
+        b.edges[back], g.arguments[back] = header, {nextIndex}
+
+        b.edges[no] = #b.blocks
+        open({})
+        local written = arrayOp(flow.LENGTH, output, -1, -1, at)
+        emit(ir.RETURN, written, 0, "", at)
+    end
+
     local function finishBody(id: integer): nil
         local ret = d.body[id]
         at = ret.left.at
-        if ret.yes ~= 0 then
+        if ret.op == "publish" then
+            assert(d.arrayResult == "bytes")
+            publish(ret)
+        elseif ret.yes ~= 0 then
             local yes, no = branch(scope, {
                 left = ret.left,
                 right = ret.right,

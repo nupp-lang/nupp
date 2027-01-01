@@ -421,6 +421,9 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         )
         if p.arrayResult then
             macho.requireArrayResult(p, growth)
+            if p.arrayResult == "bytes" then
+                assert(entry.arity == 1, "expected a unary bytes constructor for " .. p.name)
+            end
             extra = "array result:" .. p.arrayResult .. ":" .. extra
         end
         if p.optionalResult then

@@ -59,7 +59,6 @@ compiler.edit.task readWeak
 compiler.edit.typesyntax builtin
 compiler.edit.utf8encode pack
 compiler.edit.utf8scan invalidOffset
-compiler.edit.valuepredicates disjoint
 compiler.edit.valuepredicates equal
 compiler.edit.valuepredicates has
 compiler.edit.valueset isEmpty

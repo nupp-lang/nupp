@@ -465,6 +465,8 @@ local function bind(
         d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
+        elseif s.op == "publish" then
+            checkConversion("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then
             if not d.optionalResult then
                 tokens.reject(d.source, s.left.at, "nil requires an optional result")

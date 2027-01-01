@@ -549,7 +549,15 @@ export function read(path: string): string
     assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
     local text = link.read("src/" .. stem .. ".nupp")
-    if path == "compiler.edit.quoted"
+    if path == "compiler.edit.storage" then
+        -- Strip only the frozen seed binding. The constructor and its
+        -- argument must come from the actual source being compiled.
+        local unbound, count = text:gsub("import compiler%.edit%.seedbytes%s+const bytes = seedbytes%.copy", "")
+        assert(count == 1)
+        local result, signatures = unbound:gsub("%): string", "): bytes")
+        assert(signatures == 1)
+        return buffers(result, true, nil)
+    elseif path == "compiler.edit.quoted"
         or path == "compiler.edit.literaloffset"
         or path == "compiler.edit.lexeme"
         or path == "compiler.edit.fieldreader"

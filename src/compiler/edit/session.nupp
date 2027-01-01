@@ -104,6 +104,9 @@ export function failure(r: Revision, entry: string, site: integer): string
     if site > 0 and d.source:sub(at, at + 1) == "u8" then
         return tokens.diagnostic(d.source, at, "integer out of range for u8 in " .. d.name)
     end
+    if site > 0 and d.source:sub(at, at + 4) == "bytes" then
+        return tokens.diagnostic(d.source, at, "byte allocation failed in " .. d.name)
+    end
     if site > 0 and d.source:sub(at, at + 3) == "push" then
         return tokens.diagnostic(d.source, at, "array growth failed in " .. d.name)
     end
@@ -248,7 +251,12 @@ local function summary(
         end
     end
     for _, s in ipairs(d.body) do
-        if arithmetic.classify(s.op) ~= nil or mayFail(s.left) or mayFail(s.right) or mayFail(s.second) then
+        if s.op == "publish"
+            or arithmetic.classify(s.op) ~= nil
+            or mayFail(s.left)
+            or mayFail(s.right)
+            or mayFail(s.second)
+        then
             flags = flags | FRAMED | FAILS
         end
         if s.op == "call" then
@@ -661,6 +669,7 @@ local function compileBodies(
             inputBytes = mask == FIRST_BYTE_ARRAY
         end
         local signature = d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
+            or d.arrayResult == "bytes" and control.BYTES_RESULT
             or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
             or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
             or d.span and control.SPAN

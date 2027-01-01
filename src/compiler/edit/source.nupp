@@ -762,6 +762,8 @@ export function parseModule(text: string): Module
         if not pairResult and not booleanResult and not textResult and not take(c, "i64") then
             if c.token.text == "Array" then
                 arrayResult = tokens.arrayType(c) and "u8" or "i64"
+            elseif take(c, "bytes") then
+                arrayResult = "bytes"
             else
                 resultType = typesyntax.namedType(c)
             end
@@ -856,6 +858,24 @@ export function parseModule(text: string): Module
         if generic then
             checkSpan(text, params[1], actions, body)
             structured = true
+        end
+        if arrayResult == "bytes" then
+            local call = body[1]
+            if #params ~= 1
+                or #actions ~= 0
+                or #body ~= 1
+                or call.op ~= "call"
+                or call.left.text ~= "bytes"
+                or #call.arguments ~= 1
+                or call.arguments[1].text ~= params[1]
+                or params[1] == "bytes"
+                or known.bytes
+                or byteSpan
+                or not parameterTypes and byteMask ~= 1
+            then
+                reject(text, fn.at, "expected a direct bytes conversion of one Array<u8> parameter")
+            end
+            call.op = "publish"
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured

@@ -47,8 +47,22 @@ export type Probe = {
 }
 
 export function requireArrayResult(p: Probe, growth: boolean): nil
+    if p.arrayResult == "bytes" then
+        assert(
+            p.xs
+            and p.byteMask == 1
+            and not p.ys
+            and not p.alias
+            and not p.byteSpan
+            and p.x == 0
+            and p.y == 0
+            and p.z == nil
+            and p.w == nil,
+            "expected one packed byte array for " .. p.name
+        )
+    end
     assert(
-        (p.arrayResult == "u8" or p.arrayResult == "i64")
+        (p.arrayResult == "u8" or p.arrayResult == "i64" or p.arrayResult == "bytes")
         and growth
         and p.mode == "finish"
         and p.report
@@ -599,7 +613,7 @@ local function entry(
         -- with the other releases, even for a cleared but allocated array.
         if probe.arrayResult then
             local slot = scratch // 8 + frame.ARRAY_RESULT
-            code ..= firstElement(arm, slot, probe.arrayResult == "u8")
+            code ..= firstElement(arm, slot, probe.arrayResult ~= "i64")
             code ..= stackStore(arm, row + REPORT_BYTES, 0)
             code ..= arraycode.descriptor(arm, slot, false, a)
             code ..= native.jump(target, arrayabi.FREE - #code, true)

@@ -49,6 +49,7 @@ end
 export const ARRAY_PREDICATE: integer = -16
 export const U8_EMPTY: integer = -17
 export const I64_EMPTY: integer = -18
+export const BYTES_RESULT: integer = -19
 
 export function nullaryProducerSignature(resultBytes: boolean): integer
     return resultBytes and U8_EMPTY or I64_EMPTY
@@ -356,10 +357,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local resultOwner = g.resultOwner
     assert((resultOwner ~= nil) == (g.arrayResult ~= nil))
     if resultOwner then
-        assert(g.arrayResult == "u8" or g.arrayResult == "i64")
+        assert(g.arrayResult == "u8" or g.arrayResult == "i64" or g.arrayResult == "bytes")
+        if g.arrayResult == "bytes" then
+            assert(b.arity == 1 and paramsByOwner[1] == 1 and byteArrays[1] and resultOwner == 2 and #arrays == 2)
+            assert(not g.byteSpan and not g.span and not g.boolResult and not g.recordWidths)
+        end
         assert(not g.waits and not g.pairResult and not g.optionalResult)
         assert(not paramsByOwner[resultOwner] and growing[resultOwner] and arrays[resultOwner] == 0)
-        assert((byteArrays[resultOwner] == true) == (g.arrayResult == "u8"))
+        assert((byteArrays[resultOwner] == true) == (g.arrayResult ~= "i64"))
     end
     -- Even an empty result goes through the guarded cleanup call.
     local calls = resultOwner ~= nil
@@ -428,6 +433,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             then
                 local owner = b.numbers[cursor]
                 local width = assert(arrays[owner])
+                if g.arrayResult == "bytes" and owner == 1 then
+                    assert(k == flow.ARGARRAY or k == flow.LENGTH or k == flow.BOUNDS or k == flow.LOAD)
+                end
                 if byteArrays[owner] and (k == flow.INIT or k == flow.STORE or k == flow.PUSH) then
                     local value = k == flow.PUSH and op.x or op.y
                     local constant = literals[value]
@@ -522,6 +530,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                             assert(refinement.inRange(proof.lower, proof.upper, proof.minimumLength, proof.relational))
                         else
                             assert(guard.kind == flow.BOUNDS and guard.x == op.x, "unguarded array access")
+                        end
+                        if k == flow.LOAD and byteArrays[owner] then
+                            lower, upper = valueset.add(lower, v), valueset.add(upper, v)
                         end
                     end
                 end

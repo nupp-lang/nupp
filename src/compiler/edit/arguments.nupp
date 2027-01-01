@@ -256,6 +256,9 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
     bindResult(d, names)
     local bound = bindArrayParameters(d, names)
     checkArraySignature(d)
+    if d.arrayResult == "bytes" and (d.arrayMask ~= 1 or d.byteMask ~= 1 or d.parameterTypes) then
+        tokens.reject(d.source, d.first, "expected one Array<u8> parameter for bytes conversion")
+    end
     bindPredicate(d)
     if named and not d.byteSpan then
         local wide = #d.parameters > 2
