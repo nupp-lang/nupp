@@ -60,7 +60,7 @@ export function adoption(): nil
     assert(graph.digest and graph.byteSpan and graph.arrayResult == "bytes" and body.arity == 2)
     assert(#body.operations == 2 and body.operations[1].kind == flow.ARGARRAY)
     local digest = body.operations[2]
-    assert(digest.kind == flow.DIGEST and digest.x == -1 and digest.y == 1 and digest.result == -1)
+    assert(digest.kind == flow.SPAN_PROVIDER and digest.x == -1 and digest.y == 1 and digest.result == -1)
     assert(body.numbers[2] == 1 and body.names[2] == "sha256")
     control.verify(graph, {})
 
@@ -149,7 +149,7 @@ export function consumer(): nil
     local files = clients()
     local work = workspace.open(CLIENT, "arm64", 1)
     local revision = assert(workspace.refresh(work, files))
-    local signatures: ir.Signatures = {[PAD] = control.SPAN_BYTES, [ENTRY] = control.DIGEST_RESULT}
+    local signatures: ir.Signatures = {[PAD] = control.SPAN_BYTES, [ENTRY] = control.WHOLE_SPAN_BYTES}
     local graphs: {[string]: control.Graph} = {}
     local reduced: {[string]: control.Graph} = {}
     for _, d in ipairs(modules.resolve(CLIENT, files)) do

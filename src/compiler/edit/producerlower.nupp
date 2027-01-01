@@ -134,7 +134,7 @@ export function operands(
         return {kind = flow.TEXT_PRODUCER, x = assert(inputOwner), y = -1, bytes = true}
     end
     if frozen and not pair and ctx.byteSpan and inputOwner and (inputOwner == 1 or ctx.immutable[inputOwner]) then
-        local expected = #a.args == 2 and control.SPAN_BYTES or control.DIGEST_RESULT
+        local expected = #a.args == 2 and control.SPAN_BYTES or control.WHOLE_SPAN_BYTES
         if leaves and actual ~= expected then
             tokens.reject(ctx.source, callee.at, "expected a matching span producer returning bytes")
         end

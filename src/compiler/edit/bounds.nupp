@@ -436,7 +436,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
         local k = op.kind
         if k == flow.BOUNDS and not facts.removed[i]
             or k == flow.TEXT_RECORD
-            or k == flow.DIGEST
+            or k == flow.SPAN_PROVIDER
             or k == flow.ASSERT
             or (
                 k == flow.BORROW
@@ -529,6 +529,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         slot = g.slot,
         span = g.span,
         digest = g.digest,
+        fileRead = g.fileRead,
         byteSpan = g.byteSpan,
         textSlice = g.textSlice,
         byteArrays = g.byteArrays,

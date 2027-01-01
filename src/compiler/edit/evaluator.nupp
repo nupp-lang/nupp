@@ -6,6 +6,7 @@ import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.storage
+import compiler.edit.seedfile
 import compiler.edit.task
 import compiler.edit.utf8scan
 
@@ -273,20 +274,31 @@ local function interpret(
                 fields[3 - field] = values[op.x + 1]
                 out[1], out[2] = fields, table.clone(arrays[owner])
                 return #fields, 0, true, 0
-            elseif k == flow.DIGEST then
+            elseif k == flow.SPAN_PROVIDER then
                 local out = assert(published)
                 local input = arrays[1]
                 validateBytes(input)
-                if #input > 0xffffffff then
+                if not g.fileRead and #input > 0xffffffff then
                     return 0, 1, false, 0
                 end
-                local hash = bytes.digest("sha256"):compute(storage.pack(input))
+                local text = storage.pack(input)
+                local result: string
+                if g.fileRead then
+                    local loaded = seedfile.provider.read(text)
+                    if loaded == nil then
+                        return 0, 1, false, 0
+                    end
+                    result = loaded
+                else
+                    result = bytes.digest("sha256"):compute(text)
+                    assert(#result == 32)
+                end
                 local octets: {integer} = {}
-                for j = 1, 32 do
-                    octets[j] = assert(hash:byte(j))
+                for j = 1, #result do
+                    octets[j] = assert(result:byte(j))
                 end
                 out[1] = octets
-                return 32, 0, true, 0
+                return #result, 0, true, 0
             elseif k == flow.FORWARD_BYTES then
                 local child = assert(assert(helpers)[b.names[i]])
                 assert(control.bytesPair(child) and child.optionalResult)
@@ -391,7 +403,7 @@ local function interpret(
                     assert(child.byteSpan and g.byteSpan and not child.optionalResult)
                     assert(op.x == 1 or assert(g.immutable)[op.x])
                     assert((child.textSlice == true) == (k == flow.TEXT_PRODUCER))
-                    assert((child.digest == true or child.textSlice == true) == (op.y == -1))
+                    assert((child.digest == true or child.fileRead == true or child.textSlice == true) == (op.y == -1))
                     if op.y ~= -1 then
                         size = values[op.y + 1]
                     end
@@ -750,7 +762,7 @@ local function ownedResult(
     helpers: {[string]: Graph}?,
     z: integer?
 ): ({integer}, integer, integer)
-    assert(g.arrayResult and (g.resultOwner or g.arrayResult == "i64" or g.digest))
+    assert(g.arrayResult and (g.resultOwner or g.arrayResult == "i64" or g.digest or g.fileRead))
     local published: {{integer}} = {}
     local length, site, _, second = interpret(g, x, y, leaf, arguments, helpers, z, nil, nil, published)
     if site ~= 0 then
@@ -774,7 +786,10 @@ export function evaluateArray(
     assert(not g.pairResult and not g.recordResult and not g.textSlice)
     if g.byteSpan then
         local data = assert(arguments)
-        assert(#data == 1 and x == 0 and y == 0 and (z == nil) == (g.digest == true), "wrong byte span arguments")
+        assert(
+            #data == 1 and x == 0 and y == 0 and (z == nil) == (g.digest == true or g.fileRead == true),
+            "wrong byte span arguments"
+        )
         validateBytes(data[1])
     elseif g.arrayResult == "bytes" and g.body.arity == 2 then
         assert(

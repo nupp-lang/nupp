@@ -5,6 +5,7 @@ import compiler.edit.arraycode
 import compiler.edit.arrayruntime
 import compiler.edit.resumecode
 import compiler.edit.digestruntime
+import compiler.edit.sourcefileruntime
 import compiler.edit.machobject
 import compiler.edit.seedpad
 import compiler.edit.packedfields
@@ -932,12 +933,13 @@ export function object(
     probes: {Probe},
     fragments: {string},
     growth: boolean?,
-    digest: boolean?
+    digest: boolean?,
+    fileRead: boolean?
 ): string
-    assert(not digest or growth)
+    assert(not (digest or fileRead) or growth)
     for _, probe in ipairs(probes) do
         if probe.arrayResult and probe.byteSpan and probe.z == nil and not probe.textSlice then
-            assert(digest, "missing digest runtime")
+            assert(digest or fileRead, "missing whole-span provider runtime")
         end
     end
     local arm = target == "arm64"
@@ -968,6 +970,30 @@ export function object(
             imports[4] = "_CC_SHA256"
             calls[3], calls[4] = {at = sha, symbol = 4}, {at = reserve, symbol = 2}
         end
+    end
+    if fileRead then
+        local stub, relocations, names = sourcefileruntime.prefix(target)
+        if not digest then
+            stub = pad(stub, arrayabi.PUSH - arrayabi.FILE_READ)
+        end
+        local symbols: {integer} = {}
+        for i, name in ipairs(names) do
+            local symbol = #imports + 1
+            for j, prior in ipairs(imports) do
+                if prior == name then
+                    symbol = j
+                    break
+                end
+            end
+            imports[symbol], symbols[i] = name, symbol
+        end
+        for _, call in ipairs(calls) do
+            call.at += #stub
+        end
+        for _, call in ipairs(relocations) do
+            calls[#calls + 1] = {at = call.at, symbol = symbols[call.symbol]}
+        end
+        prefix = stub .. prefix
     end
     table.insert(calls, 1, {at = fix + #prefix, symbol = 1})
 

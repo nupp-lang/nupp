@@ -648,6 +648,11 @@ export function bind(
             -- Freeze the caller's buffer in place or copy a borrowed input.
             s.op = "publish"
             d.inputs[#d.inputs + 1] = callee.text .. "=byte-copy"
+        elseif s.op == "readSource" then
+            if path ~= "compiler.edit.sourceinput" or raw.name ~= "read" then
+                tokens.reject(d.source, s.left.at, "source reading is reserved for the compiler source loader")
+            end
+            checkBuiltin("sourcefile", s.left.at)
         elseif s.op == "publish" or s.op == "digest" then
             checkBuiltin("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then

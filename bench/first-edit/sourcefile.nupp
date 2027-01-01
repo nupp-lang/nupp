@@ -1,0 +1,77 @@
+-- The replacement loads a module from disk. Compile a client from the
+-- exact bytes reported by the signed file loader.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.padding
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.sourcefilecases
+
+local function readCase(path: string, width: integer): macho.Probe
+    return {
+        name = sourcefilecases.ENTRY,
+        x = 0,
+        y = 0,
+        byteSpan = path,
+        arrayResult = "bytes",
+        reportSize = width,
+        mode = "finish",
+        report = true,
+        countFrees = true
+    }
+end
+
+local function client(target: native.Target, source: string, base: string): nil
+    local work = workspace.open("client", target, 1)
+    local revision = assert(
+        workspace.refresh(work, {
+            value = source,
+            client = "import value\nexport function run(_: i64): i64 return value.ANSWER end"
+        })
+    )
+    local image = link.update(base .. "_client", revision, {{name = "client.run", x = 0, y = 0}}, nil)
+    assert(arrayprobes.capture({image.path}) == packedfields.wide(37))
+    workspace.close(work)
+end
+
+local function run(target: native.Target, source: string, fixture: string, base: string): nil
+    local work = workspace.open(sourcefilecases.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(sourcefilecases.ROOT)))
+    assert(session.failure(revision, sourcefilecases.ENTRY, 1):find("source file read failed", 1, true))
+    local probes = {
+        readCase(fixture, #source),
+        readCase(fixture .. "\0ignored", #source),
+        readCase(fixture .. "_missing", #source)
+    }
+    local width = ((#source + 7) // 8) * 8
+    local ok = arrayprobes.record(
+        #source,
+        task.DONE,
+        0,
+        1
+    ) .. packedfields.wide(assert(source:byte(1))) .. padding.pad(source, width)
+    local refused = arrayprobes.record(0, task.ASSERTION, 1, 0) .. padding.pad("", 8 + width)
+    local image = link.update(base, revision, probes, nil)
+    link.verify(image)
+    local report = arrayprobes.capture({image.path})
+    assert(report == ok .. refused .. refused)
+    local actual = report:sub(49, 48 + #source)
+    client(target, actual, base)
+    workspace.close(work)
+    print(target, #revision.entries[1].code, "entry bytes", #actual, "compiled source bytes")
+end
+
+sourcefilecases.adoption()
+local scratch = assert(os.mktempdir("sourcefile", nil, ".nupp"))
+local base = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+local fixture = base .. "/source"
+local source = "export const ANSWER:i64=37"
+link.publish(fixture, source)
+run("arm64", source, fixture, base .. "/arm64")
+run("x86_64", source, fixture, base .. "/x86_64")
+scratch:close()

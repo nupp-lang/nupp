@@ -16,6 +16,7 @@ export type Inputs = {
     byteArrays: {[integer]: boolean}?,
     immutable: {[integer]: boolean}?,
     digest: boolean?,
+    fileRead: boolean?,
     textSlice: boolean?,
     textReader: boolean?,
     byteSpan: boolean?,
@@ -227,10 +228,11 @@ export function results(
     end
     assert(not resultOwner or not mapOwners[resultOwner])
     local words = not resultOwner and g.arrayResult == "i64"
-    if g.digest then
+    if g.digest or g.fileRead then
+        assert(not g.digest or not g.fileRead)
         assert(g.byteSpan and not g.byteMask and not suspended and not g.span)
         assert(b.arity == 2 and #b.blocks == 1 and #b.operations == 2 and #b.types == 2)
-        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.DIGEST)
+        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.SPAN_PROVIDER)
         assert(g.arrayResult == "bytes" and not resultOwner and not g.aliasResult)
         assert(not g.optionalResult and not g.pairResult and not g.boolResult)
         assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])
@@ -248,7 +250,7 @@ export function results(
         assert(b.arity >= 2 and b.arity <= 4 and paramsByOwner[1] == 1 and not paramsByOwner[2])
     end
     if g.textSlice then
-        assert(g.byteSpan and not g.digest and g.arrayResult == "bytes" and resultOwner == 2)
+        assert(g.byteSpan and not g.digest and not g.fileRead and g.arrayResult == "bytes" and resultOwner == 2)
         assert(not g.pairResult and not g.byteMask and not g.aliasResult and #arrays == 2)
         assert(b.arity >= 2 and b.arity <= 4 and paramsByOwner[1] == 1)
     end

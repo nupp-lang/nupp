@@ -2479,8 +2479,19 @@ The [signed driver](../../../../bench/first-edit/fileread.nupp) compares
 output with the host's read of the branch encoder source. It also tests
 binary bytes, empty and missing files, a directory, and capacity limits.
 The reader occupies 200 ARM64 bytes and 163 x64 bytes before linking.
-The seed still supplies the path and buffer. Edition call lowering and
-the compiler's source loader still need to use the runtime entry.
+The [private edition source entry](../../../../src/compiler/edit/sourceinput.nupp)
+borrows the path and returns an owned byte snapshot. Its checked tail
+transfer preserves the two span arguments and task frame. The adapter
+terminates paths up to 1,023 bytes, rejects embedded zeros, and bounds
+snapshots to 1 MiB. A failed read frees unpublished storage and
+reports the source-read expression.
+
+The [source snapshot driver](../../../../bench/first-edit/sourcefile.nupp)
+loads a module in a signed image, then uses its exact 26 returned bytes
+to compile a client that reads the module's constant. The client returns
+37 on ARM64 and x64. The read entry emits one 4-byte ARM64 or 5-byte x64
+transfer. The seed still supplies the development driver and assembles
+the workspace's module map.
 
 ### Locating the signing directory
 

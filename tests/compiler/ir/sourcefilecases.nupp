@@ -1,0 +1,41 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.storage
+
+export const ROOT = "compiler.edit.sourceinput"
+export const ENTRY = ROOT .. ".read"
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected source helper " .. name)
+end
+
+local function octets(text: string): {integer}
+    local data: {integer} = {}
+    for i = 1, #text do
+        data[i] = assert(text:byte(i))
+    end
+
+    return data
+end
+
+export function adoption(): nil
+    local sources = realmodules.capture(ROOT)
+    local declarations = modules.resolve(ROOT, sources)
+    assert(#declarations == 1 and declarations[1].name == ENTRY)
+    local declaration = declarations[1]
+    assert(declaration.fileRead and declaration.byteSpan and not declaration.digest)
+    local graph = sourcegraph.lower(declaration, {})
+    control.verify(graph, {})
+    assert(graph.body.operations[2].kind == flow.SPAN_PROVIDER and graph.body.names[2] == "readSource")
+    local path = "src/compiler/edit/branches.nupp"
+    local actual, site = evaluator.evaluateArray(graph, 0, 0, unreachable, {octets(path)})
+    assert(site == 0 and storage.pack(actual) == link.read(path))
+    local failed, failure = evaluator.evaluateArray(graph, 0, 0, unreachable, {octets(path .. "\0ignored")})
+    assert(#failed == 0 and failure == 1)
+
+end
