@@ -1,9 +1,9 @@
 -- Which functions can allocate on the collected heap, as their callers and
 -- importers read it (nupp.compiler.heapfacts).
-import nupp.internal.loading
+import tests.helpers.byname
 local M = {}
 
-local loader: any = loading.image
+local loader: any = byname.load
 local parser = loader("nupp.compiler.syntax.parser")
 local check = loader("tests.helpers.fragment")
 local testAssert = loader("assert")

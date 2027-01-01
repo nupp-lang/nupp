@@ -4,9 +4,9 @@
 -- with SDL_VIDEODRIVER=dummy, is the case they cover: opening must raise and
 -- must not hang, and must leave nothing held.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
 local native: any = loader("nupp.runtime.provider.nativewindow")
 local sdl: any = loader("nupp.runtime.provider.sdl")

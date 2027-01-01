@@ -1,7 +1,7 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
 -- private-export-type: a valid unnameable nominal in a declared module's public
 -- surface is suspicious, while transparent aliases and intentionally private fields

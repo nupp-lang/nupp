@@ -1,13 +1,13 @@
 --[[
 `nupp fmt` over a whole project, driven through the real binary.
-import nupp.internal.loading
+import tests.helpers.byname
 
 Naming files formats those files; naming none asks about the project. The
 second is the one with teeth: it decides which files a `-w` is allowed to
 rewrite, and a tree holds plenty that nobody writes by hand.
 ]]
 
-local loader: any = loading.image
+local loader: any = byname.load
 export const HERE: any = loader("tests.helpers.paths").absoluteTests
 export const NUPP: any = HERE .. "/../bin/nupp"
 

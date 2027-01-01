@@ -14,12 +14,12 @@
 import tests.helpers.taskscopes
 
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 loader("nupp.runtime.standardcoroutine")
-local tasks: any = loading.image("coroutine")
-local time: any = loading.image("coroutine")
+local tasks: any = byname.load("coroutine")
+local time: any = byname.load("coroutine")
 local suspension: any = loader("nupp.runtime.standardcoroutine").value
 local suspensionHost: any = loader("coroutine.host")
 

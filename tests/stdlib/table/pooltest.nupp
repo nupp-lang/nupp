@@ -1,7 +1,7 @@
 -- table.Pool: retained record instances, cleared on release.
 import assert
 import tests.helpers.allocation
-import nupp.internal.loading
+import tests.helpers.byname
 import table.{Pool}
 
 const Pool = table.Pool
@@ -18,7 +18,7 @@ local function hasNoFields(value: Event): boolean
 end
 
 function M.publicPoolPreservesTheHostTableAndRecordIdentity(): nil
-    local tables = loading.image("table")
+    local tables = byname.load("table")
     local events: Pool<Event> = tables.Pool(Event, 1)
     assert.eq(tables, table)
     assert((events as any) is Pool<Event>)

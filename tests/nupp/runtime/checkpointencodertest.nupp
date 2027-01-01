@@ -5,9 +5,9 @@
 import nupp.runtime.provider.coresnapshot
 import nupp.runtime.storage
 import nupp.runtime.scheduler
-import nupp.internal.loading
+import tests.helpers.byname
 
-local legacy: any = loading.image("tests.helpers.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 -- The suspended closures reach the library through these upvalues rather
 -- than the suite's environment, which holds the runner's open files.
 local yield = coroutine.yield

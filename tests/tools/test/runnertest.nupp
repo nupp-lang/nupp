@@ -2,10 +2,10 @@
 -- test can observe exactly what a person sees, without recursing into this
 -- repository's own suite.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
-local legacy: any = loading.image("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local M: {[string]: any} = {}

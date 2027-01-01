@@ -3,9 +3,9 @@ Edition 2's `Columns<T>` as a program uses it: made with a count, read, written 
 looped over by index, and lent as a view of its columns.
 ]]
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")

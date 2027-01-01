@@ -1,7 +1,7 @@
 import types.derive
-import nupp.internal.loading
+import tests.helpers.byname
 
-const types2 = loading.image("types")
+const types2 = byname.load("types")
 
 local M = {}
 

@@ -23,8 +23,8 @@
 -- unchanged rebuild also holds a bundle selected from kept kernels to the one
 -- selected afresh. Every build pays the runtime's session; the first pays its
 -- selection too, a few minutes on the VM and several more on the core.
-import nupp.internal.loading
-local loader: any = loading.image
+import tests.helpers.byname
+local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
 local tonumber: any = tonumber

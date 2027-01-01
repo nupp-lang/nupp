@@ -2,11 +2,11 @@
 -- and one that breaks each rule it checks; and the loader that runs it on
 -- every code section it admits (nupp.core.bytecode.loader).
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
-local loader: any = loading.image
+local loader: any = byname.load
 local words: any = loader("nupp.core.bytecode.words")
 local verify: any = loader("nupp.core.bytecode.verify")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")

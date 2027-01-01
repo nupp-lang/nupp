@@ -8,8 +8,8 @@
 -- reaching the same result by different arithmetic, `rotate` against `basis`, catches
 -- the expansions drifting apart. And the degenerate inputs are checked for being
 -- answered at all, because the contract is that they are total.
-import nupp.internal.loading
-local loader: any = loading.image
+import tests.helpers.byname
+local loader: any = byname.load
 
 local mathRuntime: any = loader("nupp.compiler.runtime.math")
 

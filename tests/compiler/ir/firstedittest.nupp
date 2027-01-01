@@ -132,7 +132,7 @@ import compiler.edit.source
 import compiler.edit.store
 import compiler.edit.task
 import compiler.edit.workspace
-import nupp.internal.loading
+import tests.helpers.byname
 
 local M = {}
 const PROGRAM = [[local function sign(x: i64): i64
@@ -168,7 +168,7 @@ function M.portableImageAndSignedBoundaries(): nil
         shuffled[key] = assert(program[key])
     end
     assert(image.write(shuffled) == data)
-    local loader: any = loading.image
+    local loader: any = byname.load
     local reader: any = loader("nupp.core.ir.module")
     local memory: any = loader("nupp.core.ir.memory")
     local admit: any = loader("nupp.core.ir.admit")

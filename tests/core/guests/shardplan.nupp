@@ -1,6 +1,6 @@
 -- The deal by recorded time the runner and CI's suite legs share.
-import nupp.internal.loading
-local loader: any = loading.image
+import tests.helpers.byname
+local loader: any = byname.load
 local deal: any = loader("nupp.tools.test.deal")
 
 local function plan(names: {string}, cost: {[string]: number}, audited: {[string]: any}, requested: integer): {{string}}

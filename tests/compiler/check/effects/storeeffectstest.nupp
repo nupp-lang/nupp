@@ -1,8 +1,8 @@
 -- Where a function stores its parameters, as its callers and importers read it.
-import nupp.internal.loading
+import tests.helpers.byname
 local M = {}
 
-local loader: any = loading.image
+local loader: any = byname.load
 local testAssert = loader("assert")
 local functionfacts = loader("tests.helpers.functionfacts")
 local checked, positions = functionfacts.checked, functionfacts.positions

@@ -1,8 +1,8 @@
 import compiler.filepath
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
-local legacy: any = loading.image("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local libraries: any = loader("nupp.compiler.project.libraries")

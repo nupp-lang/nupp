@@ -2,7 +2,7 @@
 What the typed IR's record layouts cost on graphs (specs/design/planning/rewrite-core/portable-ir-layout.md):
 bytes, and the time and memory it takes to open a module, verify it and read all of it. One
 row for each layout, over the same functions.
-import nupp.internal.loading
+import tests.helpers.byname
 
     LIST=file-of-paths nupp run bench/typed-ir/layouts.nupp     # lowered programs, dumped
     nupp run bench/typed-ir/layouts.nupp                        # functions made here
@@ -12,7 +12,7 @@ string with bytes as \ddd, `y` and `z` true and false, and `t` a table with how 
 and other keys it has. TURNS is how often each is timed, 3 unless it is set, and the least
 time counts.
 ]]
-local loader: any = loading.image
+local loader: any = byname.load
 local admit: any = loader("nupp.core.ir.admit")
 local graphs: any = loader("nupp.core.ir.graph")
 local layout: any = loader("nupp.core.ir.layout")

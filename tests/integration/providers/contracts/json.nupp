@@ -1,5 +1,5 @@
 --[[
-import nupp.internal.loading
+import tests.helpers.byname
 Behavioral contract vectors for the `data.json` contract.
 
 The runtime contract loads this checked module only when its explicit `test` method
@@ -32,7 +32,7 @@ local function writerFor(provider: any): (any, any)
     end
 
     local nativeBufferName = "string." .. "buffer"
-    local loaded, nativeBuffer = pcall(loading.image, nativeBufferName)
+    local loaded, nativeBuffer = pcall(byname.load, nativeBufferName)
     if not loaded then
         error("writer must accept a portable output buffer: " .. tostring(writer), 0)
     end

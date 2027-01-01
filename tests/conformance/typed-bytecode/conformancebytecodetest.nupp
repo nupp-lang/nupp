@@ -4,7 +4,7 @@
 -- from the bytecode sources the core interpreter adds.
 import tests.helpers.conformance
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
 local TYPES = {pending = "edition-two-types", edition = 2}
 
@@ -178,7 +178,7 @@ end)
 conformance.case("typed-bytecode#verification-and-trust", "the loader verifies every image", function(): nil
     -- The format is internal to the `nupp` namespace, so the case reaches it
     -- by name when it runs.
-    local loader: any = loading.image
+    local loader: any = byname.load
     local words: any = loader("nupp.core.bytecode.words")
     local codesection: any = loader("nupp.core.bytecode.loader")
     local codes = words.opcodeTable()

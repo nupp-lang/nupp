@@ -3,11 +3,11 @@
 -- type-id table a program numbers them by, and the block the core reads
 -- them from (nupp.runtime.core.guestcatalog).
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
-local loader: any = loading.image
+local loader: any = byname.load
 local sections: any = loader("nupp.compiler.vm.typedsections")
 local typedrecords: any = loader("nupp.compiler.vm.typedrecords")
 local placement: any = loader("nupp.compiler.placement")

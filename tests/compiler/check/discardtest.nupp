@@ -1,7 +1,7 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
 -- discarded-result: a call statement whose callee does nothing but return the
 -- value the statement drops. The cases that matter are the ones it declines,

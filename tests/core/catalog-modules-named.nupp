@@ -5,7 +5,7 @@
 -- name, loaded once and cached as a static require of it is. Each answer
 -- that holds is a bit.
 import nupp.core.catalogmodulesgeometry
-import nupp.internal.loading
+import tests.helpers.byname
 
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.core.catalogmodulesgeometry"
 
@@ -31,7 +31,7 @@ check(catalogmodulesgeometry.scale(2) + catalogmodulesgeometry.unit + catalogmod
 
 local suffix = "geometry"
 local name = "nupp.core.catalogmodules" .. suffix
-local loaded: any = loading.image(name)
+local loaded: any = byname.load(name)
 local cached: any = _G.require("nupp.core.catalogmodulesgeometry")
 local dynamic: any = loaded.scale(3) + loaded.unit
 if loaded == cached then
@@ -39,7 +39,7 @@ if loaded == cached then
 end
 local missing = "nupp.core.absent"
 local found, reason = pcall(function(): any
-    return loading.image(missing)
+    return byname.load(missing)
 end)
 if not found and string.find(tostring(reason), "module 'nupp.core.absent' not found", 1, true) ~= nil then
     dynamic = dynamic + 10000

@@ -1,5 +1,5 @@
-import nupp.internal.loading
-local loader: any = loading.image
+import tests.helpers.byname
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.templatefixture")
 local testAssert = fixture.testAssert
 local exists = fixture.exists

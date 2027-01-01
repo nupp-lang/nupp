@@ -2,9 +2,9 @@
 -- storage over both providers, matching cleanup for a system arena and a
 -- limit, and a block that cannot close while a view of it is live.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local project: any = loader(
     "tests.helpers.contractproject"
 ).open(loader("tests.helpers.paths").absoluteTests .. "/fixtures/allocator-contract")

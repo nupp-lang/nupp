@@ -23,9 +23,9 @@
 -- (`NUPP_BUILTIN_FIXTURE`); a fixture's `hello` is also built with nothing
 -- registered and must be byte-identical, which is the strongest statement that an
 -- unreached builtin costs nothing.
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local json: any = loader("testjson")
 
 local fs: any = loader("nupp.compiler.fs")

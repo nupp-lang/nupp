@@ -4,11 +4,11 @@
 import tests.helpers.typedchunks
 
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
-local loader: any = loading.image
+local loader: any = byname.load
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 

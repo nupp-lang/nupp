@@ -2,9 +2,9 @@
 -- the calls it makes, so the order owners are released in is what is held.
 -- And what `functioncleanup` refuses of a checked owner.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local program: any = loader("tests.program")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("nupp.compiler.check")

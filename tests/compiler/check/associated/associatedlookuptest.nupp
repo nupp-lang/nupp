@@ -1,7 +1,7 @@
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 -- The one semantic answer about a projection.
 --
 -- Requirements carry identity because a name cannot tell "one contract reached

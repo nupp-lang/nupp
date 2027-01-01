@@ -4,9 +4,9 @@ a small function's values are, that every conformance program's types verify, an
 the verifier refuses a value read, or made, as a type it doesn't have.
 ]]
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local conformance: any = loader("tests.helpers.conformance")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")

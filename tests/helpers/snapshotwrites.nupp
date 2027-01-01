@@ -3,9 +3,9 @@ What snapshot cards say a program changed (nupp.runtime.provider.snapshotwrites)
 a suite. A module loaded as the suite runs never has the host call linked, so a chunk
 makes it here.
 ]]
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local reader: any = loader("nupp.runtime.provider.snapshotwrites")
 
 const MARK_OFF = 0

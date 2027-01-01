@@ -2,11 +2,11 @@
 -- and `WIDE`, constant pools and frame layout tables through their encoders
 -- and decoders.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
-local loader: any = loading.image
+local loader: any = byname.load
 local words: any = loader("nupp.core.bytecode.words")
 local pool: any = loader("nupp.core.bytecode.pool")
 local layout: any = loader("nupp.core.bytecode.layout")

@@ -6,9 +6,9 @@ import tests.helpers.conformance
 import tests.helpers.typedchunks
 
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 

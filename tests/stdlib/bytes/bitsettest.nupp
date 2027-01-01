@@ -6,11 +6,11 @@
 -- this compares against a naive set-of-positions oracle instead of asserting
 -- particular internals.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 
-local legacy: any = loading.image("tests.helpers.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local bitset: any = loader("bytes")
 local WORD_BITS = 32
 

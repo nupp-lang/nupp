@@ -6,9 +6,9 @@
 -- at the point where that forces a second padded block.
 import assert
 import nupp.digest.internal.sha256
-import nupp.internal.loading
+import tests.helpers.byname
 
-local data = loading.image("bytes").digest
+local data = byname.load("bytes").digest
 
 local M = {}
 

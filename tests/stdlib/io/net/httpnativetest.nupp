@@ -2,9 +2,9 @@
 -- HTTP/1.1 peer. This covers the two suspension-driver modes in addition to the
 -- provider's byte paths.
 import assert
-import nupp.internal.loading
+import tests.helpers.byname
 
-local loader: any = loading.image
+local loader: any = byname.load
 -- Files open through an untyped call: the suites hand them to dynamic
 -- callers, as Lua code does.
 local open: any = io.open

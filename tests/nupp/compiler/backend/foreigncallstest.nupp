@@ -3,12 +3,12 @@
 -- the platform this runs on. Clang also builds the functions to Windows' own, so
 -- that one runs on any arm64 machine.
 import nupp.compiler.backend.backend.{Options}
-import nupp.internal.loading
+import tests.helpers.byname
 
-local suite: any = (loading.image as any)("assert").suite
+local suite: any = (byname.load as any)("assert").suite
 -- The backend's modules come from the compiler running this, which holds them
 -- compiled. A static import would compile each from its source.
-local loader: any = loading.image
+local loader: any = byname.load
 local allocate: any = loader("nupp.compiler.backend.allocate")
 local arm: any = loader("nupp.compiler.backend.arm64.encode")
 local backends: any = loader("nupp.compiler.backend.list")
