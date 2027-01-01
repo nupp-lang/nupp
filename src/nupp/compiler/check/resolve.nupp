@@ -2145,7 +2145,7 @@ export function install(c: state.Checker): nil
                 retPack = compiler.types.pack(rets, retPack.tail, retPack.modes)
             end
             const equalities = typeequalities.resolve(c, syntaxfields.Tfunc.equalities(view, node))
-            if generics then
+            if declaredGenerics then
                 c.popScope()
             end
             local callable = compiler.types.func(
