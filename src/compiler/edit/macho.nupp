@@ -475,48 +475,6 @@ local function captureText(
     return native.resolve(target, parts, labels, patches, pc, {})
 end
 
--- Return element zero in x0/rax. A failed or empty result has length
--- zero, so skip the data pointer entirely and retain that zero instead.
-local function firstElement(arm: boolean, slot: integer, packed: boolean): string
-    local read = resumecode.stack(arm, slot + arrayabi.DATA, 0, true)
-    local length = arraycode.length(arm, slot, false, 0)
-    if arm then
-        read ..= word(packed and 0x39400000 or 0xf9400000)
-        return length .. word(0xb4000000 | ((1 + #read // 4) << 5)) .. read
-    end
-    read ..= packed and byte(0x0f, 0xb6, 0x00) or byte(0x48, 0x8b, 0x00)
-
-    return length .. byte(0x48, 0x85, 0xc0, 0x74, #read) .. read
-end
-
--- Compare the descriptor length before reading. Zero the entire report
--- first, including padding and stale bytes from a previous invocation.
-local function captureBytes(arm: boolean, slot: integer, at: integer, size: integer): string
-    local zero = arm and "" or byte(0x31, 0xc0)
-    local copy = resumecode.stack(arm, slot + arrayabi.DATA, 1, true)
-    for i = 0, size - 1, 8 do
-        zero ..= stackStore(arm, at + i, arm and 31 or 0)
-    end
-    for i = 0, size // 8 - 1 do
-        copy ..= arm and word(0xf9400020 | (i << 10)) or byte(0x48, 0x8b, 0x41, i * 8)
-        copy ..= stackStore(arm, at + i * 8, 0)
-    end
-    for i = size - size % 8, size - 1 do
-        copy ..= arm and words({
-            0x39400020 | (i << 10),
-            0x390003e0 | ((at + i) << 10)
-        }) or byte(0x8a, 0x41, i, 0x88, 0x84, 0x24) .. word(at + i)
-    end
-    assert(arm or #copy <= 127)
-    local check = arraycode.length(arm, slot, false, 0)
-    check ..= arm and words({
-        0xf100001f | (size << 10),
-        0x54000001 | ((1 + #copy // 4) << 5)
-    }) or byte(0x48, 0x83, 0xf8, size, 0x75, #copy)
-
-    return zero .. check .. copy
-end
-
 local function entry(
     target: native.Target,
     slots: native.Slots,
@@ -834,11 +792,11 @@ local function entry(
         -- with the other releases, even for a cleared but allocated array.
         if probe.arrayResult or probe.recordResult then
             local slot = scratch // 8 + frame.ARRAY_RESULT
-            code ..= firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
+            code ..= arraycode.firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
             code ..= stackStore(arm, row + REPORT_BYTES, 0)
             local width = probe.reportBytes and digestruntime.SIZE or probe.reportSize
             if width then
-                code ..= captureBytes(arm, slot, row + REPORT_BYTES + 8, width)
+                code ..= arraycode.captureBytes(arm, slot, row + REPORT_BYTES + 8, width)
             end
             code ..= arraycode.descriptor(arm, slot, false, a)
             code ..= native.jump(target, arrayabi.FREE - #code, true)

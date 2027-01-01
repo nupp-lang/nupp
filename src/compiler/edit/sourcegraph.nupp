@@ -1,9 +1,6 @@
 -- Scalar and array source to typed block arguments. Only scalar bindings
 -- assigned in the loop get header parameters. A branch joins distinct
 -- definitions once for each ordered pair of incoming values.
-import compiler.edit.budgetfactory
-import compiler.edit.cons
-import compiler.edit.indexfactory
 import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.arithmetic
@@ -489,31 +486,6 @@ export function lower(
         end
     end
 
-    local function join(s: Scope, left: Scope, right: Scope, a: integer, z: integer): nil
-        b.edges[a], b.edges[z] = #b.blocks, #b.blocks
-        local params: {integer} = {}
-        local index = indexfactory.new(budgetfactory.new(1024), false)
-        for _, key in ipairs(s.order) do
-            local x, y = assert(left.values[key]), assert(right.values[key])
-            if x == y then
-                s.values[key] = x
-            else
-                local id: integer? = nil
-                if index.budget.left >= 0 then
-                    id = cons.intern(index, 0, x, y, #b.types)
-                end
-                if id == nil or id == #b.types then
-                    local j = #params + 1
-                    local fresh = value(ir.I64)
-                    params[j], id = fresh, fresh
-                    g.arguments[a][j], g.arguments[z][j] = x, y
-                end
-                s.values[key] = id
-            end
-        end
-        open(params)
-    end
-
     local function checkWordWrapper(at: integer): nil
         local inputs = d.arrayMask == 3 and 2 or 1
         if not source.wordWrapper(d) or #arrays ~= inputs then
@@ -825,7 +797,7 @@ export function lower(
                         s.values[key] = assert(live.values[key])
                     end
                 else
-                    join(s, left, right, aEdge, jump())
+                    graphbuilder.join(g, d.source, at, s, left, right, aEdge, jump())
                 end
                 i = region.finish
             end

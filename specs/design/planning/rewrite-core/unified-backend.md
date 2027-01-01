@@ -2327,7 +2327,23 @@ those jobs itself.
 
 The two encoders and their three dependencies total 2,108 bytes on
 ARM64 and 2,374 bytes on x64. Adding the executable leaf brings the
-totals to 2,128 and 2,385 bytes. The editor and linker census now
+totals to 2,128 and 2,385 bytes. With one worker, refreshing the five
+functions in a fresh workspace took a median 30.9 ms for ARM64 and
+24.3 ms for x64 over five runs after warmup.
+
+| Time to encode a load | ARM64 | x64 under Rosetta |
+| --- | ---: | ---: |
+| Integer 7 | 35 ns | 49 ns |
+| Integer `0x123456789abcdef0` | 85 ns | 88 ns |
+
+These are medians of seven paired measurements on the MBP during
+other compiler work. Subtract the one-call launch from a 50,000-call
+launch and divide by 49,999. Each call sets up a frame, builds the
+byte buffer, reports the length and first byte, and releases storage.
+The timing measures the encoder. Executing the load itself is a
+different operation.
+
+The editor and linker census now
 accepts 50 of 110 module roots after capture, including seven roots
 with no machine code. It counts 117 distinct function variants. Only
 the keyword root compiles unchanged. The 680 named functions in the

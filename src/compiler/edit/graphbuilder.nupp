@@ -1,4 +1,8 @@
 -- Construct typed control graphs and place shared constants at entry.
+import compiler.edit.budgetfactory
+import compiler.edit.cons
+import compiler.edit.indexfactory
+import compiler.edit.lexicalscope
 import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
@@ -155,4 +159,41 @@ export function publishRecord(g: control.Graph, text: string, pending: integer, 
     b.numbers[#b.operations] = 1
     emit(b, text, pending, ir.RETURN, length, 0, assert(g.recordResult), at)
     b.numbers[#b.operations] = assert(g.recordSize)
+end
+
+-- Equal incoming pairs share one block parameter, even when different
+-- source locals name that pair. Exhaustion keeps the remaining pairs separate.
+export function join(
+    g: control.Graph,
+    text: string,
+    at: integer,
+    s: lexicalscope.Scope,
+    left: lexicalscope.Scope,
+    right: lexicalscope.Scope,
+    a: integer,
+    z: integer
+): nil
+    local b = g.body
+    b.edges[a], b.edges[z] = #b.blocks, #b.blocks
+    local params: {integer} = {}
+    local index = indexfactory.new(budgetfactory.new(1024), false)
+    for _, key in ipairs(s.order) do
+        local x, y = assert(left.values[key]), assert(right.values[key])
+        if x == y then
+            s.values[key] = x
+        else
+            local id: integer? = nil
+            if index.budget.left >= 0 then
+                id = cons.intern(index, 0, x, y, #b.types)
+            end
+            if id == nil or id == #b.types then
+                local j = #params + 1
+                local fresh = value(b, text, at, ir.I64)
+                params[j], id = fresh, fresh
+                g.arguments[a][j], g.arguments[z][j] = x, y
+            end
+            s.values[key] = id
+        end
+    end
+    open(g, text, at, params)
 end
