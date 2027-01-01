@@ -584,6 +584,7 @@ export function read(path: string): string
     elseif path == "compiler.edit.fieldwriter" then
         return buffers(text, true, "fields")
     elseif path == "compiler.edit.probe"
+        or path == "compiler.edit.wordmap"
         or path == "compiler.edit.valuewords"
         or path == "compiler.edit.valuepredicates"
         or path == "compiler.edit.setupdates"

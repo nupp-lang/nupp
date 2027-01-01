@@ -625,10 +625,11 @@ export function evaluateArrayPair(
     leaf: function(string, integer): integer,
     y: integer,
     z: integer,
-    w: integer?
+    w: integer?,
+    helpers: {[string]: Graph}?
 ): (integer, integer, integer)
     assert(control.arrayPair(g), "expected leading array and scalar arguments")
-    local value, site, _, second = interpret(g, 0, y, leaf, {data}, nil, z, w)
+    local value, site, _, second = interpret(g, 0, y, leaf, {data}, helpers, z, w)
     return value, second, site
 end
 
