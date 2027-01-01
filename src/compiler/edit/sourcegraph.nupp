@@ -88,7 +88,7 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function open(params: {integer}): nil
-        if #b.blocks >= 62 then
+        if #b.blocks >= control.BLOCKS then
             tokens.reject(d.source, at, "too many graph blocks")
         end
         b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
@@ -110,6 +110,9 @@ export function lower(d: source.Declaration): control.Graph
             result = value(kind == ir.COMPARE and ir.BOOL or ir.I64)
         end
         local i = #b.operations + 1
+        if i + #constants > control.OPERATIONS then
+            tokens.reject(d.source, position, "too many graph operations")
+        end
         b.operations[i] = {kind = kind, result = result, x = x, y = y}
         b.positions[i], b.names[i] = position, name
         b.blocks[#b.blocks].count += 1

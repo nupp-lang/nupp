@@ -269,14 +269,16 @@ end
 
 local function solve(g: control.Graph, entry: State, budget: workbudget.Budget): Facts
     local entries: {State} = {entry}
-    local pending: integer = 1
+    -- Keep source-order sweeps so a backedge is revisited next pass.
+    local pending: {[integer]: boolean} = {[1] = true}
+    local count = 1
     local b = g.body
     local facts: Facts = {entries = entries, removed = {}, safe = {}, exhausted = false, work = 0}
-    while pending ~= 0 do
+    while count > 0 do
         for id, block in ipairs(b.blocks) do
-            local mask = 1 << (id - 1)
-            if pending & mask ~= 0 then
-                pending = pending & ~mask
+            if pending[id] then
+                pending[id] = false
+                count -= 1
                 local s = copy(entries[id], g)
                 local last = block.first + block.count
                 for i = block.first + 1, last do
@@ -291,8 +293,9 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget):
                     if not prior then
                         entries[dest] = edge
                     end
-                    if not prior or merge(g, prior, edge, dest <= id) then
-                        pending = pending | (1 << (dest - 1))
+                    if (not prior or merge(g, prior, edge, dest <= id)) and not pending[dest] then
+                        pending[dest] = true
+                        count += 1
                     end
                 end
             end

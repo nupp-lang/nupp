@@ -1,0 +1,113 @@
+import compiler.edit.allocation
+import compiler.edit.coloring
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.locationcheck
+import compiler.edit.macho
+import compiler.edit.machine
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.sourcegraph
+import compiler.edit.valueset
+
+export const HELPER: string = [[export function weight(x: i64): i64
+    if x == 7 then return 14 end
+    return x
+end]]
+
+const COUNT: integer = 66
+
+local function program(): string
+    local lines: {string} = {"import helper", "export function run(x: i64): i64"}
+    for i = 1, COUNT do
+        lines[#lines + 1] = ("    local v%d = x ~ %d"):format(i, i)
+    end
+    lines[#lines + 1] = "    local total = helper.weight(x)"
+    for i = 1, COUNT do
+        lines[#lines + 1] = ("    total += v%d"):format(i)
+    end
+    lines[#lines + 1] = [[    local bias = 17
+    if x >= 0 then
+        bias = 23
+    end
+    return total + bias
+end]]
+
+    return table.concat(lines, "\n")
+end
+
+local function weight(x: integer): integer
+    return x == 7 and 14 or x
+end
+
+export function expected(x: integer): integer
+    local total = weight(x)
+    for i = 1, COUNT do
+        total += x ~ i
+    end
+
+    return total + (x >= 0 and 23 or 17)
+end
+
+export function fixture(target: native.Target): (string, string)
+    local declarations = modules.resolve("fixture", {fixture = program(), helper = HELPER})
+    local g = sourcegraph.lower(declarations[2])
+    local f = machine.select(g, target, control.verify(g, {["helper.weight"] = 1}))
+    local live: valueset.Set? = nil
+    for _, block in ipairs(f.blocks) do
+        for _, ins in ipairs(block) do
+            if machine.scalarCall(ins.kind) then
+                assert(live == nil)
+                live = ins.after
+            end
+        end
+    end
+    local across = assert(live)
+    local count: integer = 0
+    for v = 0, #g.body.types - 1 do
+        if valueset.has(across, v) and f.facts.literals[v] == nil then
+            count += 1
+        end
+    end
+    assert(count > 64)
+    local slots: native.Slots = {["helper.weight"] = macho.SLOT}
+
+    local function encode(p: allocation.Plan): string
+        assert(p.words > 64)
+        locationcheck.check(f, p)
+        local immediateOnEdge = false
+        for _, moves in ipairs(p.edges) do
+            for _, move in ipairs(moves) do
+                if move.src < machine.B then
+                    immediateOnEdge = true
+                end
+            end
+        end
+        assert(immediateOnEdge)
+
+        return encoding.encode(f, p, 2 * macho.SLOT, slots).code
+    end
+
+    local whole = allocation.allocate(f, 4)
+    local preserved = false
+    for v, color in pairs(assert(whole.homes)) do
+        if color >= coloring.PRESERVED and valueset.has(across, v) then
+            preserved = true
+        end
+    end
+    assert(preserved and whole.saved > 0)
+    for _, x in ipairs({7, -3}) do
+        local n, site = control.evaluate(g, x, 0, function(name: string, arg: integer): integer
+            assert(name == "helper.weight")
+            return weight(arg)
+        end)
+        assert(n == expected(x) and site == 0)
+    end
+
+    return encode(allocation.allocate(f)), encode(whole)
+end
+
+export function spills(): nil
+    fixture("arm64")
+    fixture("x86_64")
+end

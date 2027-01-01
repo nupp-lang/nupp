@@ -48,6 +48,10 @@ compiler.edit.task readWeak
 compiler.edit.typesyntax builtin
 compiler.edit.utf8encode pack
 compiler.edit.utf8scan invalidOffset
+compiler.edit.valueset disjoint
+compiler.edit.valueset equal
+compiler.edit.valueset has
+compiler.edit.valueset isEmpty
 compiler.edit.workbudget consume grows 1
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm

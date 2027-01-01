@@ -1,0 +1,144 @@
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+import compiler.edit.valueset
+import tests.compiler.ir.boundscheck
+
+export const INPUT = "ABCDEFGH"
+
+local function program(bias: integer): string
+    local lines = {"export function read(text: Span<u8>, at: i64): i64", "local total = at"}
+    for n = 1, 38 do
+        lines[#lines + 1] = ("if at < %d then total = total ~ %d else total = total ~ %d end"):format(n, n, n + 1)
+    end
+    lines[#lines + 1] = "local saved = total + " .. tostring(bias)
+    lines[
+        #lines + 1
+    ] = [[if at == 0 then total = total ~ 64 else total = total ~ 128 end
+local index = at + 0
+local first = i64(text[index])
+local again = i64(text[index])
+return saved + total + first + again
+end]]
+
+    return table.concat(lines, "\n")
+end
+
+-- Before the last branch the XORs leave 39 at index zero and 41 at seven.
+export function expected(at: integer, bias: integer): integer
+    if at == 0 then
+        return 39 + bias + 103 + 2 * 65
+    end
+    assert(at == 7)
+
+    return 41 + bias + 169 + 2 * 72
+end
+
+local function site(text: string): integer
+    return (assert(text:find("[index]", 1, true)))
+end
+
+local function dominance(g: control.Graph): nil
+    local b = g.body
+    local live = control.verify(g, {})
+    local join = #b.blocks
+    assert(join == 118 and #b.types > 192 and #b.operations > 128)
+    local split = b.blocks[join - 3]
+    local saved = b.operations[split.first + split.count - 2].result
+    assert(saved >= 192 and valueset.has(live.outgoing[join - 3], saved))
+    assert(valueset.has(live.incoming[join], saved) and g.parameters[join][1] > saved)
+
+    -- A definition confined to one arm cannot replace the joined value.
+    local arm = b.operations[b.blocks[join - 2].first + 1].result
+    local ret = b.operations[#b.operations]
+    local original = ret.x
+    assert(arm > saved)
+    ret.x = arm
+    local ok, reason = pcall(control.verify, g, {})
+    assert(not ok and tostring(reason):find("does not dominate", 1, true))
+    ret.x = original
+    control.verify(g, {})
+end
+
+local function noLeaf(name: string, _: integer): integer
+    error(name)
+end
+
+local function evaluate(bias: integer): nil
+    local text = program(bias)
+    local g = sourcegraph.lower(source.parse(text)[1])
+    dominance(g)
+    local proof = bounds.analyze(g, 8192)
+    assert(not proof.exhausted)
+    boundscheck.check(g, proof)
+    local checks: {integer} = {}
+    for i, op in ipairs(g.body.operations) do
+        if op.kind == flow.BOUNDS then
+            assert(op.x > 192)
+            checks[#checks + 1] = i
+        end
+    end
+    assert(#checks == 2 and not proof.removed[checks[1]] and proof.removed[checks[2]])
+    local data: {integer} = {}
+    for i = 1, #INPUT do
+        data[i] = assert(INPUT:byte(i))
+    end
+    for _, variant in ipairs({g, bounds.reduce(g, proof)}) do
+        control.verify(variant, {})
+        for _, at in ipairs({0, 7, -1, #INPUT}) do
+            local result, failure = control.evaluate(variant, 0, 0, noLeaf, {data}, nil, at)
+            if at < 0 or at >= #INPUT then
+                assert(result == 0 and failure == site(text))
+            else
+                assert(result == expected(at, bias) and failure == 0)
+            end
+        end
+    end
+end
+
+local function limit(): nil
+    local function lower(n: integer): control.Graph
+        local text = "export function chain(x: i64): i64 local v: i64 = x\n" .. ("v = v ~ 1\n"):rep(n) .. "return v end"
+        return sourcegraph.lower(source.parse(text)[1])
+    end
+
+    -- Input, one shared literal, and one definition per assignment.
+    local g = lower(254)
+    assert(#g.body.types == 256)
+    control.verify(g, {})
+    local ok, reason = pcall(lower, 255)
+    assert(not ok and tostring(reason):find("too many graph values", 1, true), tostring(reason))
+end
+
+export function fixture(target: native.Target): ({session.Revision}, {integer})
+    local cache = store.new()
+    local revisions: {session.Revision}, sites: {integer} = {}, {}
+    local previous: session.Revision? = nil
+    for i, bias in ipairs({7, 77}) do
+        local text = program(bias)
+        local revision = session.compile(text, target, cache, previous, true)
+        local at = site(text)
+        assert(session.failure(revision, "read", at):find("array index out of bounds", 1, true))
+        if previous then
+            local fresh = session.compile(text, target, store.new(), nil, true)
+            assert(#revision.changed == 1 and revision.entries[1].code == fresh.entries[1].code)
+            assert(previous.entries[1].code ~= revision.entries[1].code and at == sites[1] + 1)
+        end
+        revisions[i], sites[i], previous = revision, at, revision
+    end
+
+    return revisions, sites
+end
+
+export function run(): nil
+    limit()
+    evaluate(7)
+    evaluate(77)
+    fixture("arm64")
+    fixture("x86_64")
+end
