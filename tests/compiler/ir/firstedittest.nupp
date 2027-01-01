@@ -24,6 +24,7 @@ import tests.compiler.ir.recordclients
 import tests.compiler.ir.recordarrays
 import tests.compiler.ir.fieldindexes
 import tests.compiler.ir.recordmaps
+import tests.compiler.ir.mapfields
 import tests.compiler.ir.fiveinputs
 import tests.compiler.ir.digestcases
 import tests.compiler.ir.indexclients
@@ -1270,6 +1271,7 @@ M.ownedRecordClients = recordclients.adoption
 M.borrowedRecordArrays = recordarrays.adoption
 M.fieldIndexes = fieldindexes.adoption
 M.borrowedRecordMaps = recordmaps.adoption
+M.mapFields = mapfields.adoption
 M.fiveInputs = fiveinputs.adoption
 M.managedIndex = indexclients.adoption
 M.binaryDigest = digestcases.adoption

@@ -177,6 +177,9 @@ local function bind(
             return t.text
         end
         local root = nametext.prefix(t.text) or ""
+        if locals[root] == "missingMapValue" then
+            tokens.reject(d.source, t.at, "cannot use a map value on the missing edge")
+        end
         if locals[root] == "ownedRecord" then
             if locals[t.text] ~= "ownedField" then
                 tokens.reject(d.source, t.at, "expected a declared owned record field")
@@ -320,7 +323,12 @@ local function bind(
         if action and action.wordPair then
             local first = action.args[1]
             local input = not first.left.index and not first.left.widenByte and statements.arrayName(first)
-            if not input or not array(input) or bytes[input] or d.byteSpan and input == d.parameters[1] then
+            local field = action.mapHelper and input and recordFields and recordFields[input]
+            if not input
+                or not (field and field.map or array(input))
+                or bytes[input]
+                or d.byteSpan and input == d.parameters[1]
+            then
                 tokens.reject(d.source, first.left.at, "expected an Array<i64> argument for a word pair call")
             end
             if action.mapHelper then
@@ -465,6 +473,10 @@ local function bind(
                 action.region = statements.bindRegion(region, test, resolve)
                 bindRange(i + 1, region.alternate)
                 bindRange(region.alternate, region.finish)
+                -- The present edge returned. The other edge has no i64 payload.
+                if action.mapHit then
+                    locals[action.mapHit] = "missingMapValue"
+                end
                 i = region.finish
             else
                 if recordWidths and action.kind == "yield" then
