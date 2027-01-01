@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import compiler.edit.link
 import compiler.edit.macho
@@ -38,10 +39,14 @@ export function run(target: native.Target): nil
 
     for _, invalid in ipairs(mapinputs.forged()) do
         local probe: macho.Probe = {name = mapinputs.LOOKUP, x = 0, y = 4, wordMap = invalid, mode = "finish"}
-        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+        assert.raises(function()
+            link.update(path .. "_invalid", revision, {probe}, nil)
+        end)
     end
     local raw: macho.Probe = {name = mapinputs.LOOKUP, x = 0, y = 4, xs = data, mode = "finish"}
-    assert(not pcall(link.update, path .. "_invalid", revision, {raw}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {raw}, nil)
+    end)
     workspace.close(work)
 end
 

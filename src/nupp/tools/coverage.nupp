@@ -6,13 +6,14 @@ hot path. It reads the coverage build state and the one shard the built-in
 runner wrote, turns them into one aggregate model, then writes JSON, LCOV, and
 HTML from that model.
 ]]
-import serde.json
+import compiler.filepath
+import nupp.serde.internal.json.values
 import nupp.compiler.fs
 import nupp.tools.build.cache
 import nupp.tools.doc.internal.highlight
 import nupp.tools.cli.report
 
-local readFile, writeFile, normalize = fs.readFile, fs.writeFile, fs.normalize
+local readFile, writeFile, normalize = fs.readFile, fs.writeFile, filepath.normalize
 
 local function percent(covered, total)
     if total == 0 then
@@ -79,11 +80,10 @@ local function readShard(path)
     if not source then
         return nil, err
     end
-    local decoder = json
     -- A hit count is a whole number of executions, so a shard offering `NaN` for one is
     -- damaged rather than unusual, and the guard below already names a damaged shard.
-    local ok, value = pcall(decoder.decodevalue, source, decoder.NULL)
-    if not ok or type(value) ~= "table" or type(value.hits) ~= "table" then
+    local value, invalid = values.decodevalue(source, values.NULL)
+    if invalid ~= nil or type(value) ~= "table" or type(value.hits) ~= "table" then
         return nil, "invalid coverage shard " .. path
     end
 
@@ -587,7 +587,7 @@ export function read(path: string): (string?, any, string?)
     if not text then
         return nil, nil, "cannot read coverage report " .. path .. ": " .. tostring(readErr)
     end
-    local value, decodeErr = json.decodevalue(text as string)
+    local value, decodeErr = values.decodevalue(text as string)
     if type(value) ~= "table" then
         return nil, nil, path .. " is not a coverage report: " .. tostring(decodeErr or "not a JSON object")
     end

@@ -1,6 +1,6 @@
+import assert
 -- A source process returns its suspension buffer. The host saves only
 -- logical values, reopens the file and materializes the destination ABI.
-import compiler.edit.seedpad
 import compiler.edit.packedfields
 import compiler.edit.ir
 import compiler.edit.link
@@ -83,6 +83,10 @@ local function compile(target: native.Target, reverse: boolean, sample: integer,
         checked = {"run", "step"},
         selected = {"run", "step"},
         layoutChanged = true,
+        parseMs = 0,
+        keyMs = 0,
+        lowerMs = 0,
+        proofMs = 0,
         optimizeMs = 0,
         encodeMs = elapsed
     }
@@ -125,7 +129,9 @@ local function transfer(a: Artifact, b: Artifact, buffer: string, name: string):
     local ticket: recovery.Ticket = {bytes = link.read(path), consumed = false}
     local input = recovery.restore(b.layout, b.child, ticket)
     assert(recovery.save(b.layout, b.child, input) == data and ticket.consumed)
-    assert(not pcall(recovery.restore, b.layout, b.child, ticket))
+    assert.raises(function()
+        recovery.restore(b.layout, b.child, ticket)
+    end)
     print("file", a.target, b.target, name, a.reverse, b.reverse, #data, read(input, recovery.POINT))
 
     return input
@@ -206,7 +212,7 @@ local function patched(base: Artifact, edited: Artifact, input: string, resume: 
     assert(exe.written > 0 and exe.written < #change.entries * macho.SLOT)
     for i, entry in ipairs(change.entries) do
         local at = exe.start + i * macho.SLOT
-        assert(exe.contents:sub(at + 1, at + macho.SLOT) == seedpad.pad(entry.code, macho.SLOT))
+        assert(exe.contents:sub(at + 1, at + macho.SLOT) == entry.code .. string.rep("\0", macho.SLOT - #entry.code))
     end
     print("patch", base.target, #change.changed, exe.written)
     local output = launch(path)
@@ -264,18 +270,29 @@ local function replay(a: Artifact, b: Artifact): nil
     end
 
     local later = capture(nested)
-    local ok, why = pcall(recovery.restore, changed.layout, changed.child, later)
-    assert(not ok and tostring(why):find("wrong function revision", 1, true) and not later.consumed)
-    local accepted, reason = pcall(migrate, later)
-    assert(not accepted and tostring(reason):find("child already invoked", 1, true) and not later.consumed)
+    local why = assert.raises(function()
+        recovery.restore(changed.layout, changed.child, later)
+    end)
+    assert(tostring(why):find("wrong function revision", 1, true) and not later.consumed)
+    local reason = assert.raises(function()
+        migrate(later)
+    end)
+    assert(tostring(reason):find("child already invoked", 1, true) and not later.consumed)
     local input = recovery.restore(compatible.layout, compatible.child, later)
     verify(patched(b, compatible, input, true), task.DONE, -2, 6, 0, -1)
-    assert(not pcall(recovery.restore, compatible.layout, compatible.child, later))
+    assert.raises(function()
+        recovery.restore(compatible.layout, compatible.child, later)
+    end)
 
     local earlier = capture(first)
-    assert(not pcall(recovery.restore, changed.layout, changed.child, earlier) and not earlier.consumed)
+    assert.raises(function()
+        recovery.restore(changed.layout, changed.child, earlier)
+    end)
+    assert(not earlier.consumed)
     local migrated = migrate(earlier)
-    assert(not pcall(migrate, earlier))
+    assert.raises(function()
+        migrate(earlier)
+    end)
     local repeated = patched(compatible, changed, migrated, false)
     assert(not publishOnce(path, repeated) and link.read(path) == recorded)
     local nextTrip = patched(compatible, changed, repeated, false)

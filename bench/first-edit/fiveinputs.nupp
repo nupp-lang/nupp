@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import compiler.edit.link
 import compiler.edit.macho
@@ -57,7 +58,9 @@ local function run(target: native.Target): nil
     link.verify(failure)
     arrayprobes.launch(failure.path, arrayprobes.record(0, task.OVERFLOW, site))
     overflow.fifth = nil
-    assert(not pcall(link.update, path .. "_invalid", revision, {overflow}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {overflow}, nil)
+    end)
     workspace.close(work)
 end
 

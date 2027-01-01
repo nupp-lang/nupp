@@ -1,0 +1,64 @@
+import bench.realmodules
+import compiler.edit.arrayabi
+import compiler.edit.arrayruntime
+import compiler.edit.evaluator
+import compiler.edit.native
+import compiler.edit.storage
+import tests.compiler.ir.instructiongraphs
+import tests.compiler.ir.pushcases
+import tests.compiler.ir.releasecases
+
+export const ROOT = "compiler.edit.arrayruntime"
+
+-- Reconstruct the original slots from the frozen push and release cases.
+export function expected(target: native.Target, count: integer): string
+    local words, bytes_, release = "", "", ""
+    for _, case in ipairs(pushcases.cases()) do
+        if case.target == target then
+            if case.packed == 0 then
+                words = case.bytes_
+            else
+                bytes_ = case.bytes_
+            end
+        end
+    end
+    for _, case in ipairs(releasecases.cases()) do
+        if case.target == target and case.count == count then
+            release = case.bytes_
+        end
+    end
+    assert(#words > 0 and #bytes_ > 0 and #release > 0)
+    local jump = target == "arm64" and string.char(0, 0, 0, 0x14) or string.char(0xe9, 0, 0, 0, 0)
+
+    return words .. string.rep(
+        "\0",
+        256 - #words
+    ) .. bytes_ .. string.rep(
+        "\0",
+        248 - #bytes_
+    ) .. jump .. string.rep("\0", 8 - #jump) .. release .. string.rep("\0", 512 - #release)
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local graphs = instructiongraphs.lower(ROOT, realmodules.capture(ROOT))
+    for _, case in ipairs(releasecases.cases()) do
+        local arm = case.target == "arm64"
+        local name = ROOT .. (arm and ".arm" or ".x64")
+        local prefix = assert(graphs[name])
+        local free = assert(graphs[name .. "Release"])
+        local data = expected(case.target, case.count)
+        local direct = arm and arrayruntime.arm(case.count) or arrayruntime.x64(case.count)
+        assert(#data == -arrayabi.PUSH and direct == data)
+        local output, site = evaluator.evaluateArray(prefix, case.count, 0, unexpected, nil, graphs)
+        assert(site == 0 and storage.pack(output) == data)
+        local f, fSite = evaluator.evaluate(free, case.count, 0, unexpected, nil, graphs)
+        assert(fSite == 0 and f == 512 + case.relocation)
+        local invalid = case.count == 0 and -1 or 2
+        local empty, failure = evaluator.evaluateArray(prefix, invalid, 0, unexpected, nil, graphs)
+        assert(failure > 0 and #empty == 0)
+    end
+end

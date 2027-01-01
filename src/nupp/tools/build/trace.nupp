@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.compiler.fs
 import serde.json
 import nupp.compiler.hostpid
@@ -19,7 +20,7 @@ export function event(kind: string, fields: any): nil
         fields.timeMs = wallclock.now()
         fields.case = os.getenv("NUPP_BUILD_TRACE_CASE")
         local line = json.encodevalue(fields)
-        local file = io.open(fs.join(directory as string, tostring(pid) .. ".jsonl"), "ab")
+        local file = io.open(filepath.join(directory as string, tostring(pid) .. ".jsonl"), "ab")
         if file ~= nil then
             file:write(line, "\n")
             file:close()
@@ -43,7 +44,7 @@ end
 -- Snapshots stay local to the runner. The CI artifact carries only the names
 -- of inputs that changed. Separate files let repeated lookups share large maps.
 export function snapshot(id: string, value: any): nil
-    local path = fs.join(directory as string, id .. ".json")
+    local path = filepath.join(directory as string, id .. ".json")
     if not fs.exists(path) then
         fs.writeFile(path, json.encodevalue(value))
     end

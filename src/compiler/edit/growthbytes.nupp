@@ -1,0 +1,235 @@
+-- Shared Darwin array growth. The push slots call the same tail jump
+-- to realloc. Moving the call changes its displacement on both targets.
+import compiler.edit.arrayabi
+import compiler.edit.branches
+import compiler.edit.fieldwriter
+import compiler.edit.storage
+import compiler.edit.x64writer
+
+const instruction = x64writer.instruction
+
+const word = fieldwriter.append
+
+local function distance(packed: integer, offset: integer): integer
+    local start = arrayabi.PUSH
+    if packed == 1 then
+        start = arrayabi.PUSH_BYTE
+    end
+
+    return arrayabi.REALLOC - start - offset
+end
+
+-- The descriptor is in x0, the new value in x1 and the task frame in x2.
+local function armReserve(output: {integer}, packed: integer): integer
+    local scale: integer = 0xd37df121
+    if packed == 1 then
+        scale = 0xaa0903e1
+    end
+
+    -- Skip allocation if capacity remains and reject the maximum length.
+    local _length = word(output, 0xa9402408)
+    local _compare = word(output, 0xeb09011f)
+    local _fast = word(output, 0x540004a3)
+    local _limit = word(output, 0x92fe000a)
+    local _check = word(output, 0xeb0a011f)
+    local _reject = word(output, 0x54000502)
+
+    -- Clamp twice the length to the range from four to MAX_LENGTH.
+    local _double = word(output, 0xd37ff909)
+    local _exceeds = word(output, 0xeb0a013f)
+    local _saturate = word(output, 0x9a8a3129)
+    local _minimum = word(output, 0xd280008a)
+    local _small = word(output, 0xf100113f)
+    local _clamp = word(output, 0x9a8a2129)
+
+    -- Save registers and pass a null pointer for the inline buffer.
+    local _save = word(output, 0xa9bd7bfd)
+    local _frame = word(output, 0x910003fd)
+    local _args = word(output, 0xa90107e0)
+    local _task = word(output, 0xa90227e2)
+    local _scale = word(output, scale)
+    local _heap = word(output, 0xa9412c0a)
+    local _test = word(output, 0xf100017f)
+    local _select = word(output, 0x9a9f1140)
+
+    return #output
+end
+
+local function armCommit(output: {integer}, packed: integer): integer
+    local load: integer = 0xf86c796d
+    local store: integer = 0xf82c794d
+    local append: integer = 0xf8287921
+    if packed == 1 then
+        load = 0x386c696d
+        store = 0x382c694d
+        append = 0x38286921
+    end
+
+    -- Restore the descriptor before testing the allocation result.
+    local _allocated = word(output, 0xaa0003ea)
+    local _restoreTask = word(output, 0xa94227e2)
+    local _restoreArgs = word(output, 0xa94107e0)
+    local _restoreFrame = word(output, 0xa8c37bfd)
+    local _failed = word(output, 0xb400028a)
+
+    -- Only a nonempty inline buffer needs copying.
+    local _used = word(output, 0xf9400008)
+    local _flag = word(output, 0xf9400c0b)
+    local _grown = word(output, 0xb500010b)
+    local _empty = word(output, 0xb40000e8)
+    local _original = word(output, 0xf940080b)
+    local _cursor = word(output, 0xaa0803ec)
+    local _decrement = word(output, 0xd100058c)
+    local _load = word(output, load)
+    local _store = word(output, store)
+    local _again = word(output, 0xb5ffffac)
+
+    -- Commit the new capacity and pointer before setting the heap flag.
+    local _mark = word(output, 0xd280002b)
+    local _capacity = word(output, 0xa900a809)
+    local _owned = word(output, 0xf9000c0b)
+
+    -- Store the new element before publishing the length.
+    local _result = word(output, 0xf9400809)
+    local _append = word(output, append)
+    local _increment = word(output, 0x91000508)
+    local _commit = word(output, 0xf9000008)
+    local _success = word(output, 0xd2800020)
+    local _done = word(output, 0xd65f03c0)
+    local _failure = word(output, 0xd2800000)
+    local _exit = word(output, 0xd65f03c0)
+
+    return #output
+end
+
+export function appendArm(output: {integer}, packed: integer): integer
+    local start = #output
+    assert(packed >= 0)
+    assert(packed <= 1)
+    local endAt = armReserve(output, packed)
+    local offset = endAt - start
+    local delta = distance(packed, offset)
+    local call = branches.armTransfer(delta, 1)
+    local _call = word(output, call)
+    local _ = armCommit(output, packed)
+
+    return #output
+end
+
+export function arm(packed: integer): string
+    local output: {integer} = {}
+    local _ = appendArm(output, packed)
+
+    return storage.pack(output)
+end
+
+-- System V passes the descriptor in rdi and the value in rsi. The five
+-- pushes align the stack for realloc and preserve the task frame in rdx.
+local function x64Reserve(output: {integer}, packed: integer): integer
+    local scale: integer = 0x4a8d34cd00000000
+    if packed == 1 then
+        scale = 0x4a8d340d00000000
+    end
+
+    -- Skip allocation if capacity remains and reject the maximum length.
+    local _length = instruction(output, 0x4c8b07)
+    local _compare = instruction(output, 0x4c3b4708)
+    local _fast = instruction(output, 0x0f828c000000)
+    local _limit = instruction(output, 0x49ba)
+    local _low = word(output, 0xffffffff)
+    local _high = word(output, 0x0fffffff)
+    local _check = instruction(output, 0x4d39d0)
+    local _reject = instruction(output, 0x0f838a000000)
+
+    -- Clamp twice the length to the range from four to MAX_LENGTH.
+    local _double = instruction(output, 0x4f8d0c00)
+    local _exceeds = instruction(output, 0x4d39d1)
+    local _saturate = instruction(output, 0x4d0f43ca)
+    local _minimum = instruction(output, 0xb804000000)
+    local _small = instruction(output, 0x4939c1)
+    local _clamp = instruction(output, 0x4c0f42c8)
+
+    -- Save registers and pass a null pointer for the inline buffer.
+    local _saveFrame = instruction(output, 0x52)
+    local _savePointer = instruction(output, 0x57)
+    local _saveItem = instruction(output, 0x56)
+    local _saveCapacity = instruction(output, 0x4151)
+    local _saveLength = instruction(output, 0x4150)
+    local _scale = instruction(output, scale)
+    local _zero = instruction(output, 0x31c0)
+    local _heap = instruction(output, 0x48837f1800)
+    local _select = instruction(output, 0x480f454710)
+    local _pointer = instruction(output, 0x4889c7)
+
+    return #output
+end
+
+local function x64Commit(output: {integer}, packed: integer): integer
+    local load: integer = 0x4d8b1cca
+    local store: integer = 0x4c891cc8
+    local append: integer = 0x4b8934c1
+    if packed == 1 then
+        load = 0x458a1c0a
+        store = 0x44881c08
+        append = 0x43883401
+    end
+
+    -- Restore the descriptor before testing the allocation result.
+    local _popLength = instruction(output, 0x4158)
+    local _popCapacity = instruction(output, 0x4159)
+    local _popItem = instruction(output, 0x5e)
+    local _popPointer = instruction(output, 0x5f)
+    local _popFrame = instruction(output, 0x5a)
+    local _test = instruction(output, 0x4885c0)
+    local _failed = instruction(output, 0x7444)
+
+    -- Only a nonempty inline buffer needs copying.
+    local _flag = instruction(output, 0x48837f1800)
+    local _grown = instruction(output, 0x751c)
+    local _used = instruction(output, 0x4d85c0)
+    local _empty = instruction(output, 0x7417)
+    local _original = instruction(output, 0x4c8b5710)
+    local _cursor = instruction(output, 0x4c89c1)
+    local _decrement = instruction(output, 0x48ffc9)
+    local _load = instruction(output, load)
+    local _store = instruction(output, store)
+    local _remaining = instruction(output, 0x4885c9)
+    local _again = instruction(output, 0x75f0)
+
+    -- Commit the new capacity, pointer and heap flag.
+    local _capacity = instruction(output, 0x4c894f08)
+    local _owned = instruction(output, 0x48894710)
+    local _mark = instruction(output, 0x48c7471801000000)
+
+    -- Store the element and increment length. Failure returns zero.
+    local _result = instruction(output, 0x4c8b4f10)
+    local _append = instruction(output, append)
+    local _increment = instruction(output, 0x48ff07)
+    local _success = instruction(output, 0xb801000000)
+    local _done = instruction(output, 0xc3)
+    local _failure = instruction(output, 0x31c0)
+    local _exit = instruction(output, 0xc3)
+
+    return #output
+end
+
+export function appendX64(output: {integer}, packed: integer): integer
+    local start = #output
+    assert(packed >= 0)
+    assert(packed <= 1)
+    local endAt = x64Reserve(output, packed)
+    local offset = endAt - start
+    local delta = distance(packed, offset)
+    local call = branches.x64Transfer(delta, 1)
+    local _call = x64writer.transfer(output, call)
+    local _ = x64Commit(output, packed)
+
+    return #output
+end
+
+export function x64(packed: integer): string
+    local output: {integer} = {}
+    local _ = appendX64(output, packed)
+
+    return storage.pack(output)
+end

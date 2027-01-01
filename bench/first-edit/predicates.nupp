@@ -1,3 +1,4 @@
+import assert
 -- Execute the migrated compiler predicates through each native leaf ABI.
 import bench.arrayprobes
 import bench.realmodules
@@ -17,8 +18,10 @@ const MAX = math.maxinteger
 const MIN = math.mininteger
 
 local function rejects(path: string, r: session.Revision, probe: macho.Probe, message: string): nil
-    local ok, err = pcall(link.update, path, r, {probe}, nil)
-    assert(not ok and tostring(err):find(message, 1, true), tostring(err))
+    local err = assert.raises(function()
+        link.update(path, r, {probe}, nil)
+    end)
+    assert(tostring(err):find(message, 1, true), tostring(err))
 end
 
 local function checkRange(target: native.Target): nil

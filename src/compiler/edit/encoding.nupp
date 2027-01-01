@@ -1,8 +1,10 @@
 -- Emit the checked block plan. A and B are x0/x1 or rax/rsi. The
 -- incoming frame pointer is x2 or rdx and is private to the encoder.
+import compiler.edit.transfers
 import compiler.edit.budgetfactory
 import compiler.edit.allocation
 import compiler.edit.armfields
+import compiler.edit.graphinputs
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.packedfields
@@ -20,7 +22,8 @@ import compiler.edit.frame
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.native
-import compiler.edit.task
+import compiler.edit.taskabi
+import compiler.edit.textrecord
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 import compiler.edit.valuepredicates
@@ -35,10 +38,6 @@ const FAILURE = -100
 const FAILURE_SITE = -2000
 -- Keep up to 1024 local failure labels clear of routed callee sites.
 const CALLEE_SITE = -4096
-const PUSH_ENTRY = "$array.push"
-const PUSH_BYTE_ENTRY = "$array.pushByte"
-const FREE_ENTRY = "$array.free"
-const REALLOC_ENTRY = "$array.realloc"
 const ARM_PAIR_SLOTS = 64
 const FRAME_LIMIT = 4096
 const MOVE_KEY_BIAS = control.VALUES + 3
@@ -257,7 +256,8 @@ end
 
 local function borrowed(f: machine.Function, owner: integer): boolean
     local params = f.graph.arrayParams
-    return params ~= nil and params[owner] ~= nil
+    local views = f.graph.fieldViews
+    return params ~= nil and params[owner] ~= nil or views ~= nil and views[owner] ~= nil
 end
 
 local function localRecord(f: machine.Function, owner: integer): boolean
@@ -308,6 +308,16 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     elseif ins.kind == flow.LENGTH then
         return arraycode.length(arm, slot, fromArgument, register(arm, step.dst))
     elseif ins.kind == flow.LIST then
+        local parent = ins.viewParent
+        if parent then
+            local scratch = arm and 9 or 1
+            return stack(
+                arm,
+                p.arrays[parent] + arrayabi.DATA,
+                scratch,
+                true
+            ) .. recordWord(arm, true, scratch, scratch, assert(ins.field) - 1) .. stack(arm, slot, scratch, false)
+        end
         if localRecord(f, ins.owner) then
             return ""
         end
@@ -366,7 +376,7 @@ end
 
 export function minimum(f: machine.Function, p: allocation.Plan): integer
     assert(not p.homes)
-    if f.graph.digest then
+    if f.graph.digest or f.graph.fileRead or f.graph.textField then
         return f.target == "arm64" and 4 or 5
     end
     local arm = f.target == "arm64"
@@ -492,15 +502,27 @@ export function encode(
     p: allocation.Plan,
     base: integer,
     slots: native.Slots,
-    distancesByName: native.Slots?
+    distancesByName: native.Slots?,
+    template: boolean?
 ): native.Fragment
     local arm = f.target == "arm64"
-    if f.graph.digest then
+    local fixups = transfers.new(arm, template)
+    if f.graph.textField then
+        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_RECORD)
+        return textrecord.encode(f.target, base, f.graph.textField, flow.site(f.graph.body, 2), fixups)
+    end
+    if f.graph.digest or f.graph.fileRead then
         -- The verifier proves a single tail transfer with the incoming
         -- span and task frame unchanged. No frame or spills survive it.
-        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.DIGEST)
-        local jump = native.jump(f.target, arrayabi.DIGEST - base, false)
-        return {code = jump, nodes = 1, tests = 0, comparisons = 0, branches = 1, exhausted = false}
+        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.SPAN_PROVIDER)
+        local symbol = f.graph.digest and transfers.DIGEST or transfers.FILE_READ
+        local jump = native.branchSpace(arm, true)
+        if fixups then
+            transfers.add(fixups, 0, symbol, false)
+        else
+            jump = native.jump(f.target, assert(transfers.runtime[symbol]) - base, false)
+        end
+        return {code = jump, fixups = fixups, nodes = 1, tests = 0, comparisons = 0, branches = 1, exhausted = false}
     end
     local enter, leave = stackFrame(arm, p.bytes, f.facts.calls, f.graph.body.arity > 0)
     local saved: integer = 1
@@ -573,14 +595,16 @@ export function encode(
                 put(stack(arm, slot + arrayabi.DATA, arm and 0 or 7, true))
             end
             return
-        elseif ins.kind == flow.SPAN_WRITE then
-            local output = assert(ins.secondOwner)
+        elseif ins.kind == flow.SPAN_WRITE or ins.kind == flow.SPAN_WORD_PRODUCER then
+            local output = ins.kind == flow.SPAN_WRITE and assert(ins.secondOwner) or assert(ins.thirdOwner)
             put(arraycode.descriptor(arm, p.arrays[output], borrowed(f, output), arm and 3 or 1))
             if input == 1 then
-                put(moveRegister(arm, register(arm, step.left), arm and 1 or 6))
+                local length = ins.kind == flow.SPAN_WRITE and step.left or step.right
+                put(moveRegister(arm, register(arm, length), arm and 1 or 6))
                 put(arraycode.descriptor(arm, slot, true, arm and 0 or 7))
             else
-                put(arraycode.view(arm, slot, false, true))
+                local growing = f.graph.growing
+                put(arraycode.view(arm, slot, false, growing ~= nil and growing[input] == true))
             end
             return
         elseif flow.spanProducer(ins.kind) and input ~= 1 then
@@ -632,7 +656,7 @@ export function encode(
         patches[
             #patches + 1
         ] = {index = #parts + 1, to = to, order = order, invert = invert, callee = callee, call = callee ~= ""}
-        put(string.rep("\0", arm and 4 or (callee == "" and 2 or 5)))
+        put(native.branchSpace(arm, callee ~= ""))
         branches += 1
     end
 
@@ -680,7 +704,6 @@ export function encode(
     if f.graph.arrayResult then
         put(arraycode.result(f.target, frame.ARRAY_RESULT))
     end
-    local runtime = false
     local distances: {integer}, seen: {[integer]: boolean} = {}, {}
     local writer: resumecode.Writer? = nil
     local point: integer = 0
@@ -714,13 +737,13 @@ export function encode(
                 local product = ins.kind == arithmetic.MUL
                 put(product and multiply(arm, ins, step) or encodeArithmetic(arm, ins, step))
                 if ins.site > 0 then
-                    guard(ins, task.OVERFLOW, arm and product and "ne" or "overflow", false)
+                    guard(ins, taskabi.OVERFLOW, arm and product and "ne" or "overflow", false)
                 end
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
                 tests += 1
                 put(encodeCompare(arm, ins, step))
                 local bounds = ins.kind == flow.BOUNDS
-                guard(ins, bounds and task.BOUNDS or task.ASSERTION, ins.name, not bounds)
+                guard(ins, bounds and taskabi.BOUNDS or taskabi.ASSERTION, ins.name, not bounds)
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 put(recordField(arm, ins, step))
             elseif ins.kind == machine.RANGE_OFFSET or ins.kind == flow.CALL_INPUT then
@@ -730,26 +753,31 @@ export function encode(
                 local reg = arm and arg or (arg == 3 and 1 or arg == 4 and 7 or 2)
                 put(moveRegister(arm, register(arm, step.left), reg))
             elseif ins.kind == machine.EMPTY_COLUMNS then
-                runtime = true
                 tests += 1
                 local width = assert(f.graph.recordSize)
-                local total = width * (1 + arrayabi.WORDS)
+                local total = graphinputs.managedWidth(assert(constructor), width)
                 put(native.load(f.target, arm and 0 or 7, 0))
                 put(native.load(f.target, arm and 1 or 6, total * 8))
-                patch(0, "", false, REALLOC_ENTRY)
+                patch(0, "", false, transfers.REALLOC)
                 put(stack(arm, p.words, 2, true))
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
-                guard(ins, task.ALLOCATION, "eq", false)
-                put(clearColumns(arm, width, total))
+                guard(ins, taskabi.ALLOCATION, "eq", false)
+                -- The initializer also owns the scalar zero words. Descriptor
+                -- pointers are installed after clearing the payload.
+                local first = assert(constructor).arrays == (1 << width) - 1 and width or 0
+                if (total - first) % 2 ~= 0 then
+                    put(arm and recordWord(true, false, 0, 31, 0) or byte(0x48, 0xc7, 0, 0, 0, 0, 0))
+                    first = 1
+                end
+                put(clearColumns(arm, first, total))
                 put(moveRegister(arm, 0, arm and 9 or 1))
                 put(arraycode.publishRecord(f.target, frame.ARRAY_RESULT, width, total, assert(constructor).arrays))
             elseif ins.kind == flow.PUSH then
-                runtime = true
                 tests += 1
                 arrayArguments(ins, step)
-                patch(0, "", false, byteArray(f, ins.owner) and PUSH_BYTE_ENTRY or PUSH_ENTRY)
+                patch(0, "", false, byteArray(f, ins.owner) and transfers.PUSH_BYTE or transfers.PUSH)
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
-                guard(ins, task.ALLOCATION, "eq", false)
+                guard(ins, taskabi.ALLOCATION, "eq", false)
             elseif ins.kind == flow.RESULT_CALL and localRecord(f, ins.owner) then
                 -- The argument has already been evaluated, including its checks.
                 -- A live producer result is the payload length, not its value.
@@ -795,8 +823,8 @@ export function encode(
                     put(
                         arm and packedfields.words({
                             0xf9400041,
-                            0xf100003f | (task.DONE << 10)
-                        }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, task.DONE)
+                            0xf100003f | (taskabi.DONE << 10)
+                        }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, taskabi.DONE)
                     )
                     patch(CALLEE_SITE - distance, "ne", false, "")
                     if ins.kind == flow.FORWARD_BYTES or machine.forwardWords(ins.kind) then
@@ -845,7 +873,7 @@ export function encode(
                     put(arraycode.result(f.target, frame.ARRAY_RESULT, p.arrays[resultOwner]))
                 end
                 presence(ins.returnTag == ir.PRESENT)
-                put(native.load(f.target, arm and 1 or 6, task.DONE))
+                put(native.load(f.target, arm and 1 or 6, taskabi.DONE))
                 if id < #f.blocks or #split > 0 or writer or #distances > 0 or #failures > 0 then
                     patch(FINISH, "", false, "")
                 end
@@ -909,7 +937,7 @@ export function encode(
     for _, fail in ipairs(failures) do
         lastStatus = math.max(lastStatus, fail.status)
     end
-    for _, status in ipairs({task.OVERFLOW, task.BOUNDS, task.ASSERTION, task.ALLOCATION}) do
+    for _, status in ipairs({taskabi.OVERFLOW, taskabi.BOUNDS, taskabi.ASSERTION, taskabi.ALLOCATION}) do
         local previous = false
         for i, fail in ipairs(failures) do
             if fail.status == status then
@@ -938,7 +966,6 @@ export function encode(
     -- Drop parents first so every borrowed reference outlives its uses.
     local managed = f.graph.ownedManaged
     for i = 1, #drops do
-        runtime = true
         local owner = drops[managed and #drops - i + 1 or i]
         local slot, arg = p.arrays[owner], arm and 0 or 7
         local layout = managed and managed[owner]
@@ -953,12 +980,12 @@ export function encode(
                 if layout.arrays & (1 << field) ~= 0 then
                     put(stack(arm, slot + arrayabi.DATA, arg, true))
                     put(recordWord(arm, true, arg, arg, field))
-                    patch(0, "", false, FREE_ENTRY)
+                    patch(0, "", false, transfers.FREE)
                 end
             end
         end
         put(arraycode.descriptor(arm, slot, false, arg))
-        patch(0, "", false, FREE_ENTRY)
+        patch(0, "", false, transfers.FREE)
         if layout then
             mark(SKIP_DROP - owner)
         end
@@ -968,23 +995,12 @@ export function encode(
         put(word(0xf9400c40))
     end
     put(leave)
-    local destinations = slots
-    if runtime then
-        destinations = {
-            [PUSH_ENTRY] = arrayabi.PUSH,
-            [PUSH_BYTE_ENTRY] = arrayabi.PUSH_BYTE,
-            [FREE_ENTRY] = arrayabi.FREE,
-            [REALLOC_ENTRY] = arrayabi.REALLOC
-        }
-        for name, offset in pairs(slots) do
-            destinations[name] = offset
-        end
-    end
     local kept = fallthrough(parts, labels, patches)
-    local code = native.resolve(f.target, parts, labels, kept, base, destinations)
+    local code = native.resolve(f.target, parts, labels, kept, base, slots, fixups)
 
     return {
         code = code,
+        fixups = fixups,
         nodes = #f.blocks + #split,
         tests = tests,
         comparisons = tests,

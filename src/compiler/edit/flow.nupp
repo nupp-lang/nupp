@@ -67,7 +67,8 @@ export const OWNED_RECORD_CALL: integer = 110
 export const OWNED_GET: integer = 111
 export const OWNED_SET: integer = 112
 export const MANAGED_CALL: integer = 113
-export const DIGEST: integer = 114
+-- A checked runtime provider consumes the full borrowed span.
+export const SPAN_PROVIDER: integer = 114
 export const POP: integer = 115
 -- x is the borrowed byte span owner. y is the optional scalar input.
 export const SPAN_PRODUCER: integer = 116
@@ -76,9 +77,17 @@ export const TEXT_PRODUCER: integer = 117
 export const SPAN_WRITE: integer = 118
 -- A range always borrows the leading string. Both operands are SSA indices.
 export const TEXT_RANGE: integer = 119
+export const TEXT_RECORD: integer = 120
+export const TEXT_RECORD_CALL: integer = 121
+-- A borrowed span and a distinct word descriptor produce owned bytes.
+export const SPAN_WORD_PRODUCER: integer = 122
 
 export function spanProducer(kind: integer): boolean
-    return kind == SPAN_PRODUCER or kind == TEXT_PRODUCER or kind == TEXT_RANGE
+    return kind == SPAN_PRODUCER
+        or kind == SPAN_WORD_PRODUCER
+        or kind == TEXT_PRODUCER
+        or kind == TEXT_RANGE
+        or kind == TEXT_RECORD_CALL
 end
 
 export function wordProducer(kind: integer): boolean
@@ -336,7 +345,7 @@ export function lower(d: source.Declaration): rows.Body
     local value = evaluate({
         left = last.left,
         right = last.right,
-        operatorAt = last.operatorAt,
+        operatorAt = d.edges.operators[1] > 0 and d.edges.operators[1] or nil,
         op = last.op == "return" and "" or last.op
     })
     for i = #owners, 1, -1 do
@@ -357,7 +366,8 @@ export function site(b: rows.Body, i: integer): integer
     assert(
         at > 0
         and (
-            b.operations[i].kind == BOUNDS
+            b.operations[i].kind == TEXT_RECORD
+            or b.operations[i].kind == BOUNDS
             or b.operations[i].kind == ASSERT
             or b.operations[i].kind == PUSH
             or arithmetic.classify(b.names[i]) ~= nil

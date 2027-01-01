@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.internal.loading
 import io.cli
 import nupp.runtime.standardio
@@ -264,7 +265,8 @@ end
 local function sameLauncher(left: string, right: string): boolean
     left, right = fs.fromShell(left), fs.fromShell(right)
 
-    return fs.basename(left) == fs.basename(right) and fs.canonical(fs.dirname(left)) == fs.canonical(fs.dirname(right))
+    return filepath.basename(left) == filepath.basename(right)
+        and fs.canonical(filepath.dirname(left)) == fs.canonical(filepath.dirname(right))
 end
 
 --- How a child's peak resident set is read, per platform.

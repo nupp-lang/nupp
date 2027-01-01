@@ -1,0 +1,100 @@
+import bench.realmodules
+import compiler.edit.arrayabi
+import compiler.edit.arrayruntime
+import compiler.edit.evaluator
+import compiler.edit.growthbytes
+import compiler.edit.native
+import compiler.edit.storage
+import tests.compiler.ir.instructiongraphs
+
+export const ROOT = "compiler.edit.growthbytes"
+export type Case = {
+    name: string,
+    target: native.Target,
+    packed: integer,
+    bytes_: string
+}
+
+-- Complete push slots before migration, excluding alignment padding.
+-- The call displacement differs even for otherwise identical widths.
+export function cases(): {Case}
+    return {
+        {
+            name = "arm",
+            target = "arm64",
+            packed = 0,
+            bytes_ = instructiongraphs.decode(
+                "082440a91f0109eba30400540a00fe921f010aeb0205005409f97fd33f010aeb"
+                .. "29318a9a8a0080d23f1100f129218a9afd7bbda9fd030091e00701a9e22702a9"
+                .. "21f17dd30a2c41a97f0100f140119f9a6a000094ea0300aae22742a9e00741a9"
+                .. "fd7bc3a88a0200b4080040f90b0c40f90b0100b5e80000b40b0840f9ec0308aa"
+                .. "8c0500d16d796cf84d792cf8acffffb52b0080d209a800a90b0c00f9090840f9"
+                .. "217928f808050091080000f9200080d2c0035fd6000080d2c0035fd6"
+            )
+        },
+        {
+            name = "arm",
+            target = "arm64",
+            packed = 1,
+            bytes_ = instructiongraphs.decode(
+                "082440a91f0109eba30400540a00fe921f010aeb0205005409f97fd33f010aeb"
+                .. "29318a9a8a0080d23f1100f129218a9afd7bbda9fd030091e00701a9e22702a9"
+                .. "e10309aa0a2c41a97f0100f140119f9a2a000094ea0300aae22742a9e00741a9"
+                .. "fd7bc3a88a0200b4080040f90b0c40f90b0100b5e80000b40b0840f9ec0308aa"
+                .. "8c0500d16d696c384d692c38acffffb52b0080d209a800a90b0c00f9090840f9"
+                .. "2169283808050091080000f9200080d2c0035fd6000080d2c0035fd6"
+            )
+        },
+        {
+            name = "x64",
+            target = "x86_64",
+            packed = 0,
+            bytes_ = instructiongraphs.decode(
+                "4c8b074c3b47080f828c00000049baffffffffffffff0f4d39d00f838a000000"
+                .. "4f8d0c004d39d14d0f43cab8040000004939c14c0f42c8525756415141504a8d"
+                .. "34cd0000000031c048837f1800480f4547104889c7e89e010000415841595e5f"
+                .. "5a4885c0744448837f1800751c4d85c074174c8b57104c89c148ffc94d8b1cca"
+                .. "4c891cc84885c975f04c894f084889471048c74718010000004c8b4f104b8934"
+                .. "c148ff07b801000000c331c0c3"
+            )
+        },
+        {
+            name = "x64",
+            target = "x86_64",
+            packed = 1,
+            bytes_ = instructiongraphs.decode(
+                "4c8b074c3b47080f828c00000049baffffffffffffff0f4d39d00f838a000000"
+                .. "4f8d0c004d39d14d0f43cab8040000004939c14c0f42c8525756415141504a8d"
+                .. "340d0000000031c048837f1800480f4547104889c7e89e000000415841595e5f"
+                .. "5a4885c0744448837f1800751c4d85c074174c8b57104c89c148ffc9458a1c0a"
+                .. "44881c084885c975f04c894f084889471048c74718010000004c8b4f10438834"
+                .. "0148ff07b801000000c331c0c3"
+            )
+        }
+    }
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local graphs = instructiongraphs.lower(ROOT, realmodules.capture(ROOT))
+    for _, case in ipairs(cases()) do
+        local graph = assert(graphs[ROOT .. "." .. case.name])
+        assert(graph.arrayResult == "bytes" and graph.body.arity == 1)
+        local output, site = evaluator.evaluateArray(graph, case.packed, 0, unexpected, nil, graphs)
+        assert(site == 0 and storage.pack(output) == case.bytes_)
+        local emit = case.target == "arm64" and growthbytes.arm or growthbytes.x64
+        assert(emit(case.packed) == case.bytes_)
+        local arm = case.target == "arm64"
+        local prefix = arm and arrayruntime.arm(0) or arrayruntime.x64(0)
+        local alloc = arm and arrayruntime.ARM_ALLOCATION or arrayruntime.X64_ALLOCATION
+        local start = case.packed == 0 and 0 or arrayabi.PUSH_BYTE - arrayabi.PUSH
+        assert(prefix:sub(start + 1, start + #case.bytes_) == case.bytes_)
+        assert(alloc == arrayabi.REALLOC - arrayabi.PUSH + (case.target == "arm64" and 0 or 1))
+        local invalid = case.packed == 0 and -1 or 2
+        local empty, failure = evaluator.evaluateArray(graph, invalid, 0, unexpected, nil, graphs)
+        assert(failure > 0 and #empty == 0)
+    end
+end

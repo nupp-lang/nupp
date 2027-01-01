@@ -40,12 +40,15 @@ readiness probes, which never block, so long work can read cancellations
 and edits at the points it offers (`Host.pump`) without a second thread.
 ]]
 
+import compiler.filepath
+
+import serde.json
+
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
 local lsp: any = loader("nupp.tools.lsp")
 local transport: any = loader("nupp.tools.lsp.transport")
 local text: any = loader("nupp.tools.lsp.text")
-local json: any = loader("nupp.tools.lsp.wire").json
 local net: any = loader("nupp.runtime.provider.nativenet")
 local clock: any = loader("nupp.runtime.provider.wallclock")
 
@@ -209,7 +212,7 @@ local function sources(env: any): ...any
     local found: any, unlisted: any = {}, {}
     for _, root in ipairs(env.roots or {}) do
         local listed = fs.listFiles(root, function(name, path)
-            return name:sub(1, 1) == "." or fs.normalize(path) == fs.normalize(outDir)
+            return name:sub(1, 1) == "." or filepath.normalize(path) == filepath.normalize(outDir)
         end)
         for _, path in ipairs(listed) do
             local spelled = path:gsub("\\", "/"):gsub("/+", "/"):gsub("^%./", ""):gsub("/%./", "/")
@@ -429,7 +432,7 @@ export function new(options: any): ...any
             -- The manifest is not a file a graph reads through its queries: it
             -- was read when the graph was built, so it is compared with what it
             -- held then.
-            local manifest = fs.join(graphRoot, "nupp.lua")
+            local manifest = filepath.join(graphRoot, "nupp.lua")
             local manifestText = fs.readFile(manifest) or false
             if manifests[graphRoot] == nil then
                 manifests[graphRoot] = manifestText

@@ -5,23 +5,40 @@ import compiler.edit.arraycode
 import compiler.edit.arrayruntime
 import compiler.edit.resumecode
 import compiler.edit.digestruntime
-import compiler.edit.machobject
-import compiler.edit.seedpad
+import compiler.edit.fileruntime
+import compiler.edit.sourcefileruntime
+import compiler.edit.machinput
+import compiler.edit.padding
 import compiler.edit.packedfields
 import compiler.edit.capacity
 import compiler.edit.native
 import compiler.edit.frame
 import compiler.edit.flow
 import compiler.edit.recovery
-import compiler.edit.task
+import compiler.edit.taskabi
 import compiler.edit.utf8scan
 import compiler.edit.wordmap
 
 const words = packedfields.words
 const word = packedfields.word
-const pad = seedpad.pad
 const byte = string.char
 export const SLOT: integer = capacity.SLOT
+-- A fragment occupies a whole number of slots. Its unused tail fits
+-- in one slot even when the code spans several. A retained patch only
+-- overwrites through the old end of the code.
+const EMPTY_SLOT = padding.pad("", SLOT)
+
+export function fill(code: string, limit: integer): string
+    assert(#code <= limit, "fragment outgrew its development slot")
+    local gap = limit - #code
+    assert(gap < SLOT or gap == SLOT and #code == 0, "fragment has an unused slot")
+    if gap == 0 then
+        return code
+    end
+
+    return code .. EMPTY_SLOT:sub(1, gap)
+end
+
 const REPORT_BYTES = 40
 export type Children = {[integer]: {integer}}
 export type Probe = {
@@ -37,6 +54,7 @@ export type Probe = {
     textSlice: boolean?,
     recordResult: string?,
     recordSize: integer?,
+    textField: integer?,
     arrayResult: string?,
     optionalResult: boolean?,
     pairResult: boolean?,
@@ -48,6 +66,8 @@ export type Probe = {
     recordY: {integer}?,
     childrenX: Children?,
     childrenY: Children?,
+    stringsX: integer?,
+    stringsY: integer?,
     arraysX: Children?,
     arraysY: Children?,
     alias: boolean?,
@@ -128,8 +148,13 @@ end
 
 export function requireArrayResult(p: Probe, growth: boolean): nil
     if p.reportSize then
-        assert(p.arrayResult == "bytes" and not p.reportBytes and not p.pairResult and not p.recordResult)
-        assert(math.type(p.reportSize) == "integer" and p.reportSize >= 1 and p.reportSize <= 32)
+        assert(
+            (p.arrayResult == "bytes" or p.arrayResult == "u8")
+            and not p.reportBytes
+            and not p.pairResult
+            and not p.recordResult
+        )
+        assert(math.type(p.reportSize) == "integer" and p.reportSize >= 1 and p.reportSize <= arraycode.CAPTURE_LIMIT)
     end
     local key = p.recordResult
     if key then
@@ -140,17 +165,20 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and not p.textSlice
             and not p.pairResult
             and not p.optionalResult
-            and not p.byteSpan
+            and (
+                p.byteSpan == nil and not p.textField
+                or p.byteSpan ~= nil and width == 2 and p.x == 0 and (p.textField == 1 or p.textField == 2)
+            )
             and not p.wordMap
             and not p.xs
             and not p.ys
             and not p.alias
             and (p.byteMask or 0) == 0
             and p.y == 0
-            and p.z == nil
+            and (p.z ~= nil) == (p.byteSpan ~= nil)
             and p.w == nil
             and p.fifth == nil,
-            "expected a unary record constructor for " .. p.name
+            "expected a record constructor for " .. p.name
         )
     elseif p.textSlice then
         local span = assert(p.byteSpan, "missing dynamic text argument for " .. p.name)
@@ -182,7 +210,7 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and p.byteSpan ~= nil
             and (p.byteMask or 0) == 0
             and not p.xs
-            and not p.ys
+            and (not p.ys or p.z == nil and not p.pairResult)
             and not p.alias
             and p.x == 0
             and p.y == 0
@@ -290,7 +318,7 @@ local function checkpoint(target: native.Target, dest: integer, p: Probe): (stri
         0xd65f03c0
     }) or byte(0xe8, 0, 0, 0, 0, 0x31, 0xc0, 0xc9, 0xc3)
 
-    return pad(code, SLOT), fix
+    return fill(code, SLOT), fix
 end
 
 local function space(items: {integer}?, packed: boolean): integer
@@ -342,7 +370,7 @@ local function recordAddress(arm: boolean, at: integer, reg: integer): string
     return byte(0x48, 0x8d, 0x84 | (reg << 3), 0x24) .. word(at)
 end
 
-local function recordSpace(items: {integer}?, children: Children?, arrays: Children?): integer
+local function recordSpace(items: {integer}?, children: Children?, arrays: Children?, strings: integer?): integer
     local count = items and #items or 0
     if children then
         assert(items and next(children) ~= nil, "unexpected record children")
@@ -358,7 +386,7 @@ local function recordSpace(items: {integer}?, children: Children?, arrays: Child
         for field, values in pairs(arrays) do
             assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
             assert(not (children and children[field]), "overlapping record fields")
-            count += space(values, false)
+            count += space(values, (strings or 0) & (1 << (field - 1)) ~= 0)
         end
     end
 
@@ -374,7 +402,8 @@ local function recordArgument(
     reg: integer,
     children: Children?,
     arrays: Children?,
-    descriptors: {integer}
+    descriptors: {integer},
+    strings: integer?
 ): string
     local arm = target == "arm64"
     local scratch = arm and 9 or 0
@@ -389,8 +418,9 @@ local function recordArgument(
         elseif values then
             local slot = nextChild // 8
             descriptors[#descriptors + 1] = slot
-            code ..= argument(target, values, slot, scratch, false)
-            nextChild += space(values, false) * 8
+            local packed = (strings or 0) & (1 << (i - 1)) ~= 0
+            code ..= argument(target, values, slot, scratch, packed)
+            nextChild += space(values, packed) * 8
         else
             code ..= native.load(target, scratch, value)
         end
@@ -430,7 +460,7 @@ local function captureText(
 
     local function branch(label: integer, order: string, invert: boolean): nil
         patches[#patches + 1] = {index = #parts + 1, to = label, order = order, invert = invert, callee = ""}
-        put(string.rep("\0", arm and 4 or 2))
+        put(native.branchSpace(arm, false))
     end
 
     put(native.load(target, temporary, 2) .. stackStore(arm, at, temporary))
@@ -650,8 +680,9 @@ local function entry(
         local records = recordSpace(
             probe.recordX,
             probe.childrenX,
-            probe.arraysX
-        ) + recordSpace(probe.recordY, probe.childrenY, probe.arraysY)
+            probe.arraysX,
+            probe.stringsX
+        ) + recordSpace(probe.recordY, probe.childrenY, probe.arraysY, probe.stringsY)
         local bytes_ = probe.byteMask or 0
         storage = math.max(
             storage,
@@ -662,7 +693,7 @@ local function entry(
         else
             size += probe.report and REPORT_BYTES or (probe.mode and 32 or 8)
             if probe.arrayResult or probe.recordResult then
-                size += 8
+                size += probe.textField and 16 or 8
             end
             size += probe.reportBytes and digestruntime.SIZE or ((probe.reportSize or 0) + 7) // 8 * 8
             if probe.optionalResult then
@@ -752,14 +783,32 @@ local function entry(
         elseif recordX or recordY then
             local firstByte = first * 8
             code ..= recordX
-                and recordArgument(target, recordX, firstByte, a, probe.childrenX, probe.arraysX, descriptors)
+                and recordArgument(
+                    target,
+                    recordX,
+                    firstByte,
+                    a,
+                    probe.childrenX,
+                    probe.arraysX,
+                    descriptors,
+                    probe.stringsX
+                )
                 or native.load(target, a, probe.x)
             if probe.alias then
                 code ..= recordAddress(arm, firstByte, b)
             else
-                local secondByte = firstByte + recordSpace(recordX, probe.childrenX, probe.arraysX) * 8
+                local secondByte = firstByte + recordSpace(recordX, probe.childrenX, probe.arraysX, probe.stringsX) * 8
                 code ..= recordY
-                    and recordArgument(target, recordY, secondByte, b, probe.childrenY, probe.arraysY, descriptors)
+                    and recordArgument(
+                        target,
+                        recordY,
+                        secondByte,
+                        b,
+                        probe.childrenY,
+                        probe.arraysY,
+                        descriptors,
+                        probe.stringsY
+                    )
                     or native.load(target, b, probe.y)
             end
         else
@@ -801,8 +850,16 @@ local function entry(
         -- with the other releases, even for a cleared but allocated array.
         if probe.arrayResult or probe.recordResult then
             local slot = scratch // 8 + frame.ARRAY_RESULT
-            code ..= arraycode.firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
-            code ..= stackStore(arm, row + REPORT_BYTES, 0)
+            if probe.textField then
+                -- Report the scalar and byte length, never a heap address.
+                code ..= arraycode.recordScalar(arm, slot, 2 - probe.textField)
+                code ..= stackStore(arm, row + REPORT_BYTES, 0)
+                code ..= arraycode.recordScalar(arm, slot, 2 + arrayabi.LENGTH)
+                code ..= stackStore(arm, row + REPORT_BYTES + 8, 0)
+            else
+                code ..= arraycode.firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
+                code ..= stackStore(arm, row + REPORT_BYTES, 0)
+            end
             local width = probe.reportBytes and digestruntime.SIZE or probe.reportSize
             if width then
                 code ..= arraycode.captureBytes(arm, slot, row + REPORT_BYTES + 8, width)
@@ -838,7 +895,7 @@ local function entry(
             -- The first element was saved before release. Presence and
             -- the cursor follow it, distinguishing empty bytes from nil.
             if probe.arrayResult or probe.recordResult then
-                at += 8
+                at += probe.textField and 16 or 8
             end
             at += probe.reportBytes and digestruntime.SIZE or ((probe.reportSize or 0) + 7) // 8 * 8
             if probe.optionalResult then
@@ -851,12 +908,12 @@ local function entry(
                 if arm then
                     code ..= words({
                         0xf9400049,
-                        0xf100013f | (task.DONE << 10),
+                        0xf100013f | (taskabi.DONE << 10),
                         0x54000041,
                         0xf9400040 | (frame.SECOND << 10)
                     })
                 else
-                    code ..= byte(0x48, 0x83, 0x3a, task.DONE, 0x75, 4, 0x48, 0x8b, 0x42, frame.SECOND * 8)
+                    code ..= byte(0x48, 0x83, 0x3a, taskabi.DONE, 0x75, 4, 0x48, 0x8b, 0x42, frame.SECOND * 8)
                 end
                 save()
             end
@@ -888,7 +945,7 @@ local function entry(
         0xd65f03c0
     }) or byte(0xe8, 0, 0, 0, 0, 0x31, 0xc0, 0xc9, 0xc3)
 
-    return pad(code, dataAt) .. data, relocation
+    return fill(code, dataAt) .. data, relocation
 end
 
 export function object(
@@ -897,12 +954,13 @@ export function object(
     probes: {Probe},
     fragments: {string},
     growth: boolean?,
-    digest: boolean?
+    digest: boolean?,
+    fileRead: boolean?
 ): string
-    assert(not digest or growth)
+    assert(not (digest or fileRead) or growth)
     for _, probe in ipairs(probes) do
-        if probe.arrayResult and probe.byteSpan and probe.z == nil and not probe.textSlice then
-            assert(digest, "missing digest runtime")
+        if probe.arrayResult and probe.byteSpan and probe.z == nil and not probe.ys and not probe.textSlice then
+            assert(digest or fileRead, "missing whole-span provider runtime")
         end
     end
     local arm = target == "arm64"
@@ -914,15 +972,19 @@ export function object(
     end
     local start, fix = entry(target, slots, extents, probes, growth == true)
     local prefix = ""
-    local calls: {machobject.Call} = {}
+    local calls: {machinput.Call} = {}
     local imports = {"_write"}
     if growth then
         local alloc: integer, free: integer = 0, 0
-        prefix, alloc, free = arrayruntime.prefix(target, probes[1].countFrees)
+        local count = probes[1].countFrees and 1 or 0
+        prefix = arm and arrayruntime.arm(count) or arrayruntime.x64(count)
+        alloc = arm and arrayruntime.ARM_ALLOCATION or arrayruntime.X64_ALLOCATION
+        free = arm and arrayruntime.armRelease(count) or arrayruntime.x64Release(count)
         local reserve: integer, sha: integer = 0, 0
         if digest then
-            local stub
-            stub, reserve, sha = digestruntime.prefix(target)
+            local stub = arm and digestruntime.arm(frame.ARRAY_RESULT) or digestruntime.x64(frame.ARRAY_RESULT)
+            reserve = arm and digestruntime.ARM_ALLOC or digestruntime.X64_ALLOC
+            sha = arm and digestruntime.ARM_SHA or digestruntime.X64_SHA
             prefix = stub .. prefix
             alloc += #stub
             free += #stub
@@ -934,7 +996,34 @@ export function object(
             calls[3], calls[4] = {at = sha, symbol = 4}, {at = reserve, symbol = 2}
         end
     end
+    if fileRead then
+        local arch: integer = arm and 1 or 0
+        local stub = arm and sourcefileruntime.arm(frame.ARRAY_RESULT) or sourcefileruntime.x64(frame.ARRAY_RESULT)
+        if not digest then
+            stub = fill(stub, arrayabi.PUSH - arrayabi.FILE_READ)
+        end
+        local symbols: {integer} = {}
+        for i = 1, fileruntime.PREFIX_CALLS do
+            local name = fileruntime.name(i)
+            local symbol = #imports + 1
+            for j, prior in ipairs(imports) do
+                if prior == name then
+                    symbol = j
+                    break
+                end
+            end
+            imports[symbol], symbols[i] = name, symbol
+        end
+        for _, call in ipairs(calls) do
+            call.at += #stub
+        end
+        for row = 0, fileruntime.PREFIX_CALLS - 1 do
+            local at, symbol = fileruntime.prefixCall(arch, row)
+            calls[#calls + 1] = {at = at, symbol = symbols[symbol]}
+        end
+        prefix = stub .. prefix
+    end
     table.insert(calls, 1, {at = fix + #prefix, symbol = 1})
 
-    return machobject.write(arm, prefix .. start .. table.concat(fragments), #prefix, imports, calls)
+    return machinput.write(arm, prefix .. start .. table.concat(fragments), #prefix, imports, calls)
 end

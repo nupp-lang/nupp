@@ -1,4 +1,5 @@
 -- Packages a core compiler and its C bridge as a release-ready seed.
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.process
 import nupp.compiler.hash
@@ -86,12 +87,12 @@ export function coreSeed(
     if not fixpoint.coreBundle(compiler) then
         return nil, compiler .. " is not a core compiler"
     end
-    local hostStatus, hostOutput = process.capture({"sh", fs.join(root, "scripts/stage0-runtime"), "--host"})
+    local hostStatus, hostOutput = process.capture({"sh", filepath.join(root, "scripts/stage0-runtime"), "--host"})
     local host = hostStatus == 0 and tostring(hostOutput):match("^(%S+)") or nil
     if host == nil or host == "unsupported" then
         return nil, "the core runs on no host this machine is"
     end
-    local archive = fs.join(fs.absolute(directory), ("nupp-core-seed-%s-%s.tar.gz"):format(host, revision))
+    local archive = filepath.join(fs.absolute(directory), ("nupp-core-seed-%s-%s.tar.gz"):format(host, revision))
     if fs.exists(archive) then
         return nil, "refusing to replace the seed archive " .. archive
     end
@@ -105,79 +106,87 @@ export function coreSeed(
 
     local copies: {
         [string]: string
-    } = {runtime = runtime, ["compiler.bundle"] = compiler, ["NOTICE.md"] = fs.join(root, "NOTICE.md")}
+    } = {runtime = runtime, ["compiler.bundle"] = compiler, ["NOTICE.md"] = filepath.join(root, "NOTICE.md")}
     -- The libraries the compiler loads relative to itself travel beside it.
-    local libraries = fs.join(fs.dirname(compiler), CORE_SEED_LIBRARIES)
+    local libraries = filepath.join(filepath.dirname(compiler), CORE_SEED_LIBRARIES)
     if fs.exists(libraries) then
-        fs.mkdir(fs.join(staging, CORE_SEED_LIBRARIES))
+        fs.mkdir(filepath.join(staging, CORE_SEED_LIBRARIES))
         local physical = fs.canonical(libraries)
         for name, kind in fs.children(libraries) do
-            local source = fs.join(libraries, name)
+            local source = filepath.join(libraries, name)
             -- A compiler can load an unversioned alias even when the
             -- platform loader uses the versioned file. Archive its bytes
             -- under that name so the seed needs no live symbolic links.
             if kind == "file"
-                or kind == "symlink" and fs.dirname(fs.canonical(source)) == physical and os.stat(source) == "file"
+                or kind == "symlink"
+                and filepath.dirname(fs.canonical(source)) == physical
+                and os.stat(source) == "file"
             then
                 copies[CORE_SEED_LIBRARIES .. "/" .. name] = source
             end
         end
     end
-    local transport = fs.dirname(runtime)
+    local transport = filepath.dirname(runtime)
     if host == "x86_64-pc-windows-msvc" then
         -- These DLLs are loaded with the executable by Windows.
         for _, name in ipairs({"uv.dll", "libcurl.dll", "libssl-3-x64.dll", "libcrypto-3-x64.dll", "libz.dll"}) do
-            local path = fs.join(transport, name)
+            local path = filepath.join(transport, name)
             if fs.exists(path) then
                 copies[name] = path
             end
         end
     end
-    local runtimeLibraries = fs.join(transport, "lib")
-    local runtimeNotices = fs.join(transport, "notices")
+    local runtimeLibraries = filepath.join(transport, "lib")
+    local runtimeNotices = filepath.join(transport, "notices")
     local macos = host:match("%-apple%-darwin$") ~= nil
     if fs.exists(runtimeLibraries) then
-        if not fs.exists(fs.join(staging, "lib")) then
-            fs.mkdir(fs.join(staging, "lib"))
+        if not fs.exists(filepath.join(staging, "lib")) then
+            fs.mkdir(filepath.join(staging, "lib"))
         end
         for name, kind in fs.children(runtimeLibraries) do
             -- dylib IDs name the actual file. ELF SONAMEs may be symlinks,
             -- which the seed records as ordinary files under the SONAME.
             if (macos and kind == "file" and name:match("%.dylib$")) or (not macos and name:match("%.so%.%d+$")) then
-                copies["lib/" .. name] = fs.join(runtimeLibraries, name)
+                copies["lib/" .. name] = filepath.join(runtimeLibraries, name)
             end
         end
     end
     if fs.exists(runtimeNotices) then
-        fs.mkdir(fs.join(staging, "notices"))
+        fs.mkdir(filepath.join(staging, "notices"))
         for name, kind in fs.children(runtimeNotices) do
             if kind == "file" and name:match("%.txt$") then
-                copies["notices/" .. name] = fs.join(runtimeNotices, name)
+                copies["notices/" .. name] = filepath.join(runtimeNotices, name)
             end
         end
     end
     local files: {[string]: string} = {}
     for name, source in pairs(copies) do
         local bytes = fs.readFile(source)
-        if bytes == nil or not fs.writeFile(fs.join(staging, name), bytes as string) then
+        if bytes == nil or not fs.writeFile(filepath.join(staging, name), bytes as string) then
             discard()
             return nil, "cannot stage " .. source
         end
         files[name] = hash.sha256(bytes as string)
     end
-    process.run({"chmod", "755", fs.join(staging, "runtime")})
-    if not fs.writeFile(fs.join(staging, "manifest.json"), coreSeedManifest(host as string, revision, files)) then
+    process.run({"chmod", "755", filepath.join(staging, "runtime")})
+    if not fs.writeFile(filepath.join(staging, "manifest.json"), coreSeedManifest(host as string, revision, files)) then
         discard()
         return nil, "cannot write the seed manifest"
     end
-    local status, output = process.capture({"sh", fs.join(root, "scripts/toolchain"), "archive", staging, archive})
+    local status, output = process.capture({
+        "sh",
+        filepath.join(root, "scripts/toolchain"),
+        "archive",
+        staging,
+        archive
+    })
     discard()
     if status ~= 0 then
         os.remove(archive)
         return nil, "cannot archive the seed: " .. tostring(output)
     end
     local digest = hash.sha256((assert(fs.readFile(archive))))
-    assert(fs.writeFile(archive .. ".sha256", ("%s  %s\n"):format(digest, fs.basename(archive))))
+    assert(fs.writeFile(archive .. ".sha256", ("%s  %s\n"):format(digest, filepath.basename(archive))))
 
     return {
         archive = archive,

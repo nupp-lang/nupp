@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.modules
@@ -69,7 +70,9 @@ export function adoption(): nil
             end
             local output, site = evaluator.evaluateArray(graph, 300, -1, unreachable)
             assert(#output == 0 and site == assertionSite(bytes and "bytes" or "words"))
-            assert(not pcall(evaluator.evaluate, graph, 1, 0, unreachable))
+            assert.raises(function()
+                evaluator.evaluate(graph, 1, 0, unreachable)
+            end)
         end
     end
 
@@ -80,7 +83,9 @@ export function adoption(): nil
         "export function bad(x: i64): Array<i64> local xs: Array<i64> = {x} return xs end",
         "export function bad(x: i64): Array<i64> local xs: Array<i64> = {} if x > 0 then return xs end return 0 end"
     }) do
-        assert(not pcall(workspace.edit, work, ROOT, bad), bad)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == baseline)
     end
     workspace.close(work)

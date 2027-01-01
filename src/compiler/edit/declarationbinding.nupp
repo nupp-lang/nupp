@@ -8,6 +8,7 @@ import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.tokens
+import compiler.edit.tokenvalue
 
 -- Keep the parser's tokens for later bindings when imported constants change.
 export function bind(
@@ -29,7 +30,7 @@ export function bind(
             end
         end
         actions = table.clone(actions)
-        if localmaps.lower(d.source, d.parameters, actions, d.body, nil, fields) then
+        if localmaps.lower(d.source, d.parameters, actions, d.ranges, d.body, nil, fields) then
             d.localMaps = true
         end
     end
@@ -62,10 +63,26 @@ export function bind(
 
     local locals: {[string]: string} = {}
     local ownedKeys: {[string]: string} = {}
+    local arrayMembers: {[string]: {
+        owner: statements.Action,
+        bit: integer
+    }} = {}
+
+    -- Materialize each used descriptor once, at the constructor.
+    local function useMember(path: string): boolean
+        local member = arrayMembers[path]
+        if not member then
+            return false
+        end
+        local owner = member.owner
+        owner.arrayViews = (owner.arrayViews or 0) | member.bit
+
+        return true
+    end
 
     local function arrayParameter(name: string): boolean
         local field = recordFields and recordFields[name]
-        if field and field.array and not field.map then
+        if field and field.array and not field.map and not field.stringField then
             field.borrowed = true
             return true
         end
@@ -86,7 +103,7 @@ export function bind(
         end
     end
 
-    local function resolveScalar(t: tokens.IndexOperand): string
+    local function resolveScalar(t: tokenvalue.Value): string
         if locals[t.text] and t.text:sub(1, 1) == "$" then
             return t.text
         end
@@ -98,6 +115,14 @@ export function bind(
                 local size = tostring(#literal)
                 d.inputs[#d.inputs + 1] = t.text .. "=" .. size
                 return size
+            end
+            local field = recordFields and recordFields[length]
+            if useMember(length) then
+                return t.text
+            end
+            if field and field.stringField then
+                field.borrowed = true
+                return t.text
             end
             if locals[length] == "ownedRecord"
                 or not locals[length] and not arrayParameter(length) and not (d.generic and length == d.parameters[1])
@@ -122,7 +147,9 @@ export function bind(
             if not field then
                 tokens.reject(d.source, t.at, "expected a declared record field, got " .. t.text)
             end
-            if field.array then
+            if field.stringField then
+                tokens.reject(d.source, t.at, "expected a string field length")
+            elseif field.array then
                 field.borrowed = true
             end
             return t.text
@@ -156,7 +183,7 @@ export function bind(
             or names.generics[kind]
             or names.maps[kind]
         then
-            local operation = kind == "range" and kind or kind .. " conversion"
+            local operation = (kind == "range" or kind == "ipairs") and kind or kind .. " conversion"
             tokens.reject(d.source, position, operation .. " is shadowed by a local value")
         end
     end
@@ -171,7 +198,9 @@ export function bind(
         local index = t.index
         if index then
             local root = index.path
-            if locals[root] == "ownedRecord" or not locals[root] and not arrayParameter(root) then
+            if locals[root] == "ownedRecord"
+                or not locals[root] and not arrayParameter(root) and not useMember(root)
+            then
                 tokens.reject(d.source, t.at, "unknown array " .. root)
             end
             local left = resolveScalar(index.left)
@@ -183,9 +212,9 @@ export function bind(
             local copy: tokens.Token = table.clone(t)
             local subscript: tokens.Index = table.clone(index)
             copy.index = subscript
-            subscript.left = {text = left, at = index.left.at}
+            subscript.left = tokenvalue.new(left, index.left.at)
             if right then
-                subscript.right = {text = assert(value), at = right.at}
+                subscript.right = tokenvalue.new(assert(value), right.at)
             end
 
             return copy
@@ -229,7 +258,7 @@ export function bind(
     end
 
     local function bindStructItems(items: {tokens.StructItem}, at: integer): {tokens.StructItem}
-        if d.managedResult then
+        if d.managedResult or d.textField then
             return items
         end
         arguments.checkStructItems(d, items, at)
@@ -326,13 +355,24 @@ export function bind(
                 or empty and action.byteArray ~= nil
                 or action.scalar
                 or action.unpack
-                or action.scan
+                or action.scan and not record.textField
+                or action.scanMiss
                 or action.byteView
-                or #action.args ~= (empty and 0 or managed and 2 or 1)
+                or #action.args ~= (empty and 0 or (managed or record.textField) and 2 or 1)
             then
                 tokens.reject(d.source, t.at, "expected an inferred local binding for the owned record")
             end
-            if empty then
+            if record.textField then
+                local input = action.args[1]
+                if not d.textReader
+                    or statements.arrayName(input) ~= d.parameters[1]
+                    or input.left.index
+                    or input.left.widenByte
+                then
+                    tokens.reject(d.source, input.left.at, "expected the borrowed string parameter")
+                end
+                action.textField, action.scan, action.byteCall = record.textField, nil, nil
+            elseif empty then
                 action.managedResult = managed
             elseif managed then
                 local child, flag = action.args[1], action.args[2]
@@ -415,7 +455,7 @@ export function bind(
         end
         local target = action.key.internal and action.key.text or nametext.prefix(action.key.text) or ""
         if statements.arrayMethod(action.kind) and target ~= action.key.text then
-            if not arrayParameter(action.key.text) then
+            if not arrayParameter(action.key.text) and not useMember(action.key.text) then
                 tokens.reject(d.source, action.key.at, "expected an array field")
             end
         elseif action.key.index or action.kind == "write" and (records[target] or locals[target] == "ownedRecord") then
@@ -441,7 +481,7 @@ export function bind(
             local borrowed = d.recordArguments
             local owned = locals[arg.left.text] == "ownedRecord"
             if (action.kind == "bind" or action.kind == "call")
-                and j == 1
+                and (j == 1 or j == 2 and action.recordCall and not action.ownedRecordCall and not owned)
                 and action.callee
                 and not action.unpack
                 and arg.op == ""
@@ -451,6 +491,7 @@ export function bind(
                 and (owned or borrowed and borrowed[arg.left.text])
             then
                 action.recordCall, action.ownedRecordCall = true, owned or nil
+                action.recordPair = j == 2 or nil
             elseif not action.managedResult then
                 arg.left = resolve(arg.left)
             end
@@ -492,8 +533,12 @@ export function bind(
                 local managed = action.managedResult
                 local hidden = managed and tokens.hiddenFields(managed) or 0
                 for i, member in ipairs(action.fields) do
-                    if hidden & (1 << (i - 1)) == 0 then
-                        local field = action.key.text .. "." .. member
+                    local field = action.key.text .. "." .. member
+                    local bit = 1 << (i - 1)
+                    if managed and managed.arrays & bit ~= 0 and managed.maps & bit == 0 then
+                        arrayMembers[field] = {owner = action, bit = bit}
+                        added[#added + 1] = field
+                    elseif action.textField ~= i and hidden & bit == 0 then
                         locals[field] = "ownedField"
                         added[#added + 1] = field
                     end
@@ -524,6 +569,11 @@ export function bind(
                 local iterator = action.iterator
                 if iterator then
                     if action.arrayIteration then
+                        local input = action.iterated
+                        if input then
+                            checkBuiltin("ipairs", iterator.at)
+                            iterator = input
+                        end
                         if not array(iterator.text) or bytes[iterator.text] then
                             tokens.reject(d.source, iterator.at, "expected an Array<i64> for iteration")
                         end
@@ -554,13 +604,16 @@ export function bind(
                     end
                 end
                 action.region = statements.bindRegion(region, test, resolve)
-                bindRange(i + 1, region.alternate)
-                bindRange(region.alternate, region.finish)
+                local ranges = assert(d.ranges)
+                assert(ranges.headers[region.id] == i)
+                local alternate, after = ranges.alternates[region.id], ranges.finishes[region.id]
+                bindRange(i + 1, alternate)
+                bindRange(alternate, after)
                 -- The present edge returned. The other edge has no i64 payload.
                 if action.mapHit then
                     locals[action.mapHit] = "missingMapValue"
                 end
-                i = region.finish
+                i = after
             else
                 bindTarget(action)
                 bindValues(action, actions[i].args)
@@ -587,7 +640,7 @@ export function bind(
         end
         if first > 1 then
             for _, key in ipairs(added) do
-                locals[key], bytes[key], ownedKeys[key] = nil, nil, nil
+                locals[key], bytes[key], ownedKeys[key], arrayMembers[key] = nil, nil, nil, nil
             end
         end
     end
@@ -629,6 +682,11 @@ export function bind(
             -- Freeze the caller's buffer in place or copy a borrowed input.
             s.op = "publish"
             d.inputs[#d.inputs + 1] = callee.text .. "=byte-copy"
+        elseif s.op == "readSource" then
+            if path ~= "compiler.edit.sourceinput" or raw.name ~= "read" then
+                tokens.reject(d.source, s.left.at, "source reading is reserved for the compiler source loader")
+            end
+            checkBuiltin("sourcefile", s.left.at)
         elseif s.op == "publish" or s.op == "digest" then
             checkBuiltin("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then

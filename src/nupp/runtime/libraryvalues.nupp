@@ -684,6 +684,7 @@ for name, value in pairs(functions) do
     end
 end
 -- The plain-text helpers, which no call of the core answers.
+stringmembers.byteat = stringhelpers.byteat
 stringmembers.codes = stringhelpers.codes
 stringmembers.count = stringhelpers.count
 stringmembers.cutprefix = stringhelpers.cutprefix

@@ -16,8 +16,8 @@ reuses them as it would records from an earlier run, so anything this checker ge
 wrong is caught there or rechecked serially, and any failure here returns the whole
 check to the serial checker before a partial record is published.
 ]]
+import compiler.filepath
 import nupp.compiler.project.fingerprint
-import nupp.compiler.fs
 import nupp.compiler.workerchannel
 import nupp.suspension
 import nupp.compiler.process
@@ -33,7 +33,7 @@ import nupp.core.keptcatalog
 
 const arg2 = io.cli.args
 
-local join = fs.join
+local join = filepath.join
 
 const MIN_MODULES = 64
 const MIN_BYTES = 262144
@@ -1587,7 +1587,7 @@ export function run(input: any): (any?, string?)
         local path = text:match("recursively checked (%S+)")
             or text:match("recursive check of (%S+)")
             or text:match("unavailable declaration [^(]*%(([^%z]+)%z")
-        local needed = path and componentOfPath[fs.normalize(path)]
+        local needed = path and componentOfPath[filepath.normalize(path)]
         local known = false
         for _, dependency in ipairs(coreProgram == nil and componentDependencies[component] or {}) do
             known = known or dependency == needed
@@ -1840,7 +1840,7 @@ export function run(input: any): (any?, string?)
         local at = critical.last
         while at ~= nil do
             local component = components[at as integer]
-            names[#names + 1] = fs.basename(component[1])
+            names[#names + 1] = filepath.basename(component[1])
             at = critical.parents[at]
         end
         io.stderr:write(

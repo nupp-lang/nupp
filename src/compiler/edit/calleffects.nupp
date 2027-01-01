@@ -88,7 +88,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
         elseif callee and (a.recordCall or control.takesRecord(known[callee.text])) then
             local called = effects[callee.text] or 0
             if not a.recordCall
-                or known[callee.text] ~= control.recordHelper(#a.args)
+                or known[callee.text] ~= control.recordHelper(#a.args, a.recordPair)
                 or not a.ownedRecordCall and not d.recordKeys
                 or (a.kind ~= "bind" and a.kind ~= "call")
                 or a.unpack
@@ -116,9 +116,11 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 if a.recordResult then
                     if d.suspended
                         or not synchronous
-                        or #a.args ~= (signature == control.EMPTY_RECORD and 0 or a.managedResult and 2 or 1)
+                        or #a.args ~= (
+                            signature == control.EMPTY_RECORD and 0 or (a.managedResult or a.textField) and 2 or 1
+                        )
                         or a.unpack
-                        or signature ~= control.recordSignature(a.managedResult)
+                        or signature ~= control.recordSignature(a.managedResult, a.textField)
                         or index.recordInputs[name] ~= a.recordResult
                         or index.recordSizes[name] ~= a.recordSize
                     then
@@ -134,7 +136,8 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                         tokens.reject(d.source, callee.at, "expected a matching synchronous string producer")
                     end
                 elseif a.immutable or bytesPair then
-                    local span = signature == control.SPAN_BYTES or signature == control.DIGEST_RESULT
+                    local sized = signature == control.SPAN_BYTES or signature == control.SPAN_WORD_BYTES
+                    local span = sized or signature == control.WHOLE_SPAN_BYTES
                     local snapshot = span
                         or signature == control.BYTES_RESULT
                         or signature == control.WORD_BYTES
@@ -142,7 +145,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                     if d.suspended
                         or not synchronous
                         or span and not d.byteSpan
-                        or #a.args ~= (signature == control.SPAN_BYTES and 2 or 1)
+                        or #a.args ~= (sized and 2 or 1)
                         or a.unpack and signature ~= control.BYTES_PAIR
                         or not a.unpack and not snapshot
                     then
@@ -276,6 +279,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
     for _, s in ipairs(d.body) do
         if s.op == "publish"
             or s.op == "digest"
+            or s.op == "readSource"
             or arithmetic.classify(s.op) ~= nil
             or mayFail(s.left)
             or mayFail(s.right)

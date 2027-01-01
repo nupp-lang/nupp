@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -72,13 +73,19 @@ export function imported(x: i64): i64 return #settings.NAME end]]
     local change = assert(workspace.edit(w, "settings", [[export const NAME: string = "é"]]))
     assert(#change.selected == 2 and change.entries[1].key ~= cold.entries[1].key)
     for _, value in ipairs({[["\xff"]], "7", "unknown", [["\u{dfff}"]]}) do
-        assert(not pcall(workspace.edit, w, "settings", "export const NAME: string = " .. value), value)
+        assert.raises(function()
+            workspace.edit(w, "settings", "export const NAME: string = " .. value)
+        end)
         assert(w.current == change)
     end
-    assert(not pcall(workspace.edit, w, "app", (app:gsub("#label", "label"))))
+    assert.raises(function()
+        workspace.edit(w, "app", (app:gsub("#label", "label")))
+    end)
     workspace.close(w)
     local invalid = [=[const T: Map<string, i64> = {["&"] = 1, ["\x26"] = 2}]=]
-    assert(not pcall(modules.resolve, "app", {app = invalid}))
+    assert.raises(function()
+        modules.resolve("app", {app = invalid})
+    end)
 end
 
 export function validation(): nil

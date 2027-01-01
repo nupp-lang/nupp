@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.callabi
@@ -77,6 +78,21 @@ local function exercise(graphs: Graphs): nil
     find("i")
     put("i", 11)
     assert(cells[1] == 2)
+
+    -- Eight bytes fill the cached word exactly. A ninth byte makes
+    -- the suffix insufficient, even with a matching hash and length.
+    cells, expected, values = {}, {}, {}
+    put("12345678", 1)
+    assert(cells[16] == 0x3132333435363738)
+    cells, expected, values = {}, {}, {}
+    put("a12345678", 2)
+    local probe: {integer} = {}
+    textmap.put("i12345678", probe, 3)
+    assert(cells[13] & 7 == probe[13] & 7)
+    cells[13], expected[13] = probe[13], probe[13]
+    find("i12345678")
+    put("i12345678", 3)
+    assert(cells[1] == 2)
 end
 
 export function adoption(): nil
@@ -109,17 +125,16 @@ import compiler.edit.names
 export function intern(input: string, first: i64, stop: i64): i64
     local key: string = nametext.range(input, first, stop)
     local pool = names.new()
+    local missing = names.lookup(key, pool)
+    assert(missing == 0)
     local a = names.intern(key, pool)
     local b = names.intern(input, pool)
-    local c = names.intern(key, pool)
+    local c = names.lookup(key, pool)
     return a * 100 + b * 10 + c + #key * 1000
 end]]
 
 export function clients(): modules.Sources
-    local files = realmodules.capture("compiler.edit.names")
-    for name, body in pairs(realmodules.capture("compiler.edit.nametext")) do
-        files[name] = body
-    end
+    local files = realmodules.captureAll({"compiler.edit.names", "compiler.edit.nametext"})
     files[CLIENT] = CLIENT_SOURCE
 
     return files
@@ -186,15 +201,19 @@ export function calls(): nil
             count += 1
             local output = op.y
             op.y = 1
-            assert(not pcall(control.verify, graph, signatures))
+            assert.raises(function()
+                control.verify(graph, signatures)
+            end)
             op.y = output
         end
     end
-    assert(count == 3)
+    assert(count == 4, "expected two lookups and two insertions")
     control.verify(graph, signatures)
     for _, invalid in ipairs({"pool, key", "input, input", "input, key", "input, 0"}) do
         local bad = CLIENT_SOURCE:gsub("key, pool", invalid, 1)
-        assert(not pcall(workspace.edit, work, CLIENT, bad), invalid)
+        assert.raises(function()
+            workspace.edit(work, CLIENT, bad)
+        end)
         assert(work.current == revision)
     end
     local edited = assert(workspace.edit(work, CLIENT, (CLIENT_SOURCE:gsub("100", "200", 1))))

@@ -3,6 +3,7 @@
 -- runtime (handlers, entry, frames and what they call) goes through the
 -- service catalog and the unit code cache. The core's own code is tested, not
 -- proven (runtime plan, "Direction"): nothing here issues final-frame proofs.
+import compiler.filepath
 import nupp.compiler.syntax.namedmodules
 import nupp.build.declarations
 import nupp.core.guestlayout
@@ -1541,7 +1542,7 @@ export function checkedProject(root: string, libraryOnly: boolean?): any
         local markdownSearch = {libraryOnly and root .. "/build/core-guests/lib" or "build/core-guests/lib"}
         local runtime = os.getenv("NUPP_CORE_RUNTIME")
         if runtime ~= nil then
-            markdownSearch[#markdownSearch + 1] = fs.join(fs.dirname(runtime), "lib")
+            markdownSearch[#markdownSearch + 1] = filepath.join(filepath.dirname(runtime), "lib")
         end
         -- Its output is not the build directory the staged sources sit in,
         -- which the project index would leave out, and a qualified path
@@ -2333,7 +2334,7 @@ local function discoverCold(
 ): ({any}?, {[string]: any}?, any?, string?)
     local queue: {any} = {}
     for _, file in ipairs(project.projectFiles()) do
-        local path = fs.normalize(file)
+        local path = filepath.normalize(file)
         local name = environment.moduleNameForPath(project.env, path)
         if name ~= nil then
             queue[#queue + 1] = {name = name, path = path}
@@ -2341,20 +2342,20 @@ local function discoverCold(
     end
     -- The project index lists Nupp sources. The catalog can also carry plain
     -- Lua libraries, and their checked dependencies still order the queue.
-    local libraryRoot = fs.join(root, "src")
+    local libraryRoot = filepath.join(root, "src")
     for _, file in ipairs(fs.listFiles(libraryRoot)) do
-        local path = fs.normalize(file)
+        local path = filepath.normalize(file)
         if path:sub(-4) == ".lua" then
             local name = environment.moduleNameInRoots({libraryRoot}, (path:gsub("%.lua$", ".nupp")))
             local chosen = name and librarypath(root, name)
-            if chosen and fs.normalize(modulePath(root, chosen)) == path then
+            if chosen and filepath.normalize(modulePath(root, chosen)) == path then
                 queue[#queue + 1] = {name = name, path = path}
             end
         end
     end
 
     local function sourcePath(request: string): string
-        return fs.normalize(modulePath(root, request))
+        return filepath.normalize(modulePath(root, request))
     end
 
     local discovered: {[string]: any} = {}

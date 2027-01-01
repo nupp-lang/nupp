@@ -9,7 +9,7 @@ is read once and walked to turn offsets into positions.
 
 See `docs/reference/diagnostics.md` for what the fields mean.
 ]]
-import serde.json
+import nupp.serde.internal.json.values
 import nupp.tools.explain
 import nupp.compiler
 import nupp.compiler.diagnosticsource
@@ -45,7 +45,7 @@ local function withArrayEmpties(value: unknown, seen: {[unknown]: any}?): unknow
         copied[key] = withArrayEmpties(item, seen)
     end
     if next(copied) == nil then
-        return json.asarray(copied)
+        return values.asarray(copied)
     end
 
     return copied
@@ -106,10 +106,10 @@ end
 
 local function stableEncode(value: unknown, visiting: {[unknown]: boolean}?): string
     if type(value) == "string" then
-        return json.encodevalue(validUtf8(value))
+        return values.encodevalue(validUtf8(value))
     end
     if type(value) ~= "table" then
-        return json.encodevalue(value)
+        return values.encodevalue(value)
     end
     visiting = visiting or {}
     if visiting[value] then
@@ -117,7 +117,7 @@ local function stableEncode(value: unknown, visiting: {[unknown]: boolean}?): st
     end
     visiting[value] = true
     local parts: {string} = {}
-    if json.isarray(value) then
+    if values.isarray(value) then
         for index, item in ipairs(value as {unknown}) do
             parts[index] = stableEncode(item, visiting)
         end
@@ -136,7 +136,7 @@ local function stableEncode(value: unknown, visiting: {[unknown]: boolean}?): st
     for index, key in ipairs(keys) do
         parts[
             index
-        ] = json.encodevalue(validUtf8(key)) .. ":" .. stableEncode((value as {[string]: unknown})[key], visiting)
+        ] = values.encodevalue(validUtf8(key)) .. ":" .. stableEncode((value as {[string]: unknown})[key], visiting)
     end
     visiting[value] = nil
 
@@ -236,7 +236,7 @@ end
 --- column and offset, including the ranges inside fixes and related locations.
 export function diagnosticValues(diagnostics: {compiler.diagnostic.Diagnostic}): {any}
     local read = diagnosticsource.sourceReader()
-    local values: {any} = {}
+    local entries: {any} = {}
     for _, e in ipairs(diagnostics) do
         local fixes: {any} = {}
         for _, fix in ipairs(e.fixes or {}) do
@@ -263,7 +263,7 @@ export function diagnosticValues(diagnostics: {compiler.diagnostic.Diagnostic}):
             }
         end
         local file = e.span.file ~= "" and e.span.file or nil
-        values[#values + 1] = {
+        entries[#entries + 1] = {
             file = file,
             severity = compiler.diagnostics.severityOf(e),
             code = e.code ~= "" and e.code or nil,
@@ -281,7 +281,7 @@ export function diagnosticValues(diagnostics: {compiler.diagnostic.Diagnostic}):
         }
     end
 
-    return values
+    return entries
 end
 
 --- The codes for a failure outside source, which is everything a run can refuse before
@@ -492,7 +492,7 @@ local function emptyValue(schema: any): unknown
         return false
     end
 
-    return json.NULL
+    return values.NULL
 end
 
 -- The branch of a `oneOf` that a failure is: the one whose `ok` can only be false.

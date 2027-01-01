@@ -5,6 +5,7 @@ Has a command's own process report its failures: `nupp run --debug`, and the pro
 A launcher that already made a run names it in the environment, and the process reports
 there. Otherwise a person typed the command, and the run is made and ended here.
 ]]
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.tools.debug.launch
 import nupp.tools.debug.reporting
@@ -83,7 +84,7 @@ export function begin(root: string, subject: launch.Subject, elsewhere: boolean?
         session = Session(folder = store:folderOf(run.name), store = store, run = run)
     end
     if not elsewhere then
-        local problem = reporting.start(fs.join((session as Session).folder, reporting.REPORTS))
+        local problem = reporting.start(filepath.join((session as Session).folder, reporting.REPORTS))
         if problem ~= nil then
             return nil, problem
         end
@@ -99,5 +100,5 @@ export function follow(): string?
         return nil
     end
 
-    return reporting.start(fs.join(folder as string, reporting.REPORTS))
+    return reporting.start(filepath.join(folder as string, reporting.REPORTS))
 end

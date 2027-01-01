@@ -1,7 +1,10 @@
+import assert
 -- One owned allocation contains the record and its empty array descriptors.
 -- A borrow can grow the arrays independently. Dropping the owner frees each.
 import compiler.edit.allocation
+import compiler.edit.bounds
 import compiler.edit.control
+import tests.compiler.ir.boundscheck
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.locationcheck
@@ -63,15 +66,133 @@ local function allocationSite(g: control.Graph, leaves: ir.Signatures, target: n
     local plan = allocation.allocate(f)
     locationcheck.check(f, plan)
     ins.site += 1
-    assert(not pcall(locationcheck.check, f, plan))
+    assert.raises(function()
+        locationcheck.check(f, plan)
+    end)
     ins.site -= 1
     ins.owner = 0
-    assert(not pcall(locationcheck.check, f, plan))
+    assert.raises(function()
+        locationcheck.check(f, plan)
+    end)
     ins.owner = 1
     locationcheck.check(f, plan)
 end
 
+local COLUMNS = [[import model
+export function inspect(x: i64): i64
+    local nodes = model.new()
+    local count = model.fill(nodes)
+    if #nodes.tokens > 0 then
+        return nodes.tokens[0]
+    end
+    return count
+end
+
+export function changed(x: i64): i64
+    local nodes = model.new()
+    local count = model.fill(nodes)
+    if #nodes.tokens > 0 then
+        model.shrink(nodes)
+        return nodes.tokens[0]
+    end
+    return count
+end
+
+export function write(x: i64): i64
+    local nodes = model.new()
+    nodes.tokens:push(1)
+    nodes.tokens[0] = x
+    nodes.children:push(6)
+    nodes.first:push(7)
+    nodes.tokens:push(2)
+    nodes.tokens:pop()
+    nodes.first:clear()
+    return nodes.tokens[0] + nodes.children[0] + #nodes.first
+end
+
+export function cleared(x: i64): i64
+    local nodes = model.new()
+    local count = model.fill(nodes)
+    nodes.tokens:clear()
+    nodes.tokens[x] = 1
+    return count
+end]]
+
+local function ownedColumns(): nil
+    local work = workspace.open(ROOT, "arm64", 1)
+    local files: modules.Sources = {
+        model = MODEL .. [[
+
+export function shrink(nodes: Nodes): nil
+    nodes.tokens:clear()
+end]],
+        [ROOT] = COLUMNS
+    }
+    local revision = assert(workspace.refresh(work, files))
+    local graphs, leaves = mapgraphs.resolve(ROOT, files, revision)
+    for _, name in ipairs({"inspect", "changed", "write", "cleared"}) do
+        local g = assert(graphs[ROOT .. "." .. name])
+        local changed = name == "changed" or name == "cleared"
+        local facts = bounds.analyze(g, 8192)
+        boundscheck.check(g, facts, leaves)
+        local checks: integer, fault: integer = 0, 0
+        for i, op in ipairs(g.body.operations) do
+            if op.kind == flow.BOUNDS then
+                checks += 1
+                assert((facts.removed[i] == nil) == changed)
+                if changed then
+                    fault = flow.site(g.body, i)
+                    local start = assert(COLUMNS:find("export function " .. name, 1, true))
+                    assert(fault == assert(COLUMNS:find(name == "cleared" and "[x]" or "[0]", start, true)) - start + 1)
+                end
+            end
+        end
+        assert(checks == (name == "write" and 3 or 1) and not facts.exhausted)
+        for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+            control.verify(graph, leaves)
+            local result, site = evaluator.evaluate(graph, 1, 0, unexpected, nil, graphs)
+            assert(site == fault and result == (changed and 0 or name == "write" and 7 or 5))
+        end
+
+        local view = assert(assert(g.fieldViews)[2])
+        assert(view.parent == 1 and view.slot == 1 and #assert(g.arrays) == (name == "write" and 4 or 2))
+        view.slot = 4
+        assert.raises(function()
+            control.verify(g, leaves)
+        end)
+        view.slot = 1
+        for _, arch in ipairs({"arm64", "x86_64"}) do
+            local target = arch as native.Target
+            local f = machine.select(g, target, control.verify(g, leaves))
+            local plan = allocation.allocate(f)
+            locationcheck.check(f, plan)
+            assert(#plan.owned == 1 and plan.owned[1] == 1)
+            local found = false
+            for _, ins in ipairs(f.blocks[1]) do
+                if ins.viewParent and ins.owner == 2 then
+                    found = true
+                    ins.field = 2
+                    assert.raises(function()
+                        locationcheck.check(f, plan)
+                    end)
+                    ins.field = 1
+                end
+            end
+            assert(found)
+        end
+    end
+    for _, invalid in ipairs({"nodes.unknown:push(1)", "nodes.tokens = 1", "nodes.unknown[0] = 1"}) do
+        local bad = COLUMNS:gsub("model.shrink%(nodes%)", invalid)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end
+
 export function adoption(): nil
+    ownedColumns()
     local source = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(work, source))
@@ -88,14 +209,20 @@ export function adoption(): nil
     allocationSite(producer, leaves, "x86_64")
     local positions = producer.body.positions
     positions[4] += 1
-    assert(not pcall(control.verify, producer, leaves))
+    assert.raises(function()
+        control.verify(producer, leaves)
+    end)
     positions[4] -= 1
     layout.arrays = 3
-    assert(not pcall(control.verify, producer, leaves))
+    assert.raises(function()
+        control.verify(producer, leaves)
+    end)
     layout.arrays = 7
     control.verify(producer, leaves)
     leaves["model.new"] = control.I64_EMPTY
-    assert(not pcall(control.verify, caller, leaves))
+    assert.raises(function()
+        control.verify(caller, leaves)
+    end)
     leaves["model.new"] = control.EMPTY_RECORD
     control.verify(caller, leaves)
     for _, invalid in ipairs({
@@ -105,7 +232,10 @@ export function adoption(): nil
         MODEL:gsub("Array<i64>", "Array<u8>", 1),
         (MODEL:gsub("Array<i64>", "i64", 1))
     }) do
-        assert(invalid ~= MODEL and not pcall(workspace.edit, work, "model", invalid))
+        assert(invalid ~= MODEL)
+        assert.raises(function()
+            workspace.edit(work, "model", invalid)
+        end)
         assert(work.current == revision)
     end
     for _, invalid in ipairs({
@@ -114,7 +244,10 @@ export function adoption(): nil
         CLIENT:gsub("model.fill%(nodes%)", "nodes.tokens", 1),
         (CLIENT:gsub("model.fill%(nodes%)", "#nodes", 1))
     }) do
-        assert(invalid ~= CLIENT and not pcall(workspace.edit, work, ROOT, invalid))
+        assert(invalid ~= CLIENT)
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)

@@ -1,3 +1,8 @@
+import assert
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.selectionorder
 import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.session
@@ -36,9 +41,18 @@ function M.singleBuffer(): nil
     assert(change.keyCount == 1 and table.concat(change.selected) == "lib.leaf")
     assert(change.entries[1].code ~= first.entries[1].code and change.entries[2] == first.entries[2])
     assert(w.units.other == other and w.files.lib == edited)
+    local peer = workspace.fork(w, w.target, 1)
+    local files = table.clone(w.files)
+    files.lib = ORIGINAL
+    local refreshed = assert(workspace.refresh(peer, files))
+    local prior, current = assert(w.units.lib).syntax, assert(peer.units.lib).syntax
+    assert(current.arena.reused > 0 and current.functions[2].body == prior.functions[2].body)
+    assert(current.functions[1].body ~= prior.functions[1].body)
+    assert(refreshed.entries[1].code == first.entries[1].code)
     local same = assert(workspace.edit(w, "lib", edited))
     assert(same.index == change.index and same.keyCount == 0 and w.visited == 0)
     assert(#w.parsed == 0 and #w.bound == 0)
+    assert(same.parseMs == 0 and same.keyMs == 0 and same.lowerMs == 0 and same.proofMs == 0)
     local undo = assert(workspace.edit(w, "lib", ORIGINAL))
     assert(undo.keyCount == 1 and #undo.selected == 0 and w.visited == 1)
     assert(undo.entries[1].code == first.entries[1].code and undo.entries[1].code ~= change.entries[1].code)
@@ -57,13 +71,19 @@ function M.transactionAndFallback(): nil
 
     local edited = ORIGINAL:gsub("11", "12")
     assert(workspace.edit(w, "lib", edited, cancel) == nil and polls == 5)
-    assert(not pcall(workspace.edit, w, "lib", "import app\n" .. ORIGINAL))
+    assert.raises(function()
+        workspace.edit(w, "lib", "import app\n" .. ORIGINAL)
+    end)
     local bad = ORIGINAL:gsub("11", "missing")
-    assert(not pcall(workspace.edit, w, "lib", bad))
+    assert.raises(function()
+        workspace.edit(w, "lib", bad)
+    end)
     assert(w.current == first and w.units.lib == unit and w.files.lib == ORIGINAL)
     assert(w.visited == 3 and w.parsed == parsed and w.bound == bound and store.snapshot(w.cache) == snapshot)
     local signature = ORIGINAL:gsub("leaf%(x: i64%)", "leaf(x: i64, y: i64)")
-    assert(not pcall(workspace.edit, w, "lib", signature))
+    assert.raises(function()
+        workspace.edit(w, "lib", signature)
+    end)
     assert(w.current == first and w.units.lib == unit)
     local extra = ORIGINAL .. "\nexport function another(x: i64): i64 return x end"
     local full = assert(workspace.edit(w, "lib", extra))
@@ -104,14 +124,46 @@ end]]
     local fresh = assert(workspace.edit(w, "app", changed))
     assert(fresh.index == cold.index and fresh.proofs["app.run"] ~= proof)
     local unsafe = body:gsub("xs%[0%]", "xs[x]")
-    local ok, message = pcall(workspace.edit, w, "app", unsafe)
-    assert(not ok and tostring(message):find("@noraise", 1, true))
+    local message = assert.raises(function()
+        workspace.edit(w, "app", unsafe)
+    end)
+    assert(tostring(message):find("@noraise", 1, true))
     assert(w.current == fresh and cold.proofs["app.run"] == proof)
     local undo = assert(workspace.edit(w, "app", body))
     assert(#undo.checked == 0 and undo.proofs["app.run"] == proof)
+    assert(undo.lowerMs == 0 and undo.proofMs == 0)
+end
+
+local function checkBalance(): nil
+    local weights: {integer} = {}
+    for i = 1, 512 do
+        weights[i] = i <= 64 and 17 or 1
+    end
+    local result = selectionorder.distribute(weights, 4)
+    assert(#result == #weights)
+    for i, lane in ipairs(result) do
+        assert(lane == (i - 1) % 4)
+    end
+
+    -- Check the same production function through the replacement compiler.
+    local root = "compiler.edit.selectionorder"
+    local files = realmodules.capture(root)
+    local declaration = modules.resolve(root, files)[1]
+    local g = sourcegraph.lower(declaration)
+    control.verify(g, {})
+
+    local function unexpected(name: string, _: integer): integer
+        error(name)
+    end
+
+    local sample: {integer} = {1, 4, 8, 4, 1, 1}
+    local lanes, site = evaluator.evaluateArray(g, 0, 2, unexpected, {sample})
+    assert(site == 0 and table.concat(lanes, ",") == "0,1,0,1,1,0")
+    assert(table.concat(selectionorder.distribute(sample, 2), ",") == table.concat(lanes, ","))
 end
 
 function M.selectionBatches(): nil
+    checkBalance()
     local functions: {string} = {}
     for i = 1, 259 do
         local body = i == 1 and "1" or i <= 3 and "f1(x)" or "x + " .. tostring(i)
@@ -168,6 +220,34 @@ local function compare(files: modules.Sources, revision: session.Revision): nil
     end
 end
 
+local function checkFork(w: workspace.Workspace, files: modules.Sources, unsafe: string): nil
+    local target: native.Target = w.target == "arm64" and "x86_64" or "arm64"
+    local other = workspace.fork(w, target, 1)
+    local original = assert(w.current)
+    local first = assert(workspace.refresh(other, files))
+    assert(first.target == target and first.index ~= original.index)
+    assert(first.parseMs == 0 and #other.parsed == 0 and #other.bound == 0)
+    assert(other.units.lib == w.units.lib and other.cache ~= w.cache)
+    compare(files, first)
+
+    local changed = table.clone(files)
+    changed.config = unsafe
+    local before = assert(w.units.lib)
+    local staged = workspace.fork(w, target, 1)
+    local guarded = assert(workspace.refresh(staged, changed))
+    assert(table.concat(staged.parsed) == "config" and staged.units.lib ~= before)
+    assert(not next(assert(guarded.proofs["lib.read"]).removed))
+    compare(changed, guarded)
+    assert(w.current == original and w.units.lib == before and w.files.config == files.config)
+
+    local edited = assert(files.lib):gsub("value %+", "value -")
+    local update = assert(workspace.edit(other, "lib", edited))
+    assert(other.units.lib ~= before and w.units.lib == before and w.files.lib == files.lib)
+    compare(other.files, update)
+    workspace.close(other)
+    assert(w.current == original and w.units.lib == before)
+end
+
 local function trace(target: native.Target): nil
     local library = [[import config
 local record Cell<T>
@@ -216,6 +296,7 @@ export function lookup(x: i64): i64 return lib.read(x) end]]
     edit("lib", library, "")
 
     local unsafe = "export const INDEX: i64 = 2"
+    checkFork(w, files, unsafe)
     local before, snapshot = w.current, store.snapshot(w.cache)
     local polls: integer = 0
     local cancelled = workspace.edit(w, "config", unsafe, function(): boolean
@@ -232,8 +313,13 @@ export function lookup(x: i64): i64 return lib.read(x) end]]
 
     local restored = store.restore(store.snapshot(w.cache))
     assert(next(restored.proofs) == nil)
+    local fork = workspace.fork(w, target, 1, restored)
     workspace.close(w)
-    w = workspace.open("app", target, 1, restored)
+    local shared = assert(workspace.refresh(fork, files))
+    assert(#fork.parsed == 0 and #fork.bound == 0 and #shared.selected == 0)
+    assert(shared.proofs["lib.read"] ~= proof)
+    compare(files, shared)
+    w = workspace.open("app", target, 1, store.restore(store.snapshot(restored)))
     local reopened = assert(workspace.refresh(w, files))
     assert(#reopened.selected == 0 and reopened.proofs["lib.read"] ~= proof)
     compare(files, reopened)

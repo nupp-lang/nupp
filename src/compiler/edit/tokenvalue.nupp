@@ -1,0 +1,9 @@
+-- A resolved index operand retains its original byte position.
+export type Value = {
+    at: integer,
+    text: string
+}
+
+export function new(text: string, at: integer): Value
+    return {at = at, text = text}
+end

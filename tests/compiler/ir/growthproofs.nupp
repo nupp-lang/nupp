@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -108,7 +109,9 @@ function M.aliasGrowthAndClear(): nil
         minimumLength = 2,
         relational = false
     }
-    assert(not pcall(boundscheck.check, g, facts))
+    assert.raises(function()
+        boundscheck.check(g, facts)
+    end)
 end
 
 function M.growthPreservesAnIndex(): nil

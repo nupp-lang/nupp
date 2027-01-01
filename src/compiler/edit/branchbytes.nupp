@@ -2,6 +2,7 @@
 -- Publish exactly its width, including any zero bytes in the displacement.
 import compiler.edit.branches
 import compiler.edit.fieldwriter
+import compiler.edit.x64writer
 import compiler.edit.storage
 
 export function armTransfer(distance: integer, link: integer): string
@@ -23,9 +24,7 @@ end
 export function x64Transfer(distance: integer, link: integer): string
     local output: {integer} = {}
     local instruction = branches.x64Transfer(distance, link)
-    output[#output + 1] = instruction & 255
-    local displacement = instruction >> 8
-    local _ = fieldwriter.append(output, displacement)
+    local _ = x64writer.transfer(output, instruction)
 
     return storage.pack(output)
 end
@@ -33,10 +32,7 @@ end
 export function x64Conditional(distance: integer, condition: integer): string
     local output: {integer} = {}
     local instruction = branches.x64Conditional(distance, condition)
-    output[#output + 1] = instruction & 255
-    output[#output + 1] = (instruction >> 8) & 255
-    local displacement = instruction >> 16
-    local _ = fieldwriter.append(output, displacement)
+    local _ = x64writer.conditional(output, instruction)
 
     return storage.pack(output)
 end

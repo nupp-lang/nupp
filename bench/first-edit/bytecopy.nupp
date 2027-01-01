@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.packedfields
@@ -119,25 +120,39 @@ local function run(target: native.Target): nil
 
     local wrong = probe({255})
     wrong.y = 1
-    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {wrong}, nil)
+    end)
     wrong.y = 0
     wrong.byteMask = 0
-    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {wrong}, nil)
+    end)
     wrong.byteMask = 1
     for _, result in ipairs({"u8", "i64"}) do
         wrong.arrayResult = result
-        assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+        assert.raises(function()
+            link.update(path .. "_invalid", revision, {wrong}, nil)
+        end)
     end
     wrong.arrayResult = "bytes"
     wrong.pairResult = true
-    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {wrong}, nil)
+    end)
     wrong.name = "compiler.edit.literalbytes.checked"
     wrong.pairResult = false
-    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {wrong}, nil)
+    end)
     wrong.pairResult = true
     wrong.arrayResult = "u8"
-    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
-    assert(not pcall(macho.requireArrayResult, wrong, true))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {wrong}, nil)
+    end)
+    assert.raises(function()
+        macho.requireArrayResult(wrong, true)
+    end)
     workspace.close(work)
 end
 

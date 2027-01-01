@@ -29,10 +29,7 @@ export type Case = {
 }
 
 export function sources(): modules.Sources
-    local files = realmodules.capture(ROOT)
-    for name, text in pairs(realmodules.capture(DIGITS)) do
-        files[name] = text
-    end
+    local files = realmodules.captureAll({ROOT, DIGITS})
 
     return files
 end

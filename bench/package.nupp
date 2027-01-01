@@ -2,8 +2,14 @@
 -- (specs/todo/performance/performance-gates.md#collector-fallbacks). It
 -- includes each idiomatic fixture's sources and runs them itself.
 return Manifest(
-    edition = 1,
-    include = {"src", "../../../awfy/nupp", "../../../benchmarks-game/nupp/src", "../frame/src", "../server/nupp/src",},
+    edition = 2,
+    include = {
+        "gates/fixtures/fallbacks/src",
+        "awfy/nupp",
+        "benchmarks-game/nupp/src",
+        "gates/fixtures/frame/src",
+        "gates/fixtures/server/nupp/src"
+    },
     build = {
         default = "gateprofile",
         targets = {
@@ -11,8 +17,8 @@ return Manifest(
                 kind = "binary",
                 stub = "nupp",
                 entries = {"nupp.internal.gateprofile"},
-                outDir = "build",
-                output = "build/gateprofile"
+                outDir = "gates/fixtures/fallbacks/build",
+                output = "gates/fixtures/fallbacks/build/gateprofile"
             }
         }
     }

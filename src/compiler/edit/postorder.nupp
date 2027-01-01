@@ -10,8 +10,8 @@ export function new(): Nodes
     return {tokens = {}, children = {}, first = {}}
 end
 
-export function append(nodes: Nodes, ordinal: integer, children: integer): integer
-    assert(ordinal > 0 and children >= 0)
+export function append(nodes: Nodes, at: integer, children: integer): integer
+    assert(at > 0 and children >= 0)
     local count = #nodes.tokens
     assert(#nodes.children == count and #nodes.first == count)
     assert(children <= count, "postorder child underflow")
@@ -26,7 +26,7 @@ export function append(nodes: Nodes, ordinal: integer, children: integer): integ
         remaining -= 1
     end
 
-    nodes.tokens[row] = ordinal
+    nodes.tokens[row] = at
     nodes.children[row] = children
     nodes.first[row] = first
 

@@ -1,0 +1,334 @@
+---
+category: Compiler
+projected: true
+---
+
+# GPU lowering
+
+## Design
+
+The new compiler (`src/compiler/edit`) compiles a data-parallel subset of
+Nupp two ways from one source: to WGSL compute shaders that run through
+`io.gpu`, and to ordinary loops on the CPU. The CPU result is the
+definition, and every kernel is tested against it.
+
+This replaces the emitter of [GPU kernels](../../done/compiler/gpu-kernels.md),
+which reads the old compiler's evaluator graph (`src/nupp/compiler/gpu/`) and
+goes away with that compiler. The
+[graphics design](../../design/graphics/graphics-surface/gpu-graphics-surface.md#shaders)
+builds its typed shader interfaces and shader entry points on this emitter
+in place of that one. The
+[GPU subset](../../design/planning/rewrite-core/language-core.md#deferred-decisions)
+the owner accepted, plain data with no dynamic allocation, closures or
+strings, is the subset here.
+
+It has two users, and both shape it.
+
+- **The compiler itself.** A compiler pass written over flat arrays in
+  this subset is an ordinary Nupp function on the CPU route. The same
+  source can move to the GPU later without being written twice. Such a
+  pass needs integers, map and gather kernels, and the routines built
+  from them. Nothing in this spec moves a pass. It makes sure the subset
+  can express one.
+- **Game engines.** A vertex, fragment or compute entry point is a checked
+  Nupp function. It needs `f32`, vectors and matrices, the shader math
+  functions, textures and samplers, and typed stage inputs and outputs.
+
+### What there is
+
+Read at `main` `3f8f2608`.
+
+| Part | Where | State |
+| --- | --- | --- |
+| Old emitter | `src/nupp/compiler/gpu/` (`lower`, `kernels`, `map`, `profile`, `verify`, `wgsl`) | Works for `@gpu` map functions on the old compiler. It cannot be reused: it reads the evaluator's graph. Its element table (`profile.nupp`) and its tests carry over as the contract |
+| Runtime | `src/nupp/gpu/`, `src/nupp/runtime/provider/wgpu*.nupp`, `io.gpu` | Contexts, resident buffers, `bind`, `dispatch`, `download`, snapshots. Library code, kept as it is |
+| Types in the new compiler | `typesyntax.nupp` | `i64`, `u8`, `boolean`, `string`, `Array`, `Map`, `HashMap`, `Span`, `bytes`, records and structs. No `i32`, `u32`, floats, vectors or matrices |
+| Operators | `infix.nupp` | `+ - *`, `& \| ~ << >>` and the six comparisons. No division or modulo |
+| Control | `statements.nupp` | `if`, `while` and `for`, nested to 16. `break` and `continue` are reserved and not parsed |
+| Calls | `ir.nupp`, `machine.nupp` | Direct calls. No function values, varargs or `any`, none of which a kernel needs |
+| Limits | `control.nupp` | 256 values, 256 blocks and 1,024 operations in a function |
+| Targets | `native.nupp`, `machine.nupp` | ARM64 and x64 machine code. No text emitter |
+
+### The number types this needs
+
+WGSL has `i32`, `u32`, `f32` and `bool`. It has no 64-bit integer and no
+8-bit one. The new compiler's integers are `i64` and `u8`, and it has no
+floats. So the first phase adds the number types below to the new
+compiler, and a kernel that mentions `i64`, `u8` or `f64` is refused.
+Emulating `i64` in pairs of `u32` is not done: it would make the GPU's
+numbers differ in cost from the CPU's for no kernel that needs it.
+Indexes into flat arrays, which is what a compiler pass holds, fit `u32`.
+
+The first phase is built inside `src/compiler/edit` by whoever owns its
+front end. Everything after it is built against this list, so the list is
+the contract between the two.
+
+| Type | Operations | Meaning |
+| --- | --- | --- |
+| `i32`, `u32` | `+ - *`, unary `-` on `i32` | Wrap to 32 bits |
+| `i32`, `u32` | `//`, `%` | Floor division and modulo, as the language defines them. A zero divisor is a failure the bounds pass must prove away in a kernel |
+| `i32`, `u32` | `& \| ~ << >>` | A shift count is reduced modulo 32. `>>` on `i32` keeps the sign |
+| `i32`, `u32`, `f32` | `== ~= < <= > >=` | Result is `boolean`. Any comparison with a NaN is false except `~=` |
+| `f32` | `+ - * /`, unary `-` | IEEE 754 binary32, round to nearest even, one operation at a time |
+| `f32x2`, `f32x3`, `f32x4` | `+ - * /` by lane, with a vector or an `f32`; unary `-`; `==` and `~=` of whole vectors; lane reads `.x .y .z .w`; construction from lanes | Values, not references. Size and alignment 8, 16 and 16 bytes, with `f32x3` 12 bytes of data |
+| `f32x4x4` | `*` with a matrix or an `f32x4`; column reads; construction from four columns | Column-major, 64 bytes, alignment 16 |
+| conversions | `i32(x)`, `u32(x)`, `f32(x)` between these three and from `i64` and `u8`; `i64(x)` back | Explicit only. Integer to integer keeps the low bits. Float to integer truncates toward zero and saturates. No implicit widening |
+| literals | An integer or float literal takes the type its context gives | A literal that does not fit the type is a diagnostic |
+
+The math functions are imported, typed over `f32` and the vectors by
+lane, and known to the emitter by name: `abs`, `min`, `max`, `clamp`,
+`floor`, `ceil`, `fract`, `sqrt`, `inversesqrt`, `sin`, `cos`, `tan`,
+`atan2`, `pow`, `exp`, `log`, `mix`, `step`, `smoothstep`, and on vectors
+`dot`, `cross`, `length`, `distance`, `normalize` and `reflect`. On the
+CPU each is an ordinary Nupp function.
+
+The spelling of the vector and matrix types belongs to the front end. The
+language design's deferred decision names `f32x4` for SIMD, and the GPU
+vectors should be those types, not a second set.
+
+Other widths the language plans (`i8`, `i16`, `u16`, `u64`, `f64`) are
+not needed here and are refused in a kernel.
+
+### Loop structure
+
+WGSL takes structured control flow only: `if`, `loop`, `break`,
+`continue`. It has no jump to a label.
+
+The new compiler has the structure and then drops it. Parsing records
+every `if`, `while` and `for` in region rows (`regionrows.nupp`: a header,
+an alternate and a finish for each region, counted in actions).
+`sourcegraph.nupp` turns the actions and those rows into blocks and edges,
+and the portable IR (`rows.Body`) keeps only `blocks` and `edges`. A loop
+there is a back edge to a header block with parameters.
+
+Every graph the front end can build is reducible, because the source has
+no `goto` and `break` is not parsed. So there are two ways to give the
+emitter its structure:
+
+- Carry the region of each block beside the body: one more column, filled
+  where `sourcegraph` already knows it. The emitter then prints regions
+  and never searches the graph.
+- Rebuild regions from dominators and back edges in the emitter.
+
+This spec takes the first. It costs one column, keeps the emitter a single
+walk, and a pass that rewrites blocks has to keep the column true, which
+the verifier checks. Rebuilding is a search the front end already did.
+When `break` and `continue` arrive they are exits of a named region, which
+WGSL has directly.
+
+### Kernels
+
+A kernel is a function marked `@gpu`. Its parameters are spans and
+scalars.
+
+- A span parameter is a read-only `Span<T>` or an exclusive writable one.
+  `T` is `i32`, `u32`, `f32`, `boolean`, a vector or matrix of
+  [the number types](#the-number-types-this-needs), or a struct whose
+  fields are those types. The struct's layout is WGSL's host-shareable
+  layout, and the CPU uses the same one.
+- A scalar parameter is one of those types, not a span of them.
+- The first writable span is the output. The kernel runs once for each of
+  its elements, and an invocation writes only its own element.
+
+There are two shapes.
+
+- A **map** kernel reads element `i` of each input. Leading asserts tie
+  every input's length to the output's, as the old emitter requires.
+- A **gather** kernel reads any element of any input, with an index it
+  computes. Every read carries a bounds proof from the compiler's bounds
+  pass or is refused. A pass over a tree held in flat arrays, reading a
+  node's parent or child by index, is this shape.
+
+Inside a kernel: locals, arithmetic, comparisons, the math functions, `if`, bounded `for` and
+`while` up to a declared nesting depth, and direct calls to other `@gpu`
+functions, which become WGSL functions. Refused, each with a diagnostic
+at the source position: recursion, `i64`, `u8`, strings, arrays, maps,
+allocation, a call to a function that is not `@gpu`, a failure that is not
+proved away, suspension, and a write to any element but the invocation's
+own.
+
+### Shader entry points
+
+A vertex or fragment entry point is a function marked `@vertex` or
+`@fragment`. It is lowered by the same emitter as a kernel body and takes
+the same subset. It differs only in its interface.
+
+- Its stage input and its result are structs. Each field is a numbered
+  location or a named built-in: the clip position a vertex stage writes,
+  the vertex and instance index it reads, the fragment position a
+  fragment stage reads. A field's location is its order unless an
+  annotation gives one.
+- Uniforms are a struct parameter bound as a uniform block. Read-only
+  spans are storage buffers, as in a kernel.
+- A texture and a sampler are opaque parameter types. The only operations
+  on them are the sampling and load functions, which the emitter knows by
+  name as it knows the math functions.
+- The fields a vertex stage returns and a fragment stage takes are checked
+  against each other when a pipeline is built from the pair, by name and
+  type.
+
+One struct declaration gives the WGSL struct, the bind group layout
+entries and a host-side packer, which is the graphics design's
+[typed shader interface](../../design/graphics/graphics-surface/gpu-graphics-surface.md#shaders).
+Hand-written WGSL stays a permanent input beside this.
+
+The CPU route runs a vertex or fragment function as an ordinary function
+of its input struct, which is how its tests compare it. Sampling on the
+CPU reads a test texture with nearest filtering. It is a test route, not
+a software renderer: nothing rasterizes.
+
+### Routines made of kernels
+
+A pass is rarely one kernel. Prefix sums, compaction and sorting take a
+number of dispatches that depends on the input's length. The loop over
+dispatches is ordinary Nupp on the CPU. Only the buffers stay on the
+device between steps.
+
+The library gives `scan` (an inclusive or exclusive prefix combination),
+`compact` (keep the flagged elements, in order) and `sort` (by a `u32`
+key, stable), each written as kernels and a driver, each with the same CPU
+definition rule as any kernel. They are what a parallel lexer or a
+parallel tree pass is built from.
+
+### Buffers, dispatch and readback
+
+The emitted module follows the old emitter's contract, so the runtime
+does not change.
+
+- Each span is one storage buffer in one bind group, read-only or
+  read-write as declared. Scalars and the element count are one uniform
+  block.
+- One compute entry point for each kernel, with a fixed workgroup size.
+  Dispatch covers the element count rounded up, and the entry point
+  returns at once for an index past the count.
+- Buffers stay resident between dispatches. Readback is `download`, and a
+  routine reads back once, at its end.
+- WGPU validates the module. A module it refuses is a compiler defect and
+  is reported as one, not as a user error.
+
+### The CPU route
+
+The body of a kernel is a function of the element index. The CPU route
+compiles that function with the ordinary backend and calls it in a loop
+over the output. Nothing is written twice and no second emitter exists.
+
+Because an invocation writes only its own element and reads only inputs,
+the loop can be split across workers with no locking. That is allowed and
+not required here.
+
+The two routes agree bit for bit on integers and booleans. To hold that:
+
+- `i32` and `u32` arithmetic wraps on both.
+- A shift count is reduced modulo 32 on both.
+- `//` and `%` are emitted as WGSL's truncating forms plus the correction
+  that makes them floor.
+- Evaluation order of reads is fixed by the source and kept by the
+  emitter.
+- No reduction is reordered. A routine that combines elements, such as
+  `scan`, is defined for an associative operation and says so.
+
+Floats are held to a stated tolerance, not to the bit. WGSL lets a device
+fuse a multiply and an add and gives the math functions error bounds, not
+exact results. The compiler itself never reassociates or contracts a
+float operation on either route. The harness compares `f32` results
+within a tolerance named for each operation, and bit for bit where the
+operation is a copy, a comparison, a lane read or a construction.
+
+A differential test runs every kernel, routine and shader function both
+ways and compares every output element.
+
+### What this spec leaves out
+
+- Pipelines, render passes, windows and surfaces. The graphics plan owns
+  them and consumes the entry points this spec emits.
+- Rasterizing on the CPU.
+- SPIR-V. It stays an intake format for modules a user supplies.
+- Moving any compiler pass to this subset, or to the GPU.
+- Atomics and writes to elements other than the invocation's own.
+- 64-bit integers and 64-bit floats in kernels and shaders.
+
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_gpu_number_types["gpu-number-types Add the 32-bit number types, vectors and matrices to the new compiler"]
+    gpu_number_types["gpu-number-types Add the 32-bit number types, vectors and matrices to the new compiler"]
+  end
+  subgraph phase_gpu_region_column["gpu-region-column Keep each block's region beside the portable IR"]
+    gpu_region_column["gpu-region-column Keep each block's region beside the portable IR"]
+  end
+  subgraph phase_gpu_wgsl_emitter["gpu-wgsl-emitter Emit WGSL for map kernels from the portable IR"]
+    gpu_wgsl_emitter["gpu-wgsl-emitter Emit WGSL for map kernels from the portable IR"]
+  end
+  subgraph phase_gpu_cpu_route["gpu-cpu-route Run every kernel as a CPU loop and compare"]
+    gpu_cpu_route["gpu-cpu-route Run every kernel as a CPU loop and compare"]
+  end
+  subgraph phase_gpu_gather_kernels["gpu-gather-kernels Accept gather kernels"]
+    gpu_gather_kernels["gpu-gather-kernels Accept gather kernels"]
+  end
+  subgraph phase_gpu_routines["gpu-routines Add scan, compact and sort"]
+    gpu_routines["gpu-routines Add scan, compact and sort"]
+  end
+  subgraph phase_gpu_shader_entry_points["gpu-shader-entry-points Emit vertex and fragment entry points"]
+    gpu_shader_entry_points["gpu-shader-entry-points Emit vertex and fragment entry points"]
+  end
+  subgraph phase_gpu_retire_old_emitter["gpu-retire-old-emitter Delete the old compiler's GPU emitter"]
+    gpu_retire_old_emitter["gpu-retire-old-emitter Delete the old compiler's GPU emitter"]
+  end
+  gpu_number_types --> gpu_region_column
+  gpu_region_column --> gpu_wgsl_emitter
+  gpu_wgsl_emitter --> gpu_cpu_route
+  gpu_cpu_route --> gpu_gather_kernels
+  gpu_gather_kernels --> gpu_routines
+  gpu_routines --> gpu_shader_entry_points
+  gpu_shader_entry_points --> gpu_retire_old_emitter
+```
+<!-- /task-graph -->
+
+## Tasks
+
+- [ ] `gpu-number-types` Add the 32-bit number types, vectors and matrices to the new compiler (**PHASE**)
+  - Every type, operation and conversion in [The number types this needs](#the-number-types-this-needs) is accepted in signatures, locals, struct fields and as the element of `Span` and `Array`, and compiles on ARM64 and x64 with the meaning the table gives.
+  - A test pins, on both targets: wrapping at both `i32` extremes, shifts by 31, 32 and 33, floor `//` and `%` with each sign of operand, float to integer conversion of NaN, infinities and out-of-range values, and NaN in each comparison.
+  - Mixing two of these types without a conversion is a diagnostic at the operator.
+  - A struct of these fields has WGSL's host-shareable size and alignment, and a test compares each layout with the table in the old `gpu/profile.nupp`.
+  - The portable IR names each of these types, so a body says which a value has without reading the source.
+  - `@gpu`, `@vertex` and `@fragment` are accepted on a function and recorded on its declaration. They change nothing about how the CPU backends compile it.
+  - The math functions the section lists exist as ordinary Nupp functions with tests of their own.
+- [ ] `gpu-region-column` Keep each block's region beside the portable IR (**PHASE**)
+  - A body carries, for each block, the region it belongs to and that region's kind (`if`, `else`, `while`, `for`), filled where `sourcegraph` builds the block.
+  - The verifier refuses a body whose column disagrees with its edges: a back edge that does not target its loop's header, or a block reached from outside its region other than through the header.
+  - Every pass that adds, removes or merges blocks keeps the column, and a test runs the verifier after each such pass.
+  - The column is not part of native fragment identities, so machine code and cache keys are unchanged. A test compares the bytes of a build before and after.
+- [ ] `gpu-wgsl-emitter` Emit WGSL for map kernels from the portable IR (**PHASE**)
+  - A `@gpu` function outside the subset in [Kernels](#kernels) is refused with a diagnostic at the source position of the offending operation. A test covers each refusal listed there.
+  - The emitter reads the verified body and its region column after the bounds pass and before machine selection. It lives in its own module and imports nothing from `src/nupp/compiler`.
+  - The module declares explicit bind groups, one storage buffer for each span, one uniform block for scalars and the count, and one compute entry point for each kernel, as [Buffers, dispatch and readback](#buffers-dispatch-and-readback) says.
+  - The maximum loop nesting depth is one named constant. A kernel at that depth compiles, and one level deeper is a positioned refusal.
+  - The compiled module exports the kernel specification `io.gpu` takes today, and the example in `docs/learn/performance/ahead-of-time/gpu.md`, rewritten with `u32` spans, runs unchanged against the runtime.
+  - A test runs each generated shader on a device and compares every output element with expected values. It runs on the MacBook and in `gpu-conformance` on Linux and Windows.
+- [ ] `gpu-cpu-route` Run every kernel as a CPU loop and compare (**PHASE**)
+  - A kernel called on a target without a GPU, or through its CPU entry, runs its body once for each output element through the ordinary backend.
+  - One differential harness runs a kernel both ways and compares every element. Every kernel test in this spec goes through it.
+  - The harness's cases include both signed extremes, wrapping multiplication, shifts by 31, 32 and 33, an empty output, and an output whose length is not a multiple of the workgroup size.
+  - The counted-loop cases the old emitter's tests hold (`bench/wgpu-spike/typed/counted.nupp`) pass through the harness.
+- [ ] `gpu-gather-kernels` Accept gather kernels (**PHASE**)
+  - A kernel may read any element of an input span by a computed index. The read compiles only with a bounds proof, and an unproved read is a diagnostic that names the index.
+  - Input lengths that differ from the output's are passed in the uniform block, and binding checks them before dispatch.
+  - A test kernel walks parent links in a flat tree for a bounded number of steps and agrees with the CPU on a tree of a million nodes.
+  - Binding one allocation for reading and writing in a dispatch stays refused, as it is today.
+- [ ] `gpu-routines` Add `scan`, `compact` and `sort` (**PHASE**)
+  - Each routine is written in Nupp as kernels and a driver loop, keeps its buffers resident between dispatches, and reads back only what its caller asks for.
+  - `scan` takes an associative `@gpu` function and is refused for one the compiler cannot call as a kernel function. `compact` keeps order. `sort` is stable on a `u32` key.
+  - Each has a CPU definition and goes through the differential harness at lengths 0, 1, one workgroup, one more than a workgroup, and a million.
+  - A worked example tokenizes a byte buffer widened to `u32` into token starts and kinds with these routines and agrees with a plain loop. It is a test of the subset, not a replacement for the compiler's lexer.
+- [ ] `gpu-shader-entry-points` Emit vertex and fragment entry points (**PHASE**)
+  - A `@vertex` or `@fragment` function lowers through the emitter `gpu-wgsl-emitter` built, with the interface [Shader entry points](#shader-entry-points) gives: stage input and result structs with locations and built-ins, a uniform block, read-only storage spans, textures and samplers.
+  - One struct declaration yields the WGSL struct, the bind group layout entries and a host-side packer that follows WGSL alignment, and a test compares packed bytes with what a device reads.
+  - Each math, sampling and load function the design lists is emitted by name, and a function outside the list is a positioned refusal.
+  - A pipeline built from a vertex and a fragment function whose fields disagree by name or type is refused when it is built, naming the field.
+  - A test renders a textured, transformed triangle from Nupp entry points to an offscreen target on a device and compares the image with the one hand-written WGSL renders, within a stated tolerance.
+  - Each entry point's CPU call agrees with values read back from the device for the same inputs, within the float tolerances of [The CPU route](#the-cpu-route).
+- [ ] `gpu-retire-old-emitter` Delete the old compiler's GPU emitter (**PHASE**)
+  - `src/nupp/compiler/gpu/` and its uses in `tools/build` and `vm/graphverify` are deleted, and no path emits WGSL from the evaluator's graph.
+  - Every kernel test the old emitter had either passes on the new one or is listed in this spec with the reason it was dropped.
+  - [GPU kernels](../../done/compiler/gpu-kernels.md) and the graphics design's [Shaders](../../design/graphics/graphics-surface/gpu-graphics-surface.md#shaders) section name this emitter.

@@ -5,7 +5,7 @@ Ported from Are We Fast Yet's `Benchmark` (MIT, see bench/awfy/notices/).
 
 --- What the harness runs.
 export interface Runnable
-    innerBenchmarkLoop: function(self, innerIterations: integer): boolean
+    innerBenchmarkLoop: function(self, innerIterations: i64): boolean
 end
 
 --- A benchmark whose body answers `R`, checked by `verifyResult`.
@@ -14,11 +14,11 @@ export interface Benchmark<R> is Runnable
 
     verifyResult: function(self, result: R): boolean
 
-    innerBenchmarkLoop: function(self, innerIterations: integer): boolean
+    innerBenchmarkLoop: function(self, innerIterations: i64): boolean
 end
 
 @default
-function Benchmark.innerBenchmarkLoop(self, innerIterations: integer): boolean
+function Benchmark.innerBenchmarkLoop(self, innerIterations: i64): boolean
     for _ = 1, innerIterations do
         if not self:verifyResult(self:benchmark()) then
             return false

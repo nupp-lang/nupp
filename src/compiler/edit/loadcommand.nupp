@@ -1,0 +1,86 @@
+-- Return the absolute offset of one command in a thin Mach-O 64
+-- image. A match is valid only after checking the entire table.
+import compiler.edit.fieldreader
+
+export function find(data: string, offset: integer, kind: integer): integer
+    if offset < 0 then
+        return -1
+    end
+    local limit = #data - 32
+    if offset > limit then
+        return -1
+    end
+    local magic = fieldreader.little(data, offset)
+    if magic ~= 0xfeedfacf then
+        return -1
+    end
+    local countAt = offset + 16
+    local lengthAt = offset + 20
+    local remaining = fieldreader.little(data, countAt)
+    local length = fieldreader.little(data, lengthAt)
+    local at = offset + 32
+    local available = #data - at
+    if length > available then
+        return -1
+    end
+    local finish = at + length
+    local found: integer = -1
+    while at < finish do
+        local left = finish - at
+        if left < 8 then
+            return -1
+        end
+        if remaining == 0 then
+            return -1
+        end
+        local sizeAt = at + 4
+        local size = fieldreader.little(data, sizeAt)
+        if size < 8 then
+            return -1
+        end
+        if size > left then
+            return -1
+        end
+        local residue = size & 7
+        if residue ~= 0 then
+            return -1
+        end
+        local command = fieldreader.little(data, at)
+        if command == kind then
+            if found >= 0 then
+                return -1
+            end
+            found = at
+        end
+        at += size
+        remaining -= 1
+    end
+    if remaining ~= 0 then
+        return -1
+    end
+
+    return found
+end
+
+-- These commands name offsets relative to the image, after the
+-- load commands. Check the upper bound before adding the image base.
+export function resolve(data: string, offset: integer, relative: integer): integer
+    if offset < 0 then
+        return -1
+    end
+    local size = #data - offset
+    if size < 32 then
+        return -1
+    end
+    local at = offset + 20
+    local length = fieldreader.little(data, at)
+    local first = length + 32
+    if relative < first then
+        return -1
+    end
+    if relative >= size then
+        return -1
+    end
+
+    return offset + relative
+end

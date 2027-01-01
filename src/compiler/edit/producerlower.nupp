@@ -134,7 +134,14 @@ export function operands(
         return {kind = flow.TEXT_PRODUCER, x = assert(inputOwner), y = -1, bytes = true}
     end
     if frozen and not pair and ctx.byteSpan and inputOwner and (inputOwner == 1 or ctx.immutable[inputOwner]) then
-        local expected = #a.args == 2 and control.SPAN_BYTES or control.DIGEST_RESULT
+        local words = #a.args == 2 and owner(ctx, names, a.args[2])
+        if words then
+            if ctx.byteArrays[words] or leaves and actual ~= control.SPAN_WORD_BYTES then
+                tokens.reject(ctx.source, callee.at, "expected a span and Array<i64> producer returning bytes")
+            end
+            return {kind = flow.SPAN_WORD_PRODUCER, x = inputOwner, y = words, bytes = true}
+        end
+        local expected = #a.args == 2 and control.SPAN_BYTES or control.WHOLE_SPAN_BYTES
         if leaves and actual ~= expected then
             tokens.reject(ctx.source, callee.at, "expected a matching span producer returning bytes")
         end
@@ -201,8 +208,8 @@ export function writer(
     local name = not first.left.index and not first.left.widenByte and statements.arrayName(first)
     local input = name and arrays[name] or nil
     if span then
-        if not ctx.byteSpan or not input or input ~= 1 and not ctx.immutable[input] then
-            tokens.reject(ctx.source, first.left.at, "expected a borrowed span or immutable bytes")
+        if not ctx.byteSpan or not input or input ~= 1 and (not ctx.byteArrays[input] or ctx.borrowed[input]) then
+            tokens.reject(ctx.source, first.left.at, "expected a borrowed span or local byte buffer")
         end
     elseif not input or not ctx.byteArrays[input] or ctx.immutable[input] then
         tokens.reject(ctx.source, first.left.at, "expected a mutable Array<u8> argument")

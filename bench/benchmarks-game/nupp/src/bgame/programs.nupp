@@ -2,6 +2,7 @@
 The subset's programs by name, each a function from its size and input to its
 output.
 ]]
+import bytes.{SharedBytes}
 import bgame.binarytrees
 import bgame.fannkuchredux
 import bgame.fasta
@@ -12,7 +13,13 @@ import bgame.revcomp
 import bgame.spectralnorm
 
 --- One program: its output for size `n`, reading `input` when it takes one.
-export type Program = function(n: integer, input: string): string
+export type Output = string | SharedBytes
+
+export type Program = function(n: i64, input: string): Output
+
+export function length(output: Output): i64
+    return type(output) == "string" ? #(output as string) : (output as SharedBytes):len()
+end
 
 --- The program named `name`, or nothing.
 export function find(name: string): Program?

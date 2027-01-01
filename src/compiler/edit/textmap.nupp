@@ -87,10 +87,14 @@ export function locate(key: string, cells: {integer}, create: integer): (integer
     end
     local length = #key
     local hash: integer = cells[seedAt + 1] & 4294967295
+    -- Keep a complete short key while hashing. For longer keys the
+    -- rolling word only contains a suffix, so compare every stored word.
+    local short: integer = 0
     local i: integer = 0
     while i < length do
         local byte = assert(key:byte(i + 1))
         hash = (hash * 65599 + byte) & 4294967295
+        short = (short << 8) | byte
         i += 1
     end
     local capacity = cells[capacityAt + 1]
@@ -108,6 +112,12 @@ export function locate(key: string, cells: {integer}, create: integer): (integer
                 local j: integer = 0
                 local data: integer = entry + 3
                 local equal: integer = 1
+                if length > 0 and length <= 8 then
+                    j = length
+                    if short ~= cells[data + 1] then
+                        equal = 0
+                    end
+                end
                 while j < length and equal == 1 do
                     local byte = assert(key:byte(j + 1))
                     word = (word << 8) | byte

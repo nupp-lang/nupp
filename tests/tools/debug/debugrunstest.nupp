@@ -1,5 +1,6 @@
 -- Saved runs, the secrets that never reach one, and the level answers are held to
 -- (nupp.tools.debug.runs, reporting and disclosure).
+import compiler.filepath
 import assert
 
 local loader: any = require
@@ -18,7 +19,7 @@ const DAY = 24 * 60 * 60 * 1000
 local function within(limits: any, body: function(any, any): nil): nil
     local folder = scratch.make()
     local clock = {now = 1000000000000.0}
-    local store = runs.open(folder, fs.join(folder, "state"), limits, function(): number
+    local store = runs.open(folder, filepath.join(folder, "state"), limits, function(): number
         return clock.now
     end)
     local ok, problem = pcall(body, store, clock)
@@ -41,7 +42,7 @@ function M.aRunIsReadBackByName(): nil
     within(nil, function(store: any): nil
         local run = ended(store)
         assert(runs.isName(run.name))
-        local again = runs.open(store.root, fs.dirname(store.folder))
+        local again = runs.open(store.root, filepath.dirname(store.folder))
         local found = again:find(run.name)
         assert.eq(found.program, "main.nupp")
         assert.eq(again:status(found), "failed")

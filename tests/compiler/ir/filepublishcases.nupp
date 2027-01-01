@@ -1,0 +1,26 @@
+import compiler.edit.filepublishruntime
+import compiler.edit.machinput
+import compiler.edit.native
+import compiler.edit.packedfields
+
+export function relocationRows(): nil
+    local arm: native.Target, intel: native.Target = "arm64", "x86_64"
+    for _, target in ipairs({arm, intel}) do
+        local code, calls, imports = filepublishruntime.entry(target)
+        local used: {[integer]: integer} = {}
+        for _, call in ipairs(calls) do
+            local opcode = target == "arm64" and packedfields.word(0x94000000) or string.char(0xe8, 0, 0, 0, 0)
+            local first = call.at + (target == "arm64" and 1 or 0)
+            assert(code:sub(first, first + #opcode - 1) == opcode)
+            used[call.symbol] = (used[call.symbol] or 0) + 1
+        end
+        for i = 1, #imports do
+            assert(used[i] ~= nil)
+        end
+        assert(imports[7] == "_renameat" and used[7] == 1)
+        assert(imports[8] == "_unlinkat" and used[8] == 1)
+        local object = machinput.write(target == "arm64", code, 0, imports, calls)
+        local strings = "\0_main\0" .. table.concat(imports, "\0") .. "\0"
+        assert(object:sub(-#strings) == strings)
+    end
+end

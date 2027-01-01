@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.internal.metatable
 import nupp.compiler.fs
 import nupp.compiler.project.nativeplaincodec
@@ -23,7 +24,7 @@ export function capture(): Snapshot
     local path = os.getenv("NUPP_CORE_RUNTIME_FACTS")
     local runtime = os.getenv("NUPP_CORE_RUNTIME")
     if path == nil and runtime ~= nil then
-        path = fs.join(fs.dirname(runtime), "catalog-facts")
+        path = filepath.join(filepath.dirname(runtime), "catalog-facts")
     end
     local facts = path and fs.readFile(path) or nil
     if facts == nil then

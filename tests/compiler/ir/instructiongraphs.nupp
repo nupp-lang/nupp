@@ -3,9 +3,11 @@ import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.ir
 import compiler.edit.modules
+import compiler.edit.rows
 import compiler.edit.sourcegraph
+import compiler.edit.storage
 
-export function lower(root: string, edition: modules.Sources): {[string]: control.Graph}
+export function lower(root: string, edition: modules.Sources, labels: {[string]: rows.Body}?): {[string]: control.Graph}
     local declarations = modules.resolve(root, edition)
     local leaves: ir.Signatures = {}
     local masks: {[string]: integer} = {}
@@ -17,11 +19,27 @@ export function lower(root: string, edition: modules.Sources): {[string]: contro
             or callabi.classify(d)
     end
     for slot, d in ipairs(declarations) do
-        local graph = sourcegraph.lower(d, leaves, nil, masks)
-        assert(graph.slot == slot)
-        control.verify(graph, leaves)
-        graphs[d.name] = graph
+        if d.textResult then
+            local results = assert(labels, "expected static string outputs")
+            results[d.name] = ir.check(d.text, d, leaves)
+        else
+            local graph = sourcegraph.lower(d, leaves, nil, masks)
+            assert(graph.slot == slot)
+            control.verify(graph, leaves)
+            graphs[d.name] = graph
+        end
     end
 
     return graphs
+end
+
+export function decode(hex: string): string
+    assert(#hex % 2 == 0)
+    local result: {integer} = {}
+    for i = 1, #hex, 2 do
+        local value = assert(math.tointeger(assert(tonumber(hex:sub(i, i + 1), 16))))
+        result[#result + 1] = value
+    end
+
+    return storage.pack(result)
 end

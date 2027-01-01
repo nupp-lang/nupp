@@ -1,0 +1,201 @@
+import assert
+import bench.realmodules
+import compiler.edit.arithmetic
+import compiler.edit.control
+import compiler.edit.egraph
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.indexfactory
+import compiler.edit.modules
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "saturation"
+export const FOLD = ROOT .. ".fold"
+export const EMPTY = ROOT .. ".empty"
+const CLIENT = [[
+import compiler.edit.egraph
+import compiler.edit.interning
+
+local function result(g: egraph.Graph, slot: i64): i64
+    local values = g.values
+    return values[slot - 1]
+end
+
+export function fold(g: egraph.Graph, index: interning.Index, kind: i64, x: i64, y: i64): i64
+    local a = egraph.literal(g, index, x)
+    if a == 0 then
+        return -101
+    end
+    local b = egraph.literal(g, index, y)
+    if b == 0 then
+        return -101
+    end
+    local id = egraph.apply(g, index, kind, a, b)
+    if id == 0 then
+        return -101
+    end
+    local ok = egraph.saturate(g, index, 64)
+    if ok == 0 then
+        return -101
+    end
+    local root = egraph.root(g, id)
+    local slot = egraph.slot(g, root)
+    if slot == 0 then
+        return -102
+    end
+    local value = result(g, slot)
+    return value
+end
+
+export function empty(x: i64): i64
+    local g = egraph.new()
+    local size = g.changed
+    return size + x
+end
+]]
+
+export function sources(): modules.Sources
+    local files = realmodules.captureAll({"compiler.edit.egraph", "compiler.edit.wordmap"})
+    files[ROOT] = CLIENT
+    return files
+end
+
+export type Case = {
+    kind: integer,
+    x: integer,
+    y: integer,
+    result: integer,
+    budget: integer
+}
+
+export function cases(): {Case}
+    return {
+        {kind = arithmetic.ADD, x = 3, y = 4, result = 7, budget = 8192},
+        {kind = arithmetic.ADD, x = math.maxinteger, y = 1, result = -102, budget = 8192},
+        {kind = arithmetic.SUB, x = math.mininteger, y = 1, result = -102, budget = 8192},
+        {kind = arithmetic.SUB, x = 5, y = 5, result = 0, budget = 8192},
+        {kind = arithmetic.MUL, x = -4294967296, y = 2147483648, result = math.mininteger, budget = 8192},
+        {kind = arithmetic.MUL, x = math.mininteger, y = -1, result = -102, budget = 8192},
+        {kind = arithmetic.MUL, x = 3, y = 4, result = -101, budget = 31}
+    }
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected leaf " .. name)
+end
+
+local function host(case: Case): (integer, integer)
+    local budget = {left = case.budget}
+    local unique = indexfactory.new(budget, true)
+    local g = egraph.new()
+    local first = egraph.literal(g, unique, case.x)
+    local second = egraph.literal(g, unique, case.y)
+    local id = egraph.apply(g, unique, case.kind, first, second)
+    assert(id > 0)
+    if egraph.saturate(g, unique, 64) == 0 then
+        return -101, budget.left
+    end
+    local slot = egraph.slot(g, egraph.root(g, id))
+
+    return slot == 0 and -102 or g.values[slot], budget.left
+end
+
+-- A new nominal type in the second slot changes the dependency even
+-- when the word layout and the first argument are identical.
+local function dependency(): nil
+    local model = [[export record Left
+    value: i64
+end
+export record Right
+    value: i64
+end
+export function add(a: Left, b: Right): i64
+    local first = a.value
+    return first + b.value
+end]]
+    local work = workspace.open("caller", "arm64", 1)
+    local revision = assert(
+        workspace.refresh(work, {
+            model = model,
+            caller = [[import model
+export function sum(a: model.Left, b: model.Right): i64
+    local total = model.add(a, b)
+    return total
+end]]
+        })
+    )
+    local changed = model:gsub("b: Right", "b: Left")
+    assert(changed ~= model)
+    assert.raises(function()
+        workspace.edit(work, "model", changed)
+    end)
+    assert(work.current == revision)
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    dependency()
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs, leaves = mapgraphs.resolve(ROOT, files, revision)
+    local caller = assert(graphs[FOLD])
+    for _, case in ipairs(cases()) do
+        local budget = {case.budget}
+        local result, left = host(case)
+        local value, site = evaluator.evaluate(
+            caller,
+            0,
+            0,
+            unexpected,
+            {{0, 0, 0, 0, 0}, {0, 0, 0, 1, 0}},
+            graphs,
+            case.kind,
+            case.x,
+            {[2] = {[5] = budget}},
+            case.y,
+            {[1] = {[1] = {}, [2] = {}, [3] = {}, [4] = {}}, [2] = {[1] = {}, [2] = {}}}
+        )
+        assert(site == 0 and value == case.result and value == result and budget[1] == left)
+    end
+    local value, site = evaluator.evaluate(assert(graphs[EMPTY]), 17, 0, unexpected, nil, graphs)
+    assert(site == 0 and value == 17)
+    local checked = 0
+    for _, op in ipairs(caller.body.operations) do
+        if op.kind == flow.SCALAR_CALL and op.y == 1 then
+            op.y = 0
+            assert.raises(function()
+                control.verify(caller, leaves)
+            end)
+            op.y = 1
+            checked += 1
+        end
+    end
+    assert(checked == 4)
+    local root = "compiler.edit.egraph"
+    local code = assert(files[root])
+    for _, changed in ipairs({
+        code:gsub("changed = 0", "changed = 1", 1),
+        (code:gsub("literals = {}", "literals = 0", 1))
+    }) do
+        assert(changed ~= code)
+        assert.raises(function()
+            workspace.edit(work, root, changed)
+        end)
+        assert(work.current == revision)
+    end
+    control.verify(caller, leaves)
+    for _, changed in ipairs({
+        CLIENT:gsub("literal%(g, index, x%)", "literal(index, g, x)"),
+        CLIENT:gsub("literal%(g, index, x%)", "literal(g, g, x)"),
+        (CLIENT:gsub("literal%(g, index, x%)", "literal(g, x, x)"))
+    }) do
+        assert(changed ~= CLIENT)
+        assert.raises(function()
+            workspace.edit(work, ROOT, changed)
+        end)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end

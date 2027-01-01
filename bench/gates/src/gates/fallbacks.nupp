@@ -9,7 +9,7 @@ spec's Collector fallbacks section says.
 ]]
 
 --- The share of a profile's samples above which a function is hot.
-export const HOT_SHARE: number = 0.01
+export const HOT_SHARE: f64 = 0.01
 
 --- One allocation the compiler left on the collected heap.
 export record Fallback
@@ -26,19 +26,19 @@ end
 
 --- The fallbacks in `report` that sit in a function `profile` places above
 --- `HOT_SHARE` of its samples.
-export function hot(fixture: string, report: any, profile: any): {Fallback}
-    local samples: {[string]: number} = {}
+export function hot(fixture: string, report: any, profile: any): Array<Fallback>
+    local samples: Map<string, f64> = {}
     local total = 0.0
     for name, count in pairs(profile.samples or {}) do
-        samples[name as string] = count as number
-        total = total + count as number
+        samples[name as string] = count as f64
+        total = total + count as f64
     end
 
-    local found: {Fallback} = {}
+    local found: Array<Fallback> = {}
     for _, entry in ipairs(report.fallbacks or {}) do
         local name: string = entry["function"]
         if total > 0.0 and (samples[name] or 0.0) / total > HOT_SHARE then
-            found[#found + 1] = Fallback(fixture = fixture, func = name, site = entry.site, reason = entry.reason)
+            found:push(Fallback(fixture = fixture, func = name, site = entry.site, reason = entry.reason))
         end
     end
 

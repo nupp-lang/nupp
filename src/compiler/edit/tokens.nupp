@@ -8,16 +8,13 @@ import compiler.edit.keywords
 import compiler.edit.lexeme
 import compiler.edit.literals
 import compiler.edit.tokenarena
+import compiler.edit.tokenvalue
 import compiler.edit.postorder
 
-export type IndexOperand = {
-    text: string,
-    at: integer
-}
 export type Index = {
     path: string,
-    left: IndexOperand,
-    right: IndexOperand?,
+    left: tokenvalue.Value,
+    right: tokenvalue.Value?,
     op: string?,
     operatorAt: integer?
 }
@@ -30,7 +27,7 @@ export type Term = {
     index: Index?
 }
 export record Syntax
-    arena: tokenarena.Arena
+    words: {string}
     nodes: postorder.Nodes
     operands: {[integer]: Term}
 end
@@ -65,14 +62,14 @@ export function term(range: Range, id: integer): Token
             widenByte = value.widenByte
         }
     end
-    local raw, at = tokenarena.read(syntax.arena, syntax.nodes.tokens[id])
 
-    return {text = raw, at = at}
+    return {text = syntax.words[id], at = syntax.nodes.tokens[id]}
 end
 
 export function rewind(syntax: Syntax, count: integer): nil
     for i = #syntax.nodes.tokens, count + 1, -1 do
         syntax.operands[i] = nil
+        table.remove(syntax.words)
     end
     postorder.truncate(syntax.nodes, count)
 end
@@ -104,10 +101,7 @@ export type Statement = {
     second: Token?,
     left: Token,
     op: string,
-    operatorAt: integer?,
     right: Token,
-    yes: integer,
-    no: integer,
     arguments: {Token}
 }
 export type Cursor = {
@@ -136,10 +130,20 @@ export function reject(source: string, at: integer, message: string): never
     error(diagnostic(source, at, message), 0)
 end
 
+-- Retain the word references and byte positions for this declaration.
+-- Keeping the cursor's arena here would pin every earlier revision.
+export function expressions(): Syntax
+    return Syntax(words = {}, nodes = postorder.new(), operands = {})
+end
+
+export function fromArena(arena: tokenarena.Arena): Cursor
+    local syntax = expressions()
+    return {source = arena.text, arena = arena, syntax = syntax, ordinal = 0, token = {text = "", at = 1}}
+end
+
 export function cursor(text: string, previous: tokenarena.Arena?): Cursor
     local arena = previous and tokenarena.edit(previous, text) or tokenarena.new(text)
-    local syntax = Syntax(arena = arena, nodes = postorder.new(), operands = {})
-    return {source = text, arena = arena, syntax = syntax, ordinal = 0, token = {text = "", at = 1}}
+    return fromArena(arena)
 end
 
 -- Speculative reads extend the same immutable token prefix. Commit only
@@ -203,7 +207,20 @@ end
 
 export function name(c: Cursor): Token
     local t = c.token
-    if not nameguards.start(t.text) or keywords.reserved(t.text) then
+    local a = c.arena
+    local id = a.rows.nameIds[c.ordinal]
+    if id == nil or id == 0 then
+        reject(c.source, t.at, "expected an identifier")
+    end
+
+    -- Word IDs belong to this arena. An edit can renumber names, so
+    -- only this source snapshot owns the cached classification.
+    local accepted = a.identifiers[id]
+    if accepted == nil then
+        accepted = nameguards.start(t.text) and not keywords.reserved(t.text)
+        a.identifiers[id] = accepted
+    end
+    if not accepted then
         reject(c.source, t.at, "expected an identifier")
     end
 
@@ -305,7 +322,7 @@ export function member(c: Cursor, first: Token): Token
     return {text = table.concat(path, "."), at = first.at}
 end
 
-local function indexOperand(c: Cursor): IndexOperand
+local function indexOperand(c: Cursor): tokenvalue.Value
     local index = scalarOperand(c)
     if nameguards.start(index.text) and take(c, ".") then
         index = member(c, index)
@@ -317,7 +334,7 @@ local function indexOperand(c: Cursor): IndexOperand
         index.text = value == "" and "0" or sign .. value
     end
 
-    return {text = index.text, at = index.at}
+    return tokenvalue.new(index.text, index.at)
 end
 
 local function access(c: Cursor, first: Token): Token

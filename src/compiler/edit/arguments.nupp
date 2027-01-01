@@ -1,5 +1,6 @@
 -- Bind named types before ABI lowering. Flat value structs expand into
 -- independent words. A borrowed record occupies one identity-bearing word.
+import compiler.edit.statementrows
 import compiler.edit.flow
 import compiler.edit.layouts
 import compiler.edit.source
@@ -32,7 +33,8 @@ local function recordFields(
     fields: {[string]: source.RecordField},
     links: {[integer]: source.RecordLink},
     arguments: {[string]: source.RecordArgument}
-): (integer, integer, integer, integer)
+): (integer, integer, integer, integer, integer)
+    local strings: integer = 0
     local mask: integer, flags: integer, arrays: integer, maps: integer = 0, 0, 0, 0
     local payloads = assert(layout.payloads)
     local stack: {RecordCursor} = {{layout = assert(payloads[layout.name]), base = 0, next = 1}}
@@ -59,12 +61,22 @@ local function recordFields(
         if child and child.kind == "struct" and child.words > 0 then
             path[#path + 1] = member
             stack[#stack + 1] = {layout = child, base = offset, next = 1, parent = parent, link = link}
-        elseif (ty == "Array<i64>" or ty == "HashMap<i64,i64>") and #stack == 1 then
+        elseif (ty == "Array<i64>" or ty == "HashMap<i64,i64>" or ty == "string") and #stack == 1 then
             local map = ty == "HashMap<i64,i64>"
-            fields[name .. "." .. member] = {parameter = parameter, offset = offset, array = true, map = map or nil}
+            fields[
+                name .. "." .. member
+            ] = {
+                parameter = parameter,
+                offset = offset,
+                array = true,
+                map = map or nil,
+                stringField = ty == "string" or nil
+            }
             arrays = arrays | (1 << offset)
             if map then
                 maps = maps | (1 << offset)
+            elseif ty == "string" then
+                strings = strings | (1 << offset)
             end
         elseif ty == "i64" or ty == "boolean" then
             path[#path + 1] = member
@@ -103,7 +115,7 @@ local function recordFields(
         end
     end
 
-    return mask, flags, arrays, maps
+    return mask, flags, arrays, maps, strings
 end
 
 local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.Layout}): nil
@@ -143,6 +155,7 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
     local scalars: {[integer]: integer} = {}
     local flags: {[integer]: integer} = {}
     local arrays: {[integer]: integer} = {}
+    local strings: {[integer]: integer} = {}
     local maps: {[integer]: integer} = {}
     local links: {[integer]: {[integer]: source.RecordLink}} = {}
     local fields: {[string]: source.RecordField} = {}
@@ -166,7 +179,7 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             d.inputs[#d.inputs + 1] = "record:" .. tostring(i) .. ":" .. layout.key
             local fieldsByParent: {[integer]: source.RecordLink} = {}
             arguments[param] = {parameter = i}
-            local scalarMask, flagMask, arrayMask, mapMask = recordFields(
+            local scalarMask, flagMask, arrayMask, mapMask, stringMask = recordFields(
                 layout,
                 i,
                 param,
@@ -180,6 +193,9 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             end
             if arrayMask ~= 0 then
                 arrays[i] = arrayMask
+            end
+            if stringMask ~= 0 then
+                strings[i] = stringMask
             end
             if mapMask ~= 0 then
                 maps[i] = mapMask
@@ -199,6 +215,9 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
     end
     if next(arrays) then
         d.recordArrays = arrays
+    end
+    if next(strings) then
+        d.recordStrings = strings
     end
     if next(maps) then
         d.recordMaps = maps
@@ -242,8 +261,8 @@ local function bindStructResult(d: source.Declaration, layout: layouts.Layout, a
     then
         tokens.reject(d.source, at, "expected a span reader returning a struct of two i64 fields")
     end
-    for _, row in ipairs(d.body) do
-        if row.yes == 0 and not row.structItems then
+    for id, row in ipairs(d.body) do
+        if d.edges.yes[id] == 0 and not row.structItems then
             tokens.reject(d.source, row.left.at, "expected a struct return literal")
         end
     end
@@ -281,35 +300,24 @@ export function checkStructItems(d: source.Declaration, items: {tokens.StructIte
 end
 
 local function managedResult(d: source.Declaration, layout: layouts.Layout, names: layouts.Scope, at: integer): nil
-    if #d.parameters == 0 then
-        for i, ty in ipairs(layout.types) do
-            if ty ~= "Array<i64>" then
-                tokens.reject(d.source, at, "expected an Array<i64> field " .. layout.fields[i])
-            end
+    local child: layouts.Layout? = nil
+    if #d.parameters > 0 then
+        local types = d.parameterTypes
+        local first = types and types[1]
+        if not first or d.boolMask ~= 2 then
+            tokens.reject(d.source, at, "expected a record and boolean parameter for a managed record literal")
         end
-        for _, item in ipairs(assert(d.body[1].structItems)) do
-            if item.value.text ~= "{}" then
-                tokens.reject(d.source, item.value.at, "expected an empty array initializer")
-            end
-        end
-        d.managedResult = {arrays = (1 << layout.words) - 1, maps = 0, flags = 0, child = 0, key = ""}
-        return
-    end
-    local types = d.parameterTypes
-    local first = types and types[1]
-    if not first or d.boolMask ~= 2 then
-        tokens.reject(d.source, at, "expected a record and boolean parameter for a managed record literal")
-    end
-    local child = resolve(d.source, names, first)
-    if child.kind ~= "record" or child.words < 1 or child.words > flow.MAX_FIELDS then
-        tokens.reject(d.source, first.at, "expected a flat i64 child record")
-    end
-    for _, ty in ipairs(child.types) do
-        if ty ~= "i64" then
+        child = resolve(d.source, names, first)
+        if child.kind ~= "record" or child.words < 1 or child.words > flow.MAX_FIELDS then
             tokens.reject(d.source, first.at, "expected a flat i64 child record")
         end
+        for _, ty in ipairs(child.types) do
+            if ty ~= "i64" then
+                tokens.reject(d.source, first.at, "expected a flat i64 child record")
+            end
+        end
     end
-    local managed: tokens.Managed = {arrays = 0, maps = 0, flags = 0, child = 0, key = child.key}
+    local managed: tokens.Managed = {arrays = 0, maps = 0, flags = 0, child = 0, key = child and child.key or ""}
     local expected: {[string]: string} = {}
     for i, field in ipairs(layout.fields) do
         local ty = layout.types[i]
@@ -320,10 +328,10 @@ local function managedResult(d: source.Declaration, layout: layouts.Layout, name
                 managed.maps = managed.maps | bit
             end
             expected[field] = "{}"
-        elseif ty == "boolean" then
+        elseif child and ty == "boolean" then
             managed.flags = managed.flags | bit
             expected[field] = d.parameters[2]
-        elseif ty == child.name and managed.child == 0 then
+        elseif child and ty == child.name and managed.child == 0 then
             managed.child = i
             expected[field] = d.parameters[1]
         elseif ty == "i64" then
@@ -332,7 +340,10 @@ local function managedResult(d: source.Declaration, layout: layouts.Layout, name
             tokens.reject(d.source, at, "unsupported managed record field " .. field)
         end
     end
-    if managed.child == 0 or managed.arrays == 0 or managed.flags == 0 then
+    if managed.arrays == 0 then
+        tokens.reject(d.source, at, "expected at least one owned collection")
+    end
+    if child and (managed.child == 0 or managed.flags == 0) then
         tokens.reject(d.source, at, "expected a child reference, a collection and a boolean field")
     end
     for _, item in ipairs(assert(d.body[1].structItems)) do
@@ -344,7 +355,49 @@ local function managedResult(d: source.Declaration, layout: layouts.Layout, name
     d.managedResult = managed
 end
 
+-- The incoming text is a borrow. The returned descriptor and its bytes
+-- live in the record allocation, never in the caller's source buffer.
+local function bindTextRecord(d: source.Declaration, layout: layouts.Layout, at: integer): nil
+    local row = d.body[1]
+    if #d.parameters ~= 2
+        or d.parameterTypes
+        or d.boolMask
+        or d.arrayMask
+        or d.suspended
+        or d.optionalResult
+        or d.generic
+        or #d.actions ~= 0
+        or #d.body ~= 1
+        or not row.structItems
+        or layout.words ~= 2
+        or #layout.fields ~= 2
+    then
+        tokens.reject(d.source, at, "expected a string, an i64 and one record literal")
+    end
+    local field = layout.types[1] == "string" and 1 or 2
+    if layout.types[field] ~= "string" or layout.types[3 - field] ~= "i64" then
+        tokens.reject(d.source, at, "expected one string field and one i64 field")
+    end
+    d.recordResult, d.recordSize, d.structFields = layout.key, 2, layout.fields
+    local items = assert(row.structItems)
+    checkStructItems(d, items, at)
+    for _, item in ipairs(items) do
+        local value = item.value
+        local input = item.key.text == layout.fields[field] and 1 or 2
+        if value.infix or value.index or value.widenByte or value.literal or value.text ~= d.parameters[input] then
+            tokens.reject(d.source, value.at, "expected the corresponding constructor parameter")
+        end
+    end
+    d.textInput, d.byteSpan, d.arrayMask = nil, true, 1
+    d.textField, d.arrayResult, d.structured, d.resultType = field, "i64", true, nil
+    d.inputs[#d.inputs + 1] = "record-result:" .. layout.key
+end
+
 local function bindRecordResult(d: source.Declaration, layout: layouts.Layout, names: layouts.Scope, at: integer): nil
+    if d.textInput then
+        bindTextRecord(d, layout, at)
+        return
+    end
     local row = d.body[1]
     local size = layout.words
     local managed = #d.parameters == 0 or #d.parameters == 2 and d.boolMask == 2 and d.parameterTypes ~= nil
@@ -482,7 +535,9 @@ local function bindPredicate(d: source.Declaration): nil
             local kind = d.recordWidths and "record" or "array"
             tokens.reject(d.source, d.body[1].left.at, kind .. " predicates must return true or false")
         end
-        d.body = {{left = literal, right = literal, op = "return", yes = 0, no = 0, arguments = {}}}
+        d.edges = statementrows.new()
+        statementrows.append(d.edges, 0, 0, 0)
+        d.body = {{left = literal, right = literal, op = "return", arguments = {}}}
     end
     d.structured = true
 end
@@ -506,9 +561,18 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
                 tokens.reject(d.source, d.first, "expected one Array<u8> parameter for a bytes pair")
             end
         elseif d.byteSpan then
-            local arity = d.digest and 1 or 2
-            if #d.parameters ~= arity or d.arrayMask ~= 1 or d.byteMask or d.suspended or d.parameterTypes then
-                tokens.reject(d.source, d.first, "expected (Span<u8>, i64) for a bytes result from span input")
+            local arity = (d.digest or d.fileRead) and 1 or 2
+            if #d.parameters ~= arity
+                or d.arrayMask ~= 1 and (arity ~= 2 or d.arrayMask ~= 3)
+                or d.byteMask
+                or d.suspended
+                or d.parameterTypes
+            then
+                tokens.reject(
+                    d.source,
+                    d.first,
+                    "expected a byte span followed by i64 or Array<i64> for a bytes result"
+                )
             end
         else
             local count = #d.parameters
@@ -532,7 +596,10 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
     bindPredicate(d)
     if named and not d.byteSpan then
         local wide = #d.parameters > 2
-        if d.boolMask and not d.boolResult or d.pairResult and d.arrayResult ~= "bytes" or wide and d.structured then
+        if d.boolMask and not d.boolResult
+            or d.pairResult and d.arrayResult ~= "bytes"
+            or (wide or d.optionalResult and not d.recordWidths) and d.structured
+        then
             source.requireScalarGraph(d)
         elseif wide or d.textInput or d.optionalResult and not d.recordWidths then
             source.requireDecision(d)

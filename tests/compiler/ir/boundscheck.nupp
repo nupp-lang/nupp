@@ -104,7 +104,7 @@ local function maxLength(g: control.Graph, owner: integer): integer
     end
     local params = g.arrayParams or {}
     local growing = g.growing or {}
-    if params[owner] or growing[owner] then
+    if params[owner] or growing[owner] or g.fieldViews and g.fieldViews[owner] then
         return flow.MAX_LENGTH
     end
 
@@ -287,7 +287,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
     elseif k == flow.LIST or k == flow.ARGARRAY then
         local owner = b.numbers[at]
         invalidate(s, owner, false, false)
-        if k == flow.ARGARRAY then
+        if k == flow.ARGARRAY or g.fieldViews and g.fieldViews[owner] then
             setRange(s, -owner, 0, maxLength(g, owner))
         else
             local n = assert(g.arrays)[owner]
@@ -309,6 +309,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local second = k == flow.WORD_PRODUCER
             local alias = (params[x] or second and params[y]) and params[owner] and not (g.byteSpan and owner == 1)
             if owner == result
+                or k == flow.SPAN_WORD_PRODUCER and owner == y
                 or (k == flow.ARRAY_PRODUCER or flow.wordProducer(k)) and (owner == x or second and owner == y or alias)
             then
                 invalidate(s, owner, false, false)
@@ -410,7 +411,8 @@ export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Sign
         elseif op.kind == flow.WORD_PAIR_CALL then
             leaves[b.names[at]] = b.numbers[at] == 3 and control.WORD_PAIR_THREE or control.WORD_PAIR_FOUR
         elseif op.kind == flow.SCALAR_CALL then
-            leaves[b.names[at]] = b.types[op.x + 1] == ir.RECORD and control.recordHelper(b.numbers[at])
+            leaves[b.names[at]] = b.types[op.x + 1] == ir.RECORD
+                and control.recordHelper(b.numbers[at], b.types[op.y + 1] == ir.RECORD)
                 or b.numbers[at]
         elseif op.kind == flow.WORD_PRODUCER or op.kind == flow.FORWARD_WORDS then
             leaves[b.names[at]] = control.WORD_PRODUCER

@@ -1,6 +1,7 @@
 -- Sign and execute cold layouts and a retained multi-slot patch.
 import bench.arrayprobes
-import compiler.edit.seedpad
+import compiler.edit.seedclone
+import compiler.edit.padding
 import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
@@ -23,16 +24,24 @@ local function run(target: native.Target): nil
     for i, revision in ipairs(revisions) do
         local image = link.update(path, revision, probes, base)
         local payload = payloads[i]
-        local text = packedfields.wide(1) .. packedfields.wide(#payload) .. seedpad.pad(payload:sub(1, 8), 8)
+        local text = packedfields.wide(1) .. packedfields.wide(#payload) .. padding.pad(payload:sub(1, 8), 8)
         local expected = text .. arrayprobes.record(
             3,
             task.DONE,
             0
         ) .. arrayprobes.record(0, task.ASSERTION, fragments.routedSite())
         arrayprobes.launch(image.path, expected)
-        if i == 3 then
+        if i == 3 or i == 4 then
             local old = assert(base)
-            assert(image.start == old.start and image.written == #revision.entries[2].code)
+            local previous = old.revision.entries[2].code
+            local code = revision.entries[2].code
+            local start = image.start + assert(assert(revision.index).slots[fragments.PAYLOAD])
+            local count = #previous - #code
+            assert(count == (i == 3 and 0 or 8))
+            assert(image.start == old.start and image.written == #previous)
+            assert(image.contents:sub(start + 1, start + #previous) == code .. string.rep("\0", count))
+            assert(old.contents:sub(start + 1, start + #previous) == previous)
+            link.verify(image)
         else
             assert(image.written == session.extent(revision.entries[2].code) + 2 * macho.SLOT)
         end
@@ -40,5 +49,39 @@ local function run(target: native.Target): nil
     end
 end
 
+local function cloneStaging(): nil
+    local scratch = assert(os.mktempdir("seedclone", nil, ".nupp"))
+    local root = scratch:tostring()
+    local source = root .. "/source"
+    local stage = root .. "/stage"
+    local symlink = root .. "/symlink"
+    link.publish(source, "original")
+
+    local cloned, failure = seedclone.stage(source, stage)
+    assert(cloned, failure)
+    assert(link.read(stage) == "original")
+    local edit = assert(io.open(stage, "r+b"))
+    assert(edit:write("patch"))
+    assert(edit:close())
+    assert(link.read(source) == "original")
+
+    assert(not seedclone.stage(source, stage))
+    assert(link.read(stage) == "patchnal")
+    assert(os.symlink("source", symlink))
+    assert(not seedclone.stage(source, symlink))
+    assert(link.read(symlink) == "original")
+    assert(assert(os.readlink(symlink)):tostring() == "source")
+    assert(not seedclone.stage(root, root .. "/directory"))
+    assert(not seedclone.stage(root .. "/missing", root .. "/uncreated"))
+    assert(not seedclone.stage(source, root .. "/missing/stage"))
+    assert(not seedclone.stage(source, root .. "/.."))
+    assert(not seedclone.stage(source, root .. "/stage\0more"))
+    assert(not os.exists(root .. "/directory"))
+    assert(not os.exists(root .. "/uncreated"))
+    assert(link.read(source) == "original")
+    scratch:close()
+end
+
+cloneStaging()
 run("arm64")
 run("x86_64")

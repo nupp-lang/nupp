@@ -2,7 +2,7 @@
 import bench.realmodules
 import compiler.edit.native
 import compiler.edit.source
-import compiler.edit.tokenarena
+import compiler.edit.sourcetokens
 import compiler.edit.workspace
 
 const ROOT = "compiler.edit.lexeme"
@@ -10,20 +10,31 @@ local original = realmodules.read(ROOT)
 local edited, replacements = original:gsub("== 91", "== 90", 1)
 assert(replacements == 1)
 
-local function parse(previous: tokenarena.Arena?): (tokenarena.Arena, number)
+local function parse(previous: source.Module?): (source.Module, number)
     local start = os.monotonic()
     local unit = source.parseModule(edited, previous)
-    return unit.arena, os.monotonic() - start
+    return unit, os.monotonic() - start
 end
 
 local function lexical(): nil
-    local prior = source.parseModule(original).arena
+    local words: {integer} = {}
+    local count = sourcetokens.scan(original, words)
+    local prior = source.parseScanned(original, words, 0, count)
     local clean: {number}, partial: {number} = {}, {}
-    local rows: integer, reused: integer = 0, 0
+    local rows: integer, reused: integer, unchanged: integer = 0, 0, 0
     for i = 1, 9 do
         local swap = i % 2 == 0
-        local a, left = parse(swap and prior or nil)
-        local b, right = parse(not swap and prior or nil)
+        local first, left = parse(swap and prior or nil)
+        local second, right = parse(not swap and prior or nil)
+        local unit = swap and first or second
+        unchanged = 0
+        for j, d in ipairs(unit.functions) do
+            if d.body == prior.functions[j].body then
+                unchanged += 1
+            end
+        end
+        assert(unchanged == #prior.functions - 1)
+        local a, b = first.arena, second.arena
         assert(table.concat(a.pool, ",") == table.concat(b.pool, ","))
         rows = #a.rows.kinds
         assert(#b.rows.kinds == rows)
@@ -38,7 +49,7 @@ local function lexical(): nil
     assert(reused > 0 and reused < rows)
     table.sort(clean)
     table.sort(partial)
-    print("parse", #edited, rows, reused, clean[5], partial[5])
+    print("parse", #edited, rows, reused, unchanged, clean[5], partial[5])
 end
 
 local function compile(target: native.Target): nil

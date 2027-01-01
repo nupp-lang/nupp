@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.vm.coretarget
 import nupp.compiler.stable
@@ -78,7 +79,7 @@ export function open(
         local projectRoot = fs.absolute(project.env.rootDir)
         local config = project.env.config
         local target = config._target or config.build or {}
-        local output = fs.absolute(fs.join(projectRoot, target.outDir or "build"))
+        local output = fs.absolute(filepath.join(projectRoot, target.outDir or "build"))
 
         local function skip(name: string, directory: string): boolean
             return name:sub(1, 1) == "." or fs.absolute(directory) == output

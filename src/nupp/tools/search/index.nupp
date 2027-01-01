@@ -6,6 +6,7 @@ declares is kept between commands under a digest of its text. The library the
 compiler carries and the packages a project uses are read the same way, but are kept
 apart, since a search covers them only when it has to.
 ]]
+import compiler.filepath
 import nupp.compiler.bundled
 import nupp.compiler.project.carried
 import nupp.compiler.fs
@@ -130,7 +131,7 @@ export function new(inc: incremental.Inc): Index
         carriedModule[resource] = module
     end
     for _, resource in ipairs(preludecontracts.files) do
-        local path = CARRIED .. fs.basename(resource)
+        local path = CARRIED .. filepath.basename(resource)
         carriedText[path] = resource
         carriedModule[path] = GLOBALS
         containers[path] = assert(preludecontracts.records[preludecontracts.modules[resource] or ""])
@@ -222,7 +223,7 @@ export function new(inc: incremental.Inc): Index
         return file
     end
 
-    local root = fs.normalize(env.rootDir or ".")
+    local root = filepath.normalize(env.rootDir or ".")
 
     return {
         inc = inc,
@@ -268,7 +269,7 @@ export function new(inc: incremental.Inc): Index
             if carriedText[path] then
                 return path:sub(1, #CARRIED) == CARRIED and path or CARRIED .. path:sub(2)
             end
-            local plain = fs.normalize(path)
+            local plain = filepath.normalize(path)
             if root ~= "." and root ~= "" and plain:sub(1, #root + 1) == root .. "/" then
                 return plain:sub(#root + 2)
             end

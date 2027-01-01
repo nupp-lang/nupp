@@ -373,7 +373,7 @@ a function.
 This historical survey predates the edition change. It measures optimization
 opportunities in the old sources. Language coverage follows the adopted specs.
 
-The [survey](survey.nupp) measured the source of the bootstrap compiler
+The [archived survey](https://github.com/nupp-lang/nupp/blob/e6edc27d86bdaed2582dc3d6f0474d5339cb9acb/bench/first-edit/survey.nupp) measured the source of the bootstrap compiler
 on the MacBook Pro at commit `0e97568f978ed3147a6fbbf89bb4f8210a89c47a`.
 Its catalog lists 1,156 modules. Of those, 1,144
 have Nupp source paths, four use Lua and eight lack source locations.
@@ -420,11 +420,9 @@ figures describe the bootstrap format. Only the accepted source bodies
 have replacement native byte counts. There is too little coverage to
 rank the three native optimizations across the compiler.
 
-```bash
-./bin/nupp --version
-CATALOG=1 ./bin/nupp run bench/first-edit/survey.nupp
-./bin/nupp run bench/first-edit/survey.nupp
-```
+The survey depended on the old parser and its private image format.
+For current module coverage, use the [bootstrap census](bootstrap.nupp).
+It resolves imports and measures complete modules.
 
 ## The connection to Smithy
 

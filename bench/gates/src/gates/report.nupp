@@ -6,25 +6,16 @@ same results are the same bytes and a diff between runs shows only what
 moved. `SCHEMA` is its JSON Schema, which `bench/gates/run --schema` prints.
 ]]
 import gates.rules
+import serde.json
 
 --- The report format's version, bumped when a field changes meaning.
-export const VERSION: integer = 1
+export const VERSION: i64 = 1
 
 local function quote(text: string): string
-    local escaped = text:gsub("[%c\"\\]", function(character: string): string
-        return switch character do
-            case "\"" -> "\\\""
-            case "\\" -> "\\\\"
-            case "\n" -> "\\n"
-            case "\t" -> "\\t"
-            else -> string.format("\\u%04x", character:byte())
-        end
-    end)
-
-    return "\"" .. escaped .. "\""
+    return json.encodevalue(text)
 end
 
-local function number(value: number): string
+local function number(value: f64): string
     if value ~= value or value == math.huge or value == -math.huge then
         return "null"
     end
@@ -35,13 +26,13 @@ local function number(value: number): string
     return string.format("%.6g", value)
 end
 
-local function strings(values: {string}): string
-    local quoted: {string} = {}
-    for index, value in ipairs(values) do
-        quoted[index] = quote(value)
+local function strings(values: Array<string>): string
+    local quoted: Array<string> = {}
+    for _, value in values do
+        quoted:push(quote(value))
     end
 
-    return "[" .. table.concat(quoted, ", ") .. "]"
+    return "[" .. table.concat(quoted:toList(), ", ") .. "]"
 end
 
 local function measureJson(measure: rules.Measure): string
@@ -81,7 +72,7 @@ local function countJson(count: rules.Count): string
 end
 
 --- A count in billions, or why there is none.
-local function billions(value: number?): string
+local function billions(value: f64?): string
     if value == nil then
         return "unavailable"
     end
@@ -89,28 +80,28 @@ local function billions(value: number?): string
     return number(value / 1e9)
 end
 
-local function list(items: {string}): string
+local function list(items: Array<string>): string
     if #items == 0 then
         return "[]"
     end
 
-    return "[\n    " .. table.concat(items, ",\n    ") .. "\n  ]"
+    return "[\n    " .. table.concat(items:toList(), ",\n    ") .. "\n  ]"
 end
 
 --- `report.json` for `verdict`, with the host details `machine` holds as
 --- JSON text.
-export function json(verdict: rules.Verdict, machine: string): string
-    local measures: {string} = {}
-    for index, measure in ipairs(verdict.measures) do
-        measures[index] = measureJson(measure)
+export function jsonText(verdict: rules.Verdict, machine: string): string
+    local measures: Array<string> = {}
+    for _, measure in verdict.measures do
+        measures:push(measureJson(measure))
     end
-    local benchmarks: {string} = {}
-    for index, benchmark in ipairs(verdict.benchmarks) do
-        benchmarks[index] = benchmarkJson(benchmark)
+    local benchmarks: Array<string> = {}
+    for _, benchmark in verdict.benchmarks do
+        benchmarks:push(benchmarkJson(benchmark))
     end
-    local counts: {string} = {}
-    for index, count in ipairs(verdict.counts) do
-        counts[index] = countJson(count)
+    local counts: Array<string> = {}
+    for _, count in verdict.counts do
+        counts:push(countJson(count))
     end
 
     return table.concat(
@@ -134,9 +125,7 @@ end
 
 --- `report.md` for `verdict`.
 export function markdown(verdict: rules.Verdict, description: string): string
-    local lines: {
-        string
-    } = {
+    local lines: Array<string> = {
         "# Gate " .. verdict.gate,
         "",
         description .. ".",
@@ -145,63 +134,63 @@ export function markdown(verdict: rules.Verdict, description: string): string
         "",
     }
     if #verdict.measures > 0 then
-        lines[#lines + 1] = "| Measure | Point | 95% interval | Bar | Passed |"
-        lines[#lines + 1] = "| --- | ---: | --- | ---: | --- |"
-        for _, measure in ipairs(verdict.measures) do
-            lines[
-                #lines + 1
-            ] = string.format(
-                "| %s | %s | %s to %s | %s | %s |",
-                measure.name,
-                number(measure.point),
-                number(measure.low),
-                number(measure.upper),
-                number(measure.bar),
-                measure.passed and "yes" or "no"
+        lines:push("| Measure | Point | 95% interval | Bar | Passed |")
+        lines:push("| --- | ---: | --- | ---: | --- |")
+        for _, measure in verdict.measures do
+            lines:push(
+                string.format(
+                    "| %s | %s | %s to %s | %s | %s |",
+                    measure.name,
+                    number(measure.point),
+                    number(measure.low),
+                    number(measure.upper),
+                    number(measure.bar),
+                    measure.passed and "yes" or "no"
+                )
             )
         end
-        lines[#lines + 1] = ""
+        lines:push("")
     end
     if #verdict.benchmarks > 0 then
-        lines[#lines + 1] = "| Benchmark | Reference | Ratio | Flat | Warm-up | Slowdown | No steady state |"
-        lines[#lines + 1] = "| --- | --- | ---: | ---: | ---: | ---: | ---: |"
-        for _, benchmark in ipairs(verdict.benchmarks) do
-            lines[
-                #lines + 1
-            ] = string.format(
-                "| %s | %s | %s | %d | %d | %d | %d |",
-                benchmark.name,
-                benchmark.reference,
-                number(benchmark.ratio),
-                benchmark.flat,
-                benchmark.warmup,
-                benchmark.slowdown,
-                benchmark.noSteadyState
+        lines:push("| Benchmark | Reference | Ratio | Flat | Warm-up | Slowdown | No steady state |")
+        lines:push("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
+        for _, benchmark in verdict.benchmarks do
+            lines:push(
+                string.format(
+                    "| %s | %s | %s | %d | %d | %d | %d |",
+                    benchmark.name,
+                    benchmark.reference,
+                    number(benchmark.ratio),
+                    benchmark.flat,
+                    benchmark.warmup,
+                    benchmark.slowdown,
+                    benchmark.noSteadyState
+                )
             )
         end
-        lines[#lines + 1] = ""
+        lines:push("")
     end
     if #verdict.counts > 0 then
-        lines[#lines + 1] = "Billions retired per process, start-up included. They decide no verdict, and"
-        lines[#lines + 1] = "compare only one Nupp build with another on the same machine."
-        lines[#lines + 1] = ""
-        lines[#lines + 1] = "| Benchmark | Implementation | Instructions | Cycles |"
-        lines[#lines + 1] = "| --- | --- | ---: | ---: |"
-        for _, count in ipairs(verdict.counts) do
-            lines[
-                #lines + 1
-            ] = string.format(
-                "| %s | %s | %s | %s |",
-                count.benchmark,
-                count.implementation,
-                billions(count.instructions),
-                billions(count.cycles)
+        lines:push("Billions retired per process, start-up included. They decide no verdict, and")
+        lines:push("compare only one Nupp build with another on the same machine.")
+        lines:push("")
+        lines:push("| Benchmark | Implementation | Instructions | Cycles |")
+        lines:push("| --- | --- | ---: | ---: |")
+        for _, count in verdict.counts do
+            lines:push(
+                string.format(
+                    "| %s | %s | %s | %s |",
+                    count.benchmark,
+                    count.implementation,
+                    billions(count.instructions),
+                    billions(count.cycles)
+                )
             )
         end
-        lines[#lines + 1] = ""
+        lines:push("")
     end
 
-    return table.concat(lines, "\n")
+    return table.concat(lines:toList(), "\n")
 end
 
 --- The JSON Schema of `report.json`.

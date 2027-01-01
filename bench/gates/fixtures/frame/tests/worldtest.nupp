@@ -4,7 +4,7 @@ import assert
 
 local suite = {}
 
-local function played(entities: integer, scripts: integer, frames: integer): integer
+local function played(entities: i64, scripts: i64, frames: i64): i64
     local game = world.build(entities, scripts)
     for _ = 1, frames do
         world.frame(game)
@@ -17,8 +17,8 @@ function suite.aFrameMovesATenthOfTheEntities(): nil
     local game = world.build(100, 1)
     world.frame(game)
     local moved = 0
-    for id, entity in ipairs(game.entities) do
-        if entity.x ~= id * 0.5 then
+    for id, entity in game.entities do
+        if entity.x ~= f64(id + 1) * 0.5 then
             moved = moved + 1
             assert(game.xs[id] == entity.x and game.ys[id] == entity.y, "the columns follow the entity")
         end

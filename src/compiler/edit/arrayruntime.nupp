@@ -1,186 +1,58 @@
--- Shared Darwin stubs. The descriptor is stable even if realloc moves the
--- elements. The first expansion copies inline cells. Later ones transfer
--- the existing allocation. Nothing in the descriptor changes on failure.
+-- Shared Darwin array routines precede entry. Fixed slots keep calls
+-- stable when an unrelated fragment or the release counter changes.
 import compiler.edit.arrayabi
-import compiler.edit.padding
-import compiler.edit.packedfields
-import compiler.edit.native
+import compiler.edit.fieldwriter
+import compiler.edit.growthbytes
+import compiler.edit.releasebytes
+import compiler.edit.storage
 
-const byte = string.char
-const words = packedfields.words
--- The push stubs and fixed record allocations share one tail jump.
-const REALLOC = arrayabi.REALLOC
+-- The relocation starts at B on ARM64 and after the JMP opcode on x64.
+export const ARM_ALLOCATION: integer = arrayabi.REALLOC - arrayabi.PUSH
+export const X64_ALLOCATION: integer = ARM_ALLOCATION + 1
+const RELEASE: integer = arrayabi.FREE - arrayabi.PUSH
 
-local function allocate(target: native.Target, packed: boolean, offset: integer): string
-    local entry = packed and arrayabi.PUSH_BYTE or arrayabi.PUSH
-    return native.jump(target, REALLOC - entry - offset, true)
+local function pad(output: {integer}, slot: integer): integer
+    local stop = slot - arrayabi.PUSH
+    local size = fieldwriter.fill(output, stop)
+
+    return size
 end
 
--- ARM64 passes the descriptor in x0 and the new value in x1. Save the
--- task frame in x2 across libSystem. The fast path makes no call.
-local function arm64(packed: boolean): string
-    local push = words({
-        -- len < capacity goes straight to the store. Reject MAX_LENGTH.
-        0xa9402408,
-        0xeb09011f,
-        0x540004a3,
-        0x92fe000a,
-        0xeb0a011f,
-        0x54000502,
-        -- x9 = clamp(2 * length, 4, MAX_LENGTH)
-        0xd37ff909,
-        0xeb0a013f,
-        0x9a8a3129,
-        0xd280008a,
-        0xf100113f,
-        0x9a8a2129,
-        -- realloc(heap ? data : NULL, capacity * element width)
-        0xa9bd7bfd,
-        0x910003fd,
-        0xa90107e0,
-        0xa90227e2,
-        packed and 0xaa0903e1 or 0xd37df121,
-        0xa9412c0a,
-        0xf100017f,
-        0x9a9f1140
-    })
-
-    return push .. allocate("arm64", packed, #push) .. words({
-        0xaa0003ea,
-        0xa94227e2,
-        0xa94107e0,
-        0xa8c37bfd,
-        0xb400028a,
-        -- Only a nonempty inline buffer needs copying.
-        0xf9400008,
-        0xf9400c0b,
-        0xb500010b,
-        0xb40000e8,
-        0xf940080b,
-        0xaa0803ec,
-        0xd100058c,
-        packed and 0x386c696d or 0xf86c796d,
-        packed and 0x382c694d or 0xf82c794d,
-        0xb5ffffac,
-        -- Commit capacity, data pointer and heap flag.
-        0xd280002b,
-        0xa900a809,
-        0xf9000c0b,
-        -- Store the element before publishing the new length.
-        0xf9400809,
-        packed and 0x38286921 or 0xf8287921,
-        0x91000508,
-        0xf9000008,
-        0xd2800020,
-        0xd65f03c0,
-        0xd2800000,
-        0xd65f03c0
-    })
+export function armRelease(count: integer): integer
+    local field = releasebytes.armOffset(RELEASE, count)
+    return field
 end
 
-local function armRelease(countFrees: boolean): (string, integer)
-    -- Probe-only accounting, after the heap guard and just before free.
-    local counter = countFrees and words({0xf9400449, 0x91000529, 0xf9000449}) or ""
-    local skip = 0xb4000149 + ((#counter // 4) << 5)
-    local release = words({0xf9400c09, skip, 0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xf90013e2, 0xf9400800}) .. counter
-    local free = #release
-    release ..= words({0x94000000, 0xf94013e2, 0xa94107e0, 0xa8c37bfd, 0xd65f03c0})
-
-    return release, free
+export function x64Release(count: integer): integer
+    local field = releasebytes.x64Offset(RELEASE, count)
+    return field
 end
 
--- System V passes the descriptor in rdi and the item in rsi. The five
--- pushes align the stack for realloc and preserve the task frame in rdx.
-local function x64(packed: boolean): string
-    -- Keep instruction sizes identical across widths. The byte copy uses
-    -- r11b and the final store uses sil. SIB scale selects 1 or 8.
-    local scale = packed and 0 or 0xc0
-    local load = packed and 0x8a or 0x8b
-    local store = packed and 0x88 or 0x89
-    local wide = packed and 0 or 8
-    local push = byte(0x4c, 0x8b, 7, 0x4c, 0x3b, 0x47, 8, 0x0f, 0x82) .. packedfields.word(140)
-    push ..= byte(0x49, 0xba) .. packedfields.wide(0xfffffffffffffff)
-    push ..= byte(0x4d, 0x39, 0xd0, 0x0f, 0x83) .. packedfields.word(138)
-    -- r9 = clamp(2 * length, 4, MAX_LENGTH)
-    push ..= byte(0x4f, 0x8d, 0x0c, 0, 0x4d, 0x39, 0xd1, 0x4d, 0x0f, 0x43, 0xca, 0xb8, 4, 0, 0, 0)
-    push ..= byte(0x49, 0x39, 0xc1, 0x4c, 0x0f, 0x42, 0xc8, 0x52, 0x57, 0x56, 0x41, 0x51, 0x41, 0x50)
-    push ..= byte(0x4a, 0x8d, 0x34, scale | 0x0d, 0, 0, 0, 0, 0x31, 0xc0, 0x48, 0x83, 0x7f, 24, 0)
-    push ..= byte(0x48, 0x0f, 0x45, 0x47, 16, 0x48, 0x89, 0xc7)
-    push ..= allocate("x86_64", packed, #push)
-    push ..= byte(0x41, 0x58, 0x41, 0x59, 0x5e, 0x5f, 0x5a, 0x48, 0x85, 0xc0, 0x74, 68)
-    -- Copy old inline cells from the end, or keep realloc's copy.
-    push ..= byte(0x48, 0x83, 0x7f, 24, 0, 0x75, 28, 0x4d, 0x85, 0xc0, 0x74, 23)
-    push ..= byte(0x4c, 0x8b, 0x57, 16, 0x4c, 0x89, 0xc1, 0x48, 0xff, 0xc9, wide | 0x45, load, 0x1c, scale | 0x0a)
-    push ..= byte(wide | 0x44, store, 0x1c, scale | 8, 0x48, 0x85, 0xc9, 0x75, 0xf0)
-    push ..= byte(0x4c, 0x89, 0x4f, 8, 0x48, 0x89, 0x47, 16, 0x48, 0xc7, 0x47, 24, 1, 0, 0, 0)
-    -- Store, increment length, return 1. A failed allocation returns 0.
-    push ..= byte(
-        0x4c,
-        0x8b,
-        0x4f,
-        16,
-        wide | 0x43,
-        store,
-        0x34,
-        scale | 1,
-        0x48,
-        0xff,
-        7,
-        0xb8,
-        1,
-        0,
-        0,
-        0,
-        0xc3,
-        0x31,
-        0xc0,
-        0xc3
-    )
+export function arm(count: integer): string
+    local output: {integer} = {}
+    local _word = growthbytes.appendArm(output, 0)
+    local _next = pad(output, arrayabi.PUSH_BYTE)
+    local _byte = growthbytes.appendArm(output, 1)
+    local _alloc = pad(output, arrayabi.REALLOC)
+    local _jump = fieldwriter.append(output, 0x14000000)
+    local _free = pad(output, arrayabi.FREE)
+    local _drop = releasebytes.appendArm(output, count)
+    local _end = pad(output, 0)
 
-    return push
+    return storage.pack(output)
 end
 
-local function x64Release(countFrees: boolean): (string, integer)
-    local counter = countFrees and byte(0x48, 0xff, 0x42, 8) or ""
-    local release = byte(
-        0x48,
-        0x83,
-        0x7f,
-        24,
-        0,
-        0x74,
-        15 + #counter,
-        0x52,
-        0x56,
-        0x50,
-        0x48,
-        0x8b,
-        0x7f,
-        16
-    ) .. counter .. byte(0xe8)
-    local free = #release
-    release ..= byte(0, 0, 0, 0, 0x58, 0x5e, 0x5a, 0xc3)
+export function x64(count: integer): string
+    local output: {integer} = {}
+    local _word = growthbytes.appendX64(output, 0)
+    local _next = pad(output, arrayabi.PUSH_BYTE)
+    local _byte = growthbytes.appendX64(output, 1)
+    local _alloc = pad(output, arrayabi.REALLOC)
+    output[#output + 1] = 0xe9
+    local _jump = fieldwriter.append(output, 0)
+    local _free = pad(output, arrayabi.FREE)
+    local _drop = releasebytes.appendX64(output, count)
+    local _end = pad(output, 0)
 
-    return release, free
-end
-
--- Relative to the start of the entry probe. A fixed layout keeps patches
--- to an array user independent of other functions in the image.
-export function prefix(target: native.Target, countFrees: boolean?): (string, integer, integer, integer)
-    local arm = target == "arm64"
-    local emit = arm and arm64 or x64
-    local drop = arm and armRelease or x64Release
-    local push, packed = emit(false), emit(true)
-    local release, free = drop(countFrees == true)
-    local jump = arm and packedfields.word(0x14000000) or byte(0xe9) .. packedfields.word(0)
-    local text = padding.pad(
-        push,
-        arrayabi.PUSH_BYTE - arrayabi.PUSH
-    ) .. padding.pad(
-        packed,
-        REALLOC - arrayabi.PUSH_BYTE
-    ) .. padding.pad(jump, arrayabi.FREE - REALLOC) .. padding.pad(release, -arrayabi.FREE)
-    local alloc = REALLOC - arrayabi.PUSH + (arm and 0 or 1)
-
-    return text, alloc, arrayabi.FREE - arrayabi.PUSH + free, #push + #packed + #jump + #release
+    return storage.pack(output)
 end

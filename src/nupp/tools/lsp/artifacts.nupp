@@ -18,7 +18,7 @@ lowering records for every instruction (nupp.compiler.vm.coreinspect).
 ]]
 import nupp.tools.lsp.text
 import nupp.tools.lsp.tree
-import nupp.tools.lsp.wire
+import nupp.serde.internal.json.values
 import nupp.compiler.fs
 import nupp.compiler.vm.coreinspect
 import nupp.tools.bytecodelisting
@@ -130,7 +130,7 @@ export function install(s: Session): Api
         -- Laid out against the source, not beside it: the editor already has the
         -- file in the pane next to this one.
         local rendered, mappings = bytecodelisting.aligned(functions, doc.text)
-        local entries = wire.array({})
+        local entries = values.asarray({})
         for _, mapping in ipairs(mappings) do
             entries[#entries + 1] = mapping
         end
@@ -158,7 +158,7 @@ export function install(s: Session): Api
         -- Each instruction row of a function's text stands for the line its
         -- line table names; a header stands for where the function starts.
         -- The listing says which row is which, so the text is not read back.
-        local entries = wire.array({})
+        local entries = values.asarray({})
         for _, mapping in ipairs(listing.mapping as {any}) do
             entries[#entries + 1] = mapping
         end
@@ -187,7 +187,7 @@ export function install(s: Session): Api
     local function discover(params: any): any
         local uri, doc, offset = documentFor(params)
         if not doc then
-            return {artifacts = wire.array({})}
+            return {artifacts = values.asarray({})}
         end
         local functions = doc.result and doc.result.inspectedFunctions or nil
         local selected, from, to = tree.functionAt(functions, offset)
@@ -201,7 +201,7 @@ export function install(s: Session): Api
             local name = selected.node and selected.node.name and selected.node.name.text or selected.inspectName
             aotSymbol = "ks_" .. privateIdentifier(name)
         end
-        local out = wire.array({})
+        local out = values.asarray({})
         for _, kind in ipairs(KINDS) do
             out[#out + 1] = {kind = kind, label = LABELS[kind], languageId = LANGUAGES[kind], scope = SCOPES[kind],}
         end
@@ -277,7 +277,7 @@ export function install(s: Session): Api
     --- offers a dead link.
     local function lenses(params: any): any
         local uri, doc = documentFor(params)
-        local out = wire.array({})
+        local out = values.asarray({})
         if not doc or inspectCommand == nil then
             return out
         end
@@ -292,7 +292,7 @@ export function install(s: Session): Api
                     command = {
                         title = "Inspect",
                         command = inspectCommand,
-                        arguments = wire.array({
+                        arguments = values.asarray({
                             {uri = uri, name = info.inspectName, position = range.start, range = range,},
                         }),
                     },

@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import compiler.edit.packedfields
 import compiler.edit.link
@@ -49,7 +50,9 @@ local function run(target: native.Target): nil
     check("_local", {{name = bucketcalls.LOCAL, x = -7, y = 0}}, record(-705, 1))
     check("_three", {{name = bucketcalls.THREE, xs = {11, 40}, x = 0, y = 23, z = 60}}, record(3723, 1))
     local missing: macho.Probe = {name = bucketcalls.BORROWED, x = 0, y = 3, z = 87, xs = {}, mode = "finish"}
-    assert(not pcall(link.update, path .. "_invalid", revision, {missing}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {missing}, nil)
+    end)
     workspace.close(work)
 end
 

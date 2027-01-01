@@ -29,6 +29,10 @@ local function run(target: native.Target): nil
             checked = {"run"},
             selected = {"run"},
             layoutChanged = true,
+            parseMs = 0,
+            keyMs = 0,
+            lowerMs = 0,
+            proofMs = 0,
             optimizeMs = 0,
             encodeMs = 0
         }

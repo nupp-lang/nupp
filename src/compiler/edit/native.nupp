@@ -1,7 +1,8 @@
 -- Leaf arguments use x0 through x3 or rdi, rsi, rdx, rcx. Results use
 -- x0 or rax. Literals use x9/x10 or rax/r8 to preserve incoming arguments.
+import compiler.edit.transfers
 import compiler.edit.branchlayout
-import compiler.edit.seedpad
+import compiler.edit.padding
 import compiler.edit.immediates
 import compiler.edit.packedfields
 import compiler.edit.registerbytes
@@ -11,6 +12,7 @@ import compiler.edit.decisions
 export type Target = "arm64" | "x86_64"
 export type Slots = {[string]: integer}
 export type Fragment = {
+    fixups: transfers.List?,
     code: string,
     nodes: integer,
     tests: integer,
@@ -101,7 +103,7 @@ local function giveText(target: Target, text: string, presence: string): string
         -- ADR x0 addresses from the current PC. Its displacement is aligned.
         local distance = 4 + #tail
         local size = math.max(4, ((#text + 3) // 4) * 4)
-        return word(0x10000000 | ((distance >> 2) << 5)) .. tail .. seedpad.pad(text, size)
+        return word(0x10000000 | ((distance >> 2) << 5)) .. tail .. text .. padding.pad("", size - #text)
     end
 
     -- LEA rax addresses from the end of the instruction.
@@ -172,6 +174,20 @@ local function branch(target: Target, distance: integer, order: string, invert: 
     return branchbytes.x64Conditional(distance, cc)
 end
 
+-- Layout needs a width until the displacement is known. Every patch
+-- replaces its entire part, so all equal widths share immutable bytes.
+const ZERO_ARM = padding.pad("", 4)
+const ZERO_SHORT = padding.pad("", 2)
+const ZERO_TRANSFER = padding.pad("", 5)
+
+export function branchSpace(arm: boolean, external: boolean): string
+    if arm then
+        return ZERO_ARM
+    end
+
+    return external and ZERO_TRANSFER or ZERO_SHORT
+end
+
 export type Patch = {
     index: integer,
     to: integer,
@@ -211,7 +227,8 @@ export function resolve(
     labels: {[integer]: integer},
     patches: {Patch},
     base: integer,
-    slots: Slots
+    slots: Slots,
+    fixups: transfers.List?
 ): string
     if #patches == 0 then
         return table.concat(parts)
@@ -239,7 +256,13 @@ export function resolve(
     for _, p in ipairs(patches) do
         local at = positions[p.index]
         if p.callee ~= "" then
-            parts[p.index] = jump(target, assert(slots[p.callee]) - base - at, p.call == true)
+            if fixups then
+                parts[p.index] = branchSpace(fixups.arm, true)
+                transfers.add(fixups, at, p.callee, p.call == true)
+            else
+                local dest = assert(slots[p.callee] or transfers.runtime[p.callee])
+                parts[p.index] = jump(target, dest - base - at, p.call == true)
+            end
         else
             local distance = positions[assert(labels[p.to])] - at
             local width = widths and widths[p.index] or #parts[p.index]
@@ -255,9 +278,27 @@ export function resolve(
     return table.concat(parts)
 end
 
+-- Resolve a template in one forward copy. The immutable cache bytes can
+-- serve several revisions with different slot layouts at the same time.
+export function relocate(target: Target, code: string, fixups: transfers.List, base: integer, slots: Slots): string
+    assert(fixups.arm == (target == "arm64"))
+    local parts: {string} = {}
+    local cursor = 0
+    for _, item in ipairs(fixups.items) do
+        local dest = item.runtime and assert(transfers.runtime[item.callee]) or assert(slots[item.callee])
+        parts[#parts + 1] = code:sub(cursor + 1, item.at)
+        local branch = jump(target, dest - base - item.at, item.call)
+        parts[#parts + 1] = branch
+        cursor = item.at + #branch
+    end
+    parts[#parts + 1] = code:sub(cursor + 1)
+
+    return table.concat(parts)
+end
+
 -- Emit reachable nodes once. Visit the false edge first and invert when
 -- that edge was placed already and the true edge can fall through.
-export function encode(target: Target, plan: decisions.Plan, base: integer, slots: Slots): Fragment
+export function encode(target: Target, plan: decisions.Plan, base: integer, slots: Slots, template: boolean?): Fragment
     local labels: {[integer]: integer} = {}
     local parts: {string}, patches: {Patch} = {}, {}
     local count: integer, tests: integer, branchCount: integer = 0, 0, 0
@@ -268,7 +309,7 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
         if callee == "" then
             branchCount += 1
         end
-        parts[index] = string.rep("\0", target == "arm64" and 4 or (callee == "" and 2 or 5))
+        parts[index] = branchSpace(target == "arm64", callee ~= "")
     end
 
     -- Conditional and unconditional branches on both targets preserve
@@ -360,9 +401,11 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
     end
 
     place(plan.root)
+    local fixups = transfers.new(target == "arm64", template)
 
     return {
-        code = resolve(target, parts, labels, patches, base, slots),
+        code = resolve(target, parts, labels, patches, base, slots, fixups),
+        fixups = fixups,
         nodes = count,
         tests = tests,
         comparisons = comparisons,

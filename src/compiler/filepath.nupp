@@ -1,0 +1,75 @@
+-- Forward-slash paths for project files, independent of the host OS.
+-- Keep ".." intact. A component before it may be a symbolic link.
+local function drive(path: string): boolean
+    if path:sub(2, 3) ~= ":/" then
+        return false
+    end
+    local letter = path:byte(1)
+
+    return letter >= 65 and letter <= 90 or letter >= 97 and letter <= 122
+end
+
+local function root(path: string): boolean
+    return path == "/" or #path == 3 and drive(path)
+end
+
+export function normalize(path: string): string
+    -- Most inputs have already been normalized by a project walk.
+    if not path:endswith("/") and not path:has("\\") and not path:has("//") and not path:has("./") then
+        return path
+    end
+    path = path:replace("\\", "/")
+    while path:has("//") do
+        path = path:replace("//", "/")
+    end
+    path = path:cutprefix("./")
+    path = path:replace("/./", "/")
+    if root(path) then
+        return path
+    end
+
+    return (path:cutsuffix("/"))
+end
+
+export function join(left: string?, right: string): string
+    if not right then
+        return normalize(left or "")
+    end
+    right = normalize(right)
+    if not left or left == "" or left == "." then
+        return right
+    end
+    if right == "" then
+        return normalize(left)
+    end
+    if right:startswith("/") or drive(right) then
+        return right
+    end
+
+    return normalize(left .. "/" .. right)
+end
+
+export function dirname(path: string): string
+    local normalized = normalize(path)
+    if root(normalized) then
+        return normalized
+    end
+    local slash = normalized:rindex("/")
+    if not slash then
+        return "."
+    end
+    if slash == 1 or slash == 3 and drive(normalized) then
+        return normalized:sub(1, slash)
+    end
+
+    return normalized:sub(1, slash - 1)
+end
+
+export function basename(path: string): string
+    local normalized = normalize(path)
+    if normalized == "" or root(normalized) then
+        return path
+    end
+
+    return normalized:sub((normalized:rindex("/") or 0) + 1)
+end

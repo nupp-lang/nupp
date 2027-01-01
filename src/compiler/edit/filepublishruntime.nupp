@@ -1,0 +1,68 @@
+-- Darwin atomic artifact publication. The caller supplies terminated
+-- directory and basename strings and a borrowed span. No name containing
+-- a separator reaches the OS. The staging entry and rename share one
+-- directory descriptor, so they always address the same directory.
+import compiler.edit.machinput
+import compiler.edit.native
+import compiler.edit.publishbytes
+
+export const INVALID_INPUT: integer = -1
+export const OPEN_FAILED: integer = -2
+export const WRITE_FAILED: integer = -3
+export const RENAME_FAILED: integer = -4
+export const CLEANUP_FAILED: integer = -5
+
+-- Create through openat with O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC and
+-- mode 0666 subject to umask. The result is zero after a successful
+-- close and rename. Cleanup failures are reported separately.
+const MODE: integer = 438
+
+-- External call relocations are ordered by descending address.
+export function entry(target: native.Target): (string, {machinput.Call}, {string})
+    local imports = {
+        "_open",
+        "_arc4random",
+        "_openat",
+        "___error",
+        "_write",
+        "_close",
+        "_renameat",
+        "_unlinkat",
+        "_strcasecmp"
+    }
+    if target == "arm64" then
+        return publishbytes.arm(
+            MODE
+        ), {
+            {at = 0x1dc, symbol = 6},
+            {at = 0x1cc, symbol = 8},
+            {at = 0x1a4, symbol = 7},
+            {at = 0x18c, symbol = 6},
+            {at = 0x180, symbol = 6},
+            {at = 0x16c, symbol = 4},
+            {at = 0x154, symbol = 5},
+            {at = 0x118, symbol = 4},
+            {at = 0x110, symbol = 3},
+            {at = 0xf0, symbol = 9},
+            {at = 0xa0, symbol = 2},
+            {at = 0x90, symbol = 1}
+        }, imports
+    end
+
+    return publishbytes.x64(
+        MODE
+    ), {
+        {at = 0x1c4, symbol = 6},
+        {at = 0x1b1, symbol = 8},
+        {at = 0x18b, symbol = 7},
+        {at = 0x176, symbol = 6},
+        {at = 0x16d, symbol = 6},
+        {at = 0x161, symbol = 4},
+        {at = 0x14d, symbol = 5},
+        {at = 0x11b, symbol = 4},
+        {at = 0x112, symbol = 3},
+        {at = 0xf7, symbol = 9},
+        {at = 0xb2, symbol = 2},
+        {at = 0x9a, symbol = 1}
+    }, imports
+end

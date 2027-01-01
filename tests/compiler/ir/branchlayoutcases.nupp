@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.branchlayout
 import compiler.edit.control
@@ -80,7 +81,9 @@ export function adoption(): nil
         end
     end
     local bad = {0, 0, 2}
-    assert(not pcall(branchlayout.positions, {2}, bad))
+    assert.raises(function()
+        branchlayout.positions({2}, bad)
+    end)
     local empty, failure = evaluator.evaluateArray(graph, 0, 0, unexpected, {{2}, bad})
     assert(failure > 0 and #empty == 0)
     workspace.close(work)

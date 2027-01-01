@@ -1,0 +1,82 @@
+import bench.realmodules
+import compiler.edit.binary
+import compiler.edit.evaluator
+import compiler.edit.filepublishruntime
+import compiler.edit.fileruntime
+import compiler.edit.frame
+import compiler.edit.native
+import compiler.edit.publishbytes
+import compiler.edit.sourcefileruntime
+import compiler.edit.storage
+import tests.compiler.ir.instructiongraphs
+
+export const READER = "compiler.edit.sourcefileruntime"
+export const PUBLISHER = "compiler.edit.publishbytes"
+export const MODE: integer = 438
+
+-- Pin every byte of the original unlinked providers, including the
+-- external call fields and the read prefix's trailing zero padding.
+export function reader(target: native.Target): string
+    local arm = target == "arm64"
+    local arch: integer = arm and 1 or 0
+    local code = arm and sourcefileruntime.arm(frame.ARRAY_RESULT) or sourcefileruntime.x64(frame.ARRAY_RESULT)
+    local raw = fileruntime.entry(arch)
+    local start = arm and 216 or 218
+    assert(#code == 768 and code:sub(start + 1, start + #raw) == raw)
+    for row = 0, fileruntime.ENTRY_CALLS - 1 do
+        local at, id = fileruntime.entryCall(arch, row)
+        local offset, symbol = fileruntime.prefixCall(arch, row)
+        assert(id == symbol and offset == at + start)
+    end
+    local free, released = fileruntime.prefixCall(arch, 4)
+    local alloc, allocated = fileruntime.prefixCall(arch, 5)
+    assert(released == 6 and free == (arm and 160 or 166))
+    assert(allocated == 5 and alloc == (arm and 88 or 85))
+    local expected = arm and "9bd8113728ca711e11b29e6a82b4cd1d23d2324e404f06b986ea86d76b144d27"
+        or "8c1ad234f8006ca0008f0cd2bf2a0839ae97d976278bcba24eff66d4338b9e76"
+    assert(binary.digest(code) == instructiongraphs.decode(expected))
+
+    return code
+end
+
+export function publisher(target: native.Target): string
+    local code = filepublishruntime.entry(target)
+    local expected = target == "arm64" and "950a06ec4a09b35d8f9c4fb3fe6c2f558324827bb2252256be417fc27fb773e0"
+        or "d7ed2cd915be832e1a79e043529d3962d2722bdc2b5b65f1715be7c9b143d0ae"
+    assert(binary.digest(code) == instructiongraphs.decode(expected))
+
+    return code
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function check(root: string, value: integer, limit: integer, expected: string, target: native.Target): nil
+    local graphs = instructiongraphs.lower(root, realmodules.capture(root))
+    local arm = target == "arm64"
+    local graph = assert(graphs[root .. (arm and ".arm" or ".x64")])
+    for _, input in ipairs({value, limit, limit + 1, -1}) do
+        local output, site = evaluator.evaluateArray(graph, input, 0, unexpected, nil, graphs)
+        if input < 0 or input > limit then
+            assert(site > 0 and #output == 0)
+        else
+            local direct: string = ""
+            if root == READER then
+                direct = arm and sourcefileruntime.arm(input) or sourcefileruntime.x64(input)
+            else
+                direct = arm and publishbytes.arm(input) or publishbytes.x64(input)
+            end
+            assert(site == 0 and storage.pack(output) == direct)
+            assert((direct == expected) == (input == value))
+        end
+    end
+end
+
+export function adoption(): nil
+    local arm: native.Target, intel: native.Target = "arm64", "x86_64"
+    for _, target in ipairs({arm, intel}) do
+        check(READER, frame.ARRAY_RESULT, target == "arm64" and 61 or 12, reader(target), target)
+        check(PUBLISHER, MODE, 511, publisher(target), target)
+    end
+end

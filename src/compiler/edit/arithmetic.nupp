@@ -14,3 +14,116 @@ export function classify(op: string): integer?
 
     return nil
 end
+
+-- All i64 payloads are legal. Check the domain before evaluating
+-- a fold so the optimizer never reports the program's overflow.
+export function fits(kind: integer, a: integer, b: integer): integer
+    local low = -9223372036854775807 - 1
+    local high = 9223372036854775807
+    if kind == ADD then
+        if b > 0 then
+            if a > high - b then
+                return 0
+            end
+        elseif b < 0 then
+            if a < low - b then
+                return 0
+            end
+        end
+        return 1
+    elseif kind == SUB then
+        if b > 0 then
+            if a < low + b then
+                return 0
+            end
+        elseif b < 0 then
+            if a > high + b then
+                return 0
+            end
+        end
+        return 1
+    end
+    assert(kind == MUL)
+    if a == 0 or b == 0 then
+        return 1
+    end
+    if a == 1 then
+        return 1
+    end
+    if b == 1 then
+        return 1
+    end
+    if a == low or b == low then
+        return 0
+    end
+    local x = a
+    local y = b
+    if a < 0 then
+        x = 0 - a
+    end
+    if b < 0 then
+        y = 0 - b
+    end
+    if x < y then
+        local temp = x
+        x = y
+        y = temp
+    end
+    if x < 2147483648 then
+        return 1
+    end
+
+    -- Split the larger magnitude at bit 31. If both factors are
+    -- large, only the exact negative boundary can still fit.
+    if x >= 4294967296 and y >= 2147483648 then
+        if x == 4294967296 and y == 2147483648 then
+            if (a ~ b) < 0 then
+                return 1
+            end
+        end
+        return 0
+    end
+    -- Either y fits in 31 bits or x fits in 32. Both partial
+    -- products fit in 63 bits. Check the high part before adding
+    -- the carry so the test itself cannot overflow.
+    local upper = (x >> 31) * y
+    if upper > 4294967296 then
+        return 0
+    end
+    local lower = (x & 2147483647) * y
+    local top = upper + (lower >> 31)
+    if top < 4294967296 then
+        return 1
+    end
+    if top == 4294967296 and (lower & 2147483647) == 0 then
+        if (a ~ b) < 0 then
+            return 1
+        end
+    end
+
+    return 0
+end
+
+export function apply(kind: integer, a: integer, b: integer): integer
+    local operation = kind
+    if operation == ADD then
+        return a + b
+    elseif kind == SUB then
+        return a - b
+    end
+    assert(kind == MUL)
+
+    return a * b
+end
+
+-- Folding reports an unrepresentable result as absent. Leave the
+-- operation in the graph so execution can report the original site.
+export function compute(kind: integer, a: integer, b: integer): integer?
+    local valid = fits(kind, a, b)
+    if valid == 0 then
+        return nil
+    end
+    local value = apply(kind, a, b)
+
+    return value
+end

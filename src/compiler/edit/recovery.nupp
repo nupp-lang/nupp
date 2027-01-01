@@ -9,7 +9,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.resumeslots
 import compiler.edit.slots
-import compiler.edit.task
+import compiler.edit.taskabi
 import compiler.edit.valuepredicates
 
 export const WORDS: integer = slots.WORDS
@@ -134,7 +134,7 @@ local function validate(p: Point, count: integer, mask: integer): nil
 end
 
 local function saveFrame(layout: Layout, frame: string, at: integer): (string, boolean)
-    assert(read(frame, at) == task.WAITING)
+    assert(read(frame, at) == taskabi.WAITING)
     local p = lookup(layout, read(frame, at + POINT))
     local count, mask = read(frame, at + COMMITS), read(frame, at + MASK)
     validate(p, count, mask)
@@ -191,7 +191,7 @@ export function restore(layout: Layout, child: Layout?, ticket: Ticket): string
         local count = take()
         local mask = take()
         validate(p, count, mask)
-        out[base] = packedfields.wide(task.WAITING)
+        out[base] = packedfields.wide(taskabi.WAITING)
         out[base + POINT] = packedfields.wide(p.id)
         out[base + COMMITS] = packedfields.wide(count)
         out[base + MASK] = packedfields.wide(mask)

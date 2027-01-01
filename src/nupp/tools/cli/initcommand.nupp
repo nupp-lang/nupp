@@ -10,8 +10,8 @@ and the reporting -- including saying which post-init steps a remote template
 asked for and did not get, which is a rule worth explaining every time it costs
 somebody something rather than only in the documentation.
 ]]
+import compiler.filepath
 import nupp.tools.cli.report
-import nupp.compiler.fs
 import nupp.tools.template
 import io.cli
 import nupp.runtime.standardos
@@ -125,13 +125,13 @@ local function defaultDirectory(source: any): string
         return source.name as string
     end
     if source.kind == "directory" then
-        return fs.basename(source.path as string)
+        return filepath.basename(source.path as string)
     end
     if source.subdir then
-        return fs.basename(source.subdir as string)
+        return filepath.basename(source.subdir as string)
     end
 
-    return (fs.basename(source.url as string):gsub("%.git$", ""))
+    return (filepath.basename(source.url as string):gsub("%.git$", ""))
 end
 
 --- Asks before writing a tree this machine has just fetched.
@@ -230,7 +230,7 @@ local function scaffold(source: any, destination: string, values: any, set: {[st
     local written: {string} = {}
     if dryRun then
         for _, file in ipairs(plan.files) do
-            written[#written + 1] = fs.join(plan.destination, file.output)
+            written[#written + 1] = filepath.join(plan.destination, file.output)
         end
     else
         local paths, writeErr = template.write(plan)

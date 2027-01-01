@@ -1,4 +1,5 @@
 -- Resolve constants once, keeping exact values through private bindings.
+import compiler.edit.statementrows
 import compiler.edit.digitspan
 import compiler.edit.arithmetic
 import compiler.edit.bitwise
@@ -6,7 +7,6 @@ import compiler.edit.exact
 import compiler.edit.layouts
 import compiler.edit.literals
 import compiler.edit.source
-import compiler.edit.task
 import compiler.edit.tokens
 
 local type ConstantMap = {
@@ -15,6 +15,7 @@ local type ConstantMap = {
     values: {[string]: string}
 }
 export type RecordProducer = {
+    textField: integer?,
     managed: tokens.Managed?,
     key: string,
     width: integer,
@@ -38,6 +39,7 @@ export function sameRecordProducers(a: Scope, b: Scope): boolean
         if not other
             or other.key ~= layout.key
             or other.width ~= layout.width
+            or other.textField ~= layout.textField
             or (other.managed == nil) ~= (layout.managed == nil)
         then
             return false
@@ -118,7 +120,7 @@ local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope
             local x, y = values[index], values[index + 1]
             if kind then
                 local a, b = literals.integer(x), literals.integer(y)
-                local result = a and b and task.compute(kind, a, b)
+                local result = a and b and arithmetic.compute(kind, a, b)
                 values[index] = result and tostring(result) or exact.compute(text, t, x, y)
             else
                 values[index] = exact.bits(text, t, x, y)
@@ -220,6 +222,7 @@ end
 -- neither a map value nor a writable alias, so every lookup sees that
 -- initializer. Preserve its order for both lowering and edit identity.
 export function lookup(d: source.Declaration, read: tokens.Statement, names: Scope): nil
+    d.edges = statementrows.new()
     local path, at = read.left.text, read.left.at
     local map = names.maps[path]
     if not map or not d.textInput or read.right.text ~= d.parameters[1] then
@@ -248,23 +251,17 @@ export function lookup(d: source.Declaration, read: tokens.Statement, names: Sco
         local encoded = map.stringValues and tostring(#value) .. ":" .. value or value
         parts[#parts + 1] = tostring(#key) .. ":" .. key .. encoded .. ";"
         local first = #d.body + 1
-        d.body[
-            first
-        ] = {
-            op = "==",
-            left = read.right,
-            right = {text = key, literal = key, at = at},
-            yes = first + 1,
-            no = first + 2,
-            arguments = {}
-        }
+        statementrows.append(d.edges, 0, first + 1, first + 2)
+        statementrows.append(d.edges, 0, 0, 0)
+        d.body[first] = {op = "==", left = read.right, right = {text = key, literal = key, at = at}, arguments = {}}
         local hit: tokens.Token = {text = value, at = at}
         if map.stringValues then
             hit.text, hit.literal = path, value
         end
-        d.body[first + 1] = {op = "return", left = hit, right = hit, yes = 0, no = 0, arguments = {}}
+        d.body[first + 1] = {op = "return", left = hit, right = hit, arguments = {}}
     end
+    statementrows.append(d.edges, 0, 0, 0)
     local miss: tokens.Token = {text = "nil", at = at}
-    d.body[#d.body + 1] = {op = "return", left = miss, right = miss, yes = 0, no = 0, arguments = {}}
+    d.body[#d.body + 1] = {op = "return", left = miss, right = miss, arguments = {}}
     d.inputs[#d.inputs + 1] = table.concat(parts)
 end
