@@ -78,7 +78,7 @@ same name and with the same imports, before it calls `run`:
 cannot run the unit: this program has not compiled its source
 ```
 
-A module the program loads with `require` runs once, so it has one state. If a
+A module the program imports runs once, so it has one state. If a
 coroutine was saved while such a module was still loading, the save can be restored
 only while the module isn't loaded. Going back to that save after the module has
 finished loading fails:

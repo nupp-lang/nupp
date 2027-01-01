@@ -270,10 +270,7 @@ end
 print(quiet(1))
 ```
 
-`@noalloc do ... end` and `@noraise do ... end` check the same thing for a
-block. They are being retired in favor of the function form.
-
-A region that can reach a modeled allocation is reported, and so is one that
+A function that can reach a modeled allocation is reported, and so is one that
 can reach a catchable error path.
 
 Visible functions are inferred to a pessimistic fixed point, including their
@@ -424,15 +421,18 @@ local function get(borrows values: span.Span<uint8>, index: integer): integer
     return values[index]
 end
 
-local function total(text: string): number
-    const values = span.fromstring(text)
+@noraise
+local function sum(borrows values: span.Span<uint8>): number
     local result = 0
     for index = 1, #values do
-        @noraise do
-            result = result + get(values, index)
-        end
+        result = result + get(values, index)
     end
     return result
+end
+
+local function total(text: string): number
+    const values = span.fromstring(text)
+    return sum(values)
 end
 
 return total

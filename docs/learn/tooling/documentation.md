@@ -225,14 +225,14 @@ place compiler-provided members under their public modules.
 
 ### Re-exported modules
 
-A public `const` bound to a whole required module is a namespace re-export, and
+A public `const` bound to a whole imported module is a namespace re-export, and
 the name it publishes is one the checker resolves:
 
 ```nupp:fragment
-local phasevalues = require("app.internal.phases")
+import app.internal.timing
 
 --- The ordered frame phase constants.
-export const phases = phasevalues
+export const phases = timing
 ```
 
 `app.phases.Update` reaches the aliased module's constant, so `app.phases`
@@ -357,7 +357,7 @@ without them.
 ### Checked examples
 
 Every `nupp` fence under `docs/` and in a module's docblocks is checked as a
-file of its own. Lua fences are parsed. A block that is not a whole program
+file of its own. A block that is not a whole program
 says so on its fence. `:fragment` marks a step of a sequence, a declaration
 lifted out of its module, or syntax shown in isolation, and is not checked.
 `:refused` marks a program shown for a checker or syntax error, and must
@@ -368,24 +368,6 @@ report one:
 local count: integer = "twelve" -- NUPP2001
 ```
 ````
-
-Each Lua fence under `docs/` and in `README.md` also runs on the core, with
-`./bin/nupp run`, and its output is compared with its claims. A claim is a
-`-->` comment and names one line the program prints, in order. Spaces and
-tabs compare as one space, `...` stands for any text, such as an address,
-and a note may follow the claim after ` -- `. A block with no claims prints
-nothing, and a block that shows an error catches it with `pcall`:
-
-````markdown
-```lua
-print(1 + 1, "two")              --> 2 two
-print(tostring({}))              --> table: 0x...
-print(pcall(error, "no"))        --> false no -- error names no place here
-```
-````
-
-`:norun` marks a whole Lua chunk that needs what its page describes, such as
-a project or a value it does not define. It is parsed and not run.
 
 No marker changes how the block renders.
 
@@ -560,7 +542,7 @@ sidebar.
 each one pointing at where the page is now, so a link somebody else wrote
 still arrives:
 
-```lua:fragment
+```nupp:fragment
 {
    path = "guides/build",
    title = "Build system",
@@ -594,7 +576,7 @@ sources, each configured by the route it should answer at.
 
 `diagnostics` generates a page holding every diagnostic code:
 
-```lua:fragment
+```nupp:fragment
 diagnostics = {
    path = "reference/diagnostics",
    title = "Diagnostics",
@@ -625,7 +607,7 @@ does not build never becomes a dead link.
 
 `stdlib` adds the compiler's builtin declarations to the generated API reference:
 
-```lua:fragment
+```nupp:fragment
 stdlib = {path = "api", title = "API reference"},
 ```
 
@@ -704,7 +686,7 @@ it is named, so no naming convention promotes one to a kind of its own.
 A configured page whose `path` is a module's route is that module's overview,
 rendered above the generated API rather than as a second page beside it:
 
-```lua:fragment
+```nupp:fragment
 { path = "modules/engine", title = "Engine", source = "docs/engine.md" },
 ```
 
@@ -751,7 +733,7 @@ output directory, so a record that names anything outside it is ignored.
 
 ## Docs target
 
-```lua
+```nupp:fragment
 docs = {
    kind = "docs",
    sources = { "src" },

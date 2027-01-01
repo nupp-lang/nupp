@@ -205,7 +205,7 @@ end
 --- saves use.
 ---
 --- ```nupp
---- const snapshot = require("nupp.snapshot")
+--- import nupp.snapshot
 ---
 --- local world = {tiles = {}, players = {}}
 --- for index = 1, 1000 do

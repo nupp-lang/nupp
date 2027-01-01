@@ -45,10 +45,12 @@ rather than called:
 debug.log.error("id %d", id)
 ```
 
-```lua
-local __nuppModule = require("debug.log").formodule("amb")
-if __nuppModule.on[1] then __nuppModule.emit(1,47,string.format("id %d",id)) end
+```text
+if module.on[1] then module.emit(1, 47, string.format("id %d", id)) end
 ```
+
+`module` stands for the log state of the calling module, which is looked up once
+when the module loads.
 
 Three properties follow from that shape, and together they are the reason this
 is a compiler intrinsic rather than a library.

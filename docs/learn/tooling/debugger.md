@@ -101,10 +101,10 @@ two levels:
 `--disclose=values` shows values for your runs too. A project can lower the
 level in its manifest, which nothing raises again:
 
-```lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
     debug = {disclose = "structure"}
-}
+)
 ```
 
 An agent that can edit the manifest can take that out, so use the command line
