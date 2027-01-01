@@ -10,15 +10,18 @@ import compiler.edit.tokenarena
 import compiler.edit.workspace
 import tests.compiler.ir.sourcetokencases
 
--- Inspect the native row contents, including a name seen again after
--- two scratch-buffer uses and an intervening dictionary insertion.
+-- Cross a dictionary resize, then read the first literal through
+-- an equivalent escape. The repeated name still has its own ID.
 const VERIFY = [[
 export function verify(path: Span<u8>, rows: Array<i64>): i64
     local n = read(path, rows)
-    assert(n == 6 and #rows == 24)
+    assert(n == 9 and #rows == 46)
     assert(rows[0] == 1 and rows[1] == 0 and rows[2] == 5 and rows[3] == 1)
-    assert(rows[4] == 4 and rows[7] == 0 and rows[8] == 4 and rows[12] == 4)
+    assert(rows[4] == 4 and rows[7] == 1 and rows[11] == 3 and rows[15] == 5)
     assert(rows[19] == 2 and rows[23] == 1)
+    assert(rows[27] == 7 and rows[31] == 8 and rows[35] == rows[7])
+    assert(rows[36] == 3 and rows[37] == 7302757 and rows[38] == 4)
+    assert(rows[42] == 0 and rows[43] == 9 and rows[45] == 57)
     return n
 end]]
 
@@ -75,10 +78,10 @@ local function run(target: native.Target, base: string, count: integer): nil
         0,
         4
     ) .. arrayprobes.record(
-        6,
+        9,
         task.DONE,
         0,
-        4
+        5
     ) .. arrayprobes.record(-4, task.DONE, 0, 4) .. arrayprobes.record(0, task.ASSERTION, missing, 0)
     local launch = arrayprobes.launch(image.path, expected)
     workspace.close(work)
@@ -88,7 +91,7 @@ end
 sourcetokencases.adoption()
 local scratch = assert(os.mktempdir("scan", nil, ".nupp"))
 local base = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
-link.publish(base .. "/quote", [[alpha "one" "two\u{20}" "a\"b" beta alpha]])
+link.publish(base .. "/quote", [[alpha "one" "two\u{20}" "a\"b" beta alpha "" "123456789" "\x6fne" -- end]])
 link.publish(base .. "/invalid", [[a "\xff\q"]])
 local count = tokenCount()
 run("arm64", base, count)

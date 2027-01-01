@@ -136,10 +136,14 @@ export function expressions(): Syntax
     return Syntax(words = {}, nodes = postorder.new(), operands = {})
 end
 
+export function fromArena(arena: tokenarena.Arena): Cursor
+    local syntax = expressions()
+    return {source = arena.text, arena = arena, syntax = syntax, ordinal = 0, token = {text = "", at = 1}}
+end
+
 export function cursor(text: string, previous: tokenarena.Arena?): Cursor
     local arena = previous and tokenarena.edit(previous, text) or tokenarena.new(text)
-    local syntax = expressions()
-    return {source = text, arena = arena, syntax = syntax, ordinal = 0, token = {text = "", at = 1}}
+    return fromArena(arena)
 end
 
 -- Speculative reads extend the same immutable token prefix. Commit only

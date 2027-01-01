@@ -1,16 +1,18 @@
 import compiler.edit.lexeme
 import compiler.edit.quoted
 import compiler.edit.names
+import compiler.edit.literalpool
 import compiler.edit.tokenrows
 import compiler.edit.utf8scan
 import compiler.edit.storage
 import compiler.edit.literaloffset
 import compiler.edit.sourceinput
 
--- Append kind, byte start, exclusive end and first-use name ID.
+-- Append kind, byte start, exclusive end and name ID or literal offset.
 -- Offsets start at zero. Completed rows survive a fault at -1 - result.
 export function scan(text: string, ranges: {integer}): integer
     local output: {integer} = {}
+    local literals: {integer} = {}
     local pool: {integer} = {}
     local at: integer = 0
     local count: integer = 0
@@ -20,51 +22,72 @@ export function scan(text: string, ranges: {integer}): integer
             return -1 - stop
         end
         if first == #text then
-            return count
-        end
-        local kind: integer = tokenrows.PUNCTUATION
-        local name: integer = 0
-        if first == stop then
-            kind = tokenrows.QUOTED
-            -- A byte escape can make the decoded text invalid UTF-8.
-            -- Check bytes before a later syntax fault, as the arena does.
-            table.clear(output)
-            local size, cursor = quoted.scan(text, output, first)
-            local invalid = utf8scan.invalidOffset(storage.pack(output))
-            if invalid < #output then
-                local fault = literaloffset.invalidSource(text, first + 1, invalid)
-                assert(fault >= 0)
-                return -1 - fault
-            end
-            if size == nil then
-                return -1 - cursor
-            end
-            stop = cursor
+            at = first
         else
-            local lead = assert(text:byte(first + 1))
-            local class = lexeme.wordClass(lead)
-            if class == 1 then
-                kind = tokenrows.WORD
+            local kind: integer = tokenrows.PUNCTUATION
+            local name: integer = 0
+            if first == stop then
+                kind = tokenrows.QUOTED
+                -- A byte escape can make the decoded text invalid UTF-8.
+                -- Check bytes before a later syntax fault, as the arena does.
                 table.clear(output)
-                local i = first
-                while i < stop do
-                    local byte = assert(text:byte(i + 1))
-                    output[#output + 1] = byte
-                    i += 1
+                local size, cursor = quoted.scan(text, output, first)
+                local invalid = utf8scan.invalidOffset(storage.pack(output))
+                if invalid < #output then
+                    local fault = literaloffset.invalidSource(text, first + 1, invalid)
+                    assert(fault >= 0)
+                    return -1 - fault
                 end
-                local id = names.intern(storage.pack(output), pool)
-                name = id
+                if size == nil then
+                    return -1 - cursor
+                end
+                local ref = literalpool.intern(storage.pack(output), literals)
+                name = ref
                 assert(name > 0)
-            elseif class == 2 then
-                kind = tokenrows.NUMBER
+                stop = cursor
+            else
+                local lead = assert(text:byte(first + 1))
+                local class = lexeme.wordClass(lead)
+                if class == 1 then
+                    kind = tokenrows.WORD
+                    table.clear(output)
+                    local i = first
+                    while i < stop do
+                        local byte = assert(text:byte(i + 1))
+                        output[#output + 1] = byte
+                        i += 1
+                    end
+                    local id = names.intern(storage.pack(output), pool)
+                    name = id
+                    assert(name > 0)
+                elseif class == 2 then
+                    kind = tokenrows.NUMBER
+                end
+            end
+            ranges[#ranges + 1] = kind
+            ranges[#ranges + 1] = first
+            ranges[#ranges + 1] = stop
+            ranges[#ranges + 1] = name
+            count += 1
+            at = stop
+        end
+    end
+
+    if #literals > 0 then
+        local capacityAt: integer = 2
+        local pos = 4 + literals[capacityAt + 1]
+        while pos < #literals do
+            local lengthAt = pos + 1
+            local length = literals[lengthAt + 1]
+            ranges[#ranges + 1] = length
+            pos += 3
+            local endAt = pos + ((length + 7) >> 3)
+            while pos < endAt do
+                local packed = literals[pos + 1]
+                ranges[#ranges + 1] = packed
+                pos += 1
             end
         end
-        ranges[#ranges + 1] = kind
-        ranges[#ranges + 1] = first
-        ranges[#ranges + 1] = stop
-        ranges[#ranges + 1] = name
-        count += 1
-        at = stop
     end
 
     return count

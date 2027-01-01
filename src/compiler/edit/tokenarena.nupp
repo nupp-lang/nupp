@@ -6,6 +6,7 @@ import compiler.edit.names
 import compiler.edit.nametext
 import compiler.edit.textliteral
 import compiler.edit.tokenrows
+import compiler.edit.storage
 
 export type Arena = {
     text: string,
@@ -65,6 +66,59 @@ local function append(a: Arena, kind: integer, start: integer, stop: integer, li
     end
 
     return ordinal
+end
+
+-- A short last word uses only its low bytes, in source order.
+local function unpackLiteral(words: {integer}, at: integer): string
+    local length = words[at]
+    assert(length >= 0 and ((length + 7) >> 3) <= #words - at)
+    local output: {integer} = {}
+    while #output < length do
+        at += 1
+        local word = words[at]
+        local bytes = math.min(length - #output, 8)
+        while bytes > 0 do
+            bytes -= 1
+            output[#output + 1] = (word >> (bytes << 3)) & 255
+        end
+    end
+
+    return storage.pack(output)
+end
+
+-- Consume a successful scan of this snapshot. The first word follows
+-- any preexisting prefix. Decode each distinct literal only once.
+export function fromScan(text: string, words: {integer}, prefix: integer, count: integer): Arena
+    local trailer = prefix + count * 4
+    assert(count >= 0 and prefix >= 0 and trailer <= #words)
+    local a = new(text)
+    local decoded: {[integer]: string} = {}
+    local base = prefix
+    while base < trailer do
+        local kind, first, stop, ref = words[base + 1], words[base + 2], words[base + 3], words[base + 4]
+        assert(first < stop and stop <= #text and kind < tokenrows.EOF)
+        if kind == tokenrows.QUOTED then
+            assert(ref > 0 and ref <= #words - trailer)
+            local literal = decoded[ref]
+            if literal == nil then
+                literal = unpackLiteral(words, trailer + ref)
+                decoded[ref] = literal
+            end
+            local id = tokenrows.append(a.rows, kind, first, stop, 0)
+            a.literals[id] = literal
+        else
+            if kind == tokenrows.WORD and ref > #a.values then
+                local value = nametext.range(text, first, stop)
+                assert(names.intern(value, a.pool) == ref)
+                a.values[ref] = value
+            end
+            tokenrows.append(a.rows, kind, first, stop, ref)
+        end
+        base += 4
+    end
+    tokenrows.append(a.rows, tokenrows.EOF, #text, #text, 0)
+
+    return a
 end
 
 -- A token can inspect the byte past its end (for example, a second
