@@ -2087,21 +2087,24 @@ returns an owned record. These are body sizes before slot padding.
 
 | Target | Storage | Twice caller | Seven bodies | Compile resolved declarations | 250,000 calls with launch |
 | --- | --- | ---: | ---: | ---: | ---: |
-| ARM64 | Heap | 232 B | 1,572 B | 3.99 ms | 12.28 ms |
-| ARM64 | Caller | 112 B | 1,192 B | 3.70 ms | 6.23 ms |
-| x64 under Rosetta | Heap | 222 B | 1,558 B | 3.59 ms | 19.57 ms |
-| x64 under Rosetta | Caller | 97 B | 1,164 B | 3.28 ms | 13.01 ms |
+| ARM64 | Heap | 232 B | 1,572 B | 5.38 ms | 16.33 ms |
+| ARM64 | Caller | 112 B | 1,192 B | 5.09 ms | 9.35 ms |
+| x64 under Rosetta | Heap | 222 B | 1,558 B | 4.67 ms | 27.78 ms |
+| x64 under Rosetta | Caller | 97 B | 1,164 B | 4.48 ms | 17.70 ms |
 
 The reference disables sharing. Its body sizes match the original heap
 run. One worker compiled resolved declarations with fresh caches in
 alternating order for eleven timed trials after one warmup. An empty
 workspace refresh including resolution produced identical optimized
-code in 6.41 ms on ARM64 and 6.37 ms targeting x64. Each signed program
+code in 9.11 ms on ARM64 and 8.38 ms targeting x64. Each signed program
 ran once to warm up and nine more times in rotating order. Median
-paired savings per call were 23.6 ns on ARM64 and 25.9 ns under Rosetta.
-Bootstrap 95% intervals across trials were 19.7 to 26.0 ns and 22.0 to
-28.3 ns respectively. Launch times changed between sessions, so compare
-rows within this run. A sharing pass normally constructs its budget
+paired savings per call were 26.6 ns on ARM64 and 41.2 ns under Rosetta.
+Bootstrap 95% intervals across trials were 24.7 to 33.0 ns and 34.8 to
+43.9 ns respectively. The table uses a run with other compiler jobs
+idle. In an earlier run alongside validation, paired savings were
+23.6 ns and 25.9 ns. Launch and compile times varied between runs.
+The x64 compile difference included zero in its paired interval.
+A sharing pass normally constructs its budget
 once. These savings cannot predict whole-compiler speed or size.
 
 ### Constructing the sharing index
