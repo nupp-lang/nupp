@@ -37,6 +37,7 @@ export type RecordArgument = {
     link: integer?
 }
 export type RecordField = {
+    borrowed: boolean?,
     array: boolean?,
     map: boolean?,
     flag: boolean?,

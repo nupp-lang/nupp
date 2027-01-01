@@ -426,7 +426,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         kind = "assert"
         args, assertionMessage = assertion(c, key, actions)
     elseif take(c, ":") then
-        if not nameguards.identifier(key.text) then
+        if not nameguards.qualified(key.text) then
             reject(c.source, key.at, "expected an array name")
         end
         local method = name(c)

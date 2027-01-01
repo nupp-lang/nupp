@@ -61,7 +61,7 @@ export function expand(source: string, original: {Action}, ret: tokens.Statement
     local function readByte(index: Token): Token
         local item = token(ret.left.text)
         item.bracket, item.widenByte = at, true
-        item.index = {left = {text = index.text, at = at}}
+        item.index = {path = ret.left.text, left = {text = index.text, at = at}}
         return item
     end
 

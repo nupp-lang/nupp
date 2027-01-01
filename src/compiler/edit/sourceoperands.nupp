@@ -1,7 +1,6 @@
 -- Lower scalar expressions and checked accesses without changing source
 -- evaluation order. Statement lowering shares the same constant pool.
 import compiler.edit.digitspan
-import compiler.edit.nametext
 import compiler.edit.arithmetic
 import compiler.edit.bitwise
 import compiler.edit.control
@@ -144,8 +143,8 @@ export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
 end
 
 export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
-    local owner = array(ctx, s, assert(nametext.prefix(t.text)), t.at)
     local sub = assert(t.index)
+    local owner = array(ctx, s, sub.path, t.at)
     local index = readScalar(ctx, origin, s, {text = sub.left.text, at = sub.left.at})
     local right = sub.right
     if right then

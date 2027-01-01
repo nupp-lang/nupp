@@ -669,8 +669,9 @@ now unpacks that pair and appends the bytes to a
   helpers. A budget captured by a managed record still uses the heap.
   [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
   support integer and boolean fields through inline structs and one
-  nonoptional record reference. A local can borrow a direct word-array
-  field. The binary writer can pass two array
+  nonoptional record reference. A [word-array field](../../../../tests/compiler/ir/fieldindexes.nupp)
+  supports length, indexing, assignment, push and clear. A local can
+  borrow the same descriptor. The binary writer can pass two array
   descriptors to a helper. Its [field encoders](unified-backend.md#publishing-binary-fields)
   now return bytes directly from local buffers. The writer still needs
   the digest boundary. [Padding](unified-backend.md#padding-binary-output)
