@@ -53,11 +53,26 @@ local function unary(c: tokens.Cursor): string?
     return look.text ~= "[" and word or nil
 end
 
+-- The scanner gives `//` as two adjacent tokens.
+local function operator(c: tokens.Cursor): (string, integer?)
+    local text = c.text
+    if text == "/" then
+        local look = tokens.lookahead(c)
+        tokens.skip(look)
+        if look.text == "/" and look.at == c.at + 1 then
+            text = "//"
+        end
+    end
+
+    return text, operatorclass.precedence(text)
+end
+
 local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth: integer): tokens.Token
     if depth > MAX_DEPTH then
         tokens.reject(c.source, c.at, "scalar expression nesting exceeds 32")
     end
     local value: tokens.Token
+    local op: string = ""
     local precedence: integer? = nil
     local prefix = unary(c)
     if prefix then
@@ -74,15 +89,15 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
         end
         append(c, first, at, prefix, 1)
         value = {text = "@" .. prefix, at = at}
-        precedence = operatorclass.precedence(c.text)
+        op, precedence = operator(c)
     elseif tokens.take(c, "(") then
         value = descend(c, first, 1, depth + 1)
         tokens.expect(c, ")")
-        precedence = operatorclass.precedence(c.text)
+        op, precedence = operator(c)
     else
         local ordinal, at, raw = c.ordinal, c.at, c.text
         value = tokens.operand(c)
-        precedence = operatorclass.precedence(c.text)
+        op, precedence = operator(c)
         -- A lone operand already has its final representation. Nested
         -- terms still need a row so a parent can consume the subtree.
         if depth == 0 and precedence == nil then
@@ -94,11 +109,14 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
         end
     end
     while precedence and precedence >= minimum do
-        local at, op = c.at, c.text
+        local at, joined = c.at, op
         tokens.skip(c)
+        if joined == "//" then
+            tokens.skip(c)
+        end
         descend(c, first, precedence + 1, depth + 1)
-        append(c, first, at, op, 2)
-        precedence = operatorclass.precedence(c.text)
+        append(c, first, at, joined, 2)
+        op, precedence = operator(c)
     end
 
     return value

@@ -419,6 +419,43 @@ local function shift(
     return emit(ctx, bitwise.BAND, moved, mask, "&", at)
 end
 
+-- Floor division and its remainder. The machine forms cannot fail, so
+-- the divisor is checked here, and so is the one quotient outside i64.
+-- A literal divisor that passes needs no check.
+local function quotient(
+    ctx: Context,
+    origin: integer,
+    s: Scope,
+    kind: integer,
+    x: integer,
+    y: integer,
+    op: string,
+    at: integer,
+    width: integer
+): integer
+    local divisor = ctx.untyped[y]
+    if divisor == nil or divisor == 0 then
+        emit(ctx, flow.ASSERT, y, constant(ctx, origin, s, 0, at), "ne", at, -1)
+    end
+    if kind == bitwise.DIV and width == widths.I64 and (divisor == nil or divisor == -1) then
+        -- Both differences are zero only for the least integer over -1.
+        local least = apply(ctx, bitwise.BXOR, x, constant(ctx, origin, s, math.mininteger, at), "~", at)
+        local ones = apply(ctx, bitwise.BXOR, y, constant(ctx, origin, s, -1, at), "~", at)
+        local either = apply(ctx, bitwise.BOR, least, ones, "|", at)
+        emit(ctx, flow.ASSERT, either, constant(ctx, origin, s, 0, at), "ne", at, -1)
+    end
+    local v = apply(ctx, kind, x, y, op, at)
+    if width == widths.I64 then
+        return v
+    elseif kind == bitwise.MOD or width == widths.U32 then
+        -- A remainder is nearer zero than its divisor, and an unsigned
+        -- quotient is no larger than its dividend.
+        return mark(ctx, v, width)
+    end
+
+    return ranged(ctx, origin, s, v, width, at)
+end
+
 local function binary(
     ctx: Context,
     origin: integer,
@@ -446,6 +483,9 @@ local function binary(
         width = ctx.untyped[x] == nil and kindOf(ctx, x) or widths.I64
     else
         width = common(ctx, x, y, at)
+    end
+    if bitwise.divides(kind) then
+        return quotient(ctx, origin, s, kind, x, y, op, at, width)
     end
     if width == widths.I64 then
         return shifting and moved(x) or apply(ctx, kind, x, y, op, at)

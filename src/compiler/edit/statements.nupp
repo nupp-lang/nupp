@@ -360,6 +360,18 @@ local function assertion(c: Cursor, key: tokens.Token, actions: {Action}, builde
     return remaining, message
 end
 
+--- Parse the predicate of a `@requires` line, with the cursor after its
+--- `(`, as the assertion that enforces it at entry. `at` is the position
+--- a failure reports.
+export function requirement(c: Cursor, at: integer, actions: {Action}, builder: Builder): nil
+    local key: tokens.Token = {text = "assert", at = at}
+    local args, message = assertion(c, key, actions, builder)
+    if message then
+        reject(c.source, at, "a contract takes no message")
+    end
+    actions[#actions + 1] = {kind = "assert", key = key, fields = {}, args = args}
+end
+
 export function arrayMethod(kind: string): boolean
     return kind == "clear" or kind == "push" or kind == "pop"
 end

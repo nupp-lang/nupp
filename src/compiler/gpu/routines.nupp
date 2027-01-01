@@ -69,7 +69,8 @@ local function scanStep(combine: integer): lane.Lane
     local far = build.compare(k, "le", 1, 0)
     -- This wraps for an element nearer the start, which then reads itself.
     local back = build.emit(k, lane.WRAPSUB, U32, 0, 1)
-    local other = build.access(k, lane.LOAD, 2, U32, build.select(k, U32, far, back, 0), 0)
+    -- Inside: the index itself, or an earlier one when there is one.
+    local other = build.read(k, 2, U32, build.select(k, U32, far, back, 0))
     local combined = build.emit(k, combine, U32, other, own)
     build.access(k, lane.STORE, 1, U32, 0, build.select(k, U32, far, combined, own))
     build.leave(k, lane.RETURN, 0)
@@ -89,7 +90,8 @@ local function shift(): lane.Lane
     local one = build.constant(k, U32, 1)
     local atStart = build.compare(k, "eq", 0, zero)
     local back = build.emit(k, lane.WRAPSUB, U32, 0, one)
-    local before = build.access(k, lane.LOAD, 2, U32, build.select(k, U32, atStart, 0, back), 0)
+    -- Inside: the index itself at the start, else the one before it.
+    local before = build.read(k, 2, U32, build.select(k, U32, atStart, 0, back))
     build.access(k, lane.STORE, 1, U32, 0, build.select(k, U32, atStart, 1, before))
     build.leave(k, lane.RETURN, 0)
 
@@ -124,7 +126,9 @@ local function take(): lane.Lane
     local at = build.access(k, lane.LOAD, 3, U32, 0, 0)
     local inside = build.compare(k, "lt", at, build.access(k, lane.LENGTH, 2, U32, 0, 0))
     local zero = build.constant(k, U32, 0)
-    local found = build.access(k, lane.LOAD, 2, U32, build.select(k, U32, inside, at, zero), 0)
+    -- Inside: tested against the length, else 0, and a kernel runs only
+    -- for buffers that have an element.
+    local found = build.read(k, 2, U32, build.select(k, U32, inside, at, zero))
     build.access(k, lane.STORE, 1, U32, 0, build.select(k, U32, inside, found, zero))
     build.leave(k, lane.RETURN, 0)
 
@@ -153,7 +157,7 @@ local function source(rest: boolean): lane.Lane
     -- A kernel runs only for a buffer that has an element.
     local last = build.emit(k, lane.SUB, U32, length, one)
     k.proved[#k.operations] = true
-    local total = build.access(k, lane.LOAD, 2, U32, last, 0)
+    local total = build.read(k, 2, U32, last)
     local flagged = build.compare(k, "lt", 0, total)
     local want = build.emit(k, lane.WRAPADD, U32, 0, one)
     if rest then
@@ -170,7 +174,8 @@ local function source(rest: boolean): lane.Lane
     local reach = build.emit(k, lane.WRAPADD, U32, low, stride)
     local fits = build.compare(k, "le", reach, length)
     local at = build.select(k, U32, fits, build.emit(k, lane.WRAPSUB, U32, reach, one), zero)
-    local count = build.access(k, lane.LOAD, 2, U32, at, 0)
+    -- Inside: one less than a reach tested against the length, else 0.
+    local count = build.read(k, 2, U32, at)
     if rest then
         count = build.select(k, U32, flagged, count, build.emit(k, lane.WRAPSUB, U32, reach, count))
     end
@@ -282,6 +287,33 @@ export function words(p: Plan, s: Step): {integer}
     end
 
     return list
+end
+
+-- Hands each step to a device, in order, one dispatch at a time: the
+-- kernel, the buffers of its read-only spans in the order a device binds
+-- them, the buffer of its output, and the uniform block of `words`. Every
+-- buffer holds the plan's count of u32 elements, and the caller keeps
+-- them between steps.
+export function dispatch(
+    p: Plan,
+    device: function(kernel: lane.Lane, readonly: {integer}, writable: integer, uniforms: {integer}): nil
+): nil
+    for _, s in ipairs(p.steps) do
+        local readonly: {integer} = {}
+        local writable: integer = 0
+        local at: integer = 1
+        for _, parameter in ipairs(s.kernel.parameters) do
+            if parameter.span then
+                if parameter.writable then
+                    writable = s.buffers[at]
+                else
+                    readonly[#readonly + 1] = s.buffers[at]
+                end
+                at += 1
+            end
+        end
+        device(s.kernel, readonly, writable, words(p, s))
+    end
 end
 
 -- Runs the plan on the CPU, a kernel at a time through the evaluator.

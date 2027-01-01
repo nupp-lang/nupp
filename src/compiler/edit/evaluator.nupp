@@ -237,6 +237,10 @@ local function interpret(
                     case "~" -> a ~ c
                     case "<<" -> a << c
                     case ">>" -> a >> c
+                    -- As the machine forms answer where the graph's checks
+                    -- would already have stopped.
+                    case "//" -> (c == 0 and 0) or (c == -1 and 0 - a) or a // c
+                    case "%" -> (c == 0 or c == -1) and 0 or a % c
                     else -> error("invalid bit operation")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then

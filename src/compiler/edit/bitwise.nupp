@@ -5,11 +5,23 @@ export const BOR: integer = 11
 export const BXOR: integer = 12
 export const SHL: integer = 13
 export const SHR: integer = 14
+-- 15 is the arithmetic shift's.
+-- Floor division and its remainder. The machine forms are total: the
+-- graph checks the divisor and the one quotient that overflows before
+-- either runs, so neither has a failure site of its own.
+export const DIV: integer = 16
+export const MOD: integer = 17
 
-export const operators: {[string]: integer} = {["&"] = BAND, ["|"] = BOR, ["~"] = BXOR, ["<<"] = SHL, [">>"] = SHR}
+export const operators: {
+    [string]: integer
+} = {["&"] = BAND, ["|"] = BOR, ["~"] = BXOR, ["<<"] = SHL, [">>"] = SHR, ["//"] = DIV, ["%"] = MOD}
 
 export function contains(kind: integer): boolean
-    return kind >= BAND and kind <= SHR
+    return kind >= BAND and kind <= SHR or kind == DIV or kind == MOD
+end
+
+export function divides(kind: integer): boolean
+    return kind == DIV or kind == MOD
 end
 
 export function classify(op: string): integer?
