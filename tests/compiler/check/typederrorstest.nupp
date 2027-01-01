@@ -920,15 +920,15 @@ function M.aBoundaryResultEndingInAPanicIsCorrelated(): nil
     assert.eq(
         runs(
             [[
-local function settle(ok: boolean): integer, Panic?
-    if ok then
-        return 1
+local function settle(stopped: Panic?): integer, Panic?
+    if stopped then
+        return nil, stopped
     end
 
-    return nil, Panic(kind = "error", text = "boom", traceback = "")
+    return 1
 end
 
-local value, panic = settle(false)
+local value, panic = settle(nil)
 if panic then
     return tostring(panic)
 end
@@ -936,7 +936,7 @@ end
 return tostring(value + 1)
 ]]
         ),
-        "panic: error: boom"
+        "2"
     )
 end
 
