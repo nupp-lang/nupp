@@ -586,6 +586,17 @@ local function textRanges(text: string): string
     return migrate(table.concat(result))
 end
 
+const BYTE_RESULTS: {
+    [string]: integer
+} = {
+    ["compiler.edit.storage"] = 1,
+    ["compiler.edit.packedfields"] = 3,
+    ["compiler.edit.branchbytes"] = 5,
+    ["compiler.edit.registerbytes"] = 8,
+    ["compiler.edit.immediates"] = 2,
+    ["compiler.edit.padding"] = 1
+}
+
 export function read(path: string): string
     assert(path == "bench.probe" or path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
@@ -602,12 +613,7 @@ export function read(path: string): string
         local result, signatures = unbound:gsub("%): string", "): bytes")
         assert(signatures == 1)
         return buffers(result, true, nil)
-    elseif path == "compiler.edit.storage"
-        or path == "compiler.edit.packedfields"
-        or path == "compiler.edit.branchbytes"
-        or path == "compiler.edit.immediates"
-        or path == "compiler.edit.padding"
-    then
+    elseif BYTE_RESULTS[path] then
         -- Only the constructor bridges the seed's unvalidated string type.
         -- Its clients retain their imports and calls.
         if path == "compiler.edit.storage" then
@@ -617,11 +623,7 @@ export function read(path: string): string
         end
         local result, signatures = text:gsub("%): string", "): bytes")
         local packedFields = path == "compiler.edit.packedfields"
-        local expected = packedFields and 3
-            or path == "compiler.edit.immediates" and 2
-            or path == "compiler.edit.branchbytes" and 5
-            or 1
-        assert(signatures == expected)
+        assert(signatures == BYTE_RESULTS[path])
         return buffers(result, true, packedFields and "values" or nil)
     elseif path == "compiler.edit.literalbytes"
         or path == "compiler.edit.escaped"
