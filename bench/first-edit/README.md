@@ -147,9 +147,12 @@ resident bytes and physical footprint bytes for the host process. The
 [replay driver](resume.nupp) checks a compatible patch, a refused migration
 and replay from an earlier checkpoint in each direction. It records effects in a single-writer file.
 
-The [encoder driver](selfhost.nupp) runs the production branch and
-ARM64 memory operand encoders and builds a second executable from the
-emitted jump. The [row driver](rowcode.nupp) changes the imported
+The [encoder driver](selfhost.nupp) runs the production branch,
+register and ARM64 memory operand encoders. It builds a second
+executable from the emitted jump. It also compares each 64-byte
+window of the native array runtime with the original instruction
+fixtures, then checks both external relocations in the installed
+prefix. The [row driver](rowcode.nupp) changes the imported
 `Block` declaration, compares the signed patch with a clean build and
 checks both clients again after undo. The [predicate driver](predicates.nupp)
 runs the compiler's own range and bitwise tests on each architecture.

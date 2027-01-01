@@ -3,6 +3,7 @@
 import compiler.edit.link
 import compiler.edit.modules
 import compiler.edit.source
+import compiler.edit.sourceinput
 
 local type Token = {
     text: string,
@@ -593,6 +594,8 @@ const BYTE_RESULTS: {
     ["compiler.edit.packedfields"] = 3,
     ["compiler.edit.branchbytes"] = 5,
     ["compiler.edit.registerbytes"] = 8,
+    ["compiler.edit.growthbytes"] = 2,
+    ["compiler.edit.arrayruntime"] = 2,
     ["compiler.edit.releasebytes"] = 2,
     ["compiler.edit.immediates"] = 2,
     ["compiler.edit.padding"] = 1
@@ -601,13 +604,20 @@ const BYTE_RESULTS: {
 export function read(path: string): string
     assert(path == "bench.probe" or path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
-    local text = link.read((path == "bench.probe" and "" or "src/") .. stem .. ".nupp")
+    local text = sourceinput.read((path == "bench.probe" and "" or "src/") .. stem .. ".nupp")
     if path == "compiler.edit.locations" then
         -- The pinned seed has one table type for both records and structs.
         -- Position is an immutable pair of coordinates with value semantics.
         local fields, count = migrate(text):gsub("export record Position", "export struct Position")
         assert(count == 1)
         return buffers(fields, true, nil)
+    elseif path == "compiler.edit.sourceinput" then
+        local unbound, count = text:gsub("import compiler%.edit%.seedfile%s+const sourcefile = seedfile%.provider", "")
+        assert(count == 1)
+        local input, inputs = unbound:gsub("path: string", "path: Span<u8>")
+        local result, outputs = input:gsub("%): string", "): bytes")
+        assert(inputs == 1 and outputs == 1)
+        return result
     elseif path == "compiler.edit.binary" then
         local unbound, count = text:gsub("import compiler%.edit%.seeddigest%s+const bytes = seeddigest%.provider", "")
         assert(count == 1)

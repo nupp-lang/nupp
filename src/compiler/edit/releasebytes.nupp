@@ -1,16 +1,23 @@
--- Array release checks the heap flag before saving registers or counting
--- a free. The linker patches the call relative to the end of the stub.
+-- The inline path skips the probe counter and free. Keep the call site
+-- relative to the release slot and check it while emitting the code.
 import compiler.edit.fieldwriter
 import compiler.edit.storage
 
--- BL and four instructions, or the rel32 field and four one-byte instructions.
-export const ARM_TAIL: integer = 20
-export const X64_TAIL: integer = 8
-
-export function arm(count: integer): string
+export function armOffset(start: integer, count: integer): integer
     assert(count >= 0)
     assert(count <= 1)
-    local output: {integer} = {}
+    return start + 28 + (count * 12)
+end
+
+export function x64Offset(start: integer, count: integer): integer
+    assert(count >= 0)
+    assert(count <= 1)
+    return start + 15 + (count * 4)
+end
+
+export function appendArm(output: {integer}, count: integer): integer
+    local start = #output
+    local call = armOffset(start, count)
     local counterWords = count * 3
     local skip = 0xb4000149 + (counterWords << 5)
     local _heap = fieldwriter.append(output, 0xf9400c09)
@@ -25,19 +32,27 @@ export function arm(count: integer): string
         local _increment = fieldwriter.append(output, 0x91000529)
         local _write = fieldwriter.append(output, 0xf9000449)
     end
+    local actual = #output
+    assert(actual == call)
     local _free = fieldwriter.append(output, 0x94000000)
     local _restoreTask = fieldwriter.append(output, 0xf94013e2)
     local _restoreArgs = fieldwriter.append(output, 0xa94107e0)
     local _restoreFrame = fieldwriter.append(output, 0xa8c37bfd)
     local _return = fieldwriter.append(output, 0xd65f03c0)
 
+    return #output
+end
+
+export function arm(count: integer): string
+    local output: {integer} = {}
+    local _ = appendArm(output, count)
+
     return storage.pack(output)
 end
 
-export function x64(count: integer): string
-    assert(count >= 0)
-    assert(count <= 1)
-    local output: {integer} = {}
+export function appendX64(output: {integer}, count: integer): integer
+    local start = #output
+    local call = x64Offset(start, count)
     -- cmpq $0, 24(%rdi) then skip to the final ret for inline cells.
     output[#output + 1] = 0x48
     output[#output + 1] = 0x83
@@ -61,11 +76,20 @@ export function x64(count: integer): string
         output[#output + 1] = 8
     end
     output[#output + 1] = 0xe8
+    local actual = #output
+    assert(actual == call)
     local _free = fieldwriter.append(output, 0)
     output[#output + 1] = 0x58
     output[#output + 1] = 0x5e
     output[#output + 1] = 0x5a
     output[#output + 1] = 0xc3
+
+    return #output
+end
+
+export function x64(count: integer): string
+    local output: {integer} = {}
+    local _ = appendX64(output, count)
 
     return storage.pack(output)
 end

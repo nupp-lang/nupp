@@ -40,6 +40,15 @@ export function launch(path: string, expected: string): number
     return elapsed
 end
 
+export function capture(argv: {string}): string
+    local child = assert(io.popen(argv))
+    local result = assert(child:communicate())
+    child:close()
+    assert(result:succeeded(), result.erroroutput)
+
+    return result.output
+end
+
 -- Both record probes reorder two fields and then undo the edit.
 export function reorder(
     work: workspace.Workspace,

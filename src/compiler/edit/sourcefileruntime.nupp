@@ -1,0 +1,121 @@
+-- Adapt the edition span/owned-bytes ABI to the Darwin file reader.
+import compiler.edit.arrayabi
+import compiler.edit.fileruntime
+import compiler.edit.frame
+import compiler.edit.machobject
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.padding
+import compiler.edit.task
+
+const words = packedfields.words
+
+local function arm(): (string, integer, integer)
+    -- Copy the checked path into terminated stack storage. The provider
+    -- never sees an embedded zero. Allocate the result plus one sentinel.
+    local enter = words({
+        0xa9be7bfd,
+        0x910003fd,
+        0xa90153f3,
+        0xd11003ff,
+        0xaa0203f3,
+        0xa903fe7f,
+        0xa904fe7f,
+        0xf10ffc3f,
+        0x54000428,
+        0xd2800008,
+        0xb4000101,
+        0x910003ec,
+        0x38686809,
+        0x34000389,
+        0x38286989,
+        0x91000508,
+        0xeb01011f,
+        0x54ffff63,
+        0x910003ec,
+        0x3828699f,
+        0x52800020,
+        0x72a00200,
+        0x94000000,
+        0xb4000280,
+        0xaa0003f4,
+        0xaa0003e1,
+        0x910003e0,
+        0x52a00202
+    })
+    -- Publish the descriptor only after a successful read. Free the
+    -- unpublished allocation on every failure after malloc.
+    local leave = words({
+        0xb7f80140,
+        0x52800029,
+        0x72a00209,
+        0xa903a660,
+        0xf9002674,
+        0x52800029,
+        0xf9002a69,
+        0xf900127f,
+        0x52800041,
+        0x14000009,
+        0xaa1403e0,
+        0x94000000,
+        0x528000c1,
+        0x14000002,
+        0x528000e1,
+        0x52800000,
+        0x52800029,
+        0xf9001269,
+        0xf9000e60,
+        0xf9000261,
+        0xaa1303e2,
+        0x911003ff,
+        0xa94153f3,
+        0xa8c27bfd,
+        0xd65f03c0
+    })
+    local transfer = native.jump("arm64", 216 - #enter, true)
+
+    return enter .. transfer .. leave, 0x58, 0xa0
+end
+
+local function x64(): (string, integer, integer)
+    -- Copy the checked path into terminated stack storage. The provider
+    -- never sees an embedded zero. Allocate the result plus one sentinel.
+    local enter = "\x55\x48\x89\xe5\x41\x54\x41\x55\x48\x81\xec\x00\x04\x00\x00\x49"
+        .. "\x89\xd4\x31\xc0\x49\x89\x44\x24\x38\x49\x89\x44\x24\x40\x49\x89"
+        .. "\x44\x24\x48\x49\x89\x44\x24\x50\x48\x81\xfe\xff\x03\x00\x00\x77"
+        .. "\x79\x48\x85\xf6\x74\x15\x44\x8a\x04\x07\x45\x84\xc0\x74\x6b\x44"
+        .. "\x88\x04\x04\x48\xff\xc0\x48\x39\xf0\x72\xeb\xc6\x04\x04\x00\xbf"
+        .. "\x01\x00\x10\x00\xe8\x00\x00\x00\x00\x48\x85\xc0\x74\x53\x49\x89"
+        .. "\xc5\x48\x89\xc6\x48\x89\xe7\xba\x00\x00\x10\x00"
+    -- Publish the descriptor only after a successful read. Free the
+    -- unpublished allocation on every failure after malloc.
+    local leave = "\x48\x85\xc0\x78\x2c\x49\x89\x44\x24\x38\x49\xc7\x44\x24\x40\x01"
+        .. "\x00\x10\x00\x4d\x89\x6c\x24\x48\x49\xc7\x44\x24\x50\x01\x00\x00"
+        .. "\x00\x49\xc7\x44\x24\x20\x00\x00\x00\x00\xbe\x02\x00\x00\x00\xeb"
+        .. "\x1f\x4c\x89\xef\xe8\x00\x00\x00\x00\xbe\x06\x00\x00\x00\xeb\x05"
+        .. "\xbe\x07\x00\x00\x00\x31\xc0\x49\xc7\x44\x24\x20\x01\x00\x00\x00"
+        .. "\x49\x89\x44\x24\x18\x49\x89\x34\x24\x4c\x89\xe2\x48\x81\xc4\x00"
+        .. "\x04\x00\x00\x41\x5d\x41\x5c\x5d\xc3"
+    local transfer = native.jump("x86_64", 218 - #enter, true)
+
+    return enter .. transfer .. leave, 0x55, 0xa6
+end
+
+export function prefix(target: native.Target): (string, {machobject.Call}, {string})
+    assert(frame.ARRAY_RESULT == 7 and task.DONE == 2 and task.ASSERTION == 6 and task.ALLOCATION == 7)
+    assert(arrayabi.LENGTH == 0 and arrayabi.CAPACITY == 1 and arrayabi.DATA == 2 and arrayabi.HEAP == 3)
+    local code, malloc, free = arm()
+    if target == "x86_64" then
+        code, malloc, free = x64()
+    end
+    local stub, calls = fileruntime.entry(target)
+    for _, call in ipairs(calls) do
+        call.at += #code
+    end
+    calls[#calls + 1] = {at = free, symbol = 6}
+    calls[#calls + 1] = {at = malloc, symbol = 5}
+    local imports = fileruntime.imports()
+    imports[5], imports[6] = "_malloc", "_free"
+
+    return padding.pad(code .. stub, arrayabi.DIGEST - arrayabi.FILE_READ), calls, imports
+end

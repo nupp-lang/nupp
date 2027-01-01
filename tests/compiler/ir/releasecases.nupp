@@ -83,7 +83,9 @@ export function adoption(): nil
         assert(site == 0 and storage.pack(output) == case.bytes_)
         local write = case.target == "arm64" and releasebytes.arm or releasebytes.x64
         assert(write(case.count) == case.bytes_)
-        local prefix, _, free = arrayruntime.prefix(case.target, case.count == 1)
+        local arm = case.target == "arm64"
+        local prefix = arm and arrayruntime.arm(case.count) or arrayruntime.x64(case.count)
+        local free = arm and arrayruntime.armRelease(case.count) or arrayruntime.x64Release(case.count)
         assert(free == start + case.relocation)
         assert(prefix:sub(start + 1, start + #case.bytes_) == case.bytes_)
     end

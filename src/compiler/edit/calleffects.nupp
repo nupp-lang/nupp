@@ -136,7 +136,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                         tokens.reject(d.source, callee.at, "expected a matching synchronous string producer")
                     end
                 elseif a.immutable or bytesPair then
-                    local span = signature == control.SPAN_BYTES or signature == control.DIGEST_RESULT
+                    local span = signature == control.SPAN_BYTES or signature == control.WHOLE_SPAN_BYTES
                     local snapshot = span
                         or signature == control.BYTES_RESULT
                         or signature == control.WORD_BYTES
@@ -278,6 +278,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
     for _, s in ipairs(d.body) do
         if s.op == "publish"
             or s.op == "digest"
+            or s.op == "readSource"
             or arithmetic.classify(s.op) ~= nil
             or mayFail(s.left)
             or mayFail(s.right)

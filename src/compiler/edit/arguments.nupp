@@ -569,7 +569,7 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
                 tokens.reject(d.source, d.first, "expected one Array<u8> parameter for a bytes pair")
             end
         elseif d.byteSpan then
-            local arity = d.digest and 1 or 2
+            local arity = (d.digest or d.fileRead) and 1 or 2
             if #d.parameters ~= arity or d.arrayMask ~= 1 or d.byteMask or d.suspended or d.parameterTypes then
                 tokens.reject(d.source, d.first, "expected (Span<u8>, i64) for a bytes result from span input")
             end

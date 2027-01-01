@@ -48,6 +48,7 @@ export function start(d: source.Declaration): (control.Graph, integer)
         recordWidths = d.recordWidths,
         recordKeys = d.recordKeys,
         digest = d.digest,
+        fileRead = d.fileRead,
         byteSpan = d.byteSpan,
         textSlice = d.textSlice,
         textReader = d.textReader,
