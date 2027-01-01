@@ -13,6 +13,7 @@ import tests.compiler.ir.mapgraphs
 
 export const ROOT = "shannon"
 export const RUN = ROOT .. ".run"
+export const KEYS = ROOT .. ".keys"
 -- Reachable triples (atom, positive, negative) in positive-first
 -- postorder. Five of the ten unique nodes survive at the root.
 export const SHAPE: integer = 100200512431342
@@ -43,8 +44,34 @@ end
 -- an earlier occurrence of the third predicate.
 const CLIENT = [[
 import compiler.edit.bdd
+import compiler.edit.bddatoms
 import compiler.edit.interning
 import compiler.edit.nodekey
+
+local function typed(atoms: bddatoms.Index): i64
+    local empty = bddatoms.operand(bddatoms.TEXT, 0)
+    local parameter = bddatoms.operand(bddatoms.PARAMETER, 0)
+    local a = bddatoms.atom(atoms, bddatoms.RETURN, 1, 0, 0)
+    local b = bddatoms.atom(atoms, bddatoms.RETURN, 2, 0, 0)
+    local c = bddatoms.atom(atoms, bddatoms.BOOL_RETURN, 2, 0, 0)
+    local d = bddatoms.atom(atoms, bddatoms.TEXT_RETURN, 2, empty, 0)
+    local e = bddatoms.atom(atoms, bddatoms.CALL, 2, 0, 0)
+    local f = bddatoms.atom(atoms, bddatoms.RETURN, 1, parameter, 0)
+    return a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f
+end
+
+export function keys(numbers: bddatoms.Index, atoms: bddatoms.Index, x: i64, y: i64): i64
+    local tags = typed(atoms)
+    assert(tags == 123456)
+    local low = bddatoms.literal(numbers, x)
+    local high = bddatoms.literal(numbers, y)
+    local again = bddatoms.literal(numbers, x)
+    local a = bddatoms.atom(atoms, bddatoms.LESS, 0, low, high)
+    local b = bddatoms.atom(atoms, bddatoms.LESS, 0, high, low)
+    local c = bddatoms.atom(atoms, bddatoms.LESS, 0, again, high)
+    local d = bddatoms.atom(atoms, bddatoms.EQUAL, 0, low, high)
+    return a * 1000 + b * 100 + c * 10 + d
+end
 
 local function setup(d: bdd.Diagram): i64
     local ranks = d.ranks
@@ -102,7 +129,7 @@ end
 ]]
 
 export function sources(): modules.Sources
-    local files = realmodules.captureAll({"compiler.edit.bdd", "compiler.edit.wordmap"})
+    local files = realmodules.captureAll({"compiler.edit.bdd", "compiler.edit.bddatoms", "compiler.edit.wordmap"})
     files[ROOT] = CLIENT
     return files
 end
@@ -189,6 +216,28 @@ export function adoption(): nil
     local work = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(work, files))
     local graphs = mapgraphs.resolve(ROOT, files, revision)
+    -- The literal key must retain the high bit. Equal payloads still
+    -- share the same ordinal through separate lookups.
+    for _, y in ipairs({0, math.maxinteger, math.mininteger}) do
+        local literals = {0, 0}
+        local atoms = {0, 0}
+        local value, site = evaluator.evaluate(
+            assert(graphs[KEYS]),
+            0,
+            0,
+            unexpected,
+            {literals, atoms},
+            graphs,
+            math.mininteger,
+            y,
+            nil,
+            nil,
+            {[1] = {[1] = {}}, [2] = {[1] = {}}}
+        )
+        local same = y == math.mininteger
+        assert(site == 0 and value == (same and 7778 or 7879))
+        assert(literals[2] == (same and 1 or 2) and atoms[2] == (same and 8 or 9))
+    end
     local caller = assert(graphs[RUN])
     for _, collide in ipairs({false, true}) do
         local cost: integer = collide and 67 or 22

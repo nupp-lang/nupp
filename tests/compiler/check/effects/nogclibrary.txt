@@ -6,6 +6,7 @@ compiler.edit.arithmetic fits
 compiler.edit.armfields indexed
 compiler.edit.armfields scaled
 compiler.edit.batchselect canDispatch
+compiler.edit.bddatoms operand
 compiler.edit.bitwise classify
 compiler.edit.bitwise contains
 compiler.edit.blockflow successors
