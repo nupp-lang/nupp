@@ -45,13 +45,7 @@ export function cases(): {Case}
 end
 
 export function expected(case: Case): string
-    local result: {string} = {}
-    for i = 1, #case.hex, 2 do
-        local value = assert(math.tointeger(assert(tonumber(case.hex:sub(i, i + 1), 16))))
-        result[#result + 1] = string.char(value)
-    end
-
-    return table.concat(result)
+    return instructiongraphs.decode(case.hex)
 end
 
 export function sources(): modules.Sources
