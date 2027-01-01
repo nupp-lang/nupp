@@ -47,8 +47,33 @@ export function equal(a: Sources, b: Sources): boolean
     return true
 end
 
+local function sameRecordProducers(a: Scope, b: Scope): boolean
+    for name, layout in pairs(a.recordProducers) do
+        local other = b.recordProducers[name]
+        if not other or other.key ~= layout.key or other.width ~= layout.width then
+            return false
+        end
+    end
+    for name in pairs(b.recordProducers) do
+        if not a.recordProducers[name] then
+            return false
+        end
+    end
+
+    return true
+end
+
 local function scope(): Scope
-    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, arrayProducers = {}, generics = {}}
+    return {
+        strings = {},
+        types = {},
+        maps = {},
+        constants = {},
+        functions = {},
+        arrayProducers = {},
+        recordProducers = {},
+        generics = {}
+    }
 end
 
 -- Only a typed constant literal enters Scope.maps. The subset exposes
@@ -184,13 +209,21 @@ local function bind(
                 d.inputs[#d.inputs + 1] = t.text .. "=" .. size
                 return size
             end
-            if not locals[length] and not arrayParameter(length) and not (d.generic and length == d.parameters[1]) then
+            if locals[length] == "ownedRecord"
+                or not locals[length] and not arrayParameter(length) and not (d.generic and length == d.parameters[1])
+            then
                 tokens.reject(d.source, t.at, "unknown array " .. length)
             end
 
             return t.text
         end
         local root = t.text:match("^[%a_][%w_]*") or ""
+        if locals[root] == "ownedRecord" then
+            if locals[t.text] ~= "ownedField" then
+                tokens.reject(d.source, t.at, "expected a declared owned record field")
+            end
+            return t.text
+        end
         if records[root] then
             if not recordFields or not recordFields[t.text] then
                 tokens.reject(d.source, t.at, "expected a declared record field, got " .. t.text)
@@ -239,7 +272,7 @@ local function bind(
         local index = t.index
         if index then
             local root = assert(t.text:match("^([%a_][%w_]*)"))
-            if not locals[root] and not arrayParameter(root) then
+            if locals[root] == "ownedRecord" or not locals[root] and not arrayParameter(root) then
                 tokens.reject(d.source, t.at, "unknown array " .. root)
             end
             local copy: tokens.Token = table.clone(t)
@@ -354,7 +387,22 @@ local function bind(
         end
 
         local result = names.arrayProducers[fn]
-        if result == "bytes-pair" then
+        local record = names.recordProducers[fn]
+        if record then
+            if not action
+                or action.kind ~= "bind"
+                or action.scalar
+                or action.unpack
+                or action.scan
+                or action.byteView
+                or #action.args ~= 1
+            then
+                tokens.reject(d.source, t.at, "expected an inferred local binding for the owned record")
+            end
+            action.kind, action.recordResult, action.recordSize = "arrayCall", record.key, record.width
+            action.fields = record.fields
+            d.structured = true
+        elseif result == "bytes-pair" then
             if not action or action.kind ~= "bind" or not action.unpack or action.scan or #action.args ~= 1 then
                 tokens.reject(d.source, t.at, "expected a two-local binding for the bytes pair")
             end
@@ -452,7 +500,9 @@ local function bind(
                     action.callee = call(callee, action)
                 end
                 local target = action.key.text:match("^[%a_][%w_]*") or ""
-                if action.key.index or (action.kind == "write" and records[target]) then
+                if action.key.index
+                    or action.kind == "write" and (records[target] or locals[target] == "ownedRecord")
+                then
                     action.key = resolve(action.key)
                 elseif action.kind == "write" and action.key.text ~= target then
                     if not locals[target] or action.key.text:match("^[^.]+%.[^.]+%.") then
@@ -470,7 +520,19 @@ local function bind(
                         checkConversion("u8", arg.narrowAt)
                     end
                     local borrowed = d.recordArguments
-                    if borrowed
+                    if action.kind == "bind"
+                        and j == 1
+                        and callee
+                        and not action.unpack
+                        and #actions[i].args == 1
+                        and arg.op == ""
+                        and not arg.left.index
+                        and not arg.left.infix
+                        and not arg.left.widenByte
+                        and locals[arg.left.text] == "ownedRecord"
+                    then
+                        action.recordCall, action.ownedRecordCall = true, true
+                    elseif borrowed
                         and action.kind == "bind"
                         and callee
                         and not action.unpack
@@ -526,9 +588,17 @@ local function bind(
                         and not action.scalar
                         and action.args[1].op == ""
                         and (array(action.args[1].left.text) or source.recordArrayField(d, action.args[1].left) ~= nil)
-                    locals[action.key.text] = (ownedArray or alias) and "array"
+                    locals[action.key.text] = action.recordResult and "ownedRecord"
+                        or (ownedArray or alias) and "array"
                         or action.decode and not miss and "presence"
                         or "value"
+                    if action.recordResult then
+                        for _, member in ipairs(action.fields) do
+                            local field = action.key.text .. "." .. member
+                            locals[field] = "ownedField"
+                            added[#added + 1] = field
+                        end
+                    end
                     if ownedArray and action.byteArray or alias and bytes[action.args[1].left.text] then
                         bytes[action.key.text] = true
                     end
@@ -624,6 +694,9 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         for fn, result in pairs(api.arrayProducers) do
             names.arrayProducers[fn] = result
         end
+        for fn, result in pairs(api.recordProducers) do
+            names.recordProducers[fn] = result
+        end
         for name, fn in pairs(api.generics) do
             names.generics[prefix .. name] = fn
         end
@@ -660,6 +733,18 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
                 public.arrayProducers[d.name] = producer
             end
         end
+        local record = d.recordResult
+        if record then
+            local layout: constantbindings.RecordProducer = {
+                key = record,
+                width = assert(d.recordSize),
+                fields = assert(d.structFields)
+            }
+            names.recordProducers[d.name] = layout
+            if raw.public then
+                public.recordProducers[d.name] = layout
+            end
+        end
         if raw.public then
             local exported = raw.generic and public.generics or public.functions
             exported[raw.name] = d.name
@@ -675,6 +760,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
         and equal(old.public.arrayProducers, public.arrayProducers)
+        and sameRecordProducers(old.public, public)
         and equal(old.public.generics, public.generics)
     then
         public = old.public
@@ -788,6 +874,9 @@ export function prepareEdit(path: string, text: string, previous: Cache): Edit
     local changes: {source.Declaration} = {}
     for i, d in ipairs(unit.declarations) do
         local before = old.declarations[i]
+        if d.recordResult ~= before.recordResult or d.recordSize ~= before.recordSize then
+            return edit
+        end
         if d.text ~= before.text then
             if mapruntime.changed(path, before, d) then
                 return edit

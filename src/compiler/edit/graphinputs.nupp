@@ -1,12 +1,23 @@
--- Verify input storage separately from SSA control flow. Field masks
+-- Verify argument and result storage separately from SSA control flow. Field masks
 -- describe the full layout, even when a function borrows only a subset.
+import compiler.edit.arithmetic
+import compiler.edit.bitwise
 import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.rows
 import compiler.edit.source
 
 export type Inputs = {
+    recordResult: string?,
+    recordSize: integer?,
+    resultOwner: integer?,
+    aliasResult: boolean?,
     recordWidths: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     recordInputs: {[string]: string}?,
+    ownedRecords: {[integer]: string}?,
+    ownedWidths: {[integer]: integer}?,
+    recordSizes: {[string]: integer}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
@@ -27,6 +38,67 @@ export type Inputs = {
     span: boolean?,
     arrays: {integer}?
 }
+
+-- A record payload uses the allocator's word descriptor. The producer
+-- supplies its nominal key and is the only writer of the descriptor.
+export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[integer]: string}
+    local keys = g.ownedRecords
+    if not keys then
+        assert(not g.ownedWidths and not g.recordSizes)
+        return {}
+    end
+    local widths, sizes = assert(g.ownedWidths), assert(g.recordSizes)
+    for owner, width in pairs(widths) do
+        assert(keys[owner] and math.type(width) == "integer" and width >= 1 and width <= flow.MAX_FIELDS)
+    end
+    local arrays = assert(g.arrays)
+    local producers: {[integer]: boolean} = {}
+    for i, op in ipairs(b.operations) do
+        if op.kind == flow.RESULT_CALL then
+            local owner = b.numbers[i]
+            if keys[owner] then
+                assert(not producers[owner] and keys[owner] == assert(g.recordInputs)[b.names[i]])
+                assert(widths[owner] and widths[owner] == sizes[b.names[i]], "wrong owned record width")
+                producers[owner] = true
+            end
+        end
+    end
+    for owner, key in pairs(keys) do
+        assert(math.type(owner) == "integer" and arrays[owner] == 0 and key ~= "" and producers[owner])
+        assert(not maps[owner] and owner ~= g.resultOwner and not (g.arrayParams and g.arrayParams[owner]))
+    end
+
+    return keys
+end
+
+export function ownedField(g: Inputs, b: rows.Body, at: integer, allocated: integer): nil
+    local owner, offset = b.operations[at].x, b.numbers[at]
+    local key = assert(assert(g.ownedRecords)[owner])
+    local width = assert(assert(g.ownedWidths)[owner])
+    assert(owner <= allocated and key == b.names[at], "wrong owned record layout")
+    assert(math.type(offset) == "integer" and offset >= 0 and offset < width, "invalid owned field offset")
+end
+
+-- A flat constructor evaluates its fields before allocating the payload.
+-- A single straight-line suffix initializes all words in layout order.
+export function recordResult(g: Inputs, b: rows.Body): nil
+    local key, width = assert(g.recordResult), assert(g.recordSize)
+    assert(#key > 0 and math.type(width) == "integer" and width >= 1 and width <= flow.MAX_FIELDS)
+    assert(b.arity == 1 and b.types[1] == ir.I64 and #b.blocks == 1 and not g.recordWidths)
+    assert(g.arrayResult == "i64" and g.resultOwner == 1 and not g.aliasResult and #assert(g.arrays) == 1)
+    local last = #b.operations
+    local first = last - width - 2
+    assert(first >= 1 and b.operations[first].kind == flow.LIST and b.numbers[first] == 1)
+    assert(b.operations[first].x == -1 and b.operations[first].y == -1)
+    for i = 1, first - 1 do
+        local kind = b.operations[i].kind
+        assert(kind == ir.CONSTANT or kind >= arithmetic.ADD and kind <= arithmetic.MUL or bitwise.contains(kind))
+    end
+    for i = first + 1, last - 2 do
+        assert(b.operations[i].kind == flow.PUSH and b.numbers[i] == 1, "expected a record field initializer")
+    end
+    assert(b.operations[last - 1].kind == flow.LENGTH and b.operations[last].kind == ir.RETURN)
+end
 
 -- Low five bits select one of at most 24 payload words. Zero in
 -- the upper bits means the original record, otherwise follow one
@@ -129,6 +201,31 @@ export function verify(
     values: integer
 ): ({[integer]: boolean}, {[integer]: boolean})
     records(g, arity, suspended)
+    local boolMask = g.boolMask or 0
+    if boolMask ~= 0 then
+        assert(not g.span and not g.byteSpan and not g.arrays)
+        assert(not suspended and not g.optionalResult and not g.pairResult)
+    end
+    if g.boolResult then
+        assert(g.arrayParams and next(g.arrayParams) and not suspended and not g.byteSpan and not g.span)
+        assert(not g.arrayResult and not g.optionalResult and not g.pairResult and boolMask == 0)
+    end
+    if arity > 2 then
+        assert(not suspended and not g.span)
+        if g.recordWidths then
+            assert(next(g.recordWidths) and boolMask == 0)
+            assert(not g.arrayResult and not g.pairResult and not g.boolResult)
+        else
+            assert(arity <= 4)
+        end
+        assert(g.byteSpan or not g.optionalResult)
+        if g.arrays and not g.byteSpan and not g.recordWidths then
+            assert(
+                g.arrayParams and g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,
+                "expected a leading Array<i64> in a wide frame"
+            )
+        end
+    end
     local arrays = g.arrays or {}
     local paramsByOwner = g.arrayParams or {}
     local mixed = g.byteSpan == true and g.byteMask == 2

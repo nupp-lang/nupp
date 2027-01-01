@@ -60,6 +60,9 @@ export const SCALAR_CALL: integer = 107
 -- Pass the record argument itself or its one-based child reference slot.
 export const RECORD_CALL: integer = 108
 export const WORD_PAIR_CALL: integer = 109
+export const OWNED_RECORD_CALL: integer = 110
+export const OWNED_GET: integer = 111
+export const OWNED_SET: integer = 112
 
 export function wordProducer(kind: integer): boolean
     return kind == WORD_PRODUCER or kind == WORD_UPDATE

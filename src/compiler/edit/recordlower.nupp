@@ -23,6 +23,28 @@ export function access(
     return result
 end
 
+export type OwnedField = {
+    owner: integer,
+    offset: integer,
+    key: string
+}
+
+export function accessOwned(
+    b: rows.Body,
+    text: string,
+    pending: integer,
+    kind: integer,
+    field: OwnedField,
+    operand: integer,
+    at: integer
+): integer
+    local ty = kind == flow.OWNED_GET and ir.I64 or -1
+    local result = graphbuilder.emit(b, text, pending, kind, field.owner, operand, field.key, at, ty)
+    b.numbers[#b.operations] = field.offset
+
+    return result
+end
+
 export type ArrayBorrow = {
     path: string,
     parameter: integer,
@@ -61,6 +83,12 @@ export function arrayBorrows(d: source.Declaration): {ArrayBorrow}
     return borrows
 end
 
+export function register(g: control.Graph, name: string, key: string): nil
+    local inputs: {[string]: string} = g.recordInputs or {}
+    inputs[name] = key
+    g.recordInputs = inputs
+end
+
 export function input(
     g: control.Graph,
     d: source.Declaration,
@@ -95,9 +123,7 @@ export function input(
         end
     end
 
-    local inputs: {[string]: string} = g.recordInputs or {}
-    inputs[callee.text] = expected
-    g.recordInputs = inputs
+    register(g, callee.text, expected)
 
     return parameter - 1, link or 0
 end

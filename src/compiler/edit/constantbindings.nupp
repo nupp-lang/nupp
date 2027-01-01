@@ -12,6 +12,12 @@ local type ConstantMap = {
     keys: {string},
     values: {[string]: string}
 }
+export type RecordProducer = {
+    key: string,
+    width: integer,
+    fields: {string}
+}
+
 export type Scope = {
     strings: {[string]: string},
     types: layouts.Scope,
@@ -19,6 +25,7 @@ export type Scope = {
     constants: {[string]: string},
     functions: {[string]: string},
     arrayProducers: {[string]: string},
+    recordProducers: {[string]: RecordProducer},
     generics: {[string]: string}
 }
 

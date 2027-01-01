@@ -1,5 +1,6 @@
 -- Emit the checked block plan. A and B are x0/x1 or rax/rsi. The
 -- incoming frame pointer is x2 or rdx and is private to the encoder.
+import compiler.edit.budgetfactory
 import compiler.edit.allocation
 import compiler.edit.armfields
 import compiler.edit.arrayabi
@@ -253,7 +254,17 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     local fromArgument = borrowed(f, ins.owner)
     local growing = f.graph.growing
     local owns = growing ~= nil and growing[ins.owner] == true
-    if ins.kind == flow.ARGARRAY then
+    if machine.ownedField(ins.kind) then
+        local scratch = arm and 9 or 1
+        local read = ins.kind == flow.OWNED_GET
+        local value = register(arm, read and step.dst or step.right)
+        return stack(
+            arm,
+            slot + arrayabi.DATA,
+            scratch,
+            true
+        ) .. recordWord(arm, read, scratch, value, assert(ins.field))
+    elseif ins.kind == flow.ARGARRAY then
         local base = register(arm, step.left)
         local field = ins.field
         if field then
@@ -435,7 +446,7 @@ export function encode(
     local parts: {string}, patches: {native.Patch}, labels: {[integer]: integer} = {enter}, {}, {}
     local failures: {Failure}, split: {integer}, shared: {[integer]: integer} = {}, {}, {}
     local edges = f.graph.body.edges
-    local index = cons.new({left = capacity.WORK}, false)
+    local index = cons.new(budgetfactory.new(capacity.WORK), false)
     local tests: integer, branches: integer = 0, 0
 
     local function put(s: string): nil
@@ -462,7 +473,12 @@ export function encode(
         local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.owner
         local slot = p.arrays[input]
         local fromArgument = borrowed(f, input)
-        if ins.kind == flow.VIEW then
+        if ins.kind == flow.OWNED_RECORD_CALL then
+            -- The callee mutates the payload. Ownership and the descriptor
+            -- stay in this frame for the common success and failure cleanup.
+            put(stack(arm, slot + arrayabi.DATA, arm and 0 or 7, true))
+            return
+        elseif ins.kind == flow.VIEW then
             local growing = f.graph.growing
             put(arraycode.view(arm, slot, fromArgument, growing ~= nil and growing[ins.owner] == true))
             return

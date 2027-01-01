@@ -8,9 +8,11 @@ import compiler.edit.graphbuilder
 import compiler.edit.infix
 import compiler.edit.ir
 import compiler.edit.lexicalscope
+import compiler.edit.producerlower
 import compiler.edit.recordlower
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.statements
 import compiler.edit.tokens
 
 local type Scope = lexicalscope.Scope
@@ -20,6 +22,7 @@ export type Context = {
     text: string,
     byteSpan: boolean?,
     recordFields: {[string]: source.RecordField}?,
+    ownedFields: {[string]: recordlower.OwnedField},
     booleans: {[string]: integer},
     byteArrays: {[integer]: boolean},
     immutable: {[integer]: boolean},
@@ -104,6 +107,10 @@ export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
             tokens.reject(ctx.text, t.at, "cannot use a boolean field as an integer")
         end
         return recordlower.access(ctx.body, ctx.text, #ctx.constants, flow.GETFIELD, field, -1, t.at)
+    end
+    local owned = ctx.ownedFields[t.text]
+    if owned then
+        return recordlower.accessOwned(ctx.body, ctx.text, #ctx.constants, flow.OWNED_GET, owned, -1, t.at)
     end
     if t.text:sub(1, 1) == "#" then
         return arrayOp(ctx, flow.LENGTH, array(ctx, s, t.text:sub(2), t.at), -1, -1, t.at)
@@ -260,4 +267,52 @@ export function element(ctx: Context, origin: integer, s: Scope, owner: integer,
     emit(ctx, flow.ASSERT, item, limit, "lt", conversion, -1)
 
     return item
+end
+
+-- Return the condition and whether the caller must swap the two edges.
+export function condition(
+    ctx: Context,
+    producers: producerlower.Context,
+    s: Scope,
+    at: integer,
+    test: infix.Expression,
+    action: statements.Action?
+): (integer, boolean)
+    local position = assert(test.operatorAt)
+    local v: integer
+    local flip = false
+    if test.op == "predicate" then
+        local guard = assert(action)
+        local callee = assert(guard.callee)
+        if lexicalscope.contains(s, callee.text) or ctx.booleans[callee.text] ~= nil then
+            tokens.reject(ctx.text, callee.at, "cannot call a local value as a predicate")
+        end
+        local one = readScalar(ctx, at, s, {text = "1", at = position})
+        local kind, x, y = producerlower.predicate(producers, s.arrays, guard, function(e: infix.Expression): integer
+            return evaluate(ctx, at, s, e)
+        end)
+        local result = emit(ctx, kind, x, y, callee.text, callee.at, ir.BOOL)
+        ctx.body.numbers[#ctx.body.operations] = 0
+        v = emit(ctx, ir.COMPARE, result, one, "eq", position)
+    elseif test.op == "nil" or test.op == "boolean" then
+        local absent = test.op == "nil"
+        local expected = readScalar(ctx, at, s, {text = absent and "0" or "1", at = position})
+        local flag: integer? = nil
+        if absent then
+            flag = s.presences[test.left.text]
+        else
+            flag = readBoolean(ctx, test.left)
+        end
+        if flag == nil then
+            local message = absent and "expected a decoder result for a nil test"
+                or "expected a boolean parameter or field"
+            tokens.reject(ctx.text, test.left.at, message)
+        end
+        v = emit(ctx, ir.COMPARE, flag, expected, "eq", position)
+    else
+        local name, x, y, invert = ir.comparison(test.op, read(ctx, at, s, test.left), read(ctx, at, s, test.right))
+        v, flip = emit(ctx, ir.COMPARE, x, y, name, position), invert
+    end
+
+    return v, flip
 end

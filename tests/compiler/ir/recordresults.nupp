@@ -1,0 +1,121 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "recordresults"
+export const FACTORY = "compiler.edit.budgetfactory"
+export const NEW = FACTORY .. ".new"
+export const PAIR = ROOT .. ".pair"
+export const MODEL = "export record Pair first: i64 second: i64 end"
+export const SWAPPED = "export record Pair second: i64 first: i64 end"
+export const PROGRAM = [[import compiler.edit.budgetfactory
+import model
+
+export function pair(units: i64): model.Pair
+    return {second = -17, first = units}
+end]]
+
+export function sources(): modules.Sources
+    local edition = realmodules.capture(FACTORY)
+    edition.model = MODEL
+    edition[ROOT] = PROGRAM
+    return edition
+end
+
+export function entry(revision: session.Revision, name: string): session.Entry
+    for _, item in ipairs(revision.entries) do
+        if item.name == name then
+            return item
+        end
+    end
+    error("missing entry " .. name)
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function graph(edition: modules.Sources, name: string): control.Graph
+    for _, d in ipairs(modules.resolve(ROOT, edition)) do
+        if d.name == name then
+            local lowered = sourcegraph.lower(d)
+            control.verify(lowered, {})
+            return lowered
+        end
+    end
+    error("missing record producer " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local initial = assert(workspace.refresh(work, edition))
+    local budget = graph(edition, NEW)
+    local pair = graph(edition, PAIR)
+    local budgetEntry, pairEntry = entry(initial, NEW), entry(initial, PAIR)
+    assert(budget.recordSize == 1 and budgetEntry.recordSize == 1 and budgetEntry.recordResult == budget.recordResult)
+    assert(pair.recordSize == 2 and pairEntry.recordSize == 2 and pairEntry.recordResult == pair.recordResult)
+    assert(budget.recordResult and pair.recordResult and budget.recordResult ~= pair.recordResult)
+    for _, units in ipairs({math.mininteger, -1, 0, 42, math.maxinteger}) do
+        local words, site = evaluator.evaluateRecord(budget, units, unreachable)
+        assert(site == 0 and #words == 1 and words[1] == units)
+        local nextWords, nextSite = evaluator.evaluateRecord(pair, units, unreachable)
+        assert(nextSite == 0 and #nextWords == 2 and nextWords[1] == units and nextWords[2] == -17)
+        words[1] = 239
+        local fresh, freshSite = evaluator.evaluateRecord(budget, units, unreachable)
+        assert(freshSite == 0 and fresh[1] == units)
+    end
+    assert(not pcall(evaluator.evaluateArray, budget, 0, 0, unreachable))
+    assert(not pcall(evaluator.evaluate, budget, 0, 0, unreachable))
+    for _, malformed in ipairs({0, 2, flow.MAX_FIELDS + 1}) do
+        budget.recordSize = malformed
+        assert(not pcall(control.verify, budget, {}), "accepted malformed record size")
+    end
+    budget.recordSize = 1
+    local key = budget.recordResult
+    budget.recordResult = nil
+    assert(not pcall(control.verify, budget, {}), "accepted size without a record layout")
+    budget.recordResult = key
+    control.verify(budget, {})
+
+    local swapped = assert(workspace.edit(work, "model", SWAPPED))
+    edition.model = SWAPPED
+    local words, site = evaluator.evaluateRecord(graph(edition, PAIR), 67, unreachable)
+    assert(site == 0 and #words == 2 and words[1] == -17 and words[2] == 67)
+    local swappedEntry = entry(swapped, PAIR)
+    assert(swappedEntry.recordResult ~= pairEntry.recordResult and swappedEntry.key ~= pairEntry.key)
+    assert(entry(swapped, NEW).key == budgetEntry.key)
+
+    assert(not pcall(workspace.edit, work, "model", "export record Other second: i64 first: i64 end"))
+    assert(work.current == swapped)
+    edition.model = "export record Other second: i64 first: i64 end"
+    edition[ROOT] = PROGRAM:gsub("model.Pair", "model.Other", 1)
+    local renamed = assert(workspace.refresh(work, edition))
+    assert(entry(renamed, PAIR).recordSize == swappedEntry.recordSize)
+    assert(entry(renamed, PAIR).recordResult ~= swappedEntry.recordResult)
+    local restored = assert(workspace.refresh(work, sources()))
+    assert(entry(restored, PAIR).key == pairEntry.key)
+
+    for _, bad in ipairs({
+        "export function pair(units: i64): model.Pair return {first = units} end",
+        "export function pair(units: i64): model.Pair return {first = units, first = 1} end",
+        "export function pair(units: i64): model.Pair return {first = units, wrong = 1} end",
+        "export function pair(units: i64): model.Pair return {first = true, second = units} end",
+        "export function pair(units: i64): model.Pair? return {first = units, second = 1} end",
+        "export function pair(units: i64, tail: i64): model.Pair return {first = units, second = tail} end",
+        [[export function pair(units: i64): Array<i64>
+    local data: Array<i64> = budgetfactory.new(units)
+    return data
+end]]
+    }) do
+        local text = "import model\nimport compiler.edit.budgetfactory\n" .. bad
+        assert(not pcall(workspace.edit, work, ROOT, text), bad)
+        assert(work.current == restored)
+    end
+    workspace.close(work)
+end

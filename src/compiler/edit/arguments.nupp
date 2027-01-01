@@ -246,19 +246,58 @@ local function bindStructResult(d: source.Declaration, layout: layouts.Layout, a
     d.inputs[#d.inputs + 1] = "struct-result:" .. layout.key
 end
 
+local function bindRecordResult(d: source.Declaration, layout: layouts.Layout, at: integer): nil
+    local row = d.body[1]
+    local size = layout.words
+    if #d.parameters ~= 1
+        or d.parameterTypes
+        or d.arrayMask
+        or d.byteSpan
+        or d.textInput
+        or d.boolMask
+        or d.generic
+        or d.suspended
+        or d.optionalResult
+        or #d.actions ~= 0
+        or #d.body ~= 1
+        or not row
+        or not row.structItems
+    then
+        tokens.reject(d.source, at, "expected one i64 parameter and one final record literal")
+    end
+    if size < 1 or size > flow.MAX_FIELDS or #layout.fields ~= size then
+        tokens.reject(d.source, at, "expected a flat record of 1.." .. tostring(flow.MAX_FIELDS) .. " i64 fields")
+    end
+    for i, ty in ipairs(layout.types) do
+        if ty ~= "i64" or layout.offsets[i] ~= i - 1 then
+            tokens.reject(d.source, at, "expected a flat record with only i64 fields")
+        end
+    end
+    d.recordResult, d.recordSize, d.structFields = layout.key, size, layout.fields
+    d.arrayResult, d.structured = "i64", true
+    d.resultType = nil
+    d.inputs[#d.inputs + 1] = "record-result:" .. layout.key
+end
+
 export function checkStructItems(d: source.Declaration, items: {tokens.StructItem}, at: integer): nil
     local fields = d.structFields
+    local kind = d.recordResult and "record" or "struct"
     if not fields or #items ~= #fields then
-        tokens.reject(d.source, at, "expected one initializer for each struct result field")
+        tokens.reject(d.source, at, "expected one initializer for each " .. kind .. " result field")
     end
-    for i, item in ipairs(items) do
+    local remaining: {[string]: boolean} = {}
+    for _, name in ipairs(fields) do
+        remaining[name] = true
+    end
+    for _, item in ipairs(items) do
         local name = item.key.text
-        if name ~= fields[1] and name ~= fields[2] then
-            tokens.reject(d.source, item.key.at, "unknown struct result field " .. name)
+        local needed = remaining[name]
+        if needed == nil then
+            tokens.reject(d.source, item.key.at, "unknown " .. kind .. " result field " .. name)
+        elseif not needed then
+            tokens.reject(d.source, item.key.at, "duplicate " .. kind .. " result field " .. name)
         end
-        if i == 2 and name == items[1].key.text then
-            tokens.reject(d.source, item.key.at, "duplicate struct result field " .. name)
-        end
+        remaining[name] = false
     end
 end
 
@@ -276,6 +315,8 @@ local function bindResult(d: source.Declaration, names: layouts.Scope): nil
             d.inputs[#d.inputs + 1] = "array-result:" .. layout.key
         elseif layout.kind == "struct" then
             bindStructResult(d, layout, result.at)
+        elseif layout.kind == "record" then
+            bindRecordResult(d, layout, result.at)
         elseif layout.name == "i64?" then
             d.optionalResult = true
         elseif layout.name ~= "i64" then

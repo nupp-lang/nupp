@@ -69,8 +69,13 @@ export function forwardWords(kind: integer): boolean
     return kind == flow.FORWARD_UPDATE or kind == flow.FORWARD_WORDS
 end
 
+export function ownedField(kind: integer): boolean
+    return kind == flow.OWNED_GET or kind == flow.OWNED_SET
+end
+
 export function arrayCall(kind: integer): boolean
     return kind == flow.BORROW
+        or kind == flow.OWNED_RECORD_CALL
         or kind == flow.VIEW
         or kind == flow.WORD_PAIR_CALL
         or kind == flow.BYTE_CALL
@@ -152,6 +157,11 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.x, ins.y = op.x, op.y
                     ins.name = k == flow.BOUNDS and "uge" or b.names[i]
                     ins.site = flow.site(b, i)
+                elseif ownedField(k) then
+                    -- The descriptor stays in its owner slot. Only the
+                    -- stored value participates in SSA liveness.
+                    ins.owner, ins.y, ins.result = op.x, op.y, op.result
+                    ins.name, ins.field = b.names[i], b.numbers[i]
                 elseif k == flow.GETFIELD or k == flow.SETFIELD then
                     -- Keep memory operations in source order even if two
                     -- different parameter IDs refer to the same record.
@@ -178,7 +188,9 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if k == flow.WORD_PAIR_CALL then
+                    if k == flow.OWNED_RECORD_CALL then
+                        ins.owner, ins.x = op.x, -1
+                    elseif k == flow.WORD_PAIR_CALL then
                         -- Only the second input is SSA. Keep it tied to B
                         -- just like a staged scalar call.
                         ins.owner, ins.x, ins.arity = op.x, -1, b.numbers[i]
@@ -328,6 +340,9 @@ export function listing(f: Function): string
                 s = "bounds " .. x .. ", " .. y .. " @" .. tostring(ins.site)
             elseif ins.kind == flow.ASSERT then
                 s = "assert." .. ins.name .. " " .. x .. ", " .. y .. " @" .. tostring(ins.site)
+            elseif ownedField(ins.kind) then
+                local field = "owned" .. tostring(ins.owner) .. ", #" .. tostring(ins.field)
+                s = ins.kind == flow.OWNED_GET and s .. "getfield " .. field or "setfield " .. field .. ", " .. y
             elseif ins.kind == flow.GETFIELD then
                 s ..= "getfield " .. x .. ", #" .. tostring(ins.field)
             elseif ins.kind == flow.SETFIELD then
@@ -370,6 +385,8 @@ export function listing(f: Function): string
                 s ..= "call.words.pair " .. ins.name .. "/" .. tostring(
                     ins.arity
                 ) .. "(array" .. tostring(ins.owner) .. ", " .. y .. ")"
+            elseif ins.kind == flow.OWNED_RECORD_CALL then
+                s ..= "call.record " .. ins.name .. "(owned" .. tostring(ins.owner) .. ")"
             elseif arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
                     or ins.kind == flow.VIEW and "view "

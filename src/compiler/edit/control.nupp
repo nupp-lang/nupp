@@ -71,6 +71,7 @@ export const WORD_MAP: integer = -35
 export const WORD_MAP_KEY: integer = -36
 export const SPAN_BYTES: integer = -37
 export const WIDE_RECORD_CALL: integer = -38
+export const RECORD_RESULT: integer = -39
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -103,6 +104,9 @@ export type Graph = {
     recordWidths: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     recordInputs: {[string]: string}?,
+    ownedRecords: {[integer]: string}?,
+    ownedWidths: {[integer]: integer}?,
+    recordSizes: {[string]: integer}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
@@ -117,6 +121,8 @@ export type Graph = {
     mapCalls: {[integer]: integer}?,
     arrayParams: {[integer]: integer}?,
     arrayFields: {[integer]: integer}?,
+    recordResult: string?,
+    recordSize: integer?,
     arrayResult: string?,
     resultOwner: integer?,
     aliasResult: boolean?,
@@ -316,36 +322,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     assert(b.arity > 0 or g.arrayResult and not g.waits)
     local boolMask = g.boolMask or 0
     assert(boolMask >> b.arity == 0, "boolean mask exceeds parameter count")
-    if boolMask ~= 0 then
-        assert(not g.span and not g.byteSpan and not g.arrays)
-        assert(not g.waits and not g.optionalResult and not g.pairResult)
-    end
-    if g.boolResult then
-        assert(g.arrayParams and next(g.arrayParams) and not g.waits and not g.byteSpan and not g.span)
-        assert(not g.arrayResult and not g.optionalResult and not g.pairResult and boolMask == 0)
-    end
     local snapshotPair = bytesPair(g)
     if g.pairResult then
         assert(
             g.byteSpan and not g.waits or scalarPair(g) or arrayPair(g) or snapshotPair,
             "expected a synchronous byte span, scalar, or word-array pair"
         )
-    end
-    if b.arity > 2 then
-        assert(not g.waits and not g.span)
-        if g.recordWidths then
-            assert(next(g.recordWidths) and boolMask == 0)
-            assert(not g.arrayResult and not g.pairResult and not g.boolResult)
-        else
-            assert(b.arity <= 4)
-        end
-        assert(g.byteSpan or not g.optionalResult)
-        if g.arrays and not g.byteSpan and not g.recordWidths then
-            assert(
-                g.arrayParams and g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,
-                "expected a leading Array<i64> in a wide frame"
-            )
-        end
     end
     assert(#b.types <= VALUES and #b.blocks >= 1 and #b.blocks <= BLOCKS and #b.operations <= OPERATIONS)
     if g.waits then
@@ -362,6 +344,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local pushed: {[integer]: boolean} = {}
     local borrowed, mapOwners = graphinputs.verify(g, b.arity, g.waits ~= nil, #b.types)
     local mapCalls = g.mapCalls or {}
+    local owned = graphinputs.owned(g, b, mapOwners)
     local widths = g.recordWidths or {}
     local arrayFields = g.arrayFields or {}
     local byteArrays = g.byteArrays or {}
@@ -373,11 +356,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             "bytes cannot escape as a mutable array"
         )
     end
-    local allocated, total = 0, 0
+    local allocated: integer, total = 0, 0
     local filled: {integer} = {}
     local defined = valuewords.empty()
     local cursor: integer, edge: integer = 0, 0
     local resultOwner = g.resultOwner
+    if g.recordResult or g.recordSize then
+        graphinputs.recordResult(g, b)
+    end
     assert(not resultOwner or not mapOwners[resultOwner])
     local forwarded = false
     local words = not resultOwner and g.arrayResult == "i64"
@@ -506,6 +492,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             then
                 local owner = b.numbers[cursor]
                 local width = assert(arrays[owner])
+                assert(not owned[owner] or k == flow.LIST, "raw array access to a record")
                 assert(not mapOwners[owner] or k == flow.LIST or k == flow.ARGARRAY, "raw array access to map")
                 if immutable[owner] then
                     assert(
@@ -572,7 +559,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         pushed[owner], calls = true, true
                     elseif k == flow.BUFFER_CALL then
                         local other = op.x
-                        assert(not mapOwners[other])
+                        assert(not mapOwners[other] and not owned[other])
                         assert(byteArrays[owner] and not byteArrays[other] and not (g.byteSpan and other == 1))
                         assert(not g.waits and op.y == -1 and leaves[b.names[cursor]] == BUFFER_CALL)
                         assert(filled[other] == assert(arrays[other]), "array not initialized")
@@ -623,6 +610,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     end
                 end
                 assert(produces or v == -1)
+            elseif k == flow.OWNED_GET or k == flow.OWNED_SET then
+                graphinputs.ownedField(g, b, cursor, allocated)
+                if k == flow.OWNED_SET then
+                    assert(v == -1)
+                    use(op.y)
+                    produces = false
+                else
+                    assert(op.y == -1)
+                end
             elseif k == flow.GETFIELD or k == flow.SETFIELD then
                 local field = k == flow.SETFIELD and op.y or v
                 local flag = b.types[field + 1] == ir.BOOL
@@ -720,7 +716,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local function inputBytes(input: integer): boolean
                     assert(input > 0 and input < owner and not (g.byteSpan and input == 1))
                     assert((paramsByOwner[input] or growing[input]) and filled[input] == assert(arrays[input]))
-                    assert(not immutable[input] and not mapOwners[input], "expected a mutable array argument")
+                    assert(
+                        not immutable[input] and not mapOwners[input] and not owned[input],
+                        "expected a mutable array argument"
+                    )
                     pushed[input] = true
 
                     return byteArrays[input] == true
@@ -738,7 +737,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(growing[owner] and arrays[owner] == 0 and not paramsByOwner[owner] and not mapOwners[owner])
                 local bytes = byteArrays[owner] == true
                 local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, packed)
-                if flow.wordProducer(k) then
+                if owned[owner] then
+                    assert(k == flow.RESULT_CALL and op.x ~= -1 and not bytes and not immutable[owner])
+                    signature = RECORD_RESULT
+                elseif flow.wordProducer(k) then
                     assert(not packed and not bytes and not immutable[owner])
                     if k == flow.WORD_PRODUCER then
                         assert(not inputBytes(op.y))
@@ -770,6 +772,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     or previous == flow.PRESENCE
                     or previous == flow.ARRAY_PRODUCER and immutable[b.numbers[cursor - 1]]
                 )
+            elseif k == flow.OWNED_RECORD_CALL then
+                local name = b.names[cursor]
+                assert(not g.waits and op.x <= allocated and op.y == -1 and b.numbers[cursor] == 0)
+                assert(owned[op.x] and owned[op.x] == assert(g.recordInputs)[name] and leaves[name] == RECORD_CALL)
+                calls = true
             elseif k == flow.RECORD_CALL then
                 local name = b.names[cursor]
                 local arg, field = op.x + 1, b.numbers[cursor]
@@ -787,6 +794,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(leaves[b.names[cursor]] == (arity == 3 and WORD_PAIR_THREE or WORD_PAIR_FOUR))
                 assert(owner > 0 and owner <= allocated and not byteArrays[owner] and not immutable[owner])
                 assert(not g.span and not (g.byteSpan and owner == 1))
+                assert(not owned[owner])
                 if mapOwners[owner] then
                     local helper = arity == 3 and "compiler.edit.wordmap.find" or "compiler.edit.wordmap.put"
                     assert(mapCalls[v] == owner and b.names[cursor] == helper, "invalid map helper")
@@ -830,7 +838,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 calls = true
             elseif k == flow.WORD_TEST or k == flow.SET_TEST then
                 local function input(owner: integer): nil
-                    assert(not mapOwners[owner])
+                    assert(not mapOwners[owner] and not owned[owner])
                     assert(owner > 0 and owner <= allocated and not byteArrays[owner] and not immutable[owner])
                     assert(not (g.byteSpan and owner == 1) and not g.span)
                     assert((paramsByOwner[owner] or growing[owner]) and filled[owner] == arrays[owner])
@@ -894,6 +902,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     returned = b.numbers[cursor]
                     assert(paramsByOwner[returned] and g.aliasResult)
                     shared = true
+                end
+                if resultOwner then
+                    assert((b.numbers[cursor] or 0) == (g.recordSize or 0), "wrong result field count")
+                    assert((b.names[cursor] or "") == (g.recordResult or ""), "wrong result type")
                 end
                 if returned and op.y ~= ir.ABSENT then
                     local before = snapshotPair and 2 or 1

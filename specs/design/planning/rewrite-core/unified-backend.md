@@ -2002,6 +2002,31 @@ Tests cover empty output, exact fits, embedded zeros, invalid UTF-8
 as raw bytes and rejection of sizes below the input length. The digest
 boundary and the remaining seed string operations are still open.
 
+### Owned record results
+
+The [budget constructor](../../../../src/compiler/edit/budgetfactory.nupp)
+returns a fresh object. The allocator supplies storage for the integer
+fields. The checker keeps the nominal record key and field count beside
+the storage descriptor. No array operations are visible through that
+record, and no raw array can satisfy a record parameter.
+
+A constructor takes one integer and returns a literal with one
+initializer per field. Initializers run in source order. Their values
+go into the payload in declaration order. A change to the order or
+nominal type invalidates dependent calls. Each field operation must
+reference an initialized owner, agree with its layout key and lie
+within the constructor's verified width.
+
+A [caller](../../../../tests/compiler/ir/recordclients.nupp) that
+binds the result can lend the same payload twice. Each call receives
+the address of the fields. Mutation is visible on return. The caller
+keeps ownership of the descriptor and releases it on normal return
+or at the first failure, including an overflow inside the callee.
+The [entry probes](../../../../bench/first-edit/recordresults.nupp)
+exercise transfer to a native caller. Flat integer payloads are the
+first step. Records containing collections or other references need
+a plan for each nested lifetime before they can escape.
+
 ## Evidence from the loop
 
 ### What the original listings establish

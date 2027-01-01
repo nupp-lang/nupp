@@ -1,6 +1,7 @@
 -- Scalar and array source to typed block arguments. Only scalar bindings
 -- assigned in the loop get header parameters. A branch joins distinct
 -- definitions once for each ordered pair of incoming values.
+import compiler.edit.budgetfactory
 import compiler.edit.cons
 import compiler.edit.callabi
 import compiler.edit.control
@@ -34,6 +35,8 @@ export function lower(
     local scope = lexicalscope.empty()
     local booleans: {[string]: integer} = {}
     local arrays: {integer} = {}
+    local ownedLocals: {[string]: integer} = {}
+    local ownedFields: {[string]: recordlower.OwnedField} = {}
     local byteArrays: {[integer]: boolean} = {}
     local immutable: {[integer]: boolean} = {}
     local borrowed: {[integer]: integer} = {}
@@ -79,6 +82,7 @@ export function lower(
         text = d.source,
         byteSpan = d.byteSpan,
         recordFields = recordFields,
+        ownedFields = ownedFields,
         booleans = booleans,
         byteArrays = byteArrays,
         immutable = immutable,
@@ -104,50 +108,7 @@ export function lower(
     end
 
     local function branch(s: Scope, test: infix.Expression, action: statements.Action?): (integer, integer)
-        local position = assert(test.operatorAt)
-        local v: integer
-        local flip = false
-        if test.op == "predicate" then
-            local guard = assert(action)
-            local callee = assert(guard.callee)
-            if lexicalscope.contains(s, callee.text) or booleans[callee.text] ~= nil then
-                tokens.reject(d.source, callee.at, "cannot call a local value as a predicate")
-            end
-            local one = sourceoperands.readScalar(operandContext, at, s, {text = "1", at = position})
-            local kind, x, y = producerlower.predicate(producers, s.arrays, guard, function(
-                e: infix.Expression
-            ): integer
-                return sourceoperands.evaluate(operandContext, at, s, e)
-            end)
-            local result = emit(kind, x, y, callee.text, callee.at, ir.BOOL)
-            b.numbers[#b.operations] = 0
-            v = emit(ir.COMPARE, result, one, "eq", position)
-        elseif test.op == "nil" or test.op == "boolean" then
-            local absent = test.op == "nil"
-            local expected = sourceoperands.readScalar(operandContext, at, s, {
-                text = absent and "0" or "1",
-                at = position
-            })
-            local flag: integer? = nil
-            if absent then
-                flag = s.presences[test.left.text]
-            else
-                flag = readBoolean(test.left)
-            end
-            if flag == nil then
-                local message = absent and "expected a decoder result for a nil test"
-                    or "expected a boolean parameter or field"
-                tokens.reject(d.source, test.left.at, message)
-            end
-            v = emit(ir.COMPARE, flag, expected, "eq", position)
-        else
-            local name, x, y, invert = ir.comparison(
-                test.op,
-                sourceoperands.read(operandContext, at, s, test.left),
-                sourceoperands.read(operandContext, at, s, test.right)
-            )
-            v, flip = emit(ir.COMPARE, x, y, name, position), invert
-        end
+        local v, flip = sourceoperands.condition(operandContext, producers, s, at, test, action)
         emit(ir.BRANCH, v, #b.edges, "", at)
         local yes = edge()
         local no = edge()
@@ -156,7 +117,7 @@ export function lower(
     end
 
     local function bound(s: Scope, name: string): boolean
-        return lexicalscope.contains(s, name) or booleans[name] ~= nil
+        return lexicalscope.contains(s, name) or booleans[name] ~= nil or ownedLocals[name] ~= nil
     end
 
     local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?, second: integer?): integer
@@ -202,7 +163,17 @@ export function lower(
                 tokens.reject(d.source, at, "too many array cells")
             end
             local operands: producerlower.Operands? = nil
-            if kind == "arrayCall" then
+            local record = a.recordResult
+            if record then
+                local target = assert(a.callee)
+                local expected = recordInputs and recordInputs[target.text]
+                if not leaves or leaves[target.text] ~= control.RECORD_RESULT or expected ~= record then
+                    tokens.reject(d.source, target.at, "expected the nominal owned record producer")
+                end
+                local input = sourceoperands.evaluate(operandContext, at, s, a.args[1])
+                operands = {kind = flow.RESULT_CALL, x = input, y = -1, bytes = false}
+                recordlower.register(g, target.text, record)
+            elseif kind == "arrayCall" then
                 operands = producerlower.operands(producers, s.arrays, a, frozen, bytesPair, function(
                     e: infix.Expression
                 ): integer
@@ -239,7 +210,23 @@ export function lower(
                     sourceoperands.arrayOp(operandContext, flow.INIT, owner, index, item, expression.left.at)
                 end
             end
-            s.arrays[key] = owner
+            if record then
+                local owned: {[integer]: string} = g.ownedRecords or {}
+                owned[owner] = record
+                g.ownedRecords = owned
+                local width = assert(a.recordSize)
+                assert(#a.fields == width)
+                local widths: {[integer]: integer} = g.ownedWidths or {}
+                local sizes: {[string]: integer} = g.recordSizes or {}
+                widths[owner], sizes[assert(a.callee).text] = width, width
+                g.ownedWidths, g.recordSizes = widths, sizes
+                ownedLocals[key] = owner
+                for i, field in ipairs(a.fields) do
+                    ownedFields[key .. "." .. field] = {owner = owner, offset = i - 1, key = record}
+                end
+            else
+                s.arrays[key] = owner
+            end
         elseif kind == "clear" then
             sourceoperands.arrayOp(
                 operandContext,
@@ -347,7 +334,16 @@ export function lower(
                 end
                 local expected = recordInputs and recordInputs[target.text]
                 local result: integer
-                if wide then
+                if a.ownedRecordCall then
+                    local owner = ownedLocals[e.left.text]
+                    local owned = g.ownedRecords
+                    if wide or not owner or not expected or not owned or owned[owner] ~= expected then
+                        tokens.reject(d.source, e.left.at, "owned record argument has the wrong nominal type")
+                    end
+                    recordlower.register(g, target.text, expected)
+                    result = call(s, target, owner, flow.OWNED_RECORD_CALL, -1)
+                    b.numbers[#b.operations] = 0
+                elseif wide then
                     local record = recordlower.input(g, d, target, e.left, expected, true)
                     result = widecall.lower(
                         g,
@@ -452,7 +448,12 @@ export function lower(
         elseif kind == "write" then
             local bracket, callee = a.key.bracket, a.callee
             local field = recordFields and recordFields[key]
-            if field then
+            local owned = ownedFields[key]
+            if owned then
+                local x = sourceoperands.evaluate(operandContext, at, s, a.args[1])
+                local item = callee and call(s, callee, x) or x
+                recordlower.accessOwned(b, d.source, #constants, flow.OWNED_SET, owned, item, a.key.at)
+            elseif field then
                 if field.array then
                     tokens.reject(d.source, a.key.at, "cannot replace a borrowed record array field")
                 end
@@ -501,7 +502,7 @@ export function lower(
     local function join(s: Scope, left: Scope, right: Scope, a: integer, z: integer): nil
         b.edges[a], b.edges[z] = #b.blocks, #b.blocks
         local params: {integer} = {}
-        local index = cons.new({left = 1024}, false)
+        local index = cons.new(budgetfactory.new(1024), false)
         for _, key in ipairs(s.order) do
             local x, y = assert(left.values[key]), assert(right.values[key])
             if x == y then
@@ -615,6 +616,18 @@ export function lower(
 
     local function finishStruct(s: Scope, items: {tokens.StructItem}): nil
         local fields = assert(d.structFields)
+        if d.recordResult then
+            local values: {[string]: integer} = {}
+            for _, item in ipairs(items) do
+                values[item.key.text] = sourceoperands.read(operandContext, at, s, item.value)
+            end
+            local words: {integer} = {}
+            for i, field in ipairs(fields) do
+                words[i] = assert(values[field])
+            end
+            graphbuilder.publishRecord(g, d.source, #constants, words, at)
+            return
+        end
         local first = sourceoperands.read(operandContext, at, s, items[1].value)
         local second = sourceoperands.read(operandContext, at, s, items[2].value)
         if items[1].key.text ~= fields[1] then

@@ -122,7 +122,16 @@ local function interpret(
             local op = b.operations[i]
             local k, v = op.kind, op.result + 1
             local owner = b.numbers[i]
-            if k == flow.GETFIELD or k == flow.SETFIELD then
+            if k == flow.OWNED_GET or k == flow.OWNED_SET then
+                local payload = assert(arrays[op.x])
+                assert(assert(g.ownedRecords)[op.x] == b.names[i] and #payload == assert(g.ownedWidths)[op.x])
+                assert(owner >= 0 and owner < #payload)
+                if k == flow.OWNED_GET then
+                    values[v] = payload[owner + 1]
+                else
+                    payload[owner + 1] = values[op.y + 1]
+                end
+            elseif k == flow.GETFIELD or k == flow.SETFIELD then
                 local arg = op.x + 1
                 local payload = assert(arguments)[arg]
                 local index, at = owner >> 5, (owner & 31) + 1
@@ -217,7 +226,7 @@ local function interpret(
                     scalar = values[op.y + 1]
                 end
                 if transfer then
-                    assert(child.arrayResult == "i64" and not child.aliasResult)
+                    assert(child.arrayResult == "i64" and not child.aliasResult and not child.recordResult)
                     local length, site = interpret(child, 0, scalar, leaf, data, helpers, nil, nil, nil, published)
                     if site ~= 0 then
                         return 0, helperSite(g, child, site), false, 0
@@ -343,6 +352,12 @@ local function interpret(
                 local paired = b.operations[i + 1].kind == flow.UNPACK
                 assert(paired == (child.pairResult == true))
                 assert(not paired or frozen and control.bytesPair(child))
+                local key = g.ownedRecords and g.ownedRecords[owner]
+                assert(child.recordResult == key, "wrong owned record result")
+                if key then
+                    assert(k == flow.RESULT_CALL and not nullary and assert(g.recordInputs)[b.names[i]] == key)
+                    assert(assert(g.ownedWidths)[owner] == child.recordSize)
+                end
                 assert(not child.aliasResult, "a borrowed result is not a fresh allocation")
                 assert(child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
@@ -362,8 +377,10 @@ local function interpret(
                     return 0, helperSite(g, child, site), false, 0
                 end
                 assert(#result == 1 and #result[1] == length and #arrays[owner] == 0)
+                assert(not key or length == child.recordSize)
                 arrays[owner], values[v], pending = result[1], length, extra
             elseif k == flow.BORROW
+                or k == flow.OWNED_RECORD_CALL
                 or k == flow.PAIR_CALL
                 or k == flow.BYTE_CALL
                 or k == flow.BUFFER_CALL
@@ -373,6 +390,12 @@ local function interpret(
                 local pair = k == flow.PAIR_CALL
                 if pair then
                     assert(scalarPair(child) and child.body.arity == 1)
+                elseif k == flow.OWNED_RECORD_CALL then
+                    local key = assert(assert(g.ownedRecords)[op.x])
+                    assert(key == assert(g.recordInputs)[b.names[i]] and key == assert(child.recordKeys)[1])
+                    assert(child.body.arity == 1 and not child.optionalResult and not child.pairResult)
+                    assert(not child.boolResult and not child.arrayResult)
+                    owner = op.x
                 elseif k == flow.BYTE_CALL then
                     assert(child.byteMask == 1 and child.body.arity == 2 and not assert(child.arrayParams)[2])
                 elseif k == flow.BUFFER_CALL then
@@ -569,7 +592,7 @@ export function evaluateArray(
     helpers: {[string]: Graph}?,
     z: integer?
 ): ({integer}, integer)
-    assert(not g.pairResult)
+    assert(not g.pairResult and not g.recordResult)
     if g.byteSpan then
         local data = assert(arguments)
         assert(#data == 1 and x == 0 and y == 0 and z ~= nil, "expected a byte span and integer")
@@ -578,6 +601,14 @@ export function evaluateArray(
     local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers, z)
 
     return result, site
+end
+
+export function evaluateRecord(g: Graph, units: integer, leaf: function(string, integer): integer): ({integer}, integer)
+    assert(g.recordResult and g.arrayResult == "i64" and g.recordSize)
+    local fields, _, site = ownedResult(g, units, 0, leaf, nil, nil)
+    assert(site ~= 0 or #fields == g.recordSize)
+
+    return fields, site
 end
 
 export function evaluateBytesPair(

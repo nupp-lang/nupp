@@ -1,5 +1,6 @@
 -- Function-local instruction selection graph. Only total scalar comparisons
 -- enter the ordered decision diagram. A call is an opaque terminal.
+import compiler.edit.budgetfactory
 import compiler.edit.rows
 import compiler.edit.cons
 import compiler.edit.interning
@@ -163,7 +164,7 @@ local function build(b: rows.Body, share: boolean, collide: boolean, budget: int
     local o: Owner = {
         computed = {},
         plan = plan,
-        unique = cons.new({left = budget}, collide),
+        unique = cons.new(budgetfactory.new(budget), collide),
         atoms = {},
         atomIds = {},
         ranks = {},

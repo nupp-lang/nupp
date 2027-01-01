@@ -1,0 +1,81 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.recordresults
+
+local function report(size: integer, first: integer): string
+    return packedfields.wide(
+        size
+    ) .. packedfields.wide(
+        task.DONE
+    ) .. packedfields.wide(1) .. packedfields.wide(0) .. packedfields.wide(0) .. packedfields.wide(first)
+end
+
+export function run(target: native.Target): nil
+    local work = workspace.open(recordresults.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, recordresults.sources()))
+    local path = ".nupp/recordresults_" .. target
+
+    local function check(current: session.Revision, suffix: string, name: string, units: integer, first: integer): nil
+        local entry = recordresults.entry(current, name)
+        local size = assert(entry.recordSize)
+        local probe: macho.Probe = {
+            name = name,
+            x = units,
+            y = 0,
+            recordResult = assert(entry.recordResult),
+            recordSize = size,
+            mode = "finish",
+            report = true,
+            countFrees = true
+        }
+        local image = link.update(path .. suffix, current, {probe}, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, report(size, first))
+    end
+
+    check(revision, "_minimum", recordresults.NEW, math.mininteger, math.mininteger)
+    check(revision, "_maximum", recordresults.NEW, math.maxinteger, math.maxinteger)
+    check(revision, "_pair", recordresults.PAIR, 67, 67)
+    local swapped = assert(workspace.edit(work, "model", recordresults.SWAPPED))
+    check(swapped, "_swapped", recordresults.PAIR, 67, -17)
+    local restored = assert(workspace.edit(work, "model", recordresults.MODEL))
+    check(restored, "_undo", recordresults.PAIR, 67, 67)
+
+    local live = recordresults.entry(restored, recordresults.NEW)
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = recordresults.NEW, x = 67, y = 0, arrayResult = "i64", mode = "finish", report = true},
+        {
+            name = recordresults.NEW,
+            x = 67,
+            y = 0,
+            recordResult = assert(live.recordResult),
+            recordSize = 2,
+            mode = "finish",
+            report = true
+        },
+        {
+            name = recordresults.NEW,
+            x = 67,
+            y = 0,
+            recordResult = "forged",
+            recordSize = 1,
+            mode = "finish",
+            report = true
+        }
+    }
+    for _, probe in ipairs(invalid) do
+        assert(not pcall(link.update, path .. "_invalid", restored, {probe}, nil))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")
