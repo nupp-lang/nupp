@@ -236,14 +236,19 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     elseif k == flow.LIST then
         local size = assert(g.arrays)[owner]
         resize(s, owner, size, size)
-    elseif k == flow.DECODE then
+    elseif k == flow.DECODE or k == flow.SPAN_WRITE then
         -- The borrowed source span cannot alias the destination. Even
         -- an absent result can leave partial output in the destination.
         resize(s, y, 0, maxLength(g, y))
-    elseif k == flow.MANAGED_CALL or k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
+    elseif k == flow.MANAGED_CALL
+        or k == flow.RESULT_CALL
+        or k == flow.ARRAY_PRODUCER
+        or flow.spanProducer(k)
+        or flow.wordProducer(k)
+    then
         -- A scalar input cannot alias. A mutable input can also
         -- invalidate the caller's other borrowed descriptor.
-        if k ~= flow.RESULT_CALL and k ~= flow.MANAGED_CALL then
+        if k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
             resize(s, x, 0, maxLength(g, x))
             if k == flow.WORD_PRODUCER then
                 resize(s, y, 0, maxLength(g, y))
@@ -271,7 +276,7 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         or k == flow.WORD_PAIR_CALL
         or k == flow.RECORD_CALL
         or k == flow.OWNED_RECORD_CALL
-        or k == flow.SCALAR_CALL and b.numbers[i] == 5
+        or k == flow.SCALAR_CALL and b.types[op.x + 1] == ir.RECORD
         or k == flow.BYTE_CALL
         or k == flow.BUFFER_CALL
         or k == flow.WORD_TEST
@@ -442,6 +447,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 or k == flow.MANAGED_CALL
                 or k == flow.RESULT_CALL
                 or k == flow.ARRAY_PRODUCER
+                or flow.spanProducer(k)
                 or k == flow.WORD_UPDATE
                 or k == flow.WORD_PRODUCER
                 or k == flow.BYTE_CALL
@@ -452,6 +458,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 or k == flow.SET_TEST
                 or k == flow.STRUCT_CALL
                 or k == flow.DECODE
+                or k == flow.SPAN_WRITE
                 or k == flow.FORWARD_BYTES
                 or k == flow.FORWARD_UPDATE
                 or k == flow.FORWARD_WORDS

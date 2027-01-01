@@ -507,6 +507,22 @@ The existing selectors still handle return trees and straight-line ownership.
 Milestone 4 stopped at scalar loops. Suspension across a source loop
 remains open.
 
+### Zero-based iteration
+
+`for i in range(n) do` captures the bound once. The first value is zero
+and the last is `n - 1`. A nonpositive bound runs no iterations.
+`for i, value in xs do` captures the initial length of a word array
+and reads the element at each index. A private counter advances even
+if the body assigns to the local `i`. Neither binding escapes the body.
+
+Both forms use the existing loop graph. Each element read first emits
+a bounds operation. The [tests](../../../../tests/compiler/ir/iteration.nupp)
+replay the proofs independently. The check disappears in the sum loop.
+Clearing the array on the first pass invalidates its length fact, so the
+next read traps at the loop header. The [binary field writer](../../../../src/compiler/edit/fieldwriter.nupp)
+uses the element form after capture discards the seed iterator wrapper.
+The seed never exposes its one-based index to the writer.
+
 ## Milestone 5 measurements
 
 The [indexing driver](../../../../bench/first-edit/indexing.nupp) builds
@@ -1147,9 +1163,16 @@ architectures. Framed calls and the portable image retain their existing
 signature limits.
 
 The compiler can bind hexadecimal literals, arithmetic on named constants
-and the bitwise operator map. Untyped addition, subtraction and
-multiplication keep exact values through 256 decimal digits, with an
-`i64` fit check at use. String constants validate UTF-8 after decoding
+and the bitwise operator map. [Constant expressions](../../../../src/compiler/edit/consteval.nupp)
+share operator precedence with function bodies. Addition, subtraction,
+multiplication, AND, OR, XOR and left shifts keep exact values through
+256 decimal digits. A typed `i64` use checks the final value. For example,
+`(1 << 128) >> 128` evaluates to one. Shift counts cannot be negative.
+A logical right shift of a negative value needs a width. This subset
+uses 64 bits and rejects negative inputs outside `i64` for that operation.
+The evaluator checks the digit budget before allocating for a large shift.
+
+String constants validate UTF-8 after decoding
 escapes. A caller that only takes a constant's byte length depends on
 the length. Changing its contents to another string of equal length
 can reuse the native code.
@@ -1681,9 +1704,14 @@ the second scalar in x4 or r9. A failing nested call passes the
 original source position back through both frames.
 
 A development fragment can occupy several consecutive 1,024-byte
-slots. The first placement uses the last known extents or one slot
-for a new function. If a size crosses a boundary, the compiler places
-the fragments again using measured extents. External transfers have
+slots. A sequential build emits each body in dependency order. After
+a cache hit or a new emission, the compiler advances the next address
+by the body's measured extent. Every callee already has its final address.
+This also applies to batches below the parallel dispatch threshold.
+
+A batch large enough for parallel selection uses the last known extents
+or one slot for a new function. If a size crosses a boundary, the compiler
+places the fragments again using measured extents. External transfers have
 fixed widths. The high word of an error site counts declarations,
 so moving a function changes the transfer distance without changing
 the reported error or its instruction width. The second placement
@@ -1948,6 +1976,44 @@ The [native probe](../../../../bench/first-edit/arrayrecords.nupp)
 counts releases for an empty record and for all three grown arrays
 plus the record on both normal return and overflow.
 
+For a constructor with only empty word arrays, the
+[selector](../../../../src/compiler/edit/machine.nupp) combines the
+zero pushes into one allocation. The input verifier checks the layout,
+every zero and the common source location. The location checker
+requires the same owner and failure site on the combined operation.
+The encoder clears the descriptors, installs their addresses and gives
+ownership to the caller. Only the allocation can fail. On failure the
+caller sees an empty result, so neither path needs a local release.
+
+A development comparison used four columns, two appends and three
+lookups. The constructor made one allocation request instead of four.
+Growing the columns still took four more. Failing each of the five
+remaining requests preserved the status, source site and release count
+on both targets. The comparison used the new compiler sources through
+a development harness, then linked the emitted objects with the same
+timer and a checked C client built by Apple Clang 21 at `-O2` without LTO.
+
+| Target | Constructor bytes before → after | Four bodies before → after | C text bytes | ns per call before → after | C ns per call |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 832 → 204 | 2,056 → 1,428 | 1,148 | 761 → 385 | 342 |
+| x64 under Rosetta | 900 → 233 | 2,221 → 1,554 | 1,131 | 1,733 → 1,082 | 1,136 |
+
+These are medians of 30 batches of 1,000 calls after warmup, rotating
+the order within one process per target. Each batch includes one result
+write. The sizes exclude slot padding, the shared Nupp array runtime,
+the timer and system libraries. C aborts on invalid input. Nupp reports
+the failure to its caller. The comparison covers this client only.
+The pinned compiler reproduced the timed objects byte for byte for
+one call and 1,000 calls on both targets.
+
+After integrating the scanner changes through `bc374037a`, the same
+four bodies occupied 1,412 and 1,540 bytes. Repeating the experiment
+with those objects gave 251 → 131 ns against 116 ns for C on ARM64
+and 519 → 321 ns against 283 ns for C under Rosetta. All five failure
+cases still matched. The constructor improvement held in both runs.
+The Rosetta lead over C did not repeat. Even the unchanged controls
+moved substantially, so compare timings only within a run.
+
 The [capture step](../../../../bench/realmodules.nupp) translates the
 seed declarations and collection operations. Row IDs stay one-based.
 Only the subscript that reads a row subtracts one. Appending a parent
@@ -1961,12 +2027,55 @@ Truncation returns `nil`. Falling through, a bare return and an explicit
 the output word. Source callers cannot consume that word as an integer.
 Changing a result to `nil` invalidates callers that use its value.
 
+The [parser client](../../../../tests/compiler/ir/recordprocedures.nupp)
+calls the constructor, appends nodes, truncates to a saved count and
+appends again. Synchronous helpers can take a direct record followed by
+zero to four integers. A borrowed input and an owned local both pass
+the record address. The caller retains ownership, even if it discards
+the result. A scalar call with the same number of arguments has a
+different signature. The verifier checks the nominal type, the argument
+count and every staged operand.
+
+For a record containing only word arrays, a field borrow can remain
+live across a synchronous call. The verifier forbids assignments to a
+descriptor slot. The descriptor can therefore stay at the same address
+while the callee changes its length or reallocates its buffer. A call
+drops prior length facts. Both the caller and the callee read the
+current buffer through the descriptor. The [signed probe](../../../../bench/first-edit/recordprocedures.nupp)
+checks that truncating to zero traps at the original subscript and
+that retaining one element returns its value. Mixed layouts and maps
+keep the conservative borrow restriction.
+
 Discarding [`pop()`](../../../../tests/compiler/ir/arraypop.nupp)
 from a word array subtracts one from a nonzero length. An empty array
 stays empty. The pass updates the target's length range and drops facts
 that could have depended on the old length through another descriptor.
 The independent verifier replays the change. Using the removed element
 as an optional value remains open.
+
+### Parser client census
+
+The [bootstrap driver](../../../../bench/first-edit/bootstrap.nupp)
+compiled each reachable root separately and then combined the accepted
+roots. In the parser client experiment based on `bc374037a`, one of
+117 roots compiled directly and 55 compiled after the capture step.
+Seven emitted no bodies. Both top-level roots still required the seed.
+
+A serial build places callees before their callers. As soon as a body
+is selected, its size determines the next slot. A large body therefore
+does not force a second selection pass. Parallel batches still estimate
+addresses and retry if a body outgrows the estimate.
+
+| Target | Functions | Selections | Body bytes | Slot bytes | Bind | Compile |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 129 | 129 | 42,704 | 139,264 | 484 ms | 566 ms |
+| x64 | 129 | 129 | 44,965 | 141,312 | 447 ms | 550 ms |
+
+These are single observations on the MacBook Pro with one worker and
+an empty fragment cache per target. The pinned compiler ran the driver.
+The times exclude source capture, linking and launch. Compiling roots
+separately produced 141 distinct code variants per target because call
+distances can differ. Neither count estimates the final compiler size.
 
 ### Integer map storage
 
@@ -2279,9 +2388,22 @@ signature still invalidates the result.
 execution with the evaluator before and after bounds reduction. They
 exercise every truncated prefix of a complete small image, malformed
 tables, duplicate signatures and offsets at the integer limits. Signed
-programs exercise nine of these cases on both targets. The host still
-validates the directory, patches its page hashes and verifies the
-resulting signed image.
+programs exercise nine of these cases on both targets.
+
+The same module validates the development signing layout with
+big-endian reads from a borrowed span. It requires a three-entry
+directory, the exact identifier including its terminator, the expected
+page count and room for the hashes. It recognizes 4 KiB and 16 KiB pages.
+The host checks that the signature occupies the end of the image. A
+different layout still goes to the full system signer.
+
+The [driver](../../../../bench/first-edit/commandcases.nupp) also runs
+four directory probes on each target. The in-process tests change each
+checked field, try all shorter prefixes and confirm that two writes on
+one page recompute just one hash. A development run patched a real image
+on each target, verified the new signature with the system verifier and
+recovered the exact original on undo. Page assembly, hashing byte ranges
+and publishing the executable still depend on the host.
 
 ### Scanning names and numbers without patterns
 
@@ -2381,6 +2503,36 @@ after subtracting a one-call launch from a 20,000-call launch. The scan
 alone was below the resolution of this launch comparison. These probes
 include frame setup, copying and releasing the result. They measure a
 small input under concurrent build activity.
+
+### Consuming owned text and bytes
+
+The [token reader](../../../../src/compiler/edit/tokenarena.nupp)
+uses zero-based, half-open byte ranges. The seed reads the inclusive
+substring from `first + 1` through `stop`. The replacement reads
+`first` through `stop - 1`. The empty interval at byte zero needs
+a separate case because a negative end counts from the end of the
+string. An empty interval inside a multibyte character still fails.
+
+A synchronous string reader receives a validated span and up to two
+integer arguments. A local string can own the result of a slice and
+lend its bytes to another reader. The [name client](../../../../tests/compiler/ir/textkeys.nupp)
+interns the slice, then the input, then the slice again. A repeated
+key keeps its ID. The dictionary may grow while the borrowed text
+remains stable. The IR verifier checks the two operands and the
+bounds pass invalidates the dictionary length after the call.
+
+The [binary client](../../../../tests/compiler/ir/digestcases.nupp)
+holds a digest while it pads another result. Both results are immutable
+bytes. If padding fails, cleanup still drops the first result and the
+caller reports the producer's source position. The signed probes check
+the result, status, release count and failure site on each target.
+
+The name client's 22 functions occupied 9,280 bytes on ARM64 and
+10,289 bytes on x64. One fresh single-worker build per target took
+198 and 202 ms. Editing the caller selected one function in 3.1 and
+2.6 ms. Undo selected none in 1.2 ms on either target. These are
+individual workspace measurements on the MacBook Pro. They exclude
+capture, linking and execution.
 
 ### Emitting a load for the next image
 

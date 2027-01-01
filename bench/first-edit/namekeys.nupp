@@ -1,0 +1,138 @@
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.names
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+
+import tests.compiler.ir.textkeys
+
+local function client(target: native.Target): nil
+    local work = workspace.open(textkeys.CLIENT, target, 1)
+    local files = textkeys.clients()
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local built = os.monotonic()
+    local input = assert(files[textkeys.CLIENT])
+    local edited = assert(workspace.edit(work, textkeys.CLIENT, (input:gsub("100", "200", 1))))
+    local changed = os.monotonic()
+    local undo = assert(workspace.edit(work, textkeys.CLIENT, input))
+    local stop = os.monotonic()
+    assert(#edited.selected == 1 and #undo.selected == 0)
+    local size: integer = 0
+    for _, entry in ipairs(revision.entries) do
+        size += #entry.code
+    end
+    print("name client", target, #revision.entries, size, built - start, changed - built, stop - changed)
+    local probes: {macho.Probe} = {}
+
+    local function probe(text: string, first: integer, stop: integer): nil
+        probes[
+            #probes + 1
+        ] = {
+            name = textkeys.ENTRY,
+            x = 0,
+            y = 0,
+            z = first,
+            w = stop,
+            byteSpan = text,
+            mode = "finish",
+            report = true,
+            countFrees = true
+        }
+    end
+
+    probe("", 0, 0)
+    probe("abc.", 1, 3)
+    probe("é", 0, 2)
+    probe("é", 1, 1)
+    local helper = "compiler.edit.nametext.range"
+    local d = assert(undo.origins[helper])
+    local offset = assert(d.source:find("text:sub", d.first, true)) - d.first + 1
+    local site = arrayprobes.routedSite(undo, textkeys.ENTRY, helper, offset)
+    local expected = arrayprobes.record(
+        111,
+        task.DONE,
+        0,
+        1
+    ) .. arrayprobes.record(
+        2121,
+        task.DONE,
+        0,
+        2
+    ) .. arrayprobes.record(2111, task.DONE, 0, 2) .. arrayprobes.record(0, task.ASSERTION, site, 0)
+    local image = link.update(".nupp/keyclient_" .. target, undo, probes, nil)
+    link.verify(image)
+    print("name client execution", target, arrayprobes.launch(image.path, expected))
+    workspace.close(work)
+end
+
+local function run(target: native.Target): nil
+    client(target)
+    local root = "compiler.edit.names"
+    local files = realmodules.capture(root)
+    local work = workspace.open(root, target, 1)
+    local start = os.monotonic()
+    local r = assert(workspace.refresh(work, files))
+    local built = os.monotonic()
+    local code = assert(files[root])
+    local edit, changes = code:gsub("return 0", "return -1")
+    assert(changes == 1)
+    local delta = assert(workspace.edit(work, root, edit))
+    local patched = os.monotonic()
+    local undo = assert(workspace.edit(work, root, code))
+    local stop = os.monotonic()
+    print(
+        "compiled",
+        target,
+        built - start,
+        patched - built,
+        stop - patched,
+        table.concat(delta.checked, ","),
+        #undo.checked
+    )
+    assert(table.concat(delta.checked, ",") == root .. ".intern" and #undo.checked == 0)
+    for _, entry in ipairs(r.entries) do
+        print(entry.name, #entry.code)
+    end
+    local pool = names.new()
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function check(key: string, id: integer): nil
+        local snapshot: {integer} = {}
+        for i, word in ipairs(pool) do
+            snapshot[i] = word
+        end
+        probes[
+            #probes + 1
+        ] = {name = root .. ".intern", x = 0, y = 0, byteSpan = key, ys = snapshot, mode = "finish", report = true}
+        assert(names.intern(key, pool) == id)
+        expected = expected .. arrayprobes.record(id, task.DONE, 0)
+    end
+
+    -- Each native entry has one KiB for its argument setup and code.
+    -- A populated descriptor alone can consume most of that slot.
+    local function launch(): nil
+        local image = link.update(".nupp/names_" .. target, undo, probes, nil)
+        link.verify(image)
+        print("passed", target, #probes, arrayprobes.launch(image.path, expected))
+        probes, expected = {}, ""
+    end
+
+    check("", 1)
+    check("a", 2)
+    check("i", 3)
+    launch()
+    assert(names.intern("🌍🌍", pool) == 4)
+    check("a\0", 5)
+    launch()
+    check("🌍🌍", 4)
+    launch()
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

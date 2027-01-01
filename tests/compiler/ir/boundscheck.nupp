@@ -293,10 +293,11 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local n = assert(g.arrays)[owner]
             setRange(s, -owner, n, n)
         end
-    elseif k == flow.DECODE then
+    elseif k == flow.DECODE or k == flow.SPAN_WRITE then
         invalidate(s, y, false, false)
         setRange(s, -y, 0, maxLength(g, y))
     elseif k == flow.ARRAY_PRODUCER
+        or flow.spanProducer(k)
         or k == flow.RESULT_CALL
         or k == flow.MANAGED_CALL
         or k == flow.WORD_PRODUCER
@@ -308,7 +309,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local second = k == flow.WORD_PRODUCER
             local alias = (params[x] or second and params[y]) and params[owner] and not (g.byteSpan and owner == 1)
             if owner == result
-                or k ~= flow.RESULT_CALL and k ~= flow.MANAGED_CALL and (owner == x or second and owner == y or alias)
+                or (k == flow.ARRAY_PRODUCER or flow.wordProducer(k)) and (owner == x or second and owner == y or alias)
             then
                 invalidate(s, owner, false, false)
                 setRange(s, -owner, 0, maxLength(g, owner))
@@ -330,7 +331,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
         or k == flow.WORD_PAIR_CALL
         or k == flow.RECORD_CALL
         or k == flow.OWNED_RECORD_CALL
-        or k == flow.SCALAR_CALL and b.numbers[at] == 5
+        or k == flow.SCALAR_CALL and b.types[op.x + 1] == ir.RECORD
         or k == flow.BYTE_CALL
         or k == flow.BUFFER_CALL
         or k == flow.WORD_TEST
@@ -402,21 +403,28 @@ export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Sign
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
         elseif op.kind == flow.RECORD_CALL or op.kind == flow.OWNED_RECORD_CALL then
-            leaves[b.names[at]] = control.RECORD_CALL
+            leaves[b.names[at]] = op.kind == flow.OWNED_RECORD_CALL
+                and b.numbers[at] > 0
+                and control.recordHelper(b.numbers[at])
+                or control.RECORD_CALL
         elseif op.kind == flow.WORD_PAIR_CALL then
             leaves[b.names[at]] = b.numbers[at] == 3 and control.WORD_PAIR_THREE or control.WORD_PAIR_FOUR
         elseif op.kind == flow.SCALAR_CALL then
-            leaves[b.names[at]] = b.numbers[at] == 5 and control.WIDE_RECORD_CALL or b.numbers[at]
+            leaves[b.names[at]] = b.types[op.x + 1] == ir.RECORD and control.recordHelper(b.numbers[at])
+                or b.numbers[at]
         elseif op.kind == flow.WORD_PRODUCER or op.kind == flow.FORWARD_WORDS then
             leaves[b.names[at]] = control.WORD_PRODUCER
         elseif op.kind == flow.WORD_UPDATE or op.kind == flow.FORWARD_UPDATE then
             leaves[b.names[at]] = control.WORD_UPDATE
-        elseif op.kind == flow.ARRAY_PRODUCER or op.kind == flow.RESULT_CALL then
+        elseif op.kind == flow.ARRAY_PRODUCER or flow.spanProducer(op.kind) or op.kind == flow.RESULT_CALL then
             leaves[b.names[at]] = assert(assert(signatures)[b.names[at]])
         elseif op.kind == flow.FORWARD_BYTES then
             leaves[b.names[at]] = control.OPTIONAL_BYTES
+        elseif op.kind == flow.SPAN_WRITE then
+            leaves[b.names[at]] = control.SPAN_WRITE
         elseif op.kind == flow.DECODE then
-            leaves[b.names[at]] = control.DECODE
+            leaves[b.names[at]] = g.byteArrays and g.byteArrays[op.y] and control.DECODE
+                or control.WORD_DESTINATION_PAIR
         elseif op.kind == flow.WORD_TEST then
             leaves[b.names[at]] = control.WORD_TEST
         elseif op.kind == flow.SET_TEST then

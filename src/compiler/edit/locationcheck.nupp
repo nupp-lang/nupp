@@ -136,7 +136,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
     local fieldIndex: integer, lastRecordUse = 0, 0
     if owned > 0 or g.byteSpan or f.facts.calls then
         for at, op in ipairs(g.body.operations) do
-            if machine.stagedCall(op.kind) or op.kind == flow.RECORD_CALL then
+            if machine.stagedCall(op.kind) or op.kind == flow.RECORD_CALL or op.kind == flow.SPAN_WRITE then
                 checkedCalls[op.result] = at
             elseif machine.ownedField(op.kind) then
                 fields[#fields + 1] = at
@@ -199,6 +199,13 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
         assert(#p.blocks[i] == #block)
         local sourceBlock = g.body.blocks[i]
         local last = sourceBlock.first + sourceBlock.count
+        local constructor = g.managedResult
+        local list: integer = 0
+        if constructor and constructor.child == 0 then
+            -- LIST, one push per word, LENGTH and RETURN become four instructions.
+            list = last - assert(g.recordSize) * (1 + arrayabi.WORDS) - 2
+            assert(#block == 4 and block[2].kind == machine.EMPTY_COLUMNS)
+        end
         local terminator = g.body.operations[last]
         if terminator.kind == flow.DIGEST
             or terminator.kind == flow.FORWARD_BYTES
@@ -213,10 +220,14 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             if ins.x >= 0 then
                 assert(register(p, s.left) and state[s.left] == ins.x, "wrong left operand")
             end
-            if g.managedResult then
+            if ins.kind == machine.EMPTY_COLUMNS then
+                assert(list > 0 and j == 2)
+                assert(ins.owner == g.resultOwner and ins.x == -1 and ins.y == -1 and ins.result == -1)
+                assert(ins.site == flow.site(g.body, list + 1) and not ins.immediate and s.left == 0 and s.right == 0)
+            elseif constructor then
                 -- This constructor has one straight-line suffix after
                 -- shared constants. Preserve the exact typed push order.
-                local at = last - #block + j
+                local at = j == 1 and list > 0 and list or last - #block + j
                 local op = g.body.operations[at]
                 assert(i == 1 and ins.kind == op.kind)
                 if ins.kind ~= ir.RETURN then
@@ -353,7 +364,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     lastRecordUse = at
                     assert(ins.owner <= allocated and growing[ins.owner] and not params[ins.owner])
                     assert(not results[ins.owner] and assert(records[ins.owner]) == assert(g.recordInputs)[ins.name])
-                    assert(ins.arity == g.body.numbers[at] and (ins.arity == 0 or ins.arity == 5))
+                    assert(ins.arity == g.body.numbers[at] and (ins.arity == 0 or ins.arity == staged + 2))
                 elseif ins.kind == flow.WORD_PAIR_CALL then
                     assert(staged > 0 and ins.owner == op.x and ins.x == -1 and s.left == 0)
                     assert(ins.y >= 0 and g.body.types[ins.y + 1] == ir.I64)
@@ -379,7 +390,8 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 else
                     assert(ins.arity == staged + 2 and ins.arity == g.body.numbers[at])
                     assert(scalar(g, ins.y) and s.right == B)
-                    if staged == 3 then
+                    local record = ownedCall or ins.kind == flow.SCALAR_CALL and g.body.types[ins.x + 1] == ir.RECORD
+                    if record then
                         assert(g.body.types[ins.y + 1] == ir.I64 and assert(g.callMasks)[ins.name] == 0)
                         if not ownedCall then
                             assert(ins.kind == flow.SCALAR_CALL and ins.x >= 0 and ins.x < g.body.arity)
@@ -392,7 +404,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         local input = g.body.operations[at - offset]
                         local selected = block[j - offset]
                         assert(input.kind == flow.CALL_INPUT and input.x == selected.x and input.y == selected.argument)
-                        if ins.kind == flow.WORD_PAIR_CALL or staged == 3 then
+                        if ins.kind == flow.WORD_PAIR_CALL or record then
                             assert(g.body.types[input.x + 1] == ir.I64)
                         end
                     end
@@ -402,7 +414,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 assert(staged == 0, "interrupted scalar call setup")
             end
             if ins.kind == machine.RANGE_OFFSET then
-                assert(j < #block and block[j + 1].kind == flow.SCAN_RANGE)
+                assert(j < #block and (block[j + 1].kind == flow.SCAN_RANGE or block[j + 1].kind == flow.TEXT_RANGE))
                 assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
                 assert(ins.owner == 0 and ins.immediate == nil)
             elseif ins.kind == flow.PAIR_CALL or ins.kind == flow.RESULT_CALL then
@@ -428,10 +440,16 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             if machine.resultCall(ins.kind) then
                 local owner = ins.owner
                 assert(arrays[owner] == 0 and growing[owner] and not params[owner])
-                assert(j > 1 and block[j - 1].kind == flow.LIST and block[j - 1].owner == owner)
+                local range = ins.kind == flow.TEXT_RANGE
+                local list = j - (range and 2 or 1)
+                assert(list > 0 and block[list].kind == flow.LIST and block[list].owner == owner)
                 local at = assert(results[owner], "unexpected array result owner")
                 local op = g.body.operations[at]
                 local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.x
+                if range then
+                    assert(g.textReader and input == 1 and block[j - 1].kind == machine.RANGE_OFFSET)
+                    input = block[j - 1].x
+                end
                 assert(
                     op.kind == ins.kind and op.x == input and op.result == ins.result and ins.name == g.body.names[at]
                 )
@@ -446,7 +464,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 end
                 if ins.kind == flow.WORD_PRODUCER then
                     assert(ins.thirdOwner == op.y)
-                elseif ins.kind == flow.WORD_UPDATE or ins.kind == flow.MANAGED_CALL then
+                elseif flow.spanProducer(ins.kind) or ins.kind == flow.WORD_UPDATE or ins.kind == flow.MANAGED_CALL then
                     assert(ins.x == op.y)
                 end
                 local paired = g.body.operations[at + 1].kind == flow.UNPACK
@@ -500,7 +518,9 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         local output = assert(ins.secondOwner)
                         assert(output > 1 and output <= allocated and (params[output] or growing[output]))
                         local immutable = g.immutable
-                        assert(assert(g.byteArrays)[output] and not (immutable and immutable[output]))
+                        -- The verified call fixes the element width. The
+                        -- selected instruction must use that same owner.
+                        assert(not (immutable and immutable[output]))
                         assert(j < #block and block[j + 1].kind == flow.PRESENCE)
                         local flag = block[j + 1].result
                         local at = assert(spanPairs[flag], "unexpected decoder call")
@@ -526,7 +546,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     else
                         assert(j < #block and ins.scanOptional == (block[j + 1].kind == flow.PRESENCE))
                     end
-                elseif not machine.stagedCall(ins.kind) then
+                elseif not flow.spanProducer(ins.kind) and not machine.stagedCall(ins.kind) then
                     assert(ins.y == -1 and s.right == 0)
                 end
                 if ins.kind == flow.DIGEST
@@ -568,6 +588,32 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     else
                         assert(ins.x >= 0 and ins.x == op.y and g.body.types[ins.x + 1] == ir.I64)
                     end
+                elseif ins.kind == flow.SPAN_WRITE then
+                    local at = assert(checkedCalls[ins.result], "unexpected span writer")
+                    checkedCalls[ins.result] = nil
+                    local op = g.body.operations[at]
+                    assert(op.kind == ins.kind and ins.name == g.body.names[at] and ins.owner == g.body.numbers[at])
+                    assert(ins.x == op.x and ins.secondOwner == op.y and not g.waits and g.byteSpan)
+                    assert(op.y > 1 and op.y <= allocated and (params[op.y] or growing[op.y]))
+                    assert(not (g.byteArrays and g.byteArrays[op.y]) and not records[op.y])
+                    if ins.owner == 1 then
+                        assert(ins.x == 1 and params[1] == 1 and s.left ~= 0)
+                    else
+                        assert(
+                            ins.x == -1 and s.left == 0 and assert(g.immutable)[ins.owner] and not results[ins.owner]
+                        )
+                    end
+                elseif flow.spanProducer(ins.kind) then
+                    local input = assert(ins.secondOwner)
+                    assert(g.byteSpan and not g.waits and input >= 1 and input < ins.owner)
+                    assert(assert(g.byteArrays)[ins.owner] and assert(g.immutable)[ins.owner] and ins.immediate == nil)
+                    if input == 1 then
+                        assert(params[1] == 1 and ins.y == 1 and s.right ~= 0)
+                    else
+                        assert(assert(g.immutable)[input] and growing[input] and not results[input])
+                        assert(ins.y == -1 and s.right == 0)
+                    end
+                    assert(ins.x >= 0 or ins.x == -1 and s.left == 0)
                 elseif machine.arrayProducer(ins.kind) then
                     local input = assert(ins.secondOwner)
                     assert(not g.waits and not g.span and ins.immediate == nil)

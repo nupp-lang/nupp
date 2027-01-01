@@ -69,6 +69,14 @@ Each timed launch makes one million calls. See the
 
 ## One-buffer edits
 
+Run `./bin/nupp run bench/first-edit/lexedits.nupp` to edit a comparison
+in the real scanner. The `parse` row gives source bytes, token count,
+reused rows and median milliseconds for a clean parse and an edit over
+nine alternating pairs. The `compile` rows give the target, function
+count, emitted bytes and elapsed milliseconds for a fresh build, an edit
+and undo. The driver checks the token columns and native fragments
+against a clean build. It excludes linking and launch.
+
 [The scaling driver](scaling.nupp) changes one private function with 1,
 32 or 128 unrelated modules reachable from the root. It compares
 `workspace.edit` and a full `workspace.refresh` against a clean build on
@@ -191,6 +199,8 @@ substituting the driver name for `NAME`.
 
 | Driver | What the executable checks |
 | --- | --- |
+| [namekeys](namekeys.nupp) | Intern full names and token slices across collisions, growth, invalid UTF-8 boundaries and private edits |
+| [recordprocedures](recordprocedures.nupp) | Append and truncate parser rows, reuse terminal tokens, trap on a stale index and release all storage |
 | [arrayrecords](arrayrecords.nupp) | Empty array fields, growth through a borrow and cleanup after overflow |
 | [recordresults](recordresults.nupp) | Record construction, nominal type and field order |
 | [commandcases](commandcases.nupp) | Mach-O load commands, absolute signature ranges and malformed input |
@@ -255,8 +265,13 @@ as a root, first verbatim and then after capture-time migration. The
 asserted one-based byte reads to zero-based span accesses. The `frontier` rows
 give each blocked module's first parse error, even when its importer
 fails earlier. The summary separates roots with no emitted functions
-and counts a shared function variant only once. A successful encoder
-run alone cannot establish self-hosting.
+and counts a shared function variant only once. Each `combined` row
+imports every successful root from the workspace and linker closure
+into a single program. It counts emitted functions, selections,
+code bytes and padded slot bytes in that common layout. The two times
+cover binding and single-worker compilation from in-memory sources.
+Neither includes linking or execution. The synthetic importer cannot
+stand in for the compiler driver.
 
 ## Borrowed calls and resume slots
 

@@ -1,6 +1,7 @@
 -- Resolve constants once, keeping exact values through private bindings.
 import compiler.edit.digitspan
 import compiler.edit.arithmetic
+import compiler.edit.bitwise
 import compiler.edit.exact
 import compiler.edit.layouts
 import compiler.edit.literals
@@ -106,7 +107,7 @@ local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope
     local values: {string} = {}
     for _, t in ipairs(code) do
         local kind = arithmetic.classify(t.text)
-        if kind == nil then
+        if not kind and not bitwise.classify(t.text) then
             local value = constantValue(text, t, names)
             if not value then
                 tokens.reject(text, t.at, "expected an integer constant, got " .. t.text)
@@ -115,9 +116,13 @@ local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope
         else
             local index = #values - 1
             local x, y = values[index], values[index + 1]
-            local a, b = literals.integer(x), literals.integer(y)
-            local result = a and b and task.compute(kind, a, b)
-            values[index] = result and tostring(result) or exact.compute(text, t, x, y)
+            if kind then
+                local a, b = literals.integer(x), literals.integer(y)
+                local result = a and b and task.compute(kind, a, b)
+                values[index] = result and tostring(result) or exact.compute(text, t, x, y)
+            else
+                values[index] = exact.bits(text, t, x, y)
+            end
             table.remove(values)
         end
     end

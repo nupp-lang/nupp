@@ -444,9 +444,9 @@ end
 local function checkArraySignature(d: source.Declaration): nil
     local arrays, bytes = d.arrayMask or 0, d.byteMask or 0
     if d.byteSpan then
-        local destination = #d.parameters >= 2 and arrays == 3 and bytes == 2
+        local destination = #d.parameters >= 2 and arrays == 3
         if (arrays ~= 1 and not destination) or d.parameterTypes or d.resultType then
-            tokens.reject(d.source, d.first, "expected a byte span with scalar arguments or a byte array destination")
+            tokens.reject(d.source, d.first, "expected a byte span with scalar arguments or an array destination")
         end
     end
     if bytes ~= 0 then

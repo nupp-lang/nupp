@@ -53,10 +53,13 @@ export type ScanMiss = {
     at: integer
 }
 export type Action = {
+    iterator: tokens.Token?,
+    arrayIteration: boolean?,
     assertionMessage: string?,
     structItems: {tokens.StructItem}?,
     scan: boolean?,
     decode: boolean?,
+    wordDestination: boolean?,
     scanMiss: ScanMiss?,
     byteCall: boolean?,
     wordPair: boolean?,
@@ -70,6 +73,7 @@ export type Action = {
     byteView: boolean?,
     byteArray: boolean?,
     immutable: boolean?,
+    stringResult: boolean?,
     arrayType: tokens.Token?,
     unpack: tokens.Token?,
     second: tokens.Token?,
@@ -89,7 +93,7 @@ local type Layouts = {[string]: typesyntax.Layout}
 const structuredOperand = infix.structuredOperand
 const expression = infix.expression
 const returnValues = infix.returnValues
-const element = infix.element
+const arrayElement = infix.element
 const comparison = infix.comparison
 const startsDecision = infix.startsDecision
 const MAX_GUARD_TERMS = 32
@@ -209,7 +213,7 @@ local function callArguments(c: Cursor, action: Action): nil
             if action.unpack then
                 local output = action.args[2]
                 if not arrayName(output) or output.left.index or output.left.widenByte then
-                    reject(c.source, output.left.at, "expected an Array<u8> destination name")
+                    reject(c.source, output.left.at, "expected an array destination name")
                 end
                 action.decode = true
             end
@@ -343,7 +347,8 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                 c.localMaps = true
                 return {kind = "localMap", key = key, fields = {}, args = {}}
             end
-            local immutable = take(c, "bytes")
+            local stringResult = take(c, "string")
+            local immutable = stringResult or take(c, "bytes")
             if immutable then
                 byteArray = true
             elseif c.token.text == "Array" then
@@ -354,11 +359,15 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             expect(c, "=")
             if take(c, "{") then
                 if immutable then
-                    reject(c.source, key.at, "expected a bytes producer call")
+                    reject(
+                        c.source,
+                        key.at,
+                        stringResult and "expected a string producer call" or "expected a bytes producer call"
+                    )
                 end
                 if not take(c, "}") then
                     repeat
-                        args[#args + 1] = element(c)
+                        args[#args + 1] = arrayElement(c)
                     until not take(c, ",")
                     expect(c, "}")
                 end
@@ -374,11 +383,19 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                         args[1] = expression(c)
                         if take(c, ",") then
                             args[2] = expression(c)
+                            if stringResult and take(c, ",") then
+                                args[3] = expression(c)
+                            end
                         end
                         expect(c, ")")
                     end
-                    if immutable and #args ~= 1 then
-                        reject(c.source, callee.at, "expected a bytes producer with one Array<u8> argument")
+                    if immutable and #args == 0 then
+                        reject(
+                            c.source,
+                            callee.at,
+                            stringResult and "expected a string producer argument"
+                            or "expected a bytes producer argument"
+                        )
                     end
                     return {
                         kind = "arrayCall",
@@ -388,11 +405,16 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                         callee = callee,
                         byteArray = byteArray,
                         immutable = immutable or nil,
+                        stringResult = stringResult or nil,
                         arrayType = arrayType
                     }
                 end
                 if immutable then
-                    reject(c.source, callee.at, "expected a bytes producer call")
+                    reject(
+                        c.source,
+                        callee.at,
+                        stringResult and "expected a string producer call" or "expected a bytes producer call"
+                    )
                 elseif qualified then
                     reject(c.source, callee.at, "expected an array initializer")
                 end
@@ -441,14 +463,17 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         kind, methodAt = method.text, method.at
         expect(c, "(")
         if kind == "push" then
-            args[1] = element(c)
+            args[1] = arrayElement(c)
         end
         expect(c, ")")
     elseif take(c, "(") then
-        local argument = expression(c)
+        local inputs: {Expression} = {expression(c)}
+        while #inputs < 5 and take(c, ",") do
+            inputs[#inputs + 1] = expression(c)
+        end
         expect(c, ")")
 
-        return {kind = "call", key = key, callee = key, fields = {}, args = {argument}}
+        return {kind = "call", key = key, callee = key, fields = {}, args = inputs}
     elseif c.token.text == "+=" or c.token.text == "-=" then
         local op = advance(c)
         if key.index or not nameguards.start(key.text) then
@@ -462,7 +487,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             local flag = advance(c)
             args[1] = {left = flag, right = flag, op = ""}
         else
-            args[1] = key.index and element(c) or expression(c)
+            args[1] = key.index and arrayElement(c) or expression(c)
         end
     end
 
@@ -499,6 +524,67 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
     end
 
     return result
+end
+
+-- Evaluate the extent once. A private induction value stays separate
+-- from the per-iteration names, including when a body assigns to one.
+local function iteration(c: Cursor, actions: {Action}): (Region, Action)
+    local header = advance(c)
+    local index = name(c)
+    local element = take(c, ",") and name(c) or nil
+    expect(c, "in")
+    local input = name(c)
+    local at = header.at
+    local suffix = tostring(#actions)
+    local limit: tokens.Token = {text = "$limit" .. suffix, at = at, internal = true}
+    local counter: tokens.Token = {text = "$counter" .. suffix, at = at, internal = true}
+
+    local function bind(key: tokens.Token, value: tokens.Token): nil
+        local expr: Expression = {left = value, right = value, op = ""}
+        actions[#actions + 1] = {kind = "bind", key = key, scalar = true, fields = {}, args = {expr}}
+    end
+
+    if element then
+        if element.text == index.text and index.text ~= "_" then
+            reject(c.source, element.at, "duplicate iteration variable")
+        end
+        bind(limit, {text = "#" .. input.text, at = input.at})
+    else
+        if input.text ~= "range" then
+            reject(c.source, input.at, "expected range(n) or an index and element")
+        end
+        expect(c, "(")
+        local bound = infix.expression(c)
+        expect(c, ")")
+        actions[#actions + 1] = {kind = "bind", key = limit, scalar = true, fields = {}, args = {bound}}
+    end
+    expect(c, "do")
+    bind(counter, {text = "0", at = at})
+    local test: Expression = {left = counter, right = limit, op = "<", operatorAt = at}
+    local loop: Region = {test = test, alternate = 0, finish = 0}
+    actions[
+        #actions + 1
+    ] = {
+        kind = "while",
+        key = header,
+        fields = {},
+        args = {},
+        region = loop,
+        iterator = input,
+        arrayIteration = element ~= nil
+    }
+    if index.text ~= "_" then
+        bind(index, counter)
+    end
+    if element and element.text ~= "_" then
+        local path = input.text
+        local left: tokens.IndexOperand = {text = counter.text, at = at}
+        bind(element, {text = path, at = input.at, internal = true, bracket = at, index = {path = path, left = left}})
+    end
+    local one: tokens.Token = {text = "1", at = at}
+    local step: Expression = {left = counter, right = one, op = "+", operatorAt = at}
+
+    return loop, {kind = "write", key = counter, fields = {}, args = {step}}
 end
 
 export function sequence(
@@ -573,7 +659,19 @@ export function sequence(
             end
             return true, true
         end
-        if kind == "while" or kind == "if" then
+        if kind == "for" then
+            if depth >= 16 then
+                reject(c.source, token.at, "control nesting exceeds 16")
+            end
+            local loop, step = iteration(c, actions)
+            local _, exits = sequence(c, layouts, inputs, actions, depth + 1, booleanResult)
+            expect(c, "end")
+            if not exits then
+                actions[#actions + 1] = step
+            end
+            loop.finish, loop.alternate = #actions + 1, #actions + 1
+            structured = true
+        elseif kind == "while" or kind == "if" then
             -- An elseif opens a nested false arm but shares the final end.
             local chain: {Region} = {}
             local complete = kind == "if"

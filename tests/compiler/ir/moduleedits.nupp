@@ -5,6 +5,23 @@ import compiler.edit.workspace
 
 local M = {}
 
+function M.declaredSignature(): nil
+    local head = [[export type Left = i64
+export type Right = i64
+export function size(x: Left): i64 ]]
+    local text = head .. "return x end"
+    local work = workspace.open("reader", "arm64", 1)
+    assert(workspace.refresh(work, {reader = text}))
+    local body = modules.prepareEdit("reader", head .. "-- body only\nreturn 1 end", work.units)
+    assert(#assert(body.changes) == 1)
+    -- Equal machine widths do not make different declared types the same signature.
+    for _, change in ipairs({"x: Right", "x: i64"}) do
+        local source = text:gsub("x: Left", change)
+        assert(not modules.prepareEdit("reader", source, work.units).changes)
+    end
+    workspace.close(work)
+end
+
 function M.reuseAndEviction(): nil
     local files: modules.Sources = {
         app = [[import left

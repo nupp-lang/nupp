@@ -47,10 +47,16 @@ export function lower(
     local constants: {integer}, offsets: {integer} = {}, {}
     local at = d.first
 
+    local textOwners: {[integer]: boolean} = {}
+    if d.textReader then
+        textOwners[1] = true
+    end
     local producers: producerlower.Context = {
+        textOwners = textOwners,
         source = d.source,
         span = d.span,
         byteSpan = d.byteSpan,
+        textReader = d.textReader,
         byteArrays = byteArrays,
         immutable = immutable,
         borrowed = borrowed,
@@ -79,6 +85,7 @@ export function lower(
 
     local operandContext: sourceoperands.Context = {
         body = b,
+        textOwners = textOwners,
         text = d.source,
         byteSpan = d.byteSpan,
         recordFields = recordFields,
@@ -179,6 +186,9 @@ export function lower(
                 byteArrays[owner] = true
             end
             sourceoperands.arrayOp(operandContext, flow.LIST, owner, -1, -1, at)
+            if a.stringResult then
+                textOwners[owner] = true
+            end
             if frozen then
                 immutable[owner] = true
             end
@@ -238,7 +248,65 @@ export function lower(
                 local predicate = flip and (name == "lt" and "ge" or "ne") or name
                 emit(flow.ASSERT, x, y, predicate, at, -1)
             end
+        elseif a.recordCall or callee and leaves and control.takesRecord(leaves[callee.text]) then
+            local e = a.args[1]
+            local target = assert(callee)
+            local wide = #a.args > 1
+            local signature = control.recordHelper(#a.args)
+            if (kind ~= "bind" and kind ~= "call")
+                or a.unpack
+                or e.op ~= ""
+                or e.left.index
+                or e.left.infix
+                or e.left.widenByte
+                or bound(s, target.text)
+                or leaves and leaves[target.text] ~= signature
+            then
+                tokens.reject(
+                    d.source,
+                    target.at,
+                    "expected a synchronous borrowed record helper matching the arguments"
+                )
+            end
+            local expected = recordInputs and recordInputs[target.text]
+            local result: integer
+            local owner: integer? = nil
+            if a.ownedRecordCall then
+                owner = ownedLocals[e.left.text]
+                local owned = g.ownedRecords
+                if not owner or not expected or not owned or owned[owner] ~= expected then
+                    tokens.reject(d.source, e.left.at, "owned record argument has the wrong nominal type")
+                end
+                recordlower.register(g, target.text, expected)
+            end
+            if wide then
+                local record = owner or recordlower.input(g, d, target, e.left, expected, true)
+                result = widecall.lower(
+                    g,
+                    d.source,
+                    constants,
+                    a,
+                    #a.args,
+                    masks,
+                    readBoolean,
+                    function(arg: infix.Expression): integer
+                        return sourceoperands.evaluate(operandContext, at, s, arg)
+                    end,
+                    record
+                )
+            elseif owner then
+                result = call(s, target, owner, flow.OWNED_RECORD_CALL, -1)
+                b.numbers[#b.operations] = 0
+            else
+                result = recordlower.call(g, d, #constants, target, e.left, expected)
+            end
+            if kind == "bind" then
+                s.order[#s.order + 1], s.values[key] = key, result
+            end
         elseif kind == "call" then
+            if #a.args ~= 1 then
+                tokens.reject(d.source, a.key.at, "expected a record receiver for a multi-argument procedure")
+            end
             call(s, assert(a.callee), sourceoperands.evaluate(operandContext, at, s, a.args[1]))
         elseif kind == "bind" or kind == "alias" then
             local e, callee = a.args[1], a.callee
@@ -292,62 +360,6 @@ export function lower(
                 end
                 s.order[#s.order + 1], s.values[key] = key, first
                 s.order[#s.order + 1], s.values[extra.text] = extra.text, second
-            elseif a.recordCall
-                or callee
-                and leaves
-                and (leaves[callee.text] == control.RECORD_CALL or leaves[callee.text] == control.WIDE_RECORD_CALL)
-            then
-                local target = assert(callee)
-                local wide = #a.args == 5
-                local signature = wide and control.WIDE_RECORD_CALL or control.RECORD_CALL
-                if kind ~= "bind"
-                    or not wide and #a.args ~= 1
-                    or e.op ~= ""
-                    or e.left.index
-                    or e.left.infix
-                    or e.left.widenByte
-                    or bound(s, target.text)
-                    or leaves and leaves[target.text] ~= signature
-                then
-                    tokens.reject(
-                        d.source,
-                        target.at,
-                        "expected a synchronous borrowed record helper matching the arguments"
-                    )
-                end
-                local expected = recordInputs and recordInputs[target.text]
-                local result: integer
-                local owner: integer? = nil
-                if a.ownedRecordCall then
-                    owner = ownedLocals[e.left.text]
-                    local owned = g.ownedRecords
-                    if not owner or not expected or not owned or owned[owner] ~= expected then
-                        tokens.reject(d.source, e.left.at, "owned record argument has the wrong nominal type")
-                    end
-                    recordlower.register(g, target.text, expected)
-                end
-                if wide then
-                    local record = owner or recordlower.input(g, d, target, e.left, expected, true)
-                    result = widecall.lower(
-                        g,
-                        d.source,
-                        constants,
-                        a,
-                        5,
-                        masks,
-                        readBoolean,
-                        function(arg: infix.Expression): integer
-                            return sourceoperands.evaluate(operandContext, at, s, arg)
-                        end,
-                        record
-                    )
-                elseif owner then
-                    result = call(s, target, owner, flow.OWNED_RECORD_CALL, -1)
-                    b.numbers[#b.operations] = 0
-                else
-                    result = recordlower.call(g, d, #constants, target, e.left, expected)
-                end
-                s.order[#s.order + 1], s.values[key] = key, result
             elseif a.byteCall then
                 local target = assert(callee)
                 local arity = leaves and leaves[target.text]
@@ -363,42 +375,15 @@ export function lower(
                     s.order[#s.order + 1], s.values[key] = key, result
                     return
                 end
-                if #a.args ~= 2 or arity and arity ~= control.BYTE_CALL and arity ~= control.BUFFER_CALL then
-                    tokens.reject(d.source, target.at, "expected a scalar frame or byte writer matching the arguments")
-                end
-                if e.left.index or e.left.widenByte or not statements.arrayName(e) then
-                    tokens.reject(d.source, e.left.at, "expected a mutable Array<u8> argument")
-                end
-                local owner = sourceoperands.array(operandContext, s, e.left.text, e.left.at)
-                if not byteArrays[owner] or immutable[owner] then
-                    tokens.reject(d.source, e.left.at, "expected a mutable Array<u8> argument")
-                end
-                local second = a.args[2]
-                local fields: integer? = nil
-                if not second.left.index and not second.left.widenByte then
-                    local name = statements.arrayName(second)
-                    if name then
-                        fields = s.arrays[name]
-                    end
-                end
-                if leaves and (leaves[target.text] == control.BUFFER_CALL) ~= (fields ~= nil) then
-                    local expected = fields and "i64" or "Array<i64>"
-                    tokens.reject(d.source, second.left.at, "expected " .. expected .. " as the second argument")
-                end
-                if fields then
-                    if byteArrays[fields] or d.byteSpan and fields == 1 then
-                        tokens.reject(d.source, second.left.at, "expected an Array<i64> argument")
-                    end
-                    if not borrowed[fields] then
-                        growing[fields] = true
-                    end
-                end
-                local argument = fields or sourceoperands.evaluate(operandContext, at, s, second)
-                local result = call(s, target, argument, fields and flow.BUFFER_CALL or flow.BYTE_CALL)
+                local owner, kind, argument = producerlower.writer(producers, s.arrays, a, function(
+                    arg: infix.Expression
+                ): integer
+                    return sourceoperands.evaluate(operandContext, at, s, arg)
+                end)
+                local span = kind == flow.SPAN_WRITE
+                local input = span and (owner == 1 and 1 or -1) or argument
+                local result = call(s, target, input, kind, span and argument or nil)
                 b.numbers[#b.operations] = owner
-                if borrowed[owner] == nil then
-                    growing[owner] = true
-                end
                 s.order[#s.order + 1], s.values[key] = key, result
             elseif a.span or a.byteView then
                 local target = assert(callee)
@@ -621,8 +606,11 @@ export function lower(
         if a.decode then
             local target = a.args[2].left
             destination = sourceoperands.array(operandContext, s, target.text, target.at)
-            if not byteArrays[destination] or immutable[destination] then
-                tokens.reject(d.source, target.at, "expected a mutable Array<u8> decoder destination")
+            if destination == 1
+                or immutable[destination]
+                or (byteArrays[destination] == true) == (a.wordDestination == true)
+            then
+                tokens.reject(d.source, target.at, "expected a mutable array matching the destination element type")
             end
             if not borrowed[destination] then
                 growing[destination] = true

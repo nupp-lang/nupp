@@ -46,6 +46,22 @@ export function run(target: native.Target): nil
         launch()
     end
 
+    for _, sample in ipairs(commandcases.directories()) do
+        probes[
+            1
+        ] = {
+            name = commandcases.PAGE,
+            x = 0,
+            y = 0,
+            z = sample.offset,
+            byteSpan = sample.data,
+            mode = "finish",
+            report = true
+        }
+        expected = arrayprobes.record(sample.size, task.DONE, 0)
+        launch()
+    end
+
     local invalid: {
         macho.Probe
     } = {

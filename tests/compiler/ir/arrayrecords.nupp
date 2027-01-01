@@ -1,6 +1,12 @@
 -- One owned allocation contains the record and its empty array descriptors.
 -- A borrow can grow the arrays independently. Dropping the owner frees each.
+import compiler.edit.allocation
 import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.native
 import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.workspace
@@ -48,6 +54,23 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
+local function allocationSite(g: control.Graph, leaves: ir.Signatures, target: native.Target): nil
+    local f = machine.select(g, target, control.verify(g, leaves))
+    local block = f.blocks[1]
+    local ins = block[2]
+    assert(#block == 4 and block[1].kind == flow.LIST and ins.kind == machine.EMPTY_COLUMNS)
+    assert(ins.site == flow.site(g.body, 3))
+    local plan = allocation.allocate(f)
+    locationcheck.check(f, plan)
+    ins.site += 1
+    assert(not pcall(locationcheck.check, f, plan))
+    ins.site -= 1
+    ins.owner = 0
+    assert(not pcall(locationcheck.check, f, plan))
+    ins.owner = 1
+    locationcheck.check(f, plan)
+end
+
 export function adoption(): nil
     local source = sources()
     local work = workspace.open(ROOT, "arm64", 1)
@@ -61,6 +84,12 @@ export function adoption(): nil
         local result, site = evaluator.evaluate(caller, x, 0, unexpected, nil, graphs)
         assert(site == 0 and result == 567 + x)
     end
+    allocationSite(producer, leaves, "arm64")
+    allocationSite(producer, leaves, "x86_64")
+    local positions = producer.body.positions
+    positions[4] += 1
+    assert(not pcall(control.verify, producer, leaves))
+    positions[4] -= 1
     layout.arrays = 3
     assert(not pcall(control.verify, producer, leaves))
     layout.arrays = 7
