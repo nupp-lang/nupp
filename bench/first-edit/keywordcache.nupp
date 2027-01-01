@@ -58,8 +58,7 @@ local function currentName(c: tokens.Cursor): nil
 end
 
 local function originalName(c: tokens.Cursor): nil
-    local t = c.token
-    if not nameguards.start(t.text) or keywords.reserved(t.text) then
+    if not nameguards.start(c.text) or keywords.reserved(c.text) then
         error("non-identifier in the recorded input")
     end
     local _ = tokens.advance(c)
@@ -72,14 +71,14 @@ local function classify(consume: Consume): integer
     for _ = 1, REPEATS * 3 do
         for _, node in ipairs(cached) do
             local c = tokens.fromArena(node.arena)
-            tokens.advance(c)
-            while c.token.text ~= "" do
+            tokens.skip(c)
+            while c.text ~= "" do
                 local id = c.arena.rows.nameIds[c.ordinal]
-                if id > 0 and not keywords.reserved(c.token.text) then
+                if id > 0 and not keywords.reserved(c.text) then
                     consume(c)
                     seen += 1
                 else
-                    local _ = tokens.advance(c)
+                    tokens.skip(c)
                 end
             end
         end

@@ -193,10 +193,23 @@ columns. A decoded string literal lives beside the original source
 range. Both remain available when a diagnostic needs the exact input.
 
 Lookahead fills the same columns as ordinary parsing. A failed guess
-leaves the cursor in place. Accepting a guess copies only the position
-and current token. A cursor from another arena cannot supply that
-position. A lexical fault or EOF ends the array, even if later reads
-ask for a larger ordinal.
+leaves the cursor in place. Accepting a guess copies the ordinal,
+text, byte position and decoded literal. The [cursor](../../../../src/compiler/edit/tokens.nupp)
+uses the number kind from the scanner. Skipping a delimiter needs
+no token object. A caller that needs the token after moving takes
+a snapshot. A cursor from another arena cannot supply that position.
+A lexical fault or EOF ends the array, even if later reads ask for
+a larger ordinal.
+
+On the M5 Pro bootstrap host, an instrumented comparison with
+`f80fdf2e2` counted 3,986 cursor token constructions before this
+change and 1,917 after it. One pass over eight captured compiler
+modules read 3,656 token rows, including end markers. Lookahead
+can read a row more than once. The count excludes syntax objects
+constructed separately. Fourteen alternating pairs without counters
+timed five passes per batch. The medians were 545 and 541 ms, with
+seven wins each. The reduction in token objects is clear. The effect
+on elapsed time is inconclusive.
 
 [Name IDs](../../../../src/compiler/edit/names.nupp) start at one in
 first-use order. Zero means the token has no name. The

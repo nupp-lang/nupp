@@ -125,7 +125,7 @@ local function requireChainTerm(c: Cursor, test: Expression): nil
 end
 
 local function guardTail(c: Cursor, first: Expression, scalarOnly: boolean?): {GuardTerm}?
-    if not infix.guardJoin(c.token.text) then
+    if not infix.guardJoin(c.text) then
         return nil
     end
     requireChainTerm(c, first)
@@ -138,7 +138,7 @@ local function guardTail(c: Cursor, first: Expression, scalarOnly: boolean?): {G
         local test = scalarOnly and comparison(c) or infix.guard(c)
         requireChainTerm(c, test)
         tail[#tail + 1] = {join = join.text, test = test}
-    until not infix.guardJoin(c.token.text)
+    until not infix.guardJoin(c.text)
 
     return tail
 end
@@ -146,7 +146,7 @@ end
 -- A qualified call with named initializers can be parsed before we
 -- know the imported layout. Binding validates its field order and types.
 local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
-    if c.token.text == "i64" or not nameguards.start(c.token.text) then
+    if c.text == "i64" or not nameguards.start(c.text) then
         return nil
     end
     local peek = tokens.lookahead(c)
@@ -164,12 +164,12 @@ local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
     end
     local fieldOrdinal = peek.ordinal
     local field = advance(peek)
-    if not nameguards.start(field.text) or peek.token.text ~= "=" then
+    if not nameguards.start(field.text) or peek.text ~= "=" then
         return nil
     end
     local constructor: tokens.Token = {text = full, at = prefix.at}
     local fields: {string}, args: {Expression} = {}, {}
-    c.ordinal, c.token = fieldOrdinal, field
+    tokens.position(c, fieldOrdinal)
     repeat
         fields[#fields + 1] = name(c).text
         expect(c, "=")
@@ -206,9 +206,9 @@ end
 
 local function callOperand(c: Cursor): Expression
     local booleans = c.booleans
-    if c.token.text == "true" or c.token.text == "false" or booleans and booleans[c.token.text] then
+    if c.text == "true" or c.text == "false" or booleans and booleans[c.text] then
         local flag = advance(c)
-        if c.token.text ~= "," and c.token.text ~= ")" then
+        if c.text ~= "," and c.text ~= ")" then
             reject(c.source, flag.at, "expected a direct boolean call argument")
         end
         return {left = flag, right = flag, op = ""}
@@ -287,8 +287,8 @@ local function assertion(c: Cursor, key: tokens.Token, actions: {Action}, builde
     local tail = guardTail(c, first, true)
     local message: string? = nil
     if take(c, ",") then
-        if c.token.literal == nil then
-            reject(c.source, c.token.at, "expected a string literal as the assertion message")
+        if c.literal == nil then
+            reject(c.source, c.at, "expected a string literal as the assertion message")
         end
         message = advance(c).literal
     end
@@ -375,7 +375,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             local immutable = stringResult or take(c, "bytes")
             if immutable then
                 byteArray = true
-            elseif c.token.text == "Array" then
+            elseif c.text == "Array" then
                 byteArray = tokens.arrayType(c)
             else
                 arrayType = typesyntax.namedType(c)
@@ -455,8 +455,8 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                 created.key = key
                 return created
             end
-            if layouts[c.token.text] then
-                reject(c.source, c.token.at, "expected named field initializers")
+            if layouts[c.text] then
+                reject(c.source, c.at, "expected named field initializers")
             end
             kind = "bind"
             args[1] = expression(c)
@@ -498,7 +498,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         expect(c, ")")
 
         return {kind = "call", key = key, callee = key, fields = {}, args = inputs}
-    elseif c.token.text == "+=" or c.token.text == "-=" then
+    elseif c.text == "+=" or c.text == "-=" then
         local op = advance(c)
         if key.index or not nameguards.start(key.text) then
             reject(c.source, key.at, "expected a scalar or field assignment")
@@ -507,7 +507,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
     else
         expect(c, "=")
         local booleans = c.booleans
-        if not key.index and key.text:find(".", 1, true) and booleans and booleans[c.token.text] then
+        if not key.index and key.text:find(".", 1, true) and booleans and booleans[c.text] then
             local flag = advance(c)
             args[1] = {left = flag, right = flag, op = ""}
         else
@@ -594,11 +594,11 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
             bound = infix.expression(c)
             if take(c, ",") then
                 local sign = take(c, "-") and "-" or ""
-                local literal = c.token
+                local literal = tokens.current(c)
                 if digitspan.decimal(literal.text, 0) < 0 or sign ~= "" and literal.text:sub(1, 1) == "-" then
                     reject(c.source, literal.at, "expected an integer literal as the range step")
                 end
-                advance(c)
+                tokens.skip(c)
                 local value = literals.integer(sign .. literal.text)
                 if value == nil then
                     reject(c.source, literal.at, "integer outside signed 64-bit range")
@@ -678,8 +678,7 @@ export function sequence(
 ): (boolean, boolean)
     local structured = false
     while true do
-        local token = c.token
-        local kind = token.text
+        local kind = c.text
         local decision = kind == "if"
             and not c.nilResult
             and not booleanResult
@@ -700,14 +699,14 @@ export function sequence(
             break
         end
         if kind == "return" and depth > 0 then
-            advance(c)
+            local token = advance(c)
             if c.nilResult then
                 take(c, "nil")
                 actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}}
-            elseif c.textSlice and c.token.literal == "" then
-                advance(c)
+            elseif c.textSlice and c.literal == "" then
+                tokens.skip(c)
                 actions[#actions + 1] = {kind = "emptyText", key = token, fields = {}, args = {}}
-            elseif c.structReturn and c.token.text == "{" then
+            elseif c.structReturn and c.text == "{" then
                 local items = infix.structLiteral(c)
                 actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}, structItems = items}
             else
@@ -735,17 +734,17 @@ export function sequence(
                     actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args, second = second}
                 end
             end
-            if c.token.text ~= "else" and c.token.text ~= "elseif" and c.token.text ~= "end" then
-                reject(c.source, c.token.at, "unreachable statement after return")
+            if c.text ~= "else" and c.text ~= "elseif" and c.text ~= "end" then
+                reject(c.source, c.at, "unreachable statement after return")
             end
             return true, true
         end
         if kind == "goto" or kind == "::" or kind == ":" then
-            reject(c.source, token.at, "goto and labels do not exist in Nupp: use a loop, continue or return")
+            reject(c.source, c.at, "goto and labels do not exist in Nupp: use a loop, continue or return")
         end
         if kind == "for" then
             if depth >= 16 then
-                reject(c.source, token.at, "control nesting exceeds 16")
+                reject(c.source, c.at, "control nesting exceeds 16")
             end
             local loop, step = iteration(c, actions, builder)
             local _, exits = sequence(c, layouts, inputs, actions, builder, depth + 1, booleanResult)
@@ -778,7 +777,7 @@ export function sequence(
                 local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
                 complete = complete and exits
                 regionrows.split(assert(builder.ranges), id, #actions + 1)
-            until kind ~= "if" or c.token.text ~= "elseif"
+            until kind ~= "if" or c.text ~= "elseif"
             if kind == "if" and take(c, "else") then
                 local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
                 complete = complete and exits
@@ -789,7 +788,7 @@ export function sequence(
                 regionrows.close(assert(builder.ranges), id, #actions + 1)
             end
             expect(c, "end")
-            if complete and (c.token.text == "end" or c.token.text == "else" or c.token.text == "elseif") then
+            if complete and (c.text == "end" or c.text == "else" or c.text == "elseif") then
                 return true, true
             end
             structured = true

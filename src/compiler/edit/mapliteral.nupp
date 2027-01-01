@@ -36,7 +36,7 @@ export function parse(c: tokens.Cursor): ({Pair}, boolean)
             seen[decoded] = true
             expect(c, "]")
             expect(c, "=")
-            local value = stringValues and c.token.literal ~= nil and advance(c) or operand(c)
+            local value = stringValues and c.literal ~= nil and advance(c) or operand(c)
             entries[#entries + 1] = {key = key, value = value}
         until not take(c, ",")
         expect(c, "}")
