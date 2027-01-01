@@ -304,6 +304,78 @@ local function directory(): nil
     scratch:close()
 end
 
+-- Entry order and duplicates must not affect placement. Leave an unused
+-- body between a fallible helper and its caller to test failure routing.
+local function closedEntries(target: native.Target): nil
+    local cache = store.new()
+    local declarations = modules.resolve("fixture", {fixture = BEFORE .. "short" .. AFTER})
+    local full = session.compileDeclarations(declarations, target, cache, nil, true)
+    local compact = session.compileClosed(declarations, {CALLER, CALLER}, target, cache)
+    local index = assert(compact.index)
+    assert(#compact.entries == 2 and compact.keyCount == 2)
+    assert(index.byName[CHECKED] == 1 and index.byName[CALLER] == 2 and not index.byName[PAYLOAD])
+    assert(index.slots[CALLER] == 2 * macho.SLOT and not index.slots[PAYLOAD])
+    assert(table.concat(compact.selected) == CALLER)
+    assert(compact.entries[2].key ~= full.entries[3].key)
+    local site = control.BORROW_SITE + assertionSite()
+    assert(session.failure(compact, CALLER, site) == session.failure(full, CALLER, routedSite()))
+    local restored = store.restore(store.snapshot(cache))
+    local again = session.compileClosed(declarations, {CALLER}, target, restored)
+    assert(#again.selected == 0)
+    same(again, compact)
+    local expanded = session.compileClosed(declarations, {CALLER, PAYLOAD}, target, restored)
+    assert(#expanded.selected == 0)
+    same(expanded, full)
+    assert.raises(
+        function()
+            session.compileClosed(declarations, {"fixture.absent"}, target, store.new())
+        end,
+        "missing native entry"
+    )
+end
+
+export function closed(): nil
+    closedEntries("arm64")
+    closedEntries("x86_64")
+    local program = [[local function id(x: i64): i64 return x end
+local function discard(x: i64): nil return nil end
+local function unused(x: i64): i64
+    local xs: Array<i64> = {}
+    xs:push(x)
+    return xs[0]
+end
+local function pass(x: i64): i64 return id(x) end
+export function run(x: i64): i64 return pass(x) end]]
+    local declarations = modules.resolve("app", {app = program})
+    local cache = store.new()
+    local live = session.compileClosed(declarations, {"app.run"}, "arm64", cache)
+    assert(#live.checked == 5 and #live.entries == 3 and #cache.order == 3)
+    assert(table.concat(live.selected, ",") == "app.id,app.pass,app.run")
+    assert(assert(live.index).growthCount == 0)
+    local added = session.compileClosed(declarations, {"app.unused", "app.run"}, "arm64", cache)
+    assert(#added.entries == 4 and assert(added.index).growthCount == 1)
+    assert.raises(
+        function()
+            session.compileClosed(declarations, {}, "arm64", cache)
+        end,
+        "expected at least one native entry"
+    )
+    local main = [[export function main(x: i64): i64 return x end]]
+    local failures = {
+        [[export function invalid(x: i64): i64 return missing end]],
+        [[@noraise export function invalid(x: i64): i64 return x + 1 end]]
+    }
+    for id, unused in ipairs(failures) do
+        local decls = source.parse(main .. "\n" .. unused)
+        assert.raises(
+            function()
+                session.compileClosed(decls, {"main"}, "arm64", store.new())
+            end,
+            id == 1 and "unknown integer missing" or "@noraise"
+        )
+    end
+end
+
 export function layout(): nil
     directory()
     corrupt()

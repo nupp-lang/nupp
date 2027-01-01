@@ -452,6 +452,49 @@ undo, reopen and clean build. Preserve diagnostics and machine code quality.
    a miss. Measure bodies parsed and proved, bytes copied and time to first
    output before keeping a CLI workspace resident.
 
+### Selecting reachable functions
+
+A closed executable supplies every entry name to
+[the session](../../../../src/compiler/edit/session.nupp). The list
+includes any externally callable exports, runtime entries in source
+and callbacks. An empty list or an unknown entry fails the build.
+The editor keeps every function available because it can receive a
+new request without a source edit.
+
+[The traversal](../../../../src/compiler/edit/calltargets.nupp)
+follows the same bound calls and tail transfers used to build fragment
+keys. Each reached declaration enters the work list once. Selection
+retains declaration order so entry order and duplicates have no effect.
+The compiler still checks unused bodies, including ownership and
+`@noraise` obligations. It skips their fragment keys, selection and
+allocation of executable slots. A compacted call distance changes the
+caller key, preserving failure locations when a helper moves. A new
+entry list recomputes reachability and can reuse the same fragment
+cache.
+
+The [source scanner](../../../../bench/first-edit/sourcetokens.nupp)
+used three entry points. On an M5 Pro MacBook Pro running macOS 26.6
+at base `b5c63624f`, the pinned compiler ran six alternating pairs
+per target with one worker and an empty fragment cache per build.
+Binding includes parsing. Total time runs from parsing through native
+code generation and excludes capture, linking and launch. Columns
+give separate medians. Code counts body bytes before padding.
+File size includes development slots and signing. Launch through
+exit is one observation per image, including a file read. The x64
+run used Rosetta.
+
+| Target | Bodies | Checked | Selected | Code bytes | Bind ms | Compile ms | Total ms | File bytes | Launch ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | All | 44 | 44 | 18,324 | 168.6 | 243.1 | 400.5 | 100,880 | 206.5 |
+| ARM64 | Reachable | 44 | 33 | 15,072 | 160.3 | 204.3 | 370.9 | 84,464 | 163.3 |
+| x64 | All | 44 | 44 | 20,248 | 146.3 | 278.8 | 419.7 | 80,720 | 350.4 |
+| x64 | Reachable | 44 | 33 | 16,765 | 114.4 | 267.6 | 388.1 | 68,336 | 279.3 |
+
+The closed build finished sooner in all twelve pairs. The median
+paired saving was 25.7 ms on ARM64 and 20.7 ms on x64. These results
+cover the scanner and its probes. Launch time alone cannot establish
+a change in execution speed.
+
 ### Reusing a live front end
 
 A native fragment cache alone leaves much of the work on the next open.

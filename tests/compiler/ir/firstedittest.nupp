@@ -1496,6 +1496,7 @@ M.signatureCommand = commandcases.adoption
 M.entryCommand = commandcases.entry
 M.sourceLocations = locationcases.adoption
 M.spanRangeCalls = rangecalls.run
+M.closedEntries = fragments.closed
 M.fragmentLayout = fragments.layout
 
 return M
