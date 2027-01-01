@@ -91,6 +91,7 @@ import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
 import tests.compiler.ir.assertionchains
 import tests.compiler.ir.keptlengths
+import tests.compiler.ir.assertreasons
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.iteration
 import tests.compiler.ir.bancases
@@ -1396,6 +1397,7 @@ M.postorderExpressions = postordercases.adoption
 M.logicalGuards = logicalguards.adoption
 M.assertionChains = assertionchains.adoption
 M.keptLengths = keptlengths.run
+M.assertReasons = assertreasons.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
 M.widthSigned = widthcases.signed

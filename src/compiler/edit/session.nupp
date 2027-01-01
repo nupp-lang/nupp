@@ -396,7 +396,12 @@ local function prepare(
     local facts = bounds.analyze(g, capacity.WORK, index.keptLengths)
     local failedAt = bounds.failure(g, facts, safeCalls)
     if failedAt and d.noraise then
-        tokens.reject(d.source, g.body.positions[failedAt], "possible failure in @noraise function " .. d.name)
+        local why = bounds.unproved(g, facts, failedAt, index.keptLengths)
+        tokens.reject(
+            d.source,
+            g.body.positions[failedAt],
+            "possible failure in @noraise function " .. d.name .. (why and ": " .. why or "")
+        )
     end
     local checked: store.Checked = {
         facts = facts,
