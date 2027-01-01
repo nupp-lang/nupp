@@ -502,7 +502,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             validateBytes(p.ys, p.name)
         end
         assert(
-            p.recordResult == entry.recordResult and p.recordSize == entry.recordSize,
+            not entry.managedRecord and p.recordResult == entry.recordResult and p.recordSize == entry.recordSize,
             "wrong record result ABI for " .. p.name
         )
         if p.recordResult then

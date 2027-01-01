@@ -2,6 +2,7 @@
 -- An e-node names child classes. A union can make two parents congruent,
 -- so rebuild the hash-cons index before declaring a fixed point.
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.interning
 import compiler.edit.workbudget
 import compiler.edit.arithmetic
@@ -27,7 +28,14 @@ export type Graph = {
 }
 
 export function new(budget: workbudget.Budget, collide: boolean): Graph
-    return {nodes = {}, parents = {}, unique = cons.new(budget, collide), literals = {}, values = {}, changed = false}
+    return {
+        nodes = {},
+        parents = {},
+        unique = indexfactory.new(budget, collide),
+        literals = {},
+        values = {},
+        changed = false
+    }
 end
 
 export function root(g: Graph, id: integer): integer
@@ -124,7 +132,7 @@ local function rewrite(g: Graph, id: integer, n: Node, high: integer): nil
 end
 
 local function rebuild(g: Graph): nil
-    g.unique = cons.new(g.unique.budget, g.unique.collide)
+    g.unique = indexfactory.new(g.unique.budget, g.unique.collide)
     for id, n in ipairs(g.nodes) do
         if n.kind > LITERAL then
             n.x, n.y = root(g, n.x), root(g, n.y)

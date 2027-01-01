@@ -56,7 +56,10 @@ export function scalarCall(kind: integer): boolean
 end
 
 export function arrayProducer(kind: integer): boolean
-    return kind == flow.ARRAY_PRODUCER or kind == flow.WORD_PRODUCER or kind == flow.WORD_UPDATE
+    return kind == flow.ARRAY_PRODUCER
+        or kind == flow.WORD_PRODUCER
+        or kind == flow.WORD_UPDATE
+        or kind == flow.MANAGED_CALL
 end
 
 export function resultCall(kind: integer): boolean
@@ -204,12 +207,12 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                             ins.x = op.y
                         end
                     elseif k == flow.BUFFER_CALL or arrayProducer(k) then
-                        -- Keep owner IDs out of SSA liveness. Only an update
-                        -- uses a scalar in the second argument register.
+                        -- Keep owner IDs out of SSA liveness. Updates and
+                        -- managed constructors take a scalar second input.
                         ins.secondOwner, ins.x, ins.y = op.x, -1, -1
                         if k == flow.WORD_PRODUCER then
                             ins.thirdOwner = op.y
-                        elseif k == flow.WORD_UPDATE then
+                        elseif k == flow.WORD_UPDATE or k == flow.MANAGED_CALL then
                             ins.x = op.y
                         end
                     elseif k == flow.DECODE then
@@ -364,6 +367,10 @@ export function listing(f: Function): string
             elseif ins.kind == flow.SCAN then
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
+            elseif ins.kind == flow.MANAGED_CALL then
+                s ..= "call.managed " .. ins.name .. "(owned" .. tostring(
+                    ins.secondOwner
+                ) .. ", " .. x .. ") -> owned" .. tostring(ins.owner)
             elseif resultCall(ins.kind) then
                 local input = arrayProducer(ins.kind) and "array" .. tostring(ins.secondOwner) or x
                 if ins.kind == flow.WORD_PRODUCER then

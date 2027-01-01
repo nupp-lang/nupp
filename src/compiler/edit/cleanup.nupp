@@ -3,6 +3,7 @@
 -- A load snapshots the field's current SSA value even through an alias.
 import compiler.edit.budgetfactory
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.workbudget
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -27,7 +28,7 @@ export type Plan = {
 
 local function build(b: rows.Body, collide: boolean, limit: integer): Plan
     local budget: workbudget.Budget = budgetfactory.new(limits.budget(limit))
-    local tails, records = cons.new(budget, collide), cons.new(budget, collide)
+    local tails, records = indexfactory.new(budget, collide), indexfactory.new(budget, collide)
     local plan: Plan = {values = {}, owners = 0, tails = {}, heads = {}, exits = {}, data = {}}
     local fields: {[integer]: {[integer]: integer}} = {}
     local initialized: integer, ended: integer = 0, 0

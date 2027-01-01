@@ -1,4 +1,5 @@
 -- Select the scalar type of a borrowed record access from its bound field.
+import compiler.edit.arrayabi
 import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.graphbuilder
@@ -142,4 +143,46 @@ export function call(
     b.numbers[#b.operations] = link
 
     return result
+end
+
+-- Materialize reference and flag arguments as typed values. The empty
+-- descriptors are part of the same allocation, after the visible fields.
+export function initialWords(m: tokens.Managed, width: integer, zero: integer): {integer}
+    local words: {integer} = {}
+    local total = width
+    for i = 1, width do
+        local bit = 1 << (i - 1)
+        words[i] = i == m.child and 0 or m.flags & bit ~= 0 and 1 or zero
+        if m.arrays & bit ~= 0 then
+            total += arrayabi.WORDS
+        end
+    end
+    for i = width + 1, total do
+        words[i] = zero
+    end
+
+    return words
+end
+
+export function bindFields(
+    g: control.Graph,
+    fields: {[string]: OwnedField},
+    name: string,
+    owner: integer,
+    key: string,
+    names: {string},
+    managed: tokens.Managed?
+): nil
+    local hidden: integer = 0
+    if managed then
+        local layouts: {[integer]: tokens.Managed} = g.ownedManaged or {}
+        layouts[owner] = managed
+        g.ownedManaged = layouts
+        hidden = managed.arrays | managed.flags | (1 << (managed.child - 1))
+    end
+    for i, field in ipairs(names) do
+        if hidden & (1 << (i - 1)) == 0 then
+            fields[name .. "." .. field] = {owner = owner, offset = i - 1, key = key}
+        end
+    end
 end

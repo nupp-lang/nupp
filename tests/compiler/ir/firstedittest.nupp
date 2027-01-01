@@ -15,6 +15,7 @@ import tests.compiler.ir.recordclients
 import tests.compiler.ir.recordarrays
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.fiveinputs
+import tests.compiler.ir.indexclients
 import tests.compiler.ir.interncases
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
@@ -1234,6 +1235,7 @@ M.ownedRecordClients = recordclients.adoption
 M.borrowedRecordArrays = recordarrays.adoption
 M.borrowedRecordMaps = recordmaps.adoption
 M.fiveInputs = fiveinputs.adoption
+M.managedIndex = indexclients.adoption
 M.packedInterning = interncases.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption

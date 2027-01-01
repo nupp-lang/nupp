@@ -122,6 +122,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     local spanPairs: {[integer]: integer} = {}
     local checkedCalls: {[integer]: integer} = {}
     local records = g.ownedRecords or {}
+    local managed = g.ownedManaged or {}
     -- Stores have no result ID. Match field operations in source order
     -- and retain their ordering relative to constructors and borrows.
     local fields: {integer} = {}
@@ -191,6 +192,22 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             transfer(f, p, state, s.moves, false)
             if ins.x >= 0 then
                 assert(register(p, s.left) and state[s.left] == ins.x, "wrong left operand")
+            end
+            if g.managedResult then
+                -- This constructor has one straight-line suffix after
+                -- shared constants. Preserve the exact typed push order.
+                local at = last - #block + j
+                local op = g.body.operations[at]
+                assert(i == 1 and ins.kind == op.kind)
+                if ins.kind ~= ir.RETURN then
+                    assert(ins.result == op.result)
+                end
+                if ins.kind == flow.PUSH then
+                    assert(ins.x == op.x and ins.owner == g.resultOwner and ins.site == flow.site(g.body, at))
+                    assert(ins.y == -1 and ins.immediate == nil)
+                elseif ins.kind == flow.LIST or ins.kind == flow.LENGTH then
+                    assert(ins.owner == g.resultOwner)
+                end
             end
             if ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 assert(ins.x >= 0 and ins.x < g.body.arity and g.body.types[ins.x + 1] == ir.RECORD)
@@ -268,9 +285,17 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(value >= 0 and g.body.types[value + 1] == ir.I64)
                 assert(read and ins.y == -1 and s.right == 0 or not read and ins.result == -1 and s.dst == 0)
             elseif records[ins.owner] then
-                assert(ins.kind == flow.LIST or ins.kind == flow.RESULT_CALL or ins.kind == flow.OWNED_RECORD_CALL)
+                assert(
+                    ins.kind == flow.LIST
+                    or ins.kind == flow.RESULT_CALL
+                    or ins.kind == flow.OWNED_RECORD_CALL
+                    or ins.kind == flow.MANAGED_CALL
+                )
             end
-            assert(not (ins.secondOwner and records[ins.secondOwner] or ins.thirdOwner and records[ins.thirdOwner]))
+            assert(not (ins.thirdOwner and records[ins.thirdOwner]))
+            if ins.kind ~= flow.MANAGED_CALL then
+                assert(not (ins.secondOwner and records[ins.secondOwner]))
+            end
             if ins.kind == flow.LIST or ins.kind == flow.ARGARRAY then
                 allocated += 1
                 assert(i == 1 and ins.owner == allocated and (params[allocated] ~= nil) == (ins.kind == flow.ARGARRAY))
@@ -390,12 +415,13 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 if records[owner] then
                     assert(at > lastRecordUse and at > sourceBlock.first and at < last)
                     lastRecordUse = at
-                    assert(ins.kind == flow.RESULT_CALL and ins.x >= 0 and not (g.byteArrays and g.byteArrays[owner]))
+                    local expected = managed[owner] and flow.MANAGED_CALL or flow.RESULT_CALL
+                    assert(ins.kind == expected and ins.x >= 0 and not (g.byteArrays and g.byteArrays[owner]))
                     assert(assert(g.recordInputs)[ins.name] == records[owner])
                 end
                 if ins.kind == flow.WORD_PRODUCER then
                     assert(ins.thirdOwner == op.y)
-                elseif ins.kind == flow.WORD_UPDATE then
+                elseif ins.kind == flow.WORD_UPDATE or ins.kind == flow.MANAGED_CALL then
                     assert(ins.x == op.y)
                 end
                 local paired = g.body.operations[at + 1].kind == flow.UNPACK
@@ -516,7 +542,13 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     assert(not g.waits and not g.span and ins.immediate == nil)
                     assert(input >= 1 and input < ins.owner and not (g.byteSpan and input == 1))
                     assert(params[input] or growing[input], "expected an initialized producer input")
-                    if ins.kind == flow.WORD_UPDATE then
+                    if ins.kind == flow.MANAGED_CALL then
+                        local layout = assert(managed[ins.owner])
+                        assert(records[ins.owner] and records[input] == layout.key and not results[input])
+                        assert(not params[input] and ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
+                        local flag = f.facts.literals[ins.x]
+                        assert(flag == 0 or flag == 1)
+                    elseif ins.kind == flow.WORD_UPDATE then
                         assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
                     else
                         assert(ins.x == -1 and s.left == 0)

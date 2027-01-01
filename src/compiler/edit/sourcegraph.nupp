@@ -3,6 +3,7 @@
 -- definitions once for each ordered pair of incoming values.
 import compiler.edit.budgetfactory
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.arithmetic
@@ -167,11 +168,24 @@ export function lower(
             if record then
                 local target = assert(a.callee)
                 local expected = recordInputs and recordInputs[target.text]
-                if not leaves or leaves[target.text] ~= control.RECORD_RESULT or expected ~= record then
+                local managed = a.managedResult
+                local signature = managed and control.MANAGED_RESULT or control.RECORD_RESULT
+                if not leaves or leaves[target.text] ~= signature or expected ~= record then
                     tokens.reject(d.source, target.at, "expected the nominal owned record producer")
                 end
-                local input = sourceoperands.evaluate(operandContext, at, s, a.args[1])
-                operands = {kind = flow.RESULT_CALL, x = input, y = -1, bytes = false}
+                if managed then
+                    local child = assert(ownedLocals[a.args[1].left.text])
+                    assert(assert(g.ownedRecords)[child] == managed.key)
+                    local flag = a.args[2].left
+                    local bit = sourceoperands.readScalar(operandContext, at, s, {
+                        text = flag.text == "true" and "1" or "0",
+                        at = flag.at
+                    })
+                    operands = {kind = flow.MANAGED_CALL, x = child, y = bit, bytes = false}
+                else
+                    local input = sourceoperands.evaluate(operandContext, at, s, a.args[1])
+                    operands = {kind = flow.RESULT_CALL, x = input, y = -1, bytes = false}
+                end
                 recordlower.register(g, target.text, record)
             elseif kind == "arrayCall" then
                 operands = producerlower.operands(producers, s.arrays, a, frozen, bytesPair, function(
@@ -221,9 +235,7 @@ export function lower(
                 widths[owner], sizes[assert(a.callee).text] = width, width
                 g.ownedWidths, g.recordSizes = widths, sizes
                 ownedLocals[key] = owner
-                for i, field in ipairs(a.fields) do
-                    ownedFields[key .. "." .. field] = {owner = owner, offset = i - 1, key = record}
-                end
+                recordlower.bindFields(g, ownedFields, key, owner, record, a.fields, a.managedResult)
             else
                 s.arrays[key] = owner
             end
@@ -505,7 +517,7 @@ export function lower(
     local function join(s: Scope, left: Scope, right: Scope, a: integer, z: integer): nil
         b.edges[a], b.edges[z] = #b.blocks, #b.blocks
         local params: {integer} = {}
-        local index = cons.new(budgetfactory.new(1024), false)
+        local index = indexfactory.new(budgetfactory.new(1024), false)
         for _, key in ipairs(s.order) do
             local x, y = assert(left.values[key]), assert(right.values[key])
             if x == y then
@@ -619,7 +631,12 @@ export function lower(
 
     local function finishStruct(s: Scope, items: {tokens.StructItem}): nil
         local fields = assert(d.structFields)
-        if d.recordResult then
+        if d.managedResult then
+            local zero = sourceoperands.readScalar(operandContext, at, s, {text = "0", at = at})
+            local words = recordlower.initialWords(d.managedResult, #fields, zero)
+            graphbuilder.publishRecord(g, d.source, #constants, words, at)
+            return
+        elseif d.recordResult then
             local values: {[string]: integer} = {}
             for _, item in ipairs(items) do
                 values[item.key.text] = sourceoperands.read(operandContext, at, s, item.value)

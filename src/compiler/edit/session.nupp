@@ -32,6 +32,7 @@ export type Entry = {
     recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
+    managedRecord: boolean?,
     recordResult: string?,
     recordSize: integer?,
     arrayResult: string?,
@@ -180,7 +181,10 @@ local function summary(d: source.Declaration, effects: {[string]: integer}, inde
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and known[callee.text] == control.RECORD_RESULT and not a.recordResult then
+        if callee
+            and (known[callee.text] == control.RECORD_RESULT or known[callee.text] == control.MANAGED_RESULT)
+            and not a.recordResult
+        then
             tokens.reject(d.source, callee.at, "owned records require an inferred local binding")
         elseif callee and known[callee.text] == control.SPAN_BYTES then
             tokens.reject(d.source, callee.at, "calls returning bytes from a span are unsupported")
@@ -235,13 +239,13 @@ local function summary(d: source.Declaration, effects: {[string]: integer}, inde
                 if a.recordResult then
                     if d.suspended
                         or not synchronous
-                        or #a.args ~= 1
+                        or #a.args ~= (a.managedResult and 2 or 1)
                         or a.unpack
-                        or signature ~= control.RECORD_RESULT
+                        or signature ~= (a.managedResult and control.MANAGED_RESULT or control.RECORD_RESULT)
                         or index.recordInputs[name] ~= a.recordResult
                         or index.recordSizes[name] ~= a.recordSize
                     then
-                        tokens.reject(d.source, callee.at, "expected a synchronous unary owned record producer")
+                        tokens.reject(d.source, callee.at, "expected a synchronous owned record producer")
                     end
                 elseif a.immutable or bytesPair then
                     local snapshot = signature == control.BYTES_RESULT
@@ -652,7 +656,7 @@ end
 -- Scalar forwarding has no nominal argument information. Even a
 -- single-field struct cannot accept a caller passing a bare integer.
 local function checkArrayCall(index: Index, text: string, target: tokens.Token): nil
-    if index.known[target.text] == control.RECORD_RESULT then
+    if index.known[target.text] == control.RECORD_RESULT or index.known[target.text] == control.MANAGED_RESULT then
         tokens.reject(text, target.at, "owned records require an inferred local binding")
     elseif index.arrayResults[target.text] then
         tokens.reject(text, target.at, "calls returning owned arrays are unsupported")
@@ -893,6 +897,7 @@ local function compileBodies(
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
             arrayResult = d.arrayResult,
+            managedRecord = d.managedResult ~= nil or nil,
             recordResult = d.recordResult,
             recordSize = d.recordSize,
             boolMask = d.boolMask

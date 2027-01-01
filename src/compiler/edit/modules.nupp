@@ -50,7 +50,11 @@ end
 local function sameRecordProducers(a: Scope, b: Scope): boolean
     for name, layout in pairs(a.recordProducers) do
         local other = b.recordProducers[name]
-        if not other or other.key ~= layout.key or other.width ~= layout.width then
+        if not other
+            or other.key ~= layout.key
+            or other.width ~= layout.width
+            or (other.managed == nil) ~= (layout.managed == nil)
+        then
             return false
         end
     end
@@ -181,6 +185,7 @@ local function bind(
     end
 
     local locals: {[string]: string} = {}
+    local ownedKeys: {[string]: string} = {}
 
     local function arrayParameter(name: string): boolean
         return (parameters[name] or 0) & mask ~= 0
@@ -314,6 +319,9 @@ local function bind(
     end
 
     local function bindStructItems(items: {tokens.StructItem}, at: integer): {tokens.StructItem}
+        if d.managedResult then
+            return items
+        end
         arguments.checkStructItems(d, items, at)
         local resolved: {tokens.StructItem} = {}
         for i, item in ipairs(items) do
@@ -389,15 +397,39 @@ local function bind(
         local result = names.arrayProducers[fn]
         local record = names.recordProducers[fn]
         if record then
+            local managed = record.managed
             if not action
                 or action.kind ~= "bind"
                 or action.scalar
                 or action.unpack
                 or action.scan
                 or action.byteView
-                or #action.args ~= 1
+                or #action.args ~= (managed and 2 or 1)
             then
                 tokens.reject(d.source, t.at, "expected an inferred local binding for the owned record")
+            end
+            if managed then
+                local child, flag = action.args[1], action.args[2]
+                if statements.arrayName(child) == nil
+                    or child.left.index
+                    or child.left.infix
+                    or child.left.widenByte
+                    or ownedKeys[child.left.text] ~= managed.key
+                then
+                    tokens.reject(
+                        d.source,
+                        child.left.at,
+                        "expected an owned child record of the constructor's nominal type"
+                    )
+                end
+                if flag.op ~= "" or flag.left.text ~= "true" and flag.left.text ~= "false" then
+                    tokens.reject(
+                        d.source,
+                        flag.left.at,
+                        "expected a boolean literal for the managed record constructor"
+                    )
+                end
+                action.managedResult, action.byteCall = managed, nil
             end
             action.kind, action.recordResult, action.recordSize = "arrayCall", record.key, record.width
             action.fields = record.fields
@@ -545,7 +577,7 @@ local function bind(
                         and borrowed[arg.left.text]
                     then
                         action.recordCall = true
-                    else
+                    elseif not action.managedResult then
                         arg.left = resolve(arg.left)
                     end
                     if arg.op ~= "" then
@@ -593,10 +625,15 @@ local function bind(
                         or action.decode and not miss and "presence"
                         or "value"
                     if action.recordResult then
-                        for _, member in ipairs(action.fields) do
-                            local field = action.key.text .. "." .. member
-                            locals[field] = "ownedField"
-                            added[#added + 1] = field
+                        ownedKeys[action.key.text] = action.recordResult
+                        local managed = action.managedResult
+                        local hidden = managed and (managed.arrays | managed.flags | (1 << (managed.child - 1))) or 0
+                        for i, member in ipairs(action.fields) do
+                            if hidden & (1 << (i - 1)) == 0 then
+                                local field = action.key.text .. "." .. member
+                                locals[field] = "ownedField"
+                                added[#added + 1] = field
+                            end
                         end
                     end
                     if ownedArray and action.byteArray or alias and bytes[action.args[1].left.text] then
@@ -611,7 +648,7 @@ local function bind(
         end
         if first > 1 then
             for _, key in ipairs(added) do
-                locals[key], bytes[key] = nil, nil
+                locals[key], bytes[key], ownedKeys[key] = nil, nil, nil
             end
         end
     end
@@ -738,7 +775,8 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
             local layout: constantbindings.RecordProducer = {
                 key = record,
                 width = assert(d.recordSize),
-                fields = assert(d.structFields)
+                fields = assert(d.structFields),
+                managed = d.managedResult
             }
             names.recordProducers[d.name] = layout
             if raw.public then

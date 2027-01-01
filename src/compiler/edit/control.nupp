@@ -9,6 +9,7 @@ import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.tokens
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
 import compiler.edit.valueset
@@ -72,6 +73,7 @@ export const WORD_MAP_KEY: integer = -36
 export const SPAN_BYTES: integer = -37
 export const WIDE_RECORD_CALL: integer = -38
 export const RECORD_RESULT: integer = -39
+export const MANAGED_RESULT: integer = -40
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -121,6 +123,8 @@ export type Graph = {
     mapCalls: {[integer]: integer}?,
     arrayParams: {[integer]: integer}?,
     arrayFields: {[integer]: integer}?,
+    managedResult: tokens.Managed?,
+    ownedManaged: {[integer]: tokens.Managed}?,
     recordResult: string?,
     recordSize: integer?,
     arrayResult: string?,
@@ -361,7 +365,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local defined = valuewords.empty()
     local cursor: integer, edge: integer = 0, 0
     local resultOwner = g.resultOwner
-    if g.recordResult or g.recordSize then
+    if g.recordResult or g.recordSize or g.managedResult then
         graphinputs.recordResult(g, b)
     end
     assert(not resultOwner or not mapOwners[resultOwner])
@@ -580,7 +584,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         calls = true
                     elseif k == flow.PUSH then
                         assert(op.y == -1 and flow.site(b, cursor) > 0)
-                        use(op.x)
+                        -- Only the verified constructor suffix can store a typed
+                        -- reference or a flag in the private record payload.
+                        if g.managedResult and b.types[op.x + 1] == ir.RECORD then
+                            assert(op.x == 0)
+                        elseif g.managedResult and b.types[op.x + 1] == ir.BOOL then
+                            useFlag(op.x)
+                        else
+                            use(op.x)
+                        end
                         assert(paramsByOwner[owner] or growing[owner])
                         calls = true
                         pushed[owner] = true
@@ -716,6 +728,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(j > 1 and op.x == -1 and op.y == -1)
                 local scan = b.operations[cursor - 1]
                 assert(scan.kind == flow.DECODE or scan.kind == flow.SCAN and scan.y == 1)
+            elseif k == flow.MANAGED_CALL then
+                local owner = b.numbers[cursor]
+                assert(not g.waits and j > 1 and i == 1 and op.x > 0 and op.x < owner)
+                assert(b.operations[cursor - 1].kind == flow.LIST and b.numbers[cursor - 1] == owner)
+                assert(growing[owner] and arrays[owner] == 0 and not immutable[owner] and not byteArrays[owner])
+                assert(owned[owner] and owned[op.x] and leaves[b.names[cursor]] == MANAGED_RESULT)
+                use(op.y)
+                assert(literals[op.y] == 0 or literals[op.y] == 1)
+                pushed[owner], calls = true, true
             elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
                 local owner = b.numbers[cursor]
 

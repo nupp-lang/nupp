@@ -201,10 +201,10 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         -- The borrowed source span cannot alias the destination. Even
         -- an absent result can leave partial output in the destination.
         resize(s, y, 0, maxLength(g, y))
-    elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
+    elseif k == flow.MANAGED_CALL or k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
         -- A scalar input cannot alias. A mutable input can also
         -- invalidate the caller's other borrowed descriptor.
-        if k ~= flow.RESULT_CALL then
+        if k ~= flow.RESULT_CALL and k ~= flow.MANAGED_CALL then
             resize(s, x, 0, maxLength(g, x))
             if k == flow.WORD_PRODUCER then
                 resize(s, y, 0, maxLength(g, y))
@@ -389,6 +389,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 or k == flow.SCALAR_CALL
                 or k == flow.RECORD_CALL
                 or k == flow.OWNED_RECORD_CALL
+                or k == flow.MANAGED_CALL
                 or k == flow.RESULT_CALL
                 or k == flow.ARRAY_PRODUCER
                 or k == flow.WORD_UPDATE
@@ -500,6 +501,8 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         resultOwner = g.resultOwner,
         aliasResult = g.aliasResult,
         arrayResult = g.arrayResult,
+        managedResult = g.managedResult,
+        ownedManaged = g.ownedManaged,
         recordResult = g.recordResult,
         recordSize = g.recordSize,
         safe = safe,

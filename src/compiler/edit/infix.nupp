@@ -99,7 +99,17 @@ export function structLiteral(c: Cursor): {tokens.StructItem}
             end
             local key = tokens.name(c)
             expect(c, "=")
-            items[#items + 1] = {key = key, value = parse(c)}
+            local value: tokens.Token
+            if c.token.text == "{" then
+                local brace = tokens.advance(c)
+                tokens.expect(c, "}")
+                value = {text = "{}", at = brace.at}
+            elseif c.booleans and c.booleans[c.token.text] then
+                value = tokens.advance(c)
+            else
+                value = parse(c)
+            end
+            items[#items + 1] = {key = key, value = value}
         until not take(c, ",")
         expect(c, "}")
     end

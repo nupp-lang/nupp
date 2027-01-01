@@ -5,6 +5,7 @@ import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.encoding
 import compiler.edit.bitwise
 import compiler.edit.locationcheck
@@ -274,7 +275,7 @@ local function buckets(d: source.Declaration): nil
     assert(not pcall(control.verify, graph, {}))
     graph.boolMask = mask
     for _, forced in ipairs({false, true}) do
-        local index = cons.new({left = 6}, forced)
+        local index = indexfactory.new({left = 6}, forced)
         local b = index.budget
         local other = forced and 2 or 65537
         assert(cons.intern(index, 0, 0, 1, 11) == 11 and b.left == 5)

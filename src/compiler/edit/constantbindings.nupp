@@ -13,6 +13,7 @@ local type ConstantMap = {
     values: {[string]: string}
 }
 export type RecordProducer = {
+    managed: tokens.Managed?,
     key: string,
     width: integer,
     fields: {string}

@@ -19,7 +19,9 @@ export function resolve(
     for _, d in ipairs(declarations) do
         leaves[d.name] = callabi.classify(d)
         masks[d.name] = callabi.parameterMask(d)
-        if leaves[d.name] == control.RECORD_CALL or leaves[d.name] == control.WIDE_RECORD_CALL then
+        if d.recordResult then
+            records[d.name] = assert(d.recordResult)
+        elseif leaves[d.name] == control.RECORD_CALL or leaves[d.name] == control.WIDE_RECORD_CALL then
             records[d.name] = assert(assert(d.recordKeys)[1])
         end
     end

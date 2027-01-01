@@ -3,10 +3,6 @@
 import compiler.edit.interning
 import compiler.edit.workbudget
 
-export function new(budget: workbudget.Budget, collide: boolean): interning.Index
-    return {buckets = {}, cells = {}, count = 0, collide = collide, budget = budget}
-end
-
 export function charge(b: workbudget.Budget): nil
     if workbudget.consume(b) < 0 then
         error("sharing budget", 0)

@@ -22,6 +22,12 @@ export function wordPairArity(signature: integer?): integer?
 end
 
 export function classify(d: source.Declaration): (integer, boolean)
+    if d.managedResult then
+        assert(d.recordResult and d.arrayResult == "i64" and d.recordSize)
+        assert(#d.parameters == 2 and parameterMask(d) == 512 and not d.suspended)
+        assert(assert(d.recordKeys)[1] == d.managedResult.key)
+        return control.MANAGED_RESULT, true
+    end
     if d.recordResult then
         assert(d.arrayResult == "i64" and d.recordSize and #d.parameters == 1 and parameterMask(d) == 0)
         assert(not d.suspended and not d.recordWidths and not d.structInputs and not d.textInput)

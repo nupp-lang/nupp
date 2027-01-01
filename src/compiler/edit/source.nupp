@@ -65,6 +65,7 @@ export type Declaration = {
     structInputs: boolean?,
     recordResult: string?,
     recordSize: integer?,
+    managedResult: tokens.Managed?,
     structResult: string?,
     structFields: {string}?,
     suspended: boolean?,
@@ -529,7 +530,8 @@ export function parseModule(text: string): Module
         -- Named parameters can bind to records with concrete map fields.
         c.localMaps = (borrowedMap ~= nil or parameterTypes ~= nil) or nil
         if booleanGuards then
-            if pairResult or optionalResult or textResult or resultType then
+            local managed = resultType and #params == 2 and boolMask == 2 and parameterTypes and parameterTypes[1]
+            if pairResult or optionalResult or textResult or resultType and not managed then
                 reject(text, fn.at, "boolean guards require i64 and boolean inputs and an i64 result")
             end
             local booleans: {[string]: boolean} = {}

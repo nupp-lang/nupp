@@ -3,6 +3,7 @@
 import compiler.edit.budgetfactory
 import compiler.edit.rows
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.interning
 import compiler.edit.nodekey
 import compiler.edit.ir
@@ -164,7 +165,7 @@ local function build(b: rows.Body, share: boolean, collide: boolean, budget: int
     local o: Owner = {
         computed = {},
         plan = plan,
-        unique = cons.new(budgetfactory.new(budget), collide),
+        unique = indexfactory.new(budgetfactory.new(budget), collide),
         atoms = {},
         atomIds = {},
         ranks = {},

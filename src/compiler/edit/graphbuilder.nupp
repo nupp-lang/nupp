@@ -8,7 +8,10 @@ import compiler.edit.tokens
 
 export function start(d: source.Declaration): (control.Graph, integer)
     assert(d.structured)
-    if not d.byteSpan and (#d.parameters > 2 or d.pairResult and d.arrayResult ~= "bytes" or d.boolMask) then
+    if not d.byteSpan
+        and not d.managedResult
+        and (#d.parameters > 2 or d.pairResult and d.arrayResult ~= "bytes" or d.boolMask)
+    then
         source.requireScalarGraph(d)
     end
     if #d.actions > 256 then
@@ -43,6 +46,7 @@ export function start(d: source.Declaration): (control.Graph, integer)
         boolResult = d.boolResult,
         optionalResult = d.optionalResult,
         arrayResult = d.arrayResult,
+        managedResult = d.managedResult,
         recordResult = d.recordResult,
         recordSize = d.recordSize,
         aliasResult = d.aliasResult,
