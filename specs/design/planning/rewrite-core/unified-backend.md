@@ -1348,11 +1348,21 @@ first square above the positive limit.
 ### Native decision construction
 
 The [selector](../../../../src/compiler/edit/selection.nupp) decodes a
-pure decision once. [Typed atoms](../../../../src/compiler/edit/decisions.nupp)
-distinguish text, integers, booleans, optional result tags and opaque
-calls. Sorting their existing comparison keys gives each test an integer
-rank. Equal keys receive the same rank. Atom IDs still follow discovery
-order, so the unique table sees the same keys and collision chains.
+pure decision once. The [adapter](../../../../src/compiler/edit/decisions.nupp)
+assigns local IDs to exact text values, including call targets and
+optional result tags. The empty string has ID zero.
+
+The [atom index](../../../../src/compiler/edit/bddatoms.nupp) interns
+integer literals by their full 64-bit payload. Only the resulting dense
+ID needs room for a tag distinguishing a literal, parameter or text.
+A second index interns a triple of the typed operation with its target
+and the two operand IDs. A call stays opaque. An absent result stays
+distinct from a present zero or a present empty string.
+
+The first occurrence determines the atom ID. Predicate order compares
+the kind first, then the lexical operand keys and target. Less-than
+precedes boolean, integer and text equality, in that order. Terminals
+all have the same final rank.
 
 Each block costs at least one unit of work, even on a cache hit. When
 the budget cannot cover that minimum, the selector skips interning and
@@ -1378,13 +1388,18 @@ Exhaustion returns the source-order plan. Otherwise the selector can
 price the same plan against the shared one after branch relaxation and
 flag reuse. A tie retains source order. A terminal needs no comparison.
 
-After capture, the engine and its dependencies compile to 28 functions
-occupying 10,280 ARM64 bytes and 11,565 x64 bytes. The typed adapter
-still needs the seed. In particular, the native path cannot construct
-typed rank strings from a record argument.
+After capture, the atom index and its dependencies compile to 12
+functions occupying 4,208 ARM64 bytes and 4,519 x64 bytes. The BDD engine
+and its dependencies compile to 28 functions occupying 10,280 ARM64
+bytes and 11,565 x64 bytes. Both counts include shared helpers. The seed
+still assigns text IDs and builds lexical comparison keys from typed
+operands.
 
-The [native driver](../../../../bench/first-edit/bdd.nupp) constructs ten
-unique nodes. The same five remain reachable with ordinary hashing and
+The [native driver](../../../../bench/first-edit/bdd.nupp) distinguishes
+integer literals that differ only in bit 63, reuses equal payloads, and
+checks that result tags and call targets survive interning. It also
+constructs ten unique nodes. The same five remain reachable with ordinary
+hashing and
 forced collisions. Construction needs 22 and 67 work units respectively.
 One fewer unit in each case reports exhaustion. The driver also runs the
 source-order and selected versions of three functions against the same

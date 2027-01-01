@@ -844,8 +844,10 @@ export function read(path: string): string
             assert(count == 4 and pushes == 4 and pops == 0)
         end
         return result
-    elseif path == "compiler.edit.egraph" or path == "compiler.edit.bdd" then
-        local map = path == "compiler.edit.bdd" and "computed" or "literals"
+    elseif path == "compiler.edit.egraph" or path == "compiler.edit.bdd" or path == "compiler.edit.bddatoms" then
+        local map = path == "compiler.edit.bdd" and "computed"
+            or path == "compiler.edit.bddatoms" and "ids"
+            or "literals"
         local fields, count = migrate(text):gsub(map .. ": Map<", map .. ": HashMap<")
         assert(count == 1)
         return buffers(fields, false, nil, nil, map)
