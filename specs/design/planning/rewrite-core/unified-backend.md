@@ -2461,11 +2461,11 @@ The timing measures the encoder. Executing the load itself is a
 different operation.
 
 The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 52 of 114 module roots after capture, including seven roots
+accepts 53 of 115 module roots after capture, including seven roots
 with no machine code. Only the keyword root compiles unchanged.
-The census counts 130 distinct function variants across the accepted
-roots. They occupy 40,912 bytes on ARM64 and 42,134 bytes on x64.
-The original source contains 716 named functions. Neither the editor
+The census counts 131 distinct function variants across the accepted
+roots. They occupy 41,688 bytes on ARM64 and 43,088 bytes on x64.
+The original source contains 718 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop
