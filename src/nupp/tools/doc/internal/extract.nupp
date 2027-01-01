@@ -414,11 +414,6 @@ local function hiddenEntry(entry, includePrivate)
     if entry.privacy or entryDoc(entry).tags.internal then
         return true
     end
-    for _, annotation in ipairs(entry.annotations or {}) do
-        if annotation.name and annotation.name.text == "private" then
-            return true
-        end
-    end
 
     return entry.kind ~= "metamethodDecl" and privateName(entry.name and entry.name.text or "")
 end

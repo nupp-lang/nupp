@@ -96,8 +96,7 @@ function M.inlineMethodsPreserveExplicitReceiverModes(): nil
     )
 end
 
-function M.theRemovedPrivateAnnotationPointsAtTheUnderscoreName(): nil
-    assert.eq(selfhostcheck.diagsOf("local record S\n   @private value: integer\nend"), "NUPP2111")
+function M.aStructFieldNamedWithAnUnderscoreIsPublic(): nil
     assert.eq(selfhostcheck.diagsOf("local struct S\n   _value: int32\nend\nlocal s: S? = nil\nprint(s)"), "")
 end
 

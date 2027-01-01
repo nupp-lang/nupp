@@ -406,16 +406,7 @@ export function install(c: state.Checker): Ops
             if resolutionError then
                 c.diag("NUPP2111", nameOf(application), resolutionError)
             else
-                local unknown = nameOf(application).text
-                c.diag(
-                    "NUPP2111",
-                    nameOf(application),
-                    ("unknown annotation @%s"):format(unknown),
-                    nil,
-                    unknown == "private"
-                    and {help = "name the member with a leading underscore: `_count` is private to its folder"}
-                    or nil
-                )
+                c.diag("NUPP2111", nameOf(application), ("unknown annotation @%s"):format(nameOf(application).text))
             end
             return nil, false
         end
