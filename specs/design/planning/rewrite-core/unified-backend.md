@@ -2019,8 +2019,8 @@ within the constructor's verified width.
 
 A [caller](../../../../tests/compiler/ir/recordclients.nupp) that
 binds the result can lend the same payload twice. Each call receives
-the address of the fields. Mutation is visible on return. The caller
-keeps ownership of the descriptor and releases it on normal return
+the address of the fields. Mutation is visible on return. When the
+payload uses the heap, the caller releases the descriptor on return
 or at the first failure, including an overflow inside the callee.
 The [entry probes](../../../../bench/first-edit/recordresults.nupp)
 exercise transfer to a native caller. Flat integer payloads are the
@@ -2058,6 +2058,62 @@ Compile time covers a fresh workspace refresh for the same seven
 functions, with one warmup and five timed samples. It excludes loading
 the seed, source capture, linking and signing. The measurements used
 the owned-record revision before the wider call was added.
+
+### Caller storage for a local budget
+
+The [constructor proof](../../../../src/compiler/edit/localrecords.nupp)
+uses the verified operations. A one-word record constructor must
+create the payload, append parameter zero unchanged, read the length
+and return. Even a checked operation before that sequence disqualifies
+it. The caller evaluates the argument at its original site and stores
+the result in one private word. Field operations use the word directly.
+Synchronous borrowers receive its address. A managed index that retains
+its budget still needs the ordinary constructor and cleanup.
+
+The proof lives with the other declaration facts. Selection workers
+receive the proved callee names separately. The location checker rejects
+a graph that requests a local slot without the corresponding callee proof.
+Editing the constructor to return 11 instead of its argument changes
+the proof without changing the signature. This invalidates the four
+callers in the extended fixture.
+The borrowers keep their code. Undo recovers the old bytes from the cache.
+Signed probes on both targets count zero releases for the local budget
+and one for the constant constructor, and check overflow locations in
+the caller and borrower. The checker rejects a local slot for a captured
+budget.
+
+For comparison with the [earlier measurements](#cost-of-a-local-budget),
+the table uses the original seven functions. Three callers benefit.
+The two-field caller, its constructor, the budget constructor and the
+borrower keep their sizes. The externally callable constructor still
+returns an owned record. These are body sizes before slot padding.
+
+| Target | Storage | Twice caller | Seven bodies | Compile resolved declarations | 250,000 calls with launch |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ARM64 | Heap | 232 B | 1,572 B | 5.38 ms | 16.33 ms |
+| ARM64 | Caller | 112 B | 1,192 B | 5.09 ms | 9.35 ms |
+| x64 under Rosetta | Heap | 222 B | 1,558 B | 4.67 ms | 27.78 ms |
+| x64 under Rosetta | Caller | 97 B | 1,164 B | 4.48 ms | 17.70 ms |
+
+The reference disables sharing. Its body sizes match the original heap
+run. One worker compiled resolved declarations with fresh caches in
+alternating order for eleven timed trials after one warmup. An empty
+workspace refresh including resolution produced identical optimized
+code in 9.11 ms on ARM64 and 8.38 ms targeting x64. Each signed program
+ran once to warm up and nine more times in rotating order. Median
+paired savings per call were 26.6 ns on ARM64 and 41.2 ns under Rosetta.
+Bootstrap 95% intervals across trials were 24.7 to 33.0 ns and 34.8 to
+43.9 ns respectively. The table uses a run with other compiler jobs
+idle. In an earlier run alongside validation, paired savings were
+23.6 ns and 25.9 ns. Launch and compile times varied between runs.
+The x64 compile difference included zero in its paired interval.
+Compilation was timed before adding the independent callee proof check.
+
+Five of the six budget creation sites in the compiler pass the budget
+into an index, directly or through the expression graph. The remaining
+site in bounds analysis still needs support for the arguments to `solve`.
+This fixture shows the cost of a short-lived record. It establishes no
+speedup on the compiler itself.
 
 ### Constructing the sharing index
 

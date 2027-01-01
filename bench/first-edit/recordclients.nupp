@@ -2,18 +2,14 @@ import bench.arrayprobes
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
-import compiler.edit.packedfields
 import compiler.edit.session
 import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.recordcalls
 import tests.compiler.ir.recordclients
+import tests.compiler.ir.recordresults
 
-local function report(value: integer, status: integer, site: integer): string
-    return packedfields.wide(
-        value
-    ) .. packedfields.wide(status) .. packedfields.wide(1) .. packedfields.wide(0) .. packedfields.wide(site)
-end
+const report = arrayprobes.record
 
 export function run(target: native.Target): nil
     local edition = recordclients.sources()
@@ -75,11 +71,16 @@ export function run(target: native.Target): nil
         {math.maxinteger},
         report(0, task.OVERFLOW, recordclients.bumpSite())
     )
-    check(restored, "_field", recordclients.PAIR, {19}, report(1919, task.DONE, 0))
+    check(restored, "_field", recordclients.PAIR, {19}, report(1919, task.DONE, 0, 1))
     local swapped = assert(workspace.edit(work, recordclients.MODEL, recordclients.SWAPPED))
-    check(swapped, "_field_swapped", recordclients.PAIR, {19}, report(1919, task.DONE, 0))
+    check(swapped, "_field_swapped", recordclients.PAIR, {19}, report(1919, task.DONE, 0, 1))
     local ordered = assert(workspace.edit(work, recordclients.MODEL, assert(edition[recordclients.MODEL])))
-    check(ordered, "_field_undo", recordclients.PAIR, {19}, report(1919, task.DONE, 0))
+    check(ordered, "_field_undo", recordclients.PAIR, {19}, report(1919, task.DONE, 0, 1))
+    local factory = assert(edition[recordresults.FACTORY])
+    local fixed = assert(workspace.edit(work, recordresults.FACTORY, recordclients.constantFactory(factory)))
+    check(fixed, "_fixed", recordclients.TWICE, {math.mininteger}, report(9, task.DONE, 0, 1))
+    local undone = assert(workspace.edit(work, recordresults.FACTORY, factory))
+    check(undone, "_undo", recordclients.TWICE, {math.mininteger}, report(0, task.OVERFLOW, routed))
     workspace.close(work)
 end
 

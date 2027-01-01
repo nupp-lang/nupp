@@ -1,5 +1,9 @@
 import bench.realmodules
+import compiler.edit.allocation
 import compiler.edit.budgetfactory
+import compiler.edit.localrecords
+import compiler.edit.locationcheck
+import compiler.edit.machine
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
@@ -82,10 +86,20 @@ export function adoption(): nil
     end
     assert(altered)
     control.verify(producer, leaves)
+    -- The managed index retains the budget. Even a proved constructor
+    -- does not authorize a local slot for a captured record.
+    local constructors: {[string]: boolean} = {["compiler.edit.budgetfactory.new"] = true}
+    localrecords.mark(caller, constructors)
+    assert(not caller.localRecords)
     local checked = false
     for i, op in ipairs(caller.body.operations) do
         if op.kind == flow.MANAGED_CALL then
             local child = op.x
+            caller.localRecords = {[child] = true}
+            local selected = machine.select(caller, "arm64", control.verify(caller, leaves))
+            local plan = allocation.allocate(selected)
+            assert(not pcall(locationcheck.check, selected, plan, constructors), "accepted a captured stack record")
+            caller.localRecords = nil
             op.x = caller.body.numbers[i]
             assert(not pcall(control.verify, caller, leaves))
             op.x = child

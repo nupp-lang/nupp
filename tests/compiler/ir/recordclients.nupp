@@ -3,6 +3,10 @@ import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
+import compiler.edit.allocation
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.localrecords
 import compiler.edit.modules
 import tests.compiler.ir.mapgraphs
 import compiler.edit.workspace
@@ -19,7 +23,7 @@ export const PAIR = ROOT .. ".pair"
 export const MODEL = "recordfieldmodel"
 export const SWAPPED = "export record Pair second: i64 first: i64 end"
 const FACTORY = "recordfieldfactory"
-const PRODUCER = "compiler.edit.budgetfactory"
+const PRODUCER = recordresults.FACTORY
 const NEW = recordresults.NEW
 const CONSUME = recordcalls.CONSUME
 const IMPORT = [[import compiler.edit.budgetfactory
@@ -164,10 +168,77 @@ local function fields(
     assert(recordresults.entry(restored, PAIR).key == before.key)
 end
 
+local function initializer(program: string, value: string): string
+    local changed, count = program:gsub("{left%s*=%s*units}", value)
+    assert(count == 1)
+    return changed
+end
+
+export function constantFactory(program: string): string
+    return initializer(program, "{left = 11}")
+end
+
+-- Only callers that construct the budget in their own storage depend
+-- on its initializer. A borrower still operates on the same layout.
+local function initializerEdit(edition: modules.Sources, work: workspace.Workspace): nil
+    local original = assert(work.current)
+    local factory = assert(edition[PRODUCER])
+    local files = table.clone(edition)
+    files[PRODUCER] = constantFactory(factory)
+    local changed = assert(workspace.edit(work, PRODUCER, assert(files[PRODUCER])))
+    local selected: {[string]: boolean} = {}
+    for _, name in ipairs(changed.selected) do
+        selected[name] = true
+    end
+    local patched: {[string]: boolean} = {}
+    for _, slot in ipairs(changed.changed) do
+        patched[changed.entries[slot].name] = true
+    end
+    for _, name in ipairs({NEW, TWICE, BUMP, OBSERVED, WIDE}) do
+        local before = recordresults.entry(original, name)
+        local after = recordresults.entry(changed, name)
+        assert(selected[name] and patched[name], name)
+        assert(before.key ~= after.key and before.code ~= after.code, name)
+    end
+    for _, name in ipairs({CONSUME, APPLY, PAIR}) do
+        local before = recordresults.entry(original, name)
+        local after = recordresults.entry(changed, name)
+        assert(not selected[name] and not patched[name], name)
+        assert(before.key == after.key and before.code == after.code, name)
+    end
+
+    local graphs, leaves = mapgraphs.resolve(ROOT, files, changed)
+    assert(not localrecords.constructor(assert(graphs[NEW])))
+    -- A forged local flag cannot replace the constant with the argument.
+    local forged = assert(graphs[TWICE])
+    forged.localRecords = {[1] = true}
+    local selectedBody = machine.select(forged, "arm64", control.verify(forged, leaves))
+    local plan = allocation.allocate(selectedBody)
+    assert(not pcall(locationcheck.check, selectedBody, plan))
+    local other: {[string]: boolean} = {[CONSUME] = true}
+    assert(not pcall(locationcheck.check, selectedBody, plan, other))
+    forged.localRecords = nil
+    local expected: {[string]: integer} = {[TWICE] = 9, [BUMP] = 13, [OBSERVED] = 1, [WIDE] = 12390}
+    for name, answer in pairs(expected) do
+        for _, units in ipairs({math.mininteger, math.maxinteger}) do
+            local value, site = evaluator.evaluate(assert(graphs[name]), units, 0, unreachable, nil, graphs)
+            assert(site == 0 and value == answer, name)
+        end
+    end
+
+    local restored = assert(workspace.edit(work, PRODUCER, factory))
+    assert(#restored.selected == 0 and #restored.entries == #original.entries)
+    for i, before in ipairs(original.entries) do
+        local after = restored.entries[i]
+        assert(after.name == before.name and after.key == before.key and after.code == before.code, before.name)
+    end
+end
+
 export function adoption(): nil
     local edition = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local original = assert(workspace.refresh(work, edition))
+    initializerEdit(edition, work)
     local graphs, leaves, records = mapgraphs.resolve(ROOT, edition, original)
     assert(leaves[NEW] == control.RECORD_RESULT and leaves[CONSUME] == control.RECORD_CALL)
     fields(edition, work, graphs, leaves)
@@ -193,6 +264,8 @@ export function adoption(): nil
     assert(result == 12389 and offset == 0)
     local caller = assert(graphs[TWICE])
     local callee = assert(graphs[CONSUME])
+    assert(localrecords.constructor(assert(graphs[NEW])))
+    localrecords.mark(caller, {[NEW] = true})
     local resultCalls: integer, borrowedCalls: integer = 0, 0
     local owner: integer? = nil
     for i, op in ipairs(caller.body.operations) do
@@ -207,6 +280,7 @@ export function adoption(): nil
     end
     assert(resultCalls == 1 and borrowedCalls == 2)
     local id = assert(owner)
+    assert(assert(caller.localRecords)[id])
     local owned = assert(caller.ownedRecords)
     local layout = assert(owned[id])
     assert(layout == records[NEW] and layout == records[CONSUME])
@@ -239,9 +313,9 @@ export function adoption(): nil
     assert(recordresults.entry(repaired, TWICE).key == recordresults.entry(original, TWICE).key)
 
     local wider = sources()
-    local factory, writes = assert(wider[PRODUCER]):gsub("{left%s*=%s*units}", "{left = units, reserve = 7}")
+    local factory = initializer(assert(wider[PRODUCER]), "{left = units, reserve = 7}")
     local provider, fields = program:gsub("left:%s*i64", "reserve: i64 left: i64", 1)
-    assert(writes == 1 and fields == 1)
+    assert(fields == 1)
     wider[PRODUCER], wider[recordcalls.PROVIDER] = factory, provider
     local widened = assert(workspace.refresh(work, wider))
     assert(recordresults.entry(widened, NEW).recordSize == 2)

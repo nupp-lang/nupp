@@ -103,6 +103,8 @@ export type Graph = {
     recordWidths: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     recordInputs: {[string]: string}?,
+    -- Non-escaping one-word results whose constructor stores its input unchanged.
+    localRecords: {[integer]: boolean}?,
     ownedRecords: {[integer]: string}?,
     ownedWidths: {[integer]: integer}?,
     recordSizes: {[string]: integer}?,

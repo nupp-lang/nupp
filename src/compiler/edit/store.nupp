@@ -10,6 +10,7 @@ cdef function nupp_core_unmap_file(takes mapping: voidptr): int32
 cdef function nupp_core_mapped_bytes(borrows mapping: voidptr): int64
 
 export type Checked = {
+    directRecord: boolean?,
     facts: bounds.Facts,
     fails: boolean
 }

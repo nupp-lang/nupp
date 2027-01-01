@@ -22,6 +22,7 @@ import compiler.edit.native
 import compiler.edit.task
 import compiler.edit.resumecode
 import compiler.edit.x64fields
+import compiler.edit.valuepredicates
 
 const word = packedfields.word
 const byte = string.char
@@ -265,6 +266,11 @@ local function borrowed(f: machine.Function, owner: integer): boolean
     return params ~= nil and params[owner] ~= nil
 end
 
+local function localRecord(f: machine.Function, owner: integer): boolean
+    local records = f.graph.localRecords
+    return records ~= nil and records[owner] == true
+end
+
 local function byteArray(f: machine.Function, owner: integer): boolean
     local packed = f.graph.byteArrays
     return packed ~= nil and packed[owner] == true
@@ -280,6 +286,9 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
         local scratch = arm and 9 or 1
         local read = ins.kind == flow.OWNED_GET
         local value = register(arm, read and step.dst or step.right)
+        if localRecord(f, ins.owner) then
+            return stack(arm, slot, value, read)
+        end
         return stack(
             arm,
             slot + arrayabi.DATA,
@@ -305,6 +314,9 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     elseif ins.kind == flow.LENGTH then
         return arraycode.length(arm, slot, fromArgument, register(arm, step.dst))
     elseif ins.kind == flow.LIST then
+        if localRecord(f, ins.owner) then
+            return ""
+        end
         return arraycode.init(f.target, slot, assert(f.graph.arrays)[ins.owner], owns, f.graph.resultOwner == ins.owner)
     elseif ins.kind == flow.CLEAR then
         return arraycode.clear(f.target, slot, fromArgument)
@@ -386,6 +398,11 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += arm and 8 or 5
             elseif ins.kind == machine.RANGE_OFFSET or ins.kind == flow.CALL_INPUT then
                 size += arm and 4 or 3
+            elseif localRecord(f, ins.owner) and (ins.kind == flow.RESULT_CALL or ins.kind == flow.LIST) then
+                -- The constructor stores one word. No descriptor is initialized.
+                if ins.kind == flow.RESULT_CALL then
+                    size += arm and 4 or 5
+                end
             elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) and ins.kind ~= ir.CALL then
                 -- Argument setup, call, frame reload, status test and branch.
                 size += arm and (machine.scalarCall(ins.kind) and 20 or 24)
@@ -517,7 +534,11 @@ export function encode(
             if ins.kind == flow.MANAGED_CALL then
                 put(moveRegister(arm, register(arm, step.left), arm and 1 or 6))
             end
-            put(stack(arm, slot + arrayabi.DATA, arm and 0 or 7, true))
+            if localRecord(f, input) then
+                put(arraycode.descriptor(arm, slot, false, arm and 0 or 7))
+            else
+                put(stack(arm, slot + arrayabi.DATA, arm and 0 or 7, true))
+            end
             return
         elseif ins.kind == flow.VIEW then
             local growing = f.graph.growing
@@ -653,6 +674,13 @@ export function encode(
                 patch(0, "", false, byteArray(f, ins.owner) and PUSH_BYTE_ENTRY or PUSH_ENTRY)
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, task.ALLOCATION, "eq", false)
+            elseif ins.kind == flow.RESULT_CALL and localRecord(f, ins.owner) then
+                -- The argument has already been evaluated, including its checks.
+                -- A live producer result is the payload length, not its value.
+                put(stack(arm, p.arrays[ins.owner], register(arm, step.left), false))
+                if valuepredicates.has(ins.after, ins.result) then
+                    put(native.load(f.target, register(arm, step.dst), 1))
+                end
             elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) then
                 -- The second argument is already in B. Consume staged rdi
                 -- before loading the first scalar, descriptor or record payload.

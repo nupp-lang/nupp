@@ -1,5 +1,6 @@
--- Only a callee's signature, frame requirements and relative slot enter
--- the caller key. A body change can change suspension without a type edit.
+-- The caller key tracks signatures, frame requirements, relative slots
+-- and any constructor contract used to initialize local storage.
+import compiler.edit.localrecords
 import compiler.edit.batchselect
 import compiler.edit.callabi
 import compiler.edit.bounds
@@ -63,6 +64,7 @@ local type Index = {
     structResults: {[string]: string},
     recordInputs: {[string]: string},
     recordSizes: {[string]: integer},
+    localConstructors: {[string]: boolean},
     structures: {[string]: {string}},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
@@ -212,6 +214,9 @@ local function identity(
         if index.recordSizes[name] then
             parts[#parts + 1] = "record-width:" .. tostring(index.recordSizes[name])
         end
+        if share and index.localConstructors[name] then
+            parts[#parts + 1] = "direct-record-word-v1"
+        end
         parts[#parts + 1] = tostring(masks[name])
         parts[#parts + 1] = tostring(effects[name])
         parts[#parts + 1] = tostring((index.slots[name] or 0) - base)
@@ -315,12 +320,19 @@ local function prepare(
     local leaves = callees(d, index)
     local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
     control.verify(g, leaves)
+    if optimize then
+        localrecords.mark(g, index.localConstructors)
+    end
     local facts = bounds.analyze(g, capacity.WORK)
     local failedAt = bounds.failure(g, facts, safeCalls)
     if failedAt and d.noraise then
         tokens.reject(d.source, g.body.positions[failedAt], "possible failure in @noraise function " .. d.name)
     end
-    local checked: store.Checked = {facts = facts, fails = failedAt ~= nil}
+    local checked: store.Checked = {
+        facts = facts,
+        fails = failedAt ~= nil,
+        directRecord = localrecords.constructor(g) or nil
+    }
     store.rememberProof(cache, key, checked)
     if optimize or d.noraise then
         return bounds.reduce(g, facts), checked
@@ -345,11 +357,24 @@ local function selectionJob(
         local leaves = callees(d, index)
         local graph = prepared or sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
         local distances: native.Slots = {}
+        -- Send only relevant callee proofs to a worker. The graph by
+        -- itself cannot establish what a different declaration returns.
+        local constructors: {[string]: boolean}? = nil
+        if graph.localRecords then
+            local verified: {[string]: boolean} = {}
+            for name in pairs(leaves) do
+                if index.localConstructors[name] then
+                    verified[name] = true
+                end
+            end
+            constructors = verified
+        end
         for name in pairs(leaves) do
             calls[name] = assert(slots[name])
             distances[name] = position - assert(index.byName[name])
         end
         job = {
+            localConstructors = constructors,
             graph = graph,
             leaves = leaves,
             distances = distances,
@@ -383,6 +408,7 @@ local function newIndex(): Index
         structResults = {},
         recordInputs = {},
         recordSizes = {},
+        localConstructors = {},
         structures = {},
         aggregates = {},
         safeCalls = {},
@@ -556,11 +582,12 @@ local function compileBodies(
         end
         local key = identity(cache, d, known, index, i, base, target, share, flags, effects, masks)
         local code = cache.entries[key] or cache.lookup(key)
+        local directRecord: boolean? = nil
         local prepared: control.Graph? = nil
         local old = previous and previous.entries[i]
         if d.structured and needsProofs(d) then
             local graph, checked = prepare(d, index, cache, key, code ~= nil, share, index.safeCalls)
-            prepared = graph
+            prepared, directRecord = graph, checked.directRecord
             if previous and revision.proofs == previous.proofs then
                 revision.proofs = table.clone(previous.proofs)
             end
@@ -572,10 +599,17 @@ local function compileBodies(
         if reuse then
             -- A changed contract invalidates callers outside this batch.
             -- Rebuild in dependency order before scheduling any work.
-            if not old or old.growth ~= growth or effects[d.name] ~= flags then
+            if not old
+                or old.growth ~= growth
+                or effects[d.name] ~= flags
+                or index.localConstructors[d.name] ~= directRecord
+            then
                 return nil
             end
         else
+            if directRecord then
+                index.localConstructors[d.name] = true
+            end
             effects[d.name] = flags
             if trackFailure or signature >= 2 and assert(masks[d.name]) & 255 == 0 then
                 index.safeCalls[d.name] = flags & FAILS == 0

@@ -643,10 +643,10 @@ now unpacks that pair and appends the bytes to a
   the same record to multiple helpers. The [index constructor](unified-backend.md#constructing-the-sharing-index)
   owns its map and array and borrows the budget. The sharing API
   distinguishes a missing result from a valid zero ID. Compile the
-  callers that abandon an optimization on exhaustion. Use caller
-  storage for records proved local, starting with a one-word budget.
-  Recheck mutation, cleanup on errors and incremental invalidation
-  against the [allocation comparison](unified-backend.md#cost-of-a-local-budget).
+  callers that abandon an optimization on exhaustion. A [local budget](unified-backend.md#caller-storage-for-a-local-budget)
+  now occupies one word in its caller. A verified constructor must
+  store its input unchanged. The caller can lend the word to synchronous
+  helpers. A budget captured by a managed record still uses the heap.
   [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
   support integer and boolean fields through inline structs and one
   nonoptional record reference. A local can borrow a direct word-array
