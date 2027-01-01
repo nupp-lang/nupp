@@ -35,7 +35,7 @@ const _LOADS_NUPP_IO = "@requires-dynamically nupp.io"
 
 const _LOADS_SPAN = "@requires-dynamically nupp.mem.span"
 
--- Kept as a require: an import of nupp.io would bind `io`, the built-in library's name.
+-- Loaded by name: an import of nupp.io would bind `io`, the built-in library's name.
 local privateIo = loading.image(
     "nupp.io"
 ) as {toError: function(reason: string | io.Error | nil, kind: string?): io.Error?}
