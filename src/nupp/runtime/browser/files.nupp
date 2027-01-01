@@ -10,6 +10,7 @@ import nupp.internal.loading
 import io.internal.path
 import nupp.io.internal.bytes
 import io.internal.files.contracts
+const _LOADS_NUPP_IO = "@requires-dynamically nupp.io"
 
 const _LOADS_MEMORY = "@requires-dynamically nupp.runtime.browser.memory"
 const _LOADS_SPAN = "@requires-dynamically nupp.mem.span"
@@ -17,8 +18,9 @@ const _LOADS_SPAN = "@requires-dynamically nupp.mem.span"
 local byteapi = bytes
 
 const paths = path
-local appPaths = require("io.internal.files.path")
-local privateIo = require("nupp.io")
+local privateIo = loading.image(
+    "nupp.io"
+) as {toError: function(reason: string | io.Error | nil, kind: string?): io.Error?}
 local scalarAdapters = scalars
 local memory = loading.image("nupp.runtime.browser.memory") as any
 
@@ -34,10 +36,10 @@ local function unavailable(operation: string): string
 end
 
 local function descriptor(value: any, level: integer): any
-    if not appPaths.is(value) then
+    if not path.isapplication(value) then
         error("nupp: browser file paths must come from an app path", level)
     end
-    local described = appPaths.descriptor(value as paths.Path)
+    local described = path.descriptor(value as paths.Path)
     if described.provider ~= "browser" then
         error("nupp: browser file paths must come from this browser provider", level)
     end
@@ -131,7 +133,7 @@ export function apppath(kind: string, organization: string, app: string): (paths
     if APP_KINDS[kind] == nil then
         return nil, "unknown app path kind"
     end
-    local pathValue = appPaths.browser(kind, organization, app)
+    local pathValue = path.browser(kind, organization, app)
     local value, reason = effect("create-directory", pathValue)
     if reason ~= nil then
         return nil, reason
@@ -265,7 +267,7 @@ local record File is io.Reader, io.Writer
     close: @nosuspend function(takes self: File): nil
 end
 
-function File.scalar(takes self): affine(privateIo.ScalarStream)
+function File.scalar(takes self): affine(bytes.ScalarStream)
     return scalarAdapters.duplex(self)
 end
 

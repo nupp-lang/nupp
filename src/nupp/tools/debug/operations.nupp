@@ -14,9 +14,12 @@ import nupp.tools.debug.runs
 import nupp.tools.debug.view
 import nupp.tools.cli.report
 import nupp.tools.debug.disclosure
+import nupp.internal.loading
+import nupp.tools.debug.report.{Frame, Report, Value, Variable}
+const _LOADS_NUPP_TOOLS_DEBUG_REPORT = "@requires-dynamically nupp.tools.debug.report"
 
 local encoding = report
-local reports = require("nupp.tools.debug.report")
+local reports = loading.image("nupp.tools.debug.report") as {decode: function(bytes: string): (Report?, string?)}
 
 --- What an operation answers from: a project's runs, and what may be shown of them.
 export type Host = {
@@ -133,7 +136,7 @@ end
 
 -- The frames that are the program's own: those past the tool that ran it are not, nor
 -- are the loader's that started it.
-local function programFrames(reportValue: reports.Report): integer
+local function programFrames(reportValue: Report): integer
     local count: integer = #reportValue.frames
     for index, frame in ipairs(reportValue.frames) do
         if reporting.isBoundary(frame.path) then
@@ -151,17 +154,17 @@ local function programFrames(reportValue: reports.Report): integer
     return own > 0 and own or count
 end
 
-local function functionName(frame: reports.Frame): string
+local function functionName(frame: Frame): string
     return frame.name ~= "" and view.called(frame.name, frame.path) or "(main chunk)"
 end
 
-local function frameAt(frame: reports.Frame): string?
+local function frameAt(frame: Frame): string?
     return not frame.unplaced and view.place(frame.path, frame.line) or nil
 end
 
 -- Where the program was: the innermost of its first `count` frames that has a file,
 -- since one of the language's own functions has none.
-local function positionOf(reportValue: reports.Report, count: integer): string?
+local function positionOf(reportValue: Report, count: integer): string?
     for index = 1, count do
         local at = frameAt(reportValue.frames[index])
         if at ~= nil then
@@ -173,7 +176,7 @@ local function positionOf(reportValue: reports.Report, count: integer): string?
 end
 
 -- The lines around `frame`'s position, as they were when the program ran.
-local function sourceLines(store: runs.Store, run: runs.Run, frame: reports.Frame, around: integer): {any}?
+local function sourceLines(store: runs.Store, run: runs.Run, frame: Frame, around: integer): {any}?
     local file = (run.sources or {} as {[string]: string})[(frame.path:gsub("^@", ""))]
     if file == nil or frame.unplaced then
         return nil
@@ -197,7 +200,7 @@ end
 
 -- Drops the language's own functions from the top of the stack, such as the `error`
 -- that raised the failure, so the innermost frame is the program's.
-local function dropRaising(reportValue: reports.Report): nil
+local function dropRaising(reportValue: Report): nil
     local raising: integer = 0
     for index, frame in ipairs(reportValue.frames) do
         if frame.path ~= "" then
@@ -213,7 +216,7 @@ local function dropRaising(reportValue: reports.Report): nil
     end
 end
 
-local function readReport(path: string): (reports.Report?, string?)
+local function readReport(path: string): (Report?, string?)
     local bytes = fs.readFile(path)
     if bytes == nil then
         return nil, "the failure's report is gone"
@@ -221,7 +224,7 @@ local function readReport(path: string): (reports.Report?, string?)
 
     local reportValue, problem = reports.decode(bytes as string)
     if reportValue ~= nil then
-        dropRaising(reportValue as reports.Report)
+        dropRaising(reportValue as Report)
     end
 
     return reportValue, problem
@@ -369,7 +372,7 @@ end
 local function frameReply(
     host: Host,
     run: runs.Run,
-    reportValue: reports.Report,
+    reportValue: Report,
     index: integer,
     level: view.Level,
     shown: Fit
@@ -405,7 +408,7 @@ end
 local function stackReply(
     host: Host,
     run: runs.Run,
-    reportValue: reports.Report,
+    reportValue: Report,
     at: string,
     only: integer?,
     count: integer,
@@ -432,7 +435,7 @@ local function stackReply(
 end
 
 -- The frame a path starts in: the one asked for, or the innermost with its variable.
-local function frameOf(reportValue: reports.Report, wanted: string, only: integer?, count: integer): integer?
+local function frameOf(reportValue: Report, wanted: string, only: integer?, count: integer): integer?
     if only ~= nil then
         return view.variable(reportValue.frames[(only as integer) + 1], wanted) ~= nil and (only as integer) + 1 or nil
     end
@@ -448,7 +451,7 @@ end
 local function valueReply(
     host: Host,
     run: runs.Run,
-    reportValue: reports.Report,
+    reportValue: Report,
     at: string,
     request: StateRequest,
     count: integer
@@ -464,7 +467,7 @@ local function valueReply(
 
         return refuse("no-variable", "no variable named " .. view.name(wanted as string) .. " in " .. where)
     end
-    local variable = view.variable(reportValue.frames[index as integer], wanted as string) as reports.Variable
+    local variable = view.variable(reportValue.frames[index as integer], wanted as string) as Variable
     local value, stopped = view.reach(reportValue, variable.value, wanted as string, steps)
     if value == nil then
         return refuse("no-value", stopped as string)
@@ -482,7 +485,7 @@ local function valueReply(
             declared = #steps == 0 and view.name(variable.type) or nil,
             value = view.show(
                 reportValue,
-                value as reports.Value,
+                value as Value,
                 level,
                 {depth = limits.depth, entries = entries, text = limits.text},
                 request.after

@@ -9,8 +9,15 @@ import nupp.tools.cli.projectroot
 import nupp.tools.build.manifest
 import nupp.tools.search.index
 import nupp.tools
+import nupp.internal.loading
+const _LOADS_NUPP_TOOLS_CLI_REPORT = "@requires-dynamically nupp.tools.cli.report"
 
-local cliReport = require("nupp.tools.cli.report")
+local cliReport = loading.image("nupp.tools.cli.report") as {
+    MANIFEST: string,
+    failure: function(schema: any, diagnostics: {any}, fields: {[string]: any}?): integer,
+    runDiagnostic: function(code: string, msg: string, help: string?, file: string?): any,
+    write: function(value: unknown): nil
+}
 local usageError = error.forCommand("grep")
 
 local function run(values: any): integer
