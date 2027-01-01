@@ -211,7 +211,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
     local proof, safe = facts.removed[at], facts.safe[at]
     assert(not proof or k == flow.BOUNDS, "bounds proof for a different opcode")
     assert(not safe or k == arithmetic.ADD or k == arithmetic.SUB, "overflow proof for a different opcode")
-    if v >= 0 and k ~= ir.BRANCH and k ~= control.JUMP and k ~= ir.RETURN then
+    if v >= 0 and k ~= ir.BRANCH and k ~= control.JUMP and k ~= ir.RETURN and k ~= flow.FORWARD_BYTES then
         forget(s, v)
     end
     if k == ir.CONSTANT then
@@ -240,6 +240,21 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             local n = assert(g.arrays)[owner]
             setRange(s, -owner, n, n)
         end
+    elseif k == flow.DECODE then
+        invalidate(s, y, false, false)
+        setRange(s, -y, 0, maxLength(g, y))
+    elseif k == flow.ARRAY_PRODUCER or k == flow.RESULT_CALL then
+        local result = b.numbers[at]
+        local params = g.arrayParams or {}
+        for owner in ipairs(g.arrays or {}) do
+            local alias = params[x] and params[owner] and not (g.byteSpan and owner == 1)
+            if owner == result or k == flow.ARRAY_PRODUCER and (owner == x or alias) then
+                invalidate(s, owner, false, false)
+                setRange(s, -owner, 0, maxLength(g, owner))
+            end
+        end
+        setRange(s, v, 0, maxLength(g, result))
+        s.length[v] = result
     elseif k == flow.LOAD and (g.byteSpan and b.numbers[at] == 1 or g.byteArrays and g.byteArrays[b.numbers[at]]) then
         setRange(s, v, 0, 255)
     elseif k == flow.CLEAR or k == flow.PUSH then
@@ -303,12 +318,18 @@ local function checkEdge(g: control.Graph, entries: {State}, before: State, at: 
     imply(passed, entries[target], target)
 end
 
-export function check(g: control.Graph, facts: bounds.Facts): nil
+export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Signatures?): nil
     local b = g.body
     local leaves: ir.Signatures = {}
     for at, op in ipairs(b.operations) do
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
+        elseif op.kind == flow.ARRAY_PRODUCER or op.kind == flow.RESULT_CALL then
+            leaves[b.names[at]] = assert(assert(signatures)[b.names[at]])
+        elseif op.kind == flow.FORWARD_BYTES then
+            leaves[b.names[at]] = control.OPTIONAL_BYTES
+        elseif op.kind == flow.DECODE then
+            leaves[b.names[at]] = control.DECODE
         elseif op.kind == flow.SCAN_RANGE then
             leaves[b.names[at]] = control.SCAN_RANGE
         elseif op.kind == flow.SCAN then

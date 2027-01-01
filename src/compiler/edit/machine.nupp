@@ -53,6 +53,8 @@ export function arrayCall(kind: integer): boolean
         or kind == flow.ARRAY_PRODUCER
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
+        or kind == flow.DECODE
+        or kind == flow.FORWARD_BYTES
 end
 
 export function frameRead(kind: integer): boolean
@@ -82,6 +84,14 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
             -- A discarded second component needs no load. The call itself
             -- must still run and propagate failure even when both are dead.
             local deadLoad = (k == flow.LENGTH or frameRead(k)) and not valuepredicates.has(live, op.result)
+            if deadLoad and frameRead(k) then
+                -- A payload-free decoder binds the flag and cursor together
+                -- before another call can overwrite either frame word.
+                local call = b.operations[i - (k == flow.PRESENCE and 1 or 2)]
+                if call and call.kind == flow.DECODE and call.result == -1 then
+                    deadLoad = false
+                end
+            end
             if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLoad then
                 local ins: Instruction = {
                     kind = k,
@@ -141,8 +151,16 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     if k == flow.BUFFER_CALL or k == flow.ARRAY_PRODUCER then
                         -- Both operands name array owners, never SSA values.
                         ins.secondOwner, ins.x = op.x, -1
+                    elseif k == flow.DECODE then
+                        -- The destination is an owner. The live scalar inputs
+                        -- are the offset and the original byte span length.
+                        ins.secondOwner, ins.y, ins.scanOptional = op.y, 1, true
                     elseif k == flow.SCAN_RANGE then
                         ins.x, ins.y = op.y, 1
+                    elseif k == flow.FORWARD_BYTES then
+                        -- The return goes through the shared frame. Only the
+                        -- offset and saved span length are scalar inputs.
+                        ins.y = 1
                     elseif k == flow.SCAN then
                         -- The IR uses y as a result tag. Both calls consume
                         -- the length in SSA value 1, even on a direct return.
@@ -257,8 +275,16 @@ export function listing(f: Function): string
                 s = "setfield " .. x .. ", #" .. tostring(ins.field) .. ", " .. y
             elseif ins.kind == RANGE_OFFSET then
                 s = "range.offset " .. x
+            elseif ins.kind == flow.DECODE then
+                s = (
+                    ins.result >= 0 and s or ""
+                ) .. "decode " .. ins.name .. "(span1, " .. y .. ", array" .. tostring(
+                    ins.secondOwner
+                ) .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN_RANGE then
                 s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
+            elseif ins.kind == flow.FORWARD_BYTES then
+                s = "return.bytes " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN then
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"

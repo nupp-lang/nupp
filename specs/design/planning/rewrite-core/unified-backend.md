@@ -1785,6 +1785,34 @@ It keeps the return expression intact. The native ABI distinguishes
 The caller releases the snapshot. Converting arbitrary bytes into a
 string still requires UTF-8 validation.
 
+### Forwarding decoded literals
+
+The [literal scanner](../../../../src/compiler/edit/textliteral.nupp)
+takes a byte span and a zero-based opening quote offset. It checks the
+opening quote before adding one. The lexer converts the returned offset
+back to a one-based position for source diagnostics. A present result
+can be empty. A missing result carries the first offending source offset.
+
+Both paths publish an immutable copy of the decoded bytes. The UTF-8
+reader borrows the copy and returns the first invalid offset or the
+length. An unescaped byte maps directly to the input. The
+[escape reader](../../../../src/compiler/edit/escaped.nupp) replays
+escapes only on invalid UTF-8. Checking the written prefix before
+reporting a missing closing quote or malformed escape preserves the
+earliest error. For example, in `"\xFF\q"` the first backslash wins.
+
+A decoder can append bytes and then return nil. The bounds pass
+invalidates facts about the destination on either outcome. The caller
+may delay the presence test when it uses only the cursor and the flag.
+Using the optional payload still requires a guard.
+
+A forwarding return requires the same synchronous signature and only
+the borrowed input span. The caller passes on the descriptor, cursor
+and presence flag without copying the data again. The failure path
+keeps the original site. The [signed probes](../../../../bench/first-edit/escapedcases.nupp)
+check that a nonempty decode frees the temporary and the returned
+allocation once each. The seed still supplies the host string type.
+
 ## Evidence from the loop
 
 ### What the original listings establish

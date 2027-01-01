@@ -421,7 +421,9 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         )
         if p.arrayResult then
             macho.requireArrayResult(p, growth)
-            if p.arrayResult == "bytes" then
+            if p.optionalResult then
+                assert(entry.byteSpan and entry.arity == 2, "expected a byte span and offset for " .. p.name)
+            elseif p.arrayResult == "bytes" then
                 assert(entry.arity == 1, "expected a unary bytes constructor for " .. p.name)
             end
             extra = "array result:" .. p.arrayResult .. ":" .. extra
@@ -445,7 +447,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
                 and p.z == nil
                 and p.w == nil
                 and (arity == 2 or p.y == 0)
-            local array = (arity == 3 or arity == 4) and macho.wideArray(p)
+            local array = p.arrayResult == "bytes" or (arity == 3 or arity == 4) and macho.wideArray(p)
             assert(
                 (entry.byteSpan and p.byteSpan ~= nil or scalar or array)
                 and p.mode == "finish"

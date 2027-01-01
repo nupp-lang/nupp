@@ -16,11 +16,12 @@ import compiler.edit.tokens
 local type Scope = {
     order: {string},
     values: {[string]: integer},
-    arrays: {[string]: integer}
+    arrays: {[string]: integer},
+    presences: {[string]: integer}
 }
 
 local function fork(scope: Scope): Scope
-    local copy: Scope = {order = {}, values = {}, arrays = {}}
+    local copy: Scope = {order = {}, values = {}, arrays = {}, presences = table.clone(scope.presences)}
     for i, key in ipairs(scope.order) do
         copy.order[i], copy.values[key] = key, assert(scope.values[key])
     end
@@ -34,7 +35,7 @@ end
 
 export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Graph
     assert(d.structured)
-    if not d.byteSpan and (#d.parameters > 2 or d.pairResult or d.boolMask) then
+    if not d.byteSpan and (#d.parameters > 2 or d.pairResult and d.arrayResult ~= "bytes" or d.boolMask) then
         source.requireScalarGraph(d)
     end
     if #d.actions > 256 then
@@ -71,10 +72,11 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         parameters = {},
         arguments = {}
     }
-    local scope: Scope = {order = {}, values = {}, arrays = {}}
+    local scope: Scope = {order = {}, values = {}, arrays = {}, presences = {}}
     local booleans: {[string]: integer} = {}
     local arrays: {integer} = {}
     local byteArrays: {[integer]: boolean} = {}
+    local immutable: {[integer]: boolean} = {}
     local borrowed: {[integer]: integer} = {}
     local growing: {[integer]: boolean} = {}
     local cells = 0
@@ -144,6 +146,11 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 tokens.reject(d.source, at, "cannot mutate a read-only byte span")
             end
         end
+        if immutable[owner]
+            and (kind == flow.INIT or kind == flow.STORE or kind == flow.PUSH or kind == flow.CLEAR)
+        then
+            tokens.reject(d.source, at, "cannot mutate immutable bytes")
+        end
         local ty = (kind == flow.LENGTH or kind == flow.LOAD) and ir.I64 or -1
         local result = emit(kind, x, y, "", at, ty)
         b.numbers[#b.operations] = owner
@@ -159,6 +166,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     end
 
     local function readScalar(s: Scope, t: tokens.Token): integer
+        if s.presences[t.text] ~= nil then
+            tokens.reject(d.source, t.at, "decoder result may only be tested for nil")
+        end
         if booleans[t.text] ~= nil then
             tokens.reject(d.source, t.at, "a boolean parameter is only valid as a guard")
         end
@@ -330,7 +340,14 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         local position = assert(test.operatorAt)
         local v: integer
         local flip = false
-        if test.op == "boolean" then
+        if test.op == "nil" then
+            local flag = s.presences[test.left.text]
+            if flag == nil then
+                tokens.reject(d.source, test.left.at, "expected a decoder result for a nil test")
+            end
+            local zero = readScalar(s, {text = "0", at = position})
+            v = emit(ir.COMPARE, flag, zero, "eq", position)
+        elseif test.op == "boolean" then
             local condition = booleans[test.left.text]
             if condition == nil then
                 tokens.reject(d.source, test.left.at, "expected a boolean parameter")
@@ -349,7 +366,11 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     end
 
     local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?): integer
-        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil or booleans[callee.text] ~= nil then
+        if s.values[callee.text] ~= nil
+            or s.arrays[callee.text] ~= nil
+            or s.presences[callee.text] ~= nil
+            or booleans[callee.text] ~= nil
+        then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
@@ -363,11 +384,21 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
 
     local function statement(s: Scope, a: statements.Action, top: boolean): nil
         local key, kind = a.key.text, a.kind
+        local callee, extra = a.callee, a.unpack
+        local bytesPair = extra ~= nil
+            and callee ~= nil
+            and not a.scan
+            and (a.immutable == true or leaves ~= nil and leaves[callee.text] == control.BYTES_PAIR)
+        if bytesPair then
+            assert(#a.args == 1 and (kind == "bind" or kind == "arrayCall"))
+            kind = "arrayCall"
+        end
+        local frozen = a.immutable == true or bytesPair
         if booleans[key] ~= nil then
             tokens.reject(d.source, a.key.at, "cannot shadow or assign a boolean parameter")
         end
         if kind == "list" or kind == "arrayCall" or kind == "bind" or kind == "alias" then
-            if s.values[key] ~= nil or s.arrays[key] ~= nil then
+            if s.values[key] ~= nil or s.arrays[key] ~= nil or s.presences[key] ~= nil then
                 tokens.reject(d.source, at, "duplicate local " .. key)
             end
         end
@@ -385,7 +416,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             end
             local argument: integer? = nil
             local input: integer? = nil
-            local resultBytes = a.byteArray == true
+            local resultBytes = a.byteArray == true or frozen
             if kind == "arrayCall" and #a.args == 0 then
                 argument = -1
                 local callee = assert(a.callee)
@@ -405,6 +436,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                     if d.byteSpan and input == 1 or d.span then
                         tokens.reject(d.source, e.left.at, "expected an Array argument, got a Span")
                     end
+                    if immutable[input] then
+                        tokens.reject(d.source, e.left.at, "cannot pass immutable bytes as a mutable array")
+                    end
                     inputBytes = byteArrays[input] == true
                     if not borrowed[input] then
                         growing[input] = true
@@ -414,7 +448,14 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                     argument = evaluate(s, e)
                 end
                 local callee = assert(a.callee)
-                if leaves and leaves[callee.text] ~= control.producerSignature(a.byteArray == true, inputBytes) then
+                local signature = control.producerSignature(resultBytes, inputBytes)
+                if frozen then
+                    if inputBytes ~= true then
+                        tokens.reject(d.source, e.left.at, "expected an Array<u8> argument for a bytes producer")
+                    end
+                    signature = bytesPair and control.BYTES_PAIR or control.BYTES_RESULT
+                end
+                if leaves and leaves[callee.text] ~= signature then
                     tokens.reject(d.source, e.left.at, "array producer argument type mismatch")
                 end
             end
@@ -424,10 +465,25 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 byteArrays[owner] = true
             end
             arrayOp(flow.LIST, owner, -1, -1, at)
+            if frozen then
+                immutable[owner] = true
+            end
             if argument then
                 call(s, assert(a.callee), argument, input and flow.ARRAY_PRODUCER or flow.RESULT_CALL)
                 b.numbers[#b.operations] = owner
                 growing[owner] = true
+                if extra then
+                    if extra.text == key
+                        or s.values[extra.text] ~= nil
+                        or s.arrays[extra.text] ~= nil
+                        or s.presences[extra.text] ~= nil
+                        or booleans[extra.text] ~= nil
+                    then
+                        tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
+                    end
+                    local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
+                    s.order[#s.order + 1], s.values[extra.text] = extra.text, second
+                end
             else
                 for i, expression in ipairs(a.args) do
                     local index = readScalar(s, {text = tostring(i - 1), at = expression.left.at})
@@ -460,7 +516,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             local alias = e.op == "" and not callee and s.arrays[e.left.text] or nil
             local extra = a.unpack
             if extra then
-                if s.values[extra.text] ~= nil or s.arrays[extra.text] ~= nil then
+                if s.values[extra.text] ~= nil or s.arrays[extra.text] ~= nil or s.presences[extra.text] ~= nil then
                     tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
                 end
                 local argument = evaluate(s, e)
@@ -471,8 +527,8 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             elseif a.byteCall then
                 local target = assert(callee)
                 local owner = array(s, e.left.text, e.left.at)
-                if not byteArrays[owner] then
-                    tokens.reject(d.source, e.left.at, "expected an Array<u8> argument")
+                if not byteArrays[owner] or immutable[owner] then
+                    tokens.reject(d.source, e.left.at, "expected a mutable Array<u8> argument")
                 end
                 local second = a.args[2]
                 local name = statements.arrayName(second)
@@ -511,6 +567,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 s.order[#s.order + 1] = key
                 s.values[key] = result
             elseif alias ~= nil and not a.scalar then
+                if immutable[alias] then
+                    tokens.reject(d.source, e.left.at, "cannot alias immutable bytes")
+                end
                 if kind == "alias"
                     and (d.byteSpan and alias == 1 or (a.byteArray == true) ~= (byteArrays[alias] == true))
                 then
@@ -577,7 +636,30 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         if result then
             local name = e and not e.left.index and not e.left.widenByte and statements.arrayName(e)
             local owner = name and s.arrays[name]
-            if not owner or borrowed[owner] or arrays[owner] ~= 0 or second then
+            if result == "bytes" then
+                if not second then
+                    tokens.reject(d.source, at, "expected an i64 companion for the bytes result")
+                end
+                local extra = read(s, second)
+                if not e and d.optionalResult then
+                    local zero = readScalar(s, {text = "0", at = at})
+                    emit(flow.SECOND, extra, 0, "", second.at, -1)
+                    emit(ir.RETURN, zero, ir.ABSENT, "", at)
+                    return
+                end
+                if not owner or not immutable[owner] or borrowed[owner] then
+                    tokens.reject(d.source, at, "expected an owned immutable bytes value and an i64")
+                end
+                if g.resultOwner and g.resultOwner ~= owner then
+                    tokens.reject(d.source, at, "all present returns must transfer the same bytes owner")
+                end
+                g.resultOwner = owner
+                local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+                emit(flow.SECOND, extra, 0, "", second.at, -1)
+                emit(ir.RETURN, length, d.optionalResult and ir.PRESENT or 0, "", at)
+                return
+            end
+            if not owner or borrowed[owner] or immutable[owner] or arrays[owner] ~= 0 or second then
                 tokens.reject(d.source, at, "expected an initially empty local array by name")
             end
             if (byteArrays[owner] == true) ~= (result == "u8") then
@@ -615,15 +697,26 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         local miss = a.scanMiss
         local callee = assert(a.callee)
         local key = a.key.text
-        if s.values[key] ~= nil or s.arrays[key] ~= nil then
+        if s.values[key] ~= nil or s.arrays[key] ~= nil or s.presences[key] ~= nil then
             tokens.reject(d.source, a.key.at, "duplicate local " .. key)
         end
         if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
         assert(d.byteSpan and a.args[1].left.text == d.parameters[1])
-        local offset = evaluate(s, a.args[2])
-        if not miss then
+        local destination: integer? = nil
+        if a.decode then
+            local target = a.args[2].left
+            destination = array(s, target.text, target.at)
+            if not byteArrays[destination] or immutable[destination] then
+                tokens.reject(d.source, target.at, "expected a mutable Array<u8> decoder destination")
+            end
+            if not borrowed[destination] then
+                growing[destination] = true
+            end
+        end
+        local offset = evaluate(s, destination and a.args[3] or a.args[2])
+        if not miss and not destination then
             local third = a.args[3]
             local endValue = third and evaluate(s, third) or 0
             local value = emit(third and flow.SCAN_RANGE or flow.SCAN, offset, endValue, callee.text, callee.at, ir.I64)
@@ -631,19 +724,35 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             s.order[#s.order + 1], s.values[key] = key, value
             return
         end
-        local zero = readScalar(s, {text = "0", at = miss.at})
-        local payload = emit(flow.SCAN, offset, 1, callee.text, callee.at, ir.I64)
+        local zero = miss and readScalar(s, {text = "0", at = miss.at})
+        local payload = emit(
+            destination and flow.DECODE or flow.SCAN,
+            offset,
+            destination or 1,
+            callee.text,
+            callee.at,
+            miss and ir.I64 or -1
+        )
         b.numbers[#b.operations] = 1
         local flag = emit(flow.PRESENCE, -1, -1, "", callee.at, ir.I64)
         local extra = a.unpack
         if extra then
-            if extra.text == key or s.values[extra.text] ~= nil or s.arrays[extra.text] ~= nil then
+            if extra.text == key
+                or s.values[extra.text] ~= nil
+                or s.arrays[extra.text] ~= nil
+                or s.presences[extra.text] ~= nil
+            then
                 tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
             end
             local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
             s.order[#s.order + 1], s.values[extra.text] = extra.text, second
         end
-        local test = emit(ir.COMPARE, flag, zero, "eq", miss.at)
+        if not miss then
+            assert(destination and extra)
+            s.presences[key] = flag
+            return
+        end
+        local test = emit(ir.COMPARE, flag, assert(zero), "eq", miss.at)
         emit(ir.BRANCH, test, #b.edges, "", miss.at)
         local absent, present = edge(), edge()
         b.edges[absent] = #b.blocks
@@ -655,6 +764,24 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         s.order[#s.order + 1], s.values[key] = key, payload
     end
 
+    local hasForward = false
+
+    local function forwardBytes(s: Scope, callee: tokens.Token, offset: tokens.Token): nil
+        if #arrays ~= 1 or borrowed[1] ~= 1 then
+            tokens.reject(d.source, callee.at, "cannot forward an optional bytes result with live array storage")
+        end
+        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil or s.presences[callee.text] ~= nil then
+            tokens.reject(d.source, callee.at, "cannot call a local value")
+        end
+        if leaves and leaves[callee.text] ~= control.OPTIONAL_BYTES then
+            tokens.reject(d.source, callee.at, "expected a span reader returning (bytes?, i64)")
+        end
+        local start = read(s, offset)
+        emit(flow.FORWARD_BYTES, start, -1, callee.text, callee.at, -1)
+        b.numbers[#b.operations] = 1
+        hasForward = true
+    end
+
     -- A terminating arm contributes no values to its enclosing join.
     local function sequence(s: Scope, first: integer, finish: integer, top: boolean): boolean
         local i = first
@@ -664,6 +791,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             at = a.key.at
             if a.kind == "return" then
                 finishWith(s, a.args[1], a.second)
+                return true
+            elseif a.kind == "forwardBytes" then
+                forwardBytes(s, assert(a.callee), a.args[1].left)
                 return true
             elseif not region then
                 if a.scan then
@@ -718,7 +848,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 open({})
                 local rightDone = sequence(right, region.alternate, region.finish, false)
                 if leftDone and rightDone then
-                    if region.finish < finish or top then
+                    if region.finish < finish or top and #d.body > 0 then
                         tokens.reject(d.source, a.key.at, "unreachable statement after conditional")
                     end
                     return true
@@ -768,7 +898,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             scope.order[#scope.order + 1], scope.values[key] = key, args[word]
         end
     end
-    sequence(scope, 1, #d.actions + 1, true)
+    local done = sequence(scope, 1, #d.actions + 1, true)
     if #arrays > 0 then
         g.arrays = arrays
     end
@@ -818,7 +948,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     local function finishBody(id: integer): nil
         local ret = d.body[id]
         at = ret.left.at
-        if ret.op == "publish" then
+        if ret.op == "forwardBytes" then
+            forwardBytes(scope, ret.left, ret.right)
+        elseif ret.op == "publish" then
             assert(d.arrayResult == "bytes")
             publish(ret)
         elseif ret.yes ~= 0 then
@@ -850,9 +982,19 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         end
     end
 
-    finishBody(1)
+    if #d.body > 0 then
+        finishBody(1)
+    elseif not done then
+        tokens.reject(d.source, d.first, "expected an optional bytes return on every path")
+    end
+    if d.arrayResult == "bytes" and not g.resultOwner and not hasForward then
+        tokens.reject(d.source, d.first, "expected a present return of an owned immutable bytes value")
+    end
     if next(growing) ~= nil then
         g.growing = growing
+    end
+    if next(immutable) ~= nil then
+        g.immutable = immutable
     end
 
     -- Define each exact integer once in the entry block. It dominates

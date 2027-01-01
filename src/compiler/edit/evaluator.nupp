@@ -165,6 +165,47 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
+            elseif k == flow.FORWARD_BYTES then
+                local child = assert(assert(helpers)[b.names[i]])
+                assert(control.bytesPair(child) and child.optionalResult)
+                local length, site, present, cursor = interpret(
+                    child,
+                    0,
+                    0,
+                    leaf,
+                    {arrays[1]},
+                    helpers,
+                    values[op.x + 1],
+                    nil,
+                    nil,
+                    published
+                )
+                if site ~= 0 then
+                    return 0, helperSite(g, child, site), false, 0
+                end
+                return length, 0, present, cursor
+            elseif k == flow.DECODE then
+                local child = assert(assert(helpers)[b.names[i]])
+                assert(
+                    hasSpanDestination(child) and child.body.arity == 4 and child.optionalResult and child.pairResult
+                )
+                local result, site, present, extra = interpret(
+                    child,
+                    0,
+                    0,
+                    leaf,
+                    {arrays[1], arrays[op.y]},
+                    helpers,
+                    nil,
+                    values[op.x + 1]
+                )
+                if site ~= 0 then
+                    return 0, helperSite(g, child, site), false, 0
+                end
+                if op.result >= 0 then
+                    values[v] = result
+                end
+                presence, pending = present and 1 or 0, extra
             elseif k == flow.SCAN or k == flow.SCAN_RANGE then
                 local child = assert(assert(helpers)[b.names[i]])
                 local range = k == flow.SCAN_RANGE
@@ -212,14 +253,18 @@ local function interpret(
                     end
                 end
                 local bytes = g.byteArrays and g.byteArrays[owner]
-                assert(child.arrayResult == (bytes and "u8" or "i64"))
+                local frozen = g.immutable and g.immutable[owner]
+                local paired = b.operations[i + 1].kind == flow.UNPACK
+                assert(paired == (child.pairResult == true))
+                assert(not paired or frozen and control.bytesPair(child))
+                assert(child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
-                local length, site = interpret(child, input, 0, leaf, data, helpers, nil, nil, nil, result)
+                local length, site, _, extra = interpret(child, input, 0, leaf, data, helpers, nil, nil, nil, result)
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
                 assert(#result == 1 and #result[1] == length and #arrays[owner] == 0)
-                arrays[owner], values[v] = result[1], length
+                arrays[owner], values[v], pending = result[1], length, extra
             elseif k == flow.BORROW
                 or k == flow.PAIR_CALL
                 or k == flow.BYTE_CALL
@@ -269,7 +314,7 @@ local function interpret(
             elseif k == flow.SECOND then
                 second = values[op.x + 1]
             elseif k == ir.RETURN then
-                if g.resultOwner then
+                if g.resultOwner and op.y ~= ir.ABSENT then
                     local result = assert(published)
                     result[1] = assert(arrays[g.resultOwner])
                 end
@@ -306,6 +351,26 @@ export function evaluate(
     return value, site
 end
 
+local function ownedResult(
+    g: Graph,
+    x: integer,
+    y: integer,
+    leaf: function(string, integer): integer,
+    arguments: {{integer}}?,
+    helpers: {[string]: Graph}?
+): ({integer}, integer, integer)
+    assert(g.arrayResult and g.resultOwner)
+    local published: {{integer}} = {}
+    local length, site, _, second = interpret(g, x, y, leaf, arguments, helpers, nil, nil, nil, published)
+    if site ~= 0 then
+        assert(#published == 0)
+        return {}, 0, site
+    end
+    assert(#published == 1 and #published[1] == length)
+
+    return published[1], second, 0
+end
+
 export function evaluateArray(
     g: Graph,
     x: integer,
@@ -314,16 +379,40 @@ export function evaluateArray(
     arguments: {{integer}}?,
     helpers: {[string]: Graph}?
 ): ({integer}, integer)
-    assert(g.arrayResult and g.resultOwner)
+    assert(not g.pairResult)
+    local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers)
+
+    return result, site
+end
+
+export function evaluateBytesPair(
+    g: Graph,
+    data: {integer},
+    leaf: function(string, integer): integer,
+    helpers: {[string]: Graph}?
+): ({integer}, integer, integer)
+    assert(control.bytesPair(g) and not g.optionalResult)
+    return ownedResult(g, 0, 0, leaf, {data}, helpers)
+end
+
+export function evaluateOptionalBytes(
+    g: Graph,
+    input: {integer},
+    start: integer,
+    leaf: function(string, integer): integer,
+    helpers: {[string]: Graph}?
+): ({integer}?, integer, integer)
+    assert(control.bytesPair(g) and g.optionalResult)
+    validateBytes(input)
     local published: {{integer}} = {}
-    local length, site = interpret(g, x, y, leaf, arguments, helpers, nil, nil, nil, published)
-    if site ~= 0 then
+    local length, site, present, cursor = interpret(g, 0, 0, leaf, {input}, helpers, start, nil, nil, published)
+    if site ~= 0 or not present then
         assert(#published == 0)
-        return {}, site
+        return nil, cursor, site
     end
     assert(#published == 1 and #published[1] == length)
 
-    return published[1], 0
+    return published[1], cursor, 0
 end
 
 export function evaluateOptional(

@@ -11,6 +11,7 @@ compiler.edit.branches x64Conditional
 compiler.edit.branches x64Short
 compiler.edit.branches x64Transfer
 compiler.edit.control arrayPair
+compiler.edit.control bytesPair
 compiler.edit.control countFact grows 1
 compiler.edit.control hasSpanDestination
 compiler.edit.control nullaryProducerSignature

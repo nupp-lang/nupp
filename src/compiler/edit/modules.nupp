@@ -24,7 +24,7 @@ local type Scope = {
     maps: {[string]: ConstantMap},
     constants: {[string]: string},
     functions: {[string]: string},
-    nullaryArrays: Sources,
+    arrayProducers: Sources,
     generics: {[string]: string}
 }
 
@@ -60,7 +60,7 @@ export function equal(a: Sources, b: Sources): boolean
 end
 
 local function scope(): Scope
-    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, nullaryArrays = {}, generics = {}}
+    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, arrayProducers = {}, generics = {}}
 end
 
 -- Only a typed constant literal enters Scope.maps. The subset exposes
@@ -129,7 +129,7 @@ local function bind(
     local aggregates = arguments.expand(d, names.types)
     local body = d.body
     d.body, d.actions = {}, {}
-    if body[1].op == "lookup" then
+    if body[1] and body[1].op == "lookup" then
         lookup(d, body[1], names)
         return d
     end
@@ -267,6 +267,12 @@ local function bind(
         if records[root] or aggregates and aggregates[root] then
             tokens.reject(d.source, t.at, "cannot call an aggregate parameter")
         end
+        if action and action.decode then
+            local target = action.args[2].left
+            if not bytes[target.text] then
+                tokens.reject(d.source, target.at, "expected an Array<u8> decoder destination")
+            end
+        end
         if action and action.byteCall then
             if not bytes[action.args[1].left.text] then
                 tokens.reject(d.source, action.args[1].left.at, "expected an Array<u8> argument")
@@ -306,8 +312,13 @@ local function bind(
             tokens.reject(d.source, t.at, "unknown function " .. t.text)
         end
 
-        if action and action.kind == "arrayCall" and #action.args == 0 then
-            local result = names.nullaryArrays[fn]
+        local result = names.arrayProducers[fn]
+        if result == "bytes-pair" then
+            if not action or action.kind ~= "bind" or not action.unpack or action.scan or #action.args ~= 1 then
+                tokens.reject(d.source, t.at, "expected a two-local binding for the bytes pair")
+            end
+            action.kind, action.byteArray, action.immutable = "arrayCall", true, true
+        elseif action and action.kind == "arrayCall" and #action.args == 0 then
             if not result or action.byteArray ~= nil and action.byteArray ~= (result == "u8") then
                 tokens.reject(d.source, t.at, "expected a nullary producer of the declared array type")
             end
@@ -334,7 +345,12 @@ local function bind(
             local region = action.region
             if region then
                 local test: infix.Expression = table.clone(region.test)
-                test.left, test.right = resolve(test.left), resolve(test.right)
+                test.left = resolve(test.left)
+                if test.op ~= "nil" then
+                    test.right = resolve(test.right)
+                elseif locals[test.left.text] ~= "presence" then
+                    tokens.reject(d.source, test.left.at, "expected a pending decoder result for a nil test")
+                end
                 action.region = {test = test, alternate = region.alternate, finish = region.finish}
                 bindRange(i + 1, region.alternate)
                 bindRange(region.alternate, region.finish)
@@ -422,13 +438,18 @@ local function bind(
                     if records[action.key.text] then
                         tokens.reject(d.source, action.key.at, "cannot shadow a borrowed record parameter")
                     end
+                    if kind == "arrayCall" and extra and (parameters[action.key.text] or locals[action.key.text]) then
+                        tokens.reject(d.source, action.key.at, "duplicate local " .. action.key.text)
+                    end
                     added[#added + 1] = action.key.text
                     local alias = (kind == "bind" or kind == "alias")
                         and not callee
                         and not action.scalar
                         and action.args[1].op == ""
                         and array(action.args[1].left.text)
-                    locals[action.key.text] = (ownedArray or alias) and "array" or "value"
+                    locals[action.key.text] = (ownedArray or alias) and "array"
+                        or action.decode and not miss and "presence"
+                        or "value"
                     if ownedArray and action.byteArray or alias and bytes[action.args[1].left.text] then
                         bytes[action.key.text] = true
                     end
@@ -466,6 +487,8 @@ local function bind(
         d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
+        elseif s.op == "forwardBytes" then
+            s.left, s.right = call(s.left), resolve(s.right)
         elseif s.op == "publish" then
             checkConversion("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then
@@ -629,8 +652,8 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         for name, fn in pairs(api.functions) do
             names.functions[prefix .. name] = fn
         end
-        for fn, result in pairs(api.nullaryArrays) do
-            names.nullaryArrays[fn] = result
+        for fn, result in pairs(api.arrayProducers) do
+            names.arrayProducers[fn] = result
         end
         for name, fn in pairs(api.generics) do
             names.generics[prefix .. name] = fn
@@ -659,10 +682,13 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         local visible = raw.generic and names.generics or names.functions
         visible[raw.name] = d.name
         local result = d.arrayResult
-        if #d.parameters == 0 and result then
-            names.nullaryArrays[d.name] = result
+        local producer = d.pairResult and not d.optionalResult and result == "bytes" and "bytes-pair"
+            or #d.parameters == 0 and result
+            or nil
+        if producer then
+            names.arrayProducers[d.name] = producer
             if raw.public then
-                public.nullaryArrays[d.name] = result
+                public.arrayProducers[d.name] = producer
             end
         end
         if raw.public then
@@ -679,7 +705,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         and sameMaps(old.public, public)
         and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
-        and equal(old.public.nullaryArrays, public.nullaryArrays)
+        and equal(old.public.arrayProducers, public.arrayProducers)
         and equal(old.public.generics, public.generics)
     then
         public = old.public

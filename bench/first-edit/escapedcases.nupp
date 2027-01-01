@@ -1,0 +1,68 @@
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.escapedcases
+
+local function run(target: native.Target, root: string): nil
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(root)))
+    local group: integer = 0
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function launch(): nil
+        group += 1
+        local path = ".nupp/escapedcases_" .. target .. "_" .. root .. "_" .. tostring(group)
+        local image = link.update(path, revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+        probes, expected = {}, ""
+    end
+
+    for _, case in ipairs(escapedcases.cases(root)) do
+        probes[
+            #probes + 1
+        ] = {
+            name = root .. ".scan",
+            x = 0,
+            y = 0,
+            z = case.start,
+            byteSpan = case.text,
+            arrayResult = "bytes",
+            mode = "finish",
+            report = true,
+            pairResult = true,
+            optionalResult = true,
+            countFrees = true
+        }
+        local value, at = escapedcases.reference(case)
+        expected ..= binary.wide(
+            value and #value or 0
+        ) .. binary.wide(
+            task.DONE
+        ) .. binary.wide(
+            case.frees
+        ) .. binary.wide(
+            0
+        ) .. binary.wide(
+            0
+        ) .. binary.wide(value and value:byte(1) or 0) .. binary.wide(value == nil and 0 or 1) .. binary.wide(at)
+        if #probes == 3 then
+            launch()
+        end
+    end
+    if #probes > 0 then
+        launch()
+    end
+    workspace.close(work)
+end
+
+for _, root in ipairs({escapedcases.ROOT, escapedcases.DISPATCH}) do
+    run("arm64", root)
+    run("x86_64", root)
+end

@@ -1,8 +1,5 @@
 import bench.realmodules
 import compiler.edit.binary
-import compiler.edit.bounds
-import compiler.edit.session
-import tests.compiler.ir.boundscheck
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.fieldwriter
@@ -10,8 +7,8 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.modules
 import compiler.edit.sourcegraph
-import compiler.edit.storage
 import compiler.edit.workspace
+import tests.compiler.ir.immutablebytes
 
 export const ROOT = "arrayproducers"
 export const ENCODE = "compiler.edit.fieldwriter.encode"
@@ -53,91 +50,6 @@ end
 
 local function unreachable(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
-end
-
-local function publication(): nil
-    local root = "compiler.edit.storage"
-    local edition = realmodules.capture(root)
-    local work = workspace.open(root, "arm64", 1)
-    local revision = assert(workspace.refresh(work, edition))
-    local declaration = modules.resolve(root, edition)[1]
-    assert(declaration.name == root .. ".pack")
-    local graph = sourcegraph.lower(declaration)
-    assert(graph.arrayResult == "bytes" and graph.byteMask == 1)
-    assert(revision.entries[1].arrayResult == "bytes")
-    control.verify(graph, {})
-    local facts = bounds.analyze(graph, 8192)
-    boundscheck.check(graph, facts)
-    local checks: integer = 0
-    for i, op in ipairs(graph.body.operations) do
-        if op.kind == flow.BOUNDS then
-            assert(facts.removed[i])
-            checks += 1
-        elseif op.kind == flow.PUSH then
-            local diagnostic = session.failure(
-                revision,
-                declaration.name,
-                graph.body.positions[i] - declaration.first + 1
-            )
-            assert(diagnostic:find("byte allocation failed", 1, true))
-        end
-    end
-    assert(checks == 1)
-    local reduced = bounds.reduce(graph, facts)
-    control.verify(reduced, {})
-
-    local data: {integer} = {}
-    for i = 1, 769 do
-        data[i] = (i - 1) & 255
-    end
-    local seed = storage.pack(data)
-    local published, site = evaluator.evaluateArray(graph, 0, 0, unreachable, {data})
-    assert(site == 0 and #published == 769 and #seed == 769)
-    for i, byte in ipairs(published) do
-        assert(byte == seed:byte(i))
-    end
-    assert(published[1] == 0 and published[256] == 255 and published[769] == 0)
-    data[1], data[256], data[769] = 5, 6, 7
-    data[770] = 8
-    assert(#published == 769 and published[1] == 0 and published[256] == 255 and published[769] == 0)
-    local second, secondSite = evaluator.evaluateArray(reduced, 0, 0, unreachable, {data})
-    assert(secondSite == 0 and #second == 770 and second[1] == 5 and second[256] == 6 and second[770] == 8)
-    local empty, emptySite = evaluator.evaluateArray(graph, 0, 0, unreachable, {{}})
-    assert(emptySite == 0 and #empty == 0)
-    assert(not pcall(evaluator.evaluateArray, graph, 0, 0, unreachable, {{256}}))
-
-    for _, bad in ipairs({
-        "export function pack(output: Array<i64>): bytes return bytes(output) end",
-        "export function pack(output: Span<u8>): bytes return bytes(output) end",
-        "export function pack(output: Array<u8>): bytes return output end",
-        "export function pack(output: Array<u8>): bytes return bytes(output, output) end",
-        "export function pack(output: Array<u8>): Array<u8> return bytes(output) end",
-        [[local function bytes(x: i64): i64 return x end
-export function pack(output: Array<u8>): bytes return bytes(output) end]],
-        [[export function pack(output: Array<u8>): bytes
-    local bytes = #output
-    return bytes(output)
-end]],
-        [[export function pack(output: Array<u8>): bytes
-    local data: Array<u8> = bytes(output)
-    data:push(1)
-    return bytes(data)
-end]]
-    }) do
-        assert(not pcall(workspace.edit, work, root, bad), bad)
-        assert(work.current == revision)
-    end
-    workspace.close(work)
-
-    local client = workspace.open("publicationclient", "arm64", 1)
-    edition.publicationclient = [[import compiler.edit.storage
-export function run(output: Array<u8>): i64
-    local data: Array<u8> = storage.pack(output)
-    data:push(1)
-    return #data
-end]]
-    assert(not pcall(workspace.refresh, client, edition))
-    workspace.close(client)
 end
 
 export function adoption(): nil
@@ -201,5 +113,5 @@ export function adoption(): nil
         assert(work.current == original)
     end
     workspace.close(work)
-    publication()
+    immutablebytes.adoption()
 end

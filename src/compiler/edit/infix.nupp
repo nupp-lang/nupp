@@ -89,10 +89,14 @@ export function expression(c: Cursor): Expression
     return {left = value, right = value, op = ""}
 end
 
-export function returnValues(c: Cursor, booleanResult: boolean?): (Expression, tokens.Token?)
+export function returnValues(
+    c: Cursor,
+    booleanResult: boolean?,
+    allowForward: boolean?
+): (Expression, tokens.Token?, tokens.Token?)
     if booleanResult then
         local value = predicates.literal(c)
-        return {left = value, right = value, op = ""}, nil
+        return {left = value, right = value, op = ""}, nil, nil
     end
     local first: Expression
     if c.token.text == "nil" then
@@ -101,12 +105,28 @@ export function returnValues(c: Cursor, booleanResult: boolean?): (Expression, t
     else
         first = expression(c)
     end
+    local target = first.left
+    if c.forwardBytes
+        and allowForward
+        and first.op == ""
+        and not target.index
+        and not target.infix
+        and not target.literal
+        and target.text:match("^[%a_][%w_.]*$")
+        and take(c, "(")
+    then
+        expect(c, assert(c.byteSpan))
+        expect(c, ",")
+        local offset = parse(c)
+        expect(c, ")")
+        return first, nil, offset
+    end
     if c.pairResult then
         expect(c, ",")
-        return first, parse(c)
+        return first, parse(c), nil
     end
 
-    return first, nil
+    return first, nil, nil
 end
 
 export function element(c: Cursor): Expression
@@ -143,6 +163,18 @@ export function guard(c: Cursor): Expression
     local boolean = takeBooleanGuard(c)
     if boolean then
         return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}
+    end
+
+    local left = c.token
+    if c.byteSpan and left.text:match("^[%a_][%w_]*$") then
+        local look: Cursor = {source = c.source, next = c.next, token = left}
+        advance(look)
+        local op = look.token
+        if tokens.take(look, "==") and look.token.text == "nil" then
+            local absent = advance(look)
+            c.next, c.token = look.next, look.token
+            return {left = left, right = absent, op = "nil", operatorAt = op.at}
+        end
     end
 
     return comparison(c)
@@ -204,7 +236,11 @@ export function statement(
         tokens.expect(c, "return")
     end
     if not branch and (c.pairResult or booleanResult) then
-        local first, second = returnValues(c, booleanResult)
+        local first, second, offset = returnValues(c, booleanResult, true)
+        if offset then
+            body[id] = {left = first.left, right = offset, op = "forwardBytes", yes = 0, no = 0, arguments = {}}
+            return id
+        end
         body[
             id
         ] = {

@@ -195,6 +195,8 @@ substituting the driver name for `NAME`.
 | [arraycallers](arraycallers.nupp) | Transfer to a caller, forwarding and failure after transfer |
 | [arrayproducers](arrayproducers.nupp) | Borrowed array inputs and the compiler's binary field encoder |
 | [bytecopy](bytecopy.nupp) | Independent byte storage, embedded zeros, growth and release |
+| [decoderclients](decoderclients.nupp) | A borrowed input, a mutable destination and the cursor after partial writes |
+| [escapedcases](escapedcases.nupp) | Plain and escaped literals, UTF-8 fault positions, empty results and release counts |
 | [valuewords](valuewords.nupp) | Empty and multiword sets, an imported element width edit and undo |
 | [wordpredicates](wordpredicates.nupp) | Membership, equality and disjointness with aliased and separate arrays |
 

@@ -1,0 +1,21 @@
+-- Keep offsets in the source, even if an earlier bad UTF-8 byte
+-- precedes a bad escape or the missing closing quote.
+import compiler.edit.literalbytes
+import compiler.edit.literaloffset
+import compiler.edit.quoted
+
+export function scan(text: string, start: integer): (string?, integer)
+    local output: {integer} = {}
+    local size, cursor = quoted.scan(text, output, start)
+    local data, invalid = literalbytes.checked(output)
+    if invalid < #data then
+        local fault = literaloffset.invalidSource(text, start + 1, invalid)
+        assert(fault >= 0)
+        return nil, fault
+    end
+    if size == nil then
+        return nil, cursor
+    end
+
+    return data, cursor
+end

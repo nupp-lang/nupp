@@ -354,7 +354,7 @@ export function parseModule(text: string): Module
             expect(c, ")")
         end
         expect(c, ":")
-        local optionalPair = tokens.resultPair(c)
+        local optionalPair, bytesPair = tokens.resultPair(c)
         local pairResult = optionalPair ~= nil
         local booleanResult = not pairResult and take(c, "boolean")
         local namedPredicate = booleanResult and parameterTypes ~= nil and arrayMask == 0
@@ -364,7 +364,7 @@ export function parseModule(text: string): Module
         end
         local textResult = not pairResult and not booleanResult and take(c, "string")
         local resultType: tokens.Token? = nil
-        local arrayResult: string? = nil
+        local arrayResult: string? = bytesPair and "bytes" or nil
         if not pairResult and not booleanResult and not textResult and not take(c, "i64") then
             if c.token.text == "Array" then
                 arrayResult = tokens.arrayType(c) and "u8" or "i64"
@@ -378,7 +378,7 @@ export function parseModule(text: string): Module
         if #params == 0 and not arrayResult and not resultType then
             reject(text, fn.at, "nullary functions require an owned Array result")
         end
-        if arrayResult and (optionalResult or generic or suspended or textInput or boolMask ~= 0) then
+        if arrayResult and (optionalResult and not bytesPair or generic or suspended or textInput or boolMask ~= 0) then
             reject(text, fn.at, "expected a synchronous owned Array result")
         end
         if byteSpan then
@@ -409,6 +409,7 @@ export function parseModule(text: string): Module
         local structured = false
         local wide = #params > 2 and not byteSpan
         c.byteSpan, c.pairResult = byteSpan, pairResult or nil
+        c.forwardBytes = bytesPair and optionalResult or nil
         if booleanGuards then
             if pairResult or optionalResult or textResult or resultType or parameterTypes then
                 reject(text, fn.at, "boolean guards require i64 and boolean inputs and an i64 result")
@@ -438,9 +439,11 @@ export function parseModule(text: string): Module
             if not textInput then
                 structured = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
             end
-            infix.statement(c, body, 1, textInput, textResult, nil, arrayPredicate)
+            if not c.forwardBytes or c.token.text ~= "end" then
+                infix.statement(c, body, 1, textInput, textResult, nil, arrayPredicate)
+            end
         end
-        c.byteSpan, c.pairResult, c.booleans = nil, nil, nil
+        c.byteSpan, c.pairResult, c.booleans, c.forwardBytes = nil, nil, nil, nil
         if byteMask ~= 0 or arrayPredicate then
             for _, a in ipairs(actions) do
                 if a.kind == "yield" then
@@ -465,10 +468,28 @@ export function parseModule(text: string): Module
             checkSpan(text, params[1], actions, body)
             structured = true
         end
-        if arrayResult == "bytes" then
+        local optionalBytes = bytesPair and optionalResult
+        if optionalBytes then
+            if not byteSpan or #params ~= 2 or arrayMask ~= 1 or parameterTypes then
+                reject(text, fn.at, "expected (Span<u8>, i64) for an optional bytes result")
+            end
+        elseif arrayResult == "bytes" and (#params ~= 1 or byteSpan or not parameterTypes and byteMask ~= 1) then
+            reject(text, fn.at, "expected one Array<u8> parameter for a bytes result")
+        end
+        if bytesPair then
+            if not optionalBytes and (#body ~= 1 or not body[1].second)
+                or optionalBytes and #body > 0 and (#body ~= 1 or not body[1].second and body[1].op ~= "forwardBytes")
+            then
+                reject(text, fn.at, "expected a single final return of bytes and i64")
+            end
+            for _, a in ipairs(actions) do
+                if a.kind == "return" and not optionalBytes then
+                    reject(text, a.key.at, "expected a single final return of bytes and i64")
+                end
+            end
+        elseif arrayResult == "bytes" then
             local call = body[1]
-            if #params ~= 1
-                or #actions ~= 0
+            if #actions ~= 0
                 or #body ~= 1
                 or call.op ~= "call"
                 or call.left.text ~= "bytes"
@@ -476,8 +497,6 @@ export function parseModule(text: string): Module
                 or call.arguments[1].text ~= params[1]
                 or params[1] == "bytes"
                 or known.bytes
-                or byteSpan
-                or not parameterTypes and byteMask ~= 1
             then
                 reject(text, fn.at, "expected a direct bytes conversion of one Array<u8> parameter")
             end
@@ -500,7 +519,7 @@ export function parseModule(text: string): Module
                 end
             end
         end
-        if #actions > 0 and #body ~= 1 then
+        if #actions > 0 and #body ~= 1 and not (optionalBytes and #body == 0) then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
         local last = c.token.at + 2
@@ -539,7 +558,7 @@ export function parseModule(text: string): Module
         local d = result[#result]
         -- Named types can select a structured ABI after binding.
         if not parameterTypes and not resultType then
-            if booleanGuards or pairResult and not byteSpan or wide and d.structured then
+            if booleanGuards or pairResult and not byteSpan and not bytesPair or wide and d.structured then
                 requireScalarGraph(d)
             elseif wide or booleanResult and not arrayPredicate or textInput or optionalResult and not byteSpan then
                 requireDecision(d)
@@ -570,7 +589,7 @@ export function parse(text: string): {Declaration}
     end
 
     for _, d in ipairs(unit.functions) do
-        if d.body[1].op == "lookup" then
+        if d.body[1] and d.body[1].op == "lookup" then
             reject(text, d.body[1].left.at, "use the module resolver for constant maps")
         end
         if d.textResult then

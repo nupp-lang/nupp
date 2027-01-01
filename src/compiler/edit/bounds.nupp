@@ -178,7 +178,7 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     local b = g.body
     local op = b.operations[i]
     local k, v, x, y = op.kind, op.result, op.x, op.y
-    if k == ir.BRANCH or k == control.JUMP or k == ir.RETURN then
+    if k == ir.BRANCH or k == control.JUMP or k == ir.RETURN or k == flow.FORWARD_BYTES then
         return
     end
     if v >= 0 then
@@ -190,6 +190,10 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     elseif k == flow.LIST then
         local size = assert(g.arrays)[owner]
         resize(s, owner, size, size)
+    elseif k == flow.DECODE then
+        -- The borrowed source span cannot alias the destination. Even
+        -- an absent result can leave partial output in the destination.
+        resize(s, y, 0, maxLength(g, y))
     elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER then
         -- A scalar input cannot alias. A mutable input can also
         -- invalidate the caller's other borrowed descriptor.
@@ -367,6 +371,8 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 or k == flow.BUFFER_CALL
                 or k == flow.SCAN
                 or k == flow.SCAN_RANGE
+                or k == flow.DECODE
+                or k == flow.FORWARD_BYTES
                 or k == flow.VIEW
             )
             and not (safeCalls and safeCalls[g.body.names[i]])
@@ -434,6 +440,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         span = g.span,
         byteSpan = g.byteSpan,
         byteArrays = g.byteArrays,
+        immutable = g.immutable,
         byteMask = g.byteMask,
         boolMask = g.boolMask,
         boolResult = g.boolResult,

@@ -256,13 +256,19 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
     bindResult(d, names)
     local bound = bindArrayParameters(d, names)
     checkArraySignature(d)
-    if d.arrayResult == "bytes" and (d.arrayMask ~= 1 or d.byteMask ~= 1 or d.parameterTypes) then
-        tokens.reject(d.source, d.first, "expected one Array<u8> parameter for bytes conversion")
+    if d.arrayResult == "bytes" then
+        if d.optionalResult then
+            if not d.pairResult or not d.byteSpan or #d.parameters ~= 2 or d.arrayMask ~= 1 or d.byteMask then
+                tokens.reject(d.source, d.first, "expected (Span<u8>, i64) for an optional bytes result")
+            end
+        elseif d.arrayMask ~= 1 or d.byteMask ~= 1 or d.parameterTypes then
+            tokens.reject(d.source, d.first, "expected one Array<u8> parameter for bytes conversion")
+        end
     end
     bindPredicate(d)
     if named and not d.byteSpan then
         local wide = #d.parameters > 2
-        if d.boolMask and not d.boolResult or d.pairResult or wide and d.structured then
+        if d.boolMask and not d.boolResult or d.pairResult and d.arrayResult ~= "bytes" or wide and d.structured then
             source.requireScalarGraph(d)
         elseif wide or d.textInput or d.optionalResult then
             source.requireDecision(d)

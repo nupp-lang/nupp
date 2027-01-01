@@ -52,6 +52,7 @@ export type Statement = {
 export type Cursor = {
     booleans: {[string]: boolean}?,
     pairResult: boolean?,
+    forwardBytes: boolean?,
     byteSpan: string?,
     source: string,
     next: integer,
@@ -82,7 +83,8 @@ export function advance(c: Cursor): Token
     end
     local at = start + 1
     if text:byte(at) == 34 then
-        local value, nextAt = textliteral.scan(text, at)
+        local value, cursor = textliteral.scan(text, start)
+        local nextAt = cursor + 1
         if value == nil then
             reject(text, nextAt, "invalid string literal")
         end
@@ -113,17 +115,20 @@ export function expect(c: Cursor, text: string): nil
 end
 
 -- A nil return means that no result pair begins at the cursor.
-export function resultPair(c: Cursor): boolean?
+export function resultPair(c: Cursor): (boolean?, boolean?)
     if not take(c, "(") then
-        return nil
+        return nil, nil
     end
-    expect(c, "i64")
+    local bytes = take(c, "bytes")
+    if not bytes then
+        expect(c, "i64")
+    end
     local optional = take(c, "?")
     expect(c, ",")
     expect(c, "i64")
     expect(c, ")")
 
-    return optional
+    return optional, bytes or nil
 end
 
 const RESERVED = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while export const global continue "

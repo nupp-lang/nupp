@@ -485,7 +485,7 @@ end
 -- The seed represents both byte buffers and full-width integer arrays
 -- as {integer}. Select the element type at capture, leaving the original
 -- expressions, control flow and imports intact.
-local function buffers(text: string, packed: boolean, wordArray: string?): string
+local function buffers(text: string, packed: boolean, wordArray: string?, binaryResult: boolean?): string
     local items = tokens(text)
     local parts: {string} = {}
     local start: integer, i: integer = 1, 1
@@ -509,6 +509,11 @@ local function buffers(text: string, packed: boolean, wordArray: string?): strin
         local name = items[i].text
         if name == "integer" then
             replace(i, "i64")
+        elseif name == "string"
+            and binaryResult
+            and (tokenText(items, i - 1) == "(" or tokenText(items, i - 3) == "local")
+        then
+            replace(i, "bytes")
         elseif name == "string" and tokenText(items, i - 1) == ":" then
             replace(i, "Span<u8>")
         elseif name == "{" and matches({"{", "integer", "}"}) then
@@ -557,6 +562,12 @@ export function read(path: string): string
         local result, signatures = unbound:gsub("%): string", "): bytes")
         assert(signatures == 1)
         return buffers(result, true, nil)
+    elseif path == "compiler.edit.literalbytes"
+        or path == "compiler.edit.escaped"
+        or path == "compiler.edit.rawliteral"
+        or path == "compiler.edit.textliteral"
+    then
+        return buffers(text, true, nil, true)
     elseif path == "compiler.edit.quoted"
         or path == "compiler.edit.literaloffset"
         or path == "compiler.edit.lexeme"
