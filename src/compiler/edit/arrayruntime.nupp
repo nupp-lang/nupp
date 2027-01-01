@@ -2,7 +2,7 @@
 -- elements. The first expansion copies inline cells. Later ones transfer
 -- the existing allocation. Nothing in the descriptor changes on failure.
 import compiler.edit.arrayabi
-import compiler.edit.binary
+import compiler.edit.padding
 import compiler.edit.packedfields
 import compiler.edit.native
 
@@ -174,13 +174,13 @@ export function prefix(target: native.Target, countFrees: boolean?): (string, in
     local push, packed = emit(false), emit(true)
     local release, free = drop(countFrees == true)
     local jump = arm and packedfields.word(0x14000000) or byte(0xe9) .. packedfields.word(0)
-    local text = binary.pad(
+    local text = padding.pad(
         push,
         arrayabi.PUSH_BYTE - arrayabi.PUSH
-    ) .. binary.pad(
+    ) .. padding.pad(
         packed,
         REALLOC - arrayabi.PUSH_BYTE
-    ) .. binary.pad(jump, arrayabi.FREE - REALLOC) .. binary.pad(release, -arrayabi.FREE)
+    ) .. padding.pad(jump, arrayabi.FREE - REALLOC) .. padding.pad(release, -arrayabi.FREE)
     local alloc = REALLOC - arrayabi.PUSH + (arm and 0 or 1)
 
     return text, alloc, arrayabi.FREE - arrayabi.PUSH + free, #push + #packed + #jump + #release

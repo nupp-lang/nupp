@@ -61,7 +61,6 @@ compiler.edit.modules equal
 compiler.edit.native parameterRegister
 compiler.edit.nodekey bucket
 compiler.edit.nodekey triple
-compiler.edit.probe intern grows 1
 compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.session extent
