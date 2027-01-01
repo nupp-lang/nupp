@@ -8,18 +8,18 @@ import tests.helpers.selfhostcheck
 
 local M = {}
 
-function M.privateRecordFieldsBelongToTheirCanonicalModule(): nil
+function M.underscoredRecordFieldsBelongToTheirFile(): nil
     local source = table.concat(
         {
             "local m = {}",
             "record m.Secret<T>",
-            "   @private @readonly value: T",
+            "   @readonly _value: T",
             "   @readonly label: string",
             "end",
             "function m.read<T>(secret: m.Secret<T>): T",
-            "   return secret.value",
+            "   return secret._value",
             "end",
-            "local secret = m.Secret(value = 7, label = \"seven\")",
+            "local secret = m.Secret(_value = 7, label = \"seven\")",
             "local value: number = m.read(secret)",
             "print(value)",
             "return m",
@@ -96,9 +96,9 @@ function M.inlineMethodsPreserveExplicitReceiverModes(): nil
     )
 end
 
-function M.privateIsAFieldModifierOnlyForRecords(): nil
-    assert.eq(selfhostcheck.diagsOf("local struct S\n   @private value: int32\nend"), "NUPP2209")
-    assert.eq(selfhostcheck.diagsOf("local interface I\n   @private value: int32\nend"), "NUPP2209")
+function M.theRemovedPrivateAnnotationPointsAtTheUnderscoreName(): nil
+    assert.eq(selfhostcheck.diagsOf("local record S\n   @private value: integer\nend"), "NUPP2111")
+    assert.eq(selfhostcheck.diagsOf("local struct S\n   _value: int32\nend\nlocal s: S? = nil\nprint(s)"), "")
 end
 
 -- A field whose type admits nil need not be there at all: an absent field

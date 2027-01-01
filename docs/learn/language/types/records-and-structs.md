@@ -184,28 +184,48 @@ declare field defaults.
 
 ### Private fields
 
-`@private` keeps a record field inside the canonical module that declares the
-record:
+A record member whose name starts with one underscore is private to the file
+that declares the record:
 
 ```nupp
 record model.Box<T>
-    @private value: T
+    _value: T
 end
 
 function model.Box.get(self): T
-    return self.value
+    return self._value
 end
 ```
 
-The declaring module may construct, read, and write it; another checked module
-sees the nominal type and its public operations but cannot access or initialize
-the field. Privacy applies through generic instantiation and module summaries.
-It is a checked-language abstraction boundary, not a runtime sandbox against
-dynamic access through `any`.
+Code in that file may construct the record, and read, write and call the
+member. Any other file sees the type and its public operations, and the checker
+refuses a use of the member by name:
 
-Records alone support private fields, and the checker says so anywhere else.
-Structs expose C layout and interfaces declare public contracts, so both reject
-the annotation.
+```text
+error: NUPP2209: `Box._value` is private to src/model.nupp (module "model")
+```
+
+A record with a private field can only be constructed in its own file, so
+give it a function that builds it. Privacy holds through generic instantiation
+and module summaries, and private fields are left out of reflection, derived
+members and generated documentation. It is a checked-language boundary, not a
+runtime sandbox against dynamic access through `any`.
+
+The rule reads the name and nothing else:
+
+- `_count` and `_MAX` are private. `_` alone is still the throwaway name.
+- A name that starts with two underscores, such as `__tag`, is public.
+- Structs and C declarations are exempt, since their field names belong to a C
+  layout. Interfaces declare public contracts, so their members are public
+  whatever they are called.
+- Top-level names are not covered. `export` decides what a module shows.
+
+A data format whose keys start with an underscore needs no private field. Name
+the field without it and give the key in the binding's
+[](serde.Options), so `id` reads and writes `_id`.
+
+State that several files of one package share does not fit a private field.
+Keep it in a record with ordinary names in an `internal` module.
 
 ### Inline methods and static functions
 

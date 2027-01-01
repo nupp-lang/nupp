@@ -2025,8 +2025,8 @@ function FieldDecl.name(tree: postorder.Tree, node: integer): integer?
     return token(tree, node, 37, 1, "FieldDecl.name")
 end
 
---- The `@private` annotation name when only the declaration's canonical module may
---- reach the field.
+--- The field's name when it starts with `_`, which keeps the field to the file
+--- declaring it.
 function FieldDecl.privacy(tree: postorder.Tree, node: integer): integer?
     return token(tree, node, 37, 2, "FieldDecl.privacy")
 end

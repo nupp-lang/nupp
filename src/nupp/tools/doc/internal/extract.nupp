@@ -203,8 +203,8 @@ export type Module = {
 --- What a caller wants included beyond the public surface a module hands out.
 ---
 --- `includePrivate` renders what privacy rules hide: unexported and `@local`
---- declarations, `@internal` modules and declarations, and underscored or
---- `@private` members.
+--- declarations, `@internal` modules and declarations, and underscored
+--- members.
 ---
 --- `shapesAsModules` is for a file whose declarations are globals rather than a
 --- module's

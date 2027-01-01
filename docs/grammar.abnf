@@ -374,7 +374,7 @@ fielddecl      = Name ":" type ["=" exp]
                                                 ; grouped names are rejected
                                                 ; with a targeted error
 indexerdecl    = "[" type "]" ":" type
-; `@readonly`, `@writeonly`, and `@private` use annotatedentry above.
+; `@readonly` and `@writeonly` use annotatedentry above.
 metamethoddecl = "metamethod" Name ":" functype
 inlinemethod   = "function" Name funcbody       ; implicit self receiver
 constructordecl = %s"constructor" funcbody      ; optional result is the construction policy [CS-20]
