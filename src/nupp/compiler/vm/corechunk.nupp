@@ -1385,18 +1385,18 @@ export function keepModule(directory: string, path: string, entry: string, text:
     -- A check that did not record its reads keeps nothing. Stamp the chunk
     -- with the target its compile used, even if the facts file has changed.
     local session, check = held.session, lastCheck
-    if session == nil or check == nil or check.text ~= text or check.target == nil then
+    if session == nil or checkValue == nil or checkValue.text ~= text or checkValue.target == nil then
         trace(path, "not kept: the check did not go through the session")
         return
     end
-    local stamp, key = cacheStamp(check.target), userKey()
+    local stamp, key = cacheStamp(checkValue.target), userKey()
     if stamp == nil or key == nil then
         trace(path, "not kept: no compiler identity or no key")
         return
     end
     local records = {directory = directory, stamp = stamp as string}
     sweep(directory, records)
-    local record, why = cache().edges.recordOf(session, path, cache().edges.contentDigest(text), check.deps)
+    local record, why = cache().edges.recordOf(session, path, cache().edges.contentDigest(text), checkValue.deps)
     if record == nil then
         trace(path, "not kept: " .. tostring(why))
         return

@@ -7,6 +7,7 @@ import nupp.compiler.fs
 import math.internal.random
 import nupp.tools.version
 import nupp.bench.internal.statistics
+import nupp.tools.cli.report
 
 const assert2 = require("assert")
 
@@ -43,12 +44,12 @@ local type Bench = {
 local bench = require("debug.bench") as Bench
 local recordio = require("nupp.bench.internal.record")
 
-local function compare(record: any, baseline: any): ({string}, {string})
-    return bench.compare(recordio.read(record), recordio.read(baseline))
+local function compare(recordValue: any, baseline: any): ({string}, {string})
+    return bench.compare(recordio.read(recordValue), recordio.read(baseline))
 end
 
-local function format(record: any, options: any?): string
-    return bench.format(recordio.read(record), options)
+local function format(recordValue: any, options: any?): string
+    return bench.format(recordio.read(recordValue), options)
 end
 
 --- The oldest runner document that still reads as a baseline. Three is the first
@@ -322,8 +323,8 @@ export function splitRss(errorOutput: string, wrapper: any): (string, integer?)
     if at == nil then
         return errorOutput, nil
     end
-    local report = errorOutput:sub(at)
-    local digits = report:match(wrapper.pattern)
+    local reportValue = errorOutput:sub(at)
+    local digits = reportValue:match(wrapper.pattern)
     local bytes: integer? = nil
     if digits ~= nil then
         bytes = math.floor((tonumber(digits) or 0) * wrapper.scale) as integer
@@ -780,8 +781,8 @@ local function runCase(
 end
 
 --- The fixed iteration count in a case record, if it is a throughput case.
-local function previousIterations(record: any): integer?
-    for _, measurement in ipairs(record and record.cases or {}) do
+local function previousIterations(recordValue: any): integer?
+    for _, measurement in ipairs(recordValue and recordValue.cases or {}) do
         if measurement.kind == "case" and type(measurement.n) == "number" and measurement.n >= 1 then
             return math.tointeger(math.floor(measurement.n))
         end
@@ -790,8 +791,8 @@ local function previousIterations(record: any): integer?
     return nil
 end
 
-local function progressLine(record: any, name: string, wallSec: number): string
-    local measurement = record and record.cases and record.cases[1]
+local function progressLine(recordValue: any, name: string, wallSec: number): string
+    local measurement = recordValue and recordValue.cases and recordValue.cases[1]
     if not measurement then
         return ("# Result: %s  no measurement  wall=%.3fs\n"):format(name, wallSec)
     end
@@ -823,8 +824,8 @@ end
 
 --- The measurement a child record carries. One child runs one benchmark, so there is
 --- exactly one.
-local function onlyMeasurement(record: any): any?
-    local cases = record and record.cases
+local function onlyMeasurement(recordValue: any): any?
+    local cases = recordValue and recordValue.cases
     if not cases or #cases == 0 then
         return nil
     end
@@ -837,8 +838,8 @@ end
 --- A case needs its iteration count, because its score is a median divided by it, and a
 --- suite or frame session needs a median. Without those the record is a file that
 --- parsed rather than a process that measured.
-local function usableRecord(record: any): boolean
-    local measurement = record and record.cases and record.cases[1]
+local function usableRecord(recordValue: any): boolean
+    local measurement = recordValue and recordValue.cases and recordValue.cases[1]
     if not measurement then
         return false
     end
@@ -1379,14 +1380,14 @@ end
 --- `ok` and the reasons it was not. The record stored as the latest run, in history or
 --- as a baseline is the measurement alone.
 local function writeRunDocument(document: {[string]: any}, code: integer, problems: {any}): integer
-    local report = require("nupp.tools.cli.report")
+    local reportValue = report
     local shown: {[string]: any} = {}
     for key, value in pairs(document) do
         shown[key] = value
     end
     shown.ok = code == 0
-    shown.diagnostics = report.diagnosticValues(problems)
-    io.stdout:write(report.encode(shown), "\n")
+    shown.diagnostics = reportValue.diagnosticValues(problems)
+    io.stdout:write(reportValue.encode(shown), "\n")
 
     return code
 end
@@ -1485,10 +1486,10 @@ export function run(options: Options): integer
                 }
             end
             io.stdout:write(
-                require("nupp.tools.cli.report").encode({
+                report.encode({
                     ok = not failed,
                     benchmarks = json.asarray(entries),
-                    diagnostics = require("nupp.tools.cli.report").diagnosticValues(problems),
+                    diagnostics = report.diagnosticValues(problems),
                 }),
                 "\n"
             )
@@ -1595,7 +1596,7 @@ export function run(options: Options): integer
 
             local function measureCandidate(): nil
                 local started = os.monotonic()
-                local record, failure = runCase(
+                local recordValue, failure = runCase(
                     executable,
                     entry.path,
                     entry.name,
@@ -1612,25 +1613,25 @@ export function run(options: Options): integer
                 -- score. A child that died partway can still leave a file that parses,
                 -- and letting that through would put a fork with no measurement into
                 -- the interval -- widening or narrowing it on the strength of a crash.
-                if record and not usableRecord(record) then
+                if recordValue and not usableRecord(recordValue) then
                     executionFailures[
                         #executionFailures + 1
                     ] = (
                         "%s / %s: fork %d wrote no usable measurement and was dropped"
                     ):format(entry.path, entry.name, round)
-                    record = nil
+                    recordValue = nil
                 end
-                if record then
-                    record.againstFirst = againstFirst
-                    entry.records[#entry.records + 1] = record
+                if recordValue then
+                    recordValue.againstFirst = againstFirst
+                    entry.records[#entry.records + 1] = recordValue
                     -- Every fork of a case has to count the same work, or their scores
                     -- are derived from different amounts of it. The first round
                     -- calibrates and the rest are told what it chose.
                     if not entry.iterations then
-                        entry.iterations = previousIterations(record)
+                        entry.iterations = previousIterations(recordValue)
                     end
                     if not asJson and not pilot then
-                        io.stdout:write(progressLine(record, entry.name, wallSec))
+                        io.stdout:write(progressLine(recordValue, entry.name, wallSec))
                         io.stdout:flush()
                     end
                 end

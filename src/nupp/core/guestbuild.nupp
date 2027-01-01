@@ -53,6 +53,7 @@ import nupp.compiler.check
 import nupp.compiler.vm.graph
 import nupp.compiler.project.incremental
 import nupp.runtime.chunkfiles
+import nupp.compiler.vm.corechunk
 
 local checker: any = check
 local environment: any = env
@@ -1556,8 +1557,8 @@ export function checkedProject(root: string, libraryOnly: boolean?): any
             config.build = {outDir = ".nupp/build"}
         end
         if packagedLibraries then
-            local libraries: any = require("nupp.compiler.project.libraries")
-            packagedBindings = libraries.resolve(root, config, {packaged = true}).bindings
+            local librariesValue: any = require("nupp.compiler.project.libraries")
+            packagedBindings = librariesValue.resolve(root, config, {packaged = true}).bindings
             config._nativeLibraryBindings = packagedBindings
         end
         sharedProjects[directory] = incremental.new(directory, {
@@ -1630,10 +1631,10 @@ export function packagedLibraryFiles(bundle: string, projectBindings: table?): (
     end
     -- The standard bindings resolve on first use, so each the bundle names is
     -- asked by name: asking one it does not name would build its library.
-    local libraries: any = require("nupp.compiler.project.libraries")
+    local librariesValue: any = require("nupp.compiler.project.libraries")
     local standard: {string} = {}
-    for name, library in pairs(libraries.STANDARD as {[string]: any}) do
-        for _, file in ipairs(libraries.installedFilenames(library.name)) do
+    for name, library in pairs(librariesValue.STANDARD as {[string]: any}) do
+        for _, file in ipairs(librariesValue.installedFilenames(library.name)) do
             if bundle:find("@lib/" .. file .. "\0", 1, true) ~= nil then
                 standard[#standard + 1] = name
                 break
@@ -1641,7 +1642,7 @@ export function packagedLibraryFiles(bundle: string, projectBindings: table?): (
         end
     end
     table.sort(standard)
-    libraries.provisionAll(bindings, standard)
+    librariesValue.provisionAll(bindings, standard)
     for _, name in ipairs(standard) do
         take(bindings[name])
     end
@@ -3256,15 +3257,15 @@ end
 --- module's source compiles as a module instance, as a require of a module
 --- the image does not carry would compile it on the core (nupp.runtime.luaload).
 export function sourceChunk(path: string): (string?, string?)
-    local corechunk: any = require("nupp.compiler.vm.corechunk")
+    local corechunkValue: any = corechunk
     local text = read(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. path)
     if path:sub(-#NUPP_SUFFIX) == NUPP_SUFFIX then
-        local bytes, problem = corechunk.compileModule(text, path, "@" .. path)
+        local bytes, problem = corechunkValue.compileModule(text, path, "@" .. path)
 
         return bytes and chunkfiles.contents(text, bytes as string), problem
     end
     -- loadfile skips a Unix exec line.
-    local bytes, problem = corechunk.compile(chunkfiles.execLineSkipped(text), path, "@" .. path)
+    local bytes, problem = corechunkValue.compile(chunkfiles.execLineSkipped(text), path, "@" .. path)
 
     return bytes and chunkfiles.contents(text, bytes as string), problem
 end
@@ -3485,15 +3486,15 @@ export function guest(
         name: string,
         bytes: string
     }} = {}
-    local corechunk: any = case.instances and vm.corechunk
-    if corechunk then
+    local corechunkValue: any = case.instances and vm.corechunk
+    if corechunkValue then
         -- Its instance fixtures may require other fixtures, staged here.
-        corechunk.checkingRoot(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/build/core-guest-programs/source")
+        corechunkValue.checkingRoot(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/build/core-guest-programs/source")
     end
     for _, name in ipairs(case.instances or {}) do
         local display = "tests/core/" .. name .. ".nupp"
         -- Its path is outside src/, so it can't name the module.
-        local bytes, problem = corechunk.compileProgram(
+        local bytes, problem = corechunkValue.compileProgram(
             read(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. display),
             display,
             nil,

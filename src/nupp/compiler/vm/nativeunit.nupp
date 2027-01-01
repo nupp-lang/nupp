@@ -82,12 +82,12 @@ export function functionsFrom(parsed: any, scope: any): any
             if node and (node.kind == "localFuncStmt" or node.kind == "funcStmt") then
                 local body = node.body
                 local name = node.kind == "localFuncStmt" and node.name.text or node.name.base.text
-                local kinds, annotations, types, definitions, modeTokens = {}, {}, {}, {}, {}
+                local kinds, annotations, typesValue, definitions, modeTokens = {}, {}, {}, {}, {}
                 for index, parameter in ipairs(body.params) do
                     kinds[index] = parameter.type.resolvedType.tag
                     annotations[index] = parameter.type.resolvedType
                     definitions[index] = parameter.name.definition
-                    types[index] = parameter.name.definition.type
+                    typesValue[index] = parameter.name.definition.type
                     modeTokens[index] = parameter.modeTok
                 end
                 local result = body.signatureType.rets[1] and body.signatureType.rets[1].tag
@@ -99,7 +99,7 @@ export function functionsFrom(parsed: any, scope: any): any
                     paramKinds = kinds,
                     checkedSignature = body.signatureType,
                     parameterAnnotations = annotations,
-                    parameterTypes = types,
+                    parameterTypes = typesValue,
                     parameterDefinitions = definitions,
                     parameterModeTokens = modeTokens,
                     parameterModes = body.signatureType.paramModes,
@@ -1050,13 +1050,13 @@ export function literalRaise(fn: any, callsite: any): any
     )
     local literal = lexer.stringValue(token.text)
     local checked = held.occurrences[argument].inferredType
-    local types = require("nupp.compiler.types")
+    local typesValue = require("nupp.compiler.types")
     need(
         literal ~= nil
         and checked
         and checked == argument.inferredType
         and checked.tag == "literal"
-        and checked.base == types.string
+        and checked.base == typesValue.string
         and checked.constant == literal,
         "service error requires a checked literal string: " .. location
     )
@@ -1109,11 +1109,11 @@ local function externalDeclaration(fn: any, callsite: any, moduleName: string, f
     end
     need(member and memberDefinition == definition, label .. " checked member identity differs")
     local resolved = generics.specializeSelf(record, member, record)
-    local types = require("nupp.compiler.types")
+    local typesValue = require("nupp.compiler.types")
     -- Imported dot members retain resolvedType before the checker applies its
     -- interned sendable callable view. Both identities must still agree.
     need(
-        callsite.obj.resolvedType == resolved and types.withSendable(resolved) == actual,
+        callsite.obj.resolvedType == resolved and typesValue.withSendable(resolved) == actual,
         label .. " checked member signature differs"
     )
 

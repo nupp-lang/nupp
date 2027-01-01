@@ -19,9 +19,10 @@ import nupp.compiler.vm.nativegraph
 import nupp.compiler.vm.nativecleanup
 import nupp.core.transportbundle
 import nupp.compiler.pe
+import nupp.compiler.backend.list
 
 local records = require("nupp.compiler.backend.backend")
-local backends = require("nupp.compiler.backend.list")
+local backends = list
 local sink = require("nupp.compiler.backend.nativegraph")
 
 -- Cache keys use the build's content digest, which the CLI answers natively:
@@ -38,13 +39,13 @@ end
 local function moduleDigests(sources: {[string]: string}): {[string]: string}
     local requires = {}
     for name, source in pairs(sources) do
-        local list = {}
+        local listValue = {}
         for _, required in ipairs(namedmodules.inText(source)) do
             if sources[required] then
-                list[#list + 1] = required
+                listValue[#listValue + 1] = required
             end
         end
-        requires[name] = list
+        requires[name] = listValue
     end
     local result = {}
     for name in pairs(sources) do

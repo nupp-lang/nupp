@@ -341,7 +341,7 @@ local function fingerprint(fd: integer, path: string): (integer, string)
                 error("snapshot: " .. path .. " changed during verification")
             end
 
-            return count, hash:digest()
+            return count, hash:digestValue()
         end
         local ok, problem = hash:write(bytes)
         if not ok then
@@ -392,7 +392,7 @@ local function fingerprintCursor(cursor: FileCursor, position: integer): (intege
         error(size, 0)
     end
 
-    return size as integer, digest as string
+    return size as integer, digestValue as string
 end
 
 local function describe(handle: integer, cursor: FileCursor): SavedFile
@@ -409,7 +409,7 @@ local function describe(handle: integer, cursor: FileCursor): SavedFile
     end
     local position = cursor.direct and streamPosition(cursor) or cursor.position
     local size: integer?
-    local digest: string?
+    local digestValue: string?
     if strategy == "verify" then
         if assert(MODES[cursor.mode]) & filesystemfd.READING == 0 then
             size, digest = fingerprintPath(path)
@@ -425,7 +425,7 @@ local function describe(handle: integer, cursor: FileCursor): SavedFile
         position = position,
         strategy = strategy as Strategy,
         size = size,
-        digest = digest,
+        digest = digestValue,
         direct = cursor.direct or nil
     }
 end
@@ -491,13 +491,13 @@ local function openCheckpoint(file: SavedFile, merged: {[integer]: FileCursor}, 
     end
     if file.strategy == "verify" then
         local size: integer
-        local digest: string
+        local digestValue: string
         if flags & filesystemfd.READING ~= 0 then
             size, digest = fingerprint(fd, file.path)
         else
             size, digest = fingerprintPath(file.path)
         end
-        if size ~= file.size or digest ~= file.digest then
+        if size ~= file.size or digestValue ~= file.digest then
             error("snapshot: restoring " .. file.path .. ": its contents changed since the capture")
         end
     end

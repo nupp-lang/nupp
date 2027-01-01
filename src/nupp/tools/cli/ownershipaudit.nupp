@@ -9,6 +9,7 @@ import nupp.compiler.types
 import nupp.compiler.diagnostics
 import nupp.compiler.project
 import nupp.compiler.check
+import nupp.tools.cli.report
 
 local type OwnerEntry = {
     name: string,
@@ -20,7 +21,7 @@ local type OwnerEntry = {
     mayMove: boolean
 }
 
-local cliReport = require("nupp.tools.cli.report")
+local cliReport = report
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -350,14 +351,14 @@ local function run(options: any): integer
         regionOrdinals[base] = (regionOrdinals[base] or 0) + 1
         region.id = base .. "#" .. tostring(regionOrdinals[base])
     end
-    local report: {
+    local reportValue: {
         [string]: any
     } = {ok = not failed, diagnostics = cliReport.diagnosticValues(collected), foreign = foreign, unsafe = unsafeSites,}
     if options.regions then
-        report.regions = regions
+        reportValue.regions = regions
     end
     if asJson then
-        cliReport.write(report)
+        cliReport.write(reportValue)
     else
         io.write("Foreign ownership contracts\n")
         for _, entry in ipairs(foreign) do

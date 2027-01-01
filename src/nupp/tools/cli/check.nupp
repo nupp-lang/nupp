@@ -31,6 +31,7 @@ import nupp.compiler
 import nupp.tools.cli.error
 import nupp.tools.cli.projectroot
 import nupp.tools.build.manifest
+import nupp.compiler.project.env
 
 local usageError = error.forCommand("check")
 
@@ -210,7 +211,7 @@ local function run(options: any): integer
         config = loaded
     end
     if config then
-        local envMod = require("nupp.compiler.project.env")
+        local envMod = env
         local roots = envMod.projectRoots(directory, config as {[string]: any})
         local mine: {string} = {}
         for _, path in ipairs(readable) do
@@ -261,7 +262,7 @@ local function run(options: any): integer
         return failed and 1 or 0
     end
 
-    local env = require("nupp.compiler.project.env").new(directory)
+    local envValue = env.new(directory)
     for _, path in ipairs(remaining) do
         timing.compiledModules = timing.compiledModules + 1
         local fileStarted = progress.now()
@@ -285,7 +286,7 @@ local function run(options: any): integer
             end
             failed = true
         else
-            local diags = lints.deny(check.check(result, path, env as {[string]: any}), deny)
+            local diags = lints.deny(check.check(result, path, envValue as {[string]: any}), deny)
             if asJson then
                 for _, diagnostic in ipairs(diags) do
                     diagnostics[#diagnostics + 1] = diagnostic
@@ -323,7 +324,7 @@ local function run(options: any): integer
     -- Checking one named file still needs the project's declaration index, which is a
     -- header for every file in the project. Whatever this run had to work out for
     -- itself, the next one should not.
-    require("nupp.compiler.project.env").persist(env)
+    env.persist(envValue)
     if asJson then
         writeJson(not failed)
     end

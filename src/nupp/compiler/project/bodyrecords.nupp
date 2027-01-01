@@ -292,7 +292,7 @@ export function new(
         -- What a module looks like to a reader of all of it, by module.
         local wholes: {[string]: string} = {}
 
-        local store: bodies.Store = {
+        local storeValue: bodies.Store = {
             previous = previous.units,
             forced = forced,
             settings = stable(settings),
@@ -379,7 +379,7 @@ export function new(
         local function finish(rest: function(): any): any
             local moved: {[string]: boolean} = {}
             reading = {}
-            if #store.restored > 0 then
+            if #storeValue.restored > 0 then
                 -- These reads are the last end's, and none of a statement's.
                 noted = {}
                 for _, each in ipairs(previous.finish) do
@@ -404,7 +404,7 @@ export function new(
                 end
                 noted = nil
             end
-            store.moved = moved
+            storeValue.moved = moved
             local value, mine = observed(rest)
             for _, each in ipairs(mine) do
                 if not loads(each.name, each.key) then
@@ -417,7 +417,7 @@ export function new(
         end
 
         return {
-            store = store,
+            store = storeValue,
             read = function(kind: string, name: string, from: string?): any
                 local value = read(kind, name, from)
                 local mine = noted
@@ -441,12 +441,12 @@ export function new(
                 counts[
                     path
                 ] = {
-                    functions = #store.walked + #store.restored,
-                    body = #store.walked,
-                    signature = store.signatures,
-                    facts = store.facts
+                    functions = #storeValue.walked + #storeValue.restored,
+                    body = #storeValue.walked,
+                    signature = storeValue.signatures,
+                    facts = storeValue.facts
                 }
-                local records = store.records
+                local records = storeValue.records
                 if not settled or records == nil then
                     files[path] = nil
                     return
@@ -457,7 +457,7 @@ export function new(
                 ] = {
                     units = records,
                     finish = unique(reading),
-                    library = #store.restored > 0 and previous.library or nil
+                    library = #storeValue.restored > 0 and previous.library or nil
                 }
             end
         }

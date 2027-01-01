@@ -14,9 +14,10 @@ import nupp.runtime.debugcalls
 import nupp.runtime.tableprotocol
 import nupp.runtime.setoperators
 import nupp.internal.loading
+import nupp.internal.metatable
 
 -- `metatable` is a local name below.
-const metatables = require("nupp.internal.metatable")
+const metatables = metatable
 
 -- The ambient `package` table: its `loaded` and `preload` as Lua's, and
 -- fields a program sets on it. `loaded` holds the standard libraries, as
@@ -329,9 +330,9 @@ export const functions: {[string]: any} = {
         if select("#", ...) == 0 then
             error("bad argument #2 to 'setmetatable' (nil or table expected, got no value)", 2)
         end
-        local metatable: any = ...
+        local metatableValue: any = ...
 
-        return metatables.set(t, metatable as table?)
+        return metatables.set(t, metatableValue as table?)
     end,
     getmetatable = function(...: any): any
         present(select("#", ...), 1, "getmetatable")

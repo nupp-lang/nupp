@@ -200,7 +200,7 @@ export function begin(
         made.captures[name] = shapes.closureTable(m.types, types)
     end
     local known: {[string]: integer} = {}
-    local layout: Layout = {
+    local layoutValue: Layout = {
         results = results,
         scope = scope,
         constants = constants,
@@ -231,7 +231,7 @@ export function begin(
         end
     }
 
-    return {views = views, layout = layout, lowered = made}
+    return {views = views, layout = layoutValue, lowered = made}
 end
 
 --- Lowers function `id` of `begun`, from 1, and puts its code there.

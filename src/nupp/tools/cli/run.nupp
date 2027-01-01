@@ -109,10 +109,10 @@ local function runProgram(options: any, directory: string): integer
         if nativeCompiler == nil then
             return usageError("--watch needs the native chunk compiler")
         end
-        local diagnostics
+        local diagnosticsValue
         coreWatch, diagnostics = watchcore.open(path, nativeCompiler)
         if coreWatch == nil then
-            require("nupp.compiler.diagnostics").report(diagnostics or {})
+            require("nupp.compiler.diagnostics").report(diagnosticsValue or {})
             return 1
         end
         chunk = coreWatch.run

@@ -211,9 +211,9 @@ local function say(opts: {diagnostics: {any}?}?, code: string, text: string): ni
         return
     end
     local message = text:gsub("\n$", "")
-    local diagnostics = (opts as {diagnostics: {any}?}).diagnostics as {any}
-    diagnostics[
-        #diagnostics + 1
+    local diagnosticsValue = (opts as {diagnostics: {any}?}).diagnostics as {any}
+    diagnosticsValue[
+        #diagnosticsValue + 1
     ] = require(
         "nupp.tools.cli.report"
     ).runDiagnostic(code, message, nil, code == "NUPP0002" and packagemanifest.named(".") or nil)
@@ -239,9 +239,9 @@ export function retireOutputs(previous: {string}, outputs: {[string]: boolean}, 
 end
 
 local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: ProjectFailure?): nil
-    local diagnostics = opts.diagnostics
-    if problem ~= nil and diagnostics ~= nil then
-        diagnostics[#diagnostics + 1] = problem
+    local diagnosticsValue = opts.diagnostics
+    if problem ~= nil and diagnosticsValue ~= nil then
+        diagnosticsValue[#diagnosticsValue + 1] = problem
     else
         say(opts, "NUPP0002", tostring(reason) .. "\n")
     end
@@ -512,7 +512,7 @@ local function buildOne(
         local carried, libraries = oldState.testBuild, oldState.nativeLibraries
         oldState = cache.emptyState()
         -- The libraries are names, and the test build's key reads them.
-        oldState.testBuild, oldState.nativeLibraries = carried, libraries
+        oldState.testBuild, oldState.nativeLibraries = carried, librariesValue
     end
     -- Every other target's record is carried through untouched, so building one does
     -- not make the others look like they produced nothing.
@@ -697,8 +697,8 @@ local function buildOne(
             -- each, with the chain of requires that reached it.
             for _, refusal in ipairs((outputs as any).builtinRefusals as {any}) do
                 if opts.diagnostics ~= nil then
-                    local diagnostics = opts.diagnostics as {any}
-                    diagnostics[#diagnostics + 1] = refusal
+                    local diagnosticsValue = opts.diagnostics as {any}
+                    diagnosticsValue[#diagnosticsValue + 1] = refusal
                 else
                     io.stderr:write("nupp: " .. refusal.message .. "\n")
                 end
@@ -783,11 +783,11 @@ local function buildOne(
         local after = testBuild.input(root, outDir, config, target, newState, contentDigest)
         local outputs = testBuild.outputs(mine, contentDigest)
         if after == testInput and outputs ~= nil then
-            local diagnostics, count, effects = {}, 0, {}
+            local diagnosticsValue, count, effects = {}, 0, {}
             for _, record in pairs(newState.modules) do
                 count = count + 1
                 for _, diagnostic in ipairs(record.diags or {}) do
-                    diagnostics[#diagnostics + 1] = diagnostic
+                    diagnosticsValue[#diagnosticsValue + 1] = diagnostic
                 end
             end
             for name in pairs(result.effects or {}) do
@@ -807,7 +807,7 @@ local function buildOne(
                     host = testHost,
                     hostHash = testHostHash,
                     modules = count,
-                    diagnostics = diagnostics,
+                    diagnostics = diagnosticsValue,
                     produced = opts.produced or {},
                 },
                 root
