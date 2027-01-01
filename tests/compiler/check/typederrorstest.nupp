@@ -155,4 +155,154 @@ end
 ]], "NUPP2202", "does not fit")
 end
 
+function M.aFieldDefaultNamesItsDeclaration(): nil
+    assert.eq(
+        runs(
+            [[
+local interface Named
+    label: string = types.nameof(self)
+end
+
+local record Apple is Named
+end
+
+local record Pear is Named
+    weight: integer
+end
+
+local record Own
+    label: string = types.nameof(self)
+end
+
+return Apple().label .. Pear(weight = 1).label .. Own().label .. Apple(label = "x").label
+]]
+        ),
+        "ApplePearOwnx"
+    )
+    refuses([[
+local interface Named
+    label: integer = types.nameof(self)
+end
+]], "NUPP2202", "a name is a string")
+end
+
+function M.anErrorPrintsItsNameAndItsCauses(): nil
+    assert.eq(
+        runs(
+            [[
+local record Timeout is Error
+end
+
+local record NotFound is Error
+    path: string
+end
+
+@override
+function NotFound.message(self): string
+    return "NotFound: " .. self.path
+end
+
+local record ConfigError is Error
+    path: string
+end
+
+local inner = NotFound(path = "app.toml")
+local outer = ConfigError(path = "app.toml", cause = inner)
+return tostring(Timeout()) .. "|" .. tostring(outer) .. "|" .. outer:message() .. "|" .. tostring(outer.error)
+]]
+        ),
+        "Timeout|ConfigError: NotFound: app.toml|ConfigError|true"
+    )
+end
+
+function M.anErrorWalksAndSearchesItsChain(): nil
+    assert.eq(
+        runs(
+            [[
+local record Timeout is Error
+end
+
+local record NotFound is Error
+    path: string
+end
+
+local record ConfigError is Error
+end
+
+local inner = NotFound(path = "app.toml")
+local outer = ConfigError(cause = inner)
+local names: {string} = {}
+for current in outer:chain() do
+    names[#names + 1] = current.typename
+end
+local found = outer:find(NotFound)
+local own = outer:find(ConfigError)
+return table.concat(names, ">")
+    .. "|"
+    .. (found and found.path or "none")
+    .. "|"
+    .. tostring(own == outer)
+    .. "|"
+    .. tostring(outer:find(Timeout) == nil)
+    .. "|"
+    .. tostring(inner:find(ConfigError) == nil)
+]]
+        ),
+        "ConfigError>NotFound|app.toml|true|true|true"
+    )
+end
+
+function M.onlyADeclaredErrorIsOne(): nil
+    assert.eq(
+        runs(
+            [[
+local record Timeout is Error
+end
+
+local record Printable
+    text: string
+end
+
+function Printable.__tostring(self): string
+    return self.text
+end
+
+local timeout: any = Timeout()
+local printable: any = Printable(text = "x")
+return tostring(timeout is Error) .. tostring(printable is Error)
+]]
+        ),
+        "truefalse"
+    )
+    refuses(
+        [[
+local record Printable
+    text: string
+end
+
+function Printable.__tostring(self): string
+    return self.text
+end
+
+local function report(failure: Error): string
+    return tostring(failure)
+end
+
+report(Printable(text = "x"))
+]],
+        "NUPP2001",
+        "Error"
+    )
+end
+
+function M.aFileMayDeclareItsOwnError(): nil
+    assert.eq(runs([[
+local record Error
+    code: integer
+end
+
+return Error(code = 7).code
+]]), 7)
+end
+
 return M

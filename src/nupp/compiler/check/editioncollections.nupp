@@ -72,6 +72,13 @@ const MODULES: {
     Columns = "nupp.runtime.columns",
 }
 
+--- The module of `Error` and the types beside it.
+export const ERRORS = "nupp.runtime.errors"
+
+-- The root names of every edition, by the module that declares each
+-- (specs/todo/language/error-handling.md).
+const SHARED: {[string]: string} = {Error = ERRORS, ErrorChain = ERRORS,}
+
 --- Whether the type `found` for `name` in the file `c` checks gives way to the
 --- collection of that name: one that nothing declares, or the prelude's `Set`, which
 --- edition 2's extends.
@@ -87,7 +94,7 @@ end
 --- The type and the definition a root name means in the file `c` checks, or nil
 --- where it names no collection.
 export function named(c: state.Checker, name: string): (types.Type?, any)
-    local module = c.edition == 2 and MODULES[name] or nil
+    local module = SHARED[name] or c.edition == 2 and MODULES[name] or nil
     if module == nil or not c.env or not c.env.resolveQualifiedType then
         return nil, nil
     end

@@ -226,7 +226,7 @@ fileviewstest                 | keep        | -                     | the standa
 fixedwidthtest                | keep        | -                     | the type system: surface has fixed static results; value refinements require establishment; keeps the process starts that compile its C oracle
 flattokenstest                | keep        | -                     | the parser: flat kind and offset arrays with trivia tokens; every repository .nupp file reprints from them
 flattypestest                 | keep        | -                     | the type system: flat type IDs index tags and operands; the relation caches by the pair of IDs
-typederrorstest               | keep        | -                     | the checker and runtime: typed errors, the defaults an interface states for its fields and what implementors inherit
+typederrorstest               | keep        | -                     | the checker and runtime: typed errors, the root Error interface and its chain, the defaults an interface states for its fields and what implementors inherit
 typerevisionstest             | keep        | -                     | the type system: a replaced check lets go of the types that nothing else holds
 fmtcacheclitest               | keep        | -                     | the tools: the project answer is the same warm as cold; write still rewrites a file already known to be unformatted; keeps the process starts that test exit codes
 fmtclitest                    | keep        | -                     | the tools: reports the project files that are not formatted; writes the project and says what it changed; keeps the process starts that test argument parsing

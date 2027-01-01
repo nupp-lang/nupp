@@ -77,6 +77,34 @@ local dropSelf = generics.dropSelf
 -- Reading a declaration's parts
 ----------------------------------------------------------------------------
 
+--- Whether a field default is `types.nameof(self)`: the name of the declaration that
+--- takes the field, which is a constant of each one. An interface states it once and
+--- every implementor gets its own name.
+local function namesSelf(view: syntaxview.View, node: any): boolean
+    if not node or not syntaxfields.Call.is(view, node) then
+        return false
+    end
+    local callee = syntaxfields.Call.obj(view, node)
+    if not callee or not syntaxfields.DotIndex.is(view, callee) then
+        return false
+    end
+    local owner = syntaxfields.DotIndex.obj(view, callee)
+    local member = syntaxfields.DotIndex.name(view, callee)
+    local args = syntaxfields.Call.args(view, node)
+    local exprs = args and syntaxfields.Args.is(view, args) and syntaxfields.Args.exprs(view, args) or nil
+    local only = exprs and #exprs == 1 and exprs[1] or nil
+    if not owner or not member or not only then
+        return false
+    end
+    if not syntaxfields.NameExpr.is(view, owner) or not syntaxfields.NameExpr.is(view, only) then
+        return false
+    end
+
+    return syntaxfields.NameExpr.token(view, owner).text == "types"
+        and member.text == "nameof"
+        and syntaxfields.NameExpr.token(view, only).text == "self"
+end
+
 --- Converts the closed field-default grammar to source-free data. Defaults cross
 --- module and comptime boundaries, so they cannot retain lexical source expressions.
 local function defaultValue(view: syntaxview.View, node: any): any, boolean
@@ -2375,7 +2403,8 @@ export function install(
                     -- replaces it below.
                     for name, default in pairs(super.fieldDefaults or {}) do
                         if fieldDefaults[name] == nil then
-                            fieldDefaults[name] = default
+                            -- `types.nameof(self)` names whoever takes the field.
+                            fieldDefaults[name] = default.nameOf and {value = n.name, nameOf = true} or default
                         end
                     end
                     for name in pairs(super.overloadedMethods or {}) do
@@ -2629,6 +2658,16 @@ export function install(
                                 entryDefault,
                                 "only stored record and struct fields have construction defaults"
                             )
+                        elseif namesSelf(view, entryDefault) then
+                            if types.unwrapOwnership(ft) ~= types.string then
+                                c.diag(
+                                    "NUPP2202",
+                                    entryDefault,
+                                    "field default does not fit " .. types.tostring(ft) .. ": a name is a string"
+                                )
+                            else
+                                fieldDefaults[entryName.text] = {value = n.name, nameOf = true}
+                            end
                         else
                             local value, constant = defaultValue(view, entryDefault)
                             if not constant then

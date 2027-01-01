@@ -497,6 +497,7 @@ local RESOURCES = {
     {source = "src/nupp/runtime/map.nupp", output = "nupp/compiler/nupp/runtime/map.nupp"},
     {source = "src/nupp/runtime/set.nupp", output = "nupp/compiler/nupp/runtime/set.nupp"},
     {source = "src/nupp/runtime/sorted.nupp", output = "nupp/compiler/nupp/runtime/sorted.nupp"},
+    {source = "src/nupp/runtime/errors.nupp", output = "nupp/compiler/nupp/runtime/errors.nupp"},
     {source = "src/nupp/runtime/standardmath.nupp", output = "nupp/compiler/nupp/runtime/standardmath.nupp"},
     {source = "src/nupp/io/net/init.nupp", output = "nupp/compiler/nupp/io/net/init.nupp"},
     {source = "src/io/net/internal/tls.nupp", output = "nupp/compiler/io/net/internal/tls.nupp"},
