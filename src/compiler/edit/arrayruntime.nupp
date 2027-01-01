@@ -13,12 +13,9 @@ const RELEASE: integer = arrayabi.FREE - arrayabi.PUSH
 
 local function pad(output: {integer}, slot: integer): integer
     local stop = slot - arrayabi.PUSH
-    assert(#output <= stop)
-    while #output < stop do
-        output[#output + 1] = 0
-    end
+    local size = fieldwriter.fill(output, stop)
 
-    return #output
+    return size
 end
 
 export function armRelease(count: integer): integer

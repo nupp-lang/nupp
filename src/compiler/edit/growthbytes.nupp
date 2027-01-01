@@ -4,6 +4,9 @@ import compiler.edit.arrayabi
 import compiler.edit.branches
 import compiler.edit.fieldwriter
 import compiler.edit.storage
+import compiler.edit.x64writer
+
+const instruction = x64writer.instruction
 
 const word = fieldwriter.append
 
@@ -120,23 +123,6 @@ export function arm(packed: integer): string
     return storage.pack(output)
 end
 
--- A positive hexadecimal literal lists instruction bytes in fetch order.
--- The first opcode byte is nonzero. Keep any trailing immediate zeros.
-local function instruction(output: {integer}, code: integer): integer
-    local top: integer = code
-    local shift: integer = 0
-    while top > 255 do
-        top = top >> 8
-        shift += 8
-    end
-    while shift >= 0 do
-        output[#output + 1] = (code >> (shift & 63)) & 255
-        shift -= 8
-    end
-
-    return #output
-end
-
 -- System V passes the descriptor in rdi and the value in rsi. The five
 -- pushes align the stack for realloc and preserve the task frame in rdx.
 local function x64Reserve(output: {integer}, packed: integer): integer
@@ -235,9 +221,7 @@ export function appendX64(output: {integer}, packed: integer): integer
     local offset = endAt - start
     local delta = distance(packed, offset)
     local call = branches.x64Transfer(delta, 1)
-    output[#output + 1] = call & 255
-    local displacement = call >> 8
-    local _call = word(output, displacement)
+    local _call = x64writer.transfer(output, call)
     local _ = x64Commit(output, packed)
 
     return #output

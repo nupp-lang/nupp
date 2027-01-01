@@ -1,4 +1,6 @@
 import bench.arrayprobes
+import compiler.edit.arrayabi
+import compiler.edit.digestruntime
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -6,6 +8,7 @@ import compiler.edit.packedfields
 import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.digestcases
+import tests.compiler.ir.digeststubs
 
 local function report(digest: string, full: boolean): string
     assert(#digest == 32)
@@ -82,6 +85,11 @@ export function run(target: native.Target): nil
 
     local function check(image: link.Executable, expected: string): nil
         link.verify(image)
+        local raw = digeststubs.expected(target)
+        local arm = target == "arm64"
+        local alloc = arm and digestruntime.ARM_ALLOC or digestruntime.X64_ALLOC
+        local sha = arm and digestruntime.ARM_SHA or digestruntime.X64_SHA
+        arrayprobes.installed(image, arrayabi.DIGEST, raw, alloc, sha)
         arrayprobes.launch(image.path, expected)
     end
 
