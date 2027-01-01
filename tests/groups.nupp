@@ -189,7 +189,7 @@ narrowingtest narrowtest normalizetest operatortest reflectiontest
 substitutiontest typeleveltest susinstallationtest benchtest
 logtest cliargtest fileviewstest nettest mathnamespacetest
 quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiinterfacetest serdetest
-stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
+stringbuffernamespacetest reflectionnamestest storetest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest searchtest compilercheckstest
 randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest cemitconstantstest spinavigationtest
 cichangeclassifiertest authorcheckstest
@@ -705,7 +705,6 @@ stdlib/sqlite
 stdlib/string
 stdlib/table
 stdlib/types
-stdlib/warn
 tools
 tools/coverage
 tools/lsp
