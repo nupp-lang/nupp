@@ -25,8 +25,7 @@ import assert
 import nupp.serde.internal
 import nupp.serde.internal.declaration
 import nupp.serde.internal.memo
-
-local identity = require("nupp.serde.internal.identity") as function(borrows value: unknown): integer?
+import nupp.serde.internal.identity
 
 local customFamily: table = {}
 local record CustomText is internal.value.Atom

@@ -6,9 +6,8 @@ local function find(): any
     if native then
         return native
     end
-    local loaded, legacy = pcall(loader, "nupp.serde.internal.binarycodec")
 
-    return loaded and legacy or loader("nupp.compiler.project.plaincodec")
+    return loader("nupp.compiler.project.plaincodec")
 end
 
 return find()

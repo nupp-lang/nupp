@@ -43,12 +43,12 @@ import nupp.compiler.project.store
 import nupp.compiler.project.fingerprint
 import nupp.compiler.stable
 import nupp.compiler.cinterop.cheader
+import nupp.compiler.diagnosticsource
 
 const _LOADS_TRIVIATABLE = "@requires-dynamically nupp.compiler.syntax.triviaarena.table"
 
 const _LOADS_ENV = "@requires-dynamically nupp.compiler.project.env"
 
-const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 local checker: any = check
 local environment: any = loading.image("nupp.compiler.project.env")
 local programValue = programgraph
@@ -372,7 +372,7 @@ local function parsed(text: string, path: string, display: string): (any, string
     local tree: any = parser.parse(text, path)
     if #tree.errors > 0 then
         local problem = tree.errors[1]
-        return nil, positioned(display, (lineAndColumn(text, problem.span.offset)), problem.message)
+        return nil, positioned(display, (diagnosticsource.lineAndColumn(text, problem.span.offset)), problem.message)
     end
     markOpening(tree.root)
 
@@ -812,7 +812,11 @@ export function describeModule(
     assert(type(callableruntime.create) == "function", "owned callable factory implementation missing")
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            return nil, positioned(display, (lineAndColumn(tree.source, diagnostic.span.offset)), diagnostic.message)
+            return nil, positioned(
+                display,
+                (diagnosticsource.lineAndColumn(tree.source, diagnostic.span.offset)),
+                diagnostic.message
+            )
         end
     end
     if pinLibraries ~= nil then

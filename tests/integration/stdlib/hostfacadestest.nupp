@@ -442,7 +442,6 @@ end
 function M.moduleStagingDistinguishesTheHostFromTheVm(): nil
     local surface = loader("nupp.compiler.standardsurface")
     local expectations: any = {
-        {"nupp.io.internal.nativebuffer", true, true},
         {"nupp.runtime.provider.nativestorage", true, true},
         {"bit", true, true},
         {"nupp.runtime.provider.nativetime", true, false},

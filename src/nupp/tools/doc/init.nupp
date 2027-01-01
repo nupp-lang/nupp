@@ -29,10 +29,13 @@ import nupp.tools.doc.stdlib
 import nupp.tools.doc.internal
 import nupp.compiler.syntax.docblock
 import nupp.tools.build.manifest
+import nupp.compiler.diagnostics
+import serde.json
+import nupp.internal.loading
+const _LOADS_DOC_DIAGNOSTICS = "@requires-dynamically nupp.tools.doc.diagnostics"
 
 local diagnosticMod = diagnostic
 
-local diagnostics = require("nupp.compiler.diagnostics")
 local stringsMod = strings
 local filesMod = files
 local extractMod = internal.extract
@@ -48,9 +51,18 @@ local collectionMod = collection
 local sweepMod = sweep
 local homeMod = home
 local frontmatterMod = frontmatter
-local diagnosticsMod = require("nupp.tools.doc.diagnostics")
+-- The settings of the diagnostic index, as `nupp.tools.doc.diagnostics` declares them.
+local type DiagnosticSettings = {
+    path: string?,
+    prose: string?,
+    redirects: {string}?,
+    source: string?,
+    title: string?
+}
+local diagnosticsMod = loading.image(
+    "nupp.tools.doc.diagnostics"
+) as {page: function(settings: DiagnosticSettings?, published: {[string]: boolean}?): any}
 local stdlibMod = stdlib
-local jsonCodec = require("serde.json")
 local sortedJson = sortedjson.encode
 
 local trim, htmlEscape = stringsMod.trim, stringsMod.htmlEscape
@@ -145,7 +157,7 @@ local type SearchEntry = {
 export type Settings = {
     customCss: string?,
     description: string?,
-    diagnostics: diagnosticsMod.Settings?,
+    diagnostics: DiagnosticSettings?,
     favicon: string?,
     format: string?,
     github: string?,
@@ -246,7 +258,7 @@ end
 --- than silently misreading it.
 export function json(modules: {extractMod.Module}, annotationItems: {extractMod.Item}?): string
     local function array(items, convert)
-        local out = jsonCodec.asarray({})
+        local out = json.asarray({})
         for _, item in ipairs(items or {}) do
             out[#out + 1] = convert and convert(item) or item
         end
@@ -2204,7 +2216,7 @@ local function reconcileSiteFiles(output: string, written: {string}): boolean?, 
     local previous: {any} = {}
     local encoded = readFile(statePath)
     if encoded then
-        local decoded = jsonCodec.decodevalue(encoded, jsonCodec.NULL)
+        local decoded = json.decodevalue(encoded, json.NULL)
         if type(decoded) == "table" then
             previous = decoded
         end
@@ -2230,7 +2242,7 @@ local function reconcileSiteFiles(output: string, written: {string}): boolean?, 
     end
     table.sort(written)
 
-    return filesMod.writeFile(statePath, jsonCodec.encodevalue(written) .. "\n")
+    return filesMod.writeFile(statePath, json.encodevalue(written) .. "\n")
 end
 
 --- Generates the documentation a target asked for. Returns the exit code, and the
