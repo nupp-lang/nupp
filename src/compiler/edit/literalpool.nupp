@@ -1,0 +1,19 @@
+import compiler.edit.textmap
+
+-- The token trailer keeps just the length and packed bytes of each
+-- insertion. Its one-based offsets survive relocation of the slot table.
+export function intern(text: string, pool: {integer}): integer
+    local at, present = textmap.locate(text, pool, 1)
+    if at == nil then
+        return 0
+    end
+    if present == 0 then
+        local sizeAt: integer = 0
+        local capacityAt: integer = 2
+        local start = 4 + pool[capacityAt + 1]
+        local count = pool[sizeAt + 1]
+        pool[at + 1] = at - start - 2 * count + 1
+    end
+
+    return pool[at + 1]
+end
