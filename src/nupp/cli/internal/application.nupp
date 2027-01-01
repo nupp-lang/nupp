@@ -83,7 +83,10 @@ function Application.help(self): string
     if not self._root.group then
         return self:rendercommandhelp(self._root, {})
     end
-    local out = {self._root.documentation ~= "" and self._root.documentation or self._options.name or self._root.name, ""}
+    local out = {
+        self._root.documentation ~= "" and self._root.documentation or self._options.name or self._root.name,
+        ""
+    }
     out[#out + 1] = "Usage:"
     out[#out + 1] = self:indent() .. self:programname() .. " <command> [options]"
     out[#out + 1] = self:indent() .. self:programname() .. " help [command ...]"

@@ -369,7 +369,12 @@ export const statementRestore = restorepolicies.policy<Statement, StatementState
             refuse(value._database.path, "has a statement in the middle of its rows: " .. value._sql)
         end
 
-        return StatementState(database = value._database, sql = value._sql, bound = value._bound, finalized = not prepared)
+        return StatementState(
+            database = value._database,
+            sql = value._sql,
+            bound = value._bound,
+            finalized = not prepared
+        )
     end,
     prepare = function(state: StatementState, _: restorepolicies.Context): Statement
         if state.finalized then

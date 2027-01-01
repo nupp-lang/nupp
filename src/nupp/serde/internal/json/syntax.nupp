@@ -66,7 +66,13 @@ end
 
 function Cursor.fail(self, message: string, code: errors.ErrorCode?): never
     error(
-        errors.Error(code = code or "syntax", message = message, path = self:path(), byte = self._position, cause = nil),
+        errors.Error(
+            code = code or "syntax",
+            message = message,
+            path = self:path(),
+            byte = self._position,
+            cause = nil
+        ),
         0
     )
 end

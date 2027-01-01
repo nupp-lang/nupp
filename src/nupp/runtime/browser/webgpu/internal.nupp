@@ -294,11 +294,7 @@ function gpu.Binding.setread<T>(
     if self._released or self._kernel.released then
         error("nupp: browser GPU binding or kernel was released", 2)
     end
-    if slot < 0
-        or slot >= self._kernel.readonlyBuffers
-        or buffer.context ~= self._anchor
-        or buffer.state.released
-    then
+    if slot < 0 or slot >= self._kernel.readonlyBuffers or buffer.context ~= self._anchor or buffer.state.released then
         error("nupp: browser GPU read binding is invalid", 2)
     end
     local _, extent, dense = layoutfacts.layoutFacts(buffer.shape, buffer.axisStrides, 2)
@@ -322,11 +318,7 @@ function gpu.Binding.setwrite<T>(
     if self._released or self._kernel.released then
         error("nupp: browser GPU binding or kernel was released", 2)
     end
-    if slot < 0
-        or slot >= self._kernel.writableBuffers
-        or buffer.context ~= self._anchor
-        or buffer.state.released
-    then
+    if slot < 0 or slot >= self._kernel.writableBuffers or buffer.context ~= self._anchor or buffer.state.released then
         error("nupp: browser GPU write binding is invalid", 2)
     end
     local _, extent, dense, injective = layoutfacts.layoutFacts(buffer.shape, buffer.axisStrides, 2)

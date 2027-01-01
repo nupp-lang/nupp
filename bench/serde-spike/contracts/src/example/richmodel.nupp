@@ -131,9 +131,7 @@ end
 export record Indexed
     @readonly _notePresence: serde.Presence = "absent"
     @readonly _owner: table
-    @readonly _slots: {
-        [integer]: string | serde.Timestamp | serde.document.Document | Labels | Indexed | Choice
-    }
+    @readonly _slots: {[integer]: string | serde.Timestamp | serde.document.Document | Labels | Indexed | Choice}
 end
 local record IndexedStorage is Storage<Indexed>
     @readonly owner: table

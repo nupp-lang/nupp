@@ -891,7 +891,12 @@ local function foreignByteWriteSpan(
     pointer: any,
     count: integer
 ): span.Writable<uint8> borrows (anchor)
-    return WriteSpanImpl(_anchor = anchor, _pointer = pointer as any, _offset = 0, count = count) as span.WriteSpan<uint8>
+    return WriteSpanImpl(
+        _anchor = anchor,
+        _pointer = pointer as any,
+        _offset = 0,
+        count = count
+    ) as span.WriteSpan<uint8>
 end
 
 rawset(span as table, "__foreignByteWriteSpan", foreignByteWriteSpan)
@@ -974,7 +979,13 @@ function span.fromfixedcarray<T, const N: integer>(
     elementBytes: integer?
 ): span.FixedSpan<T, N> borrows (source)
     return (
-        FixedSpanImpl(_anchor = source, _pointer = source as any, _offset = 0, count = count, _elementBytes = elementBytes)
+        FixedSpanImpl(
+            _anchor = source,
+            _pointer = source as any,
+            _offset = 0,
+            count = count,
+            _elementBytes = elementBytes
+        )
     ) as span.FixedSpan<T, N>
 end
 

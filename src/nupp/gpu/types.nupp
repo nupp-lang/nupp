@@ -59,22 +59,31 @@ end
 export record Buffer<T> is api.Buffer<T>
     --- @internal
     elementType: Span<T>?
+
     --- @internal
     @readonly anchor: any
+
     --- @internal
     @readonly context: any
+
     --- @internal
     @readonly width: integer
+
     --- @internal
     @readonly offset: integer
+
     --- @internal
     @readonly capacity: integer
+
     --- @internal
     @readonly state: Allocation
+
     --- @internal
     @readonly root: boolean
+
     --- @internal
     shape: {integer}
+
     --- @internal
     axisStrides: {integer}
 
@@ -120,14 +129,19 @@ end
 export record Kernel is api.Kernel
     --- @internal
     @readonly anchor: any
+
     --- @internal
     @readonly handle: any
+
     --- @internal
     @readonly uniformBytes: integer
+
     --- @internal
     @readonly readonlyBuffers: integer
+
     --- @internal
     @readonly writableBuffers: integer
+
     --- @internal
     @readonly threads: integer
 
@@ -166,6 +180,7 @@ export const ArtifactSet = api.ArtifactSet
 export record Shared<T> is api.Shared<T>
     --- @internal
     values: {T}
+
     @readonly count: integer
 
     metamethod __len: function(borrows self: Shared<T>): integer

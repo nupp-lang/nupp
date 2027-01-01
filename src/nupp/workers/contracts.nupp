@@ -412,31 +412,43 @@ export type Task<F> = TaskType(F, TaskSnapshot)
 export record Scope
     --- @internal
     scheduler: any
+
     --- @internal
     dedicated: {any}
+
     --- @internal
     channelOwner: any?
+
     --- @internal
     first: any
+
     --- @internal
     last: any
+
     --- @internal
     registered: integer
+
     --- @internal
     closed: boolean
+
     --- @internal
     deadline: number?
+
     --- @internal
     observer: any
+
     --- @internal
     inspectTimes: boolean?
+
     --- @internal
     observationms: integer?
+
     --- @internal
     inspect: (function(Scope, ScopeSnapshot, integer): nil)?
 
     -- Structured-task integration already guards the whole admission/handoff.
     -- Private provider callers keep using the guarded spawn and worker methods.
+
     --- @internal
     submit: (function(Scope, boolean, any, ...: any): any)?
 
