@@ -29,7 +29,7 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources(): nil
     end
     returned = {buffer = 4294967295}
     local buffer = context:buffer(element, 1)
-    assert(buffer._state.handle == 4294967295)
+    assert(buffer.state.handle == 4294967295)
     local duplicateBuffer, duplicateBufferProblem = pcall(context.buffer, context, element, 1)
     assert(
         not duplicateBuffer and tostring(duplicateBufferProblem):find("duplicate buffer handle", 1, true),
@@ -55,7 +55,7 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources(): nil
     releasedBuffer:close()
     local destroyed = host.requests[#host.requests].payload
     assert(destroyed.operation == "runtime-destroy-buffer" and destroyed.buffer == 7, "closing queues its destruction")
-    assert(releasedBuffer._state.released, "a closed buffer is unavailable")
+    assert(releasedBuffer.state.released, "a closed buffer is unavailable")
     for _, malformed in ipairs({false, {}, {kernel = 0}, {kernel = 1.5}, {kernel = 4294967296}} as any) do
         returned = malformed
         local ok, problem = pcall(
@@ -74,7 +74,7 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources(): nil
     end
     returned = {kernel = 4294967295}
     local kernel = context:compilegenerated({wgsl = "shader", entrypoint = "main"}, 0, 1, 12, 1)
-    assert(kernel._handle == 4294967295)
+    assert(kernel.handle == 4294967295)
     local duplicateKernel, duplicateKernelProblem = pcall(
         context.compilegenerated,
         context,
@@ -99,8 +99,8 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources(): nil
     context:close()
     assert(host.closed.kind == "gpu")
     assert(host.closed.payload.operation == "runtime-close")
-    assert(host.closed.payload.buffers[1] == buffer._state.handle)
-    assert(host.closed.payload.kernels[1] == kernel._handle)
+    assert(host.closed.payload.buffers[1] == buffer.state.handle)
+    assert(host.closed.payload.kernels[1] == kernel.handle)
     assert(#host.closed.payload.buffers == 1)
     assert(#host.closed.payload.kernels == 1)
 end
@@ -215,23 +215,23 @@ function M.browserGpuProtectsCancelledResourcesAndTransferLeases(): nil
     -- failing host cannot leave the child half-released or the close suspended.
     failure = "runtime-destroy-buffer"
     input:close()
-    assert(input._state.released, "a closed buffer is unavailable")
+    assert(input.state.released, "a closed buffer is unavailable")
     for _, handle in ipairs(context._buffers) do
-        assert(handle ~= input._state.handle, "a closed buffer leaves context cleanup")
+        assert(handle ~= input.state.handle, "a closed buffer leaves context cleanup")
     end
 
     failure = "runtime-destroy-kernel"
     kernel:close()
-    assert(kernel._released, "a closed kernel is unavailable")
+    assert(kernel.released, "a closed kernel is unavailable")
     for _, handle in ipairs(context._kernels) do
-        assert(handle ~= kernel._handle, "a closed kernel leaves context cleanup")
+        assert(handle ~= kernel.handle, "a closed kernel leaves context cleanup")
     end
     local queued: any = {}
     for _, request in ipairs(host.requests) do
         queued[request.payload.operation] = request.payload
     end
-    assert.eq(queued["runtime-destroy-buffer"].buffer, input._state.handle)
-    assert.eq(queued["runtime-destroy-kernel"].kernel, kernel._handle)
+    assert.eq(queued["runtime-destroy-buffer"].buffer, input.state.handle)
+    assert.eq(queued["runtime-destroy-kernel"].kernel, kernel.handle)
     failure = nil
     context:close()
 end

@@ -141,7 +141,7 @@ function M.aRefusalWithNoReasonIsStillARefusal(): nil
     assert(not child.stdin._closed, "with the stream still open, since it is still ours")
 
     local other = fakeprocess.fakeBackend({out = {}, err = {}, exitAfter = 1, code = 0})
-    other._state.reapSilentlyRefuses = true
+    other.state.reapSilentlyRefuses = true
     local second = fakeprocess.spawnOn(other, {args = {"quiet"}})
     local reapOk, reapReported = pcall(function()
         second:_drop()
@@ -313,7 +313,7 @@ function M.aRaiseWithNothingToSayIsStillAFailure(): nil
     -- synthesizes at its own edge, so only a step like the kill reaches `attempt` with
     -- nothing to say.
     local third = fakeprocess.fakeBackend({out = {}, err = {}, exitAfter = nil, code = 0})
-    third._state.killLag = 2
+    third.state.killLag = 2
     function third:kill(handle: any, force: any)
         error(nil)
     end
