@@ -188,6 +188,24 @@ local function unchangedSuffix(old: Arena, text: string, prefix: integer): integ
     return right
 end
 
+-- Offsets shift by bytes while decoded values shift by token ordinals.
+-- Most snapshots have far fewer string literals than token rows.
+local function copy(a: Arena, old: Arena, first: integer, last: integer, delta: integer): integer
+    if first == last then
+        return 0
+    end
+    local offset = #a.rows.kinds - first
+    local seen = tokenrows.copy(old.rows, a.rows, first, last, delta)
+    for ordinal, value in pairs(old.literals) do
+        if ordinal > first and ordinal <= last then
+            a.literals[ordinal + offset] = value
+        end
+    end
+    a.reused += last - first
+
+    return seen
+end
+
 -- IDs are assigned in first-use order. A prefix therefore uses exactly
 -- the first N names. Its rows can be copied before building a dictionary.
 -- Only a terminal arena may share another arena's dictionary.
@@ -202,8 +220,7 @@ export function edit(old: Arena, text: string): Arena
     a.prefix = prefix
     local suffix = unchangedSuffix(old, text, prefix)
     local delta = #text - #old.text
-    local remap: {[integer]: integer} = {}
-    local prefixNames: integer = 0
+    local prefixNames = copy(a, old, 0, prefix, 0)
     local private = false
 
     local function materialize(): nil
@@ -219,33 +236,27 @@ export function edit(old: Arena, text: string): Arena
         private = true
     end
 
-    local function reuse(i: integer, shift: integer): nil
-        local key = rows.nameIds[i]
-        local id = key
-        if private and key > prefixNames then
-            id = remap[key]
-            if not id then
-                local value = old.values[key]
-                id = names.intern(value, a.pool)
-                assert(id > 0)
-                a.values[id] = value
-                remap[key] = id
+    -- Only names first seen after the unchanged prefix can change ID.
+    -- Look each one up once even when many tokens use that name.
+    local function renumber(first: integer): nil
+        local remap: {[integer]: integer} = {}
+        local ids = a.rows.nameIds
+        for i = first, #ids do
+            local key = ids[i]
+            if key > prefixNames then
+                local id = remap[key]
+                if not id then
+                    local value = old.values[key]
+                    id = names.intern(value, a.pool)
+                    assert(id > 0)
+                    a.values[id] = value
+                    remap[key] = id
+                end
+                ids[i] = id
             end
         end
-        local ordinal = tokenrows.append(a.rows, rows.kinds[i], rows.starts[i] + shift, rows.stops[i] + shift, id)
-        local literal = old.literals[i]
-        if literal ~= nil then
-            a.literals[ordinal] = literal
-        end
-        a.reused += 1
     end
 
-    for i = 1, prefix do
-        reuse(i, 0)
-        if rows.nameIds[i] > prefixNames then
-            prefixNames = rows.nameIds[i]
-        end
-    end
     local at = tokenrows.stopAt(rows, prefix)
     while suffix < count do
         local match = tokenrows.converge(rows, suffix, at, delta)
@@ -258,11 +269,12 @@ export function edit(old: Arena, text: string): Arena
             if not private and tokenrows.missingName(rows, prefix, suffix, prefixNames) ~= 0 then
                 materialize()
             end
+            local first = #a.rows.nameIds + 1
+            local highest = copy(a, old, suffix, count, delta)
             if not private then
                 a.pool, a.values = old.pool, old.values
-            end
-            for i = suffix + 1, count do
-                reuse(i, delta)
+            elseif highest > prefixNames then
+                renumber(first)
             end
             a.recent = {}
             return a

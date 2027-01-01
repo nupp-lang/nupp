@@ -101,3 +101,29 @@ export function missingName(rows: Columns, first: integer, last: integer, seen: 
 
     return 0
 end
+
+-- Copy a contiguous interval (first, last] from a completed scan whose
+-- names keep their IDs. The destination is a different revision. Only
+-- positions move. Return the largest ID used by this interval.
+export function copy(rows: Columns, output: Columns, first: integer, last: integer, delta: integer): integer
+    assert(first >= 0 and first <= last and last <= #rows.kinds)
+    local count = first
+    local seen: integer = 0
+    while count < last do
+        count += 1
+        local kind = rows.kinds[count]
+        local start = rows.starts[count] + delta
+        local stop = rows.stops[count] + delta
+        local id = rows.nameIds[count]
+        local row = #output.kinds + 1
+        output.kinds[row] = kind
+        output.starts[row] = start
+        output.stops[row] = stop
+        output.nameIds[row] = id
+        if id > seen then
+            seen = id
+        end
+    end
+
+    return seen
+end
