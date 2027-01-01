@@ -8,6 +8,8 @@ import nupp.internal.metatable
 import nupp.compiler.vm.nativegraph
 import nupp.compiler.vm.nativephysical
 import nupp.compiler.vm.functioncleanup
+import nupp.internal.loading
+import nupp.compiler.hash
 
 local unit = nativeunit
 export const MAX_OWNERS: integer = 4096
@@ -620,9 +622,7 @@ export function buildercleanup(g: any, declaration: any, actual: any?): boolean
     )
     validateIssued(declaration)
     if actual then
-        require(
-            "nupp.compiler.vm.nativephysical"
-        ).buildercleanupoperand(holder, actual, acquisition, declaration.physical)
+        nativephysical.buildercleanupoperand(holder, actual, acquisition, declaration.physical)
     end
 
     return true
@@ -2607,9 +2607,7 @@ export function arenaCleanup(g: any, decl: any, actual: any?): boolean
     )
     validateIssued(decl)
     if actual then
-        require(
-            "nupp.compiler.vm.nativephysical"
-        ).arenaCleanupOperand(call.caller.owner, actual, acquisition, decl.physical)
+        nativephysical.arenaCleanupOperand(call.caller.owner, actual, acquisition, decl.physical)
     end
 
     return true
@@ -4086,9 +4084,7 @@ local function buildX64Startup(systemV: boolean): any
     local programSource = read(root .. "/" .. programPath)
     need(
         snapshot.sources[programPath] == programSource
-        and require(
-            "nupp.compiler.hash"
-        ).sha256(programSource) == "cdc7d726a54046cb29ec47643a00b0ee0c69b44e7530cc99926e4be3759badf4",
+        and hash.sha256(programSource) == "cdc7d726a54046cb29ec47643a00b0ee0c69b44e7530cc99926e4be3759badf4",
         "x64 startup program source differs"
     )
     requested[#requested + 1] = {moduleName = "nupp.core.catalogboolean", path = root .. "/" .. programPath}
@@ -4116,9 +4112,9 @@ local function buildX64Startup(systemV: boolean): any
     local rootNode = input.parsed.root
     local programName, executableName = "programgraph", "coregraphexecutable"
     local routeName = "route"
-    local program: any = require("nupp.compiler.vm." .. programName)
-    local executable: any = require("nupp.compiler.vm." .. executableName)
-    local route: any = require("nupp.compiler.pe." .. routeName)
+    local program: any = loading.image("nupp.compiler.vm." .. programName)
+    local executable: any = loading.image("nupp.compiler.vm." .. executableName)
+    local route: any = loading.image("nupp.compiler.pe." .. routeName)
     -- Lowered as a built program is.
     local programGraph = executable.fromChecked(
         program.compile(program.describe({input}, input.name), route.profile()),

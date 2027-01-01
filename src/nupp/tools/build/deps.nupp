@@ -19,6 +19,7 @@ import nupp.compiler.shellsyntax
 import nupp.tools.build.platform
 import nupp.compiler.targetlayout
 import nupp.tools.build.manifest.{Config, Dependency, Target}
+import nupp.internal.loading
 
 local normalize, join = fs.normalize, fs.join
 local dirname, basename = fs.dirname, fs.basename
@@ -204,7 +205,7 @@ local function generateBinding(root, outDir, name, dep, base, libraryPath, extra
         header = join(base, header)
     end
     -- Import-C needs LuaJIT's C parser only when a binding is generated.
-    local importc = require("nupp.compiler.cinterop." .. "importc") as any
+    local importc = loading.image("nupp.compiler.cinterop." .. "importc") as any
     local text, warnings, details = importc.import(header, {
         module = name,
         lib = binding.library or dep.load or libraryPath,

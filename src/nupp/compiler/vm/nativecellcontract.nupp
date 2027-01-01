@@ -1,6 +1,7 @@
 import nupp.internal.metatable
 import nupp.compiler.vm.nativephysical
 import nupp.compiler.targetlayout
+import nupp.internal.loading
 
 -- Rooted construction consumes the closed service catalog's exact checked
 -- identities. It is not an owner/effect registration API or a raw-code loader.
@@ -15,7 +16,7 @@ end
 
 local function services(): any
     local name = "nativeservice"
-    return require("nupp.compiler.vm." .. name)
+    return loading.image("nupp.compiler.vm." .. name)
 end
 
 -- The resolved map is the original factory-owned owner -> graph map. Every

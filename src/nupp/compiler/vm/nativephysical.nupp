@@ -6,6 +6,7 @@ import nupp.compiler.vm.nativeunit
 import nupp.compiler.vm.nativeservice
 import nupp.compiler.vm.functioncleanup
 import nupp.compiler.types
+import nupp.internal.loading
 
 local fixed = fixedwidth
 local targetLayout = targetlayout
@@ -238,7 +239,7 @@ end
 -- imports this module. The graph/closed producer retains the service module.
 local function serviceModule(): any
     local moduleName = "nativeservice"
-    return require("nupp.compiler.vm." .. moduleName)
+    return loading.image("nupp.compiler.vm." .. moduleName)
 end
 
 local function ownedboundary(capability: any, owner: any, parameter: integer?): any
@@ -1281,9 +1282,7 @@ export function validateLocalCall(sig: any, index: integer, descriptor: any): bo
     if callArgument(sig, index, held.call.args.exprs[index]) then
         need(saved.scoped == nil, "borrowed local call permission changed")
     else
-        require(
-            "nupp.compiler.vm.nativeservice"
-        ).validateScopedCall(saved.scoped, held.caller, held.call, held.owner, index)
+        nativeservice.validateScopedCall(saved.scoped, held.caller, held.call, held.owner, index)
     end
 
     return true

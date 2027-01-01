@@ -9,6 +9,7 @@ LuaJIT provider lazily, or the table provider where there is no LuaJIT FFI. Sele
 branch per token or trivia record.
 ]]
 import ffi
+import nupp.internal.loading
 
 export interface Arena
     @readonly source: string
@@ -52,7 +53,7 @@ end
 -- generated Lua then said `require("nupp.compiler.syntax.triviaarena.ffi")` outright,
 -- changing the embedded compiler's source closure.
 local function load(name: string): Provider
-    return require("nupp.compiler.syntax.triviaarena." .. name) as Provider
+    return loading.image("nupp.compiler.syntax.triviaarena." .. name) as Provider
 end
 
 local function provider(): Provider

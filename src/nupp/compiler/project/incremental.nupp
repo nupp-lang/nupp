@@ -32,12 +32,13 @@ import nupp.compiler
 import nupp.compiler.builtinextensions
 import nupp.compiler.project.store
 import nupp.compiler.types
+import nupp.internal.loading
 
 -- A compiler session needs its host services; loading the query graph alone
 -- does not. Keep the native implementation outside an alternate runtime image.
 local function hostServices(): any
     local name = "hostservices"
-    return require("nupp.compiler." .. name)
+    return loading.image("nupp.compiler." .. name)
 end
 
 export type Header = session.Header
