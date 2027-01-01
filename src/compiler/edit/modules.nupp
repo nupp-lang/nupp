@@ -42,7 +42,14 @@ export function equal(a: Sources, b: Sources): boolean
     return true
 end
 
-local function bindModule(path: string, text: string, syntax: source.Module, units: Cache, old: Unit?): Unit
+local function bindModule(
+    path: string,
+    text: string,
+    syntax: source.Module,
+    units: Cache,
+    old: Unit?,
+    sameScope: boolean?
+): Unit
     local names, public = constantbindings.scope(), constantbindings.scope()
     for _, item in ipairs(syntax.imports) do
         local api = assert(units[item.path]).public
@@ -64,9 +71,26 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         end
     end
 
+    -- Only the single-buffer edit path has checked the entire outline
+    -- against unchanged imports. Generic requests are collected by binding.
+    local reuse = sameScope == true and old ~= nil and next(old.requests) == nil
     for i, raw in ipairs(syntax.functions) do
         constantsBefore(raw.first)
-        local d = declarationbinding.bind(raw, names, path, requests)
+        local d: source.Declaration
+        if reuse and old and raw.body == old.syntax.functions[i].body then
+            d = table.clone(old.declarations[i])
+            d.source = text
+        else
+            d = declarationbinding.bind(raw, names, path, requests)
+            -- Callers can observe the implementation of a byte conversion
+            -- or the ownership of a record field, even with the same type.
+            if reuse and old then
+                local before = old.declarations[i]
+                if before.arrayResult or d.arrayResult or before.recordResult or d.recordResult then
+                    reuse = false
+                end
+            end
+        end
         declarations[i] = d
         local visible = raw.generic and names.generics or names.functions
         visible[raw.name] = d.name
@@ -181,7 +205,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
         -- Compare the complete declared signature, including nominal
         -- types, alongside the imports and declarations between bodies.
         -- The calling convention can also depend on the body itself.
-        if old.text:sub(left, before.signatureEnd) ~= text:sub(right, d.signatureEnd)
+        if old.text:sub(left, old.syntax.rows.signatures[i]) ~= text:sub(right, syntax.rows.signatures[i])
             or before.generic
             or d.generic
             or before.digest ~= d.digest
@@ -199,12 +223,12 @@ end
 
 export function prepareEdit(path: string, text: string, previous: Cache): Edit
     local old = assert(previous[path])
-    local syntax = source.parseModule(text, old.syntax.arena)
+    local syntax = source.parseModule(text, old.syntax)
     local edit = Edit(path = path, syntax = syntax)
     if not sameOutline(old, text, syntax) then
         return edit
     end
-    local unit = bindModule(path, text, syntax, previous, old)
+    local unit = bindModule(path, text, syntax, previous, old, true)
     local helpers = unit.helpers
     if (helpers ~= nil) ~= (old.helpers ~= nil) then
         return edit

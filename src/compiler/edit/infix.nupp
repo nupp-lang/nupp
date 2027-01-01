@@ -11,13 +11,16 @@ const PRECEDENCE: {
 const MAX_DEPTH = 32
 const MAX_PARTS = 127
 
-local function append(c: tokens.Cursor, first: integer, ordinal: integer, children: integer, at: integer): integer
+local function append(c: tokens.Cursor, first: integer, term: tokens.Token, children: integer): integer
     local nodes = c.syntax.nodes
     if #nodes.tokens - first + 1 >= MAX_PARTS then
-        tokens.reject(c.source, at, "scalar expression exceeds 127 terms and operators")
+        tokens.reject(c.source, term.at, "scalar expression exceeds 127 terms and operators")
     end
 
-    return postorder.append(nodes, ordinal, children)
+    local row = postorder.append(nodes, term.at, children)
+    c.syntax.words[row] = term.text
+
+    return row
 end
 
 local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth: integer): tokens.Token
@@ -29,10 +32,10 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
         value = descend(c, first, 1, depth + 1)
         tokens.expect(c, ")")
     else
-        local ordinal, raw = c.ordinal, c.token.text
+        local ordinal, raw = c.ordinal, c.token
         value = tokens.operand(c)
-        local row = append(c, first, ordinal, 0, value.at)
-        if c.ordinal ~= ordinal + 1 or raw ~= value.text then
+        local row = append(c, first, raw, 0)
+        if c.ordinal ~= ordinal + 1 or raw.text ~= value.text then
             c.syntax.operands[row] = value
         end
     end
@@ -41,10 +44,9 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
         if not precedence or precedence < minimum then
             return value
         end
-        local ordinal = c.ordinal
         local op = tokens.advance(c)
         descend(c, first, precedence + 1, depth + 1)
-        append(c, first, ordinal, 2, op.at)
+        append(c, first, op, 2)
     end
 end
 

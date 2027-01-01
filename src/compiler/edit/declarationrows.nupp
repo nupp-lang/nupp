@@ -1,0 +1,26 @@
+-- Each function owns an inclusive token interval. The signature ends at
+-- an exclusive byte offset, so comparing outlines need not read a body.
+export type Columns = {
+    starts: {integer},
+    stops: {integer},
+    signatures: {integer}
+}
+
+export function new(): Columns
+    return {starts = {}, stops = {}, signatures = {}}
+end
+
+export function append(rows: Columns, first: integer, last: integer, signature: integer): integer
+    local count = #rows.starts
+    assert(first > 0 and last > first and signature > 0)
+    assert(#rows.stops == count and #rows.signatures == count)
+    if count > 0 then
+        assert(rows.stops[count] < first and rows.signatures[count] < signature)
+    end
+    local row = count + 1
+    rows.starts[row] = first
+    rows.stops[row] = last
+    rows.signatures[row] = signature
+
+    return row
+end

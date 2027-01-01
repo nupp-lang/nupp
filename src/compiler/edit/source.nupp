@@ -1,5 +1,6 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.declarationrows
 import compiler.edit.nametext
 import compiler.edit.textslice
 import compiler.edit.bitwise
@@ -70,7 +71,6 @@ export type Declaration = {
     textInput: boolean?,
     textSlice: boolean?,
     textReader: boolean?,
-    signatureEnd: integer,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
     resultType: tokens.Token?,
@@ -113,7 +113,7 @@ export type Constant = {
     value: tokens.Token
 }
 export record Module
-    expressions: tokens.Syntax
+    rows: declarationrows.Columns
     arena: tokenarena.Arena
     layouts: {typesyntax.Layout}
     imports: {tokens.Import}
@@ -289,8 +289,49 @@ export function markAliasResult(d: Declaration): nil
     end
 end
 
-export function parseModule(text: string, previous: tokenarena.Arena?): Module
-    local c: Cursor = tokens.cursor(text, previous)
+-- A function can depend on earlier type declarations and on names
+-- already in scope. Compare the gaps between functions and their names
+-- in order. Stop reusing at the first change to this context.
+local function sameContext(old: Module, result: {Declaration}, first: integer, key: string, text: string): boolean
+    local count = #result
+    local d = old.functions[count + 1]
+    if not d or d.first ~= first or d.name ~= key then
+        return false
+    end
+    local left, right = 1, 1
+    if count > 0 then
+        local before, after = old.functions[count], result[count]
+        left, right = before.first + #before.text, after.first + #after.text
+    end
+
+    return old.arena.text:sub(left, first - 1) == text:sub(right, first - 1)
+end
+
+local function reuse(c: Cursor, old: Module, rows: declarationrows.Columns, start: integer): Declaration?
+    local id = #rows.starts + 1
+    local before = old.functions[id]
+    local last = before.first + #before.text - 1
+    local stop = start + (old.rows.stops[id] - old.rows.starts[id])
+    -- Matching the bytes alone would accept an old 'end' inside 'endx'.
+    -- Unscanned rows take the ordinary parser path.
+    if stop > #c.arena.rows.stops
+        or c.arena.rows.stops[stop] ~= last
+        or c.source:sub(before.first, last) ~= before.text
+    then
+        return nil
+    end
+    c.ordinal = stop
+    advance(c)
+    declarationrows.append(rows, start, stop, old.rows.signatures[id])
+    local d = table.clone(before)
+    d.source = c.source
+
+    return d
+end
+
+export function parseModule(text: string, previous: Module?): Module
+    local c: Cursor = tokens.cursor(text, previous and previous.arena or nil)
+    local rows = declarationrows.new()
     local known: {[string]: boolean} = {}
     local layouts: Layouts = {}
     local ordered: {typesyntax.Layout} = {}
@@ -298,7 +339,7 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
     local constants: {Constant} = {}
     local imports = tokens.readImports(c, known)
     while c.token.text ~= "" do
-        local first = c.token.at
+        local first, start = c.token.at, c.ordinal
         local noraise = take(c, "@")
         if noraise then
             expect(c, "noraise")
@@ -379,6 +420,19 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
             reject(text, fn.at, "duplicate function " .. fn.text)
         end
         known[fn.text] = true
+        if previous and not sameContext(previous, result, first, fn.text, text) then
+            previous = nil
+        end
+        if previous then
+            local shared = reuse(c, previous, rows, start)
+            if shared then
+                result[#result + 1] = shared
+                continue
+            end
+        end
+        if #result > 0 then
+            c.syntax = tokens.expressions()
+        end
         local generic: string? = nil
         if take(c, "<") then
             local binder = name(c)
@@ -776,6 +830,7 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
         end
         local last = c.token.at + 2
         expect(c, "end")
+        declarationrows.append(rows, start, c.ordinal - 1, signatureEnd)
         result[
             #result + 1
         ] = {
@@ -791,7 +846,6 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
             arrayResult = slice and "bytes" or arrayResult,
             textSlice = slice or nil,
             textReader = reader or nil,
-            signatureEnd = signatureEnd,
             digest = digest or nil,
             fileRead = fileRead or nil,
             localMaps = maps or nil,
@@ -829,7 +883,7 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
 
     return Module(
         arena = c.arena,
-        expressions = c.syntax,
+        rows = rows,
         imports = imports,
         constants = constants,
         functions = result,

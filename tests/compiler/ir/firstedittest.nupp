@@ -25,6 +25,7 @@ import tests.compiler.ir.packedcases
 import tests.compiler.ir.immediatecases
 import tests.compiler.ir.branchcases
 import tests.compiler.ir.registercases
+import tests.compiler.ir.releasecases
 import tests.compiler.ir.mixedrecords
 import tests.compiler.ir.recordlinks
 import tests.compiler.ir.recordflags
@@ -1323,6 +1324,7 @@ M.packedFields = packedcases.adoption
 M.nativeImmediates = immediatecases.adoption
 M.branchBytes = branchcases.adoption
 M.registerBytes = registercases.adoption
+M.releaseBytes = releasecases.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
 M.wideCalls = widecalls.adoption

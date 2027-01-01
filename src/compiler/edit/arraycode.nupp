@@ -1,10 +1,13 @@
 -- Native array storage. Scratch x9/rcx is excluded from the allocator.
 import compiler.edit.armfields
+import compiler.edit.branchbytes
 import compiler.edit.arrayabi
 import compiler.edit.packedfields
 import compiler.edit.native
 import compiler.edit.resumecode
 import compiler.edit.x64fields
+
+export const CAPTURE_LIMIT: integer = 64
 
 const word = packedfields.word
 const words = packedfields.words
@@ -352,7 +355,7 @@ end
 -- Compare the descriptor length before reading. Zero the entire report
 -- first, including padding and stale bytes from a previous invocation.
 export function captureBytes(arm: boolean, slot: integer, at: integer, size: integer): string
-    assert(at % 8 == 0 and size > 0 and size <= 32)
+    assert(at % 8 == 0 and size > 0 and size <= CAPTURE_LIMIT)
     local zero = arm and "" or byte(0x31, 0xc0)
     local copy = stack(arm, slot + arrayabi.DATA, 1, true)
     for i = 0, size - 1, 8 do
@@ -368,12 +371,18 @@ export function captureBytes(arm: boolean, slot: integer, at: integer, size: int
             0x390003e0 | ((at + i) << 10)
         }) or byte(0x8a, 0x41, i, 0x88, 0x84, 0x24) .. word(at + i)
     end
-    assert(arm or #copy <= 127)
     local check = length(arm, slot, false, 0)
-    check ..= arm and words({
-        0xf100001f | (size << 10),
-        0x54000001 | ((1 + #copy // 4) << 5)
-    }) or byte(0x48, 0x83, 0xf8, size, 0x75, #copy)
+    if arm then
+        check ..= words({0xf100001f | (size << 10), 0x54000001 | ((1 + #copy // 4) << 5)})
+    else
+        check ..= byte(0x48, 0x83, 0xf8, size)
+        -- A partial final word can require seven individual byte stores.
+        if #copy <= 127 then
+            check ..= byte(0x75, #copy)
+        else
+            check ..= branchbytes.x64Conditional(#copy + 6, 5)
+        end
+    end
 
     return zero .. check .. copy
 end
