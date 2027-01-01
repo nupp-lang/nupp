@@ -12,6 +12,7 @@ contextual, because Nupp's syntax is: `record` is a keyword only where a
 declaration can start, and a bare name is a type, a call or a binding depending
 on what the semantic layer made of it.
 ]]
+import compiler.edit.keywords
 import nupp.compiler.syntax.lexer
 import nupp.compiler.syntax.parser
 import nupp.tools.lsp.semantic
@@ -153,7 +154,7 @@ local function tokenStyle(tokens, index, syntaxKinds)
             return "property"
         end
         return "variable"
-    elseif lexer.KEYWORDS[token.kind] or lexer.RESERVED[token.kind] then
+    elseif keywords.reserved(token.kind) then
         return LITERAL_KEYWORDS[token.text] and "boolean" or "keyword"
     elseif token.kind == "string"
         or token.kind == "istringOpen"

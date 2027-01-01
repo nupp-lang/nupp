@@ -36,7 +36,8 @@ import nupp.compiler.process
 import nupp.runtime.standardos
 import nupp.compiler.bundledlist
 import nupp.compiler.shellsyntax
-import nupp.compiler.syntax.lexer
+import compiler.edit.keywords
+import compiler.edit.nameguards
 
 local join, normalize = fs.join, fs.normalize
 local basename = fs.basename
@@ -694,11 +695,11 @@ end
 --- Why no import can name a module called `module`, or nil when one can.
 local function unimportable(name: string, module: string): string?
     local why: string? = nil
-    if not module:match("^%a") then
+    if not isLetter(byteAt(module, 1)) then
         why = "a module's name starts with a letter"
-    elseif not module:match("^%w+$") then
+    elseif not nameguards.identifier(module) or module:has("_") then
         why = "a module's name holds only letters and digits"
-    elseif lexer.KEYWORDS[module] or lexer.RESERVED[module] then
+    elseif keywords.reserved(module) then
         why = "'" .. module .. "' is a reserved word"
     end
     if why == nil then

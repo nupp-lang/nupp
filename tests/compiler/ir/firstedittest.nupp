@@ -1464,6 +1464,7 @@ function M.identifierComponents(): nil
 end
 
 M.signatureCommand = commandcases.adoption
+M.entryCommand = commandcases.entry
 M.sourceLocations = locationcases.adoption
 M.spanRangeCalls = rangecalls.run
 M.fragmentLayout = fragments.layout
