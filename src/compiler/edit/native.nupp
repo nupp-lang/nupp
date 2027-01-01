@@ -1,7 +1,7 @@
 -- Leaf arguments use x0 through x3 or rdi, rsi, rdx, rcx. Results use
 -- x0 or rax. Literals use x9/x10 or rax/r8 to preserve incoming arguments.
 import compiler.edit.branchlayout
-import compiler.edit.seedpad
+import compiler.edit.padding
 import compiler.edit.immediates
 import compiler.edit.packedfields
 import compiler.edit.registerbytes
@@ -101,7 +101,7 @@ local function giveText(target: Target, text: string, presence: string): string
         -- ADR x0 addresses from the current PC. Its displacement is aligned.
         local distance = 4 + #tail
         local size = math.max(4, ((#text + 3) // 4) * 4)
-        return word(0x10000000 | ((distance >> 2) << 5)) .. tail .. seedpad.pad(text, size)
+        return word(0x10000000 | ((distance >> 2) << 5)) .. tail .. text .. padding.pad("", size - #text)
     end
 
     -- LEA rax addresses from the end of the instruction.
@@ -170,6 +170,20 @@ local function branch(target: Target, distance: integer, order: string, invert: 
     end
 
     return branchbytes.x64Conditional(distance, cc)
+end
+
+-- Layout needs a width until the displacement is known. Every patch
+-- replaces its entire part, so all equal widths share immutable bytes.
+const ZERO_ARM = padding.pad("", 4)
+const ZERO_SHORT = padding.pad("", 2)
+const ZERO_TRANSFER = padding.pad("", 5)
+
+export function branchSpace(arm: boolean, external: boolean): string
+    if arm then
+        return ZERO_ARM
+    end
+
+    return external and ZERO_TRANSFER or ZERO_SHORT
 end
 
 export type Patch = {
@@ -268,7 +282,7 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
         if callee == "" then
             branchCount += 1
         end
-        parts[index] = string.rep("\0", target == "arm64" and 4 or (callee == "" and 2 or 5))
+        parts[index] = branchSpace(target == "arm64", callee ~= "")
     end
 
     -- Conditional and unconditional branches on both targets preserve

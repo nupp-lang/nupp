@@ -1,7 +1,7 @@
 -- NUPPIR v1 for the plain integer subset. The two plain types and the
 -- one- and two-parameter signatures have the same IDs in every module.
 import compiler.edit.binary
-import compiler.edit.seedpad
+import compiler.edit.padding
 import compiler.edit.packedfields
 import compiler.edit.rows
 import compiler.edit.ir
@@ -93,9 +93,9 @@ local function assemble(sections: {string}): string
     local directory: {string} = {}
     for i, section in ipairs(sections) do
         local stride = STRIDES[i]
-        local hash = i == 16 and seedpad.pad("", 32) or digest(section)
+        local hash = i == 16 and padding.pad("", 32) or digest(section)
         directory[i] = words({i - 1, 1, offset, #section, #section // stride, stride}) .. hash
-        sections[i] = seedpad.pad(section, (#section + 7) // 8 * 8)
+        sections[i] = section .. padding.pad("", (-#section) & 7)
         offset += #sections[i]
     end
     local directoryBytes = table.concat(directory)
@@ -197,7 +197,7 @@ export function write(program: {[string]: rows.Body}): string
         "",
         "",
         words({0, 0, 1, 1, 1, 0, 2, 2, 4, 1}),
-        seedpad.pad("", 60),
+        padding.pad("", 60),
         table.concat(functions),
         words(names),
         table.concat(needs),

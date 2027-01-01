@@ -7,7 +7,7 @@ import compiler.edit.resumecode
 import compiler.edit.digestruntime
 import compiler.edit.fileruntime
 import compiler.edit.machobject
-import compiler.edit.seedpad
+import compiler.edit.padding
 import compiler.edit.packedfields
 import compiler.edit.capacity
 import compiler.edit.native
@@ -20,9 +20,24 @@ import compiler.edit.wordmap
 
 const words = packedfields.words
 const word = packedfields.word
-const pad = seedpad.pad
 const byte = string.char
 export const SLOT: integer = capacity.SLOT
+-- A fragment occupies a whole number of slots. Its unused tail fits
+-- in one slot even when the code spans several. A retained patch only
+-- overwrites through the old end of the code.
+const EMPTY_SLOT = padding.pad("", SLOT)
+
+export function fill(code: string, limit: integer): string
+    assert(#code <= limit, "fragment outgrew its development slot")
+    local gap = limit - #code
+    assert(gap < SLOT or gap == SLOT and #code == 0, "fragment has an unused slot")
+    if gap == 0 then
+        return code
+    end
+
+    return code .. EMPTY_SLOT:sub(1, gap)
+end
+
 const REPORT_BYTES = 40
 export type Children = {[integer]: {integer}}
 export type Probe = {
@@ -297,7 +312,7 @@ local function checkpoint(target: native.Target, dest: integer, p: Probe): (stri
         0xd65f03c0
     }) or byte(0xe8, 0, 0, 0, 0, 0x31, 0xc0, 0xc9, 0xc3)
 
-    return pad(code, SLOT), fix
+    return fill(code, SLOT), fix
 end
 
 local function space(items: {integer}?, packed: boolean): integer
@@ -439,7 +454,7 @@ local function captureText(
 
     local function branch(label: integer, order: string, invert: boolean): nil
         patches[#patches + 1] = {index = #parts + 1, to = label, order = order, invert = invert, callee = ""}
-        put(string.rep("\0", arm and 4 or 2))
+        put(native.branchSpace(arm, false))
     end
 
     put(native.load(target, temporary, 2) .. stackStore(arm, at, temporary))
@@ -924,7 +939,7 @@ local function entry(
         0xd65f03c0
     }) or byte(0xe8, 0, 0, 0, 0, 0x31, 0xc0, 0xc9, 0xc3)
 
-    return pad(code, dataAt) .. data, relocation
+    return fill(code, dataAt) .. data, relocation
 end
 
 export function object(
@@ -978,7 +993,7 @@ export function object(
     if fileRead then
         local stub, relocations, names = fileruntime.prefix(target)
         if not digest then
-            stub = pad(stub, arrayabi.PUSH - arrayabi.FILE_READ)
+            stub = fill(stub, arrayabi.PUSH - arrayabi.FILE_READ)
         end
         local symbols: {integer} = {}
         for i, name in ipairs(names) do
