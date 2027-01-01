@@ -1,6 +1,5 @@
 --[[
 A `nupp` command, run in this process.
-import tests.helpers.byname
 
 `nupp.tools.main` is two lines around `nupp.tools.cli`: read the arguments,
 exit with the status `cli.main` returns. A suite about what a command prints
@@ -20,6 +19,7 @@ that runs commands here needs a process of its own: the runner gives a suite
 that loads this helper, or one built on it, a process worker rather than the
 shared lane, whose workers share their process with other suites' threads.
 ]]
+import tests.helpers.byname
 
 local loader: any = byname.load
 -- Files as Lua handles them, which this module opens and swaps freely.

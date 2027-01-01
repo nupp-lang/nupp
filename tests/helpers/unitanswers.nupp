@@ -2,7 +2,6 @@
 The recorded answers of the runtime's units, which
 `peunitstest/unitsAnswerAsRecorded` holds every unit to: what each
 run of a unit answered, the calls it made and the memory it changed.
-import tests.helpers.byname
 
 The record is gzipped text. After its first line, each unit is a line
 `unit NAME BY`, where BY is the lowering the answers are of, and then each
@@ -10,6 +9,7 @@ distinct answer of its runs: a line `runs KEY,KEY`, or `long KEY,KEY` for
 runs that ended only within the longer budget, and the lines of the answer,
 or the one line `unended` for runs that reach no end.
 ]]
+import tests.helpers.byname
 
 local loader: any = byname.load
 local bytes: any = loader("bytes")

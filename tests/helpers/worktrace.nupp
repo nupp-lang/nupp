@@ -1,6 +1,5 @@
 --[[
 Records the compiler work a test run repeats.
-import tests.helpers.byname
 
 Installed by the runner when NUPP_TEST_WORKTRACE names a directory. Each
 process appends one JSON line per call to the entry points suites reach --
@@ -9,6 +8,7 @@ the commands a case starts -- with a digest of what the call was given, its
 wall and CPU time, and the case it ran in. Two lines with the same kind and
 key are the same work done twice. Nothing reads these during the run.
 ]]
+import tests.helpers.byname
 
 local loader: any = byname.load
 local legacy: any = loader("tests.helpers.legacymetatables")
