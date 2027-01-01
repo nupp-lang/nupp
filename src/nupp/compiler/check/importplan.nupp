@@ -79,7 +79,7 @@ export function typeImport(moduleName: string, members: {string}): string
 end
 
 --- `import a.b.c`, which binds the module as `c`.
-export function moduleImport(moduleName: string): string
+local function moduleImport(moduleName: string): string
     return "import " .. moduleName
 end
 

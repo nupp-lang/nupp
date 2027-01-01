@@ -238,7 +238,7 @@ than a lint, and not suppressible. See
 ### `unused-binding`
 
 A `local` nothing reads is a leftover, and a `require` nothing reads is the
-other half of `missing-import`. This project also contains `src/strutil.nupp`.
+other half of `missing-import`. This project also has a module `strutil`.
 
 ::: code-group
 ```nupp [src/unused-binding.nupp]
