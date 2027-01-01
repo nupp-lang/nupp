@@ -75,7 +75,7 @@ function M.integralRemainderAndFloorQuotientStayIntegral(): nil
         assert.eq(ok, false, "integer zero divisor " .. operator)
         -- The core raises Lua's own message.
         local message = "attempt to perform 'n" .. operator .. "0'"
-        assert(tostring(problem):find(message, 1, true), tostring(problem))
+        assert.contains(tostring(problem), message)
     end
     assert.eq(run("local m = 7.0 % 0.0\nreturn m ~= m"), true)
     assert.eq(run("return -7 % 2"), 1)
@@ -304,7 +304,7 @@ own.drop(reader)
 ]],
         library
     )
-    assert(got:find("NUPP2608", 1, true), got)
+    assert.contains(got, "NUPP2608")
 end
 
 -- An earlier test that leaves only nil makes a comparison one that can't succeed, which

@@ -147,7 +147,7 @@ function M.aConditionalNeedsThePreprocessor(): nil
     local path, dir = scratchHeader("cond.h", header)
     local res, err = cheaderMod.load(path)
     assert.eq(res, nil, "both branches would reach LuaJIT")
-    assert(err:find("cond.h:3: #ifdef _WIN32 needs cheader's \"preprocess\" argument", 1, true), err)
+    assert.contains(err, "cond.h:3: #ifdef _WIN32 needs cheader's \"preprocess\" argument")
     if os.execute(CC .. " --version >/dev/null 2>&1") == 0 then
         local preprocessed = assert(cheaderMod.load(path, {preprocess = true}))
         local want = windows and "function(uint16): uint16" or "function(uint32): uint32"
@@ -262,7 +262,7 @@ function M.aNulByteIsRefused(): nil
             "nothing past the NUL would be declared (read %s bytes from %s, NUL at %s)"
         ):format(tostring(read and #read), path, tostring(read and read:find("%z")))
     )
-    assert(err:find("zerobyte.h:2: the header holds a NUL byte", 1, true), err)
+    assert.contains(err, "zerobyte.h:2: the header holds a NUL byte")
 end
 
 -- MinGW installs gcc and no cc, so a Windows machine with only MinGW
@@ -307,7 +307,7 @@ end
 function M.missingHeaderIsReported(): nil
     local res, err = cheaderMod.load(HERE .. "/fixtures/nope.h")
     assert(not res, "missing header fails")
-    assert(err:find("cannot read", 1, true), "says why: " .. tostring(err))
+    assert.contains(err, "cannot read", "says why: " .. tostring(err))
 end
 
 local function diagsOf(src: any): ...any
@@ -371,10 +371,10 @@ function M.theFirstHeaderThatExistsIsTheOneReported(): nil
     local path, dir = scratchHeader("broken.h", "int nupp_broken(int a b);\n")
     local diags = diagnosticsAt(dir .. "/probe.nupp", "local x = cheader(\"broken.h\")")
     assert.eq(diags[1] and diags[1].code, "NUPP2302")
-    assert(diags[1].message:find("could not parse", 1, true), diags[1].message)
+    assert.contains(diags[1].message, "could not parse")
     local absolute = diagnosticsAt(HERE .. "/probe.nupp", ("local x = cheader(%q)"):format(path))
     assert.eq(#absolute, 1, "an absolute path names the one file")
-    assert(absolute[1].message:find("broken.h:1: ", 1, true), absolute[1].message)
+    assert.contains(absolute[1].message, "broken.h:1: ")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 

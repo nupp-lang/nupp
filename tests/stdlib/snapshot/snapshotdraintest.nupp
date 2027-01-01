@@ -67,7 +67,7 @@ function M.anAtomicStepGoesOnThroughADrain(): nil
         scope:spawn(function(): nil
             operations.drain(true)
             assert.eq(scheduler.pendingOperations()[1].kind, "atomic")
-            assert(scheduler.waitProblem():find("atomic", 1, true) ~= nil, "a capture inside a step is refused")
+            assert.contains(scheduler.waitProblem(), "atomic", "a capture inside a step is refused")
         end):await()
         step:await()
         assert.eq(table.concat(order, ", "), "first, nested, child, last, closed")
@@ -204,7 +204,7 @@ function M.aWaitStartsAsOneChange(): nil
         local wake: (function(nil): nil)? = nil
         local waiting = scope:spawn(function(): nil
             coroutine.suspend("nupp.io.net read", function(resume: function(nil): nil): function(): nil
-                assert(scheduler.waitProblem():find("changing its waits", 1, true) ~= nil)
+                assert.contains(scheduler.waitProblem(), "changing its waits")
                 wake = resume
 
                 return function(): nil
@@ -381,7 +381,7 @@ function M.aCaptureReportsWhatItLeft(): nil
     )
     image, report = snapshot.capture(busy, {ontimeout = "capture"})
     assert(image == "image" and report ~= nil and report.captured and busy.interrupts)
-    assert(tostring(report):find("a restore fails each one", 1, true) ~= nil)
+    assert.contains(tostring(report), "a restore fails each one")
 
     local ok, problem = pcall(snapshot.capture, idle, {drain = -1})
     assert(not ok and tostring(problem):find("drain must be a finite number", 1, true) ~= nil)

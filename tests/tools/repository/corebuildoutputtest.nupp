@@ -102,7 +102,7 @@ function M.acceptsValidWarningsAndNotesWithoutChangingTheReport(): nil
     local encoded = json.encodevalue(value)
     local printed = output(value)
     assert(accepts(printed))
-    assert(printed:find(encoded, 1, true), "the complete diagnostic report remains visible")
+    assert.contains(printed, encoded, "the complete diagnostic report remains visible")
 end
 
 function M.rejectsMalformedDiagnosticRecords(): nil

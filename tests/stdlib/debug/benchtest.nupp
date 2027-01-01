@@ -127,8 +127,8 @@ function M.anOlderSchemaBaselineIsInconclusive(): nil
     local failures, notes = bench.compare(record, older)
     assert.eq(#failures, 0, "an older baseline fails nothing")
     assert.eq(#notes, 1, table.concat(notes, "\n"))
-    assert(notes[1]:find("inconclusive", 1, true) ~= nil, notes[1])
-    assert(notes[1]:find("schema " .. (bench.schema - 1), 1, true) ~= nil, "and names the schema: " .. notes[1])
+    assert.contains(notes[1], "inconclusive")
+    assert.contains(notes[1], "schema " .. (bench.schema - 1), "and names the schema: " .. notes[1])
 end
 
 function M.duplicateBenchmarkNamesAreRejected(): nil
@@ -140,7 +140,7 @@ function M.duplicateBenchmarkNamesAreRejected(): nil
         end)
     end)
     assert(not ok, "a duplicate benchmark name is rejected")
-    assert(tostring(err):find("duplicate benchmark", 1, true) ~= nil, "the duplicate is explained")
+    assert.contains(tostring(err), "duplicate benchmark", "the duplicate is explained")
 end
 
 function M.formatsHumanResultsAsPerOperationScores(): nil
@@ -188,8 +188,8 @@ function M.formatsSuiteAllocationAsBytesPerRepresentedOperation(): nil
             },
         },
     })
-    assert(rendered:find("Alloc B/op", 1, true) ~= nil, "the allocation unit is explicit")
-    assert(rendered:find("1536.000", 1, true) ~= nil, "suite allocation is rendered in bytes per operation")
+    assert.contains(rendered, "Alloc B/op", "the allocation unit is explicit")
+    assert.contains(rendered, "1536.000", "suite allocation is rendered in bytes per operation")
 end
 
 -- A single-fork table must never present its spread as an interval. The column heading

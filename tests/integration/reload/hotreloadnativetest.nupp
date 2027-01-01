@@ -153,7 +153,7 @@ function M.deriveProviderFilesystemInputsRequireLiteralPaths(): nil
     local result = session:initial({dir .. "/main.nupp"})
     assert.eq(result.kind, "diagnostics")
     assert.eq(result.diagnostics[1].code, "NUPP2810")
-    assert(result.diagnostics[1].message:find("string literal", 1, true), result.diagnostics[1].message)
+    assert.contains(result.diagnostics[1].message, "string literal")
 end
 
 function M.deriveProviderFilesystemInputsStayInsideTheProject(): nil
@@ -237,7 +237,7 @@ function M.sessionObservesHeaderSemanticsAndIgnoresComments(): nil
     assert.eq(changed.kind, "restart-required")
     assert.eq(changed.reason.kind, "header-abi")
     assert.eq(changed.reason.path, absoluteHeader)
-    assert(changed.diagnostics[1].message:find("api.h", 1, true), changed.diagnostics[1].message)
+    assert.contains(changed.diagnostics[1].message, "api.h")
 end
 
 function M.sessionPinsAndObservesMappedNativeArtifacts(): nil
@@ -273,7 +273,7 @@ function M.sessionPinsAndObservesMappedNativeArtifacts(): nil
         end
     end
     assert(pinnedPath, "mapped artifact joins the watch set")
-    assert(built.entryCode:find(pinnedPath, 1, true), "watch generation loads the artifact it pins")
+    assert.contains(built.entryCode, pinnedPath, "watch generation loads the artifact it pins")
     hotreload.write(artifactPath, "generation two")
     session:diskChanged(artifactPath, 2)
     local result = session:prepare({artifactPath})
@@ -383,7 +383,7 @@ function M.rawDefaultLibraryNameCanBePinned(): nil
     assert.eq(built.kind, "initial")
     local notices = session:loaded(built.entryManifest.module, 1, built.entryManifest)
     assert.eq(#notices.unverifiedLibraries, 0, "a literal loader name is a library a pin can name")
-    assert(built.entryCode:find(session.libraryPaths["<default>"], 1, true), "the module loads the pinned artifact")
+    assert.contains(built.entryCode, session.libraryPaths["<default>"], "the module loads the pinned artifact")
 end
 
 function M.aDefaultPinFollowsTheDeclarationACallResolvesTo(): nil
@@ -404,7 +404,7 @@ function M.aDefaultPinFollowsTheDeclarationACallResolvesTo(): nil
         local built = session:initial({dir .. "/main.nupp"})
         assert.eq(built.kind, "initial")
         local pinned = "\0" .. session.libraryPaths["<default>"] .. "\0hot_twice"
-        assert(built.entryCode:find(pinned, 1, true), "a call of the pinned declaration loads the pinned artifact")
+        assert.contains(built.entryCode, pinned, "a call of the pinned declaration loads the pinned artifact")
         assert.eq(
             built.entryCode:find("\0\0hot_twice", 1, true) ~= nil,
             second == "",
@@ -433,7 +433,7 @@ function M.explicitHotLibraryPinsOverrideLogicalResolutionIncludingMissingFiles(
         local session = hotreload.newSession(dir)
         local built = session:initial({dir .. "/main.nupp"})
         assert.eq(built.kind, "initial", "an explicit pin supplies the watch-mode resolution")
-        assert(built.entryCode:find(session.libraryPaths.physics, 1, true), "the module loads the pinned artifact")
+        assert.contains(built.entryCode, session.libraryPaths.physics, "the module loads the pinned artifact")
         local selected = loader("nupp.compiler.fs").canonical(dir .. "/" .. name)
         assert(not built.entryCode:find(selected, 1, true), "the logical resolution is replaced")
     end
@@ -523,7 +523,7 @@ function M.mappedNativeSymlinkRetargetRequiresRestart(): nil
     local session = hotreload.newSession(dir)
     local built = session:initial({dir .. "/main.nupp"})
     local firstTarget = loader("nupp.compiler.fs").absolute(dir .. "/one.bin")
-    assert(built.entryCode:find(firstTarget, 1, true), "watch generation pins the resolved target")
+    assert.contains(built.entryCode, firstTarget, "watch generation pins the resolved target")
     session:loaded(built.entryManifest.module, 1, built.entryManifest)
     assert(os.remove(dir .. "/current.bin"))
     assert.eq(os.symlink(dir .. "/two.bin", dir .. "/current.bin"), true)

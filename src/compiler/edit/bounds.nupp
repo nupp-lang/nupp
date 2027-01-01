@@ -12,6 +12,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
+import compiler.edit.emptiness
 
 local type Values = {[integer]: integer}
 export type State = {
@@ -214,6 +215,46 @@ local function arithmeticFact(s: State, op: rows.Operation): boolean
     return left ~= nil and right ~= nil
 end
 
+-- A fixed factor is monotone in the other operand, in reverse for
+-- negative factors. If either endpoint fails, retain the checked product.
+local function productFact(s: State, op: rows.Operation): boolean
+    local x, y = op.x, op.y
+    if s.lo[y] == nil or s.lo[y] ~= s.hi[y] then
+        x, y = y, x
+    end
+    local factor = s.lo[y]
+    if factor == nil or factor ~= s.hi[y] then
+        return false
+    end
+    local a = arithmetic.compute(arithmetic.MUL, s.lo[x] or MIN, factor)
+    local b = arithmetic.compute(arithmetic.MUL, s.hi[x] or MAX, factor)
+    if a == nil or b == nil then
+        return false
+    end
+    s.lo[op.result], s.hi[op.result] = math.min(a, b), math.max(a, b)
+
+    return true
+end
+
+-- Query the incoming facts before the assertion refines its own operands.
+local function implied(s: State, name: string, x: integer, y: integer): boolean
+    if x == y then
+        return name == "eq" or name == "ge"
+    end
+    local xl, xh = s.lo[x] or MIN, s.hi[x] or MAX
+    local yl, yh = s.lo[y] or MIN, s.hi[y] or MAX
+    if name == "lt" then
+        local owner = s.length[y]
+        return xh < yl or owner ~= nil and ((s.below[x] or 0) & (1 << (owner - 1))) ~= 0
+    elseif name == "ge" then
+        return xl >= yh
+    elseif name == "eq" then
+        return xl == xh and xl == yl and yl == yh
+    end
+
+    return name == "ne" and (xh < yl or yh < xl)
+end
+
 local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     local b = g.body
     local op = b.operations[i]
@@ -295,6 +336,10 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         s.lo[v] = math.max(0, s.lo[-owner] or MIN)
         s.hi[v] = math.min(maxLength(g, owner), s.hi[-owner] or MAX)
         s.length[v] = owner
+    elseif k == arithmetic.MUL then
+        if productFact(s, op) and facts then
+            facts.safe[i] = true
+        end
     elseif k == arithmetic.ADD or k == arithmetic.SUB then
         if arithmeticFact(s, op) and facts then
             facts.safe[i] = true
@@ -313,6 +358,9 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
             end
         end
     elseif k == flow.ASSERT then
+        if facts and implied(s, b.names[i], x, y) then
+            facts.safe[i] = true
+        end
         refine(s, b.names[i], x, y)
     elseif k == flow.BOUNDS then
         local low, high = s.lo[x] or MIN, s.hi[x] or MAX
@@ -441,7 +489,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
         if k == flow.BOUNDS and not facts.removed[i]
             or k == flow.TEXT_RECORD
             or k == flow.SPAN_PROVIDER
-            or k == flow.ASSERT
+            or k == flow.ASSERT and not facts.safe[i]
             or (
                 k == flow.BORROW
                 or k == flow.PAIR_CALL
@@ -471,8 +519,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
             )
             and not (safeCalls and safeCalls[g.body.names[i]])
             or k == flow.PUSH
-            or k == arithmetic.MUL
-            or (k == arithmetic.ADD or k == arithmetic.SUB) and not facts.safe[i]
+            or (k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL) and not facts.safe[i]
         then
             return i
         end
@@ -482,7 +529,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
 end
 
 export function reduce(g: control.Graph, facts: Facts): control.Graph
-    if g.waits or facts.exhausted or (next(facts.removed) == nil and next(facts.safe) == nil) then
+    if g.waits or facts.exhausted or (emptiness.none(facts.removed) and emptiness.none(facts.safe)) then
         return g
     end
     local b = g.body
@@ -520,7 +567,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
                     j
                 ], out.numbers[j], out.positions[j], out.names[j] = op, b.numbers[i], b.positions[i], b.names[i]
                 if facts.safe[i] then
-                    assert(op.kind == arithmetic.ADD or op.kind == arithmetic.SUB)
+                    assert(op.kind >= arithmetic.ADD and op.kind <= arithmetic.MUL or op.kind == flow.ASSERT)
                     safe[j] = true
                 end
             end

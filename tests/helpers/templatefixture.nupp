@@ -1,13 +1,13 @@
 --[[
 The scaffolder: what a TEMPLATE argument means, what substitution does, what
 a manifest may not say, and what never reaches the disk.
-import nupp.tools.test.byname
 
 The acceptance tests at the bottom are the ones that keep a built-in template
 from rotting: they scaffold it and then hold the result to `check`, `build`,
 `test` and `run`, which is the promise `nupp init` makes and the one a reader
 tests first.
 ]]
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local plans: any = loader("tests.helpers.templateplan")

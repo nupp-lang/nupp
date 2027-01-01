@@ -368,7 +368,7 @@ function M.theCheckerRefusesALanePastTheCompare(): nil
     assert(changed, "the distance is a constant")
     local ok, problem = pcall(boundscheck.check, g)
     assert(not ok, "the last lane is refused")
-    assert(tostring(problem):find("NativeVLoad", 1, true) ~= nil, tostring(problem))
+    assert.contains(tostring(problem), "NativeVLoad")
 end
 
 return M

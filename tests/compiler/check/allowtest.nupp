@@ -284,7 +284,7 @@ function M.preludeWarningsDoNotBecomeTypeErrors(): nil
 
     local errored, errorFailure = environmentWithPreludeDiagnostic("error")
     assert(not errored, "an error in the prelude must still stop environment creation")
-    assert(tostring(errorFailure):find("injected prelude diagnostic", 1, true), tostring(errorFailure))
+    assert.contains(tostring(errorFailure), "injected prelude diagnostic")
 end
 
 function M.everyDiagnosticCarriesASeverity(): nil
@@ -417,7 +417,7 @@ function M.anErrorCannotBeAllowed(): nil
     -- and naming it is itself reported.
     assert.eq(diagsOf("@allow(NUPP2001)\nlocal x: number = \"no\""), "NUPP2108 NUPP2001")
     local d = checkOf("@allow(NUPP2001)\nlocal x: number = \"no\"")[1]
-    assert(d.message:find("not a lint", 1, true), "says why: " .. d.message)
+    assert.contains(d.message, "not a lint", "says why: " .. d.message)
 end
 
 -- A lint is a judgement, so a statement may disagree with one at any level --

@@ -683,7 +683,7 @@ function M.aCallsIntegerResultWritesOverARegionsStart(): nil
     local refusal: any = nil
     value, refusal = load(lost, "@" .. other, "b")
     assert.eq(value, nil, "an integer after a float")
-    assert(tostring(refusal):find("bad binary format", 1, true) ~= nil, tostring(refusal))
+    assert.contains(tostring(refusal), "bad binary format")
 end
 
 -- A long array a loaded chunk makes is a table, not a reservation on the

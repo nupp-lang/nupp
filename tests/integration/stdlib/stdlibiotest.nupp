@@ -331,7 +331,7 @@ if shell ~= nil then inspect(shell) shell:close() end
 ]]
     )
     local diagnostics = diagsOf("local child = io.process")
-    assert(diagnostics:find("NUPP2004", 1, true), "io exposes no process namespace: " .. diagnostics)
+    assert.contains(diagnostics, "NUPP2004", "io exposes no process namespace: " .. diagnostics)
 end
 
 function M.popenProcessesSatisfyLuaFileContracts(): nil
@@ -400,7 +400,7 @@ local function expose(borrows child: process.Process): nil
 end
 ]]
     )
-    assert(diagnostics:find("NUPP2209", 1, true), "process handles must be inaccessible to application source")
+    assert.contains(diagnostics, "NUPP2209", "process handles must be inaccessible to application source")
 end
 
 function M.applicationProcessStreamsHideTransportMachinery(): nil
@@ -419,7 +419,7 @@ end
 ]]
             ):format(example[1], example[1], example[2])
         )
-        assert(diagnostics:find(example[3], 1, true), "process stream hooks stay private or absent: " .. diagnostics)
+        assert.contains(diagnostics, example[3], "process stream hooks stay private or absent: " .. diagnostics)
     end
 end
 
@@ -599,7 +599,7 @@ print(source:read(1))]])
         } as any
     ) do
         local diagnostics = diagsOf(source)
-        assert(diagnostics:find("NUPP2004", 1, true), diagnostics)
+        assert.contains(diagnostics, "NUPP2004")
     end
 end
 

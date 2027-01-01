@@ -40,6 +40,7 @@ Read at `main` `3f8f2608`.
 
 | Part | Where | State |
 | --- | --- | --- |
+| New emitter | `src/compiler/gpu/` (`lane`, `wgsl`, `evaluate`) | Emits WGSL for kernel bodies built by hand, and evaluates the same bodies on the CPU: integers, booleans, `f32` and the float vectors. Nothing lowers to it from source yet |
 | Old emitter | `src/nupp/compiler/gpu/` (`lower`, `kernels`, `map`, `profile`, `verify`, `wgsl`) | Works for `@gpu` map functions on the old compiler. It cannot be reused: it reads the evaluator's graph. Its element table (`profile.nupp`) and its tests carry over as the contract |
 | Runtime | `src/nupp/gpu/`, `src/nupp/runtime/provider/wgpu*.nupp`, `io.gpu` | Contexts, resident buffers, `bind`, `dispatch`, `download`, snapshots. Library code, kept as it is |
 | Types in the new compiler | `typesyntax.nupp` | `i64`, `u8`, `boolean`, `string`, `Array`, `Map`, `HashMap`, `Span`, `bytes`, records and structs. No `i32`, `u32`, floats, vectors or matrices |
@@ -65,15 +66,31 @@ the contract between the two.
 
 | Type | Operations | Meaning |
 | --- | --- | --- |
-| `i32`, `u32` | `+ - *`, unary `-` on `i32` | Wrap to 32 bits |
-| `i32`, `u32` | `//`, `%` | Floor division and modulo, as the language defines them. A zero divisor is a failure the bounds pass must prove away in a kernel |
-| `i32`, `u32` | `& \| ~ << >>` | A shift count is reduced modulo 32. `>>` on `i32` keeps the sign |
+| `i32`, `u32` | `+ - *`, unary `-` on `i32` | Trap on overflow, as at every width |
+| `i32`, `u32` | wrapping add, subtract and multiply | Keep the low 32 bits. Their names are not in the language core yet and are left open here |
+| `i32`, `u32` | `//`, `%` | Floor division and modulo. A zero divisor traps |
+| `i32`, `u32` | `& \| ~` | By bit |
+| `i32`, `u32` | `<< >> ~>>` | `>>` is logical and `~>>` arithmetic. A count at or past 32 gives 0, and a negative count traps |
 | `i32`, `u32`, `f32` | `== ~= < <= > >=` | Result is `boolean`. Any comparison with a NaN is false except `~=` |
 | `f32` | `+ - * /`, unary `-` | IEEE 754 binary32, round to nearest even, one operation at a time |
 | `f32x2`, `f32x3`, `f32x4` | `+ - * /` by lane, with a vector or an `f32`; unary `-`; `==` and `~=` of whole vectors; lane reads `.x .y .z .w`; construction from lanes | Values, not references. Size and alignment 8, 16 and 16 bytes, with `f32x3` 12 bytes of data |
 | `f32x4x4` | `*` with a matrix or an `f32x4`; column reads; construction from four columns | Column-major, 64 bytes, alignment 16 |
-| conversions | `i32(x)`, `u32(x)`, `f32(x)` between these three and from `i64` and `u8`; `i64(x)` back | Explicit only. Integer to integer keeps the low bits. Float to integer truncates toward zero and saturates. No implicit widening |
+| conversions | `i32(x)`, `u32(x)`, `f32(x)` between these three and from `i64` and `u8`; `i64(x)` back | Explicit only, and checked: a value that does not fit traps. A float to integer conversion truncates toward zero and traps on NaN |
+| conversions | `math.i32.wrap(x)`, `math.u32.wrap(x)`, `math.i32.saturate(x)`, `math.u32.saturate(x)` | Keep the low bits, or clamp to the range |
 | literals | An integer or float literal takes the type its context gives | A literal that does not fit the type is a diagnostic |
+
+These are the meanings of the
+[language core](../../design/planning/rewrite-core/language-core.md#arithmetic-and-conversion).
+An operator means one thing everywhere, in a kernel or out of one.
+
+A shader cannot trap. So in a kernel or a shader function, an operation
+that can trap compiles only when the bounds pass proves it cannot: `+`,
+`-`, `*` and unary `-` on an integer, a checked conversion to an integer,
+and `//` and `%`. Otherwise the diagnostic at the operation names the
+explicit form: the wrapping operation, or the wrapping or saturating
+conversion. A hash or a checksum writes the wrapping operations, which are
+WGSL's own operators. A shift never traps when its count is a `u32`, so it
+needs no proof.
 
 The math functions are imported, typed over `f32` and the vectors by
 lane, and known to the emitter by name: `abs`, `min`, `max`, `clamp`,
@@ -218,8 +235,14 @@ not required here.
 
 The two routes agree bit for bit on integers and booleans. To hold that:
 
-- `i32` and `u32` arithmetic wraps on both.
-- A shift count is reduced modulo 32 on both.
+- An operation that traps on the CPU is in a kernel only with a proof
+  that it does not, so it has one result on both.
+- The wrapping operations keep the low 32 bits on both.
+- `<<` and `>>` are emitted with the count test that gives 0 at or past
+  32, and `>>` on `i32` with the cast that makes it logical, since WGSL's
+  `>>` copies an `i32`'s sign. `~>>` on `i32` is emitted with its count
+  held to 31, which gives the sign in every bit at or past 32. A `u32`
+  has no sign, so `~>>` on it is `>>`.
 - `//` and `%` are emitted as WGSL's truncating forms plus the correction
   that makes them floor.
 - Evaluation order of reads is fixed by the source and kept by the
@@ -233,6 +256,11 @@ exact results. The compiler itself never reassociates or contracts a
 float operation on either route. The harness compares `f32` results
 within a tolerance named for each operation, and bit for bit where the
 operation is a copy, a comparison, a lane read or a construction.
+
+A saturating conversion from `f32` is emitted with its own tests. WGSL's
+conversion stops at the largest `f32` below the integer's top, and a
+device may assume a comparison never sees a NaN, so the NaN test reads
+the value's bits.
 
 A differential test runs every kernel, routine and shader function both
 ways and compares every output element.
@@ -288,7 +316,7 @@ graph TD
 
 - [ ] `gpu-number-types` Add the 32-bit number types, vectors and matrices to the new compiler (**PHASE**)
   - Every type, operation and conversion in [The number types this needs](#the-number-types-this-needs) is accepted in signatures, locals, struct fields and as the element of `Span` and `Array`, and compiles on ARM64 and x64 with the meaning the table gives.
-  - A test pins, on both targets: wrapping at both `i32` extremes, shifts by 31, 32 and 33, floor `//` and `%` with each sign of operand, float to integer conversion of NaN, infinities and out-of-range values, and NaN in each comparison.
+  - A test pins, on both targets: the trap at both `i32` extremes and at the `u32` ones, the wrapping operations there, logical and arithmetic shifts by 0, 31, 32 and 33, floor `//` and `%` with each sign of operand, the checked, wrapping and saturating conversions at each edge, float to integer conversion of NaN, infinities and out-of-range values, and NaN in each comparison.
   - Mixing two of these types without a conversion is a diagnostic at the operator.
   - A struct of these fields has WGSL's host-shareable size and alignment, and a test compares each layout with the table in the old `gpu/profile.nupp`.
   - The portable IR names each of these types, so a body says which a value has without reading the source.
@@ -310,6 +338,7 @@ graph TD
   - A kernel called on a target without a GPU, or through its CPU entry, runs its body once for each output element through the ordinary backend.
   - One differential harness runs a kernel both ways and compares every element. Every kernel test in this spec goes through it.
   - The harness's cases include both signed extremes, wrapping multiplication, shifts by 31, 32 and 33, an empty output, and an output whose length is not a multiple of the workgroup size.
+  - An operation that can trap and has no proof is a positioned refusal that names the wrapping or saturating form, and a test covers each such operation.
   - The counted-loop cases the old emitter's tests hold (`bench/wgpu-spike/typed/counted.nupp`) pass through the harness.
 - [ ] `gpu-gather-kernels` Accept gather kernels (**PHASE**)
   - A kernel may read any element of an input span by a computed index. The read compiles only with a bounds proof, and an unproved read is a diagnostic that names the index.

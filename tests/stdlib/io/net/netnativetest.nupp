@@ -201,7 +201,7 @@ function M.connectingNowhereReportsWhy(): nil
     assert.eq(stream, nil, "a refused connect answers nil")
     assert(why ~= nil, "and says why")
     assert.eq(why.kind, "refused", "as a refusal, whatever words the platform used: " .. tostring(why))
-    assert(("connect: " .. why):find(why.message, 1, true) ~= nil, "and it joins text as its message")
+    assert.contains(("connect: " .. why), why.message, "and it joins text as its message")
 end
 
 function M.aNameThatDoesNotResolveReportsWhy(): nil
@@ -799,7 +799,7 @@ function M.aLinkLocalPeerCanBeAnswered(): nil
     assert(a:sendto({host = zoned, port = b:port()}, "ping"), "a sends to its own link-local address")
     local message = assert(b:receivefrom(buffer, 64))
     assert.eq(buffer:readstring(0, message.len), "ping", "b receives it")
-    assert(message.address.host:find("%", 1, true) ~= nil, "the peer arrives with its scope")
+    assert.contains(message.address.host, "%", "the peer arrives with its scope")
     local replied, why = b:sendto(message.address, "pong")
     assert(replied, "b answers the peer it heard from: " .. tostring(why))
     local answer = assert(a:receivefrom(buffer, 64))

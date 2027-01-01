@@ -7,7 +7,9 @@ import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.task
 import compiler.edit.tokenarena
-import compiler.edit.workspace
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.store
 import tests.compiler.ir.sourcetokencases
 
 -- Cross a dictionary resize, then read the first literal through
@@ -72,22 +74,34 @@ local function tokenCount(): integer
     return #arena.rows.kinds - 1
 end
 
-local function run(target: native.Target, base: string, count: integer): nil
-    local work = workspace.open(sourcetokencases.ROOT, target, 1)
-    local cursor = "compiler.edit.scanrows"
-    local files = realmodules.captureAll({sourcetokencases.ROOT, cursor})
-    files[sourcetokencases.ROOT] = "import " .. cursor .. "\n" .. assert(files[sourcetokencases.ROOT]) .. "\n" .. VERIFY
+local function build(target: native.Target, files: modules.Sources, closed: boolean): session.Revision
     local start = os.monotonic()
-    local revision = assert(workspace.refresh(work, files))
-    local elapsed = os.monotonic() - start
+    local root = sourcetokencases.ROOT
+    local declarations = modules.resolve(root, files)
+    local bound = os.monotonic()
+    local revision: session.Revision
+    if closed then
+        local entries = {root .. ".walk", root .. ".verify", sourcetokencases.ENTRY}
+        revision = session.compileClosed(declarations, entries, target, store.new())
+    else
+        revision = session.compileDeclarations(declarations, target, store.new(), nil, true)
+    end
+    local compiled = os.monotonic()
     local bytes: integer = 0
     for _, entry in ipairs(revision.entries) do
         bytes += #entry.code
     end
+    assert(#revision.checked == #declarations)
+    print("build", target, closed, #declarations, #revision.selected, bytes, bound - start, compiled - bound)
+
+    return revision
+end
+
+local function execute(revision: session.Revision, base: string, path: string, count: integer): nil
     local missing = arrayprobes.routedSite(revision, sourcetokencases.ENTRY, "compiler.edit.sourceinput.read", 1)
     -- The four probes and path bytes share one development entry slot.
     local image = link.update(
-        base .. "/" .. target,
+        path,
         revision,
         {
             probe(SCANNER, sourcetokencases.ROOT .. ".walk"),
@@ -110,8 +124,31 @@ local function run(target: native.Target, base: string, count: integer): nil
         5
     ) .. arrayprobes.record(-4, task.DONE, 0, 4) .. arrayprobes.record(0, task.ASSERTION, missing, 0)
     local launch = arrayprobes.launch(image.path, expected)
-    workspace.close(work)
-    print("tokens", target, count, #revision.entries, bytes, elapsed, launch)
+    print("signed", path, #image.contents, launch)
+end
+
+local function run(target: native.Target, base: string, count: integer): nil
+    local cursor = "compiler.edit.scanrows"
+    local files = realmodules.captureAll({sourcetokencases.ROOT, cursor})
+    files[sourcetokencases.ROOT] = "import " .. cursor .. "\n" .. assert(files[sourcetokencases.ROOT]) .. "\n" .. VERIFY
+    local path = base .. "/" .. target
+    if os.getenv("NUPP_COMPARE_ENTRIES") == "1" then
+        local full = build(target, files, false)
+        local closed = build(target, files, true)
+        for round = 2, 6 do
+            if round % 2 == 0 then
+                closed = build(target, files, true)
+                full = build(target, files, false)
+            else
+                full = build(target, files, false)
+                closed = build(target, files, true)
+            end
+        end
+        execute(full, base, path .. "_all", count)
+        execute(closed, base, path, count)
+    else
+        execute(build(target, files, true), base, path, count)
+    end
 end
 
 sourcetokencases.adoption()

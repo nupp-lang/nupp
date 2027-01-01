@@ -131,6 +131,11 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
             -- A discarded second component needs no load. The call itself
             -- must still run and propagate failure even when both are dead.
             local omit = (k == flow.LENGTH or frameRead(k)) and not valuepredicates.has(live, op.result)
+            -- Keep the assertion in the graph for byte narrowing. Its operands
+            -- still execute, but a proved comparison needs no failure edge.
+            if k == flow.ASSERT and g.safe and g.safe[i] then
+                omit = true
+            end
             if omit and frameRead(k) then
                 -- A payload-free decoder binds the flag and cursor together
                 -- before another call can overwrite either frame word.
@@ -173,7 +178,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                 elseif k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     local safe = g.safe
-                    ins.site = k ~= arithmetic.MUL and safe and safe[i] and 0 or flow.site(b, i)
+                    ins.site = safe and safe[i] and 0 or flow.site(b, i)
                 elseif k == flow.BOUNDS or k == flow.ASSERT then
                     ins.x, ins.y = op.x, op.y
                     ins.name = k == flow.BOUNDS and "uge" or b.names[i]

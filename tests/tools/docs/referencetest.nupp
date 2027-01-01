@@ -122,8 +122,8 @@ end
 function M.theSkillCarriesLoadableFrontmatter(): nil
     local skill = reference.skill()
     assert.eq(skill:sub(1, 4), "---\n", "opens with frontmatter")
-    assert(skill:find("\nname: nupp\n", 1, true), "names itself")
-    assert(skill:find("description:", 1, true), "says when to load it")
+    assert.contains(skill, "\nname: nupp\n", "names itself")
+    assert.contains(skill, "description:", "says when to load it")
     local closing = skill:find("\n---\n", 4, true)
     assert(closing, "closes its frontmatter")
     assert(skill:find("# Nupp reference", closing, true), "the document follows the frontmatter")
@@ -137,7 +137,7 @@ function M.aSectionCanBeEjectedAsASkill(): nil
     local text, ok = runCommand(HERE .. "/..", "--section types --format skill")
     assert(ok, "the section renders as a skill: " .. text)
     assert.eq(text:sub(1, 4), "---\n", "opens with frontmatter")
-    assert(text:find("\nname: nupp-types\n", 1, true), "names itself after the section")
+    assert.contains(text, "\nname: nupp-types\n", "names itself after the section")
     local closing = text:find("\n---\n", 4, true)
     assert(closing, "closes its frontmatter")
     assert(text:find("# Types", closing, true), "the section follows the frontmatter")
@@ -147,27 +147,27 @@ end
 
 function M.chaptersAreDiscoverableAndFocused(): nil
     local catalogue = reference.catalog()
-    assert(catalogue:find("language", 1, true), "lists the language chapter")
-    assert(catalogue:find("cli", 1, true), "lists the CLI chapter")
-    assert(catalogue:find("performance", 1, true), "lists the performance chapter")
-    assert(catalogue:find("performance ", 1, true), "aligns the longest chapter name")
+    assert.contains(catalogue, "language", "lists the language chapter")
+    assert.contains(catalogue, "cli", "lists the CLI chapter")
+    assert.contains(catalogue, "performance", "lists the performance chapter")
+    assert.contains(catalogue, "performance ", "aligns the longest chapter name")
     local cli = assert(reference.chapter("cli"), "finds the CLI chapter")
     local performance = assert(reference.chapter("performance"), "finds the performance chapter")
     assert(reference.chapter("missing") == nil, "does not invent chapters")
     local markdown = reference.chapterMarkdown(cli)
-    assert(markdown:find("# Nupp CLI reference", 1, true), "titles CLI output")
-    assert(markdown:find("CLI commands", 1, true), "lists CLI commands")
-    assert(markdown:find("Improving test coverage", 1, true), "keeps coverage guidance in the CLI chapter")
+    assert.contains(markdown, "# Nupp CLI reference", "titles CLI output")
+    assert.contains(markdown, "CLI commands", "lists CLI commands")
+    assert.contains(markdown, "Improving test coverage", "keeps coverage guidance in the CLI chapter")
     local skill = reference.skill(cli)
-    assert(skill:find("name: nupp-cli", 1, true), "names focused CLI skill")
+    assert.contains(skill, "name: nupp-cli", "names focused CLI skill")
 
     local performanceMarkdown = reference.chapterMarkdown(performance)
-    assert(performanceMarkdown:find("# Nupp Performance reference", 1, true), "titles performance output")
+    assert.contains(performanceMarkdown, "# Nupp Performance reference", "titles performance output")
     assert(performanceMarkdown:find("nupp check --json", 1, true), "puts deterministic inspection first")
-    assert(performanceMarkdown:find("nupp bench", 1, true), "teaches benchmarks")
+    assert.contains(performanceMarkdown, "nupp bench", "teaches benchmarks")
     local performanceSkill = reference.skill(performance)
-    assert(performanceSkill:find("name: nupp-performance", 1, true), "names focused performance skill")
-    assert(performanceSkill:find("performance regressions", 1, true), "describes the requests that load it")
+    assert.contains(performanceSkill, "name: nupp-performance", "names focused performance skill")
+    assert.contains(performanceSkill, "performance regressions", "describes the requests that load it")
 end
 
 function M.allJsonListsEverySectionItsMarkdownContains(): nil
@@ -222,7 +222,7 @@ end
 function M.oneSectionIsSelectableAndFarSmallerThanItsChapter(): nil
     local chapter = stdout({"reference", "language"})
     local section = stdout({"reference", "--section", "types"})
-    assert(section:find("# Types", 1, true), "the section prints under its heading")
+    assert.contains(section, "# Types", "the section prints under its heading")
     assert(not section:find("\n## Types\n", 1, true), "the focused section does not repeat its own heading")
     assert(
         #section * 10 < #chapter,
@@ -233,8 +233,8 @@ end
 function M.anAnnotationPointerNamesItsGeneratedDeclaration(): nil
     local out, code = stdout({"reference", "--section", "docs/api.md#annotation-gpu"})
     assert(code == 0, out)
-    assert(out:find("# @gpu", 1, true), out)
-    assert(out:find("GPU map kernel", 1, true), out)
+    assert.contains(out, "# @gpu")
+    assert.contains(out, "GPU map kernel")
     assert(out:find("target", 1, true) and out:find("WGSL", 1, true), out)
     assert(not out:find("### `@gpu`", 1, true), "the declaration heading was repeated")
 end
@@ -266,7 +266,7 @@ end
 function M.theCatalogueNamesEverySection(): nil
     local reference = loader("nupp.tools.reference")
     local catalogue = stdout({"reference"})
-    assert(catalogue:find("Nupp reference chapters", 1, true), "bare command lists chapters")
+    assert.contains(catalogue, "Nupp reference chapters", "bare command lists chapters")
     for _, chapter in ipairs(reference.chapters) do
         for _, section in ipairs(chapter.sections) do
             local slug = reference.slug(section.title)

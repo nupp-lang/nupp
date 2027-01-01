@@ -129,7 +129,7 @@ function M.aRejectedDeclarationIsSetAsideNotFatal(): nil
     assert.eq(parsed.declared, 3)
     assert.eq(#parsed.functions, 1)
     assert.eq(parsed.functions[1].name, "nuppCdeclSurvives")
-    assert(parsed.rejected[1].reason:find("size", 1, true), "the reason travels with it: " .. parsed.rejected[1].reason)
+    assert.contains(parsed.rejected[1].reason, "size", "the reason travels with it: " .. parsed.rejected[1].reason)
 end
 
 function M.oneBlobIsStillTakenOrLeftWhole(): nil

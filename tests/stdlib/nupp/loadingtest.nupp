@@ -21,7 +21,7 @@ end
 function M.imageNeverLooksForAFile(): nil
     local ok, problem = pcall(values.imageModule, ON_DISK)
     assert.eq(ok, false)
-    assert(tostring(problem):find("module '" .. ON_DISK .. "' not found", 1, true), tostring(problem))
+    assert.contains(tostring(problem), "module '" .. ON_DISK .. "' not found")
 end
 
 function M.imageNeverReadsPackageLoaded(): nil

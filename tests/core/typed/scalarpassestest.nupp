@@ -322,7 +322,7 @@ function M.theCheckerRefusesAnAccessItsCompareDoesNotProve(): nil
     } as {[string]: passspans.Shape}) do
         local ok, problem = pcall(boundscheck.check, passspans.loop(shape))
         assert(not ok, what .. " is refused")
-        assert(tostring(problem):find("is not proved inside its span", 1, true) ~= nil, tostring(problem))
+        assert.contains(tostring(problem), "is not proved inside its span")
     end
 end
 

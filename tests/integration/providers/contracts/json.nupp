@@ -1,11 +1,11 @@
 --[[
-import nupp.tools.test.byname
 Behavioral contract vectors for the `data.json` contract.
 
 The runtime contract loads this checked module only when its explicit `test` method
 runs. Keeping the suite separate makes the adapter and its evidence independently
 checkable without putting test-vector construction on the install path.
 ]]
+import nupp.tools.test.byname
 
 local jsonSuite = {}
 

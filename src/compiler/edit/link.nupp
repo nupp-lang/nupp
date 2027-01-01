@@ -57,23 +57,24 @@ export function verify(exe: Executable): nil
     assert(read(exe.path) == exe.contents, "executable changed since linking")
 end
 
-local function probeIndex(r: session.Revision): ({[string]: integer}, boolean, boolean, boolean)
+local function probeIndex(r: session.Revision): ({[string]: integer}, boolean, boolean, boolean, boolean)
     local index = r.index
     if index then
-        return index.byName, index.growthCount > 0, index.digestCount > 0, index.fileReadCount > 0
+        return index.byName, index.growthCount > 0, index.digestCount > 0, index.fileReadCount > 0, index.digestRangeCount > 0
     end
 
     -- Synthetic revisions can supply just the entries.
     local byName: {[string]: integer} = {}
-    local growth, digest, fileRead = false, false, false
+    local growth, digest, fileRead, digestRange = false, false, false, false
     for i, entry in ipairs(r.entries) do
         byName[entry.name] = i
         digest = digest or entry.digest == true
+        digestRange = digestRange or entry.digest == true and entry.arity == 3
         fileRead = fileRead or entry.fileRead == true
         growth = growth or entry.growth == true or entry.arrayResult ~= nil
     end
 
-    return byName, growth, digest, fileRead
+    return byName, growth, digest, fileRead, digestRange
 end
 
 local function revisionSlots(r: session.Revision): native.Slots
@@ -98,7 +99,8 @@ local function cold(
     path: string,
     growth: boolean,
     digest: boolean,
-    fileRead: boolean
+    fileRead: boolean,
+    digestRange: boolean
 ): (integer, integer, integer)
     local slots = revisionSlots(r)
     local fragments: {string} = {}
@@ -109,7 +111,7 @@ local function cold(
         fragments[i] = macho.fill(entry.code, extent)
         written += extent
     end
-    local object = macho.object(r.target, slots, probes, fragments, growth, digest, fileRead)
+    local object = macho.object(r.target, slots, probes, fragments, growth, digest, fileRead, digestRange)
     publish(path .. ".o", object)
     shell(
         "/usr/bin/ld -arch "
@@ -505,13 +507,13 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
     return table.concat(parts) .. extraKey(p, arity)
 end
 
-local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean, boolean, boolean)
-    local byName, growth, digest, fileRead = probeIndex(r)
+local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean, boolean, boolean, boolean)
+    local byName, growth, digest, fileRead, digestRange = probeIndex(r)
     local count = probes[1] and probes[1].countFrees == true
     local parts: {string} = {count and "count" or growth and "grow" or "fixed"}
     if digest then
         assert(growth)
-        parts[1] = "digest " .. parts[1]
+        parts[1] = (digestRange and "digest range " or "digest ") .. parts[1]
     end
     if fileRead then
         assert(growth)
@@ -537,7 +539,13 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         end
         assert(not p.reportBytes or entry.digest, "expected digest entry for " .. p.name)
         if entry.digest then
-            assert(digest and entry.byteSpan and entry.arity == 1 and p.arrayResult == "bytes" and not p.pairResult)
+            assert(
+                digest
+                and entry.byteSpan
+                and (entry.arity == 1 or entry.arity == 3)
+                and p.arrayResult == "bytes"
+                and not p.pairResult
+            )
         end
         assert((entry.wordMapMask or 0) == (p.wordMap and 1 or 0), "wrong borrowed map ABI for " .. p.name)
         if p.wordMap then
@@ -692,7 +700,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         end
     end
 
-    return binary.digest(table.concat(parts)), growth, digest, fileRead
+    return binary.digest(table.concat(parts)), growth, digest, fileRead, digestRange
 end
 
 export function update(path: string, r: session.Revision, probes: {macho.Probe}, base: Executable?): Executable
@@ -700,12 +708,12 @@ export function update(path: string, r: session.Revision, probes: {macho.Probe},
     local costs: Costs = {cloneMs = 0, checkMs = 0, writeMs = 0, sealMs = 0, hashBytes = 0}
     local contents: string? = nil
     local began = os.monotonic()
-    local key, growth, digest, fileRead = probeKey(probes, r)
+    local key, growth, digest, fileRead, digestRange = probeKey(probes, r)
     local start: integer, written: integer, bytesRead: integer = 0, 0, 0
     local pending = path .. ".next"
     assert(not base or r.layoutChanged or base.revision.entries == r.parent, "stale link base")
     if base == nil or r.layoutChanged or key ~= base.probes or path ~= base.path then
-        start, written, bytesRead = cold(r, probes, pending, growth, digest, fileRead)
+        start, written, bytesRead = cold(r, probes, pending, growth, digest, fileRead, digestRange)
     else
         start, bytesRead = base.start, #base.contents
         if #r.changed == 0 then

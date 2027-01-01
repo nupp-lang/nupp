@@ -185,6 +185,40 @@ function M.publicBitsetPreservesItsTypeAndThirtyTwoBitWords(): nil
     assert.eq(set:wordat(2), 1)
 end
 
+local function positions(set: any): string
+    local found: {string} = {}
+    local at = set:nextsetbit(0)
+    while at >= 0 do
+        found[#found + 1] = tostring(at)
+        at = set:nextsetbit(at + 1)
+    end
+
+    return table.concat(found, " ")
+end
+
+function M.namedSetOperationsGiveANewSetAndLeaveTheirOperands(): nil
+    local left, right = bitset.Bitset(), bitset.Bitset()
+    for _, position in ipairs({0, 31, 32, 1023}) do
+        left:set(position)
+    end
+    for _, position in ipairs({31, 32, 95}) do
+        right:set(position)
+    end
+
+    assert.eq(positions(left:union(right)), "0 31 32 95 1023")
+    assert.eq(positions(right:union(left)), "0 31 32 95 1023")
+    assert.eq(positions(left:intersection(right)), "31 32")
+    assert.eq(positions(right:intersection(left)), "31 32")
+    assert.eq(positions(left:difference(right)), "0 1023")
+    assert.eq(positions(right:difference(left)), "95")
+    assert.eq(positions(left:difference(left)), "")
+    assert.eq(positions(left:union(bitset.Bitset())), "0 31 32 1023")
+    assert.eq(positions(left:intersection(bitset.Bitset())), "")
+    assert.eq(left:union(right):count(), 5)
+    assert.eq(positions(left), "0 31 32 1023")
+    assert.eq(positions(right), "31 32 95")
+end
+
 function M.emptySet(): nil
     local set = bitset.Bitset()
     assert.eq(set:count(), 0, "empty count")

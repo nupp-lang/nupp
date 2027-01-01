@@ -12,47 +12,48 @@ const PRECEDENCE: {
 const MAX_DEPTH = 32
 const MAX_PARTS = 127
 
-local function append(c: tokens.Cursor, first: integer, term: tokens.Token, children: integer): integer
+local function append(c: tokens.Cursor, first: integer, at: integer, text: string, children: integer): integer
     local nodes = c.syntax.nodes
     if #nodes.tokens - first + 1 >= MAX_PARTS then
-        tokens.reject(c.source, term.at, "scalar expression exceeds 127 terms and operators")
+        tokens.reject(c.source, at, "scalar expression exceeds 127 terms and operators")
     end
 
-    local row = postorder.append(nodes, term.at, children)
-    c.syntax.words[row] = term.text
+    local row = postorder.append(nodes, at, children)
+    c.syntax.words[row] = text
 
     return row
 end
 
 local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth: integer): tokens.Token
     if depth > MAX_DEPTH then
-        tokens.reject(c.source, c.token.at, "scalar expression nesting exceeds 32")
+        tokens.reject(c.source, c.at, "scalar expression nesting exceeds 32")
     end
     local value: tokens.Token
     if tokens.take(c, "(") then
         value = descend(c, first, 1, depth + 1)
         tokens.expect(c, ")")
     else
-        local ordinal, raw = c.ordinal, c.token
+        local ordinal, at, raw = c.ordinal, c.at, c.text
         value = tokens.operand(c)
-        local row = append(c, first, raw, 0)
-        if c.ordinal ~= ordinal + 1 or raw.text ~= value.text then
+        local row = append(c, first, at, raw, 0)
+        if c.ordinal ~= ordinal + 1 or raw ~= value.text then
             c.syntax.operands[row] = value
         end
     end
     while true do
-        local precedence = PRECEDENCE[c.token.text]
+        local precedence = PRECEDENCE[c.text]
         if not precedence or precedence < minimum then
             return value
         end
-        local op = tokens.advance(c)
+        local at, op = c.at, c.text
+        tokens.skip(c)
         descend(c, first, precedence + 1, depth + 1)
-        append(c, first, op, 2)
+        append(c, first, at, op, 2)
     end
 end
 
 export function parse(c: tokens.Cursor): tokens.Token
-    local at = c.token.at
+    local at = c.at
     local nodes = c.syntax.nodes
     local first = #nodes.tokens + 1
     local value = descend(c, first, 1, 0)
@@ -119,16 +120,16 @@ export function structLiteral(c: Cursor): {tokens.StructItem}
     if not take(c, "}") then
         repeat
             if #items == 24 then
-                reject(c.source, c.token.at, "expected at most 24 field initializers")
+                reject(c.source, c.at, "expected at most 24 field initializers")
             end
             local key = tokens.name(c)
             expect(c, "=")
             local value: tokens.Token
-            if c.token.text == "{" then
+            if c.text == "{" then
                 local brace = tokens.advance(c)
                 tokens.expect(c, "}")
                 value = {text = "{}", at = brace.at}
-            elseif c.booleans and c.booleans[c.token.text] then
+            elseif c.booleans and c.booleans[c.text] then
                 value = tokens.advance(c)
             else
                 value = parse(c)
@@ -151,7 +152,7 @@ export function returnValues(
         return {left = value, right = value, op = ""}, nil, nil, nil
     end
     local first: Expression
-    if c.token.text == "nil" then
+    if c.text == "nil" then
         local absent = advance(c)
         first = {op = "", left = absent, right = absent}
     else
@@ -199,8 +200,8 @@ end
 
 export function comparison(c: Cursor): Expression
     local left = parse(c)
-    if not ORDERS[c.token.text] then
-        reject(c.source, c.token.at, "expected a signed comparison")
+    if not ORDERS[c.text] then
+        reject(c.source, c.at, "expected a signed comparison")
     end
     local op = advance(c)
 
@@ -209,7 +210,7 @@ end
 
 export function takeBooleanGuard(c: Cursor): tokens.Token?
     local booleans = c.booleans
-    if booleans and booleans[c.token.text] then
+    if booleans and booleans[c.text] then
         return advance(c)
     end
 
@@ -226,14 +227,14 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
         return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}, nil, nil
     end
 
-    local left = c.token
+    local left = tokens.current(c)
     if nameguards.identifier(left.text) then
         local look = tokens.lookahead(c)
-        advance(look)
-        local op = look.token
+        tokens.skip(look)
+        local op = tokens.current(look)
         if (c.byteSpan or c.localMaps) and op.text == "==" or c.localMaps and op.text == "~=" then
-            advance(look)
-            if look.token.text == "nil" then
+            tokens.skip(look)
+            if look.text == "nil" then
                 local absent = advance(look)
                 tokens.accept(c, look)
                 return {
@@ -261,9 +262,7 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
                     operatorAt = target.at
                 }, target, {first, second}
             end
-            if target ~= left
-                and (look.token.text == "then" or look.token.text == "do" or guardJoin(look.token.text))
-            then
+            if target ~= left and (look.text == "then" or look.text == "do" or guardJoin(look.text)) then
                 tokens.accept(c, look)
                 return {left = target, right = target, op = "boolean", operatorAt = target.at}, nil, nil
             end
@@ -273,13 +272,15 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
     return comparison(c), nil, nil
 end
 
--- A chain in any arm needs the graph, including arms after the first return.
-local function hasGuardChain(c: Cursor): boolean
+-- Use the graph for a guard chain in any arm or for statements
+-- following early returns. A decision tree can only continue with a return.
+local function needsStatements(c: Cursor): boolean
     local peek = tokens.lookahead(c)
     local depth = 0
     local guardHeader = false
     repeat
-        local text = advance(peek).text
+        local text = peek.text
+        tokens.skip(peek)
         if text == "if" or text == "while" then
             depth += 1
             guardHeader = true
@@ -294,9 +295,9 @@ local function hasGuardChain(c: Cursor): boolean
         elseif guardHeader and guardJoin(text) then
             return true
         end
-    until depth == 0 and peek.token.text ~= "if"
+    until depth == 0 and peek.text ~= "if"
 
-    return false
+    return peek.text ~= "return" and peek.text ~= "end"
 end
 
 -- A leading tree of returns can keep the decision representation. If any
@@ -311,14 +312,14 @@ local function decisionPrefix(c: Cursor): boolean
             or test.op == "nil"
             or test.op == "present"
             or test.op == "boolean" and test.left.text:find(".", 1, true)
-            or guardJoin(peek.token.text)
+            or guardJoin(peek.text)
         then
             return false
         end
         expect(peek, "then")
     end
 
-    return peek.token.text == "return" and not hasGuardChain(c)
+    return peek.text == "return" and not needsStatements(c)
 end
 
 -- Lookahead may scan tokens that the parser will use later. Discard its
@@ -334,7 +335,7 @@ end
 -- Only a whole return from a string leaf may index a constant map.
 -- Keep qualified map names out of the scalar array operand grammar.
 local function lookup(c: Cursor, parameter: string): tokens.Statement?
-    if not nameguards.start(c.token.text) then
+    if not nameguards.start(c.text) then
         return nil
     end
     local peek = tokens.lookahead(c)
@@ -349,7 +350,7 @@ local function lookup(c: Cursor, parameter: string): tokens.Statement?
     if root.text == parameter then
         tokens.reject(c.source, root.at, "expected a constant map, got the string parameter")
     end
-    local key = peek.token
+    local key = tokens.current(peek)
     tokens.expect(peek, parameter)
     tokens.expect(peek, "]")
     tokens.accept(c, peek)
@@ -357,9 +358,9 @@ local function lookup(c: Cursor, parameter: string): tokens.Statement?
     return {left = {text = path, at = root.at}, op = "lookup", right = key, arguments = {}}
 end
 
-export function digest(c: Cursor, parameter: string): tokens.Statement?
+export function digest(c: Cursor, parameter: string, first: string?, last: string?): tokens.Statement?
     local look = tokens.lookahead(c)
-    if not take(look, "return") or look.token.text ~= "bytes" then
+    if not take(look, "return") or look.text ~= "bytes" then
         return nil
     end
     local root = advance(look)
@@ -367,20 +368,29 @@ export function digest(c: Cursor, parameter: string): tokens.Statement?
         return nil
     end
     expect(look, "(")
-    if look.token.literal ~= "sha256" then
-        tokens.reject(c.source, look.token.at, "expected the sha256 digest algorithm")
+    if look.literal ~= "sha256" then
+        tokens.reject(c.source, look.at, "expected the sha256 digest algorithm")
     end
-    advance(look)
+    tokens.skip(look)
     expect(look, ")")
     expect(look, ":")
     expect(look, "compute")
     expect(look, "(")
-    local input = look.token
+    local input = tokens.current(look)
     expect(look, parameter)
+    if first then
+        expect(look, ":")
+        expect(look, "slice")
+        expect(look, "(")
+        expect(look, first)
+        expect(look, ",")
+        expect(look, assert(last))
+        expect(look, ")")
+    end
     expect(look, ")")
     tokens.accept(c, look)
 
-    return {left = root, right = input, op = "digest", arguments = {}}
+    return {left = root, right = input, op = first and "digestRange" or "digest", arguments = {}}
 end
 
 export function readSource(c: Cursor, parameter: string): tokens.Statement?
@@ -389,7 +399,7 @@ export function readSource(c: Cursor, parameter: string): tokens.Statement?
         or not take(look, "(")
         or not take(look, "assert")
         or not take(look, "(")
-        or look.token.text ~= "sourcefile"
+        or look.text ~= "sourcefile"
     then
         return nil
     end
@@ -398,7 +408,7 @@ export function readSource(c: Cursor, parameter: string): tokens.Statement?
         return nil
     end
     expect(look, "(")
-    local input = look.token
+    local input = tokens.current(look)
     expect(look, parameter)
     expect(look, ")")
     expect(look, ")")
@@ -419,7 +429,7 @@ export function statement(
     booleanResult: boolean?
 ): integer
     if depth > 64 then
-        tokens.reject(c.source, c.token.at, "branch nesting exceeds 64")
+        tokens.reject(c.source, c.at, "branch nesting exceeds 64")
     end
     local id = statementrows.append(edges, 0, 0, 0)
     assert(id == #body + 1)
@@ -427,8 +437,8 @@ export function statement(
     if not branch then
         tokens.expect(c, "return")
     end
-    if not branch and c.structReturn and c.token.text == "{" then
-        local literal = c.token
+    if not branch and c.structReturn and c.text == "{" then
+        local literal = tokens.current(c)
         local items = structLiteral(c)
         body[id] = {left = literal, right = literal, op = "structReturn", arguments = {}, structItems = items}
         return id
@@ -458,7 +468,7 @@ export function statement(
         }
         return id
     end
-    if not branch and c.token.text == "nil" then
+    if not branch and c.text == "nil" then
         local absent = tokens.advance(c)
         body[id] = {left = absent, op = "return", right = absent, arguments = {}}
         return id
@@ -496,8 +506,8 @@ export function statement(
         if boolean then
             item.op, edges.operators[id] = "boolean", boolean.at
         else
-            if not ORDERS[c.token.text] then
-                tokens.reject(c.source, c.token.at, "expected a signed comparison")
+            if not ORDERS[c.text] then
+                tokens.reject(c.source, c.at, "expected a signed comparison")
             end
             local op = tokens.advance(c)
             item.op, edges.operators[id] = op.text, op.at
@@ -536,7 +546,7 @@ export function statement(
         if not tokens.take(c, ")") then
             repeat
                 if #item.arguments == 4 then
-                    tokens.reject(c.source, c.token.at, "expected at most four outgoing call arguments")
+                    tokens.reject(c.source, c.at, "expected at most four outgoing call arguments")
                 end
                 item.arguments[#item.arguments + 1] = tokens.name(c)
             until not tokens.take(c, ",")

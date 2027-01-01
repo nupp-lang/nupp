@@ -62,7 +62,7 @@ function M.boundsRenderedValuesBySize(): nil
         assert.eq(value, {}, "large value")
     end)
     assert(#err < 700, "rendered assertion exceeded its size budget")
-    assert(err:find("...", 1, true), "rendered assertion did not mark its truncation")
+    assert.contains(err, "...", "rendered assertion did not mark its truncation")
 end
 
 function M.comparesStructuresAndReportsTheFirstPath(): nil

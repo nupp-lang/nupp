@@ -96,7 +96,7 @@ function M.selectGivesEveryValueFromItsIndexOn(): nil
         "c"
     )
     assert.eq(ok, false)
-    assert(tostring(problem):find("bad argument #1 to 'select'", 1, true), tostring(problem))
+    assert.contains(tostring(problem), "bad argument #1 to 'select'")
 end
 
 -- select over pcall's results: the checker types each of pcall's answers,

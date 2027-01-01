@@ -5,6 +5,7 @@ import compiler.edit.flow
 import compiler.edit.layouts
 import compiler.edit.source
 import compiler.edit.tokens
+import compiler.edit.emptiness
 
 local function resolve(text: string, names: layouts.Scope, t: tokens.Token): layouts.Layout
     local layout = names[t.text]
@@ -200,26 +201,26 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             if mapMask ~= 0 then
                 maps[i] = mapMask
             end
-            if next(fieldsByParent) then
+            if not emptiness.none(fieldsByParent) then
                 links[i] = fieldsByParent
             end
         end
     end
     d.recordWidths, d.recordKeys, d.recordFields, d.recordScalars = widths, keys, fields, scalars
     d.recordArguments = arguments
-    if next(links) then
+    if not emptiness.none(links) then
         d.recordLinks = links
     end
-    if next(flags) then
+    if not emptiness.none(flags) then
         d.recordFlags = flags
     end
-    if next(arrays) then
+    if not emptiness.none(arrays) then
         d.recordArrays = arrays
     end
-    if next(strings) then
+    if not emptiness.none(strings) then
         d.recordStrings = strings
     end
-    if next(maps) then
+    if not emptiness.none(maps) then
         d.recordMaps = maps
     end
     d.structured = true
@@ -488,7 +489,7 @@ local function bindArrayParameters(d: source.Declaration, names: layouts.Scope):
             end
         end
     end
-    d.parameterTypes = next(remaining) and remaining or nil
+    d.parameterTypes = not emptiness.none(remaining) and remaining or nil
     d.arrayMask, d.byteMask = arrays ~= 0 and arrays or nil, bytes ~= 0 and bytes or nil
 
     return bound
@@ -561,7 +562,7 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
                 tokens.reject(d.source, d.first, "expected one Array<u8> parameter for a bytes pair")
             end
         elseif d.byteSpan then
-            local arity = (d.digest or d.fileRead) and 1 or 2
+            local arity = d.digest and (#d.parameters == 3 and 3 or 1) or d.fileRead and 1 or 2
             if #d.parameters ~= arity
                 or d.arrayMask ~= 1 and (arity ~= 2 or d.arrayMask ~= 3)
                 or d.byteMask

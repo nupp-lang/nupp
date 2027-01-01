@@ -90,6 +90,28 @@ close. Test a retained diagnostic, a syntax tree and one token separately.
 For the limits on lifetime grouping see
 [revision storage](placement-and-collector.md#regions).
 
+When only exported integer or string constants change, the
+[module binder](../../../../src/compiler/edit/modules.nupp) checks
+the changed names against each unchanged importer's token dictionary.
+A missing word rules out a read. A hit can be an unrelated local name,
+so the binder still checks that module. A type-only import exposes
+none of the values. The changed names belong to this traversal and
+never enter a cached unit.
+
+A synthetic project changed one integer constant from 1 to 2. Only
+the first importer read it. The table gives medians of eight edits
+from the same initial units on the M5 Pro MacBook Pro. Each run
+measured parsing and binding with one worker on the bootstrap host.
+The baseline used `929489a4d` and the change used base `29a90f644`.
+The runs used separate processes. The one-importer case had no
+unnecessary binding to remove.
+
+| Importers | Modules rebound before | After | Before (ms) | After (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2 | 2 | 0.087 | 0.114 |
+| 32 | 33 | 2 | 0.531 | 0.231 |
+| 128 | 129 | 2 | 2.292 | 0.712 |
+
 ### Interfaces from syntax
 
 Exports carry explicit types, so a module's signatures come from its syntax
@@ -171,10 +193,23 @@ columns. A decoded string literal lives beside the original source
 range. Both remain available when a diagnostic needs the exact input.
 
 Lookahead fills the same columns as ordinary parsing. A failed guess
-leaves the cursor in place. Accepting a guess copies only the position
-and current token. A cursor from another arena cannot supply that
-position. A lexical fault or EOF ends the array, even if later reads
-ask for a larger ordinal.
+leaves the cursor in place. Accepting a guess copies the ordinal,
+text, byte position and decoded literal. The [cursor](../../../../src/compiler/edit/tokens.nupp)
+uses the number kind from the scanner. Skipping a delimiter needs
+no token object. A caller that needs the token after moving takes
+a snapshot. A cursor from another arena cannot supply that position.
+A lexical fault or EOF ends the array, even if later reads ask for
+a larger ordinal.
+
+On the M5 Pro bootstrap host, an instrumented comparison with
+`f80fdf2e2` counted 3,986 cursor token constructions before this
+change and 1,917 after it. One pass over eight captured compiler
+modules read 3,656 token rows, including end markers. Lookahead
+can read a row more than once. The count excludes syntax objects
+constructed separately. Fourteen alternating pairs without counters
+timed five passes per batch. The medians were 545 and 541 ms, with
+seven wins each. The reduction in token objects is clear. The effect
+on elapsed time is inconclusive.
 
 [Name IDs](../../../../src/compiler/edit/names.nupp) start at one in
 first-use order. Zero means the token has no name. The
@@ -451,6 +486,49 @@ undo, reopen and clean build. Preserve diagnostics and machine code quality.
    and target kinds even on a digest match. A missing or invalid row is
    a miss. Measure bodies parsed and proved, bytes copied and time to first
    output before keeping a CLI workspace resident.
+
+### Selecting reachable functions
+
+A closed executable supplies every entry name to
+[the session](../../../../src/compiler/edit/session.nupp). The list
+includes any externally callable exports, runtime entries in source
+and callbacks. An empty list or an unknown entry fails the build.
+The editor keeps every function available because it can receive a
+new request without a source edit.
+
+[The traversal](../../../../src/compiler/edit/calltargets.nupp)
+follows the same bound calls and tail transfers used to build fragment
+keys. Each reached declaration enters the work list once. Selection
+retains declaration order so entry order and duplicates have no effect.
+The compiler still checks unused bodies, including ownership and
+`@noraise` obligations. It skips their fragment keys, selection and
+allocation of executable slots. A compacted call distance changes the
+caller key, preserving failure locations when a helper moves. A new
+entry list recomputes reachability and can reuse the same fragment
+cache.
+
+The [source scanner](../../../../bench/first-edit/sourcetokens.nupp)
+used three entry points. On an M5 Pro MacBook Pro running macOS 26.6
+at base `b5c63624f`, the pinned compiler ran six alternating pairs
+per target with one worker and an empty fragment cache per build.
+Binding includes parsing. Total time runs from parsing through native
+code generation and excludes capture, linking and launch. Columns
+give separate medians. Code counts body bytes before padding.
+File size includes development slots and signing. Launch through
+exit is one observation per image, including a file read. The x64
+run used Rosetta.
+
+| Target | Bodies | Checked | Selected | Code bytes | Bind ms | Compile ms | Total ms | File bytes | Launch ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | All | 44 | 44 | 18,324 | 168.6 | 243.1 | 400.5 | 100,880 | 206.5 |
+| ARM64 | Reachable | 44 | 33 | 15,072 | 160.3 | 204.3 | 370.9 | 84,464 | 163.3 |
+| x64 | All | 44 | 44 | 20,248 | 146.3 | 278.8 | 419.7 | 80,720 | 350.4 |
+| x64 | Reachable | 44 | 33 | 16,765 | 114.4 | 267.6 | 388.1 | 68,336 | 279.3 |
+
+The closed build finished sooner in all twelve pairs. The median
+paired saving was 25.7 ms on ARM64 and 20.7 ms on x64. These results
+cover the scanner and its probes. Launch time alone cannot establish
+a change in execution speed.
 
 ### Reusing a live front end
 

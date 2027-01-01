@@ -2,6 +2,7 @@
 -- directly. Only the verified graph may decide whether that word escapes.
 import compiler.edit.control
 import compiler.edit.flow
+import compiler.edit.emptiness
 
 -- graphinputs.recordResult verifies the LIST, PUSH, LENGTH, RETURN
 -- suffix, the scalar parameter and the nominal field count. Nothing may
@@ -46,7 +47,7 @@ export function mark(g: control.Graph, constructors: {[string]: boolean}): nil
             locals[op.x] = nil
         end
     end
-    if next(locals) then
+    if not emptiness.none(locals) then
         g.localRecords = locals
     end
 end

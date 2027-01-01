@@ -176,7 +176,7 @@ function M.aStoreThatClosesACycleFails(): nil
         local status, _, task = run(w, "store", {})
         assert.eq(status, case.fails and "failed" or "done")
         if case.fails then
-            assert(errorText(task):find("may already own the object", 1, true) ~= nil, errorText(task))
+            assert.contains(errorText(task), "may already own the object")
         end
         assert.eq(#names, 2)
         assert.eq(task.program.heap.live, 0)
@@ -377,7 +377,7 @@ function M.nothingWaitsInADrop(): nil
     local task = start(w, "main", {})
     assert.eq(interpret.run(task), "done")
     assert.eq(#task.lost, 1)
-    assert(task.lost[1]:find("can't wait", 1, true) ~= nil, task.lost[1])
+    assert.contains(task.lost[1], "can't wait")
     assert.eq(task.program.heap.live, 0)
 end
 

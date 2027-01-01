@@ -147,7 +147,7 @@ function M.onlyAProgramThatAsksHasRows(): nil
     assert.eq(word(rowed, HEADER + RECORDS * 8), DEBUG_DESCRIPTOR_BYTES)
     assert(#rowed > #plain)
     assert(not plain:find("points", 1, true), "an ordinary program doesn't name its variables")
-    assert(rowed:find("points", 1, true) ~= nil)
+    assert.contains(rowed, "points")
     -- Having built one with rows leaves nothing behind.
     assert(chunkOf(PROGRAM, false, false) == plain, "the same bytes as before")
 end

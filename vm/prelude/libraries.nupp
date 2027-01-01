@@ -696,13 +696,13 @@ local record Libraries
         --- @return the time, in the system's own epoch-based encoding
         time: function(spec: table?): number,
 
-        --- Returns a filename for a temporary file.
+        --- Creates an empty temporary file and returns its name.
         ---
-        --- On POSIX systems, this also creates an empty file to reserve the name.
-        --- Open the file separately and remove it with `os.remove` when finished.
-        --- Use `io.tmpfile` when only a file handle is needed.
+        --- The name is never handed out twice, because the file exists when this
+        --- returns. Remove it with `os.remove` when finished. Use `io.tmpfile`
+        --- when only a file handle is needed.
         ---
-        --- @return the temporary file name
+        --- @return the new file's name
         tmpname: function(): string
     }
 end

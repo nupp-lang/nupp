@@ -247,7 +247,7 @@ function M.runRefusesABadLimit(): nil
         tasks.run(0, nil, function()
         end)
     end)
-    assert(tostring(problem):find("limit must be a positive integer", 1, true) ~= nil, tostring(problem))
+    assert.contains(tostring(problem), "limit must be a positive integer")
 end
 
 -- A worker child's whole result pack is vmstandardrootloadertest's
@@ -376,7 +376,7 @@ function M.rawCoroutinesInheritTheManagedFrameSchedulingAndCancellation(): nil
                     assert(co.status(rawThread) == "dead")
                     assert(cancelled == (abandon and 1 or 0))
                     if abandon then
-                        assert(tostring(raised):find("cancelled", 1, true), tostring(raised))
+                        assert.contains(tostring(raised), "cancelled")
                     end
                 end)
                 assert(

@@ -121,6 +121,7 @@ export record Module
     arena: tokenarena.Arena
     layouts: {typesyntax.Layout}
     imports: {tokens.Import}
+    bodyStart: integer
     constants: {Constant}
     functions: {Declaration}
 end
@@ -324,8 +325,7 @@ local function reuse(c: Cursor, old: Module, rows: declarationrows.Columns, star
     then
         return nil
     end
-    c.ordinal = stop
-    advance(c)
+    tokens.position(c, stop + 1)
     declarationrows.append(rows, start, stop, old.rows.signatures[id])
     local d = table.clone(before)
     d.source = c.source
@@ -341,19 +341,17 @@ local function parseCursor(c: Cursor, previous: Module?): Module
     local ordered: {typesyntax.Layout} = {}
     local result: {Declaration} = {}
     local constants: {Constant} = {}
-    local imports = tokens.readImports(c, known)
-    while c.token.text ~= "" do
-        local first, start = c.token.at, c.ordinal
-        local noraise = take(c, "@")
-        if noraise then
-            expect(c, "noraise")
-        end
-        local public = take(c, "export")
-        if not noraise and take(c, "@") then
-            expect(c, "noraise")
-            noraise = true
-        end
-        if take(c, "const") then
+    local imports = tokens.readImports(
+        c,
+        known,
+        previous and previous.imports or nil,
+        previous and previous.bodyStart or nil
+    )
+    local bodyStart = c.ordinal
+    while c.text ~= "" do
+        local first, start = c.at, c.ordinal
+        local noraise, public, constant = tokens.declarationPrefix(c)
+        if constant then
             if noraise then
                 reject(text, first, "expected @noraise on a function")
             end
@@ -362,11 +360,11 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 reject(text, key.at, "duplicate declaration " .. key.text)
             end
             known[key.text] = true
-            local typed = public or c.token.text == ":"
+            local typed = public or c.text == ":"
             local stringType = false
             if typed then
                 expect(c, ":")
-                if c.token.text == "Map" then
+                if c.text == "Map" then
                     local entries, stringValues = mapliteral.parse(c)
                     constants[
                         #constants + 1
@@ -386,8 +384,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 end
             end
             expect(c, "=")
-            if stringType or not typed and c.token.literal ~= nil then
-                local literal = c.token.literal ~= nil and advance(c) or operand(c)
+            if stringType or not typed and c.literal ~= nil then
+                local literal = c.literal ~= nil and advance(c) or operand(c)
                 constants[
                     #constants + 1
                 ] = {name = key, public = public, typed = typed, value = literal, stringType = true}
@@ -397,10 +395,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             constants[#constants + 1] = {name = key, public = public, typed = typed, value = value, expression = code}
             continue
         end
-        if not public then
-            expect(c, "local")
-        end
-        if c.token.text == "struct" or c.token.text == "record" or c.token.text == "type" then
+        if c.text == "struct" or c.text == "record" or c.text == "type" then
             if noraise then
                 reject(text, first, "expected @noraise on a function")
             end
@@ -454,7 +449,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local borrowedMap: tokens.Token? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
-        while c.token.text ~= ")" do
+        while c.text ~= ")" do
             local param = name(c)
             if seen[param.text] then
                 reject(text, param.at, "expected distinct parameters")
@@ -495,8 +490,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 tokens.wordMapType(c)
                 borrowedMap = param
                 arrayMask = 1
-            elseif c.token.text == "Map" then
-                reject(text, c.token.at, "borrowed word maps require concrete HashMap<i64, i64>")
+            elseif c.text == "Map" then
+                reject(text, c.at, "borrowed word maps require concrete HashMap<i64, i64>")
             elseif take(c, "Span") then
                 if #params ~= 1 then
                     reject(text, param.at, "Span<u8> must be the first parameter")
@@ -512,7 +507,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 textInput = param.text
             elseif take(c, "boolean") then
                 boolMask = boolMask | (1 << (#params - 1))
-            elseif c.token.text == "Array" then
+            elseif c.text == "Array" then
                 local bit = 1 << (#params - 1)
                 if tokens.arrayType(c) then
                     byteMask = byteMask | bit
@@ -525,8 +520,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             if not take(c, ",") then
                 break
             end
-            if c.token.text == ")" then
-                reject(text, c.token.at, "expected a parameter")
+            if c.text == ")" then
+                reject(text, c.at, "expected a parameter")
             end
         end
         expect(c, ")")
@@ -547,8 +542,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local booleanResult = not pairResult and take(c, "boolean")
         local namedPredicate = booleanResult and parameterTypes ~= nil and arrayMask == 0
         local arrayPredicate = booleanResult
-            and (byteSpan ~= nil or arrayMask ~= 0 or namedPredicate and c.token.text ~= "return")
-        if arrayPredicate and (suspended or generic or boolMask ~= 0 or c.token.text == "?") then
+            and (byteSpan ~= nil or arrayMask ~= 0 or namedPredicate and c.text ~= "return")
+        if arrayPredicate and (suspended or generic or boolMask ~= 0 or c.text == "?") then
             reject(text, fn.at, "expected a synchronous array predicate returning boolean")
         end
         local textResult = not pairResult and not booleanResult and take(c, "string")
@@ -556,7 +551,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local arrayResult: string? = bytesPair and "bytes" or nil
         local nilResult = not pairResult and not booleanResult and not textResult and take(c, "nil")
         if not pairResult and not booleanResult and not textResult and not nilResult and not take(c, "i64") then
-            if c.token.text == "Array" then
+            if c.text == "Array" then
                 arrayResult = tokens.arrayType(c) and "u8" or "i64"
             elseif take(c, "bytes") then
                 arrayResult = "bytes"
@@ -598,7 +593,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             arrayMask = arrayMask | 1
         end
         local slice = textInput and textResult and textslice.starts(c)
-        local reader = textInput and not textResult and c.token.text == "local"
+        local reader = textInput and not textResult and c.text == "local"
         if reader then
             if #params > 3
                 or parameterTypes
@@ -623,7 +618,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             byteSpan, arrayMask = textInput, 1
             textInput, textResult = nil, false
         end
-        if textInput and #params ~= 1 and not (resultType and #params == 2 and c.token.text == "return") then
+        if textInput and #params ~= 1 and not (resultType and #params == 2 and c.text == "return") then
             reject(text, fn.at, "expected a single string parameter and an i64, boolean or string result")
         end
         if textResult
@@ -673,17 +668,17 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local digest, fileRead = false, false
         local complete = false
         if booleanResult and not arrayPredicate then
-            if namedPredicate and c.token.text == "return" then
+            if namedPredicate and c.text == "return" then
                 local look = tokens.lookahead(c)
-                advance(look)
-                if look.token.text == "true" or look.token.text == "false" then
+                tokens.skip(look)
+                if look.text == "true" or look.text == "false" then
                     local literal = predicates.literal(look)
-                    if look.token.text == "end" then
+                    if look.text == "end" then
                         arrayPredicateLiteral = literal
                     end
                 end
             end
-            if textInput and c.token.text == "if" then
+            if textInput and c.text == "if" then
                 infix.statement(c, body, edges, 1, textInput, false, nil, true)
             else
                 body = predicates.parse(c, edges, params, boolMask, textInput)
@@ -693,24 +688,24 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 structured, complete = statements.sequence(c, layouts, inputs, actions, builder, 0, arrayPredicate)
             end
             if nilResult and not complete then
-                local at = c.token.at
+                local at = c.at
                 if take(c, "return") then
                     take(c, "nil")
                 end
-                if c.token.text ~= "end" then
-                    reject(text, c.token.at, "expected a bare return or nil")
+                if c.text ~= "end" then
+                    reject(text, c.at, "expected a bare return or nil")
                 end
                 local absent: tokens.Token = {text = "nil", at = at}
                 body[1] = {left = absent, op = "return", right = absent, arguments = {}}
             elseif slice then
                 body[1] = textslice.result(c, params[1])
                 c.textSlice = nil
-            elseif not complete and (not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end") then
+            elseif not complete and (not (c.forwardBytes or c.forwardWords) or c.text ~= "end") then
                 local hash = byteSpan
-                    and #params == 1
+                    and (#params == 1 or #params == 3 and arrayMask == 1 and not parameterTypes)
                     and arrayResult == "bytes"
                     and not pairResult
-                    and infix.digest(c, byteSpan)
+                    and infix.digest(c, byteSpan, params[2], params[3])
                 local read = not hash
                     and byteSpan
                     and #params == 1
@@ -846,7 +841,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         if #actions > 0 and #body ~= 1 and not ((complete or optionalBytes or wordBody) and #body == 0) then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
-        local last = c.token.at + 2
+        local last = c.at + 2
         expect(c, "end")
         declarationrows.append(rows, start, c.ordinal - 1, signatureEnd)
         result[
@@ -913,6 +908,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         arena = c.arena,
         rows = rows,
         imports = imports,
+        bodyStart = bodyStart,
         constants = constants,
         functions = result,
         layouts = ordered

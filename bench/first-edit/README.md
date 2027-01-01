@@ -67,6 +67,21 @@ five samples per compile and seven launches per target and entry point.
 Each timed launch makes one million calls. See the
 [measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-9-compiler-modules).
 
+## Reachable functions in the source scanner
+
+Run `./bin/nupp run bench/first-edit/sourcetokens.nupp` to compile and
+sign the scanner for ARM64 and x64. The three entry points read a file,
+walk the token ranges and check literal decoding. The driver checks
+four results, including the failure site of a missing file.
+
+Set `NUPP_COMPARE_ENTRIES=1` to alternate six pairs of cold builds
+with and without reachability. Each `build` row gives the target,
+whether the entry set was closed, declarations checked, functions
+selected, body bytes, milliseconds to parse and bind, and milliseconds
+to compile the bound declarations. Each `signed` row gives the path,
+file size and milliseconds from launch through exit. The driver runs
+each final executable once.
+
 ## One-buffer edits
 
 Run `./bin/nupp run bench/first-edit/lexedits.nupp` to edit a comparison
@@ -163,9 +178,19 @@ resident bytes and physical footprint bytes for the host process. The
 [replay driver](resume.nupp) checks a compatible patch, a refused migration
 and replay from an earlier checkpoint in each direction. It records effects in a single-writer file.
 
+The [layout driver](branchlayout.nupp) exercises the replacement compiler's
+[slot assignment and symbol binding](../../src/compiler/edit/branchslots.nupp).
+It checks the end of a variable-width image, the number of transfers
+bound and the entry address of the digest range adapter. The same driver
+checks x64 local branch relaxation on both targets.
+
 The [encoder driver](selfhost.nupp) runs the production branch,
-register and ARM64 memory operand encoders. It builds a second
-executable from the emitted jump. It also compares each 64-byte
+register and ARM64 memory operand encoders. It checks a mixed batch
+of [branch patches](../../src/compiler/edit/branchpatch.nupp) in
+non-address order. The [template writer](../../src/compiler/edit/branchsplice.nupp)
+fills adjacent call and jump slots without changing the surrounding
+bytes. A second executable uses the tail jump it emits for the actual
+source and destination slots. The driver also compares each 64-byte
 window of the native array, digest, file reader and publisher
 routines with the original instruction fixtures. The encoder and [digest](digestcases.nupp)
 drivers check both external relocations in each installed stub.
@@ -246,11 +271,14 @@ substituting the driver name for `NAME`.
 | [digestcases](digestcases.nupp) | Full SHA-256 result, release, cache reuse and report changes |
 | [digestrange](digestrange.nupp) | Compile and run the native adapter writer, then use its output for full and partial CodeDirectory pages and time the range calls |
 | [adhocpages](adhocpages.nupp) | Dirty-page planning for ordered edits, including page boundaries and shared pages |
+| [adhoclayout](adhoclayout.nupp) | Signed signing gate and checked SHA-256 page bytes on both native targets |
+| [adhoctail](adhoctail.nupp) | Signed byte-for-byte assembly of a signature tail with ordered digest replacements |
 | [keywordcache](keywordcache.nupp) | Parse and classify identifiers in eight compiler modules, with paired original and cached cursor checks |
 | [literaldecode](literaldecode.nupp) | Signed byte-for-byte decoding of packed scanner literals, including shared refs and partial words |
 | [indexclients](indexclients.nupp) | Owned index, shared child budget and collection cleanup |
 | [sharingresults](sharingresults.nupp) | Boolean budget charges and optional node IDs |
 | [recordclients](recordclients.nupp) | Repeated borrows, field updates and cleanup after overflow |
+| [bdd](bdd.nupp) | Shannon expansion, exact collision budgets and source-order versus selected code |
 | [egraph](egraph.nupp) | Native equality saturation with two record arguments, collisions, overflow and budget exhaustion |
 | [interncases](interncases.nupp) | Exact keys, collisions, budget exhaustion and record mutation through calls |
 | [mapinputs](mapinputs.nupp) | Borrowed map probes, growth and malformed storage |

@@ -3,9 +3,11 @@
 import compiler.edit.declarationbinding
 import compiler.edit.constantbindings
 import compiler.edit.layouts
+import compiler.edit.names
 import compiler.edit.mapruntime
 import compiler.edit.source
 import compiler.edit.tokens
+import compiler.edit.emptiness
 
 export type Sources = {[string]: string}
 local type Scope = constantbindings.Scope
@@ -43,20 +45,77 @@ export function equal(a: Sources, b: Sources): boolean
     return true
 end
 
+-- Value changes cannot affect a type-only import. For a module import,
+-- a reference to an exported constant must include its exact name.
+-- Use the completed token dictionary to prove absence. A hit can still
+-- be a local name or a different module's export, so rebind on a hit.
+local type ValueChanges = {[string]: {string}}
+
+local function changedKeys(before: Sources, after: Sources, keys: {string}): nil
+    for key, value in pairs(before) do
+        if after[key] ~= value then
+            keys[#keys + 1] = key
+        end
+    end
+    for key in pairs(after) do
+        if before[key] == nil then
+            keys[#keys + 1] = key
+        end
+    end
+end
+
+local function readsChange(syntax: source.Module, item: tokens.Import, changes: {string}?): boolean
+    if not changes then
+        return true
+    end
+    if item.types then
+        return false
+    end
+    for _, key in ipairs(changes) do
+        if names.lookup(key, syntax.arena.pool) ~= 0 then
+            return true
+        end
+    end
+
+    return false
+end
+
 local function bindModule(
     path: string,
     text: string,
     syntax: source.Module,
     units: Cache,
     old: Unit?,
-    sameScope: boolean?
+    sameScope: boolean?,
+    changed: ValueChanges?
 ): Unit
-    local names, public = constantbindings.scope(), constantbindings.scope()
+    local scope, public = constantbindings.scope(), constantbindings.scope()
     for _, item in ipairs(syntax.imports) do
         local api = assert(units[item.path]).public
-        constantbindings.include(names, api, item.alias.text .. ".")
+        local types = item.types
+        if types then
+            for _, token in ipairs(types) do
+                local layout = api.types[token.text]
+                if not layout then
+                    local key = token.text
+                    local message = "expected an exported type " .. key .. " in " .. item.path
+                    if api.functions[key]
+                        or api.constants[key]
+                        or api.generics[key]
+                        or api.maps[key]
+                        or api.strings[key]
+                    then
+                        message ..= ", import " .. item.path .. " and write " .. item.alias.text .. "." .. key
+                    end
+                    tokens.reject(text, token.at, message)
+                end
+                scope.types[token.text] = layout
+            end
+        else
+            constantbindings.include(scope, api, item.alias.text .. ".")
+        end
     end
-    layouts.resolve(path, text, syntax.layouts, names.types, public.types)
+    layouts.resolve(path, text, syntax.layouts, scope.types, public.types)
     local declarations: {source.Declaration} = {}
     local requests: {[string]: boolean} = {}
     local nextConstant: integer = 1
@@ -67,14 +126,14 @@ local function bindModule(
             if item.name.at >= at then
                 break
             end
-            constantbindings.bind(text, item, names, public)
+            constantbindings.bind(text, item, scope, public)
             nextConstant += 1
         end
     end
 
     -- Only the single-buffer edit path has checked the entire outline
     -- against unchanged imports. Generic requests are collected by binding.
-    local reuse = sameScope == true and old ~= nil and next(old.requests) == nil
+    local reuse = sameScope == true and old ~= nil and emptiness.none(old.requests)
     for i, raw in ipairs(syntax.functions) do
         constantsBefore(raw.first)
         local d: source.Declaration
@@ -82,7 +141,7 @@ local function bindModule(
             d = table.clone(old.declarations[i])
             d.source = text
         else
-            d = declarationbinding.bind(raw, names, path, requests)
+            d = declarationbinding.bind(raw, scope, path, requests)
             -- Callers can observe the implementation of a byte conversion
             -- or the ownership of a record field, even with the same type.
             if reuse and old then
@@ -93,7 +152,7 @@ local function bindModule(
             end
         end
         declarations[i] = d
-        local visible = raw.generic and names.generics or names.functions
+        local visible = raw.generic and scope.generics or scope.functions
         visible[raw.name] = d.name
         local result = d.arrayResult
         -- Only a checked, effect-free conversion of the sole argument can
@@ -111,7 +170,7 @@ local function bindModule(
             or #d.parameters == 0 and not d.recordResult and result
             or nil
         if producer then
-            names.arrayProducers[d.name] = producer
+            scope.arrayProducers[d.name] = producer
             if raw.public then
                 public.arrayProducers[d.name] = producer
             end
@@ -125,7 +184,7 @@ local function bindModule(
                 fields = assert(d.structFields),
                 managed = d.managedResult
             }
-            names.recordProducers[d.name] = layout
+            scope.recordProducers[d.name] = layout
             if raw.public then
                 public.recordProducers[d.name] = layout
             end
@@ -140,15 +199,20 @@ local function bindModule(
     -- checks call signatures and effects against this revision separately.
     if old
         and layouts.equal(old.public.types, public.types)
-        and equal(old.public.strings, public.strings)
         and constantbindings.sameMaps(old.public, public)
-        and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
         and equal(old.public.arrayProducers, public.arrayProducers)
         and constantbindings.sameRecordProducers(old.public, public)
         and equal(old.public.generics, public.generics)
     then
-        public = old.public
+        if equal(old.public.constants, public.constants) and equal(old.public.strings, public.strings) then
+            public = old.public
+        elseif changed then
+            local keys: {string} = {}
+            changedKeys(old.public.constants, public.constants, keys)
+            changedKeys(old.public.strings, public.strings, keys)
+            changed[path] = keys
+        end
     end
 
     return Unit(
@@ -240,7 +304,7 @@ export function prepareEdit(path: string, text: string, previous: Cache): Edit
         mapruntime.check(text, helpers, assert(previous[mapruntime.PATH]).declarations)
     end
     edit.unit = unit
-    if old.public ~= unit.public or next(old.requests) or next(unit.requests) then
+    if old.public ~= unit.public or not emptiness.none(old.requests) or not emptiness.none(unit.requests) then
         return edit
     end
     local changes: {source.Declaration} = {}
@@ -285,6 +349,9 @@ export function stageEdit(
         bound = {}
     )
     local loading: {[string]: boolean} = {}
+    -- This delta describes exactly one traversal. Keeping it on a cached
+    -- unit would compare against the wrong revision after a fork or undo.
+    local changed: ValueChanges = {}
 
     local function visit(path: string): Scope?
         local done = result.units[path]
@@ -326,13 +393,13 @@ export function stageEdit(
                 return nil
             end
             local prior = previous[item.path]
-            if not prior or prior.public ~= api then
+            if reuse and (not prior or prior.public ~= api and readsChange(syntax, item, changed[item.path])) then
                 reuse = false
             end
         end
         local unit = old
         if not unit or not reuse then
-            unit = (candidate and candidate.unit) or bindModule(path, text, syntax, result.units, old)
+            unit = (candidate and candidate.unit) or bindModule(path, text, syntax, result.units, old, false, changed)
             result.bound[#result.bound + 1] = path
         end
         local helpers = unit.helpers

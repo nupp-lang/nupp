@@ -5,10 +5,12 @@ import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.arithmetic
 import compiler.edit.refinement
+import compiler.edit.removed
 import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.infix
 import compiler.edit.tokens
+import compiler.edit.emptiness
 
 export const NEW: integer = 66
 export const LIST: integer = 67
@@ -183,7 +185,7 @@ export function lower(d: source.Declaration): rows.Body
         local root, part = path(t)
         local binding = names[root]
         if binding == nil then
-            tokens.reject(d.source, t.at, "unknown local " .. root)
+            tokens.reject(d.source, t.at, removed.unknown("local", root))
         end
         if binding.dead then
             tokens.reject(d.source, t.at, "use after drop of " .. root)
@@ -495,7 +497,7 @@ export function refine(b: rows.Body): rows.Body
             end
         end
     end
-    if next(proofs) == nil then
+    if emptiness.none(proofs) then
         return b
     end
     verify(b, true)

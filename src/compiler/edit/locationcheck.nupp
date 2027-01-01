@@ -15,6 +15,7 @@ import compiler.edit.recovery
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
 import compiler.edit.valueset
+import compiler.edit.emptiness
 
 const A = machine.A
 const B = machine.B
@@ -215,6 +216,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             assert(block[#block].kind == terminator.kind)
         end
         local staged = 0
+        local product = sourceBlock.first
         for j, ins in ipairs(block) do
             local s = p.blocks[i][j]
             transfer(f, p, state, s.moves, false)
@@ -256,7 +258,15 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 local count = f.facts.literals[ins.y]
                 assert(ins.immediate == count and (count == nil or count >= 0 and count < 64))
             elseif ins.kind == arithmetic.MUL then
-                assert(ins.x >= 0 and ins.y >= 0 and ins.result >= 0 and ins.site > 0)
+                -- Multiplications remain in source order even when comparisons
+                -- disappear. Match each site to the proof for that exact result.
+                repeat
+                    product += 1
+                until product > last or g.body.operations[product].kind == arithmetic.MUL
+                assert(product <= last)
+                local op = g.body.operations[product]
+                assert(ins.x == op.x and ins.y == op.y and ins.result == op.result)
+                assert(ins.site == (g.safe and g.safe[product] and 0 or flow.site(g.body, product)))
                 local n = ins.immediate
                 assert(n == nil or f.target == "x86_64" and n >= -128 and n <= 127, "illegal multiply immediate")
             end
@@ -544,12 +554,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                             and j == #block
                             and terminator.kind == flow.SPAN_PROVIDER
                         )
-                        assert(
-                            ins.x == -1
-                            and ins.name == (g.digest and "sha256" or "readSource")
-                            and ins.edge == 0
-                            and ins.result == -1
-                        )
+                        assert(ins.x == -1 and ins.name == g.body.names[2] and ins.edge == 0 and ins.result == -1)
                         assert(valueset.isEmpty(ins.after) and #p.owned == 0)
                     elseif ins.kind == flow.FORWARD_BYTES then
                         assert(j == #block and terminator.kind == flow.FORWARD_BYTES)
@@ -727,7 +732,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         assert((packed == true) == (ins.kind == flow.VIEW) and ins.x == -1 and s.left == 0)
                     end
                 elseif ins.kind == flow.SPAN_PROVIDER then
-                    assert(s.left == 0, "whole-span provider has no scalar offset")
+                    assert(s.left == 0, "span provider uses the incoming arguments")
                 elseif ins.kind ~= flow.OWNED_RECORD_CALL then
                     if ins.kind == flow.BYTE_CALL then
                         assert(assert(g.byteArrays)[ins.owner] and (params[ins.owner] or growing[ins.owner]))
@@ -789,7 +794,9 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
         end
     end
     assert(fieldIndex == #fields, "missing record field access")
-    assert(allocated == #arrays and next(results) == nil and next(spanPairs) == nil and next(checkedCalls) == nil)
+    assert(
+        allocated == #arrays and emptiness.none(results) and emptiness.none(spanPairs) and emptiness.none(checkedCalls)
+    )
     if p.layout then
         assert(points == #assert(p.layout).points)
     end

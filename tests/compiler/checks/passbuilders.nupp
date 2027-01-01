@@ -1,10 +1,11 @@
 --[[
 The graph builders the random functions of `passobjects.nupp` are built with, compiled.
-import nupp.tools.test.byname
 
 This is a module of its own since it takes the whole compiler, which is slow to load:
 the random check has `passprepare.nupp` run this before its clock starts.
 ]]
+import nupp.tools.test.byname
+
 local loader: any = byname.load
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")

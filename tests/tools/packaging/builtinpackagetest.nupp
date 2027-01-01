@@ -205,7 +205,7 @@ function M.aBundleThatBindsTheLibraryStagesItWithItsNotices(): nil
     )
     assert(read(at .. "/runtime") or read(at .. "/runtime.exe"), "beside the runtime")
     local text = capture(quote(directory .. "/" .. report.artifact))
-    assert(text:find("907060870", 1, true), "the program calls the library: " .. text)
+    assert.contains(text, "907060870", "the program calls the library: " .. text)
     assert(#report.builtins == 1, json.encode(report.builtins))
     local carried = report.builtins[1]
     assert(carried.name == "crcfixture")
@@ -247,7 +247,7 @@ function M.aBundleThatBindsNothingStagesNoneOfIt(): nil
         assert(executable:sub(1, 2) == "MZ", "the application starts outside Git Bash")
     end
     local text = capture(quote(artifact))
-    assert(text:find("hello", 1, true), text)
+    assert.contains(text, "hello")
     scratchdir.remove(directory)
 end
 
@@ -263,8 +263,8 @@ function M.aProgramThatCompilesCarriesTheCompiler(): nil
     assert(built, errors:sub(-2000))
     local artifact = quote(directory .. "/" .. report.artifact)
     local text = capture("cd / && env -u NUPP_COMPILER_ROOT " .. artifact .. " 2>&1")
-    assert(text:find("sum\t42", 1, true), text)
-    assert(text:find("sum:1:6: error:", 1, true), text)
+    assert.contains(text, "sum\t42")
+    assert.contains(text, "sum:1:6: error:")
     scratchdir.remove(directory)
 end
 

@@ -51,11 +51,27 @@ local function chunkLevel(root: any): ...any
     return returns, varargs, gpu
 end
 
+-- The offset after the last import of `root`, 1 where it has none. An import stands
+-- above every other statement, so what wraps a fragment's body goes after them.
+local function afterImports(root: any): number
+    local cst = loader("nupp.compiler.syntax.cst")
+    local after: number = 1
+    for _, stat in ipairs(root.blocks[1] and root.blocks[1].stats or {}) do
+        if stat.importTok then
+            local last = cst.lastToken(stat)
+            after = last.offset + #last.text
+        end
+    end
+
+    return after
+end
+
 local PACK = "__nupp_fragment_results"
 
 -- `source` with each of `returns` publishing its results as one packed
--- table, or nil where a return has no tokens to rewrite around.
-local function packedReturns(source: any, returns: any): ...any
+-- table, or nil where a return has no tokens to rewrite around. `head` is the
+-- offset after its imports.
+local function packedReturns(source: any, returns: any, head: number): ...any
     local cst = loader("nupp.compiler.syntax.cst")
     local edits: any = {}
     for _, stat in ipairs(returns) do
@@ -74,10 +90,10 @@ local function packedReturns(source: any, returns: any): ...any
         source = source:sub(1, edit.at - 1) .. edit.text .. source:sub(edit.at)
     end
 
-    -- On the first line, so every line keeps its number.
+    -- On a line the source has, so every line keeps its number.
     local prelude = "local function " .. PACK .. "(...: any): any return {n = select(\"#\", ...), ...} end "
 
-    return prelude .. source
+    return source:sub(1, head - 1) .. (head > 1 and " " or "") .. prelude .. source:sub(head)
 end
 
 -- Whether environment `env` is rooted somewhere other than the checkout.
@@ -96,8 +112,9 @@ local function coreSource(result: any, name: any, path: any): ...any
     local shape = "module"
     local source = result.source
     if not hasModuleSyntax(result) then
+        local head = afterImports(result.root)
         local returns, varargs, gpu = chunkLevel(result.root)
-        local rewritten = gpu and not varargs and packedReturns(source, returns)
+        local rewritten = gpu and not varargs and packedReturns(source, returns, head)
         if rewritten then
             -- An `@gpu` function is refused inside another function, so a
             -- body declaring one stays the module initializer, and each of
@@ -107,7 +124,10 @@ local function coreSource(result: any, name: any, path: any): ...any
             -- A module initializer publishes one value. A fragment body runs
             -- as a function so the caller receives every result, including
             -- nils.
-            source, shape = "return function(...: any): ...any " .. source .. "\nend\n", "body"
+            source, shape = ("%sreturn function(...: any): ...any %s\nend\n"):format(
+                head > 1 and source:sub(1, head - 1) .. " " or "",
+                source:sub(head)
+            ), "body"
         end
     end
 

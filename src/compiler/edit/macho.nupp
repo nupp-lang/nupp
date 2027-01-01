@@ -5,6 +5,7 @@ import compiler.edit.arraycode
 import compiler.edit.arrayruntime
 import compiler.edit.resumecode
 import compiler.edit.digestruntime
+import compiler.edit.digestrange
 import compiler.edit.fileruntime
 import compiler.edit.sourcefileruntime
 import compiler.edit.machinput
@@ -18,6 +19,7 @@ import compiler.edit.recovery
 import compiler.edit.taskabi
 import compiler.edit.utf8scan
 import compiler.edit.wordmap
+import compiler.edit.emptiness
 
 const words = packedfields.words
 const word = packedfields.word
@@ -215,7 +217,7 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and p.x == 0
             and p.y == 0
             and (p.z ~= nil or not p.pairResult)
-            and p.w == nil,
+            and (p.w == nil or p.z ~= nil and not p.pairResult),
             "invalid byte span result for " .. p.name
         )
     elseif p.arrayResult == "bytes" then
@@ -373,7 +375,7 @@ end
 local function recordSpace(items: {integer}?, children: Children?, arrays: Children?, strings: integer?): integer
     local count = items and #items or 0
     if children then
-        assert(items and next(children) ~= nil, "unexpected record children")
+        assert(items and not emptiness.none(children), "unexpected record children")
         for field, child in pairs(children) do
             assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
             assert(#child > 0, "empty record child")
@@ -382,7 +384,7 @@ local function recordSpace(items: {integer}?, children: Children?, arrays: Child
     end
 
     if arrays then
-        assert(items and next(arrays) ~= nil, "unexpected record arrays")
+        assert(items and not emptiness.none(arrays), "unexpected record arrays")
         for field, values in pairs(arrays) do
             assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
             assert(not (children and children[field]), "overlapping record fields")
@@ -517,7 +519,10 @@ local function entry(
     for _, probe in ipairs(probes) do
         if probe.reportBytes then
             assert(
-                not probe.textSlice and probe.arrayResult == "bytes" and probe.byteSpan ~= nil and probe.z == nil,
+                not probe.textSlice
+                and probe.arrayResult == "bytes"
+                and probe.byteSpan ~= nil
+                and (probe.z == nil) == (probe.w == nil),
                 "expected digest result"
             )
         end
@@ -955,9 +960,11 @@ export function object(
     fragments: {string},
     growth: boolean?,
     digest: boolean?,
-    fileRead: boolean?
+    fileRead: boolean?,
+    digestRange: boolean?
 ): string
     assert(not (digest or fileRead) or growth)
+    assert(not digestRange or digest)
     for _, probe in ipairs(probes) do
         if probe.arrayResult and probe.byteSpan and probe.z == nil and not probe.ys and not probe.textSlice then
             assert(digest or fileRead, "missing whole-span provider runtime")
@@ -985,6 +992,14 @@ export function object(
             local stub = arm and digestruntime.arm(frame.ARRAY_RESULT) or digestruntime.x64(frame.ARRAY_RESULT)
             reserve = arm and digestruntime.ARM_ALLOC or digestruntime.X64_ALLOC
             sha = arm and digestruntime.ARM_SHA or digestruntime.X64_SHA
+            if digestRange then
+                local offset = arrayabi.DIGEST_RANGE - arrayabi.DIGEST
+                local range = arm and digestrange.arm(-offset, frame.ARRAY_RESULT)
+                    or digestrange.x64(-offset, frame.ARRAY_RESULT)
+                local spare = #stub - offset
+                assert(stub:sub(offset + 1) == string.rep("\0", spare))
+                stub = stub:sub(1, offset) .. fill(range, spare)
+            end
             prefix = stub .. prefix
             alloc += #stub
             free += #stub

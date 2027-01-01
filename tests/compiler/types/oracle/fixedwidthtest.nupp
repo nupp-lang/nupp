@@ -1165,7 +1165,7 @@ function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideGpu(): nil
     )
     assert.eq(errorCodes(body), "", "an int32 accumulator takes a byte read inside a @gpu body")
     local plain = body:gsub("@gpu\n", "")
-    assert(errorCodes(plain):find("NUPP2011", 1, true), "outside a @gpu body the mixed widths stay an integer")
+    assert.contains(errorCodes(plain), "NUPP2011", "outside a @gpu body the mixed widths stay an integer")
     local result = parser.parse(body, "byte-carry.nupp")
     assert.eq(#result.errors, 0, "the body parses")
     assert.eq(#check.check(result, "byte-carry.nupp", sharedEnv), 0, "and checks")

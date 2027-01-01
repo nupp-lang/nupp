@@ -1,71 +1,48 @@
 -- Incremental ad hoc signing for the development images produced by link.
 -- The cold system signer defines the layout. The system verifier still
 -- checks every candidate before publication. All offsets are zero-based.
+import compiler.edit.adhoclayout
 import compiler.edit.adhocpages
-import compiler.edit.binary
+import compiler.edit.adhoctail
+import compiler.edit.adhocdigest
 import compiler.edit.signaturecommand
 
 export type Range = {
     at: integer,
     data: string
 }
-local type Directory = {
-    limit: integer,
-    hashes: integer,
-    page: integer
-}
-
-local function layout(data: string): Directory?
-    local start, size = signaturecommand.locate(data, 0)
-    if start == nil then
-        return nil
-    end
-
-    if size ~= #data - start then
-        return nil
-    end
-    local page = signaturecommand.pageSize(data, start)
-    if page == 0 then
-        return nil
-    end
-
-    return {limit = start, hashes = start + signaturecommand.FIRST_HASH, page = page}
-end
-
 -- Build the next immutable snapshot from slices. Page hashes have to
 -- see all writes to a page, including slots straddling a page boundary.
 export function sign(data: string, changes: {Range}): string?
-    local dir = layout(data)
-    if not dir then
+    local limit, pageSize = adhoclayout.locate(data)
+    if limit == nil then
         return nil
     end
-    local ranges: {integer} = {dir.page == 4096 and 12 or 14}
+    local ranges: {integer} = {pageSize == 4096 and 12 or 14}
     local parts: {string} = {}
     local offset: integer = 0
     for _, change in ipairs(changes) do
         local endAt = change.at + #change.data
-        assert(change.at >= offset and endAt <= dir.limit and endAt > change.at)
+        assert(change.at >= offset and endAt <= limit and endAt > change.at)
         parts[#parts + 1] = data:sub(offset + 1, change.at)
         parts[#parts + 1] = change.data
         offset = endAt
         ranges[#ranges + 1] = change.at
         ranges[#ranges + 1] = endAt
     end
-    parts[#parts + 1] = data:sub(offset + 1, dir.limit)
-    local pages = adhocpages.plan(ranges, dir.limit)
+    parts[#parts + 1] = data:sub(offset + 1, limit)
+    local pages = adhocpages.plan(ranges, limit)
     local code = table.concat(parts)
-    parts = {code}
-    offset = dir.limit
+    local slots: {integer} = {#data - limit}
+    local hashes: {string} = {}
     for _, page in ipairs(pages) do
-        local start = page * dir.page
-        local hash = binary.digest(code:sub(start + 1, math.min(start + dir.page, dir.limit)))
-        local at = dir.hashes + page * 32
+        local start = page * pageSize
+        local hash = adhocdigest.page(code, start + 1, math.min(start + pageSize, limit))
+        local at = limit + signaturecommand.FIRST_HASH + page * 32
         changes[#changes + 1] = {at = at, data = hash}
-        parts[#parts + 1] = data:sub(offset + 1, at)
-        parts[#parts + 1] = hash
-        offset = at + #hash
+        slots[#slots + 1] = at - limit
+        hashes[#hashes + 1] = hash
     end
-    parts[#parts + 1] = data:sub(offset + 1)
 
-    return table.concat(parts)
+    return code .. adhoctail.finish(data:sub(limit + 1) .. table.concat(hashes), slots)
 end

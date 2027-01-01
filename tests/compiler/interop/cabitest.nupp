@@ -84,8 +84,8 @@ function M.headerOrdersByValueDependenciesAndAssertsEveryOffset(): nil
     local positionAt = assert(header:find("struct " .. position.tag, 1, true))
     local motionAt = assert(header:find("struct " .. motion.tag, 1, true))
     assert(positionAt < motionAt, "an embedded dependency is defined first")
-    assert(header:find("offsetof(" .. motion.typedef .. ", position) == 0", 1, true))
-    assert(header:find("offsetof(" .. motion.typedef .. ", flags) == 8", 1, true))
+    assert.contains(header, "offsetof(" .. motion.typedef .. ", position) == 0")
+    assert.contains(header, "offsetof(" .. motion.typedef .. ", flags) == 8")
     local repeated = assert(cabi.header({position, motion}, {}, "GAME_NUPP_H"))
     assert.eq(repeated, header, "header output is deterministic")
 end

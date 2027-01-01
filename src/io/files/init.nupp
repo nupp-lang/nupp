@@ -22,6 +22,5 @@ export const list = files.list
 export const glob = files.glob
 export const writeatomic = files.writeatomic
 export const copy = files.copy
-export const mktemp = files.mktemp
 export const mktempdir = files.mktempdir
 export const persiststorage = files.persiststorage

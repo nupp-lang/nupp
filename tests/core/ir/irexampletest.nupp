@@ -195,7 +195,7 @@ function M.badBytesAreRefused(): nil
         local bad = bytes:sub(1, edit.at) .. bytesOf(edit.bytes) .. bytes:sub(edit.at + 5)
         local ok, problem = pcall(decode, bad)
         assert.eq(ok, false, edit.says)
-        assert(tostring(problem):find(edit.says, 1, true) ~= nil, tostring(problem))
+        assert.contains(tostring(problem), edit.says)
     end
     for length = 0, #bytes - 1 do
         assert.eq(pcall(decode, bytes:sub(1, length)), false, "of length " .. tostring(length))

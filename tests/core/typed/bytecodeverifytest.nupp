@@ -134,7 +134,7 @@ end
 -- Checks that `made` is refused with `why` at word `word`.
 local function refused(made: any, word: integer, why: string, codes: any?): nil
     local problem = refusal(made, codes)
-    assert(problem:find(("verify: sample@%d: "):format(word), 1, true) ~= nil, problem)
+    assert.contains(problem, ("verify: sample@%d: "):format(word))
     assert(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
 end
 
@@ -506,7 +506,7 @@ end
 
 local function refusedIn(image: any, word: integer, why: string): nil
     local problem = refusalIn(image)
-    assert(problem:find(("verify: sample@%d: "):format(word), 1, true) ~= nil, problem)
+    assert.contains(problem, ("verify: sample@%d: "):format(word))
     assert(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
 end
 
@@ -670,7 +670,7 @@ function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
         image.functions[2].signature.suspends = true
     end)
     local problem = refusalIn(image, 2)
-    assert(problem:find("verify: callee@0: the signature and the frame layout disagree", 1, true) ~= nil, problem)
+    assert.contains(problem, "verify: callee@0: the signature and the frame layout disagree")
 end
 
 function M.storesKeepThePointerDirection(): nil
@@ -886,7 +886,7 @@ function M.aStoreStaysInOneRegion(): nil
 
     assert.eq(refusalIn(joining(0)), "")
     local problem = refusalIn(joining(1))
-    assert(problem:find(APART, 1, true) ~= nil, problem)
+    assert.contains(problem, APART)
     -- A loop that gets hold of a region each time round keeps an object of the last.
     local looping = holding(
         {
@@ -900,7 +900,7 @@ function M.aStoreStaysInOneRegion(): nil
         kinds
     )
     problem = refusalIn(looping)
-    assert(problem:find(APART, 1, true) ~= nil, problem)
+    assert.contains(problem, APART)
 end
 
 function M.rawStoresNameTheirClassToo(): nil
@@ -929,7 +929,7 @@ end
 function M.noInstructionCitesABoundsFact(): nil
     local made = citing()
     local problem = refusalIn({functions = {made}})
-    assert(problem:find("a bounds fact is cited where no cited access starts", 1, true) ~= nil, problem)
+    assert.contains(problem, "a bounds fact is cited where no cited access starts")
     made.citations = {}
     assert.eq(refusalIn({functions = {made}}), "")
 end
@@ -966,10 +966,10 @@ function M.theLoaderAdmitsOnlyCodeThatVerifies(): nil
     assert.eq(admitted.functions[1].name, "0")
     -- The last word is the number of citations.
     words[#words] = 1
-    assert(loadRefusal(words):find("code section: a citation is cut short", 1, true) ~= nil)
+    assert.contains(loadRefusal(words), "code section: a citation is cut short")
     words[#words] = 0
     words[#words + 1] = 1
-    assert(loadRefusal(words):find("code section: 1 words follow the last function", 1, true) ~= nil)
+    assert.contains(loadRefusal(words), "code section: 1 words follow the last function")
 end
 
 function M.theLoaderChecksCallsAgainstTheInterface(): nil
@@ -977,7 +977,7 @@ function M.theLoaderChecksCallsAgainstTheInterface(): nil
     assert.eq(loadRefusal(section(calling({"CALL", 0, 1, 1, 1})), {signatures = {[2] = signature}}), "")
     local imported = section(calling({"CALLIMPORT", 0, 1, 1, 2}))
     assert.eq(loadRefusal(imported, {signatures = {[2] = signature}, imports = {signature}}), "")
-    assert(loadRefusal(imported):find("verify: 0@4: calls function 2 of 2 and 0 imports", 1, true) ~= nil)
+    assert.contains(loadRefusal(imported), "verify: 0@4: calls function 2 of 2 and 0 imports")
 end
 
 return M

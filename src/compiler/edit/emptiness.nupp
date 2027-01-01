@@ -1,0 +1,22 @@
+-- Emptiness tests for keyed tables. `next` does not exist in the
+-- replacement, and a length only counts an array.
+export function none<K, V>(t: {@readonly [K]: V}): boolean
+    for _ in pairs(t) do
+        return false
+    end
+
+    return true
+end
+
+-- True when `key` is present and no other key is.
+export function single<V>(t: {@readonly [integer]: V}, key: integer): boolean
+    local found = false
+    for other in pairs(t) do
+        if other ~= key then
+            return false
+        end
+        found = true
+    end
+
+    return found
+end

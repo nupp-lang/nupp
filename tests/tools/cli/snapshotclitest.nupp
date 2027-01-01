@@ -33,13 +33,13 @@ function M.inspectPrintsTheSizesOfASave(): nil
 
     assert.eq(status, 0)
     for _, expected in ipairs({"before compression", "Actor", "value.actors[].name"}) do
-        assert(text:find(expected, 1, true), text)
+        assert.contains(text, expected)
     end
     assert.eq(jsonStatus, 0)
     local decoded: any = json.decode(encoded)
     assert(decoded.ok and #decoded.paths > 5 and decoded.roots[1].name == "value")
     assert.eq(refused, 1)
-    assert(problem:find("not a save", 1, true), problem)
+    assert.contains(problem, "not a save")
 end
 
 return M

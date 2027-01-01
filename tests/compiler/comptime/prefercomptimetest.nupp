@@ -72,7 +72,7 @@ function M.offersAnApiPreservingComptimeFix(): nil
     assert.eq(#(at.fixes or {}), 1, "one unambiguous fix")
     local rewritten = applyFix(TOTAL, at.fixes[1])
     assert(rewritten:find("function m.total%(%)"), rewritten)
-    assert(rewritten:find("return comptime do", 1, true), rewritten)
+    assert.contains(rewritten, "return comptime do")
     local parsed = parser.parse(rewritten, "fixed.nupp")
     assert.eq(#parsed.errors, 0, "the fix parses")
     for _, diagnostic in ipairs(

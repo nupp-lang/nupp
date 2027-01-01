@@ -2,12 +2,12 @@
 Random release graphs and what each one means: a generator, and an interpreter
 that runs a graph as it stands, sharing nothing with the passes or the
 backends that `passes.nupp` holds to it.
-import nupp.tools.test.byname
 
 Every graph takes the same parameters, the address of a small memory and five
 words, and gives a word. Blocks that go back, to themselves above all, count
 down one of their parameters, so every graph ends.
 ]]
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local ir: any = loader("nupp.compiler.backend.ir")
