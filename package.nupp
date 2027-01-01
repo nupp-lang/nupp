@@ -487,6 +487,7 @@ const RESOURCES = {
     {source = "src/nupp/runtime/clocks.nupp", output = "nupp/compiler/nupp/runtime/clocks.nupp"},
     {source = "src/nupp/runtime/standardos.nupp", output = "nupp/compiler/nupp/runtime/standardos.nupp"},
     {source = "src/nupp/internal/metatable.nupp", output = "nupp/compiler/nupp/internal/metatable.nupp"},
+    {source = "src/nupp/internal/loading.nupp", output = "nupp/compiler/nupp/internal/loading.nupp"},
     {source = "src/nupp/internal/editiontwo.nupp", output = "nupp/compiler/nupp/internal/editiontwo.nupp"},
     {source = "src/nupp/runtime/standardtable.nupp", output = "nupp/compiler/nupp/runtime/standardtable.nupp"},
     {source = "src/nupp/runtime/keyset.nupp", output = "nupp/compiler/nupp/runtime/keyset.nupp"},
