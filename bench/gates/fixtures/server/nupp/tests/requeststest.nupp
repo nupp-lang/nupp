@@ -1,0 +1,37 @@
+import assert
+import serverrequests
+
+local suite = {}
+
+function suite.waitsForTheLastBodyByteAndKeepsTheNextRequest(): nil
+    local connection = serverrequests.Connection()
+    local body = [[{"key":"test","delta":3}]]
+    connection:receive("POST /update HTTP/1.1\r\nContent-Length: " .. #body .. "\r\n\r\n" .. body:sub(0, #body - 2))
+    assert(connection:reply() == nil)
+    connection:receive("}GET /missing HTTP/1.1\r\nConnection: close\r\n\r\n")
+    local first, close = connection:reply()
+    assert(first ~= nil and first:has("200 OK") and not close)
+    local second, done = connection:reply()
+    assert(second ~= nil and second:has("404 Not Found") and done)
+    assert(connection:reply() == nil)
+end
+
+function suite.readsUpdatesAndRejectsInvalidBodies(): nil
+    local connection = serverrequests.Connection()
+
+    local function update(body: string): string
+        connection:receive(
+            "POST /update HTTP/1.1\r\nHost: localhost\r\ncontent-length:\t" .. #body .. "\r\n\r\n" .. body
+        )
+        local reply = connection:reply()
+
+        return assert(reply)
+    end
+
+    assert(update([[{"key":"second","delta":2}]]):has([["value":2]]))
+    assert(update([[{"key":"second","delta":-7}]]):has([["value":-5]]))
+    assert(update([[{"key":"second"}]]):has("400 Bad Request"))
+    assert(update("not json"):has("400 Bad Request"))
+end
+
+return suite

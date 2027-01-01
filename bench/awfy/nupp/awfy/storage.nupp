@@ -2,16 +2,16 @@
 A tree of arrays, for allocation. Ported from Are We Fast Yet's Storage (MIT,
 see bench/awfy/notices/).
 ]]
-import awfy.benchmark
+import awfy.benchmark.{Benchmark}
 import awfy.som
 
-export record Storage is benchmark.Benchmark<integer>
-    count: integer = 0
+export record Storage is Benchmark<i64>
+    count: i64 = 0
 
-    leafSum: integer = 0
+    leafSum: i64 = 0
 end
 
-function Storage.benchmark(self): integer
+function Storage.benchmark(self): i64
     local random = som.Random()
     self.count = 0
     self.leafSum = 0
@@ -20,23 +20,26 @@ function Storage.benchmark(self): integer
     return self.leafSum
 end
 
-function Storage.buildTreeDepth(self, depth: integer, random: som.Random): {unknown}
+function Storage.buildTreeDepth(self, depth: i64, random: som.Random): Array<unknown>
     self.count += 1
     if depth == 1 then
         local size = random:next() % 10 + 1
-        local leaf: {unknown} = table.new(size, 0)
+        local leaf: Array<unknown> = {}
+        for _ = 1, size do
+            leaf:push(nil)
+        end
         self.leafSum += size
 
         return leaf
     end
-    local arr: {unknown} = table.new(4, 0)
-    for i = 1, 4 do
-        arr[i] = self:buildTreeDepth(depth - 1, random)
+    local arr: Array<unknown> = {}
+    for _ = 1, 4 do
+        arr:push(self:buildTreeDepth(depth - 1, random))
     end
 
     return arr
 end
 
-function Storage.verifyResult(self, result: integer): boolean
+function Storage.verifyResult(self, result: i64): boolean
     return result == 22420 and self.count == 5461
 end

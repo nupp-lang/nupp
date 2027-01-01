@@ -60,7 +60,7 @@ function suite.everyGateIsUnavailableWithoutItsFixtures(): nil
     for _, gate in rules.GATES do
         local verdict = rules.evaluate(gate, {}, {})
         expect(verdict.status, "unavailable", gate.name)
-        assert(verdict.reason:find(gate.fixtures[0], 0, true) ~= nil, verdict.reason)
+        assert(verdict.reason:has(gate.fixtures[0]), verdict.reason)
     end
 end
 
@@ -154,7 +154,7 @@ function suite.noHotPathMayFallBackToTheCollector(): nil
     end
     local long = rules.evaluate(rules.find("collector-fallbacks") as rules.Gate, {fallbacks = many}, nil)
     assert(long.measures[0].point == 7, "every hot fallback counts")
-    assert(long.reason:find("frame.nupp:5: it is returned; and 2 more", 0, true) ~= nil, "a long list is cut short")
+    assert(long.reason:has("frame.nupp:5: it is returned; and 2 more"), "a long list is cut short")
 
     expect(status("collector-fallbacks", {fallbacks = {fixtures = {}}}, nil), "unavailable", "no compiler report")
     expect(
@@ -189,18 +189,11 @@ function suite.countsAreReportedAndDecideNothing(): nil
     local verdict = rules.evaluate(gate, {awfy = results}, nil)
     expect(verdict.status, "passed", "more instructions than the reference")
     local text = report.markdown(verdict, gate.description)
-    assert(text:find("| richards | nupp | 5 | 2 |", 0, true) ~= nil, text)
-    assert(text:find("| richards | hotspot-c1 | unavailable | unavailable |", 0, true) ~= nil, text)
-    local encoded = report.json(verdict, "null")
-    assert(
-        encoded:find(
-            "\"implementation\": \"nupp\", \"instructions\": 5000000000, \"cycles\": 2000000000",
-            0,
-            true
-        ) ~= nil,
-        encoded
-    )
-    assert(encoded:find("\"instructions\": null, \"cycles\": null", 0, true) ~= nil, encoded)
+    assert(text:has("| richards | nupp | 5 | 2 |"), text)
+    assert(text:has("| richards | hotspot-c1 | unavailable | unavailable |"), text)
+    local encoded = report.jsonText(verdict, "null")
+    assert(encoded:has("\"implementation\": \"nupp\", \"instructions\": 5000000000, \"cycles\": 2000000000"), encoded)
+    assert(encoded:has("\"instructions\": null, \"cycles\": null"), encoded)
 end
 
 function suite.countsWithoutACounterAreUnavailable(): nil

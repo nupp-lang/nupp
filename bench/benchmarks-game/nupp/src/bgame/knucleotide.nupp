@@ -3,29 +3,29 @@ k-nucleotide: count every fragment of several lengths in the third sequence of
 a fasta file, through a map keyed by fragment.
 ]]
 
-local QUERIES: {string} = {"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"}
+local QUERIES: Array<string> = {"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"}
 
 --- The third sequence of `input`, upper-cased.
 local function third(input: string): string
-    local lines: {string} = {}
+    local lines: Array<string> = {}
     local inside = false
-    for line in input:gmatch("[^\n]+") do
-        if line:sub(1, 1) == ">" then
+    for line in input:lines() do
+        if line:startswith(">") then
             if inside then
                 break
             end
-            inside = line:sub(1, 6) == ">THREE"
+            inside = line:startswith(">THREE")
         elseif inside then
-            lines[#lines + 1] = line
+            lines:push(line)
         end
     end
 
-    return table.concat(lines):upper()
+    return table.concat(lines:toList()):upper()
 end
 
-local function counts(sequence: string, length: integer): {[string]: integer}
-    local found: {[string]: integer} = {}
-    for start = 1, #sequence - length + 1 do
+local function counts(sequence: string, length: i64): Map<string, i64>
+    local found: Map<string, i64> = {}
+    for start = 0, #sequence - length do
         local fragment = sequence:sub(start, start + length - 1)
         found[fragment] = (found[fragment] or 0) + 1
     end
@@ -33,13 +33,13 @@ local function counts(sequence: string, length: integer): {[string]: integer}
     return found
 end
 
-local function frequencies(out: {string}, sequence: string, length: integer): nil
+local function frequencies(out: Array<string>, sequence: string, length: i64): nil
     local found = counts(sequence, length)
-    local fragments: {string} = {}
-    for fragment in pairs(found) do
-        fragments[#fragments + 1] = fragment
+    local fragments: Array<string> = {}
+    for fragment in found do
+        fragments:push(fragment)
     end
-    table.sort(fragments, function(a: string, b: string): boolean
+    fragments:sort(function(a: string, b: string): boolean
         if found[a] ~= found[b] then
             return found[a] > found[b]
         end
@@ -47,23 +47,23 @@ local function frequencies(out: {string}, sequence: string, length: integer): ni
         return a < b
     end)
     local total = #sequence - length + 1
-    for _, fragment in ipairs(fragments) do
+    for _, fragment in fragments do
         local count = found[fragment] or 0
-        out[#out + 1] = string.format("%s %.3f\n", fragment, 100.0 * count / total)
+        out:push(string.format("%s %.3f\n", fragment, 100.0 * f64(count) / f64(total)))
     end
-    out[#out + 1] = "\n"
+    out:push("\n")
 end
 
 --- The program's output for the fasta file `input`.
-export function run(n: integer, input: string): string
+export function run(n: i64, input: string): string
     local sequence = third(input)
-    local out: {string} = {}
+    local out: Array<string> = {}
     frequencies(out, sequence, 1)
     frequencies(out, sequence, 2)
-    for _, query in ipairs(QUERIES) do
+    for _, query in QUERIES do
         local found = counts(sequence, #query)
-        out[#out + 1] = string.format("%d\t%s\n", found[query] or 0, query)
+        out:push(string.format("%d\t%s\n", found[query] or 0, query))
     end
 
-    return table.concat(out)
+    return table.concat(out:toList())
 end

@@ -10,26 +10,26 @@ import awfy.som
 import awfy.benchmark.{Runnable}
 
 --- Marks a block the depth-first walk has not reached.
-local UNVISITED: integer = 2147483647
+local UNVISITED: i64 = 2147483647
 
 --- Gives up on a graph whose loop finding degenerates.
-local MAXNONBACKPREDS: integer = 32 * 1024
+local MAXNONBACKPREDS: i64 = 32 * 1024
 
 export record BasicBlock is som.CustomHash
     inEdges: som.Vector<BasicBlock>
 
     outEdges: som.Vector<BasicBlock>
 
-    name: integer
+    name: i64
 end
 
-function BasicBlock.constructor(self, name: integer)
+function BasicBlock.constructor(self, name: i64)
     self.name = name
     self.inEdges = som.Vector<BasicBlock>(2)
     self.outEdges = som.Vector<BasicBlock>(2)
 end
 
-function BasicBlock.getNumPred(self): integer
+function BasicBlock.getNumPred(self): i64
     return self.inEdges:size()
 end
 
@@ -41,7 +41,7 @@ function BasicBlock.addInEdge(self, from: BasicBlock): nil
     self.inEdges:append(from)
 end
 
-function BasicBlock.customHash(self): integer
+function BasicBlock.customHash(self): i64
     return self.name
 end
 
@@ -59,7 +59,7 @@ function ControlFlowGraph.constructor(self)
     self.edgeList = som.Vector<BasicBlockEdge>()
 end
 
-function ControlFlowGraph.createNode(self, name: integer): BasicBlock
+function ControlFlowGraph.createNode(self, name: i64): BasicBlock
     local node = self.basicBlockMap:at(name)
     if node == nil then
         node = BasicBlock(name)
@@ -76,7 +76,7 @@ function ControlFlowGraph.addEdge(self, edge: BasicBlockEdge): nil
     self.edgeList:append(edge)
 end
 
-function ControlFlowGraph.getNumNodes(self): integer
+function ControlFlowGraph.getNumNodes(self): i64
     return self.basicBlockMap:size()
 end
 
@@ -86,7 +86,7 @@ export record BasicBlockEdge
     to: BasicBlock
 end
 
-function BasicBlockEdge.constructor(self, cfg: ControlFlowGraph, fromName: integer, toName: integer)
+function BasicBlockEdge.constructor(self, cfg: ControlFlowGraph, fromName: i64, toName: i64)
     self.from = cfg:createNode(fromName)
     self.to = cfg:createNode(toName)
     self.from:addOutEdge(self.to)
@@ -107,11 +107,11 @@ export record SimpleLoop
 
     isRoot: boolean = false
 
-    nestingLevel: integer = 0
+    nestingLevel: i64 = 0
 
-    counter: integer = 0
+    counter: i64 = 0
 
-    depthLevel: integer = 0
+    depthLevel: i64 = 0
 end
 
 function SimpleLoop.constructor(self, bb: BasicBlock?, isReducible: boolean)
@@ -141,7 +141,7 @@ function SimpleLoop.setParent(self, parent: SimpleLoop): nil
     parent:addChildLoop(self)
 end
 
-function SimpleLoop.setNestingLevel(self, level: integer): nil
+function SimpleLoop.setNestingLevel(self, level: i64): nil
     self.nestingLevel = level
     if level == 0 then
         self.isRoot = true
@@ -153,7 +153,7 @@ export record LoopStructureGraph
 
     loops: som.Vector<SimpleLoop>
 
-    loopCounter: integer = 0
+    loopCounter: i64 = 0
 end
 
 function LoopStructureGraph.constructor(self)
@@ -184,7 +184,7 @@ function LoopStructureGraph.calculateNestingLevel(self): nil
     self:calculateNestingLevelRec(self.root, 0)
 end
 
-function LoopStructureGraph.calculateNestingLevelRec(self, loop: SimpleLoop, depth: integer): nil
+function LoopStructureGraph.calculateNestingLevelRec(self, loop: SimpleLoop, depth: i64): nil
     loop.depthLevel = depth
     loop.children:forEach(function(liter: SimpleLoop): nil
         self:calculateNestingLevelRec(liter, depth + 1)
@@ -192,7 +192,7 @@ function LoopStructureGraph.calculateNestingLevelRec(self, loop: SimpleLoop, dep
     end)
 end
 
-function LoopStructureGraph.getNumLoops(self): integer
+function LoopStructureGraph.getNumLoops(self): i64
     return self.loops:size()
 end
 
@@ -203,10 +203,10 @@ export record UnionFindNode
 
     loop: SimpleLoop?
 
-    dfsNumber: integer = 0
+    dfsNumber: i64 = 0
 end
 
-function UnionFindNode.initNode(self, bb: BasicBlock, dfsNumber: integer): nil
+function UnionFindNode.initNode(self, bb: BasicBlock, dfsNumber: i64): nil
     self.parent = self
     self.bb = bb
     self.dfsNumber = dfsNumber
@@ -242,29 +242,29 @@ export record HavlakLoopFinder
 
     lsg: LoopStructureGraph
 
-    nonBackPreds: som.Vector<som.Set<integer>>
+    nonBackPreds: som.Vector<som.Set<i64>>
 
-    backPreds: som.Vector<som.Vector<integer>>
+    backPreds: som.Vector<som.Vector<i64>>
 
-    number: som.IdentityDictionary<BasicBlock, integer>
+    number: som.IdentityDictionary<BasicBlock, i64>
 
-    maxSize: integer = 0
+    maxSize: i64 = 0
 
-    header: {integer} = {}
+    header: Array<i64>
 
-    type: {BasicBlockClass} = {}
+    type: Array<BasicBlockClass>
 
-    last: {integer} = {}
+    last: Array<i64>
 
-    nodes: {UnionFindNode} = {}
+    nodes: Array<UnionFindNode>
 end
 
 function HavlakLoopFinder.constructor(self, cfg: ControlFlowGraph, lsg: LoopStructureGraph)
     self.cfg = cfg
     self.lsg = lsg
-    self.nonBackPreds = som.Vector<som.Set<integer>>()
-    self.backPreds = som.Vector<som.Vector<integer>>()
-    self.number = som.IdentityDictionary<BasicBlock, integer>()
+    self.nonBackPreds = som.Vector<som.Set<i64>>()
+    self.backPreds = som.Vector<som.Vector<i64>>()
+    self.number = som.IdentityDictionary<BasicBlock, i64>()
     self.maxSize = 0
     self.header = {}
     self.type = {}
@@ -272,20 +272,20 @@ function HavlakLoopFinder.constructor(self, cfg: ControlFlowGraph, lsg: LoopStru
     self.nodes = {}
 end
 
-function HavlakLoopFinder.nonBackPredsAt(self, w: integer): som.Set<integer>
-    return self.nonBackPreds:at(w) as som.Set<integer>
+function HavlakLoopFinder.nonBackPredsAt(self, w: i64): som.Set<i64>
+    return self.nonBackPreds:at(w) as som.Set<i64>
 end
 
-function HavlakLoopFinder.backPredsAt(self, w: integer): som.Vector<integer>
-    return self.backPreds:at(w) as som.Vector<integer>
+function HavlakLoopFinder.backPredsAt(self, w: i64): som.Vector<i64>
+    return self.backPreds:at(w) as som.Vector<i64>
 end
 
-function HavlakLoopFinder.isAncestor(self, w: integer, v: integer): boolean
-    return w <= v and v <= self.last[w]
+function HavlakLoopFinder.isAncestor(self, w: i64, v: i64): boolean
+    return w <= v and v <= self.last[w - 1]
 end
 
-function HavlakLoopFinder.doDFS(self, currentNode: BasicBlock, current: integer): integer
-    self.nodes[current]:initNode(currentNode, current)
+function HavlakLoopFinder.doDFS(self, currentNode: BasicBlock, current: i64): i64
+    self.nodes[current - 1]:initNode(currentNode, current)
     self.number:atPut(currentNode, current)
     local lastId = current
     local outerBlocks = currentNode.outEdges
@@ -295,7 +295,7 @@ function HavlakLoopFinder.doDFS(self, currentNode: BasicBlock, current: integer)
             lastId = self:doDFS(target, lastId + 1)
         end
     end
-    self.last[current] = lastId
+    self.last[current - 1] = lastId
 
     return lastId
 end
@@ -305,23 +305,23 @@ function HavlakLoopFinder.initAllNodes(self): nil
     self:doDFS(self.cfg.startNode as BasicBlock, 1)
 end
 
-function HavlakLoopFinder.identifyEdges(self, size: integer): nil
+function HavlakLoopFinder.identifyEdges(self, size: i64): nil
     for w = 1, size do
-        self.header[w] = 1
-        self.type[w] = "nonheader"
-        local nodeW = self.nodes[w].bb
+        self.header[w - 1] = 1
+        self.type[w - 1] = "nonheader"
+        local nodeW = self.nodes[w - 1].bb
         if nodeW == nil then
-            self.type[w] = "dead"
+            self.type[w - 1] = "dead"
         else
             self:processEdges(nodeW, w)
         end
     end
 end
 
-function HavlakLoopFinder.processEdges(self, nodeW: BasicBlock, w: integer): nil
+function HavlakLoopFinder.processEdges(self, nodeW: BasicBlock, w: i64): nil
     if nodeW:getNumPred() > 0 then
         nodeW.inEdges:forEach(function(nodeV: BasicBlock): nil
-            local v = self.number:at(nodeV) as integer
+            local v = self.number:at(nodeV) as i64
             if v ~= UNVISITED then
                 if self:isAncestor(w, v) then
                     self:backPredsAt(w):append(v)
@@ -342,30 +342,32 @@ function HavlakLoopFinder.findLoops(self): nil
     self.backPreds:removeAll()
     self.number:removeAll()
     if size > self.maxSize then
-        self.header = table.new(size, 0)
-        self.type = table.new(size, 0)
-        self.last = table.new(size, 0)
-        self.nodes = table.new(size, 0)
+        for _ = self.maxSize + 1, size do
+            self.header:push(1)
+            self.type:push("nonheader")
+            self.last:push(0)
+        end
         self.maxSize = size
     end
-    for i = 1, size do
-        self.nonBackPreds:append(som.Set<integer>())
-        self.backPreds:append(som.Vector<integer>())
-        self.nodes[i] = UnionFindNode()
+    self.nodes:clear()
+    for _ = 1, size do
+        self.nonBackPreds:append(som.Set<i64>())
+        self.backPreds:append(som.Vector<i64>())
+        self.nodes:push(UnionFindNode())
     end
     self:initAllNodes()
     self:identifyEdges(size)
-    self.header[1] = 1
+    self.header[0] = 1
 
     for w = size, 1, -1 do
         local nodePool = som.Vector<UnionFindNode>()
-        local nodeW = self.nodes[w].bb
+        local nodeW = self.nodes[w - 1].bb
         if nodeW ~= nil then
             self:stepD(w, nodePool)
             local workList = som.Vector<UnionFindNode>()
             nodePool:forEach(|niter: UnionFindNode| -> workList:append(niter))
             if nodePool:size() ~= 0 then
-                self.type[w] = "reducible"
+                self.type[w - 1] = "reducible"
             end
             while not workList:isEmpty() do
                 local x = workList:removeFirst() as UnionFindNode
@@ -375,8 +377,8 @@ function HavlakLoopFinder.findLoops(self): nil
                 end
                 self:stepEProcessNonBackPreds(w, nodePool, workList, x)
             end
-            if nodePool:size() > 0 or self.type[w] == "self" then
-                local loop = self.lsg:createNewLoop(nodeW, self.type[w] ~= "irreducible")
+            if nodePool:size() > 0 or self.type[w - 1] == "self" then
+                local loop = self.lsg:createNewLoop(nodeW, self.type[w - 1] ~= "irreducible")
                 self:setLoopAttributes(w, nodePool, loop)
             end
         end
@@ -385,16 +387,16 @@ end
 
 function HavlakLoopFinder.stepEProcessNonBackPreds(
     self,
-    w: integer,
+    w: i64,
     nodePool: som.Vector<UnionFindNode>,
     workList: som.Vector<UnionFindNode>,
     x: UnionFindNode
 ): nil
-    self:nonBackPredsAt(x.dfsNumber):forEach(function(iter: integer): nil
-        local y = self.nodes[iter]
+    self:nonBackPredsAt(x.dfsNumber):forEach(function(iter: i64): nil
+        local y = self.nodes[iter - 1]
         local ydash = y:findSet()
         if not self:isAncestor(w, ydash.dfsNumber) then
-            self.type[w] = "irreducible"
+            self.type[w - 1] = "irreducible"
             self:nonBackPredsAt(w):add(ydash.dfsNumber)
         elseif ydash.dfsNumber ~= w and not nodePool:hasSome(|e: UnionFindNode| -> e == ydash) then
             workList:append(ydash)
@@ -403,16 +405,11 @@ function HavlakLoopFinder.stepEProcessNonBackPreds(
     end)
 end
 
-function HavlakLoopFinder.setLoopAttributes(
-    self,
-    w: integer,
-    nodePool: som.Vector<UnionFindNode>,
-    loop: SimpleLoop
-): nil
-    self.nodes[w].loop = loop
+function HavlakLoopFinder.setLoopAttributes(self, w: i64, nodePool: som.Vector<UnionFindNode>, loop: SimpleLoop): nil
+    self.nodes[w - 1].loop = loop
     nodePool:forEach(function(node: UnionFindNode): nil
-        self.header[node.dfsNumber] = w
-        node:union(self.nodes[w])
+        self.header[node.dfsNumber - 1] = w
+        node:union(self.nodes[w - 1])
         local nodeLoop = node.loop
         if nodeLoop ~= nil then
             nodeLoop:setParent(loop)
@@ -422,12 +419,12 @@ function HavlakLoopFinder.setLoopAttributes(
     end)
 end
 
-function HavlakLoopFinder.stepD(self, w: integer, nodePool: som.Vector<UnionFindNode>): nil
-    self:backPredsAt(w):forEach(function(v: integer): nil
+function HavlakLoopFinder.stepD(self, w: i64, nodePool: som.Vector<UnionFindNode>): nil
+    self:backPredsAt(w):forEach(function(v: i64): nil
         if v ~= w then
-            nodePool:append(self.nodes[v]:findSet())
+            nodePool:append(self.nodes[v - 1]:findSet())
         else
-            self.type[w] = "self"
+            self.type[w - 1] = "self"
         end
     end)
 end
@@ -444,7 +441,7 @@ function LoopTesterApp.constructor(self)
     self.cfg:createNode(1)
 end
 
-function LoopTesterApp.buildDiamond(self, start: integer): integer
+function LoopTesterApp.buildDiamond(self, start: i64): i64
     local bb0 = start
     BasicBlockEdge(self.cfg, bb0, bb0 + 1)
     BasicBlockEdge(self.cfg, bb0, bb0 + 2)
@@ -454,11 +451,11 @@ function LoopTesterApp.buildDiamond(self, start: integer): integer
     return bb0 + 3
 end
 
-function LoopTesterApp.buildConnect(self, start: integer, finish: integer): nil
+function LoopTesterApp.buildConnect(self, start: i64, finish: i64): nil
     BasicBlockEdge(self.cfg, start, finish)
 end
 
-function LoopTesterApp.buildStraight(self, start: integer, n: integer): integer
+function LoopTesterApp.buildStraight(self, start: i64, n: i64): i64
     for i = 0, n - 1 do
         self:buildConnect(start + i, start + i + 1)
     end
@@ -466,7 +463,7 @@ function LoopTesterApp.buildStraight(self, start: integer, n: integer): integer
     return start + n
 end
 
-function LoopTesterApp.buildBaseLoop(self, from: integer): integer
+function LoopTesterApp.buildBaseLoop(self, from: i64): i64
     local header = self:buildStraight(from, 1)
     local diamond1 = self:buildDiamond(header)
     local d11 = self:buildStraight(diamond1, 1)
@@ -482,12 +479,12 @@ end
 --- The number of loops found and of blocks in the graph.
 function LoopTesterApp.main(
     self,
-    numDummyLoops: integer,
-    findLoopIterations: integer,
-    parLoops: integer,
-    pparLoops: integer,
-    ppparLoops: integer
-): (integer, integer)
+    numDummyLoops: i64,
+    findLoopIterations: i64,
+    parLoops: i64,
+    pparLoops: i64,
+    ppparLoops: i64
+): (i64, i64)
     self:constructSimpleCFG()
     self:addDummyLoops(numDummyLoops)
     self:constructCFG(parLoops, pparLoops, ppparLoops)
@@ -500,8 +497,8 @@ function LoopTesterApp.main(
     return self.lsg:getNumLoops(), self.cfg:getNumNodes()
 end
 
-function LoopTesterApp.constructCFG(self, parLoops: integer, pparLoops: integer, ppparLoops: integer): nil
-    local n: integer = 3
+function LoopTesterApp.constructCFG(self, parLoops: i64, pparLoops: i64, ppparLoops: i64): nil
+    local n: i64 = 3
     for _ = 1, parLoops do
         self.cfg:createNode(n + 1)
         self:buildConnect(3, n + 1)
@@ -520,7 +517,7 @@ function LoopTesterApp.constructCFG(self, parLoops: integer, pparLoops: integer,
     end
 end
 
-function LoopTesterApp.addDummyLoops(self, numDummyLoops: integer): nil
+function LoopTesterApp.addDummyLoops(self, numDummyLoops: i64): nil
     for _ = 1, numDummyLoops do
         self:findLoops(self.lsg)
     end
@@ -539,20 +536,24 @@ function LoopTesterApp.constructSimpleCFG(self): nil
 end
 
 --- The loops and blocks found for each size the suite checks.
-local EXPECTED: {
-    [integer]: {integer}
-} = {[15000] = {46602, 5213}, [1500] = {6102, 5213}, [150] = {2052, 5213}, [15] = {1647, 5213}, [1] = {1605, 5213},}
+local EXPECTED: Map<i64, Array<i64>> = {
+    [15000] = {46602, 5213},
+    [1500] = {6102, 5213},
+    [150] = {2052, 5213},
+    [15] = {1647, 5213},
+    [1] = {1605, 5213},
+}
 
 export record Havlak is Runnable
 end
 
-function Havlak.innerBenchmarkLoop(self, innerIterations: integer): boolean
+function Havlak.innerBenchmarkLoop(self, innerIterations: i64): boolean
     local loops, nodes = LoopTesterApp():main(innerIterations, 50, 10, 10, 5)
 
     return self:verifyResult(loops, nodes, innerIterations)
 end
 
-function Havlak.verifyResult(self, loops: integer, nodes: integer, innerIterations: integer): boolean
+function Havlak.verifyResult(self, loops: i64, nodes: i64, innerIterations: i64): boolean
     local expected = EXPECTED[innerIterations]
     if expected == nil then
         print("No verification result for " .. innerIterations .. " found")
@@ -560,5 +561,5 @@ function Havlak.verifyResult(self, loops: integer, nodes: integer, innerIteratio
         return false
     end
 
-    return loops == expected[1] and nodes == expected[2]
+    return loops == expected[0] and nodes == expected[1]
 end

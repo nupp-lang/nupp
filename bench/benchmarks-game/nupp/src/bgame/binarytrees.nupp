@@ -3,7 +3,7 @@ binary-trees: allocate and walk perfect binary trees of many depths, keeping
 one long-lived tree alive throughout.
 ]]
 
-local MIN_DEPTH: integer = 4
+local MIN_DEPTH: i64 = 4
 
 local record Node
     left: Node?
@@ -11,7 +11,7 @@ local record Node
     right: Node?
 end
 
-local function bottomUp(depth: integer): Node
+local function bottomUp(depth: i64): Node
     if depth == 0 then
         return Node()
     end
@@ -19,7 +19,7 @@ local function bottomUp(depth: integer): Node
     return Node(left = bottomUp(depth - 1), right = bottomUp(depth - 1))
 end
 
-local function check(node: Node): integer
+local function check(node: Node): i64
     local left = node.left
     local right = node.right
     if left == nil or right == nil then
@@ -30,24 +30,24 @@ local function check(node: Node): integer
 end
 
 --- The program's output for depth `n`.
-export function run(n: integer, input: string): string
-    local maxDepth: integer = math.max(MIN_DEPTH + 2, n)
-    local out: {string} = {}
+export function run(n: i64, input: string): string
+    local maxDepth: i64 = math.max(MIN_DEPTH + 2, n)
+    local out: Array<string> = {}
     local stretch = maxDepth + 1
-    out[#out + 1] = string.format("stretch tree of depth %d\t check: %d\n", stretch, check(bottomUp(stretch)))
+    out:push(string.format("stretch tree of depth %d\t check: %d\n", stretch, check(bottomUp(stretch))))
 
     local longLived = bottomUp(maxDepth)
     local depth = MIN_DEPTH
     while depth <= maxDepth do
-        local iterations: integer = 1 << (maxDepth - depth + MIN_DEPTH)
-        local total: integer = 0
+        local iterations: i64 = 1 << (maxDepth - depth + MIN_DEPTH)
+        local total: i64 = 0
         for _ = 1, iterations do
             total = total + check(bottomUp(depth))
         end
-        out[#out + 1] = string.format("%d\t trees of depth %d\t check: %d\n", iterations, depth, total)
+        out:push(string.format("%d\t trees of depth %d\t check: %d\n", iterations, depth, total))
         depth = depth + 2
     end
-    out[#out + 1] = string.format("long lived tree of depth %d\t check: %d\n", maxDepth, check(longLived))
+    out:push(string.format("long lived tree of depth %d\t check: %d\n", maxDepth, check(longLived)))
 
-    return table.concat(out)
+    return table.concat(out:toList())
 end

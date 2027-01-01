@@ -16,14 +16,14 @@ local net = io.net
 local tasks = coroutine
 
 --- The most bytes one read asks for.
-local READ_BYTES: integer = 16384
+local READ_BYTES: i64 = 16384
 
 --- How many connections are served at once. One task accepts and serves each,
 --- so this is the 64 keep-alive connections the load generator holds: one
 --- parked task per open connection, as a task spawned per connection would
 --- be. The scheduler's cost grows with the tasks it holds parked, so a pool
 --- larger than the load would charge the server for connections nobody opens.
-local ACCEPTORS: integer = 64
+local ACCEPTORS: i64 = 64
 
 --- Answers requests on one connection until the peer closes it or asks to.
 local function serve(exclusive stream: net.Stream): nil
@@ -62,14 +62,14 @@ local function acceptor(listener: alias(net.Listener)): nil
 end
 
 local args = io.cli.args
-local port: integer = 0
-if args[1] == "--port" then
-    port = math.tointeger(tonumber(args[2] or "")) or error("--port takes a port number")
+local port: i64 = 0
+if args[0] == "--port" then
+    port = math.tointeger(tonumber(args[1] or "")) or error("--port takes a port number")
 end
 
 local listener = own.manage(assert(net.listen({host = "127.0.0.1", port = port, backlog = 1024})))
 local bound = assert(
-    listener:alias():with(function(borrows open: net.Listener): integer
+    listener:alias():with(function(borrows open: net.Listener): i64
         return open:port()
     end)
 )

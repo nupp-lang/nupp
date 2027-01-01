@@ -3,10 +3,10 @@ fasta: write three DNA sequences, one repeating a fixed fragment and two drawn
 from weighted alphabets by a linear congruential generator.
 ]]
 
-local LINE: integer = 60
-local IM: integer = 139968
-local IA: integer = 3877
-local IC: integer = 29573
+local LINE: i64 = 60
+local IM: i64 = 139968
+local IA: i64 = 3877
+local IC: i64 = 29573
 
 local ALU: string = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG"
     .. "GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA"
@@ -18,9 +18,9 @@ local ALU: string = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG"
 
 --- A weighted alphabet: each symbol beside the chance of drawing it.
 local record Alphabet
-    symbols: {string}
+    symbols: Array<string>
 
-    weights: {number}
+    weights: Array<f64>
 end
 
 local IUB = Alphabet(
@@ -35,68 +35,69 @@ local HOMO_SAPIENS = Alphabet(
 
 --- The generator's state, carried from one sequence to the next.
 local record Random
-    last: integer = 42
+    last: i64 = 42
 end
 
-function Random.next(self, max: number): number
+function Random.next(self, max: f64): f64
     self.last = (self.last * IA + IC) % IM
 
-    return max * self.last / IM
+    return max * f64(self.last) / f64(IM)
 end
 
-local function repeated(out: {string}, header: string, source: string, n: integer): nil
-    out[#out + 1] = header
+local function repeated(out: Array<string>, header: string, source: string, n: i64): nil
+    out:push(header)
     local doubled = source .. source
     local length = #source
     local start = 0
     local remaining = n
     while remaining > 0 do
-        local width: integer = math.min(LINE, remaining)
-        out[#out + 1] = doubled:sub(start + 1, start + width)
-        out[#out + 1] = "\n"
+        local width: i64 = math.min(LINE, remaining)
+        out:push(doubled:sub(start, start + width - 1))
+        out:push("\n")
         start = (start + width) % length
         remaining = remaining - width
     end
 end
 
-local function drawn(out: {string}, header: string, alphabet: Alphabet, n: integer, random: Random): nil
-    out[#out + 1] = header
-    local cumulative: {number} = {}
+local function drawn(out: Array<string>, header: string, alphabet: Alphabet, n: i64, random: Random): nil
+    out:push(header)
+    local cumulative: Array<f64> = {}
     local total = 0.0
-    for i, weight in ipairs(alphabet.weights) do
+    for _, weight in alphabet.weights do
         total = total + weight
-        cumulative[i] = total
+        cumulative:push(total)
     end
     local symbols = alphabet.symbols
-    local last = #symbols
-    local line: {string} = {}
+    local last = #symbols - 1
+    local line: Array<string> = {}
     local remaining = n
     while remaining > 0 do
-        local width: integer = math.min(LINE, remaining)
-        for column = 1, width do
+        local width: i64 = math.min(LINE, remaining)
+        line:clear()
+        for _ = 1, width do
             local r = random:next(1.0)
             local chosen = last
-            for i = 1, last do
+            for i = 0, last do
                 if r < cumulative[i] then
                     chosen = i
                     break
                 end
             end
-            line[column] = symbols[chosen]
+            line:push(symbols[chosen])
         end
-        out[#out + 1] = table.concat(line, "", 1, width)
-        out[#out + 1] = "\n"
+        out:push(table.concat(line:toList()))
+        out:push("\n")
         remaining = remaining - width
     end
 end
 
 --- The program's output for `n`.
-export function run(n: integer, input: string): string
-    local out: {string} = {}
+export function run(n: i64, input: string): string
+    local out: Array<string> = {}
     local random = Random()
     repeated(out, ">ONE Homo sapiens alu\n", ALU, n * 2)
     drawn(out, ">TWO IUB ambiguity codes\n", IUB, n * 3, random)
     drawn(out, ">THREE Homo sapiens frequency\n", HOMO_SAPIENS, n * 5, random)
 
-    return table.concat(out)
+    return table.concat(out:toList())
 end

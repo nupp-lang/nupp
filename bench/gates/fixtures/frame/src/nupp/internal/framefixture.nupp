@@ -23,7 +23,7 @@ import nupp.vm
 import nupp.vm.clock
 import nupp
 
-local function setting(name: string, default: integer): integer
+local function setting(name: string, default: i64): i64
     return math.tointeger(tonumber(os.getenv(name) or "") or default) or default
 end
 
@@ -42,18 +42,18 @@ const FRAME_MS = 1000.0 / 60.0
 const NANOSECONDS_PER_MS = 1000000.0
 const SETTLE_STEPS = 20
 
-local function nanoseconds(milliseconds: number): integer
-    return math.floor(milliseconds * NANOSECONDS_PER_MS) as integer
+local function nanoseconds(milliseconds: f64): i64
+    return math.floor(milliseconds * NANOSECONDS_PER_MS) as i64
 end
 
 --- Times `FRAMES` updates after `WARMUP` untimed ones, paced to 60 Hz.
-local function update(times: latency.Latency): integer
+local function update(times: latency.Latency): i64
     local game = world.build(ENTITIES, SCRIPTS)
     local due = os.monotonic()
     for index = 1, WARMUP + FRAMES do
         local started = os.monotonic()
         world.frame(game)
-        local elapsed = os.monotonic() - started
+        local elapsed = f64(os.monotonic() - started)
         if index > WARMUP then
             times:record(nanoseconds(elapsed))
         end
@@ -69,10 +69,10 @@ local function update(times: latency.Latency): integer
     return world.checksum(game)
 end
 
-local function game(): integer
+local function game(): i64
     -- The loop runs in a coroutine of its own, the way a supervised game's
     -- scheduler suspends a sleeping frame.
-    local loop = coroutine.create(function(): integer
+    local loop = coroutine.create(function(): i64
         local played = world.build(ENTITIES, SCRIPTS)
         while played.tick >= 0 do
             world.frame(played)
@@ -84,11 +84,11 @@ local function game(): integer
     local ok, ticks = coroutine.resume(loop)
     assert(ok, ticks)
 
-    return ticks as integer
+    return ticks as i64
 end
 
 --- @raises string when the game fails or stops answering
-local function awaitFrame(borrows running: any, generation: string, now: number): nil
+local function awaitFrame(borrows running: any, generation: string, now: i64): nil
     running:step(generation, now)
     for _ = 1, 100000 do
         local status, payload = running:poll(generation)
@@ -108,13 +108,13 @@ end
 local function snapshot(times: latency.Latency): nil
     local running = vm.spawn(game)
     local generation = running:generation()
-    local now: number = 0
+    local now: i64 = 0
     -- Building the world spans many step slices, and a preempted game polls
     -- "active" just as a sleeping one does. Step without advancing the clock
     -- until two captures match: the game is then asleep in its frame loop.
     -- A capture of the whole world costs far more than a slice, so compare
     -- only every `SETTLE_STEPS` slices.
-    local built: integer = -1
+    local built: i64 = -1
     while true do
         for _ = 1, SETTLE_STEPS do
             awaitFrame(running, generation, now)
@@ -129,13 +129,8 @@ local function snapshot(times: latency.Latency): nil
         now = now + 16
         awaitFrame(running, generation, now)
         local started = os.monotonic()
-        local captured, checkpoint = pcall(function(): string
-            return running:capture()
-        end)
-        if not captured then
-            error(("frame %d: %s"):format(index, tostring(checkpoint)))
-        end
-        local elapsed = os.monotonic() - started
+        running:capture()
+        local elapsed = f64(os.monotonic() - started)
         if index > SNAPSHOT_WARMUP then
             times:record(nanoseconds(elapsed))
         end
@@ -143,8 +138,8 @@ local function snapshot(times: latency.Latency): nil
 end
 
 local args = io.cli.args
-local configuration = args[1]
-local out = args[2]
+local configuration = args[0]
+local out = args[1]
 if (configuration ~= "update" and configuration ~= "snapshot") or out == nil then
     io.stderr:write("usage: frame update|snapshot OUT\n")
     os.exit(2)
