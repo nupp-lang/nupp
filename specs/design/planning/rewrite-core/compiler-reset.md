@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 84
-modules. Thirty-seven compile as roots after capture migrates the
+as a prerequisite to milestone 17. The editor and linker reach 92
+modules. Thirty-eight compile as roots after capture migrates the
 supported seed declarations and storage operations. Seven emit no
 functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
@@ -633,7 +633,9 @@ now unpacks that pair and appends the bytes to a
   compile from the production functions. A [five-input caller](unified-backend.md#borrowed-records-and-hash-bucket-calls)
   can compute the key and debit a shared budget through a child record.
   A bucket helper can mutate a borrowed array and return two integers.
-  The full index still needs a map of arrays, construction and a
+  [Integer maps](unified-backend.md#integer-map-storage) support
+  insertion, updates and guarded lookups on local and borrowed maps.
+  The full index still needs bucket storage, construction and a
   recoverable budget failure.
   [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
   support integer and boolean fields through inline structs and one

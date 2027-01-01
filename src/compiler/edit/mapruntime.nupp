@@ -4,7 +4,7 @@ import compiler.edit.callabi
 import compiler.edit.source
 import compiler.edit.tokens
 
-export const PATH = "compiler.edit.wordmap"
+export const PATH: string = "compiler.edit.wordmap"
 
 -- Retain the first use of each helper for diagnostics. A cached unit
 -- visits its implicit dependency without rescanning function bodies.
