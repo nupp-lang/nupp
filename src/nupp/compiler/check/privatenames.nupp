@@ -15,15 +15,15 @@ end
 -- The record whose member a read of `t` names: the record itself, a pointer
 -- to one, or its declaration table.
 local function recordOf(t: any): any
-    t = types.unwrapOwnership(t)
-    if t.tag == "ptr" then
-        return recordOf(t.elem)
-    elseif t.tag == "metatable" or t.tag == "typeobject" then
-        return recordOf(t.of)
-    elseif t.tag ~= "nominal" then
+    local raw: any = types.unwrapOwnership(t)
+    if raw.tag == "ptr" then
+        return recordOf(raw.elem)
+    elseif raw.tag == "metatable" or raw.tag == "typeobject" then
+        return recordOf(raw.of)
+    elseif raw.tag ~= "nominal" then
         return nil
     end
-    local declaration = t.origin or t
+    local declaration = raw.origin or raw
 
     return declaration.declKind == "record" and declaration or nil
 end
@@ -60,7 +60,9 @@ export function refuse(c: any, t: any, name: string, definition: any, at: any, n
     c.diag(
         "NUPP2209",
         at,
-        ("%s.%s is private to %s"):format(
+        (
+            "%s.%s is private to %s"
+        ):format(
             declaration.name or "?",
             name,
             file and ("%s (module %q)"):format(file, declaration.moduleName or "?")

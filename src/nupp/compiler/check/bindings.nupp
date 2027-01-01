@@ -163,7 +163,9 @@ export function install(c: Checker): StatHandlers
                     end
                 else
                     fieldType, definition = c.fieldType(sourceType, fieldName)
-                    if fieldType and privatenames.refuse(c, sourceType, fieldName, definition, nameTok or entry, nil) then
+                    if fieldType
+                        and privatenames.refuse(c, sourceType, fieldName, definition, nameTok or entry, nil)
+                    then
                         fieldType = types.any
                     end
                     definition = definition or builtinextensions.definition(c, source, fieldName)
