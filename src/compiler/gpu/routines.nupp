@@ -289,6 +289,33 @@ export function words(p: Plan, s: Step): {integer}
     return list
 end
 
+-- Hands each step to a device, in order, one dispatch at a time: the
+-- kernel, the buffers of its read-only spans in the order a device binds
+-- them, the buffer of its output, and the uniform block of `words`. Every
+-- buffer holds the plan's count of u32 elements, and the caller keeps
+-- them between steps.
+export function dispatch(
+    p: Plan,
+    device: function(kernel: lane.Lane, readonly: {integer}, writable: integer, uniforms: {integer}): nil
+): nil
+    for _, s in ipairs(p.steps) do
+        local readonly: {integer} = {}
+        local writable: integer = 0
+        local at: integer = 1
+        for _, parameter in ipairs(s.kernel.parameters) do
+            if parameter.span then
+                if parameter.writable then
+                    writable = s.buffers[at]
+                else
+                    readonly[#readonly + 1] = s.buffers[at]
+                end
+                at += 1
+            end
+        end
+        device(s.kernel, readonly, writable, words(p, s))
+    end
+end
+
 -- Runs the plan on the CPU, a kernel at a time through the evaluator.
 -- `contents` holds the buffers the caller filled and gains the rest.
 export function run(p: Plan, contents: {[integer]: {integer}}): nil
