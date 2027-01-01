@@ -36,7 +36,7 @@ export function functions(root: any): {any}
             -- The export statement itself, inside any annotations before it:
             -- it is what stores the function when it runs.
             local exported = graphcalls.exportedStatement(stat)
-            local name = graph.hoistedFunctionName(stat)
+            local name = graphcalls.hoistedFunctionName(stat)
             local declared = exported and exported.stat
             while declared and declared.kind == "pragmaStmt" do
                 declared = declared.stat

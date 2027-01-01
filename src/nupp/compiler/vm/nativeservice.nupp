@@ -1,10 +1,15 @@
-const namedmodules = require("nupp.compiler.syntax.namedmodules")
-local unit = require("nupp.compiler.vm.nativeunit")
-local nativebindings = require("nupp.compiler.vm.nativebindings")
-local targetlayout = require("nupp.compiler.targetlayout")
-local nativeos = require("nupp.compiler.vm.nativeos")
-local membermodule = require("nupp.compiler.syntax.membermodule")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.syntax.namedmodules
+import nupp.compiler.vm.nativeunit
+import nupp.compiler.vm.nativebindings
+import nupp.compiler.targetlayout
+import nupp.compiler.vm.nativeos
+import nupp.compiler.syntax.membermodule
+import nupp.internal.metatable
+import nupp.compiler.vm.nativegraph
+import nupp.compiler.vm.nativephysical
+import nupp.compiler.vm.functioncleanup
+
+local unit = nativeunit
 export const MAX_OWNERS: integer = 4096
 local scopedCalls: any = metatable.weak("k")
 local heapUses: any = metatable.weak("k")
@@ -277,7 +282,7 @@ local function catalog(entry: any, roots: any, review: any): any
                         local _ = nativeos.foreign(owner, node, nil)
                     elseif moduleName == "nupp.runtime.vm.intrinsics" then
                         local checked = unit.intrinsicDeclaration(owner, node)
-                        local collects, mutates = require("nupp.compiler.vm.nativegraph").intrinsicHazards(checked.name)
+                        local collects, mutates = nativegraph.intrinsicHazards(checked.name)
                         state.intrinsics[
                             node
                         ] = {owner = owner, checked = checked, collects = collects, mutates = mutates}
@@ -553,10 +558,7 @@ end
 export function validatebuildervalue(proof: any, holder: any, descriptor: any): boolean
     local plan = need(builderplans[proof], "unissued Builder creation origin")
     validatebuilderreturn(proof, holder, plan.source, plan.node)
-    need(
-        plan.view and require("nupp.compiler.vm.nativephysical").same(plan.view.target, descriptor),
-        "Builder creation value differs"
-    )
+    need(plan.view and nativephysical.same(plan.view.target, descriptor), "Builder creation value differs")
 
     return true
 end
@@ -605,7 +607,7 @@ export function buildercleanup(g: any, declaration: any, actual: any?): boolean
             and call.owner.expr == acquisition
             and call.node.exprs[call.owner.index] == acquisition
             and call.owner.type == call.cleanupType
-            and require("nupp.compiler.vm.functioncleanup").localOwner(call.node, call.owner.index) == call.owner,
+            and functioncleanup.localOwner(call.node, call.owner.index) == call.owner,
             "Builder cleanup lost its lexical owner"
         )
     end
@@ -1383,7 +1385,7 @@ local function bindPublication(ctx: any, decl: any, values: any): nil
         return
     end
     need(call.publication == nil, "publication binding cannot be reissued")
-    local physical = require("nupp.compiler.vm.nativephysical")
+    local physical = nativephysical
     local actual = need(ctx.g.nativePhysical.values[values[2]], "publication lost its Heap descriptor")
     local row
     for _, block in ipairs(ctx.g.blocks) do
@@ -1420,7 +1422,7 @@ export function publicationArgument(g: any, decl: any, index: integer, value: in
     if not saved then
         return false
     end
-    local physical = require("nupp.compiler.vm.nativephysical")
+    local physical = nativephysical
     physical.validateCast(saved.view)
     local actual = g.nativePhysical and g.nativePhysical.values[value]
     need(
@@ -1491,7 +1493,7 @@ export function cleanupDeclaration(ctx: any, node: any, t: any, cleanup: any, de
     if node.kind == "localStmt" then
         need(holder and holder.stat == node, "local cleanup requires its checked owner")
         need(
-            require("nupp.compiler.vm.functioncleanup").localOwner(node, holder.index) == holder and holder.type == t,
+            functioncleanup.localOwner(node, holder.index) == holder and holder.type == t,
             "local cleanup acquisition type differs"
         )
         unit.occurrence(ctx.fn, holder.expr)
@@ -1812,7 +1814,7 @@ export function arenaOffset(ctx: any, node: any, value: integer): nil
     if moduleName ~= "nupp.runtime.vm.intrinsics" or name ~= "offset" then
         return
     end
-    local physical = require("nupp.compiler.vm.nativephysical")
+    local physical = nativephysical
     local descriptor = physical.describe(ctx.g.nativePhysical.context, node.inferredType)
     need(
         descriptor.storageType.tag == "voidptr" and #descriptor.ownership == 0 and not descriptor.nullable,
@@ -1845,7 +1847,7 @@ export function arenaOffsetOrigin(g: any, args: any, value: integer): boolean
                 and g.nativePhysical.values[value] == row.offsetDescriptor,
                 "Arena offset source or descriptor changed"
             )
-            require("nupp.compiler.vm.nativephysical").validate(row.offsetDescriptor)
+            nativephysical.validate(row.offsetDescriptor)
             for index = 1, 2 do
                 need(arenaValueKey(g, args[index]) == row.offsetOperands[index], "Arena offset operand changed")
             end
@@ -1875,7 +1877,7 @@ local function arenaReaches(g: any, value: integer, row: any, word: boolean?, ac
             if dst == value then
                 local op, args = block.op[index], block.args[index]
                 if op == "NativePointerView" and not word then
-                    local physical = require("nupp.compiler.vm.nativephysical")
+                    local physical = nativephysical
                     physical.validateCast(args[2])
                     local mode = physical.viewKind(args[2])
                     if mode == "nonnull" or mode == "binding" or mode == nil then
@@ -2129,7 +2131,7 @@ local function verifyArenaRecipe(g: any, recipe: any, value: integer): nil
     )
     unit.occurrence(item.owner, recipe.node)
     need(recipe.node.exprs[1] == recipe.expression, "Arena selected return changed")
-    local physical = require("nupp.compiler.vm.nativephysical")
+    local physical = nativephysical
     local row, acquisition
     local stores = {}
     if recipe.mode == "forward" then
@@ -2339,7 +2341,7 @@ local function verifyManagedRecipe(g: any, recipe: any, value: integer): nil
                 "managed forwarding Heap, kind or extent SSA differs"
             )
         end
-        local origin = require("nupp.compiler.vm.nativephysical").managedOrigin(recipe.source)
+        local origin = nativephysical.managedOrigin(recipe.source)
         need(
             origin
             and origin.call == recipe.call
@@ -2534,9 +2536,7 @@ export function validateArenaValue(proof: any, holder: any, descriptor: any): bo
     local plan = need(arenaPlans[proof], "unissued Arena creation origin")
     validateArenaReturn(proof, holder, plan.source, plan.node)
     need(
-        plan.mode == "create"
-        and plan.view
-        and require("nupp.compiler.vm.nativephysical").same(plan.view.target, descriptor),
+        plan.mode == "create" and plan.view and nativephysical.same(plan.view.target, descriptor),
         "Arena creation value differs"
     )
 
@@ -2564,7 +2564,7 @@ export function arenaCleanup(g: any, decl: any, actual: any?): boolean
             and call.node.kind == "localStmt"
             and holder.expr == call.acquisition
             and call.node.exprs[holder.index] == call.acquisition
-            and require("nupp.compiler.vm.functioncleanup").localOwner(call.node, holder.index) == holder,
+            and functioncleanup.localOwner(call.node, holder.index) == holder,
             "local cleanup acquisition changed"
         )
         need(holder.type == call.cleanupType, "local cleanup acquisition type differs")
@@ -2619,7 +2619,7 @@ end
 -- construction failure, every failure exit must consume it exactly once or
 -- prove the explicit retained-backing state that forbids retirement.
 local function verifyArenaFailure(g: any, record: any, failed: any, canReturn: any, scopeOrigin: any): nil
-    local physical = require("nupp.compiler.vm.nativephysical")
+    local physical = nativephysical
     local definitions, incoming = {}, {}
     for _, block in ipairs(g.blocks) do
         for index, value in ipairs(block.dst) do
@@ -2814,7 +2814,7 @@ export function unmanagedReturn(ctx: any, stage: any?): any
     local g, block, value = ctx.g, ctx.block, stage.values[1]
     local arena, arenaProof, dependent, managed, managedProof
     if kind == "affine" and builderownership(item.signature, item.owner) then
-        local physical = require("nupp.compiler.vm.nativephysical")
+        local physical = nativephysical
         local source = need(
             g.nativePhysical and g.nativePhysical.values[value],
             "Builder return lacks its physical source"
@@ -2827,7 +2827,7 @@ export function unmanagedReturn(ctx: any, stage: any?): any
         stage.values[1] = value
         kind = "voidptr"
     elseif kind == "affine" then
-        local physical = require("nupp.compiler.vm.nativephysical")
+        local physical = nativephysical
         local source = need(
             g.nativePhysical and g.nativePhysical.values[value],
             "Arena return lacks its physical source"
@@ -2845,7 +2845,7 @@ export function unmanagedReturn(ctx: any, stage: any?): any
         arena.view = view
         kind = "voidptr"
     elseif g.nativePhysical and g.nativePhysical.signature and g.nativePhysical.signature.managed then
-        local physical = require("nupp.compiler.vm.nativephysical")
+        local physical = nativephysical
         local source = need(g.nativePhysical.values[value], "managed return lacks its physical source")
         managed = managedRecipe(ctx, stage, source)
         if not openGraphs[g] then
@@ -2860,7 +2860,7 @@ export function unmanagedReturn(ctx: any, stage: any?): any
         managed.view = view
         kind = "voidptr"
     elseif g.nativePhysical and g.nativePhysical.signature and g.nativePhysical.signature.dependent then
-        local physical = require("nupp.compiler.vm.nativephysical")
+        local physical = nativephysical
         local source = need(g.nativePhysical.values[value], "dependent return lacks its physical source")
         dependent = physical.dependentReturnView(ctx.fn, source, stage.node, g.nativePhysical.signature)
         -- An explicit identity row before common holds keeps pointer phis
@@ -3044,11 +3044,11 @@ local function verifyReturnTails(g: any, item: any, origin: any): nil
                 "managed staged view changed"
             )
             validateManagedReturn(record.managedProof, item.owner, record.managed.source, record.managed.node)
-            require("nupp.compiler.vm.nativephysical").validateCast(record.managed.view)
+            nativephysical.validateCast(record.managed.view)
             verifyManagedRecipe(g, record.managed, args[1])
         elseif record.dependent then
             local args = start.args[record.definition]
-            local physical = require("nupp.compiler.vm.nativephysical")
+            local physical = nativephysical
             need(
                 start.op[record.definition] == "NativePointerView"
                 and args[2] == record.dependent
@@ -4111,7 +4111,7 @@ local function buildX64Startup(systemV: boolean): any
     local result = catalog(startupOwner, entries, review)
     local prepareSignature = signature(startupOwner, options(result, startupOwner))
     local context = unit.ownerContext(startupOwner)
-    local physical = require("nupp.compiler.vm.nativephysical")
+    local physical = nativephysical
     local input = unit.x64StartupProgram(startupOwner, context)
     local rootNode = input.parsed.root
     local programName, executableName = "programgraph", "coregraphexecutable"

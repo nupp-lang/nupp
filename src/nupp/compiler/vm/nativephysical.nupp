@@ -1,7 +1,14 @@
-local fixed = require("nupp.compiler.types.fixedwidth")
-local targetLayout = require("nupp.compiler.targetlayout")
-local construction = require("nupp.compiler.vm.construction")
-local metatable = require("nupp.internal.metatable")
+import nupp.compiler.types.fixedwidth
+import nupp.compiler.targetlayout
+import nupp.compiler.vm.construction
+import nupp.internal.metatable
+import nupp.compiler.vm.nativeunit
+import nupp.compiler.vm.nativeservice
+import nupp.compiler.vm.functioncleanup
+import nupp.compiler.types
+
+local fixed = fixedwidth
+local targetLayout = targetlayout
 local qualifiers = {affine = true, borrowed = true, pinned = true}
 local contexts: any = metatable.weak("k")
 local origins: any = metatable.weak("k")
@@ -322,7 +329,7 @@ local function signatureShape(owner: any, context: any, serviceSignature: any?):
             local mode = checked.paramModes[index]
             need(checked.paramPack.modes[index] == mode, "pointer parameter pack mode differs")
             if mode == "borrows" then
-                local unit = require("nupp.compiler.vm.nativeunit")
+                local unit = nativeunit
                 need(unit.contains(owner), "borrowed pointer requires sealed checked unit")
                 need(
                     definition.type.tag == "borrowed"
@@ -458,7 +465,7 @@ local function heapCallRoots(owner: any, node: any): (any, any)
             "Heap formal requires absent expression facts"
         )
     end
-    local unit = require("nupp.compiler.vm.nativeunit")
+    local unit = nativeunit
     local checkedType = unit.checkedOccurrenceType(owner, node)
     need(node.kind == "name" and node.token and node.token.definition, "Heap root requires an original formal name")
     local definition = node.token.definition
@@ -532,7 +539,7 @@ end
 -- belong to one original checked function. This private graph binding survives
 -- pruning; a copied graph or public owner label does not acquire it.
 export function bindGraphOwner(g: any, owner: any): nil
-    local unit = require("nupp.compiler.vm.nativeunit")
+    local unit = nativeunit
     unit.occurrence(owner, owner.body)
     need(graphOwners[g] == nil and g.source == nil and #g.blocks == 0, "physical graph owner already bound")
     local sidecar = need(g.nativePhysical, "physical graph sidecar required")
@@ -572,7 +579,7 @@ export function graphOwner(g: any): any
     sameRecord(g.native, held.nativeFields)
     sameRecord(g.native.params, held.parameters)
     need(g.nparams == held.nparams, "physical graph owner parameter count changed")
-    require("nupp.compiler.vm.nativeunit").occurrence(held.owner, held.body)
+    nativeunit.occurrence(held.owner, held.body)
     need(
         g.source
         and g.source.path == held.path
@@ -601,7 +608,7 @@ export function qualifiedGraphValue(g: any, descriptor: any): boolean
     local origin = origins[descriptor]
     local dependency = origin.dependency
     need(dependent(descriptor), "qualified graph local lacks checked dependency")
-    local unit = require("nupp.compiler.vm.nativeunit")
+    local unit = nativeunit
     if dependency.node then
         unit.occurrence(owner, dependency.node)
         return true
@@ -733,7 +740,7 @@ export function verifyTransport(g: any): nil
 end
 
 local function bindingExpression(owner: any, node: any, key: any, checked: any?): any
-    require("nupp.compiler.vm.nativeunit").occurrence(owner, node)
+    nativeunit.occurrence(owner, node)
     need(key.token and key.token.definition == key, "checked binding definition required")
     local found
     if node.kind == "localStmt" then
@@ -838,14 +845,14 @@ export function signature(owner: any, context: any, call: any?, caller: any?, se
     end
     if contract.dependent then
         if call then
-            require("nupp.compiler.vm.nativeunit").occurrence(caller, call)
+            nativeunit.occurrence(caller, call)
         end
         local dependency = call and rootSnapshot(call) or {keys = {owner.parameterDefinitions[contract.dependent]}}
         contract.result = withDependency(contract.result, dependency)
     end
     local callSignature, exportSignature
-    if call and caller and require("nupp.compiler.vm.nativeunit").contains(caller) then
-        callSignature, exportSignature = require("nupp.compiler.vm.nativeunit").callSignature(caller, call, owner)
+    if call and caller and nativeunit.contains(caller) then
+        callSignature, exportSignature = nativeunit.callSignature(caller, call, owner)
     end
     local heapCalls = {}
     if serviceSignature and call and caller then
@@ -952,7 +959,7 @@ export function validateSignature(contract: any): boolean
     if held.call then
         local call = held.call
         if expected.borrowing then
-            local unit = require("nupp.compiler.vm.nativeunit")
+            local unit = nativeunit
             need(held.caller and unit.contains(held.caller), "borrowed call requires sealed caller")
             unit.call(held.caller, call, owner)
         end
@@ -962,7 +969,7 @@ export function validateSignature(contract: any): boolean
             sig = sig.tag == "literal" and sig.base or sig.inner
         end
         if held.callSignature then
-            local actual, exported = require("nupp.compiler.vm.nativeunit").callSignature(held.caller, call, owner)
+            local actual, exported = nativeunit.callSignature(held.caller, call, owner)
             need(
                 actual == held.callSignature and exported == held.exportSignature and sig == actual,
                 "pointer call/export signature identity changed"
@@ -1023,7 +1030,7 @@ export function validateSignature(contract: any): boolean
             local checked = held.checked.params[index]
             if descriptor and call.args.exprs[index].kind == "nilExpr" then
                 local expression = call.args.exprs[index]
-                require("nupp.compiler.vm.nativeunit").occurrence(held.caller, expression)
+                nativeunit.occurrence(held.caller, expression)
                 need(
                     expression.inferredType
                     and expression.inferredType.tag == "nil"
@@ -1071,7 +1078,7 @@ export function validateSignature(contract: any): boolean
         need(dependent(contract.result), "borrowed result dependency missing")
         local dependency = origins[contract.result].dependency
         if held.call then
-            require("nupp.compiler.vm.nativeunit").occurrence(held.caller, held.call)
+            nativeunit.occurrence(held.caller, held.call)
             need(dependency.node == held.call, "borrowed result belongs to another call")
         else
             need(
@@ -1254,7 +1261,7 @@ export function bindLocalCall(sig: any, index: integer, descriptor: any): nil
             #sig.params[index].ownership == 0 and #descriptor.ownership == 0,
             "local pointer requires borrowed or reviewed plain formal"
         )
-        scoped = require("nupp.compiler.vm.nativeservice").scopedCall(held.caller, held.call, held.owner, index)
+        scoped = nativeservice.scopedCall(held.caller, held.call, held.owner, index)
     end
     held.localCalls[index] = {origin = origin, scoped = scoped}
     if serviceModule().builderacquisition(held.caller, held.call, held.owner, index) then
@@ -1393,7 +1400,7 @@ export function cast(source: any, node: any, owner: any?): any
         "pointer cast changes ownership or nullability"
     )
     if #source.ownership ~= 0 then
-        require("nupp.compiler.vm.nativeunit").occurrence(owner, node)
+        nativeunit.occurrence(owner, node)
         need(
             #source.ownership == 1
             and source.ownership[1].tag == "borrowed"
@@ -1461,7 +1468,7 @@ local function acquiredOrigin(owner: any, source: any, expression: any): any
         and same(sig.result, source),
         "affine acquisition source differs"
     )
-    require("nupp.compiler.vm.nativeunit").occurrence(owner, expression)
+    nativeunit.occurrence(owner, expression)
     need(expression.inferredType == source.checkedType, "affine acquisition checked type differs")
 
     return origin
@@ -1511,7 +1518,7 @@ export function arenaForward(owner: any, source: any, expression: any, sig: any)
     local expected = serviceModule().arenaOwnership(signatures[sig].serviceSignature, owner)
     need(source.checkedType == expected, "Arena forwarding obligation differs")
     local origin = acquiredOrigin(owner, source, expression)
-    local home = require("nupp.compiler.vm.nativeunit").ownerModule(owner, "nupp.runtime.vm.arena")
+    local home = nativeunit.ownerModule(owner, "nupp.runtime.vm.arena")
     need(origin.signature.owner == home.functions.openWith, "Arena forwarding constructor differs")
 
     return origin
@@ -1586,7 +1593,7 @@ export function dependentReturnView(owner: any, source: any, node: any, sig: any
     local held = signatures[sig]
     need(sig.owner == owner and held.call == nil, "dependent return needs its definition signature")
     serviceModule().dependentReturn(held.serviceSignature, owner)
-    require("nupp.compiler.vm.nativeunit").occurrence(owner, node)
+    nativeunit.occurrence(owner, node)
     need(
         sig.dependent == 1
         and source.machineKind == "voidptr"
@@ -1684,7 +1691,7 @@ export function buildercleanupoperand(owner: any, source: any, expression: any, 
     validate(source)
     validateSignature(target)
     local origin = acquiredOrigin(owner, source, expression)
-    local home = require("nupp.compiler.vm.nativeunit").ownerModule(owner, "nupp.runtime.core.corestrings")
+    local home = nativeunit.ownerModule(owner, "nupp.runtime.core.corestrings")
     local bound = serviceModule().builderownership(signatures[target].serviceSignature, target.owner, 1)
     need(
         target.owner == home.exports.close
@@ -1708,17 +1715,17 @@ export function arenaCleanupOperand(owner: any, source: any, expression: any, ta
     local service = serviceModule()
     local bound = service.arenaOwnership(signatures[target].serviceSignature, target.owner, 1)
     local origin = acquiredOrigin(owner, source, expression)
-    local home = require("nupp.compiler.vm.nativeunit").ownerModule(owner, "nupp.runtime.vm.arena")
+    local home = nativeunit.ownerModule(owner, "nupp.runtime.vm.arena")
     local constructor = home.functions.openWith
     if service.isUnitOwner(owner) then
-        local unit = require("nupp.compiler.vm.nativeunit")
+        local unit = nativeunit
         constructor = unit.callee(owner, expression)
         need(
             constructor == home.exports.open or constructor == home.exports.openGrowable,
             "Arena cleanup source acquisition differs"
         )
     elseif owner.scope.name == "nupp.runtime.core.heapentry" then
-        local unit = require("nupp.compiler.vm.nativeunit")
+        local unit = nativeunit
         need(
             owner == unit.ownerModule(owner, "nupp.runtime.core.heapentry").exports.run,
             "Arena cleanup caller differs"
@@ -1771,9 +1778,9 @@ export function takesEntry(owner: any, sig: any, source: any, node: any, key: an
 end
 
 export function bindOwner(owner: any, source: any, node: any, key: any): nil
-    require("nupp.compiler.vm.nativeunit").occurrence(owner, node)
+    nativeunit.occurrence(owner, node)
     need(node.kind == "localStmt", "owning assignment transfer is unsupported")
-    local cleanup = require("nupp.compiler.vm.functioncleanup")
+    local cleanup = functioncleanup
     local found
     for index, token in ipairs(node.names) do
         if token.definition == key then
@@ -1792,8 +1799,8 @@ end
 -- the source value or erase its cleanup obligation. The original descriptor
 -- remains affine. Only the new NativePointerView result has this projection.
 local function ownerEvidence(owner: any, source: any, node: any, sig: any?): any
-    local unit = require("nupp.compiler.vm.nativeunit")
-    local cleanup = require("nupp.compiler.vm.functioncleanup")
+    local unit = nativeunit
+    local cleanup = functioncleanup
     unit.occurrence(owner, node)
     validate(source)
     need(
@@ -1858,7 +1865,7 @@ end
 
 export function ownerView(owner: any, source: any, node: any, sig: any?): any
     local evidence = ownerEvidence(owner, source, node, sig)
-    local checked = require("nupp.compiler.types").borrowed(source.checkedType.inner)
+    local checked = types.borrowed(source.checkedType.inner)
     local target = describe(source.context, checked)
     carryOrigin(source, target)
     origins[target].dependency = {keys = {evidence.definition}}
@@ -1904,7 +1911,7 @@ local function ownerReceiver(receiver: any, node: any): any
     end
     validateCast(contract)
     local view = views[contract]
-    require("nupp.compiler.vm.nativeunit").occurrence(view.owner, node)
+    nativeunit.occurrence(view.owner, node)
     need(node.kind == "name" and node.token.definition == view.evidence.definition, "owner receiver definition differs")
     need(
         node.inferredType == view.sourceType or node.inferredType == view.checked,
@@ -1958,7 +1965,7 @@ end
 -- Refined/nil/borrow views are issued from checked occurrences. The graph
 -- separately verifies the actual null predicate or zero input before use.
 export function occurrence(owner: any, source: any, node: any): any
-    local unit = require("nupp.compiler.vm.nativeunit")
+    local unit = nativeunit
     unit.occurrence(owner, node)
     validate(source)
     local target = describe(source.context, node.inferredType)
@@ -2040,7 +2047,7 @@ export function nilArgument(sig: any, index: integer): any
     end
     local formal = sig.params[index]
     need(formal and formal.nullable, "literal nil requires an optional pointer formal")
-    local unit = require("nupp.compiler.vm.nativeunit")
+    local unit = nativeunit
     unit.occurrence(held.caller, held.call)
     unit.occurrence(held.caller, node)
     local target = describe(held.context, held.checked.params[index])
@@ -2080,7 +2087,7 @@ export function nilReturn(sig: any, owner: any, statement: any): any
         "contextual nil return owner or statement differs"
     )
     local node = statement.exprs[1]
-    local unit = require("nupp.compiler.vm.nativeunit")
+    local unit = nativeunit
     unit.occurrence(owner, statement)
     unit.occurrence(owner, node)
     local target = describe(held.context, held.checked.rets[1])
@@ -2113,7 +2120,7 @@ export function nilReturn(sig: any, owner: any, statement: any): any
 end
 
 export function nilView(owner: any, context: any, node: any): any
-    local unit = require("nupp.compiler.vm.nativeunit")
+    local unit = nativeunit
     unit.occurrence(owner, node)
     need(node.kind == "castExpr" and node.expr.kind == "nilExpr", "checked typed nil cast required")
     local target = describe(context, node.inferredType)
@@ -2137,7 +2144,7 @@ export function nilView(owner: any, context: any, node: any): any
 end
 
 export function borrowView(owner: any, source: any, node: any): any
-    local unit = require("nupp.compiler.vm.nativeunit")
+    local unit = nativeunit
     unit.occurrence(owner, node)
     need(
         node.kind == "call"
@@ -2185,7 +2192,7 @@ end
 -- Address extraction is an existing checked intrinsic. It exposes scalar bits,
 -- never a new pointer capability; source ownership and roots remain immutable.
 export function address(owner: any, source: any, node: any): any
-    require("nupp.compiler.vm.nativeunit").occurrence(owner, node)
+    nativeunit.occurrence(owner, node)
     validate(source)
     local callee = node.obj
     local sig = callee and callee.inferredType
@@ -2405,7 +2412,7 @@ end
 export function validateCast(contract: any): boolean
     local view = views[contract]
     if view then
-        require("nupp.compiler.vm.nativeunit").occurrence(view.owner, view.node)
+        nativeunit.occurrence(view.owner, view.node)
         sameRecord(contract, view.fields)
         need(
             view.node == contract.node
@@ -2496,7 +2503,7 @@ export function validateCast(contract: any): boolean
             sameRecord(evidence, view.evidence)
             need(
                 contract.source.checkedType == view.sourceType
-                and view.checked == require("nupp.compiler.types").borrowed(view.sourceType.inner)
+                and view.checked == types.borrowed(view.sourceType.inner)
                 and contract.target.context == contract.source.context
                 and contract.target.pointee == contract.source.pointee
                 and origins[contract.target].ownerBorrow == contract
@@ -2518,7 +2525,7 @@ export function validateCast(contract: any): boolean
             )
         elseif view.mode == "optionalBorrow" then
             need(
-                require("nupp.compiler.vm.nativeunit").checkedOccurrenceType(view.owner, view.node) == view.checked,
+                nativeunit.checkedOccurrenceType(view.owner, view.node) == view.checked,
                 "optional borrowed checked type differs"
             )
             need(
@@ -2553,7 +2560,7 @@ export function validateCast(contract: any): boolean
             if view.contextual then
                 validateSignature(view.signature)
                 local held = signatures[view.signature]
-                require("nupp.compiler.vm.nativeunit").occurrence(view.owner, view.site)
+                nativeunit.occurrence(view.owner, view.site)
                 need(
                     view.node == view.expression
                     and view.node.kind == "nilExpr"
@@ -2641,7 +2648,7 @@ export function validateCast(contract: any): boolean
     end
     local held = need(casts[contract], "unknown checked pointer cast")
     if #contract.source.ownership ~= 0 then
-        require("nupp.compiler.vm.nativeunit").occurrence(held.owner, held.node)
+        nativeunit.occurrence(held.owner, held.node)
     end
     need(metatable.get(contract) == nil, "issued physical record metatable changed")
     need(
@@ -2695,7 +2702,7 @@ end
 -- Its private result snapshot must name this exact call, including after the
 -- common walker transports a staged LHS through block parameters.
 local function callReceiver(owner: any, receiver: any, call: any): (any, any, any)
-    local unit = require("nupp.compiler.vm.nativeunit")
+    local unit = nativeunit
     unit.occurrence(owner, call)
     need(call.kind == "call" and call.ownershipIntrinsic == nil, "ordinary dependent receiver call required")
     local target = need(unit.callee(owner, call), "dependent receiver call lacks checked target")
@@ -2732,7 +2739,7 @@ local function fieldContract(receiver: any, node: any, write: boolean, sig: any?
     local projected = borrowed and ownerReceiver(receiver, node.obj) or nil
     if projected then
         need(sourceOwner == nil or sourceOwner == projected, "owner receiver source differs")
-        require("nupp.compiler.vm.nativeunit").occurrence(projected, node)
+        nativeunit.occurrence(projected, node)
         if sig then
             validateSignature(sig)
             need(sig.owner == projected, "owner receiver signature differs")
@@ -2744,7 +2751,7 @@ local function fieldContract(receiver: any, node: any, write: boolean, sig: any?
             validateSignature(sig)
             need(sig.owner == owner, "qualified access owner/signature differs")
         end
-        require("nupp.compiler.vm.nativeunit").occurrence(owner, node)
+        nativeunit.occurrence(owner, node)
         need(
             node.obj and (node.obj.kind == "name" or node.obj.kind == "call") and dependent(receiver),
             "borrowed field requires checked rooted receiver"
@@ -2839,7 +2846,7 @@ export function field(receiver: any, node: any, write: boolean, sig: any?, owner
     local sourceOwner = owner or sig and sig.owner
     local access = fieldContract(receiver, node, write, sig, sourceOwner)
     if access.storage.machineKind == "voidptr" then
-        require("nupp.compiler.vm.nativeunit").occurrence(sourceOwner, node)
+        nativeunit.occurrence(sourceOwner, node)
         origins[access.storage].field = access
     end
     local callTarget, callSignature, callExport
@@ -2874,7 +2881,7 @@ end
 export function validateField(access: any): boolean
     local held = need(accesses[access], "unknown physical field contract")
     if access.storage.machineKind == "voidptr" then
-        require("nupp.compiler.vm.nativeunit").occurrence(held.owner, held.node)
+        nativeunit.occurrence(held.owner, held.node)
     end
     need(metatable.get(access) == nil, "issued physical record metatable changed")
     need(held.node.obj == held.object and held.node.name == held.token, "checked field expression identity changed")
@@ -3106,7 +3113,7 @@ end
 -- contract checks its exact occurrence, types and roots, not arena outlives.
 export function store(access: any, owner: any, rhs: any, descriptor: any?): any
     validateField(access)
-    require("nupp.compiler.vm.nativeunit").occurrence(owner, rhs)
+    nativeunit.occurrence(owner, rhs)
     need(access.write and access.storage.machineKind == "voidptr", "checked pointer field store required")
     local zero = rhs.kind == "nilExpr"
     if zero then
@@ -3168,7 +3175,7 @@ end
 export function validateStore(proof: any): boolean
     local held = need(stores[proof], "unknown checked pointer store")
     sameRecord(proof, held.fields)
-    require("nupp.compiler.vm.nativeunit").occurrence(held.owner, held.node)
+    nativeunit.occurrence(held.owner, held.node)
     validateField(proof.field)
     need(
         proof.field.write

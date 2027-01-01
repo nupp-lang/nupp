@@ -1,11 +1,19 @@
-const namedmodules = require("nupp.compiler.syntax.namedmodules")
+import nupp.compiler.syntax.namedmodules
+import nupp.compiler.packagemanifest
+import nupp.compiler.vm.nativephysical
+import nupp.compiler.syntax.cst
+import nupp.compiler.vm.construction
+import nupp.compiler.syntax.membermodule
+import nupp.compiler.project.incremental
+import nupp.compiler.syntax.triviaarena
+import nupp.compiler.stable
+import nupp.compiler.project.checkinputs
+import nupp.compiler.syntax.lexer
+import nupp.compiler.types.generics
+
 const assert2 = require("assert")
 
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local physical = require("nupp.compiler.vm.nativephysical")
-local cst = require("nupp.compiler.syntax.cst")
-local construction = require("nupp.compiler.vm.construction")
-local membermodule = require("nupp.compiler.syntax.membermodule")
+local physical = nativephysical
 local metatables = require("nupp.internal.metatable")
 local owners: any = metatables.weak("k")
 local options: any = metatables.weak("k")
@@ -359,8 +367,7 @@ export function session(
     closed: boolean?
 ): any
     -- Lazy imports avoid native profile -> unit -> checker -> profile loading.
-    local incremental = require("nupp.compiler.project.incremental")
-    local trivia = require("nupp.compiler.syntax.triviaarena")
+    local trivia = triviaarena
     trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
     require("nupp.compiler.project.projectconfig")
     require("nupp.compiler.hash")
@@ -627,8 +634,7 @@ export function session(
             for path in pairs(state.checked) do
                 paths[#paths + 1] = path
             end
-            local stable = require("nupp.compiler.stable")
-            local digest, sources = require("nupp.compiler.project.checkinputs").digest(
+            local digest, sources = checkinputs.digest(
                 project,
                 paths,
                 stable({
@@ -1042,7 +1048,6 @@ export function literalRaise(fn: any, callsite: any): any
         and source:sub(token.offset, token.offset + #token.text - 1) == token.text,
         "service error literal token changed: " .. location
     )
-    local lexer = require("nupp.compiler.syntax.lexer")
     local literal = lexer.stringValue(token.text)
     local checked = held.occurrences[argument].inferredType
     local types = require("nupp.compiler.types")
@@ -1103,7 +1108,6 @@ local function externalDeclaration(fn: any, callsite: any, moduleName: string, f
         memberDefinition = record.fieldDefs and record.fieldDefs[name]
     end
     need(member and memberDefinition == definition, label .. " checked member identity differs")
-    local generics = require("nupp.compiler.types.generics")
     local resolved = generics.specializeSelf(record, member, record)
     local types = require("nupp.compiler.types")
     -- Imported dot members retain resolvedType before the checker applies its
