@@ -334,6 +334,17 @@ local function isOpaque(root: any): boolean
                 literal[node.obj.token] = true
             end
         end
+        -- `loading.image` and `loading.program` (nupp.internal.loading) load what the
+        -- source does not import.
+        if node.kind == "dotIndex"
+            and node.obj ~= nil
+            and node.obj.kind == "name"
+            and node.obj.token.text == "loading"
+            and node.name ~= nil
+            and (node.name.text == "image" or node.name.text == "program")
+        then
+            opaque = true
+        end
         for _, child in ipairs(node as {any}) do
             walk(child)
         end

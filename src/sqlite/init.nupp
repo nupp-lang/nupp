@@ -33,6 +33,7 @@ import sqlite.internal.contracts
 import serde
 import serde.document
 import nupp.runtime.target
+import nupp.internal.loading
 
 export sqlite.internal.contracts.{Column, Error, StorageClass}
 
@@ -118,7 +119,7 @@ local function provider(): contracts.Provider
     if target.host ~= "native" then
         error("sqlite: no implementation is available on host " .. tostring(target.host), 3)
     end
-    local loaded = _G.require(PROVIDER) as contracts.Provider
+    local loaded = loading.image(PROVIDER) as contracts.Provider
     provided = loaded
 
     return loaded

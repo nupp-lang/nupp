@@ -344,6 +344,11 @@ function M.rejectsInvalidRangesAndQueueAdapters(): nil
     ok, reason = pcall(function(): nil
         scalar:readbytes(math.huge as integer)
     end)
+    -- The cast refuses it before the reader sees a count.
+    assert(not ok and tostring(reason):find("number has no integer representation", 1, true) ~= nil)
+    ok, reason = pcall(function(): nil
+        scalar:readbytes(-1)
+    end)
     assert(not ok and tostring(reason):find("must be a non-negative integer", 1, true) ~= nil)
 end
 

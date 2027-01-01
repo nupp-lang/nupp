@@ -36,11 +36,11 @@ end
 --- Every lint, in the order `nupp lints` reports them.
 export const all = {
     Lint(
-        name = "missing-require",
+        name = "missing-import",
         code = "NUPP2120",
         category = "correctness",
         level = "error",
-        summary = "a project module is used without being required"
+        summary = "a project module is used without being imported"
     ),
     Lint(
         name = "exhaustiveness",

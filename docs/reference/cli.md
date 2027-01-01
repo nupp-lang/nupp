@@ -306,7 +306,9 @@ reuse. Nothing in it is called or computed, so reading a template runs none of
 it.
 
 `name`, `moduleName` (the name with its hyphens and underscores removed)
-and `directory` are always defined. A template may declare `name` to constrain
+and `directory` are always defined. A template with `${moduleName}` in a file's path
+refuses a project name that no `import` can spell: one that starts with a digit, or a
+reserved word. A template may declare `name` to constrain
 it, but its value comes from `--name` or the directory. Anything else is
 declared here or it cannot be used, and is supplied with `--set KEY=VALUE`.
 
@@ -978,8 +980,8 @@ result as it is found. A use's `relation` is `call`, `reference`, `local`,
           "module": "main",
           "name": "greet.greet",
           "range": {
-            "end": {"column": 18, "line": 3, "offset": 50},
-            "start": {"column": 13, "line": 3, "offset": 45}
+            "end": {"column": 18, "line": 3, "offset": 32},
+            "start": {"column": 13, "line": 3, "offset": 27}
           },
           "relation": "call",
           "text": "print(greet.greet(\"world\"))"
@@ -1038,7 +1040,7 @@ Options:
 
 `--without` names builtin libraries the target must not carry, and adds them to
 the target's own `without` list. A program that reaches one fails with
-`NUPP0006`, naming the requires that reach it. See
+`NUPP0006`, naming each step that reaches it. See
 [builtin libraries](../learn/projects/builtins.md#stripping-a-builtin).
 
 #### Output directories
@@ -1273,7 +1275,7 @@ exhaustiveness                  correctness  warning  a dispatch leaves members 
 exit-suffix-binding             suspicious   warning  a binding list takes more than one value from an exit suffix
 false-default                   correctness  error    an or selection that replaces an explicit false along with nil
 inline-module-path              style        warning  a project module reached by its full path instead of an import
-missing-require                 correctness  error    a project module is used without being required
+missing-import                  correctness  error    a project module is used without being imported
 one-growable-arena              suspicious   warning  a function opens more than one growable arena
 positional-record-construction  style        warning  a record built by field order rather than by naming its fields
 prefer-comptime                 performance  off      a closed no-input function repeats work that comptime can erase

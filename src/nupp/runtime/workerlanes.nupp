@@ -25,6 +25,7 @@ import nupp.runtime.storage
 import nupp.internal.metatable
 import nupp.runtime.coderecipe
 import nupp.runtime.luaload
+import nupp.internal.loading
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.workerentry"
@@ -101,7 +102,7 @@ export type Outcome = {
 -- durable hook. A packaged module can instead be required in the worker.
 local function snapshotProvider(): any
     local name = "nupp.vm.snapshot"
-    return _G.require(name)
+    return loading.image(name)
 end
 
 --- The request that calls member `member` of module `moduleName` with
@@ -341,7 +342,7 @@ local function resolved(moduleName: string, member: string): any
     if coderecipe.sources[moduleName] ~= nil then
         loaded = luaload.functions.require(moduleName)
     else
-        loaded = _G.require(moduleName)
+        loaded = loading.image(moduleName)
     end
     local outline = outlines[outlineKey(moduleName, member)]
     if outline ~= nil then

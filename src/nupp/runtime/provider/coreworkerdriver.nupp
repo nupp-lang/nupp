@@ -22,6 +22,7 @@ import nupp.runtime.workerlanes
 import nupp.runtime.provider.corechannels
 import nupp.runtime.provider.corewakes
 import nupp.runtime.rawcoroutine
+import nupp.internal.loading
 
 -- How many instructions one slice runs before the driver looks for a
 -- command.
@@ -41,7 +42,7 @@ const SETTLE_STEP = 16
 local function snapshots(): any
     local name = "nupp.vm.snapshot"
 
-    return _G.require(name)
+    return loading.image(name)
 end
 
 -- The recording of the entry, from the first capture of its changes on.

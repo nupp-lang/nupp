@@ -10,11 +10,13 @@ answerable, and testable, without a checker.
 import nupp.compiler.types.relations
 import nupp.compiler.types
 
--- `relations` reaches `generics`, which reaches this file, so the require graph loops
--- and a whole-project check hands this edge back untyped. The cast restates the one
--- signature taken from it, which `nupp.compiler.types.relations` declares in those
--- words.
-local isA = (relations as {isA: function(a: types.Type, b: types.Type): (boolean, string?)}).isA
+-- `relations` imports `generics`, which imports this file, so this file can run before
+-- `relations` has made its `isA`: it is read at each call and never copied as the file
+-- starts. A whole-project check also hands this edge back untyped. The cast restates
+-- the one signature taken from it, in the words `nupp.compiler.types.relations` uses.
+local function isA(a: types.Type, b: types.Type): (boolean, string?)
+    return (relations as {isA: function(a: types.Type, b: types.Type): (boolean, string?)}).isA(a, b)
+end
 
 --- A type, as nupp.compiler.types builds them.
 local type Type = types.Type

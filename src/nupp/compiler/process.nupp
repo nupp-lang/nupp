@@ -1,6 +1,7 @@
 import io.internal.process.types
 import assert
 import io.internal.process.{Process}
+import nupp.internal.loading
 
 --[[
 Running a subprocess, given its argument vector.
@@ -17,7 +18,7 @@ local type ProcessHost = {spawn: function({string}, types.Options): (affine(Proc
 -- its ownership contract when loading it on demand.
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically io.internal.process"
-local loadProcess: function(string): ProcessHost = require
+local loadProcess: function(string): ProcessHost = loading.program
 
 --- Where launching a child reads the environment. A test standing in an environment
 --- replaces `getenv` here: the core calls `os.getenv` itself wherever a module names

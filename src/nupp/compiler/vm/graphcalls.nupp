@@ -1,22 +1,20 @@
-local preludeContracts = require("nupp.compiler.preludecontracts")
+import nupp.compiler.vm.corelibrary
+import nupp.compiler.analysis
+import nupp.compiler.escapeeffects
+import nupp.compiler.scalarintrinsics
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.membermodule
+import nupp.compiler.vm.graphsignatures
+import nupp.compiler.vm.graphnative
+import nupp.compiler.preludecontracts
+import nupp.internal.metatable
 
 --- Calls in the graph: the checked signature and effects contract each
 --- invoke keeps, and which calls are the core's library calls.
-local corelibrary = require("nupp.compiler.vm.corelibrary")
-
-local analysis = require("nupp.compiler.analysis")
-local escapeeffects = require("nupp.compiler.escapeeffects")
-
-local scalarintrinsics = require("nupp.compiler.scalarintrinsics")
-local lexer = require("nupp.compiler.syntax.lexer")
-local cst = require("nupp.compiler.syntax.cst")
-local membermodule = require("nupp.compiler.syntax.membermodule")
 
 local RAW_COROUTINE_MODULE = "nupp.runtime.rawcoroutine"
 
-local graphsignatures = require("nupp.compiler.vm.graphsignatures")
-local graphnative = require("nupp.compiler.vm.graphnative")
-local metatables = require("nupp.internal.metatable")
 local dense = graphsignatures.dense
 local nativeContract = graphnative.nativeContract
 
@@ -405,11 +403,11 @@ export const validatesignature = invokeSignature
 
 -- The signatures calls through `any` values are checked against, one per
 -- call so a contract's identity check finds it.
-local anySignatures: {[any]: any} = metatables.weak("k")
+local anySignatures: {[any]: any} = metatable.weak("k")
 
 -- A dynamic method call's signature: the receiver and its arguments in, as
 -- many values out as it keeps, all `any`.
-local methodsignatures: {[any]: any} = metatables.weak("k")
+local methodsignatures: {[any]: any} = metatable.weak("k")
 
 -- Scalar markers describe checked types, not an immutable public callee.
 -- Implemented families pass through the ordinary function-value contract.
@@ -956,7 +954,7 @@ end
 -- Whether `node` is a name the prelude declares (Lua's globals).
 export function preludeName(node: any): boolean
     local definition = node and node.kind == "name" and node.token and node.token.definition
-    return preludeContracts.runtimeBinding(definition)
+    return preludecontracts.runtimeBinding(definition)
 end
 
 -- The library functions `nupp.runtime.libraryvalues` carries, which a name

@@ -2,11 +2,22 @@
 The modules a Lua chunk requires, read from its syntax.
 
 A build carries Lua runtime modules beside the Nupp it checks, and what one of
-them needs is whatever it names in `require`, `_G.require` or `pcall(require, ...)`
-with a literal string.
+them needs is whatever it names in `require`, `_G.require`, `pcall(require, ...)`, or
+`nupp.internal.loading`'s `image` and `program`, with a literal string.
 ]]
 import nupp.compiler.syntax.lexer
 import nupp.compiler.syntax.parser
+
+-- Whether `node` is `loading.image` or `loading.program`.
+local function isNamedLoad(node: any): boolean
+    return node.kind == "dotIndex"
+        and node.obj ~= nil
+        and node.obj.kind == "name"
+        and node.obj.token ~= nil
+        and node.obj.token.text == "loading"
+        and node.name ~= nil
+        and (node.name.text == "image" or node.name.text == "program")
+end
 
 --- Every module `code` requires by a literal name, sorted.
 export function modules(code: string): {string}
@@ -27,14 +38,16 @@ export function modules(code: string): {string}
                 and callee.obj.token.text == "_G"
                 and callee.name
                 and callee.name.text == "require"
+                or isNamedLoad(callee)
             local argument = node.args.exprs and node.args.exprs[1]
             if callee.kind == "name"
                 and callee.token
                 and callee.token.text == "pcall"
                 and argument
-                and argument.kind == "name"
-                and argument.token
-                and argument.token.text == "require"
+                and (
+                    argument.kind == "name" and argument.token and argument.token.text == "require"
+                    or isNamedLoad(argument)
+                )
             then
                 direct = true
                 argument = node.args.exprs[2]

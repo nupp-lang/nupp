@@ -1,12 +1,18 @@
 @!internal
 import nupp.io.http.contracts
 import nupp.runtime.target
+import nupp.internal.loading
+
+const _LOADED_REQUIRES = [[
+@requires-dynamically nupp.runtime.provider.nativehttp
+@requires-dynamically nupp.runtime.browser.http
+]]
 
 local implementation: contracts.Provider = do
     if target.host == "native" then
-        yield _G.require("nupp.runtime.provider.nativehttp") as contracts.Provider
+        yield loading.image("nupp.runtime.provider.nativehttp") as contracts.Provider
     end
-    yield _G.require("nupp.runtime.browser.http") as contracts.Provider
+    yield loading.image("nupp.runtime.browser.http") as contracts.Provider
 end
 
 return implementation

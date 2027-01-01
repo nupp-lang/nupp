@@ -11,6 +11,7 @@ import nupp.runtime.files
 import nupp.runtime.luaload
 import nupp.compiler.diagnostic
 import nupp.runtime.coderecipe
+import nupp.internal.loading
 
 -- `diagnostics` is what this file calls the lists it is handed.
 const diagnosticsMod = require("nupp.compiler.diagnostics")
@@ -93,7 +94,7 @@ local service: any = nil
 
 local function compilerService(): any
     if service == nil then
-        local loader: any = require
+        local loader: any = loading.program
         local found, carried = pcall(loader, COMPILER)
         service = found and carried or false
     end

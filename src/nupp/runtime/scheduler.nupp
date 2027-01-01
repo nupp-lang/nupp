@@ -38,6 +38,7 @@ import nupp.runtime.provider.nativetime
 import nupp.suspension.internal
 import nupp.suspension.host
 import nupp.runtime.schedulerinspection
+import nupp.internal.loading
 
 -- The provider worker tasks run on, which a scope loads by name when it
 -- first starts one: a program that calls `work` carries it
@@ -1095,7 +1096,7 @@ local workerProvider: any = nil
 
 local function workersProvider(): any
     if workerProvider == nil then
-        workerProvider = _G.require(WORKER_PROVIDER)
+        workerProvider = loading.image(WORKER_PROVIDER)
     end
 
     return workerProvider

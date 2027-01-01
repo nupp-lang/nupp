@@ -8,9 +8,10 @@ one insertion carrying every new declaration, and one replacement per path. None
 of it reads the checker's scopes, only the checked tree's annotations and tokens,
 so the edits compose with any other fix that does not touch the same bytes.
 
-A fresh binding must not capture a name the file already uses anywhere, `require`
-must still be the builtin where the import lands, and an existing top-level module
-binding is reused only where it already holds the module at every use.
+An import binds the last name of its path, or the types in its braces, and has no
+other name to give. So a path whose name the file already uses anywhere is left as
+written, and an existing top-level module binding is reused only where it already
+holds the module at every use.
 ]]
 import nupp.compiler.syntax.cst
 import nupp.compiler.syntax.lexer
@@ -72,19 +73,14 @@ local function moduleStatement(view: View, root: any): any
     return nil
 end
 
---- `const {type Name as Alias} = require("module")`, or a value selection.
-export function typeImport(moduleName: string, member: string, alias: string, runtime: boolean?): string
-    local selection = (runtime and "" or "type ") .. member
-    if alias ~= member then
-        selection = selection .. " as " .. alias
-    end
-
-    return "const {" .. selection .. "} = require(" .. string.format("%q", moduleName) .. ")"
+--- `import a.b.{T, U}`, which binds those types of the module and loads nothing.
+export function typeImport(moduleName: string, members: {string}): string
+    return "import " .. moduleName .. ".{" .. table.concat(members, ", ") .. "}"
 end
 
---- `require("module")`, the call that binds a module.
-export function requireCall(moduleName: string): string
-    return "require(" .. string.format("%q", moduleName) .. ")"
+--- `import a.b.c`, which binds the module as `c`.
+local function moduleImport(moduleName: string): string
+    return "import " .. moduleName
 end
 
 --- The names a fresh import must not take: every bare name written in the file
@@ -125,23 +121,6 @@ local function occupiedNames(view: View, tokens: {any}, root: any, env: any, use
     return occupied
 end
 
---- Whether the file assigns the global `require`. A local declared later is fine;
---- an assignment to the global could change what the import calls.
-local function assignsRequire(view: View, root: any): boolean
-    local found = false
-    walk(view, root, function(node: any): nil
-        if syntaxfields.AssignStmt.is(view, node) then
-            for _, lhs in ipairs(syntaxfields.AssignStmt.targets(view, node) or {}) do
-                if syntaxfields.NameExpr.is(view, lhs) and syntaxfields.NameExpr.token(view, lhs).text == "require" then
-                    found = true
-                end
-            end
-        end
-    end)
-
-    return found
-end
-
 --- The top-level module bindings a path may reuse, by module: initialized before
 --- every use, never assigned, and the only definition of their name.
 local function reusableBindings(
@@ -177,6 +156,17 @@ local function reusableBindings(
     end)
     for _, block in ipairs(syntaxfields.Chunk.blocks(view, root) or {}) do
         for _, stat in ipairs(syntaxfields.Block.stats(view, block) or {}) do
+            -- An import already holds its module under its last name.
+            if stat.importTok and not stat.pattern and not stat.importRefused and stat.importPath and stat.names then
+                local bound = stat.names[1]
+                local parts: {string} = {}
+                for index, part in ipairs(stat.importPath) do
+                    parts[index] = part.text
+                end
+                if bound and not bound.missing then
+                    existing[table.concat(parts, ".")] = bound.text
+                end
+            end
             local isLocal = syntaxfields.LocalStmt.is(view, stat)
             local exprs = isLocal and syntaxfields.LocalStmt.exprs(view, stat) or nil
             local names = isLocal and syntaxfields.LocalStmt.names(view, stat) or {}
@@ -321,7 +311,8 @@ export function insertion(view: View, root: any, source: string, tokens: {any}, 
 end
 
 --- Plans the imports `uses` need, sorted by offset. Fills each use's `text`, and its
---- `declaration` when a new import introduced its binding.
+--- `declaration` when a new import introduced its binding. A use no import can name
+--- is taken out of `uses`.
 ---
 --- @param source the file as written
 --- @param tokens its tokens, with the checker's definitions on them
@@ -339,22 +330,14 @@ export function plan(
     uses: {Use},
     shadowedRequire: boolean
 ): Plan?
-    if assignsRequire(view, root) then
-        return nil
-    end
     local occupied = occupiedNames(view, tokens, root, env, uses)
 
-    local function allocate(preferred: string): string
-        local base = preferred:gsub("[^%w_]", "_")
-        local lexed = lexer.lex(base)
-        if not lexed[1] or lexed[1].kind ~= "name" then
-            base = base .. "Module"
-        end
-        local name = base
-        local suffix = 2
-        while occupied[name] do
-            name = base .. tostring(suffix)
-            suffix = suffix + 1
+    -- The name an import would bind, or nil where the file uses it for something else
+    -- or it is not a name at all.
+    local function claim(name: string): string?
+        local lexed = lexer.lex(name)
+        if occupied[name] or not lexed[1] or lexed[1].kind ~= "name" or lexed[1].text ~= name then
+            return nil
         end
         occupied[name] = true
 
@@ -362,41 +345,83 @@ export function plan(
     end
 
     local existing = reusableBindings(view, tokens, root, uses, shadowedRequire)
-    local runtimeMembers, typeMembers = {}, {}
+    -- By module, or by module and type: the name a use is written with, or false
+    -- where no import can give it one.
+    local bindings: {[string]: string | boolean} = {}
+    local moduleImports: {string} = {}
+    local introduced: {[string]: boolean} = {}
+    local typeModules: {string} = {}
+    local typeMembers: {[string]: {string}} = {}
+    local planned: {Use} = {}
     for _, use in ipairs(uses) do
-        if use.runtime then
-            runtimeMembers[(use.moduleName as string) .. ":" .. (use.member as string)] = true
-        elseif use.member then
-            typeMembers[(use.moduleName as string) .. ":" .. (use.member as string)] = true
+        if use.text then
+            planned[#planned + 1] = use
+        else
+            local moduleName = use.moduleName as string
+            if use.member and not use.runtime then
+                local key = moduleName .. ":" .. use.member
+                if bindings[key] == nil then
+                    local name = claim(use.member)
+                    bindings[key] = name or false
+                    if name then
+                        local members = typeMembers[moduleName]
+                        if not members then
+                            members = {}
+                            typeMembers[moduleName] = members
+                            typeModules[#typeModules + 1] = moduleName
+                        end
+                        members[#members + 1] = name
+                    end
+                end
+                if bindings[key] then
+                    use.text = bindings[key] as string
+                    planned[#planned + 1] = use
+                end
+            else
+                -- A module, or a value of it, which only the module's own name reaches:
+                -- an import's braces hold types.
+                if bindings[moduleName] == nil then
+                    local held = existing[moduleName]
+                    if held then
+                        bindings[moduleName] = held
+                    else
+                        local name = claim(moduleName:match("([^.]+)$") or moduleName)
+                        bindings[moduleName] = name or false
+                        if name then
+                            moduleImports[#moduleImports + 1] = moduleImport(moduleName)
+                            introduced[moduleName] = true
+                        end
+                    end
+                end
+                if bindings[moduleName] then
+                    use.text = (bindings[moduleName] as string) .. (use.member and "." .. use.member or "")
+                    if introduced[moduleName] then
+                        use.declaration = moduleImport(moduleName)
+                    end
+                    planned[#planned + 1] = use
+                end
+            end
         end
     end
-    local bindings, introduced, declarations = {}, {}, {}
-    for _, use in ipairs(uses) do
-        if not use.text then
-            local moduleName = use.moduleName as string
-            local key = moduleName .. (use.member and ":" .. use.member or "")
-            if not bindings[key] and not use.member and existing[moduleName] then
-                bindings[key] = existing[moduleName]
+    if #planned == 0 then
+        return nil
+    end
+    local declarations: {string} = moduleImports
+    for _, moduleName in ipairs(typeModules) do
+        local line = typeImport(moduleName, typeMembers[moduleName] or {})
+        declarations[#declarations + 1] = line
+        for _, use in ipairs(planned) do
+            if use.moduleName == moduleName and use.member and not use.runtime then
+                use.declaration = line
             end
-            if not bindings[key] then
-                local preferred = use.member or moduleName:match("([^.]+)$") or moduleName
-                local alias = allocate(preferred)
-                bindings[key] = alias
-                local declaration
-                if use.member then
-                    declaration = typeImport(moduleName, use.member, alias, runtimeMembers[key])
-                else
-                    declaration = "const " .. alias .. " = " .. requireCall(moduleName)
-                end
-                declarations[#declarations + 1] = declaration
-                introduced[key] = declaration
-                if use.member and runtimeMembers[key] and typeMembers[key] then
-                    declarations[#declarations + 1] = typeImport(moduleName, use.member, alias)
-                end
-            end
-            use.text = bindings[key]
-            use.declaration = introduced[key]
         end
+    end
+    -- What no import could name is left as written, and is not reported.
+    for index = #uses, 1, -1 do
+        uses[index] = nil
+    end
+    for index, use in ipairs(planned) do
+        uses[index] = use
     end
 
     local edits: {any} = {}
