@@ -15,6 +15,7 @@ import compiler.edit.sourcegraph
 import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.branchcases
+import tests.compiler.ir.registercases
 
 const ROOT = "compiler.edit.branches"
 const ENTRY = "driver.transfer"
@@ -85,6 +86,18 @@ local function boundaries(path: string, r: session.Revision, files: modules.Sour
     check("indexed", 0, -1)
     run("_offsets")
 
+    for i, case in ipairs(registercases.cases()) do
+        local name = registercases.ROOT .. "." .. case.name
+        probes[#probes + 1] = result(name, case.x, case.y, #case.bytes_)
+        expected ..= report(case.bytes_)
+        if #probes == 2 then
+            run("_register_" .. tostring(i))
+        end
+    end
+    if #probes > 0 then
+        run("_register_last")
+    end
+
     for i, case in ipairs(branchcases.cases()) do
         local name = branchcases.ROOT .. "." .. case.name
         local site = check(case.name, case.distance, case.field, case.instruction)
@@ -107,8 +120,10 @@ local function build(target: native.Target): nil
     local path = ".nupp/selfhost_" .. target
     local files = realmodules.capture(branchcases.ROOT)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"
-    files["compiler.edit.armfields"] = realmodules.read("compiler.edit.armfields")
-    files.driver = "import compiler.edit.armfields\nimport compiler.edit.branchbytes\nimport compiler.edit.branches\nconst encode = branches."
+    for module, text in pairs(realmodules.capture(registercases.ROOT)) do
+        files[module] = text
+    end
+    files.driver = "import compiler.edit.registerbytes\nimport compiler.edit.armfields\nimport compiler.edit.branchbytes\nimport compiler.edit.branches\nconst encode = branches."
         .. encoder
         .. "\nexport function transfer(d: i64, link: i64): i64 return encode(d, link) end"
     local w = workspace.open("driver", target, 1)

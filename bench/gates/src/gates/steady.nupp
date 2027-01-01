@@ -23,7 +23,7 @@ so noise that PELT splits off does not read as a change.
 local PENALTY_FACTOR = 15.0
 
 --- The shortest segment PELT may cut. Two points are needed for a variance.
-local MIN_SEGMENT: integer = 2
+local MIN_SEGMENT: i64 = 2
 
 --- A final segment shorter than this share of the series is not steady. Barrett
 --- et al. used the last 500 of 2,000 iterations.
@@ -40,12 +40,12 @@ local VARIANCE_FLOOR_FRACTION = 1.0e-12
 --- A run of iterations at one level.
 export record Segment
     --- The first and last iteration in the segment, counting from one.
-    first: integer
+    first: i64
 
-    last: integer
+    last: i64
 
     --- The mean iteration time in the segment.
-    mean: number
+    mean: f64
 end
 
 --- What one process's series settled to.
@@ -54,132 +54,129 @@ export record Classification
     kind: string
 
     --- The levels the series moved through, in order, after merging.
-    segments: {Segment}
+    segments: Array<Segment>
 
     --- The process's steady time: the mean of its final segment, or the
     --- median of its last tenth when it has no steady state.
-    steady: number
+    steady: f64
 end
 
-local function median(values: {number}): number
-    local copy: {number} = {}
-    for index = 1, #values do
-        copy[index] = values[index]
-    end
-    table.sort(copy)
+local function median(values: Array<f64>): f64
+    local copy = values:slice(0, #values)
+    copy:sort()
     local count = #copy
     local middle = count // 2
     if count % 2 == 1 then
-        return copy[middle + 1]
+        return copy[middle]
     end
 
-    return (copy[middle] + copy[middle + 1]) / 2.0
+    return (copy[middle - 1] + copy[middle]) / 2.0
 end
 
---- Prefix sums of values and squares: index `k + 1` holds the first `k`.
-local function prefixes(series: {number}): ({number}, {number})
-    local sums: {number} = {0.0}
-    local squares: {number} = {0.0}
-    for index = 1, #series do
+--- Prefix sums of values and squares: index `k` holds the first `k`.
+local function prefixes(series: Array<f64>): (Array<f64>, Array<f64>)
+    local sums: Array<f64> = {0.0}
+    local squares: Array<f64> = {0.0}
+    for index = 0, #series - 1 do
         local value = series[index]
-        sums[index + 1] = sums[index] + value
-        squares[index + 1] = squares[index] + value * value
+        sums:push(sums[index] + value)
+        squares:push(squares[index] + value * value)
     end
 
     return sums, squares
 end
 
 --- The cost of iterations `from + 1` through `to` as one segment.
-local function cost(sums: {number}, squares: {number}, from: integer, to: integer, floor: number): number
+local function cost(sums: Array<f64>, squares: Array<f64>, from: i64, to: i64, floor: f64): f64
     local count = to - from
-    local mean = (sums[to + 1] - sums[from + 1]) / count
-    local variance = (squares[to + 1] - squares[from + 1]) / count - mean * mean
+    local mean = (sums[to] - sums[from]) / f64(count)
+    local variance = (squares[to] - squares[from]) / f64(count) - mean * mean
     if variance < floor then
         variance = floor
     end
 
-    return count * math.log(variance)
+    return f64(count) * math.log(variance)
 end
 
 --- PELT's changepoints: the last iteration of each segment but the final one.
-local function changepoints(series: {number}, sums: {number}, squares: {number}): {integer}
+local function changepoints(series: Array<f64>, sums: Array<f64>, squares: Array<f64>): Array<i64>
     local count = #series
-    local level = sums[count + 1] / count
+    local level = sums[count] / f64(count)
     local floor = VARIANCE_FLOOR_FRACTION * level * level
     if floor <= 0.0 then
         floor = VARIANCE_FLOOR_FRACTION
     end
 
     local penalty = PENALTY_FACTOR * math.log(count)
-    local best: {number} = {-penalty}
-    local previous: {integer} = {0}
-    local candidates: {integer} = {0}
+    local best: Array<f64> = {-penalty}
+    local previous: Array<i64> = {0}
+    local candidates: Array<i64> = {0}
     for stop = 1, count do
         local value = math.huge
-        local from: integer = 0
-        for _, start in ipairs(candidates) do
+        local from: i64 = 0
+        for _, start in candidates do
             if stop - start >= MIN_SEGMENT then
-                local total = best[start + 1] + cost(sums, squares, start, stop, floor) + penalty
+                local total = best[start] + cost(sums, squares, start, stop, floor) + penalty
                 if total < value then
                     value = total
                     from = start
                 end
             end
         end
-        best[stop + 1] = value
-        previous[stop + 1] = from
+        best:push(value)
+        previous:push(from)
 
         -- A start that cannot beat the best end here cannot beat it later.
-        local kept: {integer} = {}
-        for _, start in ipairs(candidates) do
-            if stop - start < MIN_SEGMENT or best[start + 1] + cost(sums, squares, start, stop, floor) <= value then
-                kept[#kept + 1] = start
+        local kept: Array<i64> = {}
+        for _, start in candidates do
+            if stop - start < MIN_SEGMENT or best[start] + cost(sums, squares, start, stop, floor) <= value then
+                kept:push(start)
             end
         end
         if value < math.huge then
-            kept[#kept + 1] = stop
+            kept:push(stop)
         end
         candidates = kept
     end
 
-    local reversed: {integer} = {}
-    local stop = previous[count + 1]
+    local reversed: Array<i64> = {}
+    local stop = previous[count]
     while stop > 0 do
-        reversed[#reversed + 1] = stop
-        stop = previous[stop + 1]
+        reversed:push(stop)
+        stop = previous[stop]
     end
-    local points: {integer} = {}
-    for index = #reversed, 1, -1 do
-        points[#points + 1] = reversed[index]
+    local points: Array<i64> = {}
+    for index = #reversed - 1, 0, -1 do
+        points:push(reversed[index])
     end
 
     return points
 end
 
-local function equivalent(a: number, b: number): boolean
+local function equivalent(a: f64, b: f64): boolean
     local smaller = math.min(a, b)
 
     return math.abs(a - b) <= EQUIVALENT_FRACTION * smaller
 end
 
 --- The segments between changepoints, with equivalent neighbours merged.
-local function segments(series: {number}, sums: {number}, points: {integer}): {Segment}
-    local merged: {Segment} = {}
-    local start: integer = 0
-    local bounds: {integer} = {}
-    for _, point in ipairs(points) do
-        bounds[#bounds + 1] = point
+local function segments(series: Array<f64>, sums: Array<f64>, points: Array<i64>): Array<Segment>
+    local merged: Array<Segment> = {}
+    local start: i64 = 0
+    local bounds: Array<i64> = {}
+    for _, point in points do
+        bounds:push(point)
     end
-    bounds[#bounds + 1] = #series
-    for _, stop in ipairs(bounds) do
-        local mean = (sums[stop + 1] - sums[start + 1]) / (stop - start)
-        local last = merged[#merged]
+    bounds:push(#series)
+    for _, stop in bounds do
+        local mean = (sums[stop] - sums[start]) / f64((stop - start))
+        local last = #merged > 0 and merged[#merged - 1] or nil
         if last ~= nil and equivalent(last.mean, mean) then
             local first = last.first
-            last.mean = (sums[stop + 1] - sums[first]) / (stop - first + 1)
+            last.mean = (sums[stop] - sums[first - 1]) / f64((stop - first + 1))
             last.last = stop
         else
-            merged[#merged + 1] = Segment(first = start + 1, last = stop, mean = mean)
+            merged:push(Segment(first = start + 1, last = stop, mean = mean))
         end
         start = stop
     end
@@ -192,7 +189,7 @@ end
 --- @param series at least four iteration times from one process
 --- @return its class, its levels and its steady time
 --- @raises string for fewer than four iterations
-export function classify(series: {number}): Classification
+export function classify(series: Array<f64>): Classification
     local count = #series
     if count < 2 * MIN_SEGMENT then
         error("gates.steady.classify needs at least " .. tostring(2 * MIN_SEGMENT) .. " iterations", 2)
@@ -200,22 +197,19 @@ export function classify(series: {number}): Classification
 
     local sums, squares = prefixes(series)
     local levels = segments(series, sums, changepoints(series, sums, squares))
-    local final = levels[#levels]
+    local final = levels[#levels - 1]
     if #levels == 1 then
         return Classification(kind = "flat", segments = levels, steady = final.mean)
     end
 
-    if final.last - final.first + 1 < STEADY_FRACTION * count then
-        local tail: {number} = {}
-        local from = count - math.max(count // 10, 1) + 1
-        for index = from, count do
-            tail[#tail + 1] = series[index]
-        end
+    if f64(final.last - final.first + 1) < STEADY_FRACTION * f64(count) then
+        local from = count - math.max(count // 10, 1)
+        local tail = series:slice(from, count)
 
         return Classification(kind = "no-steady-state", segments = levels, steady = median(tail))
     end
 
-    for index = 1, #levels - 1 do
+    for index = 0, #levels - 2 do
         local earlier = levels[index].mean
         if earlier < final.mean and not equivalent(earlier, final.mean) then
             return Classification(kind = "slowdown", segments = levels, steady = final.mean)
@@ -226,11 +220,11 @@ export function classify(series: {number}): Classification
 end
 
 --- A benchmark's time: the mean of its processes' steady times.
-export function steadyTime(processes: {Classification}): number
+export function steadyTime(processes: Array<Classification>): f64
     local total = 0.0
-    for _, process in ipairs(processes) do
+    for _, process in processes do
         total = total + process.steady
     end
 
-    return total / #processes
+    return total / f64(#processes)
 end

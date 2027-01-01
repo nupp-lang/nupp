@@ -4,9 +4,9 @@ import compiler.edit.branchlayout
 import compiler.edit.seedpad
 import compiler.edit.immediates
 import compiler.edit.packedfields
+import compiler.edit.registerbytes
 import compiler.edit.branchbytes
 import compiler.edit.decisions
-import compiler.edit.x64fields
 
 export type Target = "arm64" | "x86_64"
 export type Slots = {[string]: integer}
@@ -65,29 +65,25 @@ local function compare(target: Target, n: decisions.Node): (string, string)
     if r.parameter < 0 and compareImmediate(target, r.literal) then
         local k = r.literal
         if target == "arm64" then
-            return a .. word(0xf100001f | (k << 10) | (left << 5)), order
+            return a .. registerbytes.armCompareImmediate(left, k), order
         end
 
-        return a .. byte(0x48, 0x83, 0xf8 + left, k & 255), order
+        return a .. registerbytes.x64CompareImmediate(left, k), order
     end
     local b, right = input(target, r, 1)
     if target == "arm64" then
-        return a .. b .. word(0xeb00001f | (right << 16) | (left << 5)), order
+        return a .. b .. registerbytes.armCompare(left, right), order
     end
 
-    return a .. b .. byte(x64fields.rex(right, left), 0x39, 0xc0 | x64fields.modrm(right, left)), order
+    return a .. b .. registerbytes.x64Compare(left, right), order
 end
 
 local function textByte(target: Target, offset: integer, value: integer): string
     if target == "arm64" then
-        return word(0x39400009 | (offset << 10)) .. word(0x7100013f | (value << 10))
-    elseif offset == 0 then
-        return byte(0x80, 0x3f, value)
-    elseif offset < 128 then
-        return byte(0x80, 0x7f, offset, value)
+        return registerbytes.armTextByte(offset, value)
     end
 
-    return byte(0x80, 0xbf) .. word(offset) .. byte(value)
+    return registerbytes.x64TextByte(offset, value)
 end
 
 -- Keep each literal immediately after its RET so branch relaxation moves
@@ -124,10 +120,10 @@ local function give(target: Target, value: decisions.Input, presence: string): s
         if value.parameter < 0 then
             code = load(target, 0, value.literal)
         elseif reg ~= 0 then
-            code = word(0xaa0003e0 | (reg << 16))
+            code = registerbytes.armMove(reg, 0)
         end
     elseif reg ~= 0 then
-        code = byte(0x48, 0x89, 0xc0 + reg * 8)
+        code = registerbytes.x64Move(reg, 0)
     end
     -- The tag register may still hold the payload argument until the move above.
     if presence ~= "" then
