@@ -309,6 +309,8 @@ export function check(g: control.Graph, facts: bounds.Facts): nil
     for at, op in ipairs(b.operations) do
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
+        elseif op.kind == flow.SCAN_RANGE then
+            leaves[b.names[at]] = control.SCAN_RANGE
         elseif op.kind == flow.SCAN then
             leaves[b.names[at]] = op.y == 0 and control.OFFSET
                 or (b.operations[at + 2].kind == flow.UNPACK and control.SCAN_PAIR or control.SCAN)

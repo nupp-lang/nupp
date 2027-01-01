@@ -154,10 +154,14 @@ local function summary(
             local called = effects[name] or 0
             local synchronous = called & (FRAMED | SUSPENDS) == FRAMED
             if a.scan then
-                local signature = a.unpack and control.SCAN_PAIR or a.scanMiss and control.SCAN or control.OFFSET
+                local signature = a.args[3] and control.SCAN_RANGE
+                    or a.unpack and control.SCAN_PAIR
+                    or a.scanMiss and control.SCAN
+                    or control.OFFSET
                 if not d.byteSpan or not synchronous or known[name] ~= signature then
                     local returns = a.unpack and "(i64?, i64)" or a.scanMiss and "i64?" or "i64"
-                    tokens.reject(d.source, callee.at, "expected a (Span<u8>, i64) helper returning " .. returns)
+                    local inputs = a.args[3] and "(Span<u8>, i64, i64)" or "(Span<u8>, i64)"
+                    tokens.reject(d.source, callee.at, "expected a " .. inputs .. " helper returning " .. returns)
                 end
             elseif a.byteView then
                 if wide and not d.byteSpan or d.suspended or not synchronous or known[name] ~= control.VIEW then
@@ -241,7 +245,8 @@ local function identity(
     cache: store.Cache,
     d: source.Declaration,
     known: ir.Signatures,
-    slots: native.Slots,
+    index: Index,
+    position: integer,
     base: integer,
     target: native.Target,
     share: boolean,
@@ -283,15 +288,21 @@ local function identity(
     end
 
     local function dependency(name: string): nil
+        -- A failure identifies a declaration, independently of its size.
+        parts[#parts + 1] = tostring(position - (index.byName[name] or 0))
         parts[#parts + 1] = name
         parts[#parts + 1] = tostring(known[name])
         parts[#parts + 1] = tostring(masks[name])
         parts[#parts + 1] = tostring(effects[name])
-        parts[#parts + 1] = tostring((slots[name] or 0) - base)
+        parts[#parts + 1] = tostring((index.slots[name] or 0) - base)
     end
 
     if d.structured then
         for _, action in ipairs(d.actions) do
+            -- Array runtime entries have fixed addresses before slot zero.
+            if action.kind == "push" or action.byteCall then
+                parts[#parts + 1] = "runtime:" .. tostring(base)
+            end
             local callee = action.callee
             if callee then
                 dependency(callee.text)
@@ -312,14 +323,14 @@ local type Work = {
     job: selection.Job
 }
 
+-- Keep the start stub in slot zero. Larger bodies occupy consecutive
+-- whole slots so a patch can never overwrite the following declaration.
+export function extent(code: string): integer
+    return (#code == 0 and 1 or (#code + macho.SLOT - 1) // macho.SLOT) * macho.SLOT
+end
+
 local function accept(r: Revision, cache: store.Cache, index: integer, result: selection.Result): nil
     local entry = r.entries[index]
-    if #result.fragment.code > macho.SLOT then
-        error(
-            "native function " .. entry.name .. " exceeds the " .. tostring(macho.SLOT) .. "-byte development slot",
-            0
-        )
-    end
     entry.code = result.fragment.code
     r.optimizeMs += result.optimizeMs
     r.encodeMs += result.encodeMs
@@ -467,6 +478,7 @@ local function selectionJob(
     d: source.Declaration,
     prepared: control.Graph?,
     index: Index,
+    position: integer,
     target: native.Target,
     base: integer,
     share: boolean
@@ -477,10 +489,20 @@ local function selectionJob(
     if d.structured then
         local graph = prepared or sourcegraph.lower(d)
         local leaves = callees(d, known)
+        local distances: native.Slots = {}
         for name in pairs(leaves) do
             calls[name] = assert(slots[name])
+            distances[name] = position - assert(index.byName[name])
         end
-        job = {graph = graph, leaves = leaves, target = target, base = base, slots = calls, share = share}
+        job = {
+            graph = graph,
+            leaves = leaves,
+            distances = distances,
+            target = target,
+            base = base,
+            slots = calls,
+            share = share
+        }
     else
         local body = ir.check(d.source, d, known)
         ir.verify(body, known)
@@ -527,7 +549,8 @@ local function compileBodies(
     share: boolean,
     workers: integer?,
     checkpoint: (function(): nil)?,
-    reuse: Index?
+    reuse: Index?,
+    layout: {Entry}?
 ): Revision?
 
     local limit = limits.workers(workers or 1)
@@ -564,6 +587,7 @@ local function compileBodies(
         revision.proofs = previous.proofs
         revision.layoutChanged = false
     end
+    local nextBase = macho.SLOT
     for position, d in ipairs(declarations) do
         if checkpoint then
             checkpoint()
@@ -573,6 +597,12 @@ local function compileBodies(
         local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
         local signature = d.span and control.SPAN
             or view and control.VIEW
+            or d.byteSpan
+            and #d.parameters == 3
+            and not d.byteMask
+            and not d.optionalResult
+            and not d.pairResult
+            and control.SCAN_RANGE
             or unaryPair and control.PAIR
             or scan and d.optionalResult and (d.pairResult and control.SCAN_PAIR or control.SCAN)
             or scan and not d.pairResult and control.OFFSET
@@ -585,7 +615,9 @@ local function compileBodies(
             end
             i = slot
         end
-        local base = i * macho.SLOT
+        local base = reuse and assert(slots[d.name]) or nextBase
+        local estimate = layout and layout[i]
+        nextBase += estimate and extent(estimate.code) or macho.SLOT
         if reuse
             and (
                 index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult or d.pairResult)
@@ -620,7 +652,7 @@ local function compileBodies(
                 index.nonIntegerResults[d.name] = true
             end
         end
-        local key = identity(cache, d, known, slots, base, target, share, flags, effects, masks)
+        local key = identity(cache, d, known, index, i, base, target, share, flags, effects, masks)
         local code = cache.entries[key] or cache.lookup(key)
         local prepared: control.Graph? = nil
         local old = previous and previous.entries[i]
@@ -666,7 +698,7 @@ local function compileBodies(
             }
         end
         if code == nil then
-            local job = selectionJob(d, prepared, index, target, base, share)
+            local job = selectionJob(d, prepared, index, i, target, base, share)
             revision.checked[#revision.checked + 1] = d.name
             work[#work + 1] = {index = i, job = job}
             revision.selected[#revision.selected + 1] = d.name
@@ -704,6 +736,17 @@ local function compileBodies(
     end
     selectAll(revision, cache, work, limit, checkpoint)
     if previous ~= nil and not revision.layoutChanged then
+        for _, i in ipairs(revision.changed) do
+            if extent(revision.entries[i].code) ~= extent(previous.entries[i].code) then
+                if reuse then
+                    return nil
+                end
+                revision.layoutChanged = true
+                break
+            end
+        end
+    end
+    if previous ~= nil and not revision.layoutChanged then
         local patch: {integer} = {}
         for _, i in ipairs(revision.changed) do
             if revision.entries[i].code ~= previous.entries[i].code then
@@ -725,7 +768,35 @@ export function compileDeclarations(
     workers: integer?,
     checkpoint: (function(): nil)?
 ): Revision
-    return assert(compileBodies(declarations, target, cache, previous, share, workers, checkpoint, nil))
+    -- External branches have fixed widths. Logical call distances in
+    -- failure sites do not depend on byte addresses. One correction can
+    -- therefore place every body, even when several grew together.
+    local function place(layout: {Entry}?): Revision
+        return assert(compileBodies(declarations, target, cache, previous, share, workers, checkpoint, nil, layout))
+    end
+
+    local estimate = previous and previous.entries
+    local initial = place(estimate)
+    for i, entry in ipairs(initial.entries) do
+        local old = estimate and estimate[i]
+        if extent(entry.code) ~= (old and extent(old.code) or macho.SLOT) then
+            local final = place(initial.entries)
+            for j, placed in ipairs(final.entries) do
+                assert(#placed.code == #initial.entries[j].code, "relocation changed fragment length")
+            end
+            final.optimizeMs += initial.optimizeMs
+            final.encodeMs += initial.encodeMs
+            final.keyCount = #declarations * 2
+            final.tasks = (initial.tasks or 0) + (final.tasks or 0)
+            for _, name in ipairs(initial.selected) do
+                final.selected[#final.selected + 1] = name
+                final.checked[#final.checked + 1] = name
+            end
+            return final
+        end
+    end
+
+    return initial
 end
 
 -- The module binder has verified stable imports, order, names and
@@ -741,7 +812,7 @@ export function reselect(
         return nil
     end
 
-    return compileBodies(declarations, previous.target, cache, previous, true, workers, checkpoint, previous.index)
+    return compileBodies(declarations, previous.target, cache, previous, true, workers, checkpoint, previous.index, nil)
 end
 
 -- An earlier edit can move a failure site without changing its key.

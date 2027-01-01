@@ -10,6 +10,7 @@ import compiler.edit.native
 
 export const A: integer = -1
 export const B: integer = -2
+export const RANGE_OFFSET: integer = 128
 export type Instruction = {
     kind: integer,
     x: integer,
@@ -37,7 +38,11 @@ export function scalarCall(kind: integer): boolean
 end
 
 export function arrayCall(kind: integer): boolean
-    return kind == flow.BORROW or kind == flow.VIEW or kind == flow.BYTE_CALL or kind == flow.SCAN
+    return kind == flow.BORROW
+        or kind == flow.VIEW
+        or kind == flow.BYTE_CALL
+        or kind == flow.SCAN
+        or kind == flow.SCAN_RANGE
 end
 
 export function frameRead(kind: integer): boolean
@@ -122,7 +127,9 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if k == flow.SCAN then
+                    if k == flow.SCAN_RANGE then
+                        ins.x, ins.y = op.y, 1
+                    elseif k == flow.SCAN then
                         -- The IR uses y as a result tag. Both calls consume
                         -- the length in SSA value 1, even on a direct return.
                         assert(op.y == 0 or op.y == 1)
@@ -164,6 +171,24 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     live = live | (1 << ins.y)
                 end
                 reverse[#reverse + 1] = ins
+                if k == flow.SCAN_RANGE then
+                    -- Stage the first scalar in x3/rcx, outside the allocator.
+                    -- The call then consumes the second scalar and span length.
+                    reverse[
+                        #reverse + 1
+                    ] = {
+                        kind = RANGE_OFFSET,
+                        x = op.x,
+                        y = -1,
+                        result = -1,
+                        name = "",
+                        owner = 0,
+                        site = 0,
+                        edge = 0,
+                        after = live
+                    }
+                    live = live | (1 << op.x)
+                end
             end
         end
         local code: {Instruction} = {}
@@ -213,6 +238,10 @@ export function listing(f: Function): string
                 s ..= "getfield " .. x .. ", #" .. tostring(ins.field)
             elseif ins.kind == flow.SETFIELD then
                 s = "setfield " .. x .. ", #" .. tostring(ins.field) .. ", " .. y
+            elseif ins.kind == RANGE_OFFSET then
+                s = "range.offset " .. x
+            elseif ins.kind == flow.SCAN_RANGE then
+                s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN then
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"

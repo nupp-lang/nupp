@@ -70,16 +70,36 @@ local function probeIndex(r: session.Revision): ({[string]: integer}, boolean)
     return byName, growth
 end
 
+local function revisionSlots(r: session.Revision): native.Slots
+    local index = r.index
+    if index then
+        return index.slots
+    end
+
+    local slots: native.Slots = {}
+    local base: integer = macho.SLOT
+    for _, entry in ipairs(r.entries) do
+        slots[entry.name] = base
+        base += session.extent(entry.code)
+    end
+
+    return slots
+end
+
 local function cold(
     r: session.Revision,
     probes: {macho.Probe},
     path: string,
     growth: boolean
 ): (integer, integer, integer)
-    local slots: native.Slots, fragments: {string} = {}, {}
+    local slots = revisionSlots(r)
+    local fragments: {string} = {}
+    local written: integer = 0
     for i, entry in ipairs(r.entries) do
-        slots[entry.name] = i * macho.SLOT
-        fragments[i] = binary.pad(entry.code, macho.SLOT)
+        assert(slots[entry.name] == macho.SLOT + written, "inconsistent fragment address")
+        local extent = session.extent(entry.code)
+        fragments[i] = binary.pad(entry.code, extent)
+        written += extent
     end
     local object = macho.object(r.target, slots, probes, fragments, growth)
     publish(path .. ".o", object)
@@ -96,17 +116,21 @@ local function cold(
     local first = assert(text:find(table.concat(fragments), 1, true))
     assert(first > macho.SLOT)
 
-    return first - 1 - macho.SLOT, #fragments * macho.SLOT, #text
+    return first - 1 - macho.SLOT, written, #text
 end
 
 local function patch(r: session.Revision, base: Executable, path: string, costs: Costs): (integer, string?)
     local changes: {adhoc.Range} = {}
     local written: integer = 0
+    local slots, previousSlots = revisionSlots(r), revisionSlots(base.revision)
     for _, i in ipairs(r.changed) do
-        local bytes_ = r.entries[i].code
-        local extent = math.max(#base.revision.entries[i].code, #bytes_)
-        changes[#changes + 1] = {at = base.start + i * macho.SLOT, data = binary.pad(bytes_, extent)}
-        written += extent
+        local entry, previous = r.entries[i], base.revision.entries[i]
+        local address = assert(slots[entry.name])
+        assert(previous.name == entry.name and previousSlots[entry.name] == address, "fragment moved without relink")
+        assert(session.extent(entry.code) == session.extent(previous.code), "fragment resized without relink")
+        local count = math.max(#previous.code, #entry.code)
+        changes[#changes + 1] = {at = base.start + address, data = binary.pad(entry.code, count)}
+        written += count
     end
     table.sort(changes, function(a: adhoc.Range, b: adhoc.Range): boolean
         return a.at < b.at

@@ -257,6 +257,69 @@ local function nodekey(target: native.Target): nil
     workspace.close(work)
 end
 
+local function replay(target: native.Target): nil
+    local sources = realmodules.capture("compiler.edit.literaloffset")
+    sources.replay = [[import compiler.edit.literaloffset
+
+export function locate(text: Span<u8>, start: i64, offset: i64): i64
+    local at = literaloffset.invalidSource(text, start, offset)
+    return at
+end]]
+    local work = workspace.open("replay", target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function locate(input: string, start: integer, offset: integer, at: integer): nil
+        probes[
+            #probes + 1
+        ] = {
+            name = "replay.locate",
+            x = 0,
+            y = 0,
+            z = start,
+            w = offset,
+            byteSpan = input,
+            mode = "finish",
+            report = true
+        }
+        expected ..= record(at, task.DONE, 0)
+    end
+
+    locate([[xxa\255]], 2, 1, 3)
+    locate([[x\z  \xff]], 1, 0, 5)
+    locate([[x\u{1f30d}a\255]], 1, 5, 11)
+    locate("xx\\q", 2, 0, -1)
+    run(link.update(".nupp/replay_" .. target, revision, probes, nil), expected)
+    workspace.close(work)
+end
+
+local function lexemes(target: native.Target): nil
+    local root = "compiler.edit.lexeme"
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(root)))
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function token(name: string, text: string, start: integer, result: integer): nil
+        probes[
+            #probes + 1
+        ] = {name = root .. "." .. name, x = 0, y = 0, z = start, byteSpan = text, mode = "finish", report = true}
+        expected ..= record(result, task.DONE, 0)
+    end
+
+    token("triviaEnd", " --[[x]] --\n_y", 0, 12)
+    token("triviaEnd", " --[[x]", 0, -2)
+    token("tokenEnd", "x0XA_t!", 1, 6)
+    token("tokenEnd", "x>>=", 1, 3)
+    run(link.update(".nupp/lexemes_" .. target, revision, probes, nil), expected)
+    workspace.close(work)
+end
+
+lexemes("arm64")
+lexemes("x86_64")
+replay("arm64")
+replay("x86_64")
 validate("arm64")
 validate("x86_64")
 production("arm64")

@@ -544,7 +544,7 @@ export function read(path: string): string
     assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
     local text = link.read("src/" .. stem .. ".nupp")
-    if path == "compiler.edit.quoted" then
+    if path == "compiler.edit.quoted" or path == "compiler.edit.literaloffset" or path == "compiler.edit.lexeme" then
         return buffers(text, true)
     elseif path == "compiler.edit.probe" then
         return buffers(text, false)

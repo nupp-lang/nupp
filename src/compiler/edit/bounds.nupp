@@ -339,7 +339,14 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
         local k = op.kind
         if k == flow.BOUNDS and not facts.removed[i]
             or k == flow.ASSERT
-            or (k == flow.BORROW or k == flow.PAIR_CALL or k == flow.BYTE_CALL or k == flow.SCAN or k == flow.VIEW)
+            or (
+                k == flow.BORROW
+                or k == flow.PAIR_CALL
+                or k == flow.BYTE_CALL
+                or k == flow.SCAN
+                or k == flow.SCAN_RANGE
+                or k == flow.VIEW
+            )
             and not (safeCalls and safeCalls[g.body.names[i]])
             or k == flow.PUSH
             or k == arithmetic.MUL

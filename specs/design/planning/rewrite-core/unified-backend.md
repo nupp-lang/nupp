@@ -1658,6 +1658,39 @@ Exhaustion leaves the bucket and count unchanged. Native probes check
 a key that also occurs as an ID, the final key with exactly enough work
 and a forced collision that bypasses overflowing hash arithmetic.
 
+### Lexer offsets and larger functions
+
+The [byte scanner](../../../../src/compiler/edit/lexeme.nupp) skips
+whitespace, line comments and block comments, then finds the end of
+a name, number or operator. The compiler now uses those byte offsets
+in place of pattern matches in the token loop. The scanner leaves
+malformed hexadecimal digits with the prefix so the integer parser
+can point at the error. An unterminated block comment reports its
+opening delimiter.
+
+After an invalid byte, the [literal reader](../../../../src/compiler/edit/literaloffset.nupp)
+replays escapes from the first byte of the literal body. Its caller
+passes a span, the body start and the failing decoded offset. The
+machine instruction stages the start in x3 or rcx before preparing
+the second scalar in x4 or r9. A failing nested call passes the
+original source position back through both frames.
+
+A development fragment can occupy several consecutive 1,024-byte
+slots. The first placement uses the last known extents or one slot
+for a new function. If a size crosses a boundary, the compiler places
+the fragments again using measured extents. External transfers have
+fixed widths. The high word of an error site counts declarations,
+so moving a function changes the transfer distance without changing
+the reported error or its instruction width. The second placement
+checks that every code length stayed the same.
+
+The [native test](../../../../bench/first-edit/fragments.nupp) grows a
+static string between a checked reader and its caller, changes the
+string at the same size, then shrinks it. Each build matches fresh
+compilation. The same-size edit patches the changed range alone.
+The caller reaches the reader on both targets and reports the
+reader's assertion after the move.
+
 ## Evidence from the loop
 
 ### What the original listings establish
