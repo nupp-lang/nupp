@@ -8,6 +8,7 @@ import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.tokens
+import compiler.edit.tokenvalue
 
 -- Keep the parser's tokens for later bindings when imported constants change.
 export function bind(
@@ -65,7 +66,7 @@ export function bind(
 
     local function arrayParameter(name: string): boolean
         local field = recordFields and recordFields[name]
-        if field and field.array and not field.map then
+        if field and field.array and not field.map and not field.stringField then
             field.borrowed = true
             return true
         end
@@ -86,7 +87,7 @@ export function bind(
         end
     end
 
-    local function resolveScalar(t: tokens.IndexOperand): string
+    local function resolveScalar(t: tokenvalue.Value): string
         if locals[t.text] and t.text:sub(1, 1) == "$" then
             return t.text
         end
@@ -98,6 +99,11 @@ export function bind(
                 local size = tostring(#literal)
                 d.inputs[#d.inputs + 1] = t.text .. "=" .. size
                 return size
+            end
+            local field = recordFields and recordFields[length]
+            if field and field.stringField then
+                field.borrowed = true
+                return t.text
             end
             if locals[length] == "ownedRecord"
                 or not locals[length] and not arrayParameter(length) and not (d.generic and length == d.parameters[1])
@@ -122,7 +128,9 @@ export function bind(
             if not field then
                 tokens.reject(d.source, t.at, "expected a declared record field, got " .. t.text)
             end
-            if field.array then
+            if field.stringField then
+                tokens.reject(d.source, t.at, "expected a string field length")
+            elseif field.array then
                 field.borrowed = true
             end
             return t.text
@@ -183,9 +191,9 @@ export function bind(
             local copy: tokens.Token = table.clone(t)
             local subscript: tokens.Index = table.clone(index)
             copy.index = subscript
-            subscript.left = {text = left, at = index.left.at}
+            subscript.left = tokenvalue.new(left, index.left.at)
             if right then
-                subscript.right = {text = assert(value), at = right.at}
+                subscript.right = tokenvalue.new(assert(value), right.at)
             end
 
             return copy
@@ -229,7 +237,7 @@ export function bind(
     end
 
     local function bindStructItems(items: {tokens.StructItem}, at: integer): {tokens.StructItem}
-        if d.managedResult then
+        if d.managedResult or d.textField then
             return items
         end
         arguments.checkStructItems(d, items, at)
@@ -326,13 +334,24 @@ export function bind(
                 or empty and action.byteArray ~= nil
                 or action.scalar
                 or action.unpack
-                or action.scan
+                or action.scan and not record.textField
+                or action.scanMiss
                 or action.byteView
-                or #action.args ~= (empty and 0 or managed and 2 or 1)
+                or #action.args ~= (empty and 0 or (managed or record.textField) and 2 or 1)
             then
                 tokens.reject(d.source, t.at, "expected an inferred local binding for the owned record")
             end
-            if empty then
+            if record.textField then
+                local input = action.args[1]
+                if not d.textReader
+                    or statements.arrayName(input) ~= d.parameters[1]
+                    or input.left.index
+                    or input.left.widenByte
+                then
+                    tokens.reject(d.source, input.left.at, "expected the borrowed string parameter")
+                end
+                action.textField, action.scan, action.byteCall = record.textField, nil, nil
+            elseif empty then
                 action.managedResult = managed
             elseif managed then
                 local child, flag = action.args[1], action.args[2]
@@ -492,7 +511,7 @@ export function bind(
                 local managed = action.managedResult
                 local hidden = managed and tokens.hiddenFields(managed) or 0
                 for i, member in ipairs(action.fields) do
-                    if hidden & (1 << (i - 1)) == 0 then
+                    if action.textField ~= i and hidden & (1 << (i - 1)) == 0 then
                         local field = action.key.text .. "." .. member
                         locals[field] = "ownedField"
                         added[#added + 1] = field

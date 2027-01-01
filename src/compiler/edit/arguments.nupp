@@ -32,7 +32,8 @@ local function recordFields(
     fields: {[string]: source.RecordField},
     links: {[integer]: source.RecordLink},
     arguments: {[string]: source.RecordArgument}
-): (integer, integer, integer, integer)
+): (integer, integer, integer, integer, integer)
+    local strings: integer = 0
     local mask: integer, flags: integer, arrays: integer, maps: integer = 0, 0, 0, 0
     local payloads = assert(layout.payloads)
     local stack: {RecordCursor} = {{layout = assert(payloads[layout.name]), base = 0, next = 1}}
@@ -59,12 +60,22 @@ local function recordFields(
         if child and child.kind == "struct" and child.words > 0 then
             path[#path + 1] = member
             stack[#stack + 1] = {layout = child, base = offset, next = 1, parent = parent, link = link}
-        elseif (ty == "Array<i64>" or ty == "HashMap<i64,i64>") and #stack == 1 then
+        elseif (ty == "Array<i64>" or ty == "HashMap<i64,i64>" or ty == "string") and #stack == 1 then
             local map = ty == "HashMap<i64,i64>"
-            fields[name .. "." .. member] = {parameter = parameter, offset = offset, array = true, map = map or nil}
+            fields[
+                name .. "." .. member
+            ] = {
+                parameter = parameter,
+                offset = offset,
+                array = true,
+                map = map or nil,
+                stringField = ty == "string" or nil
+            }
             arrays = arrays | (1 << offset)
             if map then
                 maps = maps | (1 << offset)
+            elseif ty == "string" then
+                strings = strings | (1 << offset)
             end
         elseif ty == "i64" or ty == "boolean" then
             path[#path + 1] = member
@@ -103,7 +114,7 @@ local function recordFields(
         end
     end
 
-    return mask, flags, arrays, maps
+    return mask, flags, arrays, maps, strings
 end
 
 local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.Layout}): nil
@@ -143,6 +154,7 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
     local scalars: {[integer]: integer} = {}
     local flags: {[integer]: integer} = {}
     local arrays: {[integer]: integer} = {}
+    local strings: {[integer]: integer} = {}
     local maps: {[integer]: integer} = {}
     local links: {[integer]: {[integer]: source.RecordLink}} = {}
     local fields: {[string]: source.RecordField} = {}
@@ -166,7 +178,7 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             d.inputs[#d.inputs + 1] = "record:" .. tostring(i) .. ":" .. layout.key
             local fieldsByParent: {[integer]: source.RecordLink} = {}
             arguments[param] = {parameter = i}
-            local scalarMask, flagMask, arrayMask, mapMask = recordFields(
+            local scalarMask, flagMask, arrayMask, mapMask, stringMask = recordFields(
                 layout,
                 i,
                 param,
@@ -180,6 +192,9 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             end
             if arrayMask ~= 0 then
                 arrays[i] = arrayMask
+            end
+            if stringMask ~= 0 then
+                strings[i] = stringMask
             end
             if mapMask ~= 0 then
                 maps[i] = mapMask
@@ -199,6 +214,9 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
     end
     if next(arrays) then
         d.recordArrays = arrays
+    end
+    if next(strings) then
+        d.recordStrings = strings
     end
     if next(maps) then
         d.recordMaps = maps
@@ -344,7 +362,49 @@ local function managedResult(d: source.Declaration, layout: layouts.Layout, name
     d.managedResult = managed
 end
 
+-- The incoming text is a borrow. The returned descriptor and its bytes
+-- live in the record allocation, never in the caller's source buffer.
+local function bindTextRecord(d: source.Declaration, layout: layouts.Layout, at: integer): nil
+    local row = d.body[1]
+    if #d.parameters ~= 2
+        or d.parameterTypes
+        or d.boolMask
+        or d.arrayMask
+        or d.suspended
+        or d.optionalResult
+        or d.generic
+        or #d.actions ~= 0
+        or #d.body ~= 1
+        or not row.structItems
+        or layout.words ~= 2
+        or #layout.fields ~= 2
+    then
+        tokens.reject(d.source, at, "expected a string, an i64 and one record literal")
+    end
+    local field = layout.types[1] == "string" and 1 or 2
+    if layout.types[field] ~= "string" or layout.types[3 - field] ~= "i64" then
+        tokens.reject(d.source, at, "expected one string field and one i64 field")
+    end
+    d.recordResult, d.recordSize, d.structFields = layout.key, 2, layout.fields
+    local items = assert(row.structItems)
+    checkStructItems(d, items, at)
+    for _, item in ipairs(items) do
+        local value = item.value
+        local input = item.key.text == layout.fields[field] and 1 or 2
+        if value.infix or value.index or value.widenByte or value.literal or value.text ~= d.parameters[input] then
+            tokens.reject(d.source, value.at, "expected the corresponding constructor parameter")
+        end
+    end
+    d.textInput, d.byteSpan, d.arrayMask = nil, true, 1
+    d.textField, d.arrayResult, d.structured, d.resultType = field, "i64", true, nil
+    d.inputs[#d.inputs + 1] = "record-result:" .. layout.key
+end
+
 local function bindRecordResult(d: source.Declaration, layout: layouts.Layout, names: layouts.Scope, at: integer): nil
+    if d.textInput then
+        bindTextRecord(d, layout, at)
+        return
+    end
     local row = d.body[1]
     local size = layout.words
     local managed = #d.parameters == 0 or #d.parameters == 2 and d.boolMask == 2 and d.parameterTypes ~= nil

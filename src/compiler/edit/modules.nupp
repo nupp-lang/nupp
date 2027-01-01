@@ -94,6 +94,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         local record = d.recordResult
         if record then
             local layout: constantbindings.RecordProducer = {
+                textField = d.textField,
                 key = record,
                 width = assert(d.recordSize),
                 fields = assert(d.structFields),

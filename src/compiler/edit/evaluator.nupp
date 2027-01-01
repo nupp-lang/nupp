@@ -67,7 +67,7 @@ local function interpret(
     end
     if g.byteSpan then
         local input = assert(arguments)[1]
-        if g.textReader then
+        if g.textReader or g.textField then
             validateBytes(input)
             assert(utf8scan.invalidOffset(storage.pack(input)) == #input, "invalid UTF-8 input")
         end
@@ -170,7 +170,12 @@ local function interpret(
                 local field = g.arrayFields and g.arrayFields[owner]
                 if field then
                     local root = argument == 2 and data[1] == data[2] and 1 or argument
-                    arrays[owner] = assert(assert(assert(recordArrays)[root])[field])
+                    local items = assert(assert(assert(recordArrays)[root])[field])
+                    if g.immutable and g.immutable[owner] then
+                        validateBytes(items)
+                        assert(utf8scan.invalidOffset(storage.pack(items)) == #items, "invalid UTF-8 field")
+                    end
+                    arrays[owner] = items
                 else
                     arrays[owner] = assert(data[argument])
                 end
@@ -263,6 +268,12 @@ local function interpret(
                 end
                 assert(flag == 0 or flag == 1)
                 values[v] = flag
+            elseif k == flow.TEXT_RECORD then
+                local out, field = assert(published), assert(g.textField)
+                local fields = {0, 0}
+                fields[3 - field] = values[op.x + 1]
+                out[1], out[2] = fields, table.clone(arrays[owner])
+                return #fields, 0, true, 0
             elseif k == flow.SPAN_PROVIDER then
                 local out = assert(published)
                 local input = arrays[1]
@@ -435,7 +446,9 @@ local function interpret(
                 local key = g.ownedRecords and g.ownedRecords[owner]
                 assert(child.recordResult == key, "wrong owned record result")
                 if key then
-                    assert(k == flow.RESULT_CALL and not nullary and assert(g.recordInputs)[b.names[i]] == key)
+                    assert((k == flow.RESULT_CALL or k == flow.TEXT_RECORD_CALL) and not nullary)
+                    assert(assert(g.recordInputs)[b.names[i]] == key)
+                    assert((g.ownedText and g.ownedText[owner] or nil) == child.textField)
                     assert(assert(g.ownedWidths)[owner] == child.recordSize)
                 end
                 assert(not child.aliasResult, "a borrowed result is not a fresh allocation")
@@ -456,7 +469,13 @@ local function interpret(
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
-                assert(#result == 1 and #result[1] == length and #arrays[owner] == 0)
+                if child.textField then
+                    assert(#result == 2)
+                    ownedArrays[owner] = {[child.textField] = result[2]}
+                else
+                    assert(#result == 1)
+                end
+                assert(#result[1] == length and #arrays[owner] == 0)
                 assert(not key or length == child.recordSize)
                 arrays[owner], values[v], pending = result[1], length, extra
             elseif k == flow.MANAGED_CALL or k == flow.RESULT_CALL then
@@ -536,7 +555,11 @@ local function interpret(
                     local widths = assert(child.recordWidths)
                     assert(widths[1] == #payload and not widths[2])
                     local managed = g.ownedManaged and g.ownedManaged[op.x]
-                    if managed then
+                    local text = g.ownedText and g.ownedText[op.x]
+                    if text then
+                        assert(child.recordStrings and child.recordStrings[1] == 1 << (text - 1))
+                        fields = {assert(ownedArrays[op.x])}
+                    elseif managed then
                         local links = child.recordLinks and child.recordLinks[1]
                         for field, info in pairs(links or {}) do
                             assert(field == managed.child and info.key == managed.key)
@@ -821,8 +844,17 @@ export function evaluateSlice(
     return text, 0
 end
 
+export function evaluateTextRecord(g: Graph, input: {integer}, scalar: integer): ({integer}, {integer})
+    assert(g.textField and g.recordResult and g.byteSpan)
+    local output: {{integer}} = {}
+    local size, site = interpret(g, 0, 0, unexpectedLeaf, {input}, nil, scalar, nil, nil, output)
+    assert(site == 0 and size == 2 and #output == 2)
+
+    return output[1], output[2]
+end
+
 export function evaluateRecord(g: Graph, units: integer, leaf: function(string, integer): integer): ({integer}, integer)
-    assert(g.recordResult and g.arrayResult == "i64" and g.recordSize and not g.managedResult)
+    assert(g.recordResult and g.arrayResult == "i64" and g.recordSize and not g.managedResult and not g.textField)
     local fields, _, site = ownedResult(g, units, 0, leaf, nil, nil)
     assert(site ~= 0 or #fields == g.recordSize)
 

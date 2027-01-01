@@ -346,11 +346,16 @@ export function constructor(
     local target, record = assert(a.callee), assert(a.recordResult)
     local expected = recordInputs and recordInputs[target.text]
     local managed = a.managedResult
-    local signature = control.recordSignature(managed)
+    local signature = control.recordSignature(managed, a.textField)
     if not leaves or leaves[target.text] ~= signature or expected ~= record then
         tokens.reject(ctx.text, target.at, "expected the nominal owned record producer")
     end
     recordlower.register(g, target.text, record)
+    if a.textField then
+        assert(g.textReader and #a.args == 2)
+        local scalar = evaluate(ctx, at, s, a.args[2])
+        return {kind = flow.TEXT_RECORD_CALL, x = 1, y = scalar, bytes = false}
+    end
     if signature == control.EMPTY_RECORD then
         assert(#a.args == 0)
         return {kind = flow.RESULT_CALL, x = -1, y = -1, bytes = false}

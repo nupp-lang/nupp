@@ -1,0 +1,135 @@
+-- A record with two fields, one string and one word. The single owned
+-- allocation holds the fields, a borrowed descriptor and the UTF-8 bytes.
+-- The last possible failure precedes publication of any interior pointer.
+import compiler.edit.arrayabi
+import compiler.edit.arraycode
+import compiler.edit.frame
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.task
+
+const byte = string.char
+const word = packedfields.word
+const words = packedfields.words
+const FAILED = 1
+const COPY = 2
+const DONE = 3
+const FINISH = 4
+const SMALL = 5
+const BLOCK = 6
+const WIDTH = 2
+const HEADER = (WIDTH + arrayabi.WORDS) * 8
+
+export function encode(target: native.Target, base: integer, field: integer, site: integer): native.Fragment
+    local arm = target == "arm64"
+    local parts: {string}, labels: {[integer]: integer}, patches: {native.Patch} = {}, {}, {}
+    local status = arm and 1 or 6
+    local result = frame.ARRAY_RESULT
+    assert(field == 1 or field == 2)
+
+    local function put(code: string): nil
+        parts[#parts + 1] = code
+    end
+
+    local function branch(to: integer, order: string): nil
+        local call = to == 0
+        patches[
+            #patches + 1
+        ] = {
+            index = #parts + 1,
+            to = to,
+            order = order,
+            invert = false,
+            callee = call and "allocate" or "",
+            call = call
+        }
+        put(string.rep("\0", arm and 4 or call and 5 or 2))
+    end
+
+    -- Preserve the span, frame and scalar across realloc(NULL, header+n).
+    if arm then
+        put(words({0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xa9020fe2, 0xb1000021 | (HEADER << 10), 0xaa1f03e0}))
+    else
+        put(byte(0x52, 0x51, 0x57, 0x56, 0x52, 0x31, 0xff, 0x48, 0x83, 0xc6, HEADER))
+    end
+    branch(FAILED, "overflow")
+    branch(0, "")
+    put(arm and words({0xa9420fe2, 0xf100001f}) or byte(0x48, 0x8b, 0x14, 0x24, 0x48, 0x85, 0xc0))
+    branch(FAILED, "eq")
+
+    -- x3/r8 holds the scalar. x6/r9 points to the inline descriptor.
+    if arm then
+        put(words({0xa94117e4, 0x91004006, 0x91000007 | (HEADER << 10)}))
+    else
+        put(byte(0x4c, 0x8b, 0x44, 0x24, 24, 0x4c, 0x8d, 0x48, 16, 0x48, 0x8d, 0x78, HEADER))
+    end
+    put(arraycode.recordWord(arm, false, 0, arm and 3 or 8, WIDTH - field))
+    put(arraycode.recordWord(arm, false, 0, arm and 6 or 9, field - 1))
+    if arm then
+        put(words({0xa90014c5, 0xa9017cc7, 0xf10080bf}))
+    else
+        put(byte(0x48, 0x8b, 0x74, 0x24, 16, 0x48, 0x8b, 0x4c, 0x24, 8))
+        put(byte(0x48, 0x89, 0x48, 16, 0x48, 0x89, 0x48, 24, 0x48, 0x89, 0x78, 32))
+        put(byte(0x48, 0xc7, 0x40, 40) .. word(0) .. byte(0x48, 0x83, 0xf9, 32))
+    end
+
+    -- Copy the final 32 bytes first. The last forward block may overlap
+    -- that copy, but both reads stay inside the span. Source and fresh
+    -- allocation cannot alias. An empty span reads no memory.
+    branch(SMALL, "lt")
+    if arm then
+        put(words({0xd10080a5, 0x8b050088, 0x8b0500e9, 0xad400500, 0xad000520}))
+        labels[BLOCK] = #parts + 1
+        put(words({0xacc10480, 0xac8104e0, 0xf10080a5}))
+    else
+        put(byte(0x48, 0x83, 0xe9, 32, 0xf3, 0x0f, 0x6f, 0x04, 0x0e, 0xf3, 0x0f, 0x6f, 0x4c, 0x0e, 16))
+        put(byte(0xf3, 0x0f, 0x7f, 0x04, 0x0f, 0xf3, 0x0f, 0x7f, 0x4c, 0x0f, 16))
+        labels[BLOCK] = #parts + 1
+        put(byte(0xf3, 0x0f, 0x6f, 6, 0xf3, 0x0f, 0x6f, 0x4e, 16, 0xf3, 0x0f, 0x7f, 7, 0xf3, 0x0f, 0x7f, 0x4f, 16))
+        put(byte(0x48, 0x83, 0xc6, 32, 0x48, 0x83, 0xc7, 32, 0x48, 0x83, 0xe9, 32))
+    end
+    branch(BLOCK, "gt")
+    branch(DONE, "")
+    labels[SMALL] = #parts + 1
+    if arm then
+        put(word(0xf10000bf))
+        branch(DONE, "eq")
+        labels[COPY] = #parts + 1
+        put(words({0x38401488, 0x380014e8, 0xf10004a5}))
+        branch(COPY, "ne")
+    else
+        put(byte(0xf3, 0xa4))
+    end
+    labels[DONE] = #parts + 1
+    put(arraycode.recordWord(arm, false, 2, 0, result + arrayabi.DATA))
+    put(native.load(target, 0, 1))
+    put(arraycode.recordWord(arm, false, 2, 0, result + arrayabi.HEAP))
+    put(native.load(target, 0, WIDTH))
+    put(arraycode.recordWord(arm, false, 2, 0, result + arrayabi.LENGTH))
+    put(arraycode.recordWord(arm, false, 2, 0, result + arrayabi.CAPACITY))
+    put(native.load(target, status, task.DONE))
+    put(native.load(target, arm and 9 or 1, 0))
+    branch(FINISH, "")
+
+    labels[FAILED] = #parts + 1
+    put(arm and word(0xf94013e2) or byte(0x48, 0x8b, 0x14, 0x24))
+    put(arraycode.result(target, result))
+    put(native.load(target, 0, 0))
+    put(native.load(target, status, task.ALLOCATION))
+    put(native.load(target, arm and 9 or 1, site))
+    labels[FINISH] = #parts + 1
+    put(arraycode.recordWord(arm, false, 2, arm and 9 or 1, 4))
+    put(arraycode.recordWord(arm, false, 2, 0, 3))
+    put(arraycode.recordWord(arm, false, 2, status, 0))
+    put(arm and words({0xa8c37bfd, 0xd65f03c0}) or byte(0x48, 0x83, 0xc4, 40, 0xc3))
+    local code = native.resolve(target, parts, labels, patches, base, {allocate = arrayabi.REALLOC})
+
+    return {
+        code = code,
+        nodes = 1,
+        tests = arm and 6 or 4,
+        comparisons = arm and 3 or 2,
+        branches = #patches - 1,
+        exhausted = false
+    }
+end

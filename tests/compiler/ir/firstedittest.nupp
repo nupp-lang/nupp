@@ -24,6 +24,7 @@ import tests.compiler.ir.fieldio
 import tests.compiler.ir.packedcases
 import tests.compiler.ir.immediatecases
 import tests.compiler.ir.branchcases
+import tests.compiler.ir.registercases
 import tests.compiler.ir.mixedrecords
 import tests.compiler.ir.recordlinks
 import tests.compiler.ir.recordflags
@@ -31,6 +32,7 @@ import tests.compiler.ir.recordcalls
 import tests.compiler.ir.recordresults
 import tests.compiler.ir.recordclients
 import tests.compiler.ir.recordarrays
+import tests.compiler.ir.recordtext
 import tests.compiler.ir.fieldindexes
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.mapfields
@@ -1292,6 +1294,9 @@ M.borrowedRecordCalls = recordcalls.adoption
 M.ownedRecordResults = recordresults.adoption
 M.ownedRecordClients = recordclients.adoption
 M.borrowedRecordArrays = recordarrays.adoption
+M.borrowedRecordText = recordtext.adoption
+M.ownedRecordText = recordtext.factory
+M.recordTextCaller = recordtext.caller
 M.fieldIndexes = fieldindexes.adoption
 M.borrowedRecordMaps = recordmaps.adoption
 M.mapFields = mapfields.adoption
@@ -1317,6 +1322,7 @@ M.fieldInputOutput = fieldio.adoption
 M.packedFields = packedcases.adoption
 M.nativeImmediates = immediatecases.adoption
 M.branchBytes = branchcases.adoption
+M.registerBytes = registercases.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
 M.wideCalls = widecalls.adoption

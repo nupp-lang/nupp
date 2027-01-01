@@ -435,6 +435,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
     for i, op in ipairs(g.body.operations) do
         local k = op.kind
         if k == flow.BOUNDS and not facts.removed[i]
+            or k == flow.TEXT_RECORD
             or k == flow.SPAN_PROVIDER
             or k == flow.ASSERT
             or (
@@ -542,6 +543,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         mapCalls = g.mapCalls,
         recordArrays = g.recordArrays,
         recordMaps = g.recordMaps,
+        recordStrings = g.recordStrings,
         recordScalars = g.recordScalars,
         recordFlags = g.recordFlags,
         recordWidths = g.recordWidths,
@@ -564,6 +566,8 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         arrayResult = g.arrayResult,
         managedResult = g.managedResult,
         ownedManaged = g.ownedManaged,
+        ownedText = g.ownedText,
+        textField = g.textField,
         recordResult = g.recordResult,
         recordSize = g.recordSize,
         safe = safe,

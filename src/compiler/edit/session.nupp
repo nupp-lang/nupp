@@ -31,6 +31,7 @@ export type Entry = {
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
+    recordStrings: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
@@ -39,6 +40,7 @@ export type Entry = {
     digest: boolean?,
     fileRead: boolean?,
     managedRecord: boolean?,
+    textField: integer?,
     recordResult: string?,
     recordSize: integer?,
     arrayResult: string?,
@@ -133,6 +135,9 @@ export function failure(r: Revision, entry: string, site: integer): string
         return tokens.diagnostic(d.source, at, "string slice failed in " .. d.name)
     end
     local op = d.source:sub(at, at)
+    if site > 0 and op == "{" then
+        return tokens.diagnostic(d.source, at, "record allocation failed in " .. d.name)
+    end
     if site > 0 and op == "[" then
         return tokens.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
     end
@@ -209,7 +214,9 @@ local function identity(
         parts[#parts + 1] = "read-source-v1"
     end
     if d.recordResult then
-        local version = d.managedResult and d.managedResult.child == 0 and "empty-columns-v1:" or "owned-record-v1:"
+        local version = d.textField and "text-record-v1:"
+            or d.managedResult and d.managedResult.child == 0 and "empty-columns-v1:"
+            or "owned-record-v1:"
         parts[#parts + 1] = version .. d.recordResult .. ":" .. tostring(d.recordSize)
     end
     if d.arrayResult then
@@ -574,6 +581,7 @@ local function compileBodies(
                 or revision.entries[i].digest ~= d.digest
                 or revision.entries[i].fileRead ~= d.fileRead
                 or revision.entries[i].arrayResult ~= d.arrayResult
+                or revision.entries[i].textField ~= d.textField
                 or revision.entries[i].recordResult ~= d.recordResult
                 or revision.entries[i].recordSize ~= d.recordSize
                 or index.structResults[d.name] ~= d.structResult
@@ -747,6 +755,7 @@ local function compileBodies(
             recordLinks = d.recordLinks,
             recordArrays = d.recordArrays,
             recordMaps = d.recordMaps,
+            recordStrings = d.recordStrings,
             recordScalars = d.recordScalars,
             recordFlags = d.recordFlags,
             recordKeys = d.recordKeys,
@@ -756,6 +765,7 @@ local function compileBodies(
             digest = d.digest,
             fileRead = d.fileRead,
             managedRecord = d.managedResult ~= nil or nil,
+            textField = d.textField,
             recordResult = d.recordResult,
             recordSize = d.recordSize,
             boolMask = d.boolMask

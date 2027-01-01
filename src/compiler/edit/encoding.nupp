@@ -6,6 +6,7 @@ import compiler.edit.armfields
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.packedfields
+import compiler.edit.registerbytes
 import compiler.edit.coloring
 import compiler.edit.capacity
 import compiler.edit.control
@@ -20,6 +21,7 @@ import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.native
 import compiler.edit.task
+import compiler.edit.textrecord
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 import compiler.edit.valuepredicates
@@ -71,7 +73,7 @@ local function moveRegister(arm: boolean, src: integer, dst: integer): string
         return ""
     end
 
-    return arm and word(0xaa0003e0 | (src << 16) | dst) or byte(rex(src, dst), 0x89, 0xc0 | modrm(src, dst))
+    return arm and registerbytes.armMove(src, dst) or registerbytes.x64Move(src, dst)
 end
 
 local function moves(f: machine.Function, list: {allocation.Move}): string
@@ -119,6 +121,17 @@ local function stackFrame(arm: boolean, bytes_: integer, calls: boolean, hasInpu
     return byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(bytes_) .. arg, byte(0xc9, 0xc3)
 end
 
+local function encodeCompare(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
+    local left = register(arm, step.left)
+    local n = ins.immediate
+    if n ~= nil then
+        return arm and registerbytes.armCompareImmediate(left, n) or registerbytes.x64CompareImmediate(left, n)
+    end
+    local right = register(arm, step.right)
+
+    return arm and registerbytes.armCompare(left, right) or registerbytes.x64Compare(left, right)
+end
+
 local function encodeArithmetic(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
     local n = ins.immediate
     local add = ins.kind == arithmetic.ADD
@@ -134,15 +147,11 @@ local function encodeArithmetic(arm: boolean, ins: machine.Instruction, step: al
         return word((add and 0x8b000000 or 0xcb000000) | (right << 16) | fields)
     end
     if n ~= nil then
-        local extension = add and 0 or ins.kind == arithmetic.SUB and 5 or 7
+        local extension = add and 0 or 5
         return byte(rex(0, left), 0x83, 0xc0 | modrm(extension, left), n & 255)
     end
 
-    return byte(
-        rex(right, left),
-        add and 0x01 or ins.kind == arithmetic.SUB and 0x29 or 0x39,
-        0xc0 | modrm(right, left)
-    )
+    return byte(rex(right, left), add and 0x01 or 0x29, 0xc0 | modrm(right, left))
 end
 
 local function multiply(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
@@ -358,7 +367,7 @@ end
 
 export function minimum(f: machine.Function, p: allocation.Plan): integer
     assert(not p.homes)
-    if f.graph.digest or f.graph.fileRead then
+    if f.graph.digest or f.graph.fileRead or f.graph.textField then
         return f.target == "arm64" and 4 or 5
     end
     local arm = f.target == "arm64"
@@ -487,6 +496,10 @@ export function encode(
     distancesByName: native.Slots?
 ): native.Fragment
     local arm = f.target == "arm64"
+    if f.graph.textField then
+        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_RECORD)
+        return textrecord.encode(f.target, base, f.graph.textField, flow.site(f.graph.body, 2))
+    end
     if f.graph.digest or f.graph.fileRead then
         -- The verifier proves a single tail transfer with the incoming
         -- span and task frame unchanged. No frame or spills survive it.
@@ -711,7 +724,7 @@ export function encode(
                 end
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
                 tests += 1
-                put(encodeArithmetic(arm, ins, step))
+                put(encodeCompare(arm, ins, step))
                 local bounds = ins.kind == flow.BOUNDS
                 guard(ins, bounds and task.BOUNDS or task.ASSERTION, ins.name, not bounds)
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
@@ -845,7 +858,7 @@ export function encode(
             elseif ins.kind == ir.BRANCH then
                 tests += 1
                 local yes, no = target(ins.edge), target(ins.edge + 1)
-                put(encodeArithmetic(arm, ins, step))
+                put(encodeCompare(arm, ins, step))
                 if yes == id + 1 and id < #f.blocks then
                     patch(no, ins.name, true, "")
                 else

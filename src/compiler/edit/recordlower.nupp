@@ -166,6 +166,12 @@ export function bindFields(g: control.Graph, fields: {[string]: OwnedField}, own
     owned[owner], widths[owner], sizes[assert(a.callee).text] = key, width, width
     g.ownedRecords, g.ownedWidths, g.recordSizes = owned, widths, sizes
     local hidden: integer = 0
+    if a.textField then
+        local strings: {[integer]: integer} = g.ownedText or {}
+        strings[owner] = a.textField
+        g.ownedText = strings
+        hidden = 1 << (a.textField - 1)
+    end
     if managed then
         local layouts: {[integer]: tokens.Managed} = g.ownedManaged or {}
         layouts[owner] = managed

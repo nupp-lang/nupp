@@ -1093,9 +1093,9 @@ target. A successful call releases one result. A failed check releases
 none and reports the assertion inside the displacement encoder.
 
 The driver installs the emitted jump as the transfer into the integer
-encoder in a second executable. The ARM64 jump travels −14,336 bytes
-and the x64 jump travels −12,288 bytes. The second image runs that
-jump and emits the same bytes again. The five writers and nine
+encoder in a second executable. With the register writers linked, the ARM64
+jump travels −10,240 bytes and the x64 jump travels −8,192 bytes.
+The second image runs that jump and emits the same bytes again. The five writers and nine
 dependencies occupy 3,168 ARM64 bytes and 3,141 x64 bytes before
 linking. The seed still resolves labels, links and signs both images.
 
@@ -2116,6 +2116,56 @@ The times exclude source capture, linking and launch. Compiling roots
 separately produced 141 distinct code variants per target because call
 distances can differ. Neither count estimates the final compiler size.
 
+### Returning text in a record
+
+The [parser](../../../../src/compiler/edit/tokens.nupp) and the
+[binder](../../../../src/compiler/edit/declarationbinding.nupp) both use
+the [index operand constructor](../../../../src/compiler/edit/tokenvalue.nupp).
+The capture step translates the seed's table type to a nominal record
+and `integer` to `i64`. The function body stays the same.
+
+The current constructor takes one string and one integer and returns
+both in a two-field record. One allocation holds two field words, a
+four-word string descriptor and the UTF-8 bytes. The descriptor borrows
+the trailing bytes. Only the outer record owns memory. The input can
+change immediately after return. An empty string reads no input.
+The copy checks for overflow before adding the 48-byte header.
+
+A caller can borrow the record for a synchronous call. The callee can
+read the integer and the string's byte length. The signature identifies
+which slot contains the string, so exchanging the two fields changes
+the call contract. Neither a scalar write nor a mutable array borrow
+can expose the descriptor. The [signed client](../../../../bench/first-edit/recordtext.nupp)
+checks release counts on success and overflow, including after a layout
+edit. The overflow belongs to the addition in the reader.
+
+For strings of at least 32 bytes the encoder copies the final block
+first. The forward loop reads only complete blocks. Its last write
+can overlap the saved tail because both writes copy identical bytes
+from a separate allocation. Small strings use a byte loop on ARM64
+and `rep movsb` on x64. This increased the constructor from 188 to
+236 bytes on ARM64 and from 173 to 247 on x64.
+
+| Target | Input bytes | Original ns | Block copy ns | Clang ns |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 8 | 23.38 | 23.13 | 21.98 |
+| ARM64 | 32 | 30.87 | 20.88 | 22.68 |
+| ARM64 | 256 | 120.47 | 23.82 | 23.32 |
+| ARM64 | 1,024 | 360.57 | 29.77 | 31.05 |
+| x64 under Rosetta | 8 | 25.21 | 25.37 | 25.75 |
+| x64 under Rosetta | 32 | 33.27 | 22.80 | 27.89 |
+| x64 under Rosetta | 256 | 149.23 | 51.77 | 56.82 |
+| x64 under Rosetta | 1,024 | 358.00 | 32.34 | 40.82 |
+
+A development harness linked both versions with a C implementation
+using `memcpy` built by Apple Clang 21 at `-O2` without LTO. Each time
+is the median of 21 batches of 10,000 calls on the MacBook Pro, rotating
+the three implementations after warmup. The clock covers allocation,
+copy and release. It excludes process startup. The harness checked each
+length from 0 through 4,096, overwrote the original buffer, and injected
+allocation and size failures. The pinned compiler reproduced the block
+copy bytes on both targets. These results describe one constructor.
+
 ### Integer map storage
 
 A [local keyed literal](../../../../tests/compiler/ir/maplocals.nupp)
@@ -2641,12 +2691,53 @@ byte buffer, reports the length and first byte, and releases storage.
 The timing measures the encoder. Executing the load itself is a
 different operation.
 
+### Register moves and comparisons
+
+The [writers](../../../../src/compiler/edit/registerbytes.nupp)
+emit the moves for both block allocation and leaf returns. The block
+encoder omits moves between identical registers. Integer comparisons
+for guards, branches and leaf decisions share the same writers. The
+caller chooses the operand order and decides whether the right operand
+fits an immediate. The writer checks the target field widths.
+
+For each byte of a text literal, ARM64 loads the input into `w9`
+and compares the immediate. On x64 a single instruction compares
+memory with the immediate. Its displacement occupies no bytes at
+offset zero, one byte through offset 127 and four bytes thereafter.
+
+The [23 cases](../../../../tests/compiler/ir/registercases.nupp)
+use bytes from Clang's assembler. They cover each x64 register
+extension bit, the immediate limits, both displacement transitions
+and the final byte of a 4,096-byte literal. The
+[signed driver](../../../../bench/first-edit/selfhost.nupp) checks
+each result and one release on both targets. The eight writers and
+ten helpers occupy 4,772 bytes on ARM64 and 4,875 bytes on x64
+before linking.
+
+The pinned seed takes longer to build these small byte buffers.
+The table gives median milliseconds for six paired runs on the MBP,
+alternating which implementation ran first. Each group of 10,000
+calls used 2,500 calls to each of the four writers in that group.
+The last two rows emit the full `branchlayout.positions` function
+25 times from the same four-register allocation. Its bytes matched
+the block encoder at `758063dcc` on each target. These times exclude
+selection, register allocation, linking and execution.
+
+| Seed workload | Previous | Checked writers |
+| --- | ---: | ---: |
+| Moves and text tests | 11.39 | 31.90 |
+| Integer comparisons | 9.40 | 33.54 |
+| ARM64 layout function | 19.91 | 22.33 |
+| x64 layout function | 20.94 | 23.03 |
+
 The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 53 of 115 module roots after capture, including seven roots
+accepts 57 of 119 module roots after capture, including seven roots
 with no machine code. Only the keyword root compiles unchanged.
-The census counts 131 distinct function variants across the accepted
-roots. They occupy 41,184 bytes on ARM64 and 42,762 bytes on x64.
-The original source contains 720 named functions. Neither the editor
+Compiling the accepted roots together selects 139 functions once.
+Their bodies occupy 46,844 bytes on ARM64 and 49,413 bytes on x64.
+Compiling each root separately produces 155 distinct variants,
+totaling 52,712 bytes on ARM64 and 55,736 bytes on x64.
+The original source contains 761 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop
