@@ -3,6 +3,8 @@
 -- An example that no longer reports the code it is filed under is worse than no
 -- example, because it is read as authoritative. So every `wrong` is compiled and
 -- has to report its code, and every `right` is compiled and has to not.
+import compiler.filepath
+
 local loader: any = require
 local explain: any = loader("nupp.tools.explain")
 local nogc: any = loader("nupp.compiler.check.nogc")
@@ -140,17 +142,17 @@ local function workspaceCodes(entry: any, which: any): any
     local schema = [[schema = {kind = "project", path = "../schema"}]]
 
     local function writeProject(name: any, dependencies: any, path: any, source: any): any
-        local base = fs.join(root, name)
+        local base = filepath.join(root, name)
         local manifest = ("return {name = \"%s\", include = {\"src\"}, dependencies = {%s}}"):format(name, dependencies)
-        assert(fs.writeFile(fs.join(base, "nupp.lua"), manifest))
-        assert(fs.writeFile(fs.join(base, "src/" .. path), source))
+        assert(fs.writeFile(filepath.join(base, "nupp.lua"), manifest))
+        assert(fs.writeFile(filepath.join(base, "src/" .. path), source))
     end
 
     writeProject("model", "", "model/shape.nupp", "export const value = 1\n")
     writeProject("schema", model, "schema.nupp", "export const value = 2\n")
     writeProject("client", which == "right" and schema .. ", " .. model or schema, "client.nupp", entry[which])
     local diagnostics = {}
-    local result = loader("nupp.tools.build.project").check(fs.join(root, "client"), {diagnostics = diagnostics})
+    local result = loader("nupp.tools.build.project").check(filepath.join(root, "client"), {diagnostics = diagnostics})
     directory:close()
     local codes = {}
     for _, diagnostic in ipairs(diagnostics) do

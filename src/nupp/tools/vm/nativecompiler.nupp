@@ -12,6 +12,7 @@ The linker takes them all.
 parts of a large one are then written from. FILE.ir.adapters names the adapter of each of
 its functions, one a line.
 ]]
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.core.guestbuild
 import nupp.core.nativeprogram
@@ -67,7 +68,7 @@ const STAGE = "build/core-guest-programs/source"
 -- Writes the modules of the cases where a build checks them.
 local function stage(root: string): nil
     for _, fixture in ipairs(guestbuild.fixtures()) do
-        local path = fs.join(fs.join(root, STAGE), (fixture.module:gsub("%.", "/")) .. ".nupp")
+        local path = filepath.join(filepath.join(root, STAGE), (fixture.module:gsub("%.", "/")) .. ".nupp")
         assert(fs.mkdir((path:gsub("/[^/]+$", ""))))
         write(path, fixture.source)
     end
@@ -101,7 +102,7 @@ local function kept(path: string): Native
 end
 
 local function partPath(directory: string, part: integer, suffix: string): string
-    return fs.join(directory, ("part%d.%s"):format(part, suffix))
+    return filepath.join(directory, ("part%d.%s"):format(part, suffix))
 end
 
 -- Writes part `part` of `parts` of `program` into `directory`.
@@ -123,7 +124,7 @@ local function emit(
         entries = {},
         refuses = REFUSES
     }
-    local path = part == 0 and fs.join(directory, "runtime.s") or partPath(directory, part, "s")
+    local path = part == 0 and filepath.join(directory, "runtime.s") or partPath(directory, part, "s")
     write(path, "")
 
     -- The writer is kept by what it is passed to, so it opens the file for each piece
@@ -158,8 +159,8 @@ local function emit(
     end
     nativeprogram.emit(source, target, "normal", sharedcache.directory("kernels"), emitted)
     flush()
-    write(fs.join(directory, "runtime-layout.h"), "")
-    write(fs.join(directory, "entry.c"), read(fs.join(root, "native/program/entry.c")))
+    write(filepath.join(directory, "runtime-layout.h"), "")
+    write(filepath.join(directory, "entry.c"), read(filepath.join(root, "native/program/entry.c")))
 end
 
 --- Runs the command with `argv`, the arguments after its name.

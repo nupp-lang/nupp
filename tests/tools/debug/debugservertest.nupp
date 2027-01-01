@@ -1,5 +1,6 @@
 -- The debugger's answers and the MCP server that gives them, in this process: a saved
 -- run is written by hand, and messages go in and out as text.
+import compiler.filepath
 import tests.helpers.failurereports
 
 import assert
@@ -27,7 +28,7 @@ const MODERN = {
 local function within(report: string, body: function(any, string): nil): nil
     local folder = scratch.make()
     local ok, problem = pcall(function(): nil
-        local store = runs.open(folder, fs.join(folder, "state"))
+        local store = runs.open(folder, filepath.join(folder, "state"))
         local run = store:create({
             program = "score.nupp",
             args = {"marked-argument"},
@@ -178,7 +179,7 @@ function M.everyReplyIsKept(): nil
         local reply = operations.state(host, {at = name, path = "total"})
         operations.log(host, reply)
         operations.log(host, operations.overview(host, "zzzz"))
-        local kept = fs.readFile(fs.join(host.store:folderOf(name), "replies.jsonl"))
+        local kept = fs.readFile(filepath.join(host.store:folderOf(name), "replies.jsonl"))
         assert.eq(kept, encoding.encode(reply) .. "\n")
     end)
 end

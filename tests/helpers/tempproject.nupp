@@ -3,11 +3,13 @@ Build fixtures in process. A project can contain many files in one
 directory, so even a single shell command per file adds up on Windows.
 ]]
 
+import compiler.filepath
+
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
 
 export function write(path: any, text: any): nil
-    assert(fs.mkdir(fs.dirname(path)))
+    assert(fs.mkdir(filepath.dirname(path)))
     local file = assert(io.open(path, "wb"))
     assert(file:write(text))
     assert(file:close())

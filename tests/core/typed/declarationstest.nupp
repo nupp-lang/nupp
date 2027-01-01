@@ -1,5 +1,6 @@
 -- The typed core's generator (nupp.build.declarations): its numbering, its
 -- refusals, and the tables it writes from the repository's own families.
+import compiler.filepath
 import assert
 
 -- The generator is internal to the `nupp` namespace, so the suite reaches it
@@ -61,7 +62,7 @@ local function repository(): any
     local directory = declarations.FAMILY_DIRECTORY
     local sources: any = {list = assert(fs.readFile(directory .. "/" .. declarations.LIST_NAME)), families = {}}
     for _, path in ipairs(fs.listFiles(directory)) do
-        local name = fs.basename(path)
+        local name = filepath.basename(path)
         if name:match("%.nupp$") then
             sources.families[name] = assert(fs.readFile(path))
         end

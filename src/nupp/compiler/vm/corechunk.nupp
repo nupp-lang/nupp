@@ -6,6 +6,8 @@ by nupp.compiler.vm.coreartifact. Its chunk is a function of `...`; a name no
 declaration binds is a field of the running program's `_G`, and a module it
 requires is the running program's, found by name as the call runs.
 ]]
+import compiler.filepath
+
 const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 local parser = require("nupp.compiler.syntax.parser")
 local types = require("nupp.compiler.types")
@@ -365,7 +367,7 @@ local function recordOpening(text: string): (string, string)
     -- only cover that project's modules.
     local root = environment.compilerRoot()
     local relative = "src/" .. recordcallables.MODULE:gsub("%.", "/") .. NUPP_SUFFIX
-    local path = root and fs.join(root, relative)
+    local path = root and filepath.join(root, relative)
     local source = path and fs.readFile(path)
     if source == nil then
         local env = checkingEnvironment(true)

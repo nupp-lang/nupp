@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.syntax.cst
 import nupp.compiler.stable
@@ -199,7 +200,7 @@ export function stage(
             elseif not relative:match("^lib/[^/\\]+$") then
                 return nil, nil, ("native library %q has an invalid packaged path %s"):format(name, relative)
             end
-            local destination = fs.join(root, fs.join(outDir, relative))
+            local destination = filepath.join(root, filepath.join(outDir, relative))
             local copied, problem = copy(name, binding.path, destination, reserved, claimed, digest, caseInsensitive)
             if not copied then
                 return nil, nil, problem
@@ -238,7 +239,7 @@ export function beside(
         if staged == nil or digest(staged) ~= sidecar.fingerprint then
             return nil, ("staged native library %q changed before packaging at %s"):format(sidecar.name, sidecar.path)
         end
-        local destination = fs.join(fs.dirname(artifact), sidecar.relative)
+        local destination = filepath.join(filepath.dirname(artifact), sidecar.relative)
         local copied, problem = copy(
             sidecar.name,
             sidecar.path,

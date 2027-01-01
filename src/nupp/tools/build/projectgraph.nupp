@@ -1,5 +1,6 @@
 -- Resolves project dependencies without adding their files to the caller's
 -- source set. A manifest is read once for each canonical project directory.
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.packagemanifest
 import nupp.compiler.diagnostic
@@ -34,14 +35,14 @@ local function missing<Config>(
     if reason ~= nil then
         notes[
             1
-        ] = fs.join(
+        ] = filepath.join(
             display(root, target),
             packagemanifest.named(target)
         ) .. ": NUPP0002: " .. reason:gsub("^nupp: ", "")
     end
 
     return diagnostic.about(
-        fs.join(display(root, project.root), packagemanifest.named(project.root)),
+        filepath.join(display(root, project.root), packagemanifest.named(project.root)),
         "NUPP0007",
         ("dependency %q names %s%s"):format(key, display(root, target), detail),
         {
@@ -68,7 +69,7 @@ local function cycle<Config>(root: string, stack: {Project<Config>}, active: int
     end
 
     return diagnostic.about(
-        fs.join(display(root, owner.root), packagemanifest.named(owner.root)),
+        filepath.join(display(root, owner.root), packagemanifest.named(owner.root)),
         "NUPP0008",
         message,
         {help = help}
@@ -104,7 +105,7 @@ export function resolve<Config>(
         table.sort(keys)
 
         for _, key in ipairs(keys) do
-            const target = fs.canonical(fs.join(project.root, assert(dependencies[key])))
+            const target = fs.canonical(filepath.join(project.root, assert(dependencies[key])))
             const repeated = active[target]
             if repeated ~= nil then
                 return cycle(canonical, stack, repeated, key)

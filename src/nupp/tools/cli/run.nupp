@@ -6,6 +6,7 @@ name is the compiler's; everything after it belongs to the program, which is why
 this grammar stops at the first argument that is not an option.
 ]]
 
+import compiler.filepath
 import io.cli
 
 import nupp.internal.metatable
@@ -148,7 +149,7 @@ local function runProgram(options: any, directory: string): integer
     end
 
     if values.gpuCosts ~= nil then
-        local directory = fs.dirname(values.gpuCosts)
+        local directory = filepath.dirname(values.gpuCosts)
         local made, makeErr = os.mkdir(directory)
         if not made then
             io.stderr:write(errors.message(makeErr) .. "\n")

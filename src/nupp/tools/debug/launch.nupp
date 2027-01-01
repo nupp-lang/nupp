@@ -5,6 +5,7 @@ The program runs as `nupp run --debug` or `nupp test --debug` in a process of it
 told by its environment which run to report to. This reads what it prints as it comes,
 so a caller with other work to do, as the MCP server has, looks in on it with `poll`.
 ]]
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.process
 import nupp.tools.debug.reporting
@@ -71,13 +72,13 @@ export function keepSources(store: runs.Store, run: runs.Run): nil
             if kept[named] == nil and not reporting.isBoundary(named) then
                 local full = named
                 if not named:find("^/") and not named:find("^%a:[/\\]") then
-                    full = fs.join(store.root, named)
+                    full = filepath.join(store.root, named)
                 end
                 local text = fs.readFile(full)
                 if text ~= nil then
                     count = count + 1
                     local file = tostring(count) .. ".txt"
-                    if store:put(run.name, fs.join(runs.SOURCE, file), text) then
+                    if store:put(run.name, filepath.join(runs.SOURCE, file), text) then
                         kept[named] = file
                     end
                 end
@@ -231,7 +232,7 @@ export function start(store: runs.Store, subject: Subject, timeout: number, exec
     end
     local folder = store:folderOf(run.name)
     store:put(run.name, runs.OUTPUT, "")
-    local output, openProblem = io.open(fs.join(folder, runs.OUTPUT), "wb")
+    local output, openProblem = io.open(filepath.join(folder, runs.OUTPUT), "wb")
     if output == nil then
         return nil, openProblem
     end

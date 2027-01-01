@@ -2,7 +2,7 @@
 -- the executable transfer into the encoder in the next image.
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.seedpad
+import compiler.edit.padding
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.arrayruntime
@@ -54,7 +54,7 @@ local function report(bytes_: string, frees: integer?): string
         task.DONE,
         0,
         frees or 1
-    ) .. packedfields.wide(first) .. seedpad.pad(bytes_, (#bytes_ + 7) // 8 * 8)
+    ) .. packedfields.wide(first) .. padding.pad(bytes_, (#bytes_ + 7) // 8 * 8)
 end
 
 -- The linker patches only the allocation and release calls in the prefix.
@@ -303,7 +303,7 @@ local function build(target: native.Target): nil
         result(branchcases.ROOT .. "." .. encoder, distance, 0, #jump),
         {name = ENTRY, x = distance, y = 0, mode = "finish", report = true, countFrees = true}
     }
-    local expected = report(jump) .. seedpad.pad(jump, 8) .. packedfields.wide(task.DONE) .. string.rep("\0", 24)
+    local expected = report(jump) .. padding.pad(jump, 8) .. packedfields.wide(task.DONE) .. string.rep("\0", 24)
 
     local function emit(revision: session.Revision, suffix: string): string
         local exe = link.update(path .. suffix, revision, probes, nil)

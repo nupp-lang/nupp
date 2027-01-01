@@ -1,4 +1,5 @@
 -- Versioned, target-independent semantic type descriptors for comptime and derive.
+import compiler.filepath
 import nupp.compiler.hash
 import nupp.compiler.stable
 import nupp.compiler.types.members
@@ -6,7 +7,6 @@ import nupp.compiler.types.relations
 import nupp.compiler.syntax.cst
 import nupp.compiler
 import nupp.compiler.bundled
-import nupp.compiler.fs
 
 local compilerPrefix: string? = nil
 
@@ -23,7 +23,7 @@ export function portableKey(key: string?): string?
     end
     if compilerPrefix == nil then
         local root = bundled.compilerRoot()
-        compilerPrefix = root and (fs.normalize(root) .. "/") or ""
+        compilerPrefix = root and (filepath.normalize(root) .. "/") or ""
     end
     local prefix = compilerPrefix as string
     if prefix ~= "" and (key as string):sub(1, #prefix) == prefix then

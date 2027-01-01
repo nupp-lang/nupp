@@ -15,6 +15,7 @@ its module line opens included.
 
 `nupp bc` and the language server's artifacts read this.
 ]]
+import compiler.filepath
 import nupp.compiler.vm.corechunk
 import nupp.compiler.pe.route
 import nupp.compiler.vm.fallbackreport
@@ -392,9 +393,9 @@ local function described(env: any, root: string, path: string, source: string): 
     local relative = withinProject(root, path)
     local named: string? = nil
     if relative ~= nil then
-        named = envMod.moduleNameForPath(env, fs.join(root, relative as string))
+        named = envMod.moduleNameForPath(env, filepath.join(root, relative as string))
     end
-    local display = relative or fs.basename(path)
+    local display = relative or filepath.basename(path)
     named = named or UNNAMED
     -- A module instance is checked in whichever environment the chunk
     -- compiler holds, so this one is lent to it for the call.

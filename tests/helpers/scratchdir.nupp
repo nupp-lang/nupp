@@ -3,6 +3,8 @@ A directory of a test's own, made and removed in this process: a shell
 `mkdir` or `rm -rf` is a process start, and a suite makes one per case.
 ]]
 
+import compiler.filepath
+
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
 
@@ -31,8 +33,8 @@ end
 export function copyTree(source: any, destination: any): nil
     assert(fs.mkdir(destination), "no directory at " .. destination)
     for _, path in ipairs(fs.listFiles(source)) do
-        local target = destination .. path:sub(#fs.normalize(source) + 1)
-        assert(fs.mkdir(fs.dirname(target)), "no directory at " .. fs.dirname(target))
+        local target = destination .. path:sub(#filepath.normalize(source) + 1)
+        assert(fs.mkdir(filepath.dirname(target)), "no directory at " .. filepath.dirname(target))
         assert(fs.copyFile(path, target))
     end
 end
