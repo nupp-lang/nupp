@@ -723,7 +723,7 @@ function M.aBadLimitOrDeadlineIsRefused(): nil
         local problem = taskscopes.raises(function()
             tasks.scope(bad)
         end)
-        assert(tostring(problem):find(why, 1, true) ~= nil, "the refusal did not say why: " .. tostring(problem))
+        assert.contains(tostring(problem), why, "the refusal did not say why: " .. tostring(problem))
     end
 end
 

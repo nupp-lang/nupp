@@ -185,7 +185,7 @@ function M.aChildThatCannotStartIsAnAnswerNotARaise(): nil
     local ok, child, reason = pcall(instance.spawn, {"missing"})
     assert(ok, "spawn did not raise: " .. tostring(child))
     assert.eq(child, nil, "there is no child")
-    assert(tostring(reason):find("no such program", 1, true) ~= nil, "and the reason says why: " .. tostring(reason))
+    assert.contains(tostring(reason), "no such program", "and the reason says why: " .. tostring(reason))
     assert.eq(instance.Process.__nuppCtor1, nil, "and no public constructor stands beside spawn")
 end
 

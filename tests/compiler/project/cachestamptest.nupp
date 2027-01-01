@@ -269,7 +269,7 @@ function M.aCheckWithADamagedCacheSaysWhatAColdOneSays(): nil
     end
 
     local cold = check()
-    assert(cold:find("src/user.nupp:8", 1, true), "the project's one error is reported: " .. cold)
+    assert.contains(cold, "src/user.nupp:8", "the project's one error is reported: " .. cold)
     local whole: {[string]: string} = {}
     local paths: {string} = {}
     for _, path in ipairs(fs.listFiles(kept)) do

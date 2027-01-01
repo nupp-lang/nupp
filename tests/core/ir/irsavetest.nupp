@@ -218,7 +218,7 @@ function M.anotherRevisionOfAFunctionIsRefused(): nil
     local other = fresh(w, seal.seal(w.unit))
     local ok, why = pcall(restore.restore, other, saved)
     assert.eq(ok, false)
-    assert(tostring(why):find("can't go on in outer as it is now", 1, true) ~= nil, tostring(why))
+    assert.contains(tostring(why), "can't go on in outer as it is now")
 end
 
 -- A function that yields with a node, a number and a limit in hand, which `edit`
@@ -322,7 +322,7 @@ function M.anEditThatNeedsMoreIsRefused(): nil
         local p = fresh(w, bytes)
         local ok, why = pcall(restore.restore, p, saved)
         assert.eq(ok, false, edit)
-        assert(tostring(why):find(reason, 1, true) ~= nil, tostring(why))
+        assert.contains(tostring(why), reason)
         assert.eq(p.heap.live, 0)
     end
 end
@@ -568,7 +568,7 @@ function M.anUnfinishedRecordStaysUnfinished(): nil
         end
         local ok, why = pcall(restore.restore, fresh(w, bytes), save.save(p, {task}, beside))
         assert.eq(ok, false, edit)
-        assert(tostring(why):find("unfinished object", 1, true) ~= nil, tostring(why))
+        assert.contains(tostring(why), "unfinished object")
     end
 end
 

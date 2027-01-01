@@ -2311,7 +2311,7 @@ end
     end
 
     local direct = learned("consumer")
-    assert(direct:find("into", 1, true), direct)
+    assert.contains(direct, "into")
     assert.eq(learned("service"), direct, "entered at service")
     assert.eq(learned("physical"), direct, "entered at physical")
     fixture.remove(dir)

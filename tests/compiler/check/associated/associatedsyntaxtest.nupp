@@ -185,7 +185,7 @@ function M.formattingIsCanonicalAndIdempotent(): nil
     ) .. "\n"
     local formatted, errors = fmt.format(ugly, "test.nupp")
     assert.eq(#errors, 0, "formatting reported: " .. (errors[1] and errors[1].message or ""))
-    assert(formatted:find("associated type Tag is Named = Label", 1, true), "not canonically spaced:\n" .. formatted)
+    assert.contains(formatted, "associated type Tag is Named = Label", "not canonically spaced:\n" .. formatted)
     local again = fmt.format(formatted, "test.nupp")
     assert.eq(again, formatted, "formatting is not idempotent")
 end

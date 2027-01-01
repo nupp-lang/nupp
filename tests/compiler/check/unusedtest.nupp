@@ -200,7 +200,7 @@ end
 function M.retiredFilesCannotSuppressChecking(): nil
     local result = parser.parse("local helper: number\n", "iface.d.nupp")
     assert.eq(result.errors[1].code, "NUPP1002")
-    assert(result.errors[1].message:find("iface.nupp", 1, true))
+    assert.contains(result.errors[1].message, "iface.nupp")
     assert(check.strictByDefault("iface.d.nupp"))
 end
 

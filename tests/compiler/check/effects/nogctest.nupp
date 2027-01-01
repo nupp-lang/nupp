@@ -153,7 +153,7 @@ end
 local f: @nogc function(n: integer): integer = plain
 ]]
     )
-    assert(problem:find("it may allocate on the collected heap", 1, true), problem)
+    assert.contains(problem, "it may allocate on the collected heap")
 end
 
 function M.aFunctionGivenWhereTheTypePromisesIsHeldToIt(): nil
@@ -200,7 +200,7 @@ function Hoard.area(borrows self): integer
 end
 ]]
     )
-    assert(problem:find("NUPP2712: Shape declares that \"area\" stays off the collected heap", 1, true), problem)
+    assert.contains(problem, "NUPP2712: Shape declares that \"area\" stays off the collected heap")
 end
 
 -- What a promised callee may still do is grow a collection it is given.

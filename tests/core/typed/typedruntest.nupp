@@ -562,7 +562,7 @@ return {
     )
     assert(ok, value)
     assert.eq(value[1], false)
-    assert(tostring(value[2]):find(":1: number has no integer representation", 1, true) ~= nil, tostring(value[2]))
+    assert.contains(tostring(value[2]), ":1: number has no integer representation")
     assert.eq(value[3], true)
     assert.eq(value[4], true)
     assert.eq(value[5], 8)
@@ -616,7 +616,7 @@ return grow(1)
     assert(ok, value)
     local typedOk, problem = typedchunks.run(source, true)
     assert.eq(typedOk, false)
-    assert(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
+    assert.contains(tostring(problem), "integer overflow")
 end
 
 -- A claimed `float64` is one: typed code keeps it in a float register, and today's
@@ -842,7 +842,7 @@ return each(math.mininteger, #"x") .. " " .. (math.maxinteger + 1) .. " " .. (-m
     for name, source in pairs({hash = hash, least = least}) do
         local nuppOk, problem = typedchunks.run(source, true)
         assert.eq(nuppOk, false, name .. " in a Nupp file")
-        assert(tostring(problem):find("integer overflow (uint64 arithmetic wraps)", 1, true) ~= nil, tostring(problem))
+        assert.contains(tostring(problem), "integer overflow (uint64 arithmetic wraps)")
     end
 end
 
@@ -1220,7 +1220,7 @@ return tostring(ok) .. " " .. tostring(problem) .. " " .. tostring(used(1))
             typed
         )
         assert.eq(ok, true)
-        assert(tostring(answer):find("bad result (number expected, got nil) 42", 1, true) ~= nil, tostring(answer))
+        assert.contains(tostring(answer), "bad result (number expected, got nil) 42")
     end
 end
 
@@ -2467,7 +2467,7 @@ return run({a = 1, b = 2, c = 3, d = 4})
     )
     local ok, problem = typedchunks.run("local t: any = 3\nfor _ in pairs(t) do\nend\nreturn 1\n", true)
     assert(not ok, "a number has no pairs")
-    assert(tostring(problem):find("table expected", 1, true) ~= nil, tostring(problem))
+    assert.contains(tostring(problem), "table expected")
 end
 
 -- A local function its maker calls, over a local the maker computed and one both count

@@ -106,7 +106,7 @@ function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen(): nil
     assert.eq(received[2], "r")
     assert.eq(io.open(temporary .. ".sh", "rb"), nil)
     assert.eq(shell.execute("printf 'piece report'"), 0)
-    assert(executed:find("C:/Program Files/Git/bin/bash.exe", 1, true))
+    assert.contains(executed, "C:/Program Files/Git/bin/bash.exe")
 end
 
 -- The suite's records as data. Decoded here rather than through the runner's

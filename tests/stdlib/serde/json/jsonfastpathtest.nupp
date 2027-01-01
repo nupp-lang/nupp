@@ -101,10 +101,10 @@ function M.reportsDecodeFailuresAsTheCheckedReaderDoes(): nil
         end
     end
 
-    assert(message(decode("{" .. base .. ",\"name\":\"x\",\"extra\":1}")):find("extra", 1, true) ~= nil)
-    assert(message(decode("{" .. base .. "}")):find("name", 1, true) ~= nil)
-    assert(message(decode("{" .. base .. ",\"name\":\"x\",\"name\":\"y\"}")):find("duplicate", 1, true) ~= nil)
-    assert(message(decode("{" .. base .. ",\"name\":\"\xff\"}")):find("UTF-8", 1, true) ~= nil)
+    assert.contains(message(decode("{" .. base .. ",\"name\":\"x\",\"extra\":1}")), "extra")
+    assert.contains(message(decode("{" .. base .. "}")), "name")
+    assert.contains(message(decode("{" .. base .. ",\"name\":\"x\",\"name\":\"y\"}")), "duplicate")
+    assert.contains(message(decode("{" .. base .. ",\"name\":\"\xff\"}")), "UTF-8")
     assert(message(decode("{" .. base:gsub("\"ALPHA\"", "\"OTHER\"") .. ",\"name\":\"x\"}")) ~= "")
     assert(
         message(decode("{" .. base:gsub("\"count\":1,\"big\"", "\"count\":1.5,\"big\"") .. ",\"name\":\"x\"}")) ~= ""
@@ -116,7 +116,7 @@ function M.reportsDecodeFailuresAsTheCheckedReaderDoes(): nil
     assert(
         message(decode("{" .. base:gsub("\"count\":1,\"big\"", "\"count\":1e2,\"big\"") .. ",\"name\":\"x\"}")) ~= ""
     )
-    assert(message(decode("{" .. base .. ",\"name\":\"x\"} trailing")):find("trailing", 1, true) ~= nil)
+    assert.contains(message(decode("{" .. base .. ",\"name\":\"x\"} trailing")), "trailing")
     assert(message(decode("{" .. base .. ",\"name\":\"x\",}")) ~= "")
 end
 
@@ -186,12 +186,12 @@ function M.keepsDefaultsAndNullsInListsOfRecords(): nil
         end)
     end
 
-    assert(failure("{\"items\":[],\"size\":null}"):find("$[\"size\"] at byte 20", 1, true) ~= nil)
-    assert(failure("{\"items\":null}"):find("expected array", 1, true) ~= nil)
-    assert(failure("{\"items\":[null]}"):find("$[\"items\"][1] at byte 11", 1, true) ~= nil)
-    assert(failure("{\"items\":[{\"id\":1,\"name\":\"a\"}]}"):find("$[\"items\"][1] at byte 30", 1, true) ~= nil)
+    assert.contains(failure("{\"items\":[],\"size\":null}"), "$[\"size\"] at byte 20")
+    assert.contains(failure("{\"items\":null}"), "expected array")
+    assert.contains(failure("{\"items\":[null]}"), "$[\"items\"][1] at byte 11")
+    assert.contains(failure("{\"items\":[{\"id\":1,\"name\":\"a\"}]}"), "$[\"items\"][1] at byte 30")
     local second = "{\"items\":[{\"id\":1,\"name\":\"a\",\"active\":true},{\"id\":1.5,\"name\":\"a\",\"active\":true}]}"
-    assert(failure(second):find("$[\"items\"][2][\"id\"] at byte 54", 1, true) ~= nil)
+    assert.contains(failure(second), "$[\"items\"][2][\"id\"] at byte 54")
 end
 
 return M

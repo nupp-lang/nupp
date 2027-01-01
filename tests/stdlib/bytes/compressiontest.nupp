@@ -170,7 +170,7 @@ function M.bytesAfterACompleteGzipMemberAreReportedAsTrailing(): nil
         return gzip:decompress(compressed .. "\31")
     end)
     assert(not ok)
-    assert(tostring(problem):find("trailing bytes", 1, true) ~= nil, tostring(problem))
+    assert.contains(tostring(problem), "trailing bytes")
 end
 
 function M.spanAndDestinationOverloadsReuseStorage(): nil

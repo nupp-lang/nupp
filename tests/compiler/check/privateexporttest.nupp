@@ -53,7 +53,7 @@ end
     assert.eq(at.lint, "private-export-type", "lint name")
     assert.eq(at.severity, "warning", "default level")
     assert.eq(at.line, 6, "reports at the exported declaration")
-    assert(at.message:find("exported \"Point\" exposes private record \"Coordinate\"", 1, true), at.message)
+    assert.contains(at.message, "exported \"Point\" exposes private record \"Coordinate\"")
     assert.eq(#(at.related or {}), 1, "points to the private declaration")
     assert.eq(at.related[1].line, 1, "private declaration line")
 end
@@ -71,7 +71,7 @@ end
 ]]
     )
     assert.eq(#found, 1, "one export reports one private identity")
-    assert(found[1].message:find("private struct \"Coordinate\"", 1, true), found[1].message)
+    assert.contains(found[1].message, "private struct \"Coordinate\"")
 end
 
 function M.anExportedAliasGivesTheNominalAPublicName(): nil
@@ -119,7 +119,7 @@ export record Box<T = Coordinate>
 end
 ]])
     assert.eq(#found, 1, "the omitted type argument exposes Coordinate")
-    assert(found[1].message:find("private record \"Coordinate\"", 1, true), found[1].message)
+    assert.contains(found[1].message, "private record \"Coordinate\"")
 end
 
 function M.transparentPrivateAliasesDoNotWarn(): nil

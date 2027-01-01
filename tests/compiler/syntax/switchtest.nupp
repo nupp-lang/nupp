@@ -541,7 +541,7 @@ function M.anOpenUnionKeepsAskingForItsElseArm(): nil
     )
     local codes, diagnostics = diagnosticCodes(source)
     assert.eq(codes, "NUPP2140", "covering every written member is not exhaustive")
-    assert(diagnostics[1].message:find("open", 1, true), diagnostics[1].message)
+    assert.contains(diagnostics[1].message, "open")
 
     -- and the `else` that answers it is never the unnecessary one
     local covered = diagnosticCodes(

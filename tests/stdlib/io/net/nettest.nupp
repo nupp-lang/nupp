@@ -318,16 +318,16 @@ function M.directionViewsExposeOnlyTheirOwnHalf(): nil
     local reader = stream:asreader()
     local wrote, writeWhy = reader:write("wrong way")
     assert.eq(wrote, false, "a reading view cannot write")
-    assert(tostring(writeWhy):find("read-only", 1, true) ~= nil, "and says which direction it has")
+    assert.contains(tostring(writeWhy), "read-only", "and says which direction it has")
     local flushed, flushWhy = reader:flush()
     assert.eq(flushed, false, "a reading view cannot flush writes")
-    assert(tostring(flushWhy):find("read-only", 1, true) ~= nil, "and gives the same direction reason")
+    assert.contains(tostring(flushWhy), "read-only", "and gives the same direction reason")
     reader:close()
 
     local writer = stream:aswriter()
     local bytes, readWhy = writer:read(1)
     assert.eq(bytes, nil, "a writing view cannot read")
-    assert(tostring(readWhy):find("write-only", 1, true) ~= nil, "and says which direction it has")
+    assert.contains(tostring(readWhy), "write-only", "and says which direction it has")
     writer:close()
     stream:close()
 end
@@ -432,7 +432,7 @@ function M.abandoningAConnectReleasesItsRequest(): nil
     local connected, why = pcall(net.connect, {host = "example", port = 80})
     installation:close()
     assert.eq(connected, false, "a forbidden park refuses the connect")
-    assert(tostring(why):find("cannot suspend", 1, true) ~= nil, "and reports the refused suspension")
+    assert.contains(tostring(why), "cannot suspend", "and reports the refused suspension")
     assert(state.closedConnect, "and releases the in-flight connection request")
 end
 
@@ -444,7 +444,7 @@ function M.aFailedConnectPollReleasesItsRequest(): nil
     install(backend)
     local connected, why = pcall(net.connect, {host = "example", port = 80})
     assert.eq(connected, false, "a provider exception refuses the connect")
-    assert(tostring(why):find("broken poll", 1, true) ~= nil, "and preserves the provider failure")
+    assert.contains(tostring(why), "broken poll", "and preserves the provider failure")
     assert(state.closedConnect, "and releases the in-flight connection request")
 end
 
@@ -639,7 +639,7 @@ function M.aSocketPathMayBeAPathValue(): nil
     assert(why ~= nil, "and says why")
     local ok, problem = pcall(net.listen, {path = 42})
     assert.eq(ok, false, "a number is not a path")
-    assert(tostring(problem):find("path", 1, true) ~= nil, tostring(problem))
+    assert.contains(tostring(problem), "path")
 end
 
 function M.keepAliveDelayIsMilliseconds(): nil
@@ -662,7 +662,7 @@ function M.providerByteCountsCannotExceedTheRequest(): nil
     local stream = assert(net.connect({host = "example", port = 80}))
     local bytes, why = stream:read(2)
     assert.eq(bytes, nil, "an oversized provider read is refused")
-    assert(tostring(why):find("more bytes", 1, true) ~= nil, "and says which contract was broken")
+    assert.contains(tostring(why), "more bytes", "and says which contract was broken")
     stream:close()
 
     backend = fakeBackend({})
@@ -673,7 +673,7 @@ function M.providerByteCountsCannotExceedTheRequest(): nil
     stream = assert(net.connect({host = "example", port = 80}))
     local wrote, writeWhy = stream:write("short")
     assert.eq(wrote, false, "an oversized provider write count is refused")
-    assert(tostring(writeWhy):find("invalid write count", 1, true) ~= nil, "and says which contract was broken")
+    assert.contains(tostring(writeWhy), "invalid write count", "and says which contract was broken")
     stream:close()
 
     backend = fakeBackend({})
@@ -685,7 +685,7 @@ function M.providerByteCountsCannotExceedTheRequest(): nil
     local destination = loader("bytes").Buffer.create()
     local message, datagramWhy = socket:receivefrom(destination, 4)
     assert.eq(message, nil, "an oversized datagram with no peer is refused")
-    assert(tostring(datagramWhy):find("invalid datagram", 1, true) ~= nil, "and reports the malformed result")
+    assert.contains(tostring(datagramWhy), "invalid datagram", "and reports the malformed result")
     destination:close()
     socket:close()
 end

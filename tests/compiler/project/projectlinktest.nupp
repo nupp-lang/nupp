@@ -501,7 +501,7 @@ end
                 end,
             })
             assert.eq(#errors, 0, "project annotation format diagnostics")
-            assert(formatted:find("@documentation(\"A user\")", 1, true), formatted)
+            assert.contains(formatted, "@documentation(\"A user\")")
         end
     )
 end
@@ -529,7 +529,7 @@ record Item end
         function(dir)
             local diags = checkFile(projectEnv(dir), dir .. "/src/use.nupp")
             assert.eq(diags[1] and diags[1].code, "NUPP2111", "ambiguous annotation name diagnostic")
-            assert(diags[1].message:find("ambiguous project annotation", 1, true), diags[1].message)
+            assert.contains(diags[1].message, "ambiguous project annotation")
         end
     )
 end
@@ -906,7 +906,7 @@ local invalid: schema.Field = nil as any
             local diags = check.check(parsed, path, projectEnv(dir))
             assert.eq(#diags, 1, diags[1] and diags[1].message or "missing runtime-use diagnostic")
             assert.eq(diags[1].code, "NUPP2421")
-            assert(diags[1].message:find("schema.Field", 1, true), diags[1].message)
+            assert.contains(diags[1].message, "schema.Field")
         end
     )
 end

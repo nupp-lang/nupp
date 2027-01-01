@@ -42,7 +42,7 @@ function M.incompatibleStorageIsRejectedBeforeUse(): nil
     local load = runtime({representation = "linear32"})
     local ok, problem = pcall(load, "bytes._representation")
     assert(not ok, "a linear32 representation is refused")
-    assert(tostring(problem):find("target requires native pointer storage", 1, true) ~= nil, tostring(problem))
+    assert.contains(tostring(problem), "target requires native pointer storage")
 end
 
 -- base-passes: byte storage and arrays already share these private span constructors.

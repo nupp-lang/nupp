@@ -126,7 +126,7 @@ function M.bodyAndInterfaceEditsAndARevertMatchAFreshRun(): nil
     write(dir, "shapes.nupp", (SHAPES:gsub("    x: integer", "    z: integer")))
     write(dir, "lib.nupp", (LIB:gsub("x = 1", "z = 1")))
     local broken = agrees(dir, agent, "main.nupp", 1, 19, "main after an interface edit")
-    assert(codes(broken):find("NUPP2004", 1, true), "the stale field is reported: " .. codes(broken))
+    assert.contains(codes(broken), "NUPP2004", "the stale field is reported: " .. codes(broken))
     local clean = loader("tests.helpers.incli")
     local _, out = clean.run({"check", "--json", "main.nupp"}, {cwd = dir})
     local checked = loader("testjson").decode(out)
@@ -179,7 +179,7 @@ function M.retiredEditorBuffersNeverSupplyModules(): nil
     cli.notify("textDocument/didOpen", {textDocument = {uri = uri, languageId = "nupp", version = 1, text = source}})
     local problem = cli.diagnostics(uri).diagnostics[1]
     assert.eq(problem.code, "NUPP1002")
-    assert(problem.message:find("outside.nupp", 1, true), problem.message)
+    assert.contains(problem.message, "outside.nupp")
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "missing")) ~= "", "a retired file cannot satisfy require")
 
     local declared = "return {value = 1}\n"
@@ -435,7 +435,7 @@ function M.aCancellationDuringAnInterfaceRecheckLeavesFreshAnswers(): nil
     assert.eq(agent.answer(id).error.code, served.CANCELLED, "the recheck is cancelled")
     server.onPump(nil)
     assert.eq(server.stats.abandoned, 1, "and a check was abandoned for it")
-    assert(codes(agrees(dir, agent, "main.nupp", 1, 19, "after the cancellation")):find("NUPP2004", 1, true))
+    assert.contains(codes(agrees(dir, agent, "main.nupp", 1, 19, "after the cancellation")), "NUPP2004")
 
     agent.close()
     server.close()
@@ -456,7 +456,7 @@ function M.aMissedWatcherEventStillReachesTheEditor(): nil
     editor.request("textDocument/documentSymbol", {textDocument = {uri = uri}})
     local published = editor.diagnostics(uri).diagnostics
     same(published, select(2, shared.oneShot(dir, main, nil, nil, MAIN)), "the editor's file is rechecked")
-    assert(codes(published):find("NUPP2004", 1, true), "and reports the stale field")
+    assert.contains(codes(published), "NUPP2004", "and reports the stale field")
 
     editor.close()
     server.close()

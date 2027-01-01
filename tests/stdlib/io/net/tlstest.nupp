@@ -154,7 +154,7 @@ function M.anOmittedAuthorityUsesThePlatformTrustStore(): nil
     pipe:close()
     local status = tonumber(output:match("__exit__:(%d+)%s*$"))
     assert.eq(status, 0, "the isolated system-root run succeeds:\n" .. output)
-    assert(output:find("1 tests, 1 passed", 1, true) ~= nil, "the isolated system-root case ran:\n" .. output)
+    assert.contains(output, "1 tests, 1 passed", "the isolated system-root case ran:\n" .. output)
 end
 
 function M.aClientResumesAStoredSession(): nil
@@ -653,7 +653,7 @@ function M.aClientNeedsNoOptionsTable(): nil
     })
     local ok, why = pcall(facade.tlsclient, {})
     assert.eq(ok, false, "an unnamed verified client is refused")
-    assert(tostring(why):find("needs a hostname", 1, true) ~= nil, "for want of a name: " .. tostring(why))
+    assert.contains(tostring(why), "needs a hostname", "for want of a name: " .. tostring(why))
     assert.eq(#wrapped, 0, "before anything reached the provider")
     local session = assert(facade.tlsclient({}, {hostname = "example.com"}))
     assert.eq(wrapped[1].verify, true, "a named client verifies by default")

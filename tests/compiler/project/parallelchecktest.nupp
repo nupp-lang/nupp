@@ -1238,14 +1238,14 @@ function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState(): ni
         assert.eq(state, serialState, failure .. " fallback records")
         if failure == "hang" then
             local reason = report.timing.parallel.reason
-            assert(reason:find("kind=scan", 1, true), "timeout identifies request kind")
-            assert(reason:find("sourceBytes=", 1, true), "timeout identifies source volume")
-            assert(reason:find("encodedBytes=", 1, true), "timeout identifies wire volume")
-            assert(reason:find("elapsedMs=", 1, true), "timeout records elapsed time")
-            assert(reason:find("paths=", 1, true), "timeout identifies assigned paths")
+            assert.contains(reason, "kind=scan", "timeout identifies request kind")
+            assert.contains(reason, "sourceBytes=", "timeout identifies source volume")
+            assert.contains(reason, "encodedBytes=", "timeout identifies wire volume")
+            assert.contains(reason, "elapsedMs=", "timeout records elapsed time")
+            assert.contains(reason, "paths=", "timeout identifies assigned paths")
         end
         if failure == "compiler" then
-            assert(report.timing.parallel.reason:find("runs another compiler", 1, true), "the reason names the cause")
+            assert.contains(report.timing.parallel.reason, "runs another compiler", "the reason names the cause")
         end
         if failure == "crash" then
             assert(report.timing.parallel.retries >= 1, "a crashed worker was restarted before falling back")
@@ -1684,7 +1684,7 @@ end
         local argv = {NUPP, "run", ROOT .. "/tests/compiler/checks/buildorder.nupp", directory, first, second}
         local code, output = process.capture(argv, {cwd = ROOT})
         assert(code == 0, output)
-        assert(output:find("order.alpha\t", 1, true), output)
+        assert.contains(output, "order.alpha\t")
 
         return output
     end

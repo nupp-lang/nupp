@@ -402,7 +402,7 @@ function M.absentOptionalMemberNeedsAClosedSource(): nil
         "NUPP2006:8"
     )
     local _, diags = diagsOf(record .. "\nlocal function forward(h: {@readonly id: integer}): nil show(h) end")
-    assert(diags[1].message:find("only a fresh table, a record or a struct may omit", 1, true), diags[1].message)
+    assert.contains(diags[1].message, "only a fresh table, a record or a struct may omit")
     assert.eq(
         diagsOf(
             table.concat(
@@ -1945,7 +1945,7 @@ function M.callChecking(): nil
     local code, callDiags = diagsOf(callSource)
     assert.eq(code, "NUPP2006:2")
     assert.eq(#(callDiags[1].related or {}), 1, "bad argument points back to the callable declaration")
-    assert(callDiags[1].help:find("parameter list", 1, true), "bad call says what to compare")
+    assert.contains(callDiags[1].help, "parameter list", "bad call says what to compare")
     assert.eq((diagsOf("local function f(n: number) end\nf(1, 2)")), "NUPP2007:2")
     assert.eq((diagsOf("local n: number = 1\nn(2)")), "NUPP2005:2")
     assertClean("local function f(...: number): number return 0 end\nf(1, 2, 3)")
@@ -1956,7 +1956,7 @@ function M.omittedArgumentMustAcceptNil(): nil
     -- it whether or not the callable has a computed tail.
     local code, diags = diagsOf("local function f(x: string): string return x end\nlocal s: string = f()")
     assert.eq(code, "NUPP2006:2")
-    assert(diags[1].message:find("omitted argument 1 supplies nil", 1, true), diags[1].message)
+    assert.contains(diags[1].message, "omitted argument 1 supplies nil")
     assert.eq((diagsOf("local function f(x: string, y: integer): string return x end\nf(\"a\")")), "NUPP2006:2")
     assert.eq((diagsOf("local m = {}\nfunction m.f(x: string): string return x end\nm.f()")), "NUPP2006:3")
     assertClean("local function f(x: string, y: integer?): string return x end\nf(\"a\")")
@@ -1980,7 +1980,7 @@ function M.fallingOffTheEndNeedsAnOptionalResult(): nil
         )
     )
     assert.eq(code, "NUPP2002:3")
-    assert(diags[1].message:find("end of the function without returning", 1, true), diags[1].message)
+    assert.contains(diags[1].message, "end of the function without returning")
     assert.eq((diagsOf("local function f(): integer, string\n    return 1\nend")), "NUPP2002:2")
     assertClean("local function maybe(flag: boolean): string?\n    if flag then return \"s\" end\nend")
     assertClean("local function f(): string, integer?\n    return \"s\"\nend")

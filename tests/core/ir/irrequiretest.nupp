@@ -168,7 +168,7 @@ function M.aComputedNameFindsItsModule(): nil
     assert.eq(table.concat(ran, " "), "b a")
     local status, why = run(running, "finds", {tasks.textOf(running, "c")})
     assert.eq(status, "failed")
-    assert(why:find("module 'c' not found", 1, true) ~= nil, why)
+    assert.contains(why, "module 'c' not found")
 end
 
 function M.aComputedNameFindsAModuleByItsAlias(): nil
@@ -224,7 +224,7 @@ function M.aModuleThatIsntThereIsRefused(): nil
     declareModule(w, "a", "b", true)
     local ok, why = pcall(requires.add, w.unit, {{name = "a", calls = "a.chunk"}})
     assert.eq(ok, false)
-    assert(tostring(why):find("requires b", 1, true) ~= nil, tostring(why))
+    assert.contains(tostring(why), "requires b")
 end
 
 return M

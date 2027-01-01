@@ -41,7 +41,7 @@ local function dispatch(parsed: any, name: any, path: any, ...)
     local image = program.listing(parsed, name, path).image
     for index = 1, select("#", ...) do
         local operation = select(index, ...)
-        assert(image:find("str \"" .. operation .. "\"\n", 1, true), "the listing does not call " .. operation)
+        assert.contains(image, "str \"" .. operation .. "\"\n", "the listing does not call " .. operation)
     end
 end
 
@@ -776,7 +776,7 @@ return {rows[1].x, rows[3].x, rows[1].y, rows[3].y, rows[3].dx, rows[3].dy}
     -- instruction to name; it does keep the body's source lines.
     local body = program.listing(parsed, name, path).image:match("\nfunction advance .-\nend\n")
     assert(body, "the kernel is listed by name")
-    assert(body:find("\n  lines ", 1, true), "vector body retains source lines")
+    assert.contains(body, "\n  lines ", "vector body retains source lines")
     local fields: any = {}
     for _, token in ipairs(parsed.tokens) do
         if token.soaColumn then
