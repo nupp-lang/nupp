@@ -1,0 +1,33 @@
+-- The first word is the code page shift. Sorted half-open byte ranges
+-- follow as start/stop pairs. Return affected page ordinals in order.
+export function plan(ranges: {integer}, limit: integer): {integer}
+    local pages: {integer} = {}
+    assert(limit >= 0)
+    assert(#ranges & 1 == 1)
+    local i: integer = 0
+    local shift = ranges[i + 1]
+    assert(shift == 12 or shift == 14)
+    local count = shift & 63
+    local previous: integer = 0
+    local nextPage: integer = 0
+    i = 1
+    while i < #ranges do
+        local first = ranges[i + 1]
+        i += 1
+        local stop = ranges[i + 1]
+        i += 1
+        assert(first >= previous and first < stop and stop <= limit)
+        previous = stop
+        local page = first >> count
+        local last = (stop - 1) >> count
+        if nextPage < page then
+            nextPage = page
+        end
+        while nextPage <= last do
+            pages[#pages + 1] = nextPage
+            nextPage += 1
+        end
+    end
+
+    return pages
+end

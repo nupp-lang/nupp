@@ -1,6 +1,7 @@
 -- Incremental ad hoc signing for the development images produced by link.
 -- The cold system signer defines the layout. The system verifier still
 -- checks every candidate before publication. All offsets are zero-based.
+import compiler.edit.adhocpages
 import compiler.edit.binary
 import compiler.edit.signaturecommand
 
@@ -38,7 +39,7 @@ export function sign(data: string, changes: {Range}): string?
     if not dir then
         return nil
     end
-    local pages: {integer} = {}
+    local ranges: {integer} = {dir.page == 4096 and 12 or 14}
     local parts: {string} = {}
     local offset: integer = 0
     for _, change in ipairs(changes) do
@@ -47,13 +48,11 @@ export function sign(data: string, changes: {Range}): string?
         parts[#parts + 1] = data:sub(offset + 1, change.at)
         parts[#parts + 1] = change.data
         offset = endAt
-        for page = change.at // dir.page, (endAt - 1) // dir.page do
-            if pages[#pages] ~= page then
-                pages[#pages + 1] = page
-            end
-        end
+        ranges[#ranges + 1] = change.at
+        ranges[#ranges + 1] = endAt
     end
     parts[#parts + 1] = data:sub(offset + 1, dir.limit)
+    local pages = adhocpages.plan(ranges, dir.limit)
     local code = table.concat(parts)
     parts = {code}
     offset = dir.limit
