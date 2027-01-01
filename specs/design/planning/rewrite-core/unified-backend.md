@@ -1061,28 +1061,32 @@ editor alone.
 
 ## Milestone 16. Compile the branch encoders
 
-The host and replacement share five [branch encoders](../../../../src/compiler/edit/branches.nupp).
-The [native driver](../../../../bench/first-edit/selfhost.nupp) checked
-22 valid and invalid inputs per target against the evaluator and known
-instruction values or failures. It took the jump produced by the native
-encoder, installed it as the transfer into that encoder in a second
-executable and ran it again. Both generations agreed on a four-byte
-ARM64 jump over −5,120 bytes and a five-byte x64 jump over −3,072 bytes.
+The [displacement encoders](../../../../src/compiler/edit/branches.nupp)
+check the range and alignment of a transfer. The five [instruction
+writers](../../../../src/compiler/edit/branchbytes.nupp) publish the
+result as immutable bytes. The ARM64 writers emit four bytes each.
+The x64 writers emit five bytes for a jump or call, six for a near
+conditional branch and two for a short jump or conditional branch.
+The host and the replacement use the same writers.
 
-The [census](../../../../bench/first-edit/bootstrap.nupp) follows imports
-from the editor and linker to 45 modules containing 336 named function
-definitions. It tries each module as a separate root with its dependencies.
-None compiled verbatim. After migrating the limited set of exported
-annotations, nine roots compiled. Five emitted no concrete bodies.
-The union contained 13 distinct function variants totaling 1,248 ARM64
-bytes and 1,162 x64 bytes before linking.
+The [direct cases](../../../../tests/compiler/ir/branchcases.nupp)
+cover both displacement limits and the first values outside the
+range. The [signed driver](../../../../bench/first-edit/selfhost.nupp)
+checks the integer fields and every output byte for 22 cases on each
+target. A successful call releases one result. A failed check releases
+none and reports the assertion inside the displacement encoder.
 
-The first rejection in each remaining root involved a type declaration
-in 15 cases, an exported constant in nine, a constant initializer in eight,
-a numeric annotation in two and a foreign declaration in two. Later
-errors are hidden by the first rejection. Neither editor nor linker
-builds independently. Follow the [bootstrap gates](compiler-reset.md#independent-bootstrap-and-removal-gates)
-before changing defaults or removing the current host.
+The driver installs the emitted jump as the transfer into the integer
+encoder in a second executable. The ARM64 jump travels −14,336 bytes
+and the x64 jump travels −12,288 bytes. The second image runs that
+jump and emits the same bytes again. The five writers and nine
+dependencies occupy 3,168 ARM64 bytes and 3,141 x64 bytes before
+linking. The seed still resolves labels, links and signs both images.
+
+On the MBP, emitting 10,000 instructions through the five writers took
+the pinned seed a median 26.51 ms. The prior assembly took 25.78 ms.
+Six paired runs alternated which implementation ran first and used
+2,000 instructions of each kind. The measurement excludes linking.
 
 ### Compiler constant bindings
 
@@ -2417,12 +2421,13 @@ byte buffer, reports the length and first byte, and releases storage.
 The timing measures the encoder. Executing the load itself is a
 different operation.
 
-With the shared byte constructor, the editor and linker census accepts
-51 of 113 module roots after capture, including seven roots with no
-machine code. Only the keyword root compiles unchanged. Three roots
-now include `storage.pack` in their dependencies. The census counts
-121 distinct function variants across the accepted roots. The original
-source contains 711 named functions.
+The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
+accepts 52 of 114 module roots after capture, including seven roots
+with no machine code. Only the keyword root compiles unchanged.
+The census counts 130 distinct function variants across the accepted
+roots. They occupy 40,912 bytes on ARM64 and 42,134 bytes on x64.
+The original source contains 716 named functions. Neither the editor
+nor the linker builds independently.
 
 ## Evidence from the loop
 
