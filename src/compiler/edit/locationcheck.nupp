@@ -11,6 +11,8 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.recovery
+import compiler.edit.valuewords
+import compiler.edit.valuepredicates
 import compiler.edit.valueset
 
 const A = machine.A
@@ -65,7 +67,7 @@ local function checkEdge(f: machine.Function, p: allocation.Plan, state: State, 
         params[v] = g.arguments[e][i]
     end
     for v = 0, #g.body.types - 1 do
-        if params[v] ~= nil or (valueset.has(f.facts.incoming[dest], v) and f.facts.literals[v] == nil) then
+        if params[v] ~= nil or (valuepredicates.has(f.facts.incoming[dest], v) and f.facts.literals[v] == nil) then
             local slot = allocation.home(p, v)
             assert(valid(p, slot) and expected[slot] == nil, "overlapping live homes")
             expected[slot] = params[v] or v
@@ -123,7 +125,9 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     for i, block in ipairs(f.blocks) do
         local state: State = {}
         if i == 1 then
-            state[A] = 0
+            if g.body.arity > 0 then
+                state[A] = 0
+            end
             if g.body.arity >= 2 then
                 state[B] = 1
             end
@@ -137,7 +141,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
         else
             for v = 0, #g.body.types - 1 do
-                if valueset.has(f.facts.incoming[i], v) and f.facts.literals[v] == nil then
+                if valuepredicates.has(f.facts.incoming[i], v) and f.facts.literals[v] == nil then
                     local slot = allocation.home(p, v)
                     assert(valid(p, slot) and state[slot] == nil)
                     state[slot] = v
@@ -179,7 +183,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(g.pairResult and (g.byteSpan and not g.waits or control.scalarPair(g) or control.arrayPair(g)))
                 assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
                 assert(j < #block and block[j + 1].kind == ir.RETURN)
-                assert(valueset.has(ins.after, block[j + 1].x), "first result must stay live")
+                assert(valuepredicates.has(ins.after, block[j + 1].x), "first result must stay live")
             elseif ins.kind == ir.RETURN then
                 assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
             end
@@ -192,7 +196,8 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
                 assert(ins.owner == 0 and ins.immediate == nil)
             elseif ins.kind == flow.PAIR_CALL or ins.kind == flow.RESULT_CALL then
-                assert(not g.waits and ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
+                local nullary = ins.kind == flow.RESULT_CALL and ins.x == -1
+                assert(not g.waits and (nullary or ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64))
                 assert(ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
             elseif machine.frameRead(ins.kind) then
                 assert(j > 1)
@@ -216,7 +221,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 )
                 results[owner] = nil
             end
-            if machine.scalarCall(ins.kind) or ins.kind == ir.RETURN then
+            if machine.scalarCall(ins.kind) and ins.x >= 0 or ins.kind == ir.RETURN then
                 assert(s.left == A)
             end
             if machine.arrayCall(ins.kind) then
@@ -288,20 +293,22 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     if w.owner >= 0 then
                         assert(state[w.owner] == w.owner and state[w.field] == w.field)
                     end
-                    local seen = valueset.empty()
+                    local seen = valuewords.empty()
                     local used: integer = 0
                     assert(#point.slots == #point.values)
                     for k, v in ipairs(point.values) do
                         local slot = point.slots[k]
                         assert(slot >= recovery.FIRST and slot < recovery.WORDS and used & (1 << slot) == 0)
-                        assert(allocation.home(p, v) == v and v >= 0 and v < p.words and not valueset.has(seen, v))
+                        assert(
+                            allocation.home(p, v) == v and v >= 0 and v < p.words and not valuepredicates.has(seen, v)
+                        )
                         seen, used = valueset.add(seen, v), used | (1 << slot)
                     end
                     local required = f.facts.incoming[point.dest]
                     for v in pairs(f.facts.literals) do
                         required = valueset.remove(required, v)
                     end
-                    assert(valueset.equal(seen, required) and (w.pending < 0 or valueset.has(seen, w.pending)))
+                    assert(valueset.equal(seen, required) and (w.pending < 0 or valuepredicates.has(seen, w.pending)))
                 end
                 checkEdge(f, p, state, ins.edge)
                 if ins.kind == ir.BRANCH then

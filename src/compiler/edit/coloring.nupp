@@ -2,6 +2,8 @@
 -- affinity only if no pair in the two groups can be live together.
 import compiler.edit.ir
 import compiler.edit.machine
+import compiler.edit.valuewords
+import compiler.edit.valuepredicates
 import compiler.edit.valueset
 
 -- 0..256 are private words including the parallel-copy scratch. Four
@@ -18,9 +20,9 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
     local clash: {[integer]: valueset.Set}, masks: {[integer]: valueset.Set} = {}, {}
     local members: {[integer]: {integer}} = {}
     local leader: Homes = {}
-    local across, pinned = valueset.empty(), valueset.empty()
+    local across, pinned = valuewords.empty(), valuewords.empty()
     for v = 0, n - 1 do
-        clash[v], masks[v] = valueset.empty(), valueset.singleton(v)
+        clash[v], masks[v] = valuewords.empty(), valuewords.singleton(v)
         members[v], leader[v] = {v}, v
         if f.facts.literals[v] ~= nil or g.body.types[v + 1] ~= ir.I64 then
             pinned = valueset.add(pinned, v)
@@ -32,7 +34,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
             return
         end
         for v = 0, n - 1 do
-            if valueset.has(live, v) then
+            if valuepredicates.has(live, v) then
                 clash[v] = valueset.union(assert(clash[v]), live)
             end
         end
@@ -78,9 +80,9 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
             return
         end
         local x, y = assert(masks[first]), assert(masks[second])
-        if not valueset.disjoint(x, pinned)
-            or not valueset.disjoint(y, pinned)
-            or not valueset.disjoint(assert(clash[first]), y)
+        if not valuepredicates.disjoint(x, pinned)
+            or not valuepredicates.disjoint(y, pinned)
+            or not valuepredicates.disjoint(assert(clash[first]), y)
         then
             return
         end
@@ -118,13 +120,13 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
     local occupied: {[integer]: valueset.Set} = {}
     local assigned, saved: integer = pinned, 0
     for v = 0, n - 1 do
-        if not valueset.has(assigned, v) then
+        if not valuepredicates.has(assigned, v) then
             local root = assert(leader[v])
             local group = assert(masks[root])
-            local first = valueset.disjoint(across, group) and FIRST or PRESERVED
+            local first = valuepredicates.disjoint(across, group) and FIRST or PRESERVED
             for color = first, PRESERVED + available - 1 do
-                local taken = occupied[color] or valueset.empty()
-                if valueset.disjoint(taken, assert(clash[root])) then
+                local taken = occupied[color] or valuewords.empty()
+                if valuepredicates.disjoint(taken, assert(clash[root])) then
                     occupied[color] = valueset.union(taken, group)
                     saved = math.max(saved, color - PRESERVED + 1)
                     for _, u in ipairs(assert(members[root])) do

@@ -197,7 +197,8 @@ local function interpret(
                 end
             elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER then
                 local child = assert(assert(helpers)[b.names[i]])
-                assert(child.body.arity == 1 and not child.recordWidths and not child.boolMask)
+                local nullary = k == flow.RESULT_CALL and op.x == -1
+                assert(child.body.arity == (nullary and 0 or 1) and not child.recordWidths and not child.boolMask)
                 local data: {{integer}}? = nil
                 local input: integer = 0
                 if k == flow.ARRAY_PRODUCER then
@@ -206,7 +207,9 @@ local function interpret(
                     data = {arrays[op.x]}
                 else
                     assert(not child.arrayParams)
-                    input = values[op.x + 1]
+                    if not nullary then
+                        input = values[op.x + 1]
+                    end
                 end
                 local bytes = g.byteArrays and g.byteArrays[owner]
                 assert(child.arrayResult == (bytes and "u8" or "i64"))

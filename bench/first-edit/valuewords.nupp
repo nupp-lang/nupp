@@ -1,5 +1,6 @@
 import bench.arrayprobes
 import bench.realmodules
+import compiler.edit.binary
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -8,6 +9,18 @@ import compiler.edit.workspace
 
 const ROOT = "wordclient"
 const CLIENT = [[import compiler.edit.valuewords
+export function first(n: i64): i64
+    local words = valuewords.empty()
+    words:push(n)
+    return words[0]
+end
+
+export function bytes(): Array<u8>
+    local out: Array<u8> = {}
+    out:push(255)
+    return out
+end
+
 export function bit(n: i64): i64
     local words: Array<i64> = valuewords.singleton(n)
     local last = #words - 1
@@ -34,6 +47,35 @@ local function run(target: native.Target): nil
     sources[ROOT] = CLIENT
     local work = workspace.open(ROOT, target, 1)
     local revision = assert(workspace.refresh(work, sources))
+    local constructors: {
+        macho.Probe
+    } = {
+        {name = "compiler.edit.valuewords.empty", x = 0, y = 0, arrayResult = "i64"},
+        {name = ROOT .. ".bytes", x = 0, y = 0, arrayResult = "u8"},
+        {name = ROOT .. ".first", x = -4294967297, y = 0}
+    }
+    for _, p in ipairs(constructors) do
+        p.mode, p.report, p.countFrees = "finish", true, true
+    end
+    local path = ".nupp/valuewords_empty_" .. target
+    local empty = link.update(path, revision, constructors, nil)
+    link.verify(empty)
+
+    local function released(value: integer): string
+        return binary.wide(value) .. binary.wide(task.DONE) .. binary.wide(1) .. binary.wide(0) .. binary.wide(0)
+    end
+
+    arrayprobes.launch(
+        empty.path,
+        arrayprobes.record(
+            0,
+            task.DONE,
+            0
+        ) .. binary.wide(0) .. released(1) .. binary.wide(255) .. released(-4294967297)
+    )
+    local invalid = constructors[1]
+    invalid.x = 1
+    assert(not pcall(link.update, path .. "_invalid", revision, {invalid}, nil))
     for _, n in ipairs({0, 1, 63, 64, 65, 127, 128, 255, 256}) do
         local probes: {
             macho.Probe

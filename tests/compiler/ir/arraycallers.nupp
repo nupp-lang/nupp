@@ -1,3 +1,4 @@
+import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
@@ -58,6 +59,78 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
 end
 
+local function nullary(): nil
+    local root = "nullaryarrays"
+    local sources = realmodules.capture("compiler.edit.valuewords")
+    sources.helper = [[export function empty(): Array<u8>
+    local data: Array<u8> = {}
+    return data
+end]]
+    sources[
+        root
+    ] = [[import compiler.edit.valuewords
+import helper
+
+export function words(): Array<i64>
+    local data = valuewords.empty()
+    data:push(-4294967297)
+    return data
+end
+
+export function bytes(): Array<u8>
+    local data = helper.empty()
+    data:push(255)
+    data:push(0)
+    return data
+end
+
+export function read(x: i64): i64
+    local cells = valuewords.empty()
+    local octets = helper.empty()
+    cells:push(x)
+    octets:push(2)
+    return cells[0] + i64(octets[0])
+end]]
+    local work = workspace.open(root, "arm64", 1)
+    local baseline = assert(workspace.refresh(work, sources))
+    local graphs: {[string]: control.Graph} = {}
+    local leaves: ir.Signatures = {
+        ["compiler.edit.valuewords.empty"] = control.I64_EMPTY,
+        ["helper.empty"] = control.U8_EMPTY
+    }
+    for slot, d in ipairs(modules.resolve(root, sources)) do
+        local graph = sourcegraph.lower(d)
+        assert(graph.slot == slot)
+        control.verify(graph, leaves)
+        graphs[d.name] = graph
+    end
+    for _, name in ipairs({"compiler.edit.valuewords.empty", "helper.empty", root .. ".words", root .. ".bytes"}) do
+        local graph = assert(graphs[name])
+        assert(graph.body.arity == 0)
+        local result, site = evaluator.evaluateArray(graph, 0, 0, unreachable, nil, graphs)
+        assert(site == 0)
+        if name == root .. ".words" then
+            assert(#result == 1 and result[1] == -4294967297)
+        elseif name == root .. ".bytes" then
+            assert(#result == 2 and result[1] == 255 and result[2] == 0)
+        else
+            assert(#result == 0)
+        end
+        result[1] = 99
+        local fresh, freshSite = evaluator.evaluateArray(graph, 0, 0, unreachable, nil, graphs)
+        assert(freshSite == 0 and fresh[1] ~= 99)
+    end
+    local value, site = evaluator.evaluate(assert(graphs[root .. ".read"]), 41, 0, unreachable, nil, graphs)
+    assert(value == 43 and site == 0)
+
+    for _, call in ipairs({"local data = helper.empty(1)", "local data: Array<i64> = helper.empty()"}) do
+        local bad = "import helper\nexport function bad(): Array<i64>\n    " .. call .. "\n    return data\nend"
+        assert(not pcall(workspace.edit, work, root, bad), call)
+        assert(work.current == baseline)
+    end
+    workspace.close(work)
+end
+
 export function adoption(): nil
     local sources: modules.Sources = {arraycallers = CLIENT, maker = MAKER}
     local work = workspace.open(ROOT, "arm64", 1)
@@ -112,4 +185,5 @@ export function adoption(): nil
         assert(work.current == original)
     end
     workspace.close(work)
+    nullary()
 end

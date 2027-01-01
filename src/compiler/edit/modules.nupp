@@ -23,6 +23,7 @@ local type Scope = {
     maps: {[string]: ConstantMap},
     constants: {[string]: string},
     functions: {[string]: string},
+    nullaryArrays: Sources,
     generics: {[string]: string}
 }
 
@@ -58,7 +59,7 @@ export function equal(a: Sources, b: Sources): boolean
 end
 
 local function scope(): Scope
-    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, generics = {}}
+    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, nullaryArrays = {}, generics = {}}
 end
 
 -- Only a typed constant literal enters Scope.maps. The subset exposes
@@ -301,6 +302,14 @@ local function bind(
         local fn = names.functions[t.text]
         if fn == nil or parameters[root] or locals[root] then
             tokens.reject(d.source, t.at, "unknown function " .. t.text)
+        end
+
+        if action and action.kind == "arrayCall" and #action.args == 0 then
+            local result = names.nullaryArrays[fn]
+            if not result or action.byteArray ~= nil and action.byteArray ~= (result == "u8") then
+                tokens.reject(d.source, t.at, "expected a nullary producer of the declared array type")
+            end
+            action.byteArray = result == "u8"
         end
 
         return {text = fn, at = t.at}
@@ -611,6 +620,9 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         for name, fn in pairs(api.functions) do
             names.functions[prefix .. name] = fn
         end
+        for fn, result in pairs(api.nullaryArrays) do
+            names.nullaryArrays[fn] = result
+        end
         for name, fn in pairs(api.generics) do
             names.generics[prefix .. name] = fn
         end
@@ -637,6 +649,13 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         declarations[i] = d
         local visible = raw.generic and names.generics or names.functions
         visible[raw.name] = d.name
+        local result = d.arrayResult
+        if #d.parameters == 0 and result then
+            names.nullaryArrays[d.name] = result
+            if raw.public then
+                public.nullaryArrays[d.name] = result
+            end
+        end
         if raw.public then
             local exported = raw.generic and public.generics or public.functions
             exported[raw.name] = d.name
@@ -651,6 +670,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         and sameMaps(old.public, public)
         and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
+        and equal(old.public.nullaryArrays, public.nullaryArrays)
         and equal(old.public.generics, public.generics)
     then
         public = old.public

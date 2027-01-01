@@ -1,4 +1,9 @@
 -- Constructors for the words of dense SSA sets.
+export function empty(): {integer}
+    local out: {integer} = {}
+    return out
+end
+
 export function singleton(v: integer): {integer}
     assert(v >= 0)
     local out: {integer} = {}

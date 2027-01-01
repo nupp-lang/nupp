@@ -1,23 +1,16 @@
 -- Immutable sets of dense SSA IDs. Keep the empty suffix implicit.
 -- No operation mutates a published set. Unchanged updates share it.
 import compiler.edit.valuepredicates
-import compiler.edit.valuewords
 
 export type Set = {integer}
-
-export function empty(): Set
-    return {}
-end
 
 export function isEmpty(s: Set): boolean
     return #s == 0
 end
 
-export const has = valuepredicates.has
-
 export function add(s: Set, v: integer): Set
     assert(v >= 0)
-    if has(s, v) then
+    if valuepredicates.has(s, v) then
         return s
     end
     local at = (v >> 6) + 1
@@ -29,9 +22,6 @@ export function add(s: Set, v: integer): Set
 
     return out
 end
-
-export const singleton = valuewords.singleton
-export const prefix = valuewords.prefix
 
 local function trim(s: Set): Set
     while #s > 0 do
@@ -45,7 +35,7 @@ local function trim(s: Set): Set
 end
 
 export function remove(s: Set, v: integer): Set
-    if not has(s, v) then
+    if not valuepredicates.has(s, v) then
         return s
     end
     local at = (v >> 6) + 1
@@ -62,8 +52,6 @@ export function equal(a: Set, b: Set): boolean
 
     return valuepredicates.equal(a, b)
 end
-
-export const disjoint = valuepredicates.disjoint
 
 export function union(a: Set, b: Set): Set
     if #a < #b then
@@ -84,7 +72,7 @@ export function union(a: Set, b: Set): Set
 end
 
 export function difference(a: Set, b: Set): Set
-    if disjoint(a, b) then
+    if valuepredicates.disjoint(a, b) then
         return a
     end
     local out = table.clone(a)

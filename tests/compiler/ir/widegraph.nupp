@@ -7,7 +7,7 @@ import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.store
-import compiler.edit.valueset
+import compiler.edit.valuepredicates
 import tests.compiler.ir.boundscheck
 
 export const INPUT = "ABCDEFGH"
@@ -51,8 +51,8 @@ local function dominance(g: control.Graph): nil
     assert(join == 118 and #b.types > 192 and #b.operations > 128)
     local split = b.blocks[join - 3]
     local saved = b.operations[split.first + split.count - 2].result
-    assert(saved >= 192 and valueset.has(live.outgoing[join - 3], saved))
-    assert(valueset.has(live.incoming[join], saved) and g.parameters[join][1] > saved)
+    assert(saved >= 192 and valuepredicates.has(live.outgoing[join - 3], saved))
+    assert(valuepredicates.has(live.incoming[join], saved) and g.parameters[join][1] > saved)
 
     -- A definition confined to one arm cannot replace the joined value.
     local arm = b.operations[b.blocks[join - 2].first + 1].result

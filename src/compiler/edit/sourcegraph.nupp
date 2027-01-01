@@ -384,7 +384,18 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             end
             local argument: integer? = nil
             local input: integer? = nil
-            if kind == "arrayCall" then
+            local resultBytes = a.byteArray == true
+            if kind == "arrayCall" and #a.args == 0 then
+                argument = -1
+                local callee = assert(a.callee)
+                local signature = leaves and leaves[callee.text]
+                if a.byteArray == nil and signature == control.U8_EMPTY then
+                    resultBytes = true
+                end
+                if leaves and signature ~= control.nullaryProducerSignature(resultBytes) then
+                    tokens.reject(d.source, callee.at, "expected a nullary producer of the declared array type")
+                end
+            elseif kind == "arrayCall" then
                 local e = a.args[1]
                 local name = not e.left.index and not e.left.widenByte and source.arrayName(e)
                 input = name and s.arrays[name] or nil
@@ -408,7 +419,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             end
             local owner = #arrays + 1
             arrays[owner] = initial
-            if a.byteArray then
+            if resultBytes then
                 byteArrays[owner] = true
             end
             arrayOp(flow.LIST, owner, -1, -1, at)

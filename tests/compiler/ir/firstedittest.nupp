@@ -12,6 +12,8 @@ import tests.compiler.ir.arrayproducers
 import tests.compiler.ir.wordpredicates
 import tests.compiler.ir.widegraph
 import tests.compiler.ir.widespills
+import compiler.edit.valuewords
+import compiler.edit.valuepredicates
 import compiler.edit.valueset
 import tests.compiler.ir.rangecalls
 import tests.compiler.ir.layoutcases
@@ -1182,13 +1184,13 @@ M.shiftChecks = bitops.invalidShiftsAndMetadata
 M.bitSelection = bitops.nativeSelection
 M.wideScalarInputs = bitops.wideInputs
 function M.valueSets(): nil
-    local prior = valueset.empty()
+    local prior = valuewords.empty()
     for v = 0, 255 do
         local with = valueset.add(prior, v)
-        local one = valueset.singleton(v)
-        assert(valueset.has(with, v) and not valueset.has(prior, v))
-        assert(valueset.equal(with, valueset.prefix(v + 1)))
-        assert(valueset.disjoint(prior, one) and not valueset.disjoint(with, one))
+        local one = valuewords.singleton(v)
+        assert(valuepredicates.has(with, v) and not valuepredicates.has(prior, v))
+        assert(valueset.equal(with, valuewords.prefix(v + 1)))
+        assert(valuepredicates.disjoint(prior, one) and not valuepredicates.disjoint(with, one))
         assert(valueset.equal(valueset.remove(with, v), prior))
         assert(valueset.equal(valueset.union(one, prior), with))
         assert(valueset.equal(valueset.difference(with, prior), one))

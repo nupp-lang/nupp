@@ -161,7 +161,13 @@ local function summary(
             if a.kind == "arrayCall" then
                 local signature = known[name]
                 local bytes = a.byteArray == true
-                if d.suspended
+                if #a.args == 0 then
+                    local expected = control.nullaryProducerSignature(bytes)
+                    local inferred = a.byteArray == nil and signature == control.U8_EMPTY
+                    if d.suspended or not synchronous or signature ~= expected and not inferred then
+                        tokens.reject(d.source, callee.at, "expected a synchronous nullary array producer")
+                    end
+                elseif d.suspended
                     or not synchronous
                     or signature ~= control.producerSignature(bytes, nil)
                     and signature ~= control.producerSignature(bytes, false)
@@ -655,6 +661,7 @@ local function compileBodies(
             inputBytes = mask == FIRST_BYTE_ARRAY
         end
         local signature = d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
+            or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
             or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
             or d.span and control.SPAN
             or view and control.VIEW
@@ -745,7 +752,14 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if d.span or unaryPair or d.byteMask or scan or view or arrayHelper then
+            if d.span
+                or unaryPair
+                or d.byteMask
+                or scan
+                or view
+                or arrayHelper
+                or d.arrayResult and #d.parameters == 0
+            then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then

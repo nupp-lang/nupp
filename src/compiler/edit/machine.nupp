@@ -7,6 +7,7 @@ import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.native
+import compiler.edit.valuepredicates
 import compiler.edit.valueset
 
 export const A: integer = -1
@@ -79,7 +80,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
             local k = op.kind
             -- A discarded second component needs no load. The call itself
             -- must still run and propagate failure even when both are dead.
-            local deadLoad = (k == flow.LENGTH or frameRead(k)) and not valueset.has(live, op.result)
+            local deadLoad = (k == flow.LENGTH or frameRead(k)) and not valuepredicates.has(live, op.result)
             if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLoad then
                 local ins: Instruction = {
                     kind = k,

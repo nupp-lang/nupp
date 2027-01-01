@@ -262,6 +262,10 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
     end
     assert(text == nil, "unexpected text argument for " .. p.name)
     local extra = extraKey(p, arity)
+    if arity == 0 and entry.arrayResult then
+        assert(p.x == 0 and p.y == 0 and not p.xs and not p.ys, "unexpected array producer argument for " .. p.name)
+        extra = "nullary"
+    end
     assert(
         not p.mode or (bools == 0 and p.z == nil) or (p.mode == "finish" and not p.transfer),
         "expected a synchronous scalar frame for " .. p.name

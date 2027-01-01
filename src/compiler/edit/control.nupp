@@ -8,6 +8,8 @@ import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.valuewords
+import compiler.edit.valuepredicates
 import compiler.edit.valueset
 
 export const VALUES: integer = 256
@@ -45,6 +47,13 @@ export function producerSignature(resultBytes: boolean, inputBytes: boolean?): i
 end
 
 export const ARRAY_PREDICATE: integer = -16
+export const U8_EMPTY: integer = -17
+export const I64_EMPTY: integer = -18
+
+export function nullaryProducerSignature(resultBytes: boolean): integer
+    return resultBytes and U8_EMPTY or I64_EMPTY
+end
+
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -133,7 +142,7 @@ local function propagate(
     end
     for i, block in ipairs(b.blocks) do
         local last = b.operations[block.first + block.count]
-        local live = valueset.empty()
+        local live = valuewords.empty()
         for j = 1, successors(last) do
             local edge = last.y + j
             local pred = predecessors[b.edges[edge] + 1]
@@ -248,7 +257,8 @@ end
 -- reaches entry unsatisfied witnesses a path bypassing its definition.
 export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
-    assert(b.framed and b.arity >= 1 and b.arity <= 4 and #g.parameters[1] == b.arity)
+    assert(b.framed and b.arity >= 0 and b.arity <= 4 and #g.parameters[1] == b.arity)
+    assert(b.arity > 0 or g.arrayResult and not g.waits)
     local boolMask = g.boolMask or 0
     assert(boolMask >> b.arity == 0, "boolean mask exceeds parameter count")
     if boolMask ~= 0 then
@@ -341,7 +351,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not g.waits))
     local allocated, total = 0, 0
     local filled: {integer} = {}
-    local defined = valueset.empty()
+    local defined = valuewords.empty()
     local cursor: integer, edge: integer = 0, 0
     local resultOwner = g.resultOwner
     assert((resultOwner ~= nil) == (g.arrayResult ~= nil))
@@ -357,22 +367,22 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local seen: {[integer]: boolean} = {}
     local count: integer = 0
     for i, block in ipairs(b.blocks) do
-        local need, made, bound = valueset.empty(), valueset.empty(), valueset.empty()
+        local need, made, bound = valuewords.empty(), valuewords.empty(), valuewords.empty()
 
         -- Only the two explicit conversion guards in this block can
         -- authorize a dynamic byte write. Track their exact SSA inputs.
-        local lower, upper = valueset.empty(), valueset.empty()
+        local lower, upper = valuewords.empty(), valuewords.empty()
 
         local function use(v: integer, descriptor: boolean?): nil
             assert((borrowed[v] == true) == (descriptor == true), "array argument used as a scalar")
             assert(v >= 0 and v < #b.types and b.types[v + 1] == ir.I64)
-            if not valueset.has(made, v) then
+            if not valuepredicates.has(made, v) then
                 need = valueset.add(need, v)
             end
         end
 
         local function define(v: integer, ty: integer): nil
-            assert(v >= 0 and v < #b.types and b.types[v + 1] == ty and not valueset.has(defined, v))
+            assert(v >= 0 and v < #b.types and b.types[v + 1] == ty and not valuepredicates.has(defined, v))
             defined = valueset.add(defined, v)
         end
 
@@ -423,7 +433,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     local constant = literals[value]
                     assert(
                         constant and constant >= 0 and constant < 256
-                        or valueset.has(lower, value) and valueset.has(upper, value),
+                        or valuepredicates.has(lower, value) and valuepredicates.has(upper, value),
                         "byte write without checked conversion"
                     )
                 end
@@ -591,13 +601,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert((paramsByOwner[input] or growing[input]) and filled[input] == assert(arrays[input]))
                     inputBytes = byteArrays[input] == true
                     pushed[input] = true
-                else
+                elseif op.x ~= -1 then
                     use(op.x)
                 end
                 assert(not g.waits and op.y == -1 and j > 1 and i == 1)
                 assert(b.operations[cursor - 1].kind == flow.LIST and b.numbers[cursor - 1] == owner)
                 assert(growing[owner] and arrays[owner] == 0 and not paramsByOwner[owner])
-                assert(leaves[b.names[cursor]] == producerSignature(byteArrays[owner] == true, inputBytes))
+                local bytes = byteArrays[owner] == true
+                local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, inputBytes)
+                assert(leaves[b.names[cursor]] == signature)
                 pushed[owner], calls = true, true
             elseif k == flow.PAIR_CALL then
                 use(op.x)
@@ -695,7 +707,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     for owner, capacity in ipairs(arrays) do
         assert(filled[owner] == capacity)
     end
-    assert(cursor == #b.operations and edge == #b.edges and valueset.equal(defined, valueset.prefix(#b.types)))
+    assert(cursor == #b.operations and edge == #b.edges and valueset.equal(defined, valuewords.prefix(#b.types)))
     for id in pairs(waits) do
         assert(id > 0 and id <= #b.blocks)
     end
@@ -711,7 +723,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local target = b.edges[miss] + 1
                 local block = b.blocks[target]
                 assert(b.operations[block.first + block.count].kind == ir.RETURN)
-                assert(not valueset.has(incoming[target], op.result), "absent scan payload used")
+                assert(not valuepredicates.has(incoming[target], op.result), "absent scan payload used")
                 for _, value in ipairs(g.arguments[miss]) do
                     assert(value ~= op.result, "absent scan payload forwarded")
                 end

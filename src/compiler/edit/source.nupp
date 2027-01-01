@@ -274,8 +274,10 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
                     callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
                 end
                 if take(c, "(") then
-                    args[1] = expression(c)
-                    expect(c, ")")
+                    if not take(c, ")") then
+                        args[1] = expression(c)
+                        expect(c, ")")
+                    end
                     return {
                         kind = "arrayCall",
                         key = key,
@@ -372,7 +374,15 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
             reject(c.source, args[1].left.at, "cannot call a converted byte")
         end
         result.callee = args[1].left
-        callArguments(c, result)
+        if take(c, ")") then
+            if kind ~= "bind" or scalar then
+                reject(c.source, key.at, "expected a local owned array binding for a nullary call")
+            end
+            result.kind = "arrayCall"
+            result.args = {}
+        else
+            callArguments(c, result)
+        end
     end
 
     return result
@@ -670,7 +680,7 @@ export function parseModule(text: string): Module
         local textInput: string? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
-        repeat
+        while c.token.text ~= ")" do
             local param = name(c)
             if #params == 4 or seen[param.text] then
                 reject(text, param.at, "expected at most four distinct parameters")
@@ -706,7 +716,13 @@ export function parseModule(text: string): Module
                 parameterTypes = parameterTypes or {}
                 parameterTypes[#params] = typesyntax.namedType(c)
             end
-        until not take(c, ",")
+            if not take(c, ",") then
+                break
+            end
+            if c.token.text == ")" then
+                reject(text, c.token.at, "expected a parameter")
+            end
+        end
         expect(c, ")")
         local suspended = not generic and take(c, "yields")
         if suspended then
@@ -738,6 +754,9 @@ export function parseModule(text: string): Module
             end
         end
         local optionalResult = optionalPair or not pairResult and not booleanResult and take(c, "?")
+        if #params == 0 and not arrayResult then
+            reject(text, fn.at, "nullary functions require an owned Array result")
+        end
         if arrayResult and (optionalResult or generic or suspended or textInput or boolMask ~= 0) then
             reject(text, fn.at, "expected a synchronous owned Array result")
         end

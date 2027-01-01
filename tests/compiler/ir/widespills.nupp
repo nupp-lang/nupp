@@ -9,6 +9,7 @@ import compiler.edit.machine
 import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.sourcegraph
+import compiler.edit.valuepredicates
 import compiler.edit.valueset
 
 export const HELPER: string = [[export function weight(x: i64): i64
@@ -66,7 +67,7 @@ export function fixture(target: native.Target): (string, string)
     local across = assert(live)
     local count: integer = 0
     for v = 0, #g.body.types - 1 do
-        if valueset.has(across, v) and f.facts.literals[v] == nil then
+        if valuepredicates.has(across, v) and f.facts.literals[v] == nil then
             count += 1
         end
     end
@@ -92,7 +93,7 @@ export function fixture(target: native.Target): (string, string)
     local whole = allocation.allocate(f, 4)
     local preserved = false
     for v, color in pairs(assert(whole.homes)) do
-        if color >= coloring.PRESERVED and valueset.has(across, v) then
+        if color >= coloring.PRESERVED and valuepredicates.has(across, v) then
             preserved = true
         end
     end

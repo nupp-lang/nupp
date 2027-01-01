@@ -18,6 +18,7 @@ import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.store
+import compiler.edit.valuewords
 import compiler.edit.valueset
 
 local M = {}
@@ -70,13 +71,19 @@ function M.valueWords(): nil
     for _, d in ipairs(modules.resolve(root, sources)) do
         local g = sourcegraph.lower(d)
         control.verify(g, {})
-        for i = 0, 256 do
-            local words, site = evaluator.evaluateArray(g, i, 0, unexpected)
-            local expected = d.name == root .. ".singleton" and valueset.singleton(i) or valueset.prefix(i)
-            assert(site == 0 and valueset.equal(words, expected))
+        if d.name == root .. ".empty" then
+            local words, site = evaluator.evaluateArray(g, 0, 0, unexpected)
+            assert(g.body.arity == 0 and site == 0 and valueset.equal(words, valuewords.empty()))
+        else
+            assert(g.body.arity == 1 and (d.name == root .. ".singleton" or d.name == root .. ".prefix"))
+            for i = 0, 256 do
+                local words, site = evaluator.evaluateArray(g, i, 0, unexpected)
+                local expected = d.name == root .. ".singleton" and valuewords.singleton(i) or valuewords.prefix(i)
+                assert(site == 0 and valueset.equal(words, expected))
+            end
+            local failed, at = evaluator.evaluateArray(g, -1, 0, unexpected)
+            assert(#failed == 0 and at > 0)
         end
-        local failed, at = evaluator.evaluateArray(g, -1, 0, unexpected)
-        assert(#failed == 0 and at > 0)
     end
     for n = 0, 63 do
         expect("x << (y & 63)", 1, n + 64, 1 << n)
