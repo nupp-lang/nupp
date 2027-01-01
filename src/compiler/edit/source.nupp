@@ -689,11 +689,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                     end
                 end
             end
-            if textInput and c.text == "if" then
-                infix.statement(c, body, edges, 1, textInput, false, nil, true)
-            else
-                body = predicates.parse(c, edges, params, boolMask, textInput)
-            end
+            body = predicates.parse(c, edges, params, boolMask, textInput)
         else
             if not textInput and not textResult then
                 structured, complete = statements.sequence(c, layouts, inputs, actions, builder, 0, arrayPredicate)

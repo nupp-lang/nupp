@@ -27,7 +27,70 @@ local function single(text: string): rows.Body
     return checked("app", {app = text})
 end
 
+local function branching(): nil
+    local text = [[export function check(a: boolean, b: boolean, x: i64, y: i64): boolean
+    if not (x < y or a) then
+        if b then return x == y end
+        return false
+    elseif not a == b then
+        return a ~= not b or x < y
+    else
+        return not not a and not (x >= y and b)
+    end
+end]]
+    local body = single(text)
+    local program = {check = body}
+    local returns = 0
+    for _, op in ipairs(body.operations) do
+        if op.kind == ir.RETURN then
+            returns += 1
+        end
+    end
+    assert(returns == 2)
+    local limits = {math.mininteger, -1, 0, 1, math.maxinteger}
+    for i = 0, 3 do
+        local a, b = i & 1 ~= 0, i >= 2
+        for _, x in ipairs(limits) do
+            for _, y in ipairs(limits) do
+                local expected: boolean
+                if not (x < y or a) then
+                    expected = b and x == y
+                elseif a ~= b then
+                    expected = x < y
+                else
+                    expected = a and (x < y or not b)
+                end
+                assert(ir.evaluate(program, "check", i & 1, i >> 1, x, y) == (expected and 1 or 0))
+            end
+        end
+    end
+    local constant = single("export function f(a: boolean): boolean if a then return false end return false end")
+    assert(#constant.blocks == 2 and ir.evaluate({f = constant}, "f", 1, 0) == 0)
+    local words = single(
+        [[export function match(s: string): boolean
+        if not (s == "" or s == "end") then return s ~= "if" end
+        return s == "end"
+    end]]
+    )
+    for _, s in ipairs({"", "if", "end", "else", "é"}) do
+        assert(ir.evaluateText(words, s) == ((s ~= "" and s ~= "if") and 1 or 0))
+    end
+    for _, target in ipairs({"arm64", "x86_64"}) do
+        local cache = store.new()
+        local arch = target as native.Target
+        local first = session.compile(text, arch, cache, nil, true, 1)
+        local edit = text:gsub("return x == y", "return x ~= y")
+        local changed = session.compile(edit, arch, cache, first, true, 1)
+        local clean = session.compile(edit, arch, store.new(), nil, true, 1)
+        assert(#changed.selected == 1 and first.entries[1].code ~= changed.entries[1].code)
+        assert(clean.entries[1].code == changed.entries[1].code)
+        local restored = session.compile(text, arch, cache, changed, true, 1)
+        assert(#restored.selected == 0 and restored.entries[1].code == first.entries[1].code)
+    end
+end
+
 export function predicates(): nil
+    branching()
     local root = "compiler.edit.refinement"
     local range = checked(root, realmodules.capture(root))
     assert(range.arity == 4 and range.types[4] == ir.BOOL)
@@ -77,9 +140,16 @@ export function sharing(): nil
     local header = "export function test(a: i64, b: i64, c: i64, d: i64): boolean return "
     local repeated = single(header .. "a < b and (c < d or c < d) end")
     local simple = single(header .. "c < d and a < b end")
+    local branched = single(
+        "export function test(a: i64, b: i64, c: i64, d: i64): boolean if a >= b then return false end return c < d end"
+    )
+    local folded = decisions.reduce(branched, true, true, 8192)
     local shared = decisions.reduce(repeated, true, true, 8192)
     local ordered = decisions.reduce(simple, true, false, 8192)
     assert(not shared.exhausted and #shared.nodes == 4)
+    assert(not folded.exhausted and #folded.nodes == 4)
+    assert(native.encode("arm64", folded, 0, {}).code == native.encode("arm64", ordered, 0, {}).code)
+    assert(native.encode("x86_64", folded, 0, {}).code == native.encode("x86_64", ordered, 0, {}).code)
     assert(#decisions.reduce(repeated, false, false, 0).nodes > #shared.nodes)
     assert(native.encode("arm64", shared, 0, {}).code == native.encode("arm64", ordered, 0, {}).code)
     assert(native.encode("x86_64", shared, 0, {}).code == native.encode("x86_64", ordered, 0, {}).code)
@@ -88,6 +158,18 @@ end
 export function rejections(): nil
     for _, text in ipairs({
         "export function f(x: i64): boolean return x end",
+        "export function f(x: i64): boolean if x then return true end return false end",
+        "export function f(x: i64): boolean return not x < 1 end",
+        "export function f(x: i64): boolean return x == not not 1 end",
+        "export function f(x: boolean): boolean if x then return 1 end return false end",
+        "export function f(x: boolean): boolean if x then return true end end",
+        "export function f(x: boolean): boolean if x then return false else return missing end end",
+        "export function f(x: string): boolean return not x == x end",
+        "export function f(x: boolean): boolean " .. string.rep("if x then return true end ", 64) .. "return x end",
+        "export function f(x: boolean): boolean if x then return true end return " .. string.rep(
+            "x or ",
+            127
+        ) .. "x end",
         "export function f(x: i64): boolean return 1 end",
         "export function f(x: boolean): i64 return x end",
         "export function f(x: boolean): boolean return x < 1 end",
