@@ -366,7 +366,8 @@ export function new(rootDir: string, opts: table?): Inc
     for name, field in pairs({
         projectModuleBasenames = "moduleBasenames",
         projectRestorePolicies = "restorePolicies",
-        projectCycle = "cycles"
+        projectCycle = "cycles",
+        projectForwards = "forwards",
     }) do
         q:define(
             name,
@@ -498,6 +499,7 @@ export function new(rootDir: string, opts: table?): Inc
     env.projectAnnotations = keyed("projectAnnotations")
     env.projectRestorePolicies = keyed("projectRestorePolicies")
     env.projectCycle = keyed("projectCycle")
+    env.projectForwards = keyed("projectForwards")
 
     --- Where a module name resolves to, preferring project files.
     local function modulePath(self: any, name: string): string?
@@ -740,6 +742,9 @@ export function new(rootDir: string, opts: table?): Inc
                 end,
                 projectCycle = function(_, module)
                     return ask("projectCycle", module)
+                end,
+                projectForwards = function(_, module)
+                    return ask("projectForwards", module)
                 end,
                 externalFile = function(_, externalPath)
                     return ask("externalFile", externalPath)

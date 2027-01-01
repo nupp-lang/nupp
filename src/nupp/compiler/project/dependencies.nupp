@@ -58,6 +58,8 @@ export function new(
             for _, module in ipairs(value or {}) do
                 add(q:get("projectModulePath", module))
             end
+        elseif name == "projectForwards" then
+            add(q:get("projectModulePath", key))
         end
         table.sort(paths)
 

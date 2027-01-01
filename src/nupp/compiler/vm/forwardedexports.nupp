@@ -169,9 +169,18 @@ export function prepare(p: any, chunk: any): any
     local root = chunk.node
     local items: {any} = {}
     for _, item in ipairs(functions(root)) do
-        local target = factory(p, itemKind(p, item))
-        item.target = target
-        item.call = ownedcallables.factoryCall(target, cst.firstToken(item.stat))
+        local kind = itemKind(p, item)
+        item.member = need(MEMBERS[kind], "unknown forwarder result kind " .. kind)
+        if p.chunk then
+            -- A chunk carries no checked factory: the call is made through what
+            -- the factory module's require answers, as a dynamic call.
+            local args = {{kind = "nil", inferredType = {tag = "any"}}, {kind = "nil", inferredType = {tag = "any"}}}
+            item.call = {kind = "call", token = cst.firstToken(item.stat), args = {kind = "args", exprs = args}}
+        else
+            local target = factory(p, kind)
+            item.target = target
+            item.call = ownedcallables.factoryCall(target, cst.firstToken(item.stat))
+        end
         items[#items + 1] = item
     end
     need(#items > 0, "a forwarding module exports no function")
@@ -192,8 +201,27 @@ export function verify(p: any, plan: any): nil
     for index, item in ipairs(plan.functions) do
         local now = current[index]
         need(now.stat == item.stat and now.name == item.name and now.text == item.text, "forwarded function changed")
-        need(item.target == factory(p, itemKind(p, item)), "forwarder factory changed")
+        need(item.member == MEMBERS[itemKind(p, item)], "forwarder factory changed")
         local call = item.call
+        if p.chunk then
+            local site = p.callByNode[call]
+            need(
+                item.target == nil
+                and plan.loader == nil
+                and call.kind == "call"
+                and call.token == cst.firstToken(item.stat)
+                and #call.args.exprs == 2
+                and site
+                and p.calls[site.id + 1] == site
+                and site.forward == plan
+                and site.node == call
+                and site.owner == plan.owner
+                and site.definition == nil,
+                "chunk forwarder call lacks its issued callsite"
+            )
+            continue
+        end
+        need(item.target == factory(p, itemKind(p, item)), "forwarder factory changed")
         need(
             call.kind == "call"
             and call.calleeType == item.target.signature
@@ -219,6 +247,9 @@ export function verify(p: any, plan: any): nil
             and site.definition == item.target.definition,
             "forwarder lacks its issued callsite"
         )
+    end
+    if p.chunk then
+        return
     end
     local loader = plan.loader
     local anchor = plan.functions[1].stat
