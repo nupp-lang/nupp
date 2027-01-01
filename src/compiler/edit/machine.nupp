@@ -39,11 +39,16 @@ export function scalarCall(kind: integer): boolean
     return kind == ir.CALL or kind == flow.PAIR_CALL or kind == flow.RESULT_CALL
 end
 
+export function resultCall(kind: integer): boolean
+    return kind == flow.RESULT_CALL or kind == flow.ARRAY_PRODUCER
+end
+
 export function arrayCall(kind: integer): boolean
     return kind == flow.BORROW
         or kind == flow.VIEW
         or kind == flow.BYTE_CALL
         or kind == flow.BUFFER_CALL
+        or kind == flow.ARRAY_PRODUCER
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
 end
@@ -130,7 +135,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if k == flow.BUFFER_CALL then
+                    if k == flow.BUFFER_CALL or k == flow.ARRAY_PRODUCER then
                         -- Both operands name array owners, never SSA values.
                         ins.secondOwner, ins.x = op.x, -1
                     elseif k == flow.SCAN_RANGE then
@@ -254,8 +259,9 @@ export function listing(f: Function): string
             elseif ins.kind == flow.SCAN then
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
-            elseif ins.kind == flow.RESULT_CALL then
-                s ..= "call.array " .. ins.name .. "(" .. x .. ") -> array" .. tostring(ins.owner)
+            elseif resultCall(ins.kind) then
+                local input = ins.kind == flow.ARRAY_PRODUCER and "array" .. tostring(ins.secondOwner) or x
+                s ..= "call.array " .. ins.name .. "(" .. input .. ") -> array" .. tostring(ins.owner)
             elseif ins.kind == flow.BUFFER_CALL then
                 s ..= "call.buffers " .. ins.name .. "(array" .. tostring(
                     ins.owner

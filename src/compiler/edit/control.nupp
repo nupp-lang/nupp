@@ -27,7 +27,24 @@ export const OFFSET: integer = -7
 export const SCAN_RANGE: integer = -8
 export const BUFFER_CALL: integer = -9
 export const U8_RESULT: integer = -10
+export const U8_FROM_WORDS: integer = -12
+export const U8_FROM_BYTES: integer = -13
+export const I64_FROM_WORDS: integer = -14
+export const I64_FROM_BYTES: integer = -15
 export const I64_RESULT: integer = -11
+
+-- A nil input marker denotes a scalar length or code, rather than a descriptor.
+export function producerSignature(resultBytes: boolean, inputBytes: boolean?): integer
+    if inputBytes == nil then
+        return resultBytes and U8_RESULT or I64_RESULT
+    end
+    if resultBytes then
+        return inputBytes and U8_FROM_BYTES or U8_FROM_WORDS
+    end
+
+    return inputBytes and I64_FROM_BYTES or I64_FROM_WORDS
+end
+
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -522,13 +539,22 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(j > 1 and op.x == -1 and op.y == -1)
                 local scan = b.operations[cursor - 1]
                 assert(scan.kind == flow.SCAN and scan.y == 1)
-            elseif k == flow.RESULT_CALL then
-                use(op.x)
+            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER then
                 local owner = b.numbers[cursor]
+                local inputBytes: boolean? = nil
+                if k == flow.ARRAY_PRODUCER then
+                    local input = op.x
+                    assert(input > 0 and input < owner and not (g.byteSpan and input == 1))
+                    assert((paramsByOwner[input] or growing[input]) and filled[input] == assert(arrays[input]))
+                    inputBytes = byteArrays[input] == true
+                    pushed[input] = true
+                else
+                    use(op.x)
+                end
                 assert(not g.waits and op.y == -1 and j > 1 and i == 1)
                 assert(b.operations[cursor - 1].kind == flow.LIST and b.numbers[cursor - 1] == owner)
                 assert(growing[owner] and arrays[owner] == 0 and not paramsByOwner[owner])
-                assert(leaves[b.names[cursor]] == (byteArrays[owner] and U8_RESULT or I64_RESULT))
+                assert(leaves[b.names[cursor]] == producerSignature(byteArrays[owner] == true, inputBytes))
                 pushed[owner], calls = true, true
             elseif k == flow.PAIR_CALL then
                 use(op.x)
@@ -833,15 +859,23 @@ local function interpret(
                 if optional then
                     presence, pending = present and 1 or 0, extra
                 end
-            elseif k == flow.RESULT_CALL then
+            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER then
                 local child = assert(assert(helpers)[b.names[i]])
-                assert(
-                    child.body.arity == 1 and not child.arrayParams and not child.recordWidths and not child.boolMask
-                )
+                assert(child.body.arity == 1 and not child.recordWidths and not child.boolMask)
+                local data: {{integer}}? = nil
+                local input: integer = 0
+                if k == flow.ARRAY_PRODUCER then
+                    assert(assert(child.arrayParams)[1] == 1 and not child.byteSpan and not child.span)
+                    assert((child.byteMask == 1) == (g.byteArrays ~= nil and g.byteArrays[op.x] == true))
+                    data = {arrays[op.x]}
+                else
+                    assert(not child.arrayParams)
+                    input = values[op.x + 1]
+                end
                 local bytes = g.byteArrays and g.byteArrays[owner]
                 assert(child.arrayResult == (bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
-                local length, site = interpret(child, values[op.x + 1], 0, leaf, nil, helpers, nil, nil, nil, result)
+                local length, site = interpret(child, input, 0, leaf, data, helpers, nil, nil, nil, result)
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end

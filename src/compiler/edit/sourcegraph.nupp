@@ -348,7 +348,10 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
-        local arrayCall = kind == flow.BYTE_CALL or kind == flow.BUFFER_CALL or kind == flow.RESULT_CALL
+        local arrayCall = kind == flow.BYTE_CALL
+            or kind == flow.BUFFER_CALL
+            or kind == flow.RESULT_CALL
+            or kind == flow.ARRAY_PRODUCER
 
         return emit(kind or ir.CALL, argument, arrayCall and -1 or 1, callee.text, callee.at)
     end
@@ -375,7 +378,30 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             if cells > flow.MAX_FIELDS then
                 tokens.reject(d.source, at, "too many array cells")
             end
-            local argument = kind == "arrayCall" and evaluate(s, a.args[1]) or nil
+            local argument: integer? = nil
+            local input: integer? = nil
+            if kind == "arrayCall" then
+                local e = a.args[1]
+                local name = not e.left.index and not e.left.widenByte and source.arrayName(e)
+                input = name and s.arrays[name] or nil
+                local inputBytes: boolean? = nil
+                if input then
+                    if d.byteSpan and input == 1 or d.span then
+                        tokens.reject(d.source, e.left.at, "expected an Array argument, got a Span")
+                    end
+                    inputBytes = byteArrays[input] == true
+                    if not borrowed[input] then
+                        growing[input] = true
+                    end
+                    argument = input
+                else
+                    argument = evaluate(s, e)
+                end
+                local callee = assert(a.callee)
+                if leaves and leaves[callee.text] ~= control.producerSignature(a.byteArray == true, inputBytes) then
+                    tokens.reject(d.source, e.left.at, "array producer argument type mismatch")
+                end
+            end
             local owner = #arrays + 1
             arrays[owner] = initial
             if a.byteArray then
@@ -383,7 +409,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             end
             arrayOp(flow.LIST, owner, -1, -1, at)
             if argument then
-                call(s, assert(a.callee), argument, flow.RESULT_CALL)
+                call(s, assert(a.callee), argument, input and flow.ARRAY_PRODUCER or flow.RESULT_CALL)
                 b.numbers[#b.operations] = owner
                 growing[owner] = true
             else

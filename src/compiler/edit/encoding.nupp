@@ -428,8 +428,11 @@ export function encode(
     end
 
     local function arrayArguments(ins: machine.Instruction, step: allocation.Step): nil
-        local slot = p.arrays[ins.owner]
-        local fromArgument = borrowed(f, ins.owner)
+        -- A producer receives only its input descriptor. Its destination
+        -- stays empty until the callee has published a successful result.
+        local input = ins.kind == flow.ARRAY_PRODUCER and assert(ins.secondOwner) or ins.owner
+        local slot = p.arrays[input]
+        local fromArgument = borrowed(f, input)
         if ins.kind == flow.VIEW then
             local growing = f.graph.growing
             put(arraycode.view(arm, slot, fromArgument, growing ~= nil and growing[ins.owner] == true))
@@ -567,7 +570,7 @@ export function encode(
                         }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, task.DONE)
                     )
                     patch(CALLEE_SITE - distance, "ne", false, "")
-                    if ins.kind == flow.RESULT_CALL then
+                    if machine.resultCall(ins.kind) then
                         put(arraycode.takeResult(f.target, frame.ARRAY_RESULT, p.arrays[ins.owner]))
                     end
                 end

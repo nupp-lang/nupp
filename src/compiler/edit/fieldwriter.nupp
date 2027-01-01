@@ -18,3 +18,10 @@ export function words(output: {integer}, fields: {integer}): integer
 
     return #output
 end
+
+export function encode(fields: {integer}): {integer}
+    local output: {integer} = {}
+    local _ = words(output, fields)
+
+    return output
+end

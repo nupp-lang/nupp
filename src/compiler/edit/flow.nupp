@@ -37,6 +37,8 @@ export const SCAN_RANGE: integer = 91
 export const BUFFER_CALL: integer = 93
 -- The preceding empty LIST receives the callee's owned descriptor.
 export const RESULT_CALL: integer = 94
+-- The x operand names the source descriptor, not an SSA value.
+export const ARRAY_PRODUCER: integer = 95
 export const YIELD: integer = 99
 export const MAX_VALUES: integer = 32
 export const MAX_FIELDS: integer = 24
