@@ -1,15 +1,16 @@
 import jobs
-import ffi
 
-ffi.declare([[int getpid(void); int usleep(unsigned int usec);]])
-local pid = tonumber(ffi.C.getpid()) as integer
+cdef function getpid(): i32
+cdef function usleep(microseconds: u32): i32
+
+local pid = i64(getpid())
 
 local function snapshot(phase: string): nil
     collectgarbage("collect")
     collectgarbage("collect")
     print(([[{"phase":%q,"pid":%d,"luaBytes":%.0f}]]):format(phase, pid, collectgarbage("count") * 1024))
     io.stdout:flush()
-    ffi.C.usleep(500000)
+    usleep(500000)
 end
 
 local function collectOnLane(): nil
@@ -18,8 +19,9 @@ local function collectOnLane(): nil
 end
 
 snapshot("before pool")
-local total: integer = 0
-for _, count in ipairs({1000, 10000, 100000}) do
+local total: i64 = 0
+const counts: Array<i64> = {1000, 10000, 100000}
+for _, count in counts do
     do
         local scope = coroutine.scope()
         for index = 1, count do
