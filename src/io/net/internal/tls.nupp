@@ -19,7 +19,7 @@ import nupp.internal.loading
 
 const _LOADED_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativetls"
 
-local takeStreamHandle: function(takes source: net.Stream): any = nupp.io.net.internal.takeStreamHandle
+local takeStreamHandle: function(takes source: net.Stream): any = internal.takeStreamHandle
 local spanStringValue: function(borrows source: const uint8[?], count: integer): string = storage.string as any
 
 local provider: contracts.TlsProvider = do

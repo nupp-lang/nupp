@@ -48,9 +48,11 @@ import nupp.compiler
 import nupp.core.projectpieces
 import nupp.core.sharedcache
 import nupp.compiler.project.nativeplaincodec
+import nupp.compiler.project.env
+import nupp.compiler.check
 
-local checker: any = nupp.compiler.check
-local environment: any = nupp.compiler.project.env
+local checker: any = check
+local environment: any = env
 require("nupp.compiler.hostservices")
 
 -- The provider a task scope's worker calls reach (nupp.runtime.scheduler).
@@ -2685,8 +2687,8 @@ local function programCatalog(
             timings["compile check"] = (timings["compile check"] or 0) + os.clock() - checking
             parsed, diagnostics = assert(checked.result, "checked guest result required"), checked.diags
         else
-            local env = environment.new(root, {memoryOnly = true, cache = false, nativeCompilerServices = false})
-            diagnostics = checker.check(parsed, path, env, {
+            local checkEnv = environment.new(root, {memoryOnly = true, cache = false, nativeCompilerServices = false})
+            diagnostics = checker.check(parsed, path, checkEnv, {
                 moduleName = declared,
                 strict = false,
                 lints = {["unused-binding"] = "off"}

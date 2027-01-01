@@ -135,11 +135,11 @@ export const Buffer = metatable.set({}, {
     end,
 }) as metatable<bytes.Buffer>
 
-local checksumapi = nupp.digest.checksum
+local checksumapi = require("nupp.digest.checksum")
 
-local digestapi = nupp.digest.digest
+local digestapi = require("nupp.digest.digest")
 
-local macapi = nupp.digest.mac
+local macapi = require("nupp.digest.mac")
 
 --- Algorithm families accepted by `formats`.
 export type FormatKind = "digest" | "checksum" | "mac" | "compression"

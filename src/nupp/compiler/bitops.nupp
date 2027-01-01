@@ -1,6 +1,7 @@
+import nupp.runtime.bitops
 -- Typed compiler-private access to the target-selected BitOp-compatible module.
 
-local raw: any = nupp.runtime.bitops
+local raw: any = bitops
 
 export function tobit(value: number): integer
     return raw.tobit(value)

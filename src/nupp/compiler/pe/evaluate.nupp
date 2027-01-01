@@ -47,11 +47,10 @@ import nupp.compiler.vm.debugsource
 import nupp.compiler.vm.variablerows
 import nupp.internal.metatable
 import nupp.compiler.pe.coreform.{Module}
+import nupp.compiler.pe.coreform
+import nupp.compiler.comptime.fold
 
 -- Named by its whole path: the folder's own module is not loaded for it.
-
-local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
-local ANNOTATIONS: {[string]: boolean} = nupp.compiler.pe.coreform.ANNOTATIONS
 
 -- How a statement list stopped early in a loop run at evaluation time.
 const BREAK = 1
@@ -792,7 +791,7 @@ local function calling(ev: any): nil
     end
 end
 
-local function fold(ev: any, node: any, f: any, ...: any): any
+local function foldValue(ev: any, node: any, f: any, ...: any): any
     local ok, result = pcall(f, ...)
     if not ok then
         refuse(ev, node, "fold that raises (" .. tostring(result) .. ")")
@@ -853,7 +852,7 @@ local function compare(ev: any, node: any, op: string, a: any, b: any): any
     local word = words(ev, a, b)
     if word ~= nil then
         if isKnown(a) and isKnown(b) then
-            return fold(ev, node, numeric.unsigned, op, a.value, b.value)
+            return foldValue(ev, node, numeric.unsigned, op, a.value, b.value)
         elseif word == "voidptr" and op ~= "==" then
             refuse(ev, node, "pointer ordering")
         end
@@ -866,7 +865,7 @@ local function compare(ev: any, node: any, op: string, a: any, b: any): any
         end
     end
     if isKnown(a) and isKnown(b) then
-        return fold(ev, node, numeric.checked, node.node, op, a.value, b.value)
+        return foldValue(ev, node, numeric.checked, node.node, op, a.value, b.value)
     end
     if op == "==" and (isKnown(a) and a.value == nil or isKnown(b) and b.value == nil) then
         local other = isKnown(a) and a.value == nil and b or a
@@ -943,7 +942,7 @@ local function binary(ev: any, node: any, op: string, a: any, b: any): any
     a, b = wordPair(ev, a, b)
     if words(ev, a, b) == "uint64" then
         if isKnown(a) and isKnown(b) then
-            return typed(fold(ev, node, numeric.unsigned, op, a.value, b.value).value, "uint64")
+            return typed(foldValue(ev, node, numeric.unsigned, op, a.value, b.value).value, "uint64")
         elseif ARITHMETIC[op] or BITWISE[op] or UNSIGNED_DIVISION[op] then
             local made = ARITHMETIC[op] or BITWISE[op] or UNSIGNED_DIVISION[op]
             return emit(ev, made, {lift(ev, node, a), lift(ev, node, b)}, "uint64")
@@ -951,7 +950,7 @@ local function binary(ev: any, node: any, op: string, a: any, b: any): any
         return refuse(ev, node, "operator " .. op .. " on uint64")
     end
     if isKnown(a) and isKnown(b) then
-        return fold(ev, node, numeric.checked, node.node, op, a.value, b.value)
+        return foldValue(ev, node, numeric.checked, node.node, op, a.value, b.value)
     end
     local ka, kb = kindOf(ev, a), kindOf(ev, b)
     if ka == "int64" and kb == "int64" then
@@ -964,7 +963,7 @@ local function binary(ev: any, node: any, op: string, a: any, b: any): any
     if FLOAT_ARITHMETIC[op] and (ka == "int64" or ka == "float64") and (kb == "int64" or kb == "float64") then
         local x, y = toFloat(ev, node, a), toFloat(ev, node, b)
         if isKnown(x) and isKnown(y) then
-            return fold(ev, node, numeric.checked, node.node, op, x.value, y.value)
+            return foldValue(ev, node, numeric.checked, node.node, op, x.value, y.value)
         end
         return emit(ev, FLOAT_ARITHMETIC[op], {lift(ev, node, x), lift(ev, node, y)}, "float64")
     end
@@ -1116,7 +1115,7 @@ local function unary(ev: any, node: any, op: string, a: any): any
         return negate(ev, t)
     end
     if isKnown(a) then
-        return fold(ev, node, numeric.unary, op, a.value)
+        return foldValue(ev, node, numeric.unary, op, a.value)
     end
     local kind = kindOf(ev, a)
     if op == "-" and kind == "int64" then
@@ -2065,9 +2064,9 @@ local function runTimeOnly(ev: any, x: any): boolean
     local kind = x.kind
     if kind == "var" then
         local v = ev.m.vars[x.var]
-        return v ~= nil and (v.owner == nil or v.owner == INITIALIZER) and ev.facts.functionOf[x.var] == nil
+        return v ~= nil and (v.owner == nil or v.owner == coreform.INITIALIZER) and ev.facts.functionOf[x.var] == nil
     elseif kind == "global" then
-        return not nupp.compiler.comptime.fold.reads(x.name)
+        return not fold.reads(x.name)
     end
 
     return kind == "module"
@@ -2106,7 +2105,7 @@ local function unrunnable(ev: any): {[integer]: boolean}
             end
             only = only or runTimeOnly(ev, x) or returnsSeveral(fn, x)
             for key, child in pairs(x) do
-                if type(child) == "table" and not ANNOTATIONS[key] then
+                if type(child) == "table" and not coreform.ANNOTATIONS[key] then
                     visit(child)
                 end
             end
@@ -2156,7 +2155,7 @@ runNow = function(ev: any, fn: any, args: any): (boolean, any)
     if unrunnable(ev)[fn.index] then
         return false, nil
     end
-    local ok, results = pcall(nupp.compiler.comptime.fold.call, ev.m, callables(ev), fn, args, ev.spend, #ev.frames)
+    local ok, results = pcall(fold.call, ev.m, callables(ev), fn, args, ev.spend, #ev.frames)
     if ok then
         return true, results
     elseif policy.diagnostic(results) ~= nil then
@@ -4681,7 +4680,7 @@ local function coreNodes(body: {any}): any
             out[x.node] = x
         end
         for key, child in pairs(x) do
-            if type(child) == "table" and not ANNOTATIONS[key] then
+            if type(child) == "table" and not coreform.ANNOTATIONS[key] then
                 visit(child)
             end
         end
@@ -4867,7 +4866,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     for n, v in ipairs(m.vars) do
         -- The initializer's variables are its own: a function reads the
         -- module binding it captures instead.
-        if v.definition ~= nil and (initializing or v.owner ~= INITIALIZER) then
+        if v.definition ~= nil and (initializing or v.owner ~= coreform.INITIALIZER) then
             ev.varOf[v.definition] = n
         end
     end

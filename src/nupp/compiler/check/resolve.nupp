@@ -34,8 +34,7 @@ import nupp.compiler.check.borrowresults
 import nupp.compiler.check.typeequalities
 import nupp.compiler.types.fixedwidth
 import nupp.compiler.syntax.syntaxfields
-
-local generics = nupp.compiler.types.generics
+import nupp.compiler.types.generics
 
 --- The ownership type constructors, by the name each is written with.
 -- The C status constructors. `Success<T, N>` says the call succeeded when it
@@ -1999,10 +1998,13 @@ export function install(c: state.Checker): nil
             local varargMode = nil
             local varargModeToken = nil
             local typeParams, typeBounds, packParams, constParams, paramKinds
-            local generics = syntaxfields.Tfunc.generics(view, node)
-            if generics then
+            local declaredGenerics = syntaxfields.Tfunc.generics(view, node)
+            if declaredGenerics then
                 c.pushScope()
-                typeParams, typeBounds, packParams, constParams, paramKinds = c.bindGenerics(generics, "type-function")
+                typeParams, typeBounds, packParams, constParams, paramKinds = c.bindGenerics(
+                    declaredGenerics,
+                    "type-function"
+                )
             end
             local paramPackTail = nil
             for _, p in ipairs(syntaxfields.Tfunc.params(view, node)) do
