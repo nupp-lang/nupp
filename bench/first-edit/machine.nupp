@@ -1,7 +1,8 @@
 -- In-process compile measurements and linked Darwin executions. The
 -- already selected weight leaf occupies the second slot in both revisions.
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.frame
 import compiler.edit.link
@@ -73,6 +74,7 @@ local function revision(
     return {
         target = target,
         origins = {},
+        proofs = {},
         effects = {run = session.FRAMED | session.FAILS, weight = 0},
         entries = {{name = "run", code = code, key = code}, leaf},
         changed = {1},
@@ -86,9 +88,11 @@ local function revision(
 end
 
 local function record(value: integer, site: integer): string
-    return binary.wide(
+    return packedfields.wide(
         value
-    ) .. binary.wide(site == 0 and task.DONE or task.OVERFLOW) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site)
+    ) .. packedfields.wide(
+        site == 0 and task.DONE or task.OVERFLOW
+    ) .. packedfields.wide(0) .. packedfields.wide(0) .. packedfields.wide(site)
 end
 
 local function launch(r: Run): number
@@ -110,7 +114,7 @@ local function validate(c: Case, r: session.Revision, path: string): nil
     local reference = ""
 
     local function check(x: integer, y: integer, value: integer, site: integer): nil
-        local v, at = control.evaluate(c.graph, x, y, weight)
+        local v, at = evaluator.evaluate(c.graph, x, y, weight)
         assert(v == value and at == site, c.name)
         reference ..= record(value, site)
         probes[#probes + 1] = {name = "run", x = x, y = y, report = true, mode = "finish"}
@@ -156,7 +160,7 @@ local function incrementStudy(target: native.Target, code: string): string
             local op = code:byte(at) | (code:byte(at + 1) << 8) | (code:byte(at + 2) << 16) | (code:byte(at + 3) << 24)
             if op & ~1023 == 0xb1000400 then
                 assert(found == 0 and code:byte(at + 4) & 31 == 6 and code:byte(at + 7) == 0x54)
-                found, width, pad = at + 4, 4, binary.word(0xd503201f)
+                found, width, pad = at + 4, 4, packedfields.word(0xd503201f)
             end
         end
     else

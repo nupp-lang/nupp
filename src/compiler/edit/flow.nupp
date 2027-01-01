@@ -1,5 +1,8 @@
 -- Straight-line ownership and failure edges in the same typed IR. Struct
 -- fields are scalar SSA values. Records and lists own frame storage.
+import compiler.edit.digitspan
+import compiler.edit.nameguards
+import compiler.edit.nametext
 import compiler.edit.arithmetic
 import compiler.edit.refinement
 import compiler.edit.rows
@@ -32,7 +35,44 @@ export const BYTE_CALL: integer = 87
 export const SCAN: integer = 88
 export const PRESENCE: integer = 89
 export const VIEW: integer = 90
+export const SCAN_RANGE: integer = 91
+-- The output owner is in numbers, the fields owner in x. Neither is SSA.
+export const BUFFER_CALL: integer = 93
+-- The preceding empty LIST receives the callee's owned descriptor.
+export const RESULT_CALL: integer = 94
+-- The x operand names the source descriptor, not an SSA value.
+export const ARRAY_PRODUCER: integer = 95
+-- x is the source offset, y the separately owned destination array.
+export const DECODE: integer = 96
+-- Return the callee's complete optional byte result and cursor.
+export const FORWARD_BYTES: integer = 97
+-- First input is a word array. The second is another array owner for
+-- WORD_PRODUCER or an SSA scalar for WORD_UPDATE.
+export const WORD_PRODUCER: integer = 98
 export const YIELD: integer = 99
+export const WORD_UPDATE: integer = 100
+export const STRUCT_CALL: integer = 101
+export const WORD_TEST: integer = 102
+export const SET_TEST: integer = 103
+-- Transfer the caller's output descriptor directly to a fresh producer.
+export const FORWARD_UPDATE: integer = 104
+export const FORWARD_WORDS: integer = 105
+-- Stage arguments three and four only after all operands have been evaluated.
+export const CALL_INPUT: integer = 106
+export const SCALAR_CALL: integer = 107
+-- Pass the record argument itself or its one-based child reference slot.
+export const RECORD_CALL: integer = 108
+export const WORD_PAIR_CALL: integer = 109
+export const OWNED_RECORD_CALL: integer = 110
+export const OWNED_GET: integer = 111
+export const OWNED_SET: integer = 112
+export const MANAGED_CALL: integer = 113
+export const DIGEST: integer = 114
+
+export function wordProducer(kind: integer): boolean
+    return kind == WORD_PRODUCER or kind == WORD_UPDATE
+end
+
 export const MAX_VALUES: integer = 32
 export const MAX_FIELDS: integer = 24
 
@@ -56,8 +96,12 @@ local function copy(binding: Binding): Binding
 end
 
 local function path(token: tokens.Token): (string, string)
-    local root, part = token.text:match("^([%a_][%w_]*)(.*)$")
-    return root or token.text, part or ""
+    local root = nametext.prefix(token.text)
+    if not root then
+        return token.text, ""
+    end
+
+    return root, token.text:sub(#root + 1)
 end
 
 export function lower(d: source.Declaration): rows.Body
@@ -124,8 +168,8 @@ export function lower(d: source.Declaration): rows.Body
             tokens.reject(d.source, t.at, "use after drop of " .. root)
         end
         if t.bracket and binding.kind == "list" then
-            local array = part:match("^%[#([%a_][%w_]*)%]$")
-            if array then
+            local array = part:sub(1, 2) == "[#" and part:sub(-1) == "]" and part:sub(3, -2)
+            if array and nameguards.identifier(array) then
                 local other = names[array]
                 if not other or other.dead or other.kind ~= "list" then
                     tokens.reject(d.source, t.at, "expected a live array for length")
@@ -153,7 +197,7 @@ export function lower(d: source.Declaration): rows.Body
     end
 
     local function read(t: tokens.Token): integer
-        if t.text:match("^%-?%d+$") then
+        if digitspan.decimal(t.text, 0) >= 0 then
             b.numbers[#b.operations + 1] = source.integerValue(d.source, t)
             return emit(t, 1, 0, 0, 0)
         end

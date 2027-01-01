@@ -1,0 +1,9 @@
+-- The pinned seed stores raw bytes in its unvalidated string type.
+-- The replacement binds the bytes constructor directly.
+import compiler.edit.seedbytes
+
+const bytes = seedbytes.copy
+
+export function pack(output: {integer}): string
+    return bytes(output)
+end

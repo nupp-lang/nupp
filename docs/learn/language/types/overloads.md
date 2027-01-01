@@ -266,7 +266,7 @@ return decoder:decode("ready"), decoder:decode(42)
 
 This is implementation, not replacement: the interface supplied no body, so
 these methods do not use `@override`. Every contract entry needs a compatible
-record body:
+function on the record:
 
 ```nupp:refused
 -- reports: NUPP2118

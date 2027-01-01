@@ -582,9 +582,10 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 64
-modules. Twenty-two compile as roots after the measurement harness migrates
-supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
+as a prerequisite to milestone 17. The editor and linker reach 107
+modules. Forty-eight compile as roots after capture migrates the
+supported seed declarations and storage operations. Seven emit no
+functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
 The [arithmetic classifier](unified-backend.md#borrowed-string-input)
@@ -621,21 +622,74 @@ now unpacks that pair and appends the bytes to a
   the [quoted literal scanner](unified-backend.md#scanning-a-quoted-literal)
   for escaped literals. Its 15-function dependency closure compiles
   on both targets after the capture harness translates byte storage.
-  The seed still assembles the string and maps invalid UTF-8 back to
-  the source.
-  Publish an owned string after validation succeeds. Use these
-  operations to compile the complete string literal decoder, the
-  hash-consing index and the binary writer. The [bucket selector and
+  The [lexer](unified-backend.md#lexer-offsets-and-larger-functions)
+  scans token boundaries and maps invalid UTF-8 back to the source
+  on both targets. The [literal decoder](unified-backend.md#forwarding-decoded-literals)
+  returns validated bytes and the next source offset, or nil and
+  the first error offset. Keep bytes distinct from strings. Publish
+  a typed string after validation succeeds. Compile the token record,
+  hash-consing index and binary writer. The [bucket selector and
   collision loop](unified-backend.md#hash-consing-collision-checks)
-  now compile from the production functions. The index still needs
-  a record containing a map of arrays and a shared budget reference.
-  Borrowed records currently hold only integer fields. Add general
-  argument and result types, managed fields, calls with struct values, function
-  values, optional narrowing and operations on strings, bytes and maps. Extend
+  compile from the production functions. A [five-input caller](unified-backend.md#borrowed-records-and-hash-bucket-calls)
+  can compute the key and debit a shared budget through a child record.
+  A bucket helper can mutate a borrowed array and return two integers.
+  [Integer maps](unified-backend.md#integer-map-storage) support
+  insertion, updates and guarded lookups on local and borrowed maps.
+  The [index](unified-backend.md#compiling-the-hash-consing-index)
+  uses an integer map of bucket heads and a flat array of entries.
+  Lookup, insertion, exact comparison and budget exhaustion compile
+  together. The [budget constructor](unified-backend.md#owned-record-results)
+  returns an owned record. A caller can change its fields and lend
+  the same record to multiple helpers. The [index constructor](unified-backend.md#constructing-the-sharing-index)
+  owns its map and array and borrows the budget. The sharing API
+  distinguishes a missing result from a valid zero ID. Compile the
+  callers that abandon an optimization on exhaustion. A [local budget](unified-backend.md#caller-storage-for-a-local-budget)
+  now occupies one word in its caller. A verified constructor must
+  store its input unchanged. The caller can lend the word to synchronous
+  helpers. A budget captured by a managed record still uses the heap.
+  [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
+  support integer and boolean fields through inline structs and one
+  nonoptional record reference. A local can borrow a direct word-array
+  field. The binary writer can pass two array
+  descriptors to a helper. Its [field encoders](unified-backend.md#publishing-binary-fields)
+  now return bytes directly from local buffers. The writer still needs
+  the digest boundary. [Padding](unified-backend.md#padding-binary-output)
+  the array runtime stubs now exercises byte span publication. The [source location reader](unified-backend.md#returning-source-locations)
+  returns a two-field struct. [Owned arrays](unified-backend.md#owned-array-results)
+  can cross synchronous calls. The field encoder, three set constructors,
+  three set predicates and the budgeted bucket update compile with the
+  adopted array syntax. Both [immediate encoders](unified-backend.md#emitting-a-load-for-the-next-image)
+  now publish a register load from two integer inputs. A second signed
+  image executes that instruction sequence. The seed still links both
+  images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  reuse a borrowed input or transfer a new array. Keep the distinction
+  when adding internal callers that retain a possibly borrowed result.
+  [Byte publication](unified-backend.md#publishing-immutable-bytes)
+  copies packed input into independent storage. The census includes the
+  seed-only byte packer in the original dependencies. The [keyword check](unified-backend.md#keyword-decisions-and-token-ranges)
+  compiles unchanged on both targets. The
+  [digest entry](unified-backend.md#hashing-binary-input) uses the
+  Darwin provider for a whole byte span. The native
+  [load command reader](unified-backend.md#locating-the-signing-directory)
+  locates the signing directory. The UTF-8 reader borrows the snapshot.
+  Add general argument and result types, managed fields, calls with
+  struct values, function values, optional narrowing and operations on
+  strings, bytes and maps. Extend
   exact constants to the remaining numeric operators and types.
-  Move one-based storage and pattern uses to the adopted collection
-  and text APIs. Make the file, hash and signing boundaries available
-  through the replacement runtime.
+  The [byte scanners](unified-backend.md#scanning-names-and-numbers-without-patterns)
+  replace pattern searches and substitutions under `src/compiler/edit`.
+  The [name and path checks](unified-backend.md#boolean-results-from-byte-spans)
+  return booleans from a single borrowed byte span.
+  The [name extractors](unified-backend.md#checked-string-slices)
+  borrow UTF-8 input and return owned text. Empty text and a missing
+  name remain distinct. The parser shares a [token arena](incremental-compiler.md#revision-owned-tokens)
+  across speculative reads. Unchanged modules retain their token ranges
+  and name IDs. Move expression and declaration nodes to postorder
+  storage. Add support for consuming owned text results inside the
+  compiler and for returning token records that include strings.
+  Move remaining one-based storage and substring operations to the
+  adopted collection and text APIs. Finish file access, hash calls on
+  byte ranges and signing in the replacement runtime.
 - [ ] **17. Prove independence before changing defaults.** Build the
   compiler driver, editor and linker from the intended sources. Use the
   pinned release only for the first build. Compare the next two native

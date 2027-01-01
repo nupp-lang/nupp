@@ -12,6 +12,7 @@ import nupp.compiler.vm.corebytecode
 import nupp.compiler.vm.graphflat.{Graph}
 import nupp.core.optimize.construct.{Builders}
 import nupp.core.optimize.compile.{Refusals}
+import nupp.internal.loading
 
 --- A function that one to make code of calls: its body's id, its bytecode's words, the
 --- classes of its parameters and results as nupp.runtime.core.frames's FunctionInfo has
@@ -46,7 +47,7 @@ const BUILDERS = "nupp.core.optimize.builders"
 
 --- What this compiler has to make code for `machine` with, or nil.
 export function kitFor(machine: string): Kit?
-    local loader: any = require
+    local loader: any = loading.program
     local ok, made = pcall(loader, BUILDERS)
     if not ok or type(made) ~= "table" or made.LAYOUT == nil or made.DIGEST == nil then
         return nil

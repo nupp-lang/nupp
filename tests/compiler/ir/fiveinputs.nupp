@@ -1,0 +1,124 @@
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.nodekey
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+import tests.compiler.ir.recordcalls
+import tests.compiler.ir.recordflags
+
+export const ROOT = "fiveinputs"
+export const INTERN = ROOT .. ".intern"
+export const CHILD = recordflags.INDEX_CHILD
+const TRIPLE = "compiler.edit.nodekey.triple"
+const IMPORTS = [[import catalog
+import compiler.edit.nodekey
+import compiler.edit.workbudget
+]]
+const CLIENT = IMPORTS
+    .. [[
+export function intern(index: catalog.Index, tag: i64, x: i64, y: i64, id: i64): i64
+    local key = nodekey.triple(y, tag, x)
+    local left = workbudget.consume(index.budget)
+    return key + id * 17 + index.count * 3 - left
+end]]
+
+export type Case = {
+    count: integer,
+    tag: integer,
+    x: integer,
+    y: integer,
+    id: integer,
+    budget: integer
+}
+
+export function cases(): {Case}
+    return {
+        {count = 19, tag = 12, x = 47, y = 8, id = -123, budget = 31},
+        {count = -17, tag = 47, x = 8, y = 12, id = 99999, budget = -77},
+        {count = 0, tag = 1048575, x = 0, y = 1048575, id = 0, budget = 1}
+    }
+end
+
+export function expected(c: Case): integer
+    return nodekey.triple(c.y, c.tag, c.x) + c.id * 17 + c.count * 3 - (c.budget - 1)
+end
+
+export function sources(): modules.Sources
+    local edition = recordflags.sources()
+    edition[ROOT] = CLIENT
+
+    return edition
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local declarations = modules.resolve(ROOT, edition)
+    local leaves: ir.Signatures = {[TRIPLE] = 3, [recordcalls.CONSUME] = control.RECORD_CALL}
+    local records: {[string]: string} = {}
+    for _, declaration in ipairs(declarations) do
+        if declaration.name == recordcalls.CONSUME then
+            records[declaration.name] = assert(assert(declaration.recordKeys)[1])
+        end
+    end
+    local graphs: {[string]: control.Graph} = {}
+    for slot, declaration in ipairs(declarations) do
+        local graph = sourcegraph.lower(declaration, leaves, nil, nil, records)
+        control.verify(graph, leaves)
+        assert(graph.slot == slot)
+        graphs[declaration.name] = graph
+    end
+    local graph = assert(graphs[INTERN])
+    assert(graph.body.arity == 5 and assert(graph.recordWidths)[1] == 4)
+    for _, case in ipairs(cases()) do
+        local record, child = {0, case.count, 0, 0}, {case.budget}
+        local value, site = evaluator.evaluate(
+            graph,
+            0,
+            case.tag,
+            unreachable,
+            {record},
+            graphs,
+            case.x,
+            case.y,
+            {[1] = {[CHILD] = child}},
+            case.id
+        )
+        assert(site == 0 and value == expected(case))
+        assert(child[1] == case.budget - 1 and record[2] == case.count)
+    end
+    local record, child = {0, 19, 0, 0}, {math.mininteger}
+    local result, site = evaluator.evaluate(
+        graph,
+        0,
+        12,
+        unreachable,
+        {record},
+        graphs,
+        47,
+        8,
+        {[1] = {[CHILD] = child}},
+        71
+    )
+    local callee = assert(graphs[recordcalls.CONSUME])
+    local direct = recordcalls.failureSite(assert(edition[recordcalls.PROVIDER]))
+    assert(result == 0 and site == direct + (assert(graph.slot) - assert(callee.slot)) * control.BORROW_SITE)
+    assert(child[1] == math.mininteger)
+    assert(not pcall(evaluator.evaluate, graph, 0, 12, unreachable, {record}, graphs, 47, 8, {[1] = {[CHILD] = child}}))
+
+    for _, bad in ipairs({
+        "export function invalid(index: catalog.Index, a: i64, b: i64, c: i64, d: i64, e: i64): i64 return a end",
+        "export function invalid(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64): i64 return a end"
+    }) do
+        assert(not pcall(workspace.edit, work, ROOT, IMPORTS .. bad), bad)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end

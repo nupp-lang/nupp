@@ -15,13 +15,16 @@ import nupp.io.{Reader, Writer}
 import nupp.io.internal.bytes.{Buffer}
 
 import nupp.io.internal
+import nupp.internal.loading
+
+const _LOADED_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativetls"
 
 local takeStreamHandle: function(takes source: net.Stream): any = require("nupp.io.net.internal").takeStreamHandle
 local spanStringValue: function(borrows source: const uint8[?], count: integer): string = storage.string as any
 
 local provider: contracts.TlsProvider = do
     assert(target.host == "native", "io.net: no implementation is available")
-    yield _G.require("nupp.runtime.provider.nativetls") as contracts.TlsProvider
+    yield loading.image("nupp.runtime.provider.nativetls") as contracts.TlsProvider
 end
 
 --- How a client session is opened.

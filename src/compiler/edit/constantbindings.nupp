@@ -1,0 +1,203 @@
+-- Resolve constants once, keeping exact values through private bindings.
+import compiler.edit.digitspan
+import compiler.edit.arithmetic
+import compiler.edit.exact
+import compiler.edit.layouts
+import compiler.edit.literals
+import compiler.edit.source
+import compiler.edit.task
+import compiler.edit.tokens
+
+local type ConstantMap = {
+    stringValues: boolean?,
+    keys: {string},
+    values: {[string]: string}
+}
+export type RecordProducer = {
+    managed: tokens.Managed?,
+    key: string,
+    width: integer,
+    fields: {string}
+}
+
+export type Scope = {
+    strings: {[string]: string},
+    types: layouts.Scope,
+    maps: {[string]: ConstantMap},
+    constants: {[string]: string},
+    functions: {[string]: string},
+    arrayProducers: {[string]: string},
+    recordProducers: {[string]: RecordProducer},
+    generics: {[string]: string}
+}
+
+local function constantValue(text: string, t: tokens.Token, names: Scope): string?
+    if digitspan.decimal(t.text, 0) >= 0 then
+        return exact.decimal(text, t)
+    end
+    return names.constants[t.text]
+end
+
+-- Keep an untyped constant exact through other constant declarations.
+-- Conversion happens when a typed initializer or a function consumes it.
+local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope): string
+    local values: {string} = {}
+    for _, t in ipairs(code) do
+        local kind = arithmetic.classify(t.text)
+        if kind == nil then
+            local value = constantValue(text, t, names)
+            if not value then
+                tokens.reject(text, t.at, "expected an integer constant, got " .. t.text)
+            end
+            values[#values + 1] = value
+        else
+            local index = #values - 1
+            local x, y = values[index], values[index + 1]
+            local a, b = literals.integer(x), literals.integer(y)
+            local result = a and b and task.compute(kind, a, b)
+            values[index] = result and tostring(result) or exact.compute(text, t, x, y)
+            table.remove(values)
+        end
+    end
+
+    return values[1]
+end
+
+export function sameMaps(a: Scope, b: Scope): boolean
+    for key, data in pairs(a.maps) do
+        local other = b.maps[key]
+        if not other or data.stringValues ~= other.stringValues or #data.keys ~= #other.keys then
+            return false
+        end
+        for i, name in ipairs(data.keys) do
+            if name ~= other.keys[i] or data.values[name] ~= other.values[name] then
+                return false
+            end
+        end
+    end
+    for key in pairs(b.maps) do
+        if not a.maps[key] then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- A private name for a known function binds to the original declaration.
+-- Keep that target in the call dependency, without allocating a new slot.
+export function bind(text: string, item: source.Constant, names: Scope, public: Scope): nil
+    local t, key = item.value, item.name.text
+    local literal = t.literal or names.strings[t.text]
+    if item.stringType or not item.typed and not item.expression and literal ~= nil then
+        if literal == nil or t.index then
+            tokens.reject(text, t.at, "expected a string constant")
+        end
+        names.strings[key] = literal
+        if item.public then
+            public.strings[key] = literal
+        end
+        return
+    end
+    if item.entries then
+        local values: ConstantMap = {keys = {}, values = {}, stringValues = item.stringValues}
+        for i, pair in ipairs(item.entries) do
+            local value: string?
+            if item.stringValues then
+                value = pair.value.literal or names.strings[pair.value.text]
+                if value == nil or pair.value.index then
+                    tokens.reject(text, pair.value.at, "expected a string constant")
+                end
+            else
+                value = constantValue(text, pair.value, names)
+                if value == nil then
+                    tokens.reject(text, pair.value.at, "expected an integer constant")
+                end
+                source.integerValue(text, {text = value, at = pair.value.at})
+            end
+            local name = assert(pair.key.literal)
+            values.keys[i], values.values[name] = name, assert(value)
+        end
+        names.maps[key] = values
+        if item.public then
+            public.maps[key] = values
+        end
+        return
+    end
+    local value = item.expression and evaluateConstant(text, item.expression, names) or constantValue(text, t, names)
+    if value then
+        if item.typed then
+            local code = item.expression
+            source.integerValue(text, {text = value, at = code and code[#code].at or t.at})
+        end
+        names.constants[key] = value
+        if item.public then
+            public.constants[key] = value
+        end
+        return
+    end
+    if not item.typed then
+        local fn, generic = names.functions[t.text], names.generics[t.text]
+        if fn then
+            names.functions[key] = fn
+            return
+        elseif generic then
+            names.generics[key] = generic
+            return
+        end
+    end
+    tokens.reject(text, t.at, "expected a constant of the declared type, got " .. t.text)
+end
+
+-- Only a typed constant literal enters Scope.maps. The subset exposes
+-- neither a map value nor a writable alias, so every lookup sees that
+-- initializer. Preserve its order for both lowering and edit identity.
+export function lookup(d: source.Declaration, read: tokens.Statement, names: Scope): nil
+    local path, at = read.left.text, read.left.at
+    local map = names.maps[path]
+    if not map or not d.textInput or read.right.text ~= d.parameters[1] then
+        local expected = d.textResult and "Map<string, string>" or "Map<string, i64>"
+        tokens.reject(d.source, at, "expected a constant " .. expected .. " lookup")
+    end
+    if (map.stringValues == true) ~= (d.textResult == true) or not d.optionalResult then
+        local expected = map.stringValues and "a string?" or "an i64?"
+        tokens.reject(d.source, at, "map lookup requires " .. expected .. " result")
+    end
+    -- Bound expansion independently of the native target. The session
+    -- checks the final machine code against its actual slot.
+    local remaining: integer = 512
+    local parts = {map.stringValues and "string-map:" or "map:", path, ":"}
+    for i, key in ipairs(map.keys) do
+        local value = assert(map.values[key])
+        remaining -= #key
+        if map.stringValues then
+            remaining -= #value
+        end
+        if i > 32 or remaining < 0 then
+            local bytes = map.stringValues and "key and value bytes" or "key bytes"
+            tokens.reject(d.source, at, "map lookup exceeds 32 entries or 512 " .. bytes)
+        end
+        -- Length framing keeps NUL and delimiter bytes inside each string.
+        local encoded = map.stringValues and tostring(#value) .. ":" .. value or value
+        parts[#parts + 1] = tostring(#key) .. ":" .. key .. encoded .. ";"
+        local first = #d.body + 1
+        d.body[
+            first
+        ] = {
+            op = "==",
+            left = read.right,
+            right = {text = key, literal = key, at = at},
+            yes = first + 1,
+            no = first + 2,
+            arguments = {}
+        }
+        local hit: tokens.Token = {text = value, at = at}
+        if map.stringValues then
+            hit.text, hit.literal = path, value
+        end
+        d.body[first + 1] = {op = "return", left = hit, right = hit, yes = 0, no = 0, arguments = {}}
+    end
+    local miss: tokens.Token = {text = "nil", at = at}
+    d.body[#d.body + 1] = {op = "return", left = miss, right = miss, yes = 0, no = 0, arguments = {}}
+    d.inputs[#d.inputs + 1] = table.concat(parts)
+end

@@ -24,6 +24,7 @@ import nupp.runtime.snapshotchain
 import nupp.runtime.provider.corecovered
 import nupp.runtime.provider.corelayouts
 import nupp.runtime.luaload
+import nupp.internal.loading
 
 -- Loaded for what they install.
 local _os = require("nupp.runtime.luaos")
@@ -700,7 +701,7 @@ end
 -- one, or nil when this program has none by the name.
 local function environmentObject(descriptor: string): any
     if descriptor:sub(1, #"loader ") == "loader " and libraryvalues.originals.load == nil then
-        local load: any = require
+        local load: any = loading.program
         local _ = pcall(load, LOADER_MODULE as string)
     end
 

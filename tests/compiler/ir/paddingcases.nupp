@@ -1,0 +1,81 @@
+import bench.realmodules
+import compiler.edit.seedpad
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.storage
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.padding"
+export const PAD = ROOT .. ".pad"
+
+export type Case = {
+    data: string,
+    size: integer
+}
+
+export function cases(): {Case}
+    return {
+        {data = "", size = 0},
+        {data = "", size = 9},
+        {data = string.char(255, 0, 127), size = 3},
+        {data = string.char(255, 0, 128), size = 19},
+        {data = "é\0", size = 7}
+    }
+end
+
+export function failures(): {Case}
+    return {{data = "abc", size = 2}, {data = "", size = -1}}
+end
+
+export function site(program: string): integer
+    local start = assert(program:find("export function pad", 1, true))
+    return assert(program:find("assert(", start, true)) - start + 1
+end
+
+local function bytes(value: string): {integer}
+    local result: {integer} = {}
+    for i = 1, #value do
+        result[i] = assert(value:byte(i))
+    end
+
+    return result
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local sources = realmodules.capture(ROOT)
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local declaration = modules.resolve(ROOT, sources)[1]
+    assert(declaration.name == PAD and revision.entries[1].name == PAD)
+    local graph = sourcegraph.lower(declaration)
+    assert(graph.byteSpan and graph.body.arity == 3 and graph.arrayResult == "bytes")
+    control.verify(graph, {})
+
+    for _, case in ipairs(cases()) do
+        local data = bytes(case.data)
+        local output, failed = evaluator.evaluateArray(graph, 0, 0, unreachable, {data}, nil, case.size)
+        local expected = case.data .. string.rep("\0", case.size - #case.data)
+        assert(seedpad.pad(case.data, case.size) == expected)
+        assert(failed == 0 and #output == case.size and storage.pack(output) == expected)
+        assert(storage.pack(data) == case.data)
+        if #data > 0 then
+            data[1] = (data[1] + 1) & 255
+            assert(storage.pack(output) == expected)
+        end
+    end
+    for _, case in ipairs(failures()) do
+        assert(not pcall(seedpad.pad, case.data, case.size))
+        local data = bytes(case.data)
+        local output, failed = evaluator.evaluateArray(graph, 0, 0, unreachable, {data}, nil, case.size)
+        assert(failed == site(assert(sources[ROOT])) and #output == 0)
+        assert(storage.pack(data) == case.data)
+    end
+    assert(not pcall(evaluator.evaluateArray, graph, 0, 0, unreachable, {{}}))
+    workspace.close(work)
+end

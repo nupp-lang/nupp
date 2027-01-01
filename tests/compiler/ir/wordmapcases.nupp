@@ -1,0 +1,155 @@
+import bench.realmodules
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.wordmap
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.wordmap"
+export const FIND = ROOT .. ".find"
+export const PUT = ROOT .. ".put"
+export const ENTRY = ROOT .. ".entry"
+export const SEED: integer = -371
+
+export type Item = {
+    key: integer,
+    value: integer
+}
+
+export function items(): {Item}
+    return {
+        {key = 0, value = 0},
+        {key = math.mininteger, value = math.maxinteger},
+        {key = math.maxinteger, value = math.mininteger},
+        {key = -1, value = -19},
+        {key = 256, value = 11},
+        {key = 512, value = 9},
+        {key = 768, value = 8},
+        {key = 1024, value = 7},
+        {key = 1280, value = 6}
+    }
+end
+
+local function find(order: {Item}, key: integer): (integer, integer)
+    for i, item in ipairs(order) do
+        if item.key == key then
+            return item.value, i
+        end
+    end
+
+    return 0, 0
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = realmodules.capture(ROOT)
+    local work = workspace.open(ROOT, "arm64", 1)
+    assert(workspace.refresh(work, edition))
+    local declarations = modules.resolve(ROOT, edition)
+    local leaves: ir.Signatures = {}
+    local masks: {[string]: integer} = {}
+    local graphs: {[string]: control.Graph} = {}
+    for _, declaration in ipairs(declarations) do
+        leaves[declaration.name] = callabi.classify(declaration)
+        masks[declaration.name] = callabi.parameterMask(declaration)
+    end
+    for slot, declaration in ipairs(declarations) do
+        local graph = sourcegraph.lower(declaration, leaves, nil, masks)
+        assert(graph.slot == slot)
+        control.verify(graph, leaves)
+        graphs[declaration.name] = graph
+    end
+    local checkFind, checkPut, checkEntry = assert(graphs[FIND]), assert(graphs[PUT]), assert(graphs[ENTRY])
+    local reference: {Item} = {}
+    local seedCells: {integer}, compiledCells: {integer} = {}, {}
+
+    local function lookup(key: integer): nil
+        local expected, index = find(reference, key)
+        local present = index > 0 and 1 or 0
+        local value, hasKey = wordmap.find(seedCells, key, SEED)
+        assert(value == expected and hasKey == present)
+        local compiled, exists, site = evaluator.evaluateArrayPair(
+            checkFind,
+            compiledCells,
+            unreachable,
+            key,
+            SEED,
+            nil,
+            graphs
+        )
+        assert(site == 0 and compiled == expected and exists == present)
+    end
+
+    local function update(key: integer, newValue: integer): nil
+        local expected, index = find(reference, key)
+        local present = index > 0 and 1 or 0
+        if index == 0 then
+            reference[#reference + 1] = {key = key, value = newValue}
+        else
+            reference[index].value = newValue
+        end
+        local prior, didExist = wordmap.put(seedCells, key, newValue, SEED)
+        assert(prior == expected and didExist == present)
+        local compiled, exists, site = evaluator.evaluateArrayPair(
+            checkPut,
+            compiledCells,
+            unreachable,
+            key,
+            newValue,
+            SEED,
+            graphs
+        )
+        assert(site == 0 and compiled == expected and exists == present)
+        assert(seedCells[1] == #reference and compiledCells[1] == #reference)
+        assert(seedCells[2] == SEED and compiledCells[2] == SEED)
+    end
+
+    lookup(0)
+    update(0, 0)
+    lookup(0)
+    local firstStorage, firstCapacity = #compiledCells, compiledCells[3]
+    for _, item in ipairs(items()) do
+        update(item.key, item.value)
+    end
+    assert(#compiledCells > firstStorage and compiledCells[3] > firstCapacity)
+    update(math.mininteger, 0)
+    update(256, -7)
+    lookup(88)
+    for i, item in ipairs(reference) do
+        lookup(item.key)
+        local key, value = wordmap.entry(seedCells, i - 1, SEED)
+        assert(key == item.key and value == item.value)
+        local compiledKey, compiledValue, site = evaluator.evaluateArrayPair(
+            checkEntry,
+            compiledCells,
+            unreachable,
+            i - 1,
+            SEED,
+            nil,
+            graphs
+        )
+        assert(site == 0 and compiledKey == item.key and compiledValue == item.value)
+    end
+    local _, _, wrongSeed = evaluator.evaluateArrayPair(checkFind, compiledCells, unreachable, 0, SEED + 1, nil, graphs)
+    assert(wrongSeed > 0)
+    for _, invalid in ipairs({-1, #reference, math.maxinteger}) do
+        local _, _, site = evaluator.evaluateArrayPair(
+            checkEntry,
+            compiledCells,
+            unreachable,
+            invalid,
+            SEED,
+            nil,
+            graphs
+        )
+        assert(site > 0)
+    end
+    assert(compiledCells[1] == #reference and compiledCells[2] == SEED)
+    workspace.close(work)
+end

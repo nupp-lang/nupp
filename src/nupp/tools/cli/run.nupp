@@ -15,12 +15,13 @@ import nupp.tools.cli.watchcore
 import nupp.tools.version
 import nupp.tools.cli.projectroot
 import nupp.tools.debug
+import nupp.internal.loading
 
 local errors = require("nupp.tools.cli.error")
 local usageError = errors.forCommand("run")
 
 local function configureGpuCosts(path: string?): (boolean, string?)
-    local loaded, provider = pcall(require, "nupp.runtime.provider.gpucosts")
+    local loaded, provider = pcall(loading.program, "nupp.runtime.provider.gpucosts")
     if not loaded then
         -- A host with no GPU provider runs no GPU operation, so the record of
         -- them is the empty one a CPU-only program writes anywhere else.
@@ -41,7 +42,7 @@ const CORE_PROGRAM_MODULE = "main"
 -- A Lua entry can require typed modules, so its compiler uses the project
 -- environment just as a Nupp entry does.
 local function coreCompiler(projectEnv: any): any
-    local carried, compiler = pcall(require, "nupp.compiler.vm.corechunk")
+    local carried, compiler = pcall(loading.program, "nupp.compiler.vm.corechunk")
     if not carried then
         return nil
     end

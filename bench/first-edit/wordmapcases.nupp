@@ -1,0 +1,68 @@
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.task
+import compiler.edit.wordmap
+import compiler.edit.workspace
+import tests.compiler.ir.wordmapcases
+
+local function pair(first: integer, second: integer, frees: integer): string
+    return packedfields.wide(
+        first
+    ) .. packedfields.wide(
+        task.DONE
+    ) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(0) .. packedfields.wide(second)
+end
+
+local function run(target: native.Target): nil
+    local root = wordmapcases.ROOT
+    local seed = wordmapcases.SEED
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(root)))
+    local path = ".nupp/wordmapcases_" .. target
+
+    local function check(group: string, probe: macho.Probe, expected: string): nil
+        probe.mode, probe.report, probe.pairResult, probe.countFrees = "finish", true, true, true
+        local image = link.update(path .. group, revision, {probe}, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    check("_empty", {name = wordmapcases.FIND, x = 0, y = 0, z = seed, xs = {}}, pair(0, 0, 0))
+    check("_new", {name = wordmapcases.PUT, x = 0, y = math.mininteger, z = 0, w = seed, xs = {}}, pair(0, 0, 1))
+
+    local cells: {integer} = {}
+    local entries = wordmapcases.items()
+    for i = 1, 4 do
+        local item = entries[i]
+        wordmap.put(cells, item.key, item.value, seed)
+    end
+    local first, last = entries[1], entries[5]
+    check(
+        "_growth",
+        {name = wordmapcases.PUT, x = 0, y = last.key, z = last.value, w = seed, xs = cells},
+        pair(0, 0, 1)
+    )
+    wordmap.put(cells, last.key, last.value, seed)
+    check("_zero", {name = wordmapcases.FIND, x = 0, y = first.key, z = seed, xs = cells}, pair(first.value, 1, 0))
+    check("_lookup", {name = wordmapcases.FIND, x = 0, y = last.key, z = seed, xs = cells}, pair(last.value, 1, 0))
+    check("_order", {name = wordmapcases.ENTRY, x = 0, y = 4, z = seed, xs = cells}, pair(last.key, last.value, 0))
+    check(
+        "_overwrite",
+        {name = wordmapcases.PUT, x = 0, y = math.mininteger, z = -77, w = seed, xs = cells},
+        pair(math.maxinteger, 1, 0)
+    )
+    wordmap.put(cells, math.mininteger, -77, seed)
+    check(
+        "_retained_order",
+        {name = wordmapcases.ENTRY, x = 0, y = 1, z = seed, xs = cells},
+        pair(math.mininteger, -77, 0)
+    )
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

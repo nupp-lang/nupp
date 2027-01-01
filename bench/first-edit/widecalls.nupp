@@ -1,0 +1,80 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.widecalls
+
+local function run(target: native.Target): nil
+    local files = widecalls.sources()
+    local work = workspace.open(widecalls.ROOT, target, 1)
+    local original = assert(workspace.refresh(work, files))
+    local path = ".nupp/widecalls_" .. target
+    local record = arrayprobes.record
+
+    local function check(revision: session.Revision, suffix: string, probes: {macho.Probe}, expected: string): nil
+        for _, probe in ipairs(probes) do
+            probe.mode, probe.report = "finish", true
+        end
+        local image = link.update(path .. suffix, revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    local site = arrayprobes.routedSite(
+        original,
+        widecalls.KEY,
+        widecalls.TRIPLE,
+        widecalls.failureSite(assert(files[widecalls.PROVIDER]))
+    )
+    check(
+        original,
+        "_keys",
+        {
+            {name = widecalls.KEY, x = 17, y = 12, z = 47, w = 0},
+            {name = widecalls.KEY, x = 17, y = 12, z = 47, w = 1},
+            {name = widecalls.KEY, x = 17, y = 12, z = 1048576, w = 1}
+        },
+        record(
+            widecalls.key(17, 12, 47, false),
+            task.DONE,
+            0
+        ) .. record(widecalls.key(17, 12, 47, true), task.DONE, 0) .. record(0, task.ASSERTION, site)
+    )
+
+    local function editCase(revision: session.Revision, suffix: string, scale: integer): nil
+        check(
+            revision,
+            suffix,
+            {
+                {name = widecalls.PERMUTE, x = 3, y = 5, z = 7, w = -7},
+                {name = widecalls.PERMUTE, x = 8, y = 4, z = 9, w = 2}
+            },
+            record(
+                widecalls.permute(3, 5, 7, -7, scale),
+                task.DONE,
+                0
+            ) .. record(widecalls.permute(8, 4, 9, 2, scale), task.DONE, 0)
+        )
+    end
+
+    editCase(original, "_initial", 1000)
+    editCase(assert(workspace.edit(work, widecalls.ROOT, widecalls.edited())), "_changed", 2000)
+    editCase(assert(workspace.edit(work, widecalls.ROOT, widecalls.CLIENT)), "_restored", 1000)
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = widecalls.KEY, x = 17, y = 12, z = 47, w = 2, mode = "finish"},
+        {name = widecalls.KEY, x = 17, y = 12, z = 47, mode = "finish"}
+    }
+    for _, probe in ipairs(invalid) do
+        assert(not pcall(link.update, path .. "_invalid", original, {probe}, nil))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

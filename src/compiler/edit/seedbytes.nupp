@@ -1,0 +1,16 @@
+-- Publication boundary for the seed runtime. Raw bytes are not text
+-- until a reader has validated their UTF-8 encoding.
+const CHUNK: integer = 256
+
+export function copy(output: {integer}): string
+    local size = #output
+    if size <= CHUNK then
+        return string.char(table.unpack(output))
+    end
+    local chunks: {string} = {}
+    for first = 1, size, CHUNK do
+        chunks[#chunks + 1] = string.char(table.unpack(output, first, math.min(size, first + CHUNK - 1)))
+    end
+
+    return table.concat(chunks)
+end

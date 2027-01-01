@@ -205,11 +205,21 @@ local function attempt(
     if not compiled then
         return {stage = "compilation", detail = diagnostic(revision)}
     end
-    assert(#revision.entries == #declarations and #revision.selected == #declarations)
+    -- A fragment larger than its initial slot can trigger a second
+    -- placement. The selection log includes both passes. Check coverage
+    -- by name and count only the final code at each declaration.
+    assert(#revision.entries == #declarations, root)
+    local selected: {[string]: boolean} = {}
+    for _, name in ipairs(revision.selected) do
+        selected[name] = true
+    end
     local bytes_ = 0
-    for _, entry in ipairs(revision.entries) do
+    for i, entry in ipairs(revision.entries) do
+        assert(entry.name == declarations[i].name and selected[entry.name], entry.name)
+        selected[entry.name] = nil
         bytes_ += #entry.code
     end
+    assert(next(selected) == nil, root)
 
     return {stage = "accepted", detail = ("%d\t%d"):format(#declarations, bytes_), entries = revision.entries}
 end

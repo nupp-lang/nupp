@@ -1,14 +1,16 @@
 -- Read-only compiler cache. The only host boundary here is the bootstrap
 -- file mapping ABI. A reader owns its mapping until the import returns.
 import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.bounds
-import compiler.edit.macho
+import compiler.edit.fieldreader
 
 cdef function nupp_core_map_file(path: string): voidptr?
 cdef function nupp_core_unmap_file(takes mapping: voidptr): int32
 cdef function nupp_core_mapped_bytes(borrows mapping: voidptr): int64
 
 export type Checked = {
+    directRecord: boolean?,
     facts: bounds.Facts,
     fails: boolean
 }
@@ -41,6 +43,7 @@ const MAGIC = "NUPPED\0\1"
 const HEADER = 24
 const ROW = 72
 const LIMIT = 4194304
+const MAX_FRAGMENT = LIMIT - ROW
 
 export function new(): Cache
     return {
@@ -97,7 +100,7 @@ export function rememberProof(c: Cache, key: string, checked: Checked): nil
 end
 
 export function remember(c: Cache, key: string, code: string): nil
-    if c.entries[key] ~= nil then
+    if #code == 0 or #code > MAX_FRAGMENT or c.entries[key] ~= nil then
         return
     end
     while c.size + ROW + #code > LIMIT do
@@ -120,12 +123,12 @@ export function snapshot(c: Cache): string
     table.sort(sorted)
     for i, key in ipairs(sorted) do
         local code = assert(c.entries[key])
-        rows[i] = key .. binary.words({offset, #code}) .. binary.digest(key .. code)
+        rows[i] = key .. packedfields.words({offset, #code}) .. binary.digest(key .. code)
         pool[i] = code
         offset += #code
     end
 
-    return MAGIC .. binary.words({0, #rows, ROW, offset}) .. table.concat(rows) .. table.concat(pool)
+    return MAGIC .. packedfields.words({0, #rows, ROW, offset}) .. table.concat(rows) .. table.concat(pool)
 end
 
 local function read(v: View, at: integer, count: integer): string
@@ -156,12 +159,8 @@ local function field(v: View, offset: integer): integer
             return address[offset // 4] as integer
         end
     end
-    local n: integer = 0
-    for i = 4, 1, -1 do
-        n = (n << 8) | v.data:byte(offset + i)
-    end
 
-    return n
+    return fieldreader.little(v.data, offset)
 end
 
 local function header(v: View): integer
@@ -180,7 +179,7 @@ local function decode(v: View): Cache
     for i = 0, count - 1 do
         local row = HEADER + i * ROW
         local length = field(v, row + 36)
-        assert(field(v, row + 32) == start and length > 0 and length <= macho.SLOT)
+        assert(field(v, row + 32) == start and length > 0 and length <= MAX_FRAGMENT and length <= v.size - start)
         local key, code = read(v, row, 32), read(v, start, length)
         assert(c.entries[key] == nil and binary.digest(key .. code) == read(v, row + 40, 32))
         remember(c, key, code)
@@ -220,7 +219,7 @@ local function find(v: View, count: integer, key: string): string?
             lo = mid + 1
         else
             local first, n = field(v, row + 32), field(v, row + 36)
-            if first < HEADER + count * ROW or n <= 0 or n > macho.SLOT or first > v.size - n then
+            if first < HEADER + count * ROW or n <= 0 or n > MAX_FRAGMENT or first > v.size - n then
                 return nil
             end
             local code = read(v, first, n)

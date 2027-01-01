@@ -1,0 +1,69 @@
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.seedpad
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.paddingcases
+
+local function report(length: integer, status: integer, releases: integer, site: integer, first: integer): string
+    return packedfields.wide(
+        length
+    ) .. packedfields.wide(
+        status
+    ) .. packedfields.wide(releases) .. packedfields.wide(0) .. packedfields.wide(site) .. packedfields.wide(first)
+end
+
+export function run(target: native.Target): nil
+    local root = paddingcases.ROOT
+    local work = workspace.open(root, target, 1)
+    local files = realmodules.capture(root)
+    local revision = assert(workspace.refresh(work, files))
+    local path = ".nupp/paddingcases_" .. target
+
+    local function check(group: string, case: paddingcases.Case, expected: string): nil
+        local probe: macho.Probe = {
+            name = paddingcases.PAD,
+            x = 0,
+            y = 0,
+            z = case.size,
+            byteSpan = case.data,
+            arrayResult = "bytes",
+            mode = "finish",
+            report = true,
+            countFrees = true
+        }
+        local image = link.update(path .. group, revision, {probe}, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    for i, case in ipairs(paddingcases.cases()) do
+        local expected = seedpad.pad(case.data, case.size)
+        check(
+            "_" .. tostring(i),
+            case,
+            report(#expected, task.DONE, #expected == 0 and 0 or 1, 0, expected:byte(1) or 0)
+        )
+    end
+    for i, case in ipairs(paddingcases.failures()) do
+        check("_invalid" .. tostring(i), case, report(0, task.ASSERTION, 0, paddingcases.site(assert(files[root])), 0))
+    end
+    local wrong: macho.Probe = {
+        name = paddingcases.PAD,
+        x = 0,
+        y = 0,
+        byteSpan = "",
+        arrayResult = "bytes",
+        mode = "finish",
+        report = true
+    }
+    assert(not pcall(link.update, path .. "_missing_size", revision, {wrong}, nil))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

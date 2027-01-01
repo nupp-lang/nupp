@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  deployments: read
   pages: write
   id-token: write
 
@@ -19,10 +20,16 @@ jobs:
       contents: read
       pages: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # With no saved compiler for the pinned seed, the two cold stages alone
+    # take over 40 minutes, and a build that times out saves nothing for the
+    # next one.
+    timeout-minutes: 90
     concurrency:
       group: pages-build-${{ github.ref }}
-      cancel-in-progress: true
+      # A build takes longer than the gap between merges on a busy day, so
+      # cancelling it for each push would publish nothing. Let it finish; only
+      # the newest waiting build runs next.
+      cancel-in-progress: false
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -54,9 +61,29 @@ jobs:
         with:
           path: build/pages
 
+  current:
+    name: Confirm nothing newer is published
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # This job names no environment. A job that names one records a deployment
+    # of its revision when it starts, which is the record the guard reads.
+    outputs:
+      deploy: ${{ steps.current.outputs.deploy }}
+    steps:
+      - name: Check out the deployment guard
+        uses: actions/checkout@v4
+
+      - name: Compare with the published revision
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/pages-current.sh
+
   deploy:
     name: Deploy website
-    needs: build
+    needs: current
+    if: needs.current.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -66,16 +93,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Check out the deployment guard
-        uses: actions/checkout@v4
-
-      - name: Confirm this is still main
-        id: current
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: .github/scripts/pages-current.sh
-
       - name: Deploy GitHub Pages
         id: deployment
-        if: steps.current.outputs.deploy == 'true'
         uses: actions/deploy-pages@v4

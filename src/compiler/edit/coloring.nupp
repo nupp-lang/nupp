@@ -1,32 +1,41 @@
--- Dense interference masks for the bounded scalar graph. Collapse an
+-- Dense interference sets for the bounded scalar graph. Collapse an
 -- affinity only if no pair in the two groups can be live together.
 import compiler.edit.ir
 import compiler.edit.machine
+import compiler.edit.valuewords
+import compiler.edit.valuepredicates
+import compiler.edit.valueset
 
--- 0..62 are private words including the parallel-copy scratch. Four
+-- 0..256 are private words including the parallel-copy scratch. Four
 -- volatile colors and four preserved colors exclude A, B and ABI state.
-export const FIRST: integer = 63
-export const PRESERVED: integer = 67
-export const LIMIT: integer = 71
+export const FIRST: integer = 257
+export const PRESERVED: integer = 261
+export const LIMIT: integer = 265
 export type Homes = {[integer]: integer}
 
 export function assign(f: machine.Function, available: integer): (Homes, integer)
     assert(available >= 0 and available <= 4)
     local g = f.graph
     local n = #g.body.types
-    local clash: Homes, members: Homes = {}, {}
-    local across: integer, pinned: integer = 0, 0
+    local clash: {[integer]: valuewords.Set}, masks: {[integer]: valuewords.Set} = {}, {}
+    local members: {[integer]: {integer}} = {}
+    local leader: Homes = {}
+    local across, pinned = valuewords.empty(), valuewords.empty()
     for v = 0, n - 1 do
-        clash[v], members[v] = 0, 1 << v
+        clash[v], masks[v] = valuewords.empty(), valuewords.singleton(v)
+        members[v], leader[v] = {v}, v
         if f.facts.literals[v] ~= nil or g.body.types[v + 1] ~= ir.I64 then
-            pinned = pinned | (1 << v)
+            pinned = valueset.add(pinned, v)
         end
     end
 
-    local function simultaneous(live: integer): nil
+    local function simultaneous(live: valuewords.Set): nil
+        if valueset.isEmpty(live) then
+            return
+        end
         for v = 0, n - 1 do
-            if live & (1 << v) ~= 0 then
-                clash[v] = assert(clash[v]) | live
+            if valuepredicates.has(live, v) then
+                clash[v] = valueset.union(assert(clash[v]), live)
             end
         end
     end
@@ -34,7 +43,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
     for i, block in ipairs(f.blocks) do
         local start = f.facts.incoming[i]
         for _, v in ipairs(g.parameters[i]) do
-            start = start | (1 << v)
+            start = valueset.add(start, v)
         end
         simultaneous(start)
         local waits = g.waits
@@ -42,36 +51,54 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
             -- The suspension ABI uses fixed homes on both sides of a
             -- transfer. All other regions still participate in coloring.
             local dest = g.body.edges[block[#block].edge] + 1
-            pinned = pinned | f.facts.outgoing[i] | f.facts.incoming[dest]
+            pinned = valueset.union(pinned, valueset.union(f.facts.outgoing[i], f.facts.incoming[dest]))
         end
         for _, ins in ipairs(block) do
-            local defined = ins.result < 0 and 0 or 1 << ins.result
-            simultaneous(ins.after | defined)
-            if machine.clobbers(ins.kind) then
-                across = across | (ins.after & ~defined)
+            local before = ins.after
+            if ins.result >= 0 then
+                simultaneous(valueset.add(ins.after, ins.result))
+                before = valueset.remove(before, ins.result)
+            else
+                simultaneous(ins.after)
             end
-            local before = ins.after & ~defined
+            if machine.clobbers(ins.kind) then
+                across = valueset.union(across, before)
+            end
             if ins.x >= 0 then
-                before = before | (1 << ins.x)
+                before = valueset.add(before, ins.x)
             end
             if ins.y >= 0 then
-                before = before | (1 << ins.y)
+                before = valueset.add(before, ins.y)
             end
             simultaneous(before)
         end
     end
 
     local function combine(a: integer, b: integer): nil
-        local x, y = assert(members[a]), assert(members[b])
-        if x == y or (x | y) & pinned ~= 0 or assert(clash[a]) & y ~= 0 then
+        local first, second = assert(leader[a]), assert(leader[b])
+        if first == second then
             return
         end
-        local conflicts = assert(clash[a]) | assert(clash[b])
-        for v = 0, n - 1 do
-            if (x | y) & (1 << v) ~= 0 then
-                members[v], clash[v] = x | y, conflicts
-            end
+        local x, y = assert(masks[first]), assert(masks[second])
+        if not valuepredicates.disjoint(x, pinned)
+            or not valuepredicates.disjoint(y, pinned)
+            or not valuepredicates.disjoint(assert(clash[first]), y)
+        then
+            return
         end
+        local keep, merge = assert(members[first]), assert(members[second])
+        -- Updating the smaller group bounds how often any leader moves.
+        if #keep < #merge then
+            first, second = second, first
+            keep, merge = merge, keep
+        end
+        for _, v in ipairs(merge) do
+            leader[v] = first
+            keep[#keep + 1] = v
+        end
+        masks[first] = valueset.union(x, y)
+        clash[first] = valueset.union(assert(clash[first]), assert(clash[second]))
+        members[second], masks[second], clash[second] = nil, nil, nil
     end
 
     -- Prefer removing loop edge copies to removing a single local move.
@@ -89,26 +116,26 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
         end
     end
 
-    local homes: Homes, occupied: Homes = {}, {}
-    local assigned: integer, saved: integer = pinned, 0
+    local homes: Homes = {}
+    local occupied: {[integer]: valuewords.Set} = {}
+    local assigned, saved: integer = pinned, 0
     for v = 0, n - 1 do
-        if assigned & (1 << v) == 0 then
-            local group = assert(members[v])
-            local first = across & group ~= 0 and PRESERVED or FIRST
+        if not valuepredicates.has(assigned, v) then
+            local root = assert(leader[v])
+            local group = assert(masks[root])
+            local first = valuepredicates.disjoint(across, group) and FIRST or PRESERVED
             for color = first, PRESERVED + available - 1 do
-                local taken = occupied[color] or 0
-                if taken & assert(clash[v]) == 0 then
-                    occupied[color] = taken | group
+                local taken = occupied[color] or valuewords.empty()
+                if valuepredicates.disjoint(taken, assert(clash[root])) then
+                    occupied[color] = valueset.union(taken, group)
                     saved = math.max(saved, color - PRESERVED + 1)
-                    for u = v, n - 1 do
-                        if group & (1 << u) ~= 0 then
-                            homes[u] = color
-                        end
+                    for _, u in ipairs(assert(members[root])) do
+                        homes[u] = color
                     end
                     break
                 end
             end
-            assigned = assigned | group
+            assigned = valueset.union(assigned, group)
         end
     end
 

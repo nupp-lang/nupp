@@ -80,6 +80,9 @@ export function instance(owned: any, replacements: any, preloads: any, globals: 
         return loaded[name]
     end
 
+    -- What an instance loads by name goes through its own `require` too.
+    loaded["nupp.internal.loading"] = {image = environment.require, program = environment.require}
+
     return environment.require
 end
 

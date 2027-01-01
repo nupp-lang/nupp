@@ -1,0 +1,167 @@
+-- Call shapes used by the dependency index and the effect checker.
+import compiler.edit.source
+import compiler.edit.control
+
+-- Four bits each for descriptor, byte element and boolean positions.
+-- A scalar i64 call requires all three masks to be empty.
+export const RECORD_PREDICATE: integer = -41
+export const OPTIONAL_RECORD: integer = -42
+export const FIRST_BYTE_ARRAY: integer = 1 | (1 << 4)
+export const BUFFER_ARRAYS: integer = FIRST_BYTE_ARRAY | 2
+
+export function parameterMask(d: source.Declaration): integer
+    return (d.arrayMask or 0) | ((d.byteMask or 0) << 4) | ((d.boolMask or 0) << 8)
+end
+
+export function wordPairArity(signature: integer?): integer?
+    if signature == control.WORD_PAIR_THREE then
+        return 3
+    elseif signature == control.WORD_PAIR_FOUR then
+        return 4
+    end
+
+    return nil
+end
+
+export function classify(d: source.Declaration): (integer, boolean)
+    if d.textSlice then
+        return d.optionalResult and control.OPTIONAL_TEXT_SLICE or control.TEXT_SLICE, true
+    end
+    if d.byteSpan and d.boolResult then
+        assert(#d.parameters == 1 and d.arrayMask == 1 and not d.byteMask and not d.suspended)
+        return control.SPAN_PREDICATE, true
+    end
+    if d.digest then
+        assert(d.byteSpan and d.arrayResult == "bytes" and #d.parameters == 1)
+        return control.DIGEST_RESULT, true
+    end
+    -- Entry-only. Unary bytes producers receive a single argument at calls.
+    if d.arrayResult == "bytes" and not d.byteSpan and #d.parameters == 2 then
+        assert(parameterMask(d) == 0 and not d.recordWidths and not d.structInputs and not d.span)
+        assert(not d.pairResult and not d.optionalResult and not d.suspended and not d.textInput)
+        return control.BINARY_BYTES, true
+    end
+    if d.managedResult then
+        assert(d.recordResult and d.arrayResult == "i64" and d.recordSize)
+        assert(#d.parameters == 2 and parameterMask(d) == 512 and not d.suspended)
+        assert(assert(d.recordKeys)[1] == d.managedResult.key)
+        return control.MANAGED_RESULT, true
+    end
+    if d.recordResult then
+        assert(d.arrayResult == "i64" and d.recordSize and #d.parameters == 1 and parameterMask(d) == 0)
+        assert(not d.suspended and not d.recordWidths and not d.structInputs and not d.textInput)
+        return control.RECORD_RESULT, true
+    end
+    -- A map borrows a descriptor but does not accept a raw word array.
+    if d.wordMapMask then
+        assert(d.wordMapMask == 1 and d.arrayMask == 1 and (#d.parameters == 1 or #d.parameters == 2))
+        return #d.parameters == 1 and control.WORD_MAP or control.WORD_MAP_KEY, true
+    end
+    local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
+    local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask and not d.arrayResult
+    local decode = d.byteSpan
+        and #d.parameters == 3
+        and d.arrayMask == 3
+        and d.byteMask == 2
+        and d.optionalResult
+        and d.pairResult
+    local view = d.byteSpan and not d.arrayResult and not d.optionalResult and not d.pairResult and #d.parameters == 1
+    local mask = parameterMask(d)
+    local arity = #d.parameters
+    local wordPair = d.pairResult
+        and not d.optionalResult
+        and not d.byteSpan
+        and not d.span
+        and not d.suspended
+        and mask == 1
+        and (arity == 3 or arity == 4)
+    local arrayHelper = d.arrayResult
+        and #d.parameters == 1
+        and (mask == 0 or mask == 1 or mask == FIRST_BYTE_ARRAY)
+        and not d.span
+        and not d.byteSpan
+        and not d.textInput
+        and not d.structInputs
+        and not d.recordWidths
+        and not d.suspended
+    local wordHelper = d.arrayResult == "i64"
+        and #d.parameters == 2
+        and (mask == 1 or mask == 3)
+        and not d.byteSpan
+        and not d.span
+        and not d.textInput
+        and not d.structInputs
+        and not d.recordWidths
+        and not d.suspended
+    local inputBytes: boolean? = nil
+    if mask ~= 0 then
+        inputBytes = mask == FIRST_BYTE_ARRAY
+    end
+    local predicate = d.boolResult and d.structured and #d.parameters == 2 and (mask == 1 or mask == 3)
+    -- A presence tag or boolean result is not the integer helper ABI.
+    if d.recordKeys and (d.boolResult or d.optionalResult) then
+        assert(mask == 0 and (d.boolResult and arity == 1 or d.optionalResult and arity == 5))
+        return d.boolResult and RECORD_PREDICATE or OPTIONAL_RECORD, true
+    end
+    local record = d.recordKeys and #d.parameters == 1 and not d.arrayResult and not d.structResult
+    local keys = d.recordKeys
+    local wideRecord = keys
+        and keys[1]
+        and not keys[2]
+        and arity == 5
+        and mask == 0
+        and not d.suspended
+        and not d.arrayResult
+        and not d.structResult
+        and not d.pairResult
+        and not d.optionalResult
+        and not d.boolResult
+        and not d.textResult
+    local signature = wideRecord and control.WIDE_RECORD_CALL
+        or record and control.RECORD_CALL
+        or d.structResult and control.STRUCT_PAIR
+        or predicate and (mask == 1 and control.WORD_TEST or control.SET_TEST)
+        or d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
+        or d.arrayResult == "bytes"
+        and (
+            d.optionalResult and control.OPTIONAL_BYTES
+            or d.pairResult and control.BYTES_PAIR
+            or d.byteSpan and control.SPAN_BYTES
+            or control.bytesSignature(inputBytes)
+        )
+        or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
+        or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
+        or wordHelper and d.aliasResult and (mask == 3 and control.SHARED_WORDS or control.SHARED_UPDATE)
+        or wordHelper and (mask == 3 and control.WORD_PRODUCER or control.WORD_UPDATE)
+        or d.span and control.SPAN
+        or decode and control.DECODE
+        or view and control.VIEW
+        or d.byteSpan
+        and not d.arrayResult
+        and #d.parameters == 3
+        and not d.byteMask
+        and not d.optionalResult
+        and not d.pairResult
+        and control.SCAN_RANGE
+        or #d.parameters == 2 and mask == BUFFER_ARRAYS and control.BUFFER_CALL
+        or unaryPair and control.PAIR
+        or wordPair and (arity == 3 and control.WORD_PAIR_THREE or control.WORD_PAIR_FOUR)
+        or scan and d.optionalResult and (d.pairResult and control.SCAN_PAIR or control.SCAN)
+        or scan and not d.pairResult and control.OFFSET
+        or #d.parameters
+    local track = wideRecord
+        or record
+        or predicate
+        or d.span
+        or unaryPair
+        or wordPair
+        or d.byteMask
+        or scan
+        or decode
+        or view
+        or arrayHelper
+        or wordHelper
+        or d.arrayResult and #d.parameters == 0
+
+    return signature, track and true or false
+end

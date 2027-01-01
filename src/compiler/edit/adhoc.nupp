@@ -2,6 +2,8 @@
 -- The cold system signer defines the layout. The system verifier still
 -- checks every candidate before publication. All offsets are zero-based.
 import compiler.edit.binary
+import compiler.edit.fieldreader
+import compiler.edit.signaturecommand
 
 export type Range = {
     at: integer,
@@ -13,21 +15,11 @@ local type Directory = {
     page: integer
 }
 
-local function field(data: string, at: integer, little: boolean): integer
-    assert(at >= 0 and at + 4 <= #data)
-    local n: integer = 0
-    for i = 1, 4 do
-        n = (n << 8) | data:byte(at + (little and 5 - i or i))
-    end
-
-    return n
-end
-
 -- Accept only the single SHA-256 directory from our own thin, unsigned
 -- identity (no certificate, entitlements, alternate directories or CMS).
 local function directory(data: string, start: integer, size: integer): Directory?
     local function big(at: integer): integer
-        return field(data, start + at, false)
+        return fieldreader.big(data, start + at)
     end
 
     if size < 36
@@ -76,23 +68,12 @@ local function directory(data: string, start: integer, size: integer): Directory
 end
 
 local function layout(data: string): Directory?
-    if #data < 32 or field(data, 0, true) ~= 0xfeedfacf then
+    local start, size = signaturecommand.locate(data, 0)
+    if start == nil then
         return nil
     end
-    local finish = 32 + field(data, 20, true)
-    local at: integer = 32
-    while at + 8 <= finish and finish <= #data do
-        local size = field(data, at + 4, true)
-        if size < 8 or at + size > finish then
-            return nil
-        end
-        if field(data, at, true) == 0x1d and size == 16 then
-            return directory(data, field(data, at + 8, true), field(data, at + 12, true))
-        end
-        at += size
-    end
 
-    return nil
+    return directory(data, start, size)
 end
 
 -- Build the next immutable snapshot from slices. Page hashes have to

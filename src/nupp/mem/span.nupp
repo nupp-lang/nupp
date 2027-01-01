@@ -172,6 +172,7 @@ projects the physical pointer and count arguments automatically.
 import nupp.internal.metatable
 import nupp.runtime.storage
 import nupp.array.internal
+import nupp.internal.loading
 
 local span = {}
 const _ARRAY_STORAGE_REQUIRES = "@requires-dynamically nupp.array.internal.storage"
@@ -179,7 +180,7 @@ local arrayStorage: any = nil
 
 local function storageImplementation(name: string): any
     if arrayStorage == nil then
-        arrayStorage = require(name)
+        arrayStorage = loading.image(name)
     end
     return arrayStorage
 end

@@ -1,7 +1,13 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.digitspan
+import compiler.edit.nameguards
+import compiler.edit.nametext
+import compiler.edit.locations
+import compiler.edit.keywords
+import compiler.edit.lexeme
 import compiler.edit.literals
-import compiler.edit.textliteral
+import compiler.edit.tokenarena
 
 export type IndexOperand = {
     text: string,
@@ -22,6 +28,7 @@ export type Term = {
     index: Index?
 }
 export type Token = {
+    internal: boolean?,
     infix: {Term}?,
     widenByte: boolean?,
     literal: string?,
@@ -38,7 +45,19 @@ export type Import = {
     path: string,
     alias: Token
 }
+export type Managed = {
+    arrays: integer,
+    maps: integer,
+    flags: integer,
+    child: integer,
+    key: string
+}
+export type StructItem = {
+    key: Token,
+    value: Token
+}
 export type Statement = {
+    structItems: {StructItem}?,
     second: Token?,
     left: Token,
     op: string,
@@ -49,66 +68,56 @@ export type Statement = {
     arguments: {Token}
 }
 export type Cursor = {
+    textSlice: boolean?,
     booleans: {[string]: boolean}?,
     pairResult: boolean?,
+    structReturn: boolean?,
+    forwardBytes: boolean?,
+    forwardWords: boolean?,
+    localMaps: boolean?,
     byteSpan: string?,
     source: string,
-    next: integer,
+    arena: tokenarena.Arena,
+    ordinal: integer,
     token: Token
 }
 
 export function diagnostic(source: string, at: integer, message: string): string
-    local line, first = 1, 1
-    for index = 1, at - 1 do
-        if source:byte(index) == 10 then
-            line, first = line + 1, index + 1
-        end
-    end
-
-    return ("%d:%d: %s"):format(line, at - first + 1, message)
+    local position = locations.locate(source, at - 1)
+    return ("%d:%d: %s"):format(position.line, position.column, message)
 end
 
 export function reject(source: string, at: integer, message: string): never
     error(diagnostic(source, at, message), 0)
 end
 
+export function cursor(text: string): Cursor
+    return {source = text, arena = tokenarena.new(text), ordinal = 0, token = {text = "", at = 1}}
+end
+
+-- Speculative reads extend the same immutable token prefix. Commit only
+-- the position, leaving the parser's context on the original cursor.
+export function lookahead(c: Cursor): Cursor
+    return {source = c.source, arena = c.arena, ordinal = c.ordinal, token = c.token}
+end
+
+export function accept(c: Cursor, look: Cursor): nil
+    assert(c.arena == look.arena)
+    c.ordinal, c.token = look.ordinal, look.token
+end
+
 export function advance(c: Cursor): Token
     local old = c.token
-    local text = c.source
-    local at = c.next
-    while at <= #text do
-        if text:sub(at, at):match("%s") then
-            at += 1
-        elseif text:sub(at, at + 3) == "--[[" then
-            local last = text:find("]]", at + 4, true)
-            if last == nil then
-                reject(text, at, "unterminated block comment")
-            end
-            at = last + 2
-        elseif text:sub(at, at + 1) == "--" then
-            at = text:find("\n", at + 2, true) or #text + 1
-        else
-            break
-        end
-    end
-    if text:sub(at, at) == "\"" then
-        local value, nextAt = textliteral.scan(text, at)
-        if value == nil then
-            reject(text, nextAt, "invalid string literal")
-        end
-        c.token = {text = text:sub(at, nextAt - 1), at = at, literal = value}
-        c.next = nextAt
+    if c.ordinal > 0 and old.text == "" then
         return old
     end
-    local word = text:match("^[%a_][%w_]*", at)
-        or text:match("^0[xX][%w_]*", at)
-        or text:match("^%d+", at)
-        or text:match("^<<", at)
-        or text:match("^>>", at)
-        or text:match("^[<>=~+%-]=", at)
-        or text:sub(at, at)
-    c.token = {text = word as string, at = at}
-    c.next = at + #c.token.text
+    local ordinal = c.ordinal + 1
+    local text, at, literal, _, message = tokenarena.read(c.arena, ordinal)
+    if message then
+        reject(c.source, at, message)
+    end
+    c.token = {text = text, at = at, literal = literal}
+    c.ordinal = ordinal
 
     return old
 end
@@ -129,28 +138,37 @@ export function expect(c: Cursor, text: string): nil
 end
 
 -- A nil return means that no result pair begins at the cursor.
-export function resultPair(c: Cursor): boolean?
+export function resultPair(c: Cursor): (boolean?, boolean?)
     if not take(c, "(") then
-        return nil
+        return nil, nil
     end
-    expect(c, "i64")
+    local bytes = take(c, "bytes")
+    if not bytes then
+        expect(c, "i64")
+    end
     local optional = take(c, "?")
     expect(c, ",")
     expect(c, "i64")
     expect(c, ")")
 
-    return optional
+    return optional, bytes or nil
 end
-
-const RESERVED = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while export const global continue "
 
 export function name(c: Cursor): Token
     local t = c.token
-    if not t.text:match("^[%a_]") or RESERVED:find(" " .. t.text .. " ", 1, true) then
+    if not nameguards.start(t.text) or keywords.reserved(t.text) then
         reject(c.source, t.at, "expected an identifier")
     end
 
     return advance(c)
+end
+
+export function wordMapType(c: Cursor): nil
+    expect(c, "<")
+    expect(c, "i64")
+    expect(c, ",")
+    expect(c, "i64")
+    expect(c, ">")
 end
 
 export function arrayType(c: Cursor): boolean
@@ -203,10 +221,11 @@ local function scalarOperand(c: Cursor): Token
         return {text = "#" .. key, at = t.at}
     end
     local negative = take(c, "-")
-    if c.token.text:match("^%d") then
+    local lead = c.token.text:byte(1)
+    if lead and lexeme.wordClass(lead) == 2 then
         local digits = advance(c).text
         local value = (negative and "-" or "") .. digits
-        if digits:match("^0[xX]") then
+        if digitspan.hexPrefix(digits, 0) >= 0 then
             local n = literals.integer(value)
             if n == nil then
                 reject(c.source, t.at, "invalid hexadecimal integer or outside signed 64-bit range")
@@ -221,14 +240,33 @@ local function scalarOperand(c: Cursor): Token
     return name(c)
 end
 
+-- Imports qualify a single name. Longer paths can only name fields,
+-- which the binder checks against the borrowed parameter's layout.
+export function member(c: Cursor, first: Token): Token
+    local field = name(c)
+    if c.token.text ~= "." then
+        return {text = first.text .. "." .. field.text, at = first.at}
+    end
+    local path = {first.text, field.text}
+    while take(c, ".") do
+        path[#path + 1] = name(c).text
+    end
+    if c.token.text == "(" then
+        reject(c.source, first.at, "cannot call a nested field")
+    end
+
+    return {text = table.concat(path, "."), at = first.at}
+end
+
 local function indexOperand(c: Cursor): IndexOperand
     local index = scalarOperand(c)
-    if index.text:match("^[%a_]") and take(c, ".") then
-        index.text ..= "." .. name(c).text
+    if nameguards.start(index.text) and take(c, ".") then
+        index = member(c, index)
     end
-    local sign, digits = index.text:match("^(%-?)(%d+)$")
-    if sign and digits then
-        local value = digits:gsub("^0+", "")
+    local significant = digitspan.decimal(index.text, 0)
+    if significant >= 0 then
+        local sign = index.text:sub(1, 1) == "-" and "-" or ""
+        local value = index.text:sub(significant + 1)
         index.text = value == "" and "0" or sign .. value
     end
 
@@ -236,11 +274,11 @@ local function indexOperand(c: Cursor): IndexOperand
 end
 
 local function access(c: Cursor, first: Token): Token
-    if not first.text:match("^[%a_]") then
+    if not nameguards.start(first.text) then
         return first
     end
     if take(c, ".") then
-        return {text = first.text .. "." .. name(c).text, at = first.at}
+        return member(c, first)
     end
     if c.token.text == "[" then
         local bracket = advance(c)
@@ -265,12 +303,12 @@ export function takeNarrowing(c: Cursor): Token?
     if c.token.text ~= "u8" then
         return nil
     end
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local peek = lookahead(c)
     local keyword = advance(peek)
     if not take(peek, "(") then
         return nil
     end
-    c.next, c.token = peek.next, peek.token
+    accept(c, peek)
 
     return keyword
 end
@@ -308,7 +346,7 @@ export function textComparison(c: Cursor, item: Statement, parameter: string): n
     end
     local other = item.right
     if other.literal == nil
-        and (other.index or not other.text:match("^[%a_]") or other.text:match("^[^.]+") == parameter)
+        and (other.index or not nameguards.start(other.text) or nametext.head(other.text) == parameter)
     then
         reject(c.source, other.at, "expected a string literal or constant")
     end
@@ -317,9 +355,9 @@ end
 -- A comparison on a plain offset starts the next statement. Consume
 -- only a nil guard here. The session checks the resolved result type.
 export function scanGuard(c: Cursor, key: string): integer?
-    local first, after = c.token, c.next
+    local first, ordinal = c.token, c.ordinal
     if not (take(c, "if") and take(c, key) and take(c, "==") and take(c, "nil")) then
-        c.token, c.next = first, after
+        c.token, c.ordinal = first, ordinal
         return nil
     end
     expect(c, "then")
@@ -327,10 +365,6 @@ export function scanGuard(c: Cursor, key: string): integer?
     expect(c, "return")
 
     return at
-end
-
-local function root(text: string): string?
-    return text:match("^#?([%a_][%w_]*)")
 end
 
 export function references(t: Token, key: string): boolean
@@ -346,7 +380,7 @@ export function references(t: Token, key: string): boolean
     local index = t.index
     local right = index and index.right
 
-    return root(t.text) == key
-        or index ~= nil and root(index.left.text) == key
-        or right ~= nil and root(right.text) == key
+    return nametext.root(t.text) == key
+        or index ~= nil and nametext.root(index.left.text) == key
+        or right ~= nil and nametext.root(right.text) == key
 end

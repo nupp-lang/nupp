@@ -1,0 +1,130 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.valueset
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.valueset"
+const PREDICATES = "compiler.edit.valuepredicates"
+const UPDATES = "compiler.edit.setupdates"
+
+export type Case = {
+    name: string,
+    left: {integer},
+    right: {integer}?,
+    scalar: integer,
+    borrowed: integer?,
+    expected: {integer},
+    alias: boolean?
+}
+
+export function cases(): {Case}
+    return {
+        {name = "add", left = {1}, scalar = 0, borrowed = 1, expected = {1}},
+        {name = "add", left = {1}, scalar = 64, expected = {1, 1}},
+        {name = "remove", left = {1}, scalar = -1, borrowed = 1, expected = {1}},
+        {name = "remove", left = {1, 0, 1}, scalar = 128, expected = {1}},
+        {name = "remove", left = {math.mininteger}, scalar = 63, expected = {}},
+        {name = "union", left = {1}, right = {1}, scalar = 0, borrowed = 1, expected = {1}},
+        {name = "union", left = {1}, scalar = 0, borrowed = 1, expected = {1}, alias = true},
+        {name = "union", left = {1}, right = {1, 8}, scalar = 0, borrowed = 2, expected = {1, 8}},
+        {name = "union", left = {1, 8}, right = {1}, scalar = 0, borrowed = 1, expected = {1, 8}},
+        {name = "union", left = {2}, right = {1, 8}, scalar = 0, expected = {3, 8}},
+        {name = "difference", left = {1, 4}, right = {2, 8}, scalar = 0, borrowed = 1, expected = {1, 4}},
+        {name = "difference", left = {1, 0, 8}, right = {0, 0, 8}, scalar = 0, expected = {1}},
+        {name = "difference", left = {1, 0, 8}, scalar = 0, expected = {}, alias = true}
+    }
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = realmodules.capture(ROOT)
+    local work = workspace.open(ROOT, "arm64", 1)
+    assert(workspace.refresh(work, edition))
+    workspace.close(work)
+
+    local leaves: ir.Signatures = {
+        [PREDICATES .. ".has"] = control.WORD_TEST,
+        [PREDICATES .. ".equal"] = control.SET_TEST,
+        [PREDICATES .. ".subset"] = control.SET_TEST,
+        [PREDICATES .. ".disjoint"] = control.SET_TEST,
+        [UPDATES .. ".add"] = control.WORD_UPDATE,
+        [UPDATES .. ".remove"] = control.WORD_UPDATE,
+        [UPDATES .. ".union"] = control.WORD_PRODUCER,
+        [UPDATES .. ".difference"] = control.WORD_PRODUCER
+    }
+    local graphs: {[string]: control.Graph} = {}
+    for _, d in ipairs(modules.resolve(ROOT, edition)) do
+        local graph = sourcegraph.lower(d, leaves)
+        control.verify(graph, leaves)
+        graphs[d.name] = graph
+    end
+
+    for _, case in ipairs(cases()) do
+        local args: {{integer}} = {case.left}
+        local right = case.alias and case.left or case.right
+        if right then
+            args[2] = right
+        end
+        local before = table.concat(case.left, ",")
+        local beforeRight = right and table.concat(right, ",") or nil
+        local result, site = evaluator.evaluateArray(
+            assert(graphs[ROOT .. "." .. case.name]),
+            0,
+            case.scalar,
+            unreachable,
+            args,
+            graphs
+        )
+        local seed = case.left
+        if case.name == "add" then
+            seed = valueset.add(case.left, case.scalar)
+        elseif case.name == "remove" then
+            seed = valueset.remove(case.left, case.scalar)
+        elseif case.name == "union" then
+            seed = valueset.union(case.left, assert(right))
+        else
+            seed = valueset.difference(case.left, assert(right))
+        end
+        assert(site == 0 and valueset.equal(result, case.expected) and valueset.equal(seed, case.expected))
+        if case.borrowed then
+            assert(result == args[case.borrowed] and seed == args[case.borrowed], case.name)
+        else
+            assert(result ~= case.left and result ~= right and seed ~= case.left and seed ~= right, case.name)
+        end
+        assert(before == table.concat(case.left, ","))
+        if right then
+            assert(beforeRight == table.concat(right, ","))
+        end
+    end
+    local equal = assert(graphs[ROOT .. ".equal"])
+    local empty = assert(graphs[ROOT .. ".isEmpty"])
+    assert(evaluator.evaluate(equal, 0, 0, unreachable, {{2}, {2}}, graphs) == 1)
+    assert(evaluator.evaluate(equal, 0, 0, unreachable, {{2}, {3}}, graphs) == 0)
+    assert(evaluator.evaluate(empty, 0, 0, unreachable, {{}}, graphs) == 1)
+    assert(evaluator.evaluate(empty, 0, 0, unreachable, {{2}}, graphs) == 0)
+
+    local client = workspace.open("bad", "arm64", 1)
+    for _, call in ipairs({
+        "valueset.add(words, value)",
+        "valueset.remove(words, value)",
+        "valueset.union(words, words)"
+    }) do
+        edition.bad = [[import compiler.edit.valueset
+export function run(words: Array<i64>, value: i64): Array<i64>
+    local output: Array<i64> = ]]
+            .. call
+            .. [[
+    output:push(1)
+    return output
+end]]
+        assert(not pcall(workspace.refresh, client, edition), call)
+    end
+    workspace.close(client)
+end

@@ -1,13 +1,18 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.nametext
+import compiler.edit.textslice
 import compiler.edit.bitwise
 import compiler.edit.consteval
 import compiler.edit.infix
 import compiler.edit.literals
 import compiler.edit.mapliteral
+import compiler.edit.statements
+import compiler.edit.tokenarena
 import compiler.edit.tokens
 import compiler.edit.typesyntax
 import compiler.edit.predicates
+import compiler.edit.localmaps
 
 local type Cursor = tokens.Cursor
 const take = tokens.take
@@ -18,58 +23,61 @@ const operand = tokens.operand
 
 const reject = tokens.reject
 
-local type Expression = infix.Expression
--- Nested statements occupy half-open ranges in declaration order.
-export type Region = {
-    test: Expression,
-    alternate: integer,
-    finish: integer
-}
-export type ScanMiss = {
-    first: Expression?,
-    second: tokens.Token?,
-    at: integer
-}
-export type Action = {
-    scan: boolean?,
-    scanMiss: ScanMiss?,
-    byteCall: boolean?,
-    byteView: boolean?,
-    byteArray: boolean?,
-    unpack: tokens.Token?,
-    second: tokens.Token?,
-    constructor: tokens.Token?,
-    span: boolean?,
-    region: Region?,
-    callee: tokens.Token?,
-    methodAt: integer?,
-    scalar: boolean?,
-    kind: string,
-    key: tokens.Token,
-    fields: {string},
-    args: {Expression}
-}
+local type Action = statements.Action
 local type Layouts = {[string]: typesyntax.Layout}
+export type RecordLink = {
+    key: string?,
+    nested: boolean?,
+    flags: integer?,
+    width: integer,
+    scalars: integer
+}
+export type RecordArgument = {
+    parameter: integer,
+    link: integer?
+}
 export type RecordField = {
+    array: boolean?,
+    map: boolean?,
+    flag: boolean?,
     parameter: integer,
     offset: integer
 }
 export type Declaration = {
     slot: integer?,
     recordWidths: {[integer]: integer}?,
+    recordScalars: {[integer]: integer}?,
+    recordFlags: {[integer]: integer}?,
+    recordArrays: {[integer]: integer}?,
+    recordMaps: {[integer]: integer}?,
+    recordLinks: {[integer]: {[integer]: RecordLink}}?,
     recordKeys: {[integer]: string}?,
     recordFields: {[string]: RecordField}?,
+    recordArguments: {[string]: RecordArgument}?,
     byteSpan: boolean?,
     optionalResult: boolean?,
+    arrayResult: string?,
+    digest: boolean?,
+    aliasResult: boolean?,
+    localMaps: boolean?,
+    wordMapMask: integer?,
     pairResult: boolean?,
     textInput: boolean?,
+    textSlice: boolean?,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
     resultType: tokens.Token?,
     structInputs: boolean?,
+    recordResult: string?,
+    recordSize: integer?,
+    managedResult: tokens.Managed?,
+    structResult: string?,
+    structFields: {string}?,
     suspended: boolean?,
     boolMask: integer?,
     boolResult: boolean?,
+    arrayPredicateLiteral: tokens.Token?,
+    arrayPredicateBody: boolean?,
     generic: string?,
     span: boolean?,
     structured: boolean?,
@@ -97,6 +105,7 @@ export type Constant = {
     value: tokens.Token
 }
 export type Module = {
+    arena: tokenarena.Arena,
     layouts: {typesyntax.Layout},
     imports: {tokens.Import},
     constants: {Constant},
@@ -106,450 +115,6 @@ export type Module = {
 const ORDERS = infix.ORDERS
 const structuredOperand = infix.structuredOperand
 const binaryOperator = infix.binaryOperator
-
--- Only a whole return from a string leaf may index a constant map.
--- Keep qualified map names out of the scalar array operand grammar.
-local function lookup(c: Cursor, parameter: string): tokens.Statement?
-    if not c.token.text:match("^[%a_]") then
-        return nil
-    end
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
-    local root = name(peek)
-    local path = root.text
-    if take(peek, ".") then
-        path ..= "." .. name(peek).text
-    end
-    if not take(peek, "[") then
-        return nil
-    end
-    if root.text == parameter then
-        reject(c.source, root.at, "expected a constant map, got the string parameter")
-    end
-    local key = peek.token
-    expect(peek, parameter)
-    expect(peek, "]")
-    c.next, c.token = peek.next, peek.token
-
-    return {left = {text = path, at = root.at}, op = "lookup", right = key, yes = 0, no = 0, arguments = {}}
-end
-
-const expression = infix.expression
-const returnValues = infix.returnValues
-
-local function statement(
-    c: Cursor,
-    body: {tokens.Statement},
-    depth: integer,
-    parameter: string?,
-    textResult: boolean?,
-    continuation: boolean?
-): integer
-    if depth > 64 then
-        reject(c.source, c.token.at, "branch nesting exceeds 64")
-    end
-    local id = #body + 1
-    local branch = continuation or take(c, "if")
-    if not branch then
-        expect(c, "return")
-    end
-    if not branch and c.pairResult then
-        local first, second = returnValues(c)
-        body[
-            id
-        ] = {
-            left = first.left,
-            right = first.right,
-            op = first.op == "" and "return" or first.op,
-            operatorAt = first.operatorAt,
-            second = second,
-            yes = 0,
-            no = 0,
-            arguments = {}
-        }
-        return id
-    end
-    if not branch and c.token.text == "nil" then
-        local absent = advance(c)
-        body[id] = {left = absent, op = "return", right = absent, yes = 0, no = 0, arguments = {}}
-        return id
-    end
-    if not branch and depth == 1 and parameter then
-        local read = lookup(c, parameter)
-        if read then
-            body[id] = read
-            return id
-        end
-    end
-    local acceptsText = branch and parameter ~= nil or not branch and textResult == true
-    local value: tokens.Token
-    local returned: Expression? = nil
-    local boolean = branch and infix.takeBooleanGuard(c) or nil
-    if boolean then
-        value = boolean
-    elseif acceptsText or parameter then
-        value = acceptsText and c.token.literal ~= nil and advance(c) or operand(c)
-    elseif branch then
-        value = infix.parse(c)
-    else
-        returned = expression(c)
-        value = returned.left
-    end
-    local item: tokens.Statement = {
-        left = value,
-        op = returned and returned.op ~= "" and returned.op or "return",
-        right = returned and returned.right or value,
-        operatorAt = returned and returned.operatorAt,
-        yes = 0,
-        no = 0,
-        arguments = {}
-    }
-    body[id] = item
-    if branch then
-        if boolean then
-            item.op, item.operatorAt = "boolean", boolean.at
-        else
-            if not ORDERS[c.token.text] then
-                reject(c.source, c.token.at, "expected a signed comparison")
-            end
-            local op = advance(c)
-            item.op, item.operatorAt = op.text, op.at
-            if parameter then
-                item.right = c.token.literal ~= nil and advance(c) or operand(c)
-                tokens.textComparison(c, item, parameter)
-            else
-                item.right = infix.parse(c)
-            end
-        end
-        expect(c, "then")
-        item.yes = statement(c, body, depth + 1, parameter, textResult)
-        if take(c, "elseif") then
-            -- The final arm consumes the chain's single closing end.
-            item.no = statement(c, body, depth + 1, parameter, textResult, true)
-        elseif take(c, "else") then
-            item.no = statement(c, body, depth + 1, parameter, textResult)
-            expect(c, "end")
-        else
-            expect(c, "end")
-            item.no = statement(c, body, depth + 1, parameter, textResult)
-        end
-    elseif parameter and value.literal == nil and value.text:match("^[%a_][%w_]*") == parameter then
-        reject(c.source, value.at, textResult and "expected a string constant result" or "expected an i64 result")
-    elseif item.op == "return" and not value.infix and take(c, "(") then
-        if value.widenByte then
-            reject(c.source, value.at, "cannot call a converted byte")
-        end
-        item.op = "call"
-        if not take(c, ")") then
-            repeat
-                item.arguments[#item.arguments + 1] = name(c)
-            until not take(c, ",")
-            expect(c, ")")
-        end
-    end
-
-    return id
-end
-
-const element = infix.element
-const comparison = infix.comparison
-const startsDecision = infix.startsDecision
-
--- A qualified call with named initializers can be parsed before we
--- know the imported layout. Binding validates its field order and types.
-local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
-    if c.token.text == "i64" or not c.token.text:match("^[%a_]") then
-        return nil
-    end
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
-    local prefix = advance(peek)
-    local layout = layouts[prefix.text]
-    local full = prefix.text
-    if take(peek, ".") then
-        full ..= "." .. name(peek).text
-        layout = nil
-    elseif not layout then
-        return nil
-    end
-    if not take(peek, "(") then
-        return nil
-    end
-    local field = advance(peek)
-    if not field.text:match("^[%a_]") or peek.token.text ~= "=" then
-        return nil
-    end
-    local constructor: tokens.Token = {text = full, at = prefix.at}
-    local fields: {string}, args: {Expression} = {}, {}
-    c.next, c.token = peek.token.at, field
-    repeat
-        fields[#fields + 1] = name(c).text
-        expect(c, "=")
-        args[#args + 1] = expression(c)
-    until not take(c, ",")
-    expect(c, ")")
-
-    local kind = "constructor"
-    if layout and not layout.alias then
-        if #layout.fields ~= #fields then
-            reject(c.source, constructor.at, "wrong field count for " .. full)
-        end
-        for i, field in ipairs(fields) do
-            if layout.fields[i] ~= field then
-                reject(c.source, constructor.at, "expected field " .. layout.fields[i] .. " in " .. full)
-            end
-        end
-        kind = layout.kind
-        inputs[#inputs + 1] = full .. ":" .. kind .. ":" .. table.concat(fields, ",")
-    end
-
-    return {kind = kind, key = constructor, constructor = constructor, fields = fields, args = args}
-end
-
-local function callArguments(c: Cursor, action: Action): nil
-    local argument = expression(c)
-    action.args[1] = argument
-    if take(c, ",") then
-        if action.kind ~= "bind" or argument.op ~= "" or not argument.left.text:match("^[%a_][%w_]*$") then
-            reject(c.source, argument.left.at, "expected a byte array name as the first argument")
-        end
-        action.scan = argument.left.text == c.byteSpan or nil
-        if action.unpack and not action.scan then
-            reject(c.source, argument.left.at, "expected the borrowed byte span in a two-argument pair call")
-        end
-        action.byteCall = not action.scan or nil
-        action.args[2] = expression(c)
-    end
-    expect(c, ")")
-    if action.scan then
-        local key = action.key
-        local at = tokens.scanGuard(c, key.text)
-        if not at then
-            if action.unpack then
-                reject(c.source, key.at, "expected an immediate nil guard on the first result")
-            end
-            return
-        end
-        if action.scalar then
-            reject(c.source, key.at, "cannot assign an optional result to i64")
-        end
-        local first, second = returnValues(c)
-        if tokens.references(first.left, key.text)
-            or tokens.references(first.right, key.text)
-            or second and tokens.references(second, key.text)
-        then
-            reject(c.source, at, "cannot use an absent scan result")
-        end
-        expect(c, "end")
-        action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
-    end
-end
-
-local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
-    local binding = take(c, "local")
-    local scalar, byteArray = false, false
-    local key = operand(c)
-    if key.widenByte then
-        reject(c.source, key.at, "cannot assign to a converted byte")
-    end
-    local args: {Expression} = {}
-    local kind = "write"
-    local methodAt: integer? = nil
-    if binding then
-        if not key.text:match("^[%a_][%w_]*$") then
-            reject(c.source, key.at, "expected a local name")
-        end
-        if take(c, ",") then
-            local second = name(c)
-            if second.text == key.text or (c.booleans and c.booleans[second.text]) then
-                reject(c.source, second.at, "expected two distinct local names")
-            end
-            expect(c, "=")
-            local callee = name(c)
-            if take(c, ".") then
-                callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
-            end
-            expect(c, "(")
-            local result: Action = {kind = "bind", key = key, unpack = second, callee = callee, fields = {}, args = {}}
-            callArguments(c, result)
-            return result
-        end
-        local annotated = take(c, ":")
-        scalar = annotated and take(c, "i64")
-        if annotated and not scalar then
-            byteArray = tokens.arrayType(c)
-            expect(c, "=")
-            if take(c, "{") then
-                if not take(c, "}") then
-                    repeat
-                        args[#args + 1] = element(c)
-                    until not take(c, ",")
-                    expect(c, "}")
-                end
-                kind = "list"
-            else
-                local alias = name(c)
-                args[1] = {left = alias, right = alias, op = ""}
-                kind = "alias"
-            end
-        else
-            expect(c, "=")
-            local created = construct(c, layouts, inputs)
-            if created then
-                if scalar then
-                    reject(c.source, created.key.at, "expected an i64 initializer")
-                end
-                created.key = key
-                return created
-            end
-            if layouts[c.token.text] then
-                reject(c.source, c.token.at, "expected named field initializers")
-            end
-            kind = "bind"
-            args[1] = expression(c)
-        end
-    elseif key.text == "coroutine.yield" then
-        if c.byteSpan then
-            reject(c.source, key.at, "Span<u8> functions must be synchronous")
-        end
-        kind = "yield"
-        expect(c, "(")
-        expect(c, ")")
-    elseif key.text == "own.drop" then
-        kind = "drop"
-        expect(c, "(")
-        key = name(c)
-        expect(c, ")")
-    elseif key.text == "assert" and take(c, "(") then
-        kind = "assert"
-        args[1] = comparison(c)
-        expect(c, ")")
-    elseif take(c, ":") then
-        if not key.text:match("^[%a_][%w_]*$") then
-            reject(c.source, key.at, "expected an array name")
-        end
-        local method = name(c)
-        if method.text ~= "clear" and method.text ~= "push" then
-            reject(c.source, method.at, "expected array method 'clear' or 'push'")
-        end
-        kind, methodAt = method.text, method.at
-        expect(c, "(")
-        if kind == "push" then
-            args[1] = element(c)
-        end
-        expect(c, ")")
-    elseif take(c, "(") then
-        local argument = expression(c)
-        expect(c, ")")
-
-        return {kind = "call", key = key, callee = key, fields = {}, args = {argument}}
-    elseif c.token.text == "+=" or c.token.text == "-=" then
-        local op = advance(c)
-        if not key.text:match("^[%a_][%w_]*$") and not key.text:match("^[%a_][%w_]*%.[%a_][%w_]*$") then
-            reject(c.source, key.at, "expected a scalar or field assignment")
-        end
-        args[1] = {left = key, right = infix.parse(c), op = op.text:sub(1, 1), operatorAt = op.at}
-    else
-        expect(c, "=")
-        args[1] = key.index and element(c) or expression(c)
-    end
-
-    local result: Action = {
-        kind = kind,
-        key = key,
-        fields = {},
-        args = args,
-        scalar = scalar,
-        methodAt = methodAt,
-        byteArray = byteArray or nil
-    }
-    if (kind == "bind" or kind == "write")
-        and not args[1].narrowAt
-        and args[1].op == ""
-        and not args[1].left.infix
-        and take(c, "(")
-    then
-        if args[1].left.widenByte then
-            reject(c.source, args[1].left.at, "cannot call a converted byte")
-        end
-        result.callee = args[1].left
-        callArguments(c, result)
-    end
-
-    return result
-end
-
-local function sequence(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, depth: integer): boolean
-    local structured = false
-    while true do
-        local token = c.token
-        local kind = token.text
-        local decision = kind == "if" and not c.byteSpan and not c.pairResult and #actions == 0
-        if depth == 0 and (kind == "return" or decision and startsDecision(c)) then
-            break
-        end
-        if depth > 0 and (kind == "else" or kind == "elseif" or kind == "end") then
-            break
-        end
-        if kind == "return" and depth > 0 then
-            advance(c)
-            local first, second = returnValues(c)
-            local args: {Expression} = {}
-            if first.left.text ~= "nil" then
-                args[1] = first
-            end
-            actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args, second = second}
-            if c.token.text ~= "else" and c.token.text ~= "elseif" and c.token.text ~= "end" then
-                reject(c.source, c.token.at, "unreachable statement after return")
-            end
-            return true
-        end
-        if kind == "while" or kind == "if" then
-            -- An elseif opens a nested false arm but shares the final end.
-            local chain: {Region} = {}
-            repeat
-                local header = advance(c)
-                if depth + #chain >= 16 then
-                    reject(c.source, header.at, "control nesting exceeds 16")
-                end
-                local test = infix.guard(c)
-                expect(c, kind == "while" and "do" or "then")
-                local region: Region = {test = test, alternate = 0, finish = 0}
-                chain[#chain + 1] = region
-                actions[#actions + 1] = {kind = kind, key = header, fields = {}, args = {}, region = region}
-                sequence(c, layouts, inputs, actions, depth + #chain)
-                region.alternate = #actions + 1
-            until kind ~= "if" or c.token.text ~= "elseif"
-            if kind == "if" and take(c, "else") then
-                sequence(c, layouts, inputs, actions, depth + #chain)
-            end
-            for _, region in ipairs(chain) do
-                region.finish = #actions + 1
-            end
-            expect(c, "end")
-            structured = true
-        else
-            local a = action(c, layouts, inputs)
-            actions[#actions + 1] = a
-            structured = structured
-                or a.callee ~= nil
-                or a.scalar == true
-                or a.byteArray == true
-                or a.kind == "alias"
-                or a.kind == "assert"
-                or a.kind == "clear"
-                or a.kind == "push"
-                or structuredOperand(a.key)
-            for _, arg in ipairs(a.args) do
-                structured = structured
-                    or arg.narrowAt ~= nil
-                    or bitwise.classify(arg.op) ~= nil
-                    or structuredOperand(arg.left)
-                    or structuredOperand(arg.right)
-            end
-        end
-    end
-
-    return structured
-end
 
 const SCALAR_ACTIONS: {
     [string]: boolean
@@ -562,24 +127,34 @@ export function requireScalarGraph(d: Declaration): nil
         and not d.boolMask
         and not d.parameterTypes
         and not d.resultType
-    if d.pairResult and (#d.parameters < 1 or #d.parameters > 2 or d.parameterTypes or d.resultType) then
-        reject(d.source, d.first, "paired scalar results require one or two i64 parameters")
+    local arrayPair = d.pairResult and leadingArray
+    if d.pairResult
+        and not arrayPair
+        and (#d.parameters < 1 or #d.parameters > 2 or d.parameterTypes or d.resultType)
+    then
+        reject(
+            d.source,
+            d.first,
+            "expected one or two i64 parameters or a leading Array<i64> with two or three i64 parameters"
+        )
     end
     if d.arrayMask and not leadingArray
         or d.byteSpan
-        or d.recordWidths
+        or d.recordWidths and #d.parameters <= 2 and not d.boolMask
         or d.structInputs
         or d.textInput
         or d.textResult
-        or d.boolResult
+        or d.boolResult and not d.arrayMask
         or d.generic
         or d.suspended
-        or d.optionalResult
+        or d.optionalResult and not (d.recordWidths and #d.parameters == 5)
     then
         reject(d.source, d.first, "expected a synchronous scalar graph with i64 results")
     end
     for _, a in ipairs(d.actions) do
-        if not SCALAR_ACTIONS[a.kind] or a.span then
+        local arrayAction = (arrayPair or d.recordArrays) and (a.kind == "push" or a.kind == "clear")
+            or d.arrayResult and (a.kind == "list" or a.kind == "push" or a.kind == "clear" or a.kind == "alias")
+        if (not SCALAR_ACTIONS[a.kind] and not arrayAction) or a.span then
             reject(d.source, a.key.at, "expected a scalar statement in this graph")
         end
         if d.pairResult and a.kind == "return" and not a.args[1] then
@@ -617,7 +192,7 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
                 scalar(tokens.fromTerm(part))
             end
         end
-        if t.index or t.text:match("^[%a_][%w_]*") == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
+        if t.index or nametext.prefix(t.text) == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
             reject(text, t.at, "expected a scalar or the length of the borrowed span")
         end
     end
@@ -643,11 +218,62 @@ end
 -- The bootstrap inventory still needs the dependencies of modules
 -- whose declarations the replacement cannot yet parse.
 export function dependencies(text: string): {tokens.Import}
-    return tokens.readImports({source = text, next = 1, token = {text = "", at = 1}}, {})
+    return tokens.readImports(tokens.cursor(text), {})
+end
+
+export function recordArrayField(d: Declaration, t: tokens.Token): RecordField?
+    local fields = d.recordFields
+    local field = fields and fields[t.text]
+    if field and field.array and not t.index and not t.infix and not t.widenByte and not t.literal then
+        return field
+    end
+
+    return nil
+end
+
+export function wordWrapper(d: Declaration): boolean
+    return d.arrayResult == "i64"
+        and #d.parameters == 2
+        and (d.arrayMask == 1 or d.arrayMask == 3)
+        and not d.byteMask
+        and not d.byteSpan
+        and not d.span
+        and not d.boolMask
+        and not d.suspended
+        and not d.textInput
+        and not d.structInputs
+        and not d.recordWidths
+        and not d.parameterTypes
+end
+
+export function borrowedWordResult(d: Declaration, t: tokens.Token): boolean
+    return wordWrapper(d)
+        and not t.index
+        and not t.infix
+        and not t.widenByte
+        and not t.literal
+        and (t.text == d.parameters[1] or d.arrayMask == 3 and t.text == d.parameters[2])
+end
+
+export function markAliasResult(d: Declaration): nil
+    if not wordWrapper(d) then
+        return
+    end
+    for _, step in ipairs(d.body) do
+        if step.op == "return" and borrowedWordResult(d, step.left) then
+            d.aliasResult = true
+        end
+    end
+    for _, action in ipairs(d.actions) do
+        local result = action.args[1]
+        if action.kind == "return" and result and result.op == "" and borrowedWordResult(d, result.left) then
+            d.aliasResult = true
+        end
+    end
 end
 
 export function parseModule(text: string): Module
-    local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
+    local c: Cursor = tokens.cursor(text)
     local known: {[string]: boolean} = {}
     local layouts: Layouts = {}
     local ordered: {typesyntax.Layout} = {}
@@ -750,22 +376,52 @@ export function parseModule(text: string): Module
         local parameterTypes: {[integer]: tokens.Token}? = nil
         local arrayMask: integer, byteMask: integer, boolMask: integer = 0, 0, 0
         local textInput: string? = nil
+        local borrowedMap: tokens.Token? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
-        repeat
+        while c.token.text ~= ")" do
             local param = name(c)
-            if #params == 4 or seen[param.text] then
-                reject(text, param.at, "expected at most four distinct parameters")
+            if seen[param.text] then
+                reject(text, param.at, "expected distinct parameters")
+            end
+            if borrowedMap and #params >= 2 then
+                reject(text, param.at, "expected at most one i64 parameter after a HashMap")
+            end
+            if #params == 5 then
+                reject(text, param.at, "expected at most five parameters")
+            end
+            if #params == 4 then
+                local types = parameterTypes
+                if not types
+                    or not (types[1] or types[2])
+                    or byteSpan
+                    or textInput
+                    or arrayMask ~= 0
+                    or boolMask ~= 0
+                then
+                    reject(text, param.at, "a fifth parameter requires a leading borrowed record")
+                end
             end
             seen[param.text] = true
             params[#params + 1] = param.text
             expect(c, ":")
-            if generic then
+            if borrowedMap then
+                expect(c, "i64")
+            elseif generic then
                 expect(c, "Span")
                 expect(c, "<")
                 expect(c, generic)
                 expect(c, ">")
                 break
+            elseif take(c, "HashMap") then
+                if #params ~= 1 then
+                    reject(text, param.at, "HashMap must be the first parameter")
+                end
+                tokens.wordMapType(c)
+                borrowedMap = param
+                arrayMask = 1
+            elseif c.token.text == "Map" then
+                reject(text, c.token.at, "borrowed word maps require concrete HashMap<i64, i64>")
             elseif take(c, "Span") then
                 if #params ~= 1 then
                     reject(text, param.at, "Span<u8> must be the first parameter")
@@ -775,6 +431,9 @@ export function parseModule(text: string): Module
                 expect(c, ">")
                 byteSpan = param.text
             elseif take(c, "string") then
+                if #params ~= 1 then
+                    reject(text, param.at, "expected a single string parameter first")
+                end
                 textInput = param.text
             elseif take(c, "boolean") then
                 boolMask = boolMask | (1 << (#params - 1))
@@ -788,7 +447,13 @@ export function parseModule(text: string): Module
                 parameterTypes = parameterTypes or {}
                 parameterTypes[#params] = typesyntax.namedType(c)
             end
-        until not take(c, ",")
+            if not take(c, ",") then
+                break
+            end
+            if c.token.text == ")" then
+                reject(text, c.token.at, "expected a parameter")
+            end
+        end
         expect(c, ")")
         local suspended = not generic and take(c, "yields")
         if suspended then
@@ -802,27 +467,44 @@ export function parseModule(text: string): Module
             expect(c, ")")
         end
         expect(c, ":")
-        local optionalPair = tokens.resultPair(c)
+        local optionalPair, bytesPair = tokens.resultPair(c)
         local pairResult = optionalPair ~= nil
         local booleanResult = not pairResult and take(c, "boolean")
+        local namedPredicate = booleanResult and parameterTypes ~= nil and arrayMask == 0
+        local arrayPredicate = booleanResult
+            and (byteSpan ~= nil or arrayMask ~= 0 or namedPredicate and c.token.text ~= "return")
+        if arrayPredicate and (suspended or generic or boolMask ~= 0 or c.token.text == "?") then
+            reject(text, fn.at, "expected a synchronous array predicate returning boolean")
+        end
         local textResult = not pairResult and not booleanResult and take(c, "string")
         local resultType: tokens.Token? = nil
+        local arrayResult: string? = bytesPair and "bytes" or nil
         if not pairResult and not booleanResult and not textResult and not take(c, "i64") then
-            resultType = typesyntax.namedType(c)
+            if c.token.text == "Array" then
+                arrayResult = tokens.arrayType(c) and "u8" or "i64"
+            elseif take(c, "bytes") then
+                arrayResult = "bytes"
+            else
+                resultType = typesyntax.namedType(c)
+            end
         end
         local optionalResult = optionalPair or not pairResult and not booleanResult and take(c, "?")
+        if #params == 0 and not arrayResult and not resultType then
+            reject(text, fn.at, "nullary functions require an owned Array result")
+        end
+        if arrayResult and (optionalResult and not bytesPair or generic or suspended or textInput or boolMask ~= 0) then
+            reject(text, fn.at, "expected a synchronous owned Array result")
+        end
         if byteSpan then
             -- With a destination, the only further parameter can be i64.
             local destination = #params >= 2 and arrayMask == 2 and byteMask == 2
             if #params > 3
-                or arrayMask ~= 0 and not destination
+                or not parameterTypes and arrayMask ~= 0 and not destination
                 or boolMask ~= 0
                 or textInput
-                or parameterTypes
                 or suspended
-                or booleanResult
+                or booleanResult and #params ~= 1
                 or textResult
-                or resultType
             then
                 reject(
                     text,
@@ -832,8 +514,22 @@ export function parseModule(text: string): Module
             end
             arrayMask = arrayMask | 1
         end
-        if textInput and (#params ~= 1 or booleanResult) or textResult and not textInput then
-            reject(text, fn.at, "expected a single string parameter and an i64 or string result")
+        local slice = textInput and textResult and textslice.starts(c)
+        if slice then
+            if suspended or generic or parameterTypes or boolMask ~= 0 or arrayMask ~= 0 or #params > 3 then
+                reject(text, fn.at, "expected a string and up to two i64 parameters")
+            end
+            c.textSlice = true
+            byteSpan, arrayMask = textInput, 1
+            textInput, textResult = nil, false
+        end
+        if textInput and #params ~= 1 or textResult and not textInput then
+            reject(text, fn.at, "expected a single string parameter and an i64, boolean or string result")
+        end
+        if borrowedMap
+            and (suspended or pairResult or optionalResult or booleanResult or textResult or arrayResult or resultType)
+        then
+            reject(text, fn.at, "borrowed word maps require a synchronous i64 result")
         end
         local booleanGuards = boolMask ~= 0 and not booleanResult
         local body: {tokens.Statement} = {}
@@ -841,8 +537,20 @@ export function parseModule(text: string): Module
         local structured = false
         local wide = #params > 2 and not byteSpan
         c.byteSpan, c.pairResult = byteSpan, pairResult or nil
+        c.forwardBytes = bytesPair and optionalResult or nil
+        local wordBody = #params == 2
+            and not byteSpan
+            and byteMask == 0
+            and boolMask == 0
+            and (arrayMask == 1 or arrayMask == 3 or parameterTypes and parameterTypes[1] ~= nil)
+            and (arrayResult == "i64" or resultType ~= nil)
+        c.forwardWords = wordBody or nil
+        c.structReturn = resultType ~= nil or nil
+        -- Named parameters can bind to records with concrete map fields.
+        c.localMaps = (borrowedMap ~= nil or parameterTypes ~= nil) or nil
         if booleanGuards then
-            if pairResult or optionalResult or textResult or resultType or parameterTypes then
+            local managed = resultType and #params == 2 and boolMask == 2 and parameterTypes and parameterTypes[1]
+            if pairResult or optionalResult or textResult or resultType and not managed then
                 reject(text, fn.at, "boolean guards require i64 and boolean inputs and an i64 result")
             end
             local booleans: {[string]: boolean} = {}
@@ -853,19 +561,72 @@ export function parseModule(text: string): Module
             end
             c.booleans = booleans
         end
-        if booleanResult then
-            body = predicates.parse(c, params, boolMask)
+        local arrayPredicateLiteral: tokens.Token? = nil
+        local digest = false
+        if booleanResult and not arrayPredicate then
+            if namedPredicate and c.token.text == "return" then
+                local look = tokens.lookahead(c)
+                advance(look)
+                if look.token.text == "true" or look.token.text == "false" then
+                    local literal = predicates.literal(look)
+                    if look.token.text == "end" then
+                        arrayPredicateLiteral = literal
+                    end
+                end
+            end
+            if textInput and c.token.text == "if" then
+                infix.statement(c, body, 1, textInput, false, nil, true)
+            else
+                body = predicates.parse(c, params, boolMask, textInput)
+            end
         else
             if not textInput then
-                structured = sequence(c, layouts, inputs, actions, 0)
+                structured = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
             end
-            statement(c, body, 1, textInput, textResult)
+            if slice then
+                body[1] = textslice.result(c, params[1])
+                c.textSlice = nil
+            elseif not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end" then
+                local hash = byteSpan
+                    and #params == 1
+                    and arrayResult == "bytes"
+                    and not pairResult
+                    and infix.digest(c, byteSpan)
+                if hash then
+                    if #actions ~= 0 or known.bytes or params[1] == "bytes" then
+                        reject(text, hash.left.at, "expected the standard bytes digest as the sole return")
+                    end
+                    body[1], digest = hash, true
+                else
+                    infix.statement(c, body, 1, textInput, textResult, nil, arrayPredicate)
+                end
+            end
         end
-        c.byteSpan, c.pairResult, c.booleans = nil, nil, nil
-        if byteMask ~= 0 then
+        c.byteSpan, c.pairResult, c.booleans, c.textSlice = nil, nil, nil, nil
+        local maps = borrowedMap ~= nil
+        if c.localMaps and not maps then
+            for _, action in ipairs(actions) do
+                if action.kind == "localMap" then
+                    maps = true
+                    break
+                end
+            end
+        end
+        c.forwardBytes, c.forwardWords, c.structReturn, c.localMaps = nil, nil, nil, nil
+        if maps then
+            if suspended or generic or pairResult or optionalResult or booleanResult or textResult or arrayResult then
+                reject(text, fn.at, "local word maps require a synchronous i64 result")
+            end
+            localmaps.lower(text, params, actions, body, borrowedMap, nil)
+            structured = true
+        end
+        if byteMask ~= 0 or arrayPredicate or borrowedMap then
             for _, a in ipairs(actions) do
                 if a.kind == "yield" then
-                    reject(text, a.key.at, "Array<u8> parameters require a synchronous function")
+                    local message = borrowedMap and "borrowed word maps require a synchronous function"
+                        or arrayPredicate and "array predicates must be synchronous"
+                        or "Array<u8> parameters require a synchronous function"
+                    reject(text, a.key.at, message)
                 end
             end
         end
@@ -884,12 +645,53 @@ export function parseModule(text: string): Module
             checkSpan(text, params[1], actions, body)
             structured = true
         end
+        local optionalBytes = bytesPair and optionalResult
+        if optionalBytes then
+            if not byteSpan or #params ~= 2 or arrayMask ~= 1 or parameterTypes then
+                reject(text, fn.at, "expected (Span<u8>, i64) for an optional bytes result")
+            end
+        elseif arrayResult == "bytes" and not digest then
+            if byteSpan then
+                if bytesPair or #params ~= 2 or arrayMask ~= 1 or parameterTypes then
+                    reject(text, fn.at, "expected (Span<u8>, i64) for a bytes result from span input")
+                end
+            elseif #params ~= 1 and (#params ~= 2 or bytesPair or arrayMask ~= 0) then
+                reject(text, fn.at, "expected one or two i64 parameters or one array for a bytes result")
+            end
+        end
+        if bytesPair then
+            if not optionalBytes and (#body ~= 1 or not body[1].second)
+                or optionalBytes and #body > 0 and (#body ~= 1 or not body[1].second and body[1].op ~= "forwardBytes")
+            then
+                reject(text, fn.at, "expected a single final return of bytes and i64")
+            end
+            for _, a in ipairs(actions) do
+                if a.kind == "return" and not optionalBytes then
+                    reject(text, a.key.at, "expected a single final return of bytes and i64")
+                end
+            end
+        elseif arrayResult == "bytes" and not digest then
+            local call = body[1]
+            if #body ~= 1
+                or call.op ~= "call"
+                or call.left.text ~= "bytes"
+                or #call.arguments ~= 1
+                or params[1] == "bytes"
+                or params[2] == "bytes"
+                or known.bytes
+            then
+                reject(text, fn.at, "expected a final bytes conversion of an Array<u8> buffer")
+            end
+            call.op = "publish"
+        end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured
             or booleanGuards
+            or arrayPredicate
             or byteSpan ~= nil
             or byteMask ~= 0
             or pairResult
+            or arrayResult ~= nil
             or arrayMask ~= 0 and not forwarding
             or wide and (#actions > 0 or suspended)
         if structured or noraise or #actions > 0 then
@@ -899,7 +701,7 @@ export function parseModule(text: string): Module
                 end
             end
         end
-        if #actions > 0 and #body ~= 1 then
+        if #actions > 0 and #body ~= 1 and not ((optionalBytes or wordBody) and #body == 0) then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
         local last = c.token.at + 2
@@ -915,12 +717,19 @@ export function parseModule(text: string): Module
             textResult = textResult or nil,
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
+            arrayResult = slice and "bytes" or arrayResult,
+            textSlice = slice or nil,
+            digest = digest or nil,
+            localMaps = maps or nil,
+            wordMapMask = borrowedMap and 1 or nil,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
             resultType = resultType,
             suspended = suspended or nil,
             boolMask = boolMask ~= 0 and boolMask or nil,
             boolResult = booleanResult or nil,
+            arrayPredicateLiteral = arrayPredicateLiteral,
+            arrayPredicateBody = arrayPredicate or nil,
             arrayMask = arrayMask ~= 0 and arrayMask or nil,
             byteMask = byteMask ~= 0 and byteMask or nil,
             body = body,
@@ -933,14 +742,18 @@ export function parseModule(text: string): Module
             first = first
         }
         local d = result[#result]
-        if booleanGuards or pairResult and not byteSpan or wide and d.structured then
-            requireScalarGraph(d)
-        elseif wide or booleanResult or textInput or optionalResult and not byteSpan then
-            requireDecision(d)
+        markAliasResult(d)
+        -- Named types can select a structured ABI after binding.
+        if not parameterTypes and not resultType then
+            if booleanGuards or pairResult and not byteSpan and not bytesPair or wide and d.structured then
+                requireScalarGraph(d)
+            elseif wide or booleanResult and not arrayPredicate or textInput or optionalResult and not byteSpan then
+                requireDecision(d)
+            end
         end
     end
 
-    return {imports = imports, constants = constants, functions = result, layouts = ordered}
+    return {arena = c.arena, imports = imports, constants = constants, functions = result, layouts = ordered}
 end
 
 export function parse(text: string): {Declaration}
@@ -963,7 +776,10 @@ export function parse(text: string): {Declaration}
     end
 
     for _, d in ipairs(unit.functions) do
-        if d.body[1].op == "lookup" then
+        if d.localMaps then
+            reject(text, d.first, "use the module resolver for local maps")
+        end
+        if d.body[1] and d.body[1].op == "lookup" then
             reject(text, d.body[1].left.at, "use the module resolver for constant maps")
         end
         if d.textResult then
@@ -977,6 +793,10 @@ export function parse(text: string): {Declaration}
             reject(text, d.first, "use the module resolver for named signature types")
         end
         for _, step in ipairs(d.actions) do
+            local annotation = step.arrayType
+            if annotation then
+                reject(text, annotation.at, "use the module resolver for named array annotations")
+            end
             if step.kind == "constructor" then
                 reject(text, step.key.at, "use the module resolver for qualified constructors")
             end

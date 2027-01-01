@@ -32,7 +32,9 @@ Pass it directly to `table.Array.alloc` for host storage and as
 `Type<boolean>` to `context:buffer` for resident storage.
 
 ```nupp:fragment
-local kernels = require("kernels")
+import io.gpu.device
+import kernels
+
 local array = table.Array
 local context = device.open()
 local input = context:buffer(array.uint32, 1024)

@@ -2,7 +2,8 @@
 -- The fourth is nonzero only when dropping a suspended task. A terminal
 -- call returns its result again without re-entering the cleanup path.
 import compiler.edit.armfields
-import compiler.edit.binary
+import compiler.edit.seedpad
+import compiler.edit.packedfields
 import compiler.edit.cleanup
 import compiler.edit.capacity
 import compiler.edit.arithmetic
@@ -11,7 +12,7 @@ import compiler.edit.native
 import compiler.edit.rows
 import compiler.edit.task
 
-const word = binary.word
+const word = packedfields.word
 const byte = string.char
 -- Result metadata, failure site and optional payload presence.
 export const PRESENCE: integer = 5
@@ -19,6 +20,8 @@ const HEADER = 6
 -- Synchronous pair functions never suspend. Their second result can
 -- reuse the first saved-value slot without growing the caller's frame.
 export const SECOND: integer = HEADER
+-- Only a synchronous array return publishes this four-word descriptor.
+export const ARRAY_RESULT: integer = HEADER + 1
 export const BYTES: integer = 8 * (HEADER + flow.MAX_VALUES + flow.MAX_FIELDS)
 local type Patch = {
     at: integer,
@@ -162,7 +165,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
         local label = edge(i, task.OVERFLOW)
         if arm and op.kind == arithmetic.MUL then
             -- smulh x9,x0,x1; mul x0,x0,x1; cmp x9,x0,asr #63
-            put(binary.words({0x9b417c09, 0x9b017c00, 0xeb80fd3f}))
+            put(packedfields.words({0x9b417c09, 0x9b017c00, 0xeb80fd3f}))
             jump(label, 1, 0x85)
         else
             if op.kind == arithmetic.ADD then
@@ -273,7 +276,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
     if descriptors then
         code ..= table.concat(descriptors.data)
         if arm then
-            code = binary.pad(code, ((#code + 3) // 4) * 4)
+            code = seedpad.pad(code, ((#code + 3) // 4) * 4)
         end
     end
     for _, p in ipairs(patches) do

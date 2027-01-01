@@ -1,0 +1,174 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.modules
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "maplocals"
+export const LOOKUP = ROOT .. ".lookup"
+export const GROW = ROOT .. ".grow"
+const DEFAULT = ROOT .. ".defaulted"
+const RUNTIME = "compiler.edit.wordmap"
+
+export const PROGRAM = [[export function lookup(key: i64, populate: i64): i64
+    local m: HashMap<i64, i64> = {}
+    if populate > 0 then
+        m[4] = 41
+        m[4] = 0
+    end
+    local v = m[key]
+    if v == nil then
+        return 123
+    end
+    return v
+end
+
+export function grow(count: i64, query: i64): i64
+    local m: Map<i64, i64> = {}
+    local i = 0
+    while i < count do
+        local key = i * 4
+        m[key] = i - 13
+        i += 1
+    end
+    assert(query >= 0)
+    local v = m[query]
+    if v == nil then
+        return -1
+    end
+    return v + 100
+end
+
+export function defaulted(key: i64, fallback: i64): i64
+    local m: Map<i64, i64> = {}
+    m[4] = 0
+    m[5] = 21
+    local v = m[key]
+    if v == nil then
+        v = fallback
+    end
+    local before = v
+    v = v + 1
+    return before + v
+end]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(RUNTIME)
+    files[ROOT] = PROGRAM
+
+    return files
+end
+
+export function edited(): string
+    local text, count = PROGRAM:gsub("return 123", "return 125")
+    assert(count == 1)
+    return text
+end
+
+export function failureSite(): integer
+    local start = assert(PROGRAM:find("export function grow", 1, true))
+    return assert(PROGRAM:find("assert(query", start, true)) - start + 1
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function dependencies(): nil
+    local bare = "export function read(k: i64): i64 return k end"
+    local keyed = [[export function read(k: i64): i64
+        local m: Map<i64, i64> = {}
+        local v = m[k]
+        if v == nil then return 91 end
+        return v
+    end]]
+    local files = sources()
+    files[ROOT] = bare
+    local work = workspace.open(ROOT, "arm64", 1)
+    local before = assert(workspace.refresh(work, files))
+    assert(#before.entries == 1)
+    local after = assert(workspace.edit(work, ROOT, keyed))
+    assert(#after.entries > 1)
+    for _, runtime in ipairs({
+        "export function missing(k: i64): i64 return k end",
+        "export function find(k: i64): i64 return k end",
+        "import maplocals\nexport function find(k: i64): i64 return k end"
+    }) do
+        assert(not pcall(workspace.edit, work, RUNTIME, runtime))
+        assert(work.current == after)
+    end
+    local restored = assert(workspace.edit(work, ROOT, bare))
+    assert(#restored.entries == 1 and restored.entries[1].key == before.entries[1].key)
+    workspace.close(work)
+    assert(not pcall(modules.resolve, ROOT, {[ROOT] = keyed}))
+end
+
+export function adoption(): nil
+    dependencies()
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, files))
+    local plans = mapgraphs.resolve(ROOT, files, original)
+    local lookup, grow = assert(plans[LOOKUP]), assert(plans[GROW])
+
+    local function check(graph: control.Graph, x: integer, y: integer, expected: integer): nil
+        local value, site = evaluator.evaluate(graph, x, y, unreachable, nil, plans)
+        assert(value == expected and site == 0)
+    end
+
+    check(lookup, 4, 1, 0)
+    check(lookup, 5, 1, 123)
+    check(lookup, 4, 0, 123)
+    check(lookup, math.maxinteger, 1, 123)
+    local defaulted = assert(plans[DEFAULT])
+    check(defaulted, 4, 12, 1)
+    check(defaulted, 5, 12, 43)
+    check(defaulted, 6, 12, 25)
+    for _, count in ipairs({0, 2, 5, 13}) do
+        local expected = count > 0 and 87 or -1
+        check(grow, count, 0, expected)
+        check(grow, count, count * 4, -1)
+        if count > 0 then
+            check(grow, count, (count - 1) * 4, count + 86)
+        end
+    end
+    local _, site = evaluator.evaluate(grow, 13, -1, unreachable, nil, plans)
+    assert(site == failureSite())
+
+    local changed = assert(workspace.edit(work, ROOT, edited()))
+    assert(#changed.selected == 1 and changed.selected[1] == LOOKUP)
+    local amended = sources()
+    amended[ROOT] = edited()
+    local patched = mapgraphs.resolve(ROOT, amended, changed)
+    local value, failure = evaluator.evaluate(assert(patched[LOOKUP]), 5, 1, unreachable, nil, patched)
+    assert(value == 125 and failure == 0)
+    local restored = assert(workspace.edit(work, ROOT, PROGRAM))
+    for i, entry in ipairs(restored.entries) do
+        assert(entry.key == original.entries[i].key)
+    end
+
+    for _, body in ipairs({
+        "local v = m[key] return v",
+        "local v = m[key] if v == nil then return v + 1 end return v",
+        "local v = m[key] if v == nil then v = 1 + (v * 2) end return v",
+        "local v = m[key] if v == nil then v += 1 end return v",
+        "local v = m[key] if v == nil then local v = 0 end return v",
+        "local v = m[key] if v == nil then key = 0 end return v",
+        "local v = m[key] if v == nil then v = 0 else v = 1 end return v",
+        "local v = m[key] if v ~= nil then return v end return 0",
+        "local v = m[key] local other = 1 if v == nil then return other end return v",
+        "m[\"bad\"] = 1 return 0",
+        "m[key] = nil return 0",
+        "m:push(1) return 0",
+        "m:clear() return 0",
+        "return #m",
+        "return m",
+        "local copy = m return 0"
+    }) do
+        local bad = "export function bad(key: i64): i64 local m: Map<i64, i64> = {} " .. body .. " end"
+        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert(work.current == restored)
+    end
+    workspace.close(work)
+end

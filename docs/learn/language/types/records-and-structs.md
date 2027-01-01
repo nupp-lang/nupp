@@ -312,10 +312,6 @@ written the same way.
 A function is added to its type where it is written, as any statement runs, so
 its body can use the local functions above it.
 
-`nupp migrate --methods FILE...` moves the functions in a file's blocks out of
-them. It keeps comments and annotations, and lists each function it can't move
-with its reason.
-
 ### Recursive and nested declarations
 
 Inside its own body a declaration answers to its simple name:

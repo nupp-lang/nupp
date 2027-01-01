@@ -1,6 +1,7 @@
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.sourcegraph
 import compiler.edit.utf8scan
@@ -9,12 +10,12 @@ import compiler.edit.textliteral
 import tests.compiler.ir.boundscheck
 
 local function accepts(literal: string, expected: string): nil
-    local value, nextAt = textliteral.scan("prefix " .. literal .. ";", 8)
-    assert(value == expected and nextAt == #literal + 8)
+    local value, nextAt = textliteral.scan("prefix " .. literal .. ";", 7)
+    assert(value == expected and nextAt == #literal + 7)
 end
 
 local function rejects(literal: string, offset: integer): nil
-    local value, at = textliteral.scan(literal, 1)
+    local value, at = textliteral.scan(literal, 0)
     assert(value == nil and at == offset, tostring(at))
 end
 
@@ -34,26 +35,26 @@ export function scan(): nil
     accepts("\"\\\r\n\\\n\r\"", "\n\n")
     accepts("\"a\\z \r\n\t\vb\"", "ab")
 
-    rejects("'x'", 1)
-    rejects("\"abc", 5)
-    rejects("\"a\nb\"", 3)
-    rejects([["\q"]], 3)
-    rejects([["\x1g"]], 5)
-    rejects([["\x"]], 4)
-    rejects([["\256"]], 5)
-    rejects([["\u{}"]], 5)
-    rejects([["\u{110000}"]], 10)
-    rejects([["\u{D800}"]], 9)
-    rejects([["x\xC0\xAF"]], 3)
-    rejects([["x\xED\xA0\x80"]], 3)
-    rejects([["x\xF4\x90\x80\x80"]], 3)
-    rejects([["x\xC3"]], 3)
+    rejects("'x'", 0)
+    rejects("\"abc", 4)
+    rejects("\"a\nb\"", 2)
+    rejects([["\q"]], 2)
+    rejects([["\x1g"]], 4)
+    rejects([["\x"]], 3)
+    rejects([["\256"]], 4)
+    rejects([["\u{}"]], 4)
+    rejects([["\u{110000}"]], 9)
+    rejects([["\u{D800}"]], 8)
+    rejects([["x\xC0\xAF"]], 2)
+    rejects([["x\xED\xA0\x80"]], 2)
+    rejects([["x\xF4\x90\x80\x80"]], 2)
+    rejects([["x\xC3"]], 2)
     local prefix = [["ab\u{1F30D}\z  \065]]
-    rejects(prefix .. [[\xC3\q"]], #prefix + 1)
-    rejects(prefix .. string.char(192) .. [["]], #prefix + 1)
-    rejects(prefix .. [[\xC3"]], #prefix + 1)
-    rejects("\"x" .. string.char(0x80) .. "\"", 3)
-    rejects("\"x" .. string.char(0xc3) .. "\\q\"", 3)
+    rejects(prefix .. [[\xC3\q"]], #prefix)
+    rejects(prefix .. string.char(192) .. [["]], #prefix)
+    rejects(prefix .. [[\xC3"]], #prefix)
+    rejects("\"x" .. string.char(0x80) .. "\"", 2)
+    rejects("\"x" .. string.char(0xc3) .. "\\q\"", 2)
 end
 
 export function bindings(): nil
@@ -105,7 +106,7 @@ export function validation(): nil
             data[i] = assert(input:byte(i))
         end
         for _, g in ipairs({graph, reduced}) do
-            local value, site = control.evaluate(g, 0, 0, unreachable, {data})
+            local value, site = evaluator.evaluate(g, 0, 0, unreachable, {data})
             assert(site == 0 and value == offset, label .. " offset " .. tostring(value) .. " site " .. tostring(site))
         end
     end

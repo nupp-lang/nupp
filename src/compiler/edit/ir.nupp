@@ -1,6 +1,7 @@
 -- Portable IR v1. Values and blocks are dense, zero-based on the wire.
 -- The wire subset uses parameters and local definitions. The join and
 -- back-edge verifier in control checks uses of dominating definitions.
+import compiler.edit.digitspan
 import compiler.edit.source
 import compiler.edit.tokens
 import compiler.edit.utf8scan
@@ -67,7 +68,7 @@ local function value(text: string, d: source.Declaration, b: Body, t: tokens.Tok
             return i - 1
         end
     end
-    if not t.text:match("^%-?%d+$") then
+    if digitspan.decimal(t.text, 0) < 0 then
         tokens.reject(text, t.at, "unknown integer " .. t.text)
     end
     local n = source.integerValue(text, t)
@@ -141,7 +142,7 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
     if arity < 1 or arity > 4 or mask >> arity ~= 0 or (mask ~= 0 and not d.boolResult) then
         tokens.reject(text, d.first, "unsupported decision signature")
     end
-    if d.textInput and (arity ~= 1 or mask ~= 0 or d.boolResult or d.arrayMask or d.structInputs) then
+    if d.textInput and (arity ~= 1 or mask ~= 0 or d.arrayMask or d.structInputs or d.boolResult and d.textResult) then
         tokens.reject(text, d.first, "expected a string decision signature")
     end
     if d.textResult and not d.textInput then
@@ -323,7 +324,7 @@ export function verify(b: Body, known: Signatures): nil
         end
     end
     assert(not predicate or result == BOOL)
-    assert(not stringLeaf or result == I64 or result == TEXT)
+    assert(not stringLeaf or result == I64 or result == TEXT or result == BOOL)
     assert(#b.blocks > 0 and nextOp == #b.operations and nextValue == #b.types and edge == #b.edges)
 end
 

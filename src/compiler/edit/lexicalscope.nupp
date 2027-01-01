@@ -1,0 +1,51 @@
+-- Local names carried across structured source regions.
+import compiler.edit.nameguards
+import compiler.edit.nametext
+import compiler.edit.tokens
+
+export type Scope = {
+    order: {string},
+    values: {[string]: integer},
+    arrays: {[string]: integer},
+    presences: {[string]: integer},
+    structs: {[string]: {[string]: integer}}
+}
+
+export function empty(): Scope
+    return {order = {}, values = {}, arrays = {}, presences = {}, structs = {}}
+end
+
+export function fork(scope: Scope): Scope
+    return {
+        order = table.clone(scope.order),
+        values = table.clone(scope.values),
+        arrays = table.clone(scope.arrays),
+        presences = table.clone(scope.presences),
+        structs = table.clone(scope.structs)
+    }
+end
+
+export function contains(s: Scope, name: string): boolean
+    return s.values[name] ~= nil or s.arrays[name] ~= nil or s.presences[name] ~= nil or s.structs[name] ~= nil
+end
+
+export function projection(s: Scope, text: string, t: tokens.Token): integer?
+    local root = nametext.prefix(t.text)
+    if not root or t.text:sub(#root + 1, #root + 1) ~= "." then
+        return nil
+    end
+    local fields = s.structs[root]
+    if not fields then
+        return nil
+    end
+    local member = t.text:sub(#root + 2)
+    if not nameguards.identifier(member) then
+        return nil
+    end
+    local value = fields[member]
+    if value == nil then
+        tokens.reject(text, t.at, "unknown struct field " .. t.text)
+    end
+
+    return value
+end

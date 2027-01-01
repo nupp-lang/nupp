@@ -1,0 +1,7 @@
+-- The index owns both collections and borrows its shared budget.
+import compiler.edit.interning
+import compiler.edit.workbudget
+
+export function new(budget: workbudget.Budget, collide: boolean): interning.Index
+    return {buckets = {}, cells = {}, count = 0, collide = collide, budget = budget}
+end

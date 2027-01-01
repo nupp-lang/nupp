@@ -3,6 +3,7 @@ import nupp.digest.internal.contracts
 import nupp.digest.internal.checksumprovider
 import bytes.span
 import bytes.span.{Span}
+import nupp.internal.loading
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.checksum"
 
@@ -120,7 +121,7 @@ local function initialize(providerName: string): nil
     if initialized then
         return
     end
-    local selected = require(providerName) as checksumprovider.Provider
+    local selected = loading.image(providerName) as checksumprovider.Provider
     validate(selected)
     for name, implementation in pairs(selected.algorithms) do
         available[name] = ChecksumFormat(name = name, width = implementation.width, _implementation = implementation)

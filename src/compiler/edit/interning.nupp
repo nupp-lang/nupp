@@ -1,0 +1,60 @@
+-- A bucket stores the one-based ordinal of its first entry. Each triple
+-- is an exact key, a sparse node ID and the next ordinal (zero ends the
+-- chain). Append in insertion order so the same lookups spend the same
+-- budget even on deliberate collisions.
+import compiler.edit.nodekey
+import compiler.edit.workbudget
+
+export type Index = {
+    buckets: {[integer]: integer},
+    cells: {integer},
+    count: integer,
+    collide: boolean,
+    budget: workbudget.Budget
+}
+
+-- Exhaustion is signaled by the budget. Zero is a valid node ID.
+export function intern(index: Index, tag: integer, x: integer, y: integer, id: integer): integer
+    local buckets = index.buckets
+    local cells = index.cells
+    local left = workbudget.consume(index.budget)
+    if left < 0 then
+        return 0
+    end
+    local key = nodekey.triple(tag, x, y)
+    local hash = nodekey.bucket(tag, x, y, index.collide)
+    local pending = buckets[hash]
+    if pending == nil then
+        pending = 0
+    end
+    local cursor: integer = pending
+    local tail: integer = -1
+    while cursor > 0 do
+        if left <= 0 then
+            index.budget.left = -1
+            return 0
+        end
+        left -= 1
+        local at = (cursor - 1) * 3
+        if cells[at + 1] == key then
+            index.budget.left = left
+            local value = at + 1
+            return cells[value + 1]
+        end
+        tail = at + 2
+        cursor = cells[tail + 1]
+    end
+    index.budget.left = left
+    local ordinal = index.count + 1
+    cells[#cells + 1] = key
+    cells[#cells + 1] = id
+    cells[#cells + 1] = 0
+    if tail < 0 then
+        buckets[hash] = ordinal
+    else
+        cells[tail + 1] = ordinal
+    end
+    index.count = ordinal
+
+    return id
+end

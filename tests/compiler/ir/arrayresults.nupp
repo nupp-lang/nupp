@@ -1,0 +1,87 @@
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "arrayresults"
+export const PROGRAM = [[export function bytes(count: i64, keep: i64): Array<u8>
+    local output: Array<u8> = {}
+    if count > 0 then
+        output:push(255)
+    end
+    local i = 1
+    while i < count do
+        output:push(u8(i & 255))
+        i += 1
+    end
+    assert(keep >= 0)
+    return output
+end
+
+export function words(count: i64, keep: i64): Array<i64>
+    local output: Array<i64> = {}
+    if count > 0 then
+        output:push(-4294967297)
+    end
+    local i = 1
+    while i < count do
+        output:push(i)
+        i += 1
+    end
+    assert(keep >= 0)
+    return output
+end
+
+export function scalar(x: i64): i64
+    return x
+end]]
+
+export function assertionSite(name: string): integer
+    local start = assert(PROGRAM:find("export function " .. name, 1, true))
+    return assert(PROGRAM:find("assert(keep", start, true)) - start + 1
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+export function adoption(): nil
+    local sources: modules.Sources = {arrayresults = PROGRAM}
+    local work = workspace.open(ROOT, "arm64", 1)
+    local baseline = assert(workspace.refresh(work, sources))
+    local declarations = modules.resolve(ROOT, sources)
+    for _, d in ipairs(declarations) do
+        if d.name ~= ROOT .. ".scalar" then
+            local graph = sourcegraph.lower(d)
+            control.verify(graph, {})
+            local bytes = d.name == ROOT .. ".bytes"
+            local first: integer = bytes and 255 or -4294967297
+            for _, count in ipairs({0, 1, 300}) do
+                local output, site = evaluator.evaluateArray(graph, count, 0, unreachable)
+                assert(site == 0 and #output == count)
+                if count > 0 then
+                    assert(output[1] == first)
+                    for i = 2, count do
+                        assert(output[i] == (bytes and ((i - 1) & 255) or i - 1))
+                    end
+                end
+            end
+            local output, site = evaluator.evaluateArray(graph, 300, -1, unreachable)
+            assert(#output == 0 and site == assertionSite(bytes and "bytes" or "words"))
+            assert(not pcall(evaluator.evaluate, graph, 1, 0, unreachable))
+        end
+    end
+
+    for _, bad in ipairs({
+        "export function bad(xs: Array<u8>): Array<u8> return xs end",
+        "export function bad(x: i64): Array<u8> local xs: Array<i64> = {} return xs end",
+        "export function bad(x: i64): Array<i64> local xs: Array<i64> = {} return x end",
+        "export function bad(x: i64): Array<i64> local xs: Array<i64> = {x} return xs end",
+        "export function bad(x: i64): Array<i64> local xs: Array<i64> = {} if x > 0 then return xs end return 0 end"
+    }) do
+        assert(not pcall(workspace.edit, work, ROOT, bad), bad)
+        assert(work.current == baseline)
+    end
+    workspace.close(work)
+end

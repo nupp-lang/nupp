@@ -16,7 +16,8 @@ end
 ```
 
 ```nupp:fragment
-const jobs = require("jobs")
+import jobs
+
 const tasks = coroutine
 
 export function hashes(left: string, right: string): (string, string)
@@ -36,16 +37,15 @@ scheduler. There is no worker declaration or parallel version of the function.
 Use a [binary target](../../projects/build.md#native-facilities) with the
 Nupp runtime. Each worker runs in its own VM state.
 
-```lua
--- nupp.lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
    include = { "src" },
    build = {
       kind = "binary",
       stub = "nupp",
       entries = { "main" }
    }
-}
+)
 ```
 
 The browser target checks which host services the program uses. It does
@@ -286,7 +286,8 @@ receiver too when its remaining messages are no longer needed, so a producer
 waiting for event capacity can finish:
 
 ```nupp:fragment
-local counter = require("counter")
+import counter
+
 local scope = coroutine.scope()
 local commands, input = scope:channel<integer>(8, 4096)
 local output, events = scope:channel<integer>(8, 4096)
@@ -373,7 +374,7 @@ const task = scope:work(bytes, 320, imagejobs.resize)
 ```
 
 The function reference is also the build dependency. The binary automatically
-carries `image.jobs`; there is no list of worker entries in `nupp.lua`.
+carries `image.jobs`; there is no list of worker entries in `package.nupp`.
 
 An eligible function literal is sendable too. Its activation-local captures are
 snapshotted when the literal is created and copied with the explicit arguments:

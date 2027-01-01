@@ -1,12 +1,18 @@
 @!internal
 import nupp.runtime.target
 import io.internal.contracts
+import nupp.internal.loading
+
+const _LOADED_REQUIRES = [[
+@requires-dynamically nupp.runtime.provider.nativeuri
+@requires-dynamically nupp.runtime.browser.uri
+]]
 
 local provider: contracts.UriProvider = do
     if target.host == "native" then
-        yield _G.require("nupp.runtime.provider.nativeuri") as contracts.UriProvider
+        yield loading.image("nupp.runtime.provider.nativeuri") as contracts.UriProvider
     end
-    yield _G.require("nupp.runtime.browser.uri") as contracts.UriProvider
+    yield loading.image("nupp.runtime.browser.uri") as contracts.UriProvider
 end
 
 return provider

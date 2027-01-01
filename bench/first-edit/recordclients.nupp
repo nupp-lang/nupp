@@ -1,0 +1,88 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.recordcalls
+import tests.compiler.ir.recordclients
+import tests.compiler.ir.recordresults
+
+const report = arrayprobes.record
+
+export function run(target: native.Target): nil
+    local edition = recordclients.sources()
+    local work = workspace.open(recordclients.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local path = ".nupp/recordclients_" .. target
+
+    local function check(
+        current: session.Revision,
+        group: string,
+        name: string,
+        inputs: {integer},
+        expected: string
+    ): nil
+        local probes: {macho.Probe} = {}
+        for i, units in ipairs(inputs) do
+            probes[i] = {name = name, x = units, y = 0, mode = "finish", report = true, countFrees = true}
+        end
+        local image = link.update(path .. group, current, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    check(revision, "_success", recordclients.TWICE, {0, 19}, report(-2, task.DONE, 0) .. report(17, task.DONE, 0))
+    check(revision, "_wide", recordclients.WIDE, {10}, report(12389, task.DONE, 0))
+    local apply = assert(edition.recordapply)
+    local overflow = arrayprobes.routedSite(
+        revision,
+        recordclients.WIDE,
+        recordclients.APPLY,
+        assert(apply:find("+=", 1, true)) - assert(apply:find("export function", 1, true)) + 1
+    )
+    check(revision, "_wide_overflow", recordclients.WIDE, {math.maxinteger - 4}, report(0, task.OVERFLOW, overflow))
+    local program = assert(edition[recordcalls.PROVIDER])
+    local routed = arrayprobes.routedSite(
+        revision,
+        recordclients.TWICE,
+        recordcalls.CONSUME,
+        recordcalls.failureSite(program)
+    )
+    check(
+        revision,
+        "_underflow",
+        recordclients.TWICE,
+        {math.mininteger, math.mininteger + 1},
+        report(0, task.OVERFLOW, routed) .. report(0, task.OVERFLOW, routed)
+    )
+
+    local edited = assert(workspace.edit(work, recordcalls.PROVIDER, recordcalls.edited(program)))
+    check(edited, "_edited", recordclients.TWICE, {19}, report(15, task.DONE, 0))
+    local restored = assert(workspace.edit(work, recordcalls.PROVIDER, program))
+    check(restored, "_restored", recordclients.TWICE, {19}, report(17, task.DONE, 0))
+    check(restored, "_bump", recordclients.BUMP, {-5, 19}, report(-3, task.DONE, 0) .. report(21, task.DONE, 0))
+    check(restored, "_read_across", recordclients.OBSERVED, {19}, report(1, task.DONE, 0))
+    check(
+        restored,
+        "_overflow",
+        recordclients.BUMP,
+        {math.maxinteger},
+        report(0, task.OVERFLOW, recordclients.bumpSite())
+    )
+    check(restored, "_field", recordclients.PAIR, {19}, report(1919, task.DONE, 0, 1))
+    local swapped = assert(workspace.edit(work, recordclients.MODEL, recordclients.SWAPPED))
+    check(swapped, "_field_swapped", recordclients.PAIR, {19}, report(1919, task.DONE, 0, 1))
+    local ordered = assert(workspace.edit(work, recordclients.MODEL, assert(edition[recordclients.MODEL])))
+    check(ordered, "_field_undo", recordclients.PAIR, {19}, report(1919, task.DONE, 0, 1))
+    local factory = assert(edition[recordresults.FACTORY])
+    local fixed = assert(workspace.edit(work, recordresults.FACTORY, recordclients.constantFactory(factory)))
+    check(fixed, "_fixed", recordclients.TWICE, {math.mininteger}, report(9, task.DONE, 0, 1))
+    local undone = assert(workspace.edit(work, recordresults.FACTORY, factory))
+    check(undone, "_undo", recordclients.TWICE, {math.mininteger}, report(0, task.OVERFLOW, routed))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

@@ -3,8 +3,8 @@ Whether a `local` this file introduces is read anywhere.
 
 A binding nothing reads is either a leftover from an edit or a use that went to
 the wrong name, and both are cheaper to see than to find. The other half of
-`missing-require` lives here too: that lint says a module name is used without
-being required, and this one says a require binds a name nothing wants.
+`missing-import` lives here too: that lint says a module name is used without
+being imported, and this one says an import binds a name nothing wants.
 
 Every name resolution goes through `lookupEntry`, so a read is recorded there
 and nowhere else, the same chokepoint the capture watches ride on. That makes
@@ -104,8 +104,8 @@ export function install(c: state.Checker): Ops
                 local name = candidate.tok.text
                 local message, help
                 if candidate.kind == "require" and candidate.module then
-                    message = ("nothing reads %s after requiring %q"):format(name, candidate.module)
-                    help = "delete the require, or call require without binding its result when loading it is intentional"
+                    message = ("nothing reads %s after importing %q"):format(name, candidate.module)
+                    help = "delete the import"
                 elseif candidate.kind == "function" then
                     message = ("nothing uses %s"):format(name)
                     help = "delete it, or return it from the module"

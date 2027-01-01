@@ -10,10 +10,9 @@ To exclude one explicitly, list it in `without` in the build target.
 
 ## What a program carries
 
-A core binary carries the modules its entry reaches: through `require`, a
-qualified module path used as a value (`serde.json.decode`), or a `require`
-of a literal name. A module nothing reaches is never checked, compiled or
-carried. A builtin's C library is a separate shared library, staged beside
+A core binary carries the modules its entry reaches: through an `import`, or
+a qualified module path used as a value (`serde.json.decode`). A module
+nothing reaches is never checked, compiled or carried. A builtin's C library is a separate shared library, staged beside
 the bundle only when a module the bundle carries binds it, with its license
 notices beside it. Nothing of a builtin is linked into the runtime itself, on
 any platform. A program that never reaches a builtin carries none of its
@@ -46,29 +45,29 @@ nupp build --without sqlite,yaml
 
 A target strips them with `without`:
 
-```lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
     build = {
         targets = {
             server = {kind = "binary", stub = "nupp", entries = {"src/main.nupp"}, without = {"yaml"}},
         },
-    },
-}
+    }
+)
 ```
 
 The two lists are joined, and a name that is not a builtin is refused with
 the nearest one that is. Changing either rebuilds the target.
 
 A program that reaches a stripped builtin fails to build with `NUPP0006`,
-which names each require on the chain from the entry to the builtin:
+which names each import on the chain from the entry to the builtin:
 
 ```text
 nupp: build target "server" is built without yaml, but it reaches serde.yaml
-  src/main.nupp:3        local config = require("app.config")
-  src/app/config.nupp:1  local yaml = require("serde.yaml")
+  src/main.nupp:3        import app.config
+  src/app/config.nupp:1  import serde.yaml
 ```
 
-Remove the require, or stop stripping the builtin. Stripping never changes
+Remove the import, or stop stripping the builtin. Stripping never changes
 what a program does at run time without saying so: the build fails instead.
 A target whose host cannot provide a builtin, such as a browser target that
 reaches a native-only library, fails the same way, naming the host.
@@ -76,7 +75,3 @@ reaches a native-only library, fails the same way, naming the host.
 The compiler is the exception. A program that uses the `compiler` module carries
 the compiler, and `without = {"compiler"}` leaves it out. The program still builds
 and runs, and each source it tries to compile fails with `NUPP6005`.
-
-A `require` of a computed name is not followed by the build, so it can still
-ask for a builtin the build left out. It fails as a `require` of any module
-the bundle does not carry: `module 'NAME' not found`.

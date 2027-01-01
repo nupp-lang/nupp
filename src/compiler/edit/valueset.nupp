@@ -1,0 +1,56 @@
+-- Immutable sets of dense SSA IDs. Keep the empty suffix implicit.
+-- No operation mutates a published set. Unchanged updates share it.
+import compiler.edit.setupdates
+import compiler.edit.valuepredicates
+import compiler.edit.valuewords
+
+export function isEmpty(s: valuewords.Set): boolean
+    if #s == 0 then
+        return true
+    end
+    return false
+end
+
+export function add(s: valuewords.Set, v: integer): valuewords.Set
+    assert(v >= 0)
+    if valuepredicates.has(s, v) then
+        return s
+    end
+
+    return setupdates.add(s, v)
+end
+
+export function remove(s: valuewords.Set, v: integer): valuewords.Set
+    if valuepredicates.has(s, v) then
+        return setupdates.remove(s, v)
+    end
+    return s
+end
+
+export function equal(a: valuewords.Set, b: valuewords.Set): boolean
+    if valuepredicates.equal(a, b) then
+        return true
+    end
+    return false
+end
+
+export function union(a: valuewords.Set, b: valuewords.Set): valuewords.Set
+    if #a < #b then
+        if valuepredicates.subset(a, b) then
+            return b
+        end
+        return setupdates.union(b, a)
+    end
+    if valuepredicates.subset(b, a) then
+        return a
+    end
+
+    return setupdates.union(a, b)
+end
+
+export function difference(a: valuewords.Set, b: valuewords.Set): valuewords.Set
+    if valuepredicates.disjoint(a, b) then
+        return a
+    end
+    return setupdates.difference(a, b)
+end

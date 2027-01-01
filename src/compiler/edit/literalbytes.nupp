@@ -1,0 +1,10 @@
+-- The invalid offset is the length when every byte is valid UTF-8.
+import compiler.edit.storage
+import compiler.edit.utf8scan
+
+export function checked(output: {integer}): (string, integer)
+    local data: string = storage.pack(output)
+    local invalid = utf8scan.invalidOffset(data)
+
+    return data, invalid
+end

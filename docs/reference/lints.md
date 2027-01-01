@@ -34,7 +34,7 @@ independently rather than following from one switch.
   judgement call by definition, and a project that disagrees says so. That is
   what separates a lint at `error` from a type error, which nothing silences.
 - **How loudly an editor says it.** A file being typed into is half-written, so
-  a lint may be shown more quietly than it is enforced. `missing-require` is an
+  a lint may be shown more quietly than it is enforced. `missing-import` is an
   error in a build and a warning in an editor.
 
 ## Lint names and codes
@@ -43,7 +43,7 @@ Every lint has a name and a stable code.
 
 | Name | Code | Category | Default |
 | --- | --- | --- | --- |
-| `missing-require` | `NUPP2120` | correctness | error |
+| `missing-import` | `NUPP2120` | correctness | error |
 | `exhaustiveness` | `NUPP2107` | correctness | warning |
 | `string-pointer` | `NUPP2501` | suspicious | warning |
 | `undocumented-raise` | `NUPP2506` | suspicious | warning |
@@ -75,18 +75,18 @@ marking any the project has moved. The text table has no code column;
 
 The captures below are `nupp check --no-color` output.
 
-### `missing-require`
+### `missing-import`
 
 A project module must be imported before its name is in scope. This project
 also contains the module `lib.mathutil`.
 
 ::: code-group
-```nupp:fragment [src/missing-require.nupp]
+```nupp:fragment [src/missing-import.nupp]
 local doubled: number = mathutil.double(21)
 ```
 
 ```text [nupp check output]
-src/missing-require.nupp:1:25: error: NUPP2120 missing-require: "mathutil" names a project module; import lib.mathutil to use it
+src/missing-import.nupp:1:25: error: NUPP2120 missing-import: "mathutil" names a project module; import lib.mathutil to use it
  1 | local doubled: number = mathutil.double(21)
    |                         ^~~~~~~~
 ```
@@ -237,13 +237,10 @@ than a lint, and not suppressible. See
 
 ### `unused-binding`
 
-A `local` nothing reads is a leftover, and a `require` nothing reads is the
-other half of `missing-require`. This project also contains `src/strutil.nupp`.
+A `local` nothing reads is a leftover.
 
 ::: code-group
 ```nupp [src/unused-binding.nupp]
-local strutil = require("strutil")
-
 local function shout(text: string): string
     local prefix = "> "
     return text .. "!"
@@ -253,12 +250,8 @@ return shout
 ```
 
 ```text [nupp check output]
-src/unused-binding.nupp:1:7: warning: NUPP2507 unused-binding: nothing reads strutil after requiring "strutil"
- 1 | local strutil = require("strutil")
-   |       ^~~~~~~
-help: delete the require, or call require without binding its result when loading it is intentional
-src/unused-binding.nupp:4:11: warning: NUPP2507 unused-binding: nothing uses prefix
- 4 |     local prefix = "> "
+src/unused-binding.nupp:2:11: warning: NUPP2507 unused-binding: nothing uses prefix
+ 2 |     local prefix = "> "
    |           ^~~~~~
 help: delete the binding, or name it _ if it is deliberately unused
 ```
@@ -357,7 +350,7 @@ cannot name a change that fails to compile.
 
 The lint is off until a project asks for it:
 
-```lua
+```nupp:fragment
 lints = { performance = "note" }
 ```
 
@@ -524,8 +517,8 @@ end
 
 That compiles to:
 
-```lua
-function total()
+```nupp:fragment
+function total(): integer
     return 140
 end
 ```
@@ -548,7 +541,7 @@ only the runtime's own modules can open one; the example shows that code.
 
 ::: code-group
 ```nupp:fragment [src/one-growable-arena.nupp]
-const arena = require("nupp.runtime.vm.arena")
+import nupp.runtime.vm.arena
 
 local function work(): uint64
     local stack = arena.openGrowable(4096)
@@ -587,7 +580,7 @@ return load
 src/inline-module-path.nupp:2:12: warning: NUPP2520 inline-module-path: app.files is written as a full module path; import it instead
  2 |     return app.files.read(path)
    |            ^~~
-help: add `const files = require("app.files")` and write `files`
+help: add `import app.files` and write `files`
 ```
 :::
 
@@ -596,7 +589,7 @@ a quick fix, writes the imports and shortens every path in the file to its
 binding:
 
 ```nupp:fragment
-const files = require("app.files")
+import app.files
 
 local function load(path: string): string?
     return files.read(path)
@@ -606,24 +599,21 @@ return load
 ```
 
 The imports follow any inner annotations; module
-documentation stays above them. Repeated paths share one binding, and a
-top-level module binding the file already has is reused when it is initialized
-before every use, never assigned and never shadowed. A simple local type alias
-becomes a type selection with the same name and position. A name already used
-anywhere in the file, an inner scope included, gets a numeric suffix. A type
-used only in annotations is selected with `type` and adds no runtime
-dependency; a record or struct used as a value, including construction and
-static methods, is selected as a value, and one used both ways gets both
-selections under one name. The edits are an insertion and one replacement per
-path rather than a rewritten file, so the fix composes with any other.
+documentation stays above them. Repeated paths share one import, and an import
+or top-level module binding the file already has is reused. A type used only in
+annotations is imported in braces, `import app.files.{Reader}`, which loads
+nothing; a record or struct used as a value is written through its module. An
+import binds the last name of its path and no other, so a path whose name the
+file already uses anywhere, an inner scope included, is left as written and not
+reported: rename the other use to import it. The edits are an insertion and one
+replacement per path rather than a rewritten file, so the fix composes with any
+other.
 
 Only a path the checker resolved to a module is reported. Builtin namespaces and
 the public modules the compiler carries keep their qualified spelling, as do
 ordinary table fields, shadowed package roots, unresolved references, compiler
 intrinsics and compile-time code. A path with a comment inside it is left as
-written. Legacy `.lua` files and generated source are not linted, and
-a file that assigns the global `require` gets no fix, since the import could not
-be trusted to call the builtin.
+written. Generated source is not linted.
 
 `nupp fmt` does not rewrite imports: it lays a file out and checks nothing, so
 its answer depends on the file alone. To fail a check on this lint without
@@ -649,7 +639,7 @@ again.
 
 ### `false-default`
 
-`and` and `or` select one of their operands, as in Lua, and the lint leaves that
+`and` and `or` select one of their operands, and the lint leaves that
 alone except where an explicit `false` is silently replaced. `x or d` with `x`
 of a type that may be `false` or `nil`, and a `d` that is always truthy, can
 never be `false`; `??` replaces only `nil`. `c and x or y` with an `x` that may
@@ -695,7 +685,7 @@ the lint where the override is deliberate.
 
 ::: code-group
 ```nupp:fragment [src/snapshot-field-override.nupp]
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 local record Cache
     value: string
@@ -737,19 +727,19 @@ That is how a project opts into a whole category without listing it.
 
 A project moves levels in the manifest, by name or by category:
 
-```lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
    include = { "src" },
 
    lints = {
       -- by name
-      ["missing-require"] = "warning",
+      ["missing-import"] = "warning",
       ["exhaustiveness"] = "off",
 
       -- by category, applied before names, so a name still wins
       style = "off",
-   },
-}
+   }
+)
 ```
 
 Resolution runs registry default, then category setting, then name setting, then
@@ -762,7 +752,7 @@ the `@allow` on the statement. The most specific wins. See
 nothing beyond it, and reaches any lint at any level:
 
 ```nupp:fragment
-@allow("missing-require")
+@allow("missing-import")
 local doubled = mathutil.double(21)
 ```
 
@@ -780,9 +770,9 @@ does.
 
 ```nupp:fragment
 lints.Lint(
-    name = "missing-require", code = "NUPP2120",
+    name = "missing-import", code = "NUPP2120",
     category = "correctness", level = "error",
-    summary = "a project module is used without being required"
+    summary = "a project module is used without being imported"
 ),
 ```
 
@@ -800,7 +790,7 @@ lints.Lint(
 **2. Raise it** wherever the checker already knows enough to say so:
 
 ```nupp:fragment
-diag("missing-require", node, advice)
+diag("missing-import", node, advice)
 ```
 
 `diag` takes the name or the code. Both reach the same lint, and the reported

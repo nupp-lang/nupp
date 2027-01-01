@@ -4,23 +4,50 @@ compiler.edit.armfields indexed
 compiler.edit.armfields scaled
 compiler.edit.bitwise classify
 compiler.edit.bitwise contains
+compiler.edit.blockflow successors
 compiler.edit.bounds failure
 compiler.edit.branches armConditional
 compiler.edit.branches armTransfer
 compiler.edit.branches x64Conditional
 compiler.edit.branches x64Short
 compiler.edit.branches x64Transfer
+compiler.edit.callabi parameterMask
+compiler.edit.callabi wordPairArity
+compiler.edit.calleffects callsBytesPair
+compiler.edit.constantbindings sameMaps
+compiler.edit.control arrayPair
+compiler.edit.control bytesPair
+compiler.edit.control bytesSignature
+compiler.edit.control countFact grows 1
+compiler.edit.control hasSpanDestination
+compiler.edit.control nullaryProducerSignature
+compiler.edit.control producerSignature
 compiler.edit.control scalarPair
-compiler.edit.encoding minimum
+compiler.edit.control scanPair
+compiler.edit.digitspan decimal
+compiler.edit.digitspan hexPrefix
+compiler.edit.fieldreader big
+compiler.edit.fieldreader little
+compiler.edit.fieldwriter append grows 1
+compiler.edit.fieldwriter words grows 1
+compiler.edit.flow wordProducer
+compiler.edit.graphinputs checkRecordCall
 compiler.edit.infix binaryOperator
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
+compiler.edit.keywords reserved
 compiler.edit.layouts equal
+compiler.edit.lexeme nextBounds
+compiler.edit.lexeme tokenEnd
+compiler.edit.lexeme triviaEnd
+compiler.edit.lexeme wordClass
+compiler.edit.lexicalscope contains
 compiler.edit.limits budget
 compiler.edit.limits workers
 compiler.edit.literals chunkEnd
 compiler.edit.literals decimalByte
 compiler.edit.literals decimalEnd
+compiler.edit.literals digit
 compiler.edit.literals escapedCode
 compiler.edit.literals hex
 compiler.edit.literals hexByte
@@ -29,23 +56,43 @@ compiler.edit.literals readEscape
 compiler.edit.literals skipSpace
 compiler.edit.literals unicode
 compiler.edit.live position
+compiler.edit.localrecords constructor
 compiler.edit.machine arrayCall
+compiler.edit.machine arrayProducer
+compiler.edit.machine arrayTest
 compiler.edit.machine clobbers
+compiler.edit.machine forwardWords
 compiler.edit.machine frameRead
+compiler.edit.machine ownedField
+compiler.edit.machine resultCall
 compiler.edit.machine scalarCall
+compiler.edit.machine stagedCall
 compiler.edit.macho wideArray
 compiler.edit.modules equal
 compiler.edit.native parameterRegister
 compiler.edit.nodekey bucket
 compiler.edit.nodekey triple
-compiler.edit.probe find
 compiler.edit.recovery read
 compiler.edit.refinement inRange
+compiler.edit.session extent
+compiler.edit.source borrowedWordResult
+compiler.edit.source markAliasResult grows 1
+compiler.edit.source recordArrayField
+compiler.edit.source wordWrapper
 compiler.edit.task compute
 compiler.edit.task readWeak
+compiler.edit.tokens accept grows 1
 compiler.edit.typesyntax builtin
 compiler.edit.utf8encode pack
 compiler.edit.utf8scan invalidOffset
+compiler.edit.valuepredicates equal
+compiler.edit.valuepredicates has
+compiler.edit.valueset isEmpty
+compiler.edit.wordmap entry
+compiler.edit.wordmap find
+compiler.edit.wordmap put grows 1
+compiler.edit.wordspan headEnd
+compiler.edit.wordspan rootStart
 compiler.edit.workbudget consume grows 1
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm

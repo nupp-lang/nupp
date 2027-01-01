@@ -1,0 +1,120 @@
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "recordlinks"
+export const UPDATE = ROOT .. ".update"
+export const CHILD = 3
+export const MODEL = [[local record Budget
+    left: i64
+    ceiling: i64
+end
+
+export record Index
+    buckets: Map<i64,Array<i64>>
+    count: i64
+    budget: Budget
+end]]
+
+export const CLIENT = [[import model
+
+export function update(first: model.Index, second: model.Index): i64
+    first.budget.left = first.count
+    return second.budget.left
+end
+
+export function identity(x: i64): i64
+    return x
+end]]
+
+export function editedModel(): string
+    local edited = MODEL:gsub("left: i64\n    ceiling: i64", "ceiling: i64\n    left: i64")
+    return edited
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+export function adoption(): nil
+    local sources: modules.Sources = {recordlinks = CLIENT, model = MODEL}
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, sources))
+    local declaration = modules.resolve(ROOT, sources)[1]
+    assert(declaration.name == UPDATE)
+    local graph = sourcegraph.lower(declaration)
+    control.verify(graph, {})
+
+    local first, second = {0, -42, 0}, {0, 90, 0}
+    local firstChild, secondChild = {7, 100}, {45, 99}
+    local value, site = evaluator.evaluate(graph, 0, 0, unreachable, {first, second}, nil, nil, nil, {
+        [1] = {[CHILD] = firstChild},
+        [2] = {[CHILD] = secondChild}
+    })
+    assert(value == 45 and site == 0 and firstChild[1] == -42 and secondChild[1] == 45)
+    assert(firstChild[2] == 100 and first[1] == 0 and first[2] == -42 and first[3] == 0)
+    first[2] = math.mininteger
+    value, site = evaluator.evaluate(graph, 0, 0, unreachable, {first, first}, nil, nil, nil, {
+        [1] = {[CHILD] = firstChild}
+    })
+    assert(value == math.mininteger and site == 0 and firstChild[1] == math.mininteger)
+
+    assert(
+        not pcall(evaluator.evaluate, graph, 0, 0, unreachable, {first, second}, nil, nil, nil, {
+            [1] = {[CHILD] = firstChild}
+        })
+    )
+    assert(
+        not pcall(evaluator.evaluate, graph, 0, 0, unreachable, {first, second}, nil, nil, nil, {
+            [1] = {[CHILD] = firstChild},
+            [2] = {[CHILD] = {45}}
+        })
+    )
+
+    local childOffset = CHILD * 32
+    local reads: integer, writes: integer = 0, 0
+    for i, op in ipairs(graph.body.operations) do
+        if (op.kind == flow.GETFIELD or op.kind == flow.SETFIELD) and graph.body.numbers[i] == childOffset then
+            for _, forged in ipairs({0, 32, childOffset + 2, childOffset + 32}) do
+                graph.body.numbers[i] = forged
+                assert(not pcall(control.verify, graph, {}), "accepted forged field offset")
+            end
+            graph.body.numbers[i] = childOffset
+            if op.kind == flow.GETFIELD then
+                reads += 1
+            else
+                writes += 1
+            end
+        end
+    end
+    assert(reads == 1 and writes == 1)
+    control.verify(graph, {})
+
+    local changed = assert(workspace.edit(work, "model", editedModel()))
+    assert(table.concat(changed.selected) == UPDATE)
+    assert(changed.entries[1].key ~= original.entries[1].key and changed.entries[1].code ~= original.entries[1].code)
+    assert(changed.entries[2].key == original.entries[2].key)
+
+    for _, body in ipairs({
+        "return first.buckets",
+        "return first.buckets.left",
+        "first.buckets = 1\n    return 0",
+        "return first.budget",
+        "first.budget = 1\n    return 0"
+    }) do
+        local bad = "import model\nexport function update(first: model.Index): i64\n    " .. body .. "\nend"
+        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert(work.current == changed)
+    end
+    local optional = MODEL:gsub("budget: Budget", "budget: Budget?")
+    assert(not pcall(workspace.edit, work, "model", optional))
+    assert(work.current == changed)
+
+    local restored = assert(workspace.edit(work, "model", MODEL))
+    assert(restored.entries[1].key == original.entries[1].key)
+    assert(restored.entries[1].code == original.entries[1].code)
+    workspace.close(work)
+end

@@ -1,6 +1,7 @@
 -- Intraprocedural interval and current-length facts for typed block SSA.
 -- A negative key denotes an owner's mutable length. A positive bit in
 -- below[v] relates an immutable value to that owner's *current* length.
+import compiler.edit.budgetfactory
 import compiler.edit.capacity
 import compiler.edit.cons
 import compiler.edit.workbudget
@@ -178,7 +179,13 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     local b = g.body
     local op = b.operations[i]
     local k, v, x, y = op.kind, op.result, op.x, op.y
-    if k == ir.BRANCH or k == control.JUMP or k == ir.RETURN then
+    if k == ir.BRANCH
+        or k == control.JUMP
+        or k == ir.RETURN
+        or k == flow.FORWARD_BYTES
+        or k == flow.FORWARD_UPDATE
+        or k == flow.FORWARD_WORDS
+    then
         return
     end
     if v >= 0 then
@@ -190,6 +197,29 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     elseif k == flow.LIST then
         local size = assert(g.arrays)[owner]
         resize(s, owner, size, size)
+    elseif k == flow.DECODE then
+        -- The borrowed source span cannot alias the destination. Even
+        -- an absent result can leave partial output in the destination.
+        resize(s, y, 0, maxLength(g, y))
+    elseif k == flow.MANAGED_CALL or k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
+        -- A scalar input cannot alias. A mutable input can also
+        -- invalidate the caller's other borrowed descriptor.
+        if k ~= flow.RESULT_CALL and k ~= flow.MANAGED_CALL then
+            resize(s, x, 0, maxLength(g, x))
+            if k == flow.WORD_PRODUCER then
+                resize(s, y, 0, maxLength(g, y))
+            end
+            local params = g.arrayParams
+            if params and (params[x] or k == flow.WORD_PRODUCER and params[y]) then
+                for alias in pairs(params) do
+                    if alias ~= x and not (g.byteSpan and alias == 1) then
+                        resize(s, alias, 0, maxLength(g, alias))
+                    end
+                end
+            end
+        end
+        resize(s, owner, 0, maxLength(g, owner))
+        s.lo[v], s.hi[v], s.length[v] = 0, maxLength(g, owner), owner
     elseif k == flow.ARGARRAY then
         resize(s, owner, 0, maxLength(g, owner))
     elseif k == flow.LOAD and (g.byteSpan and owner == 1 or g.byteArrays and g.byteArrays[owner]) then
@@ -197,7 +227,17 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     elseif k == flow.CLEAR or k == flow.PUSH then
         mutate(g, s, owner, k == flow.PUSH)
         -- BORROW, VIEW and SCAN preserve length. Ordinary calls may resize an alias.
-    elseif k == ir.CALL or k == flow.PAIR_CALL or k == flow.BYTE_CALL then
+    elseif k == ir.CALL
+        or k == flow.PAIR_CALL
+        or k == flow.WORD_PAIR_CALL
+        or k == flow.RECORD_CALL
+        or k == flow.OWNED_RECORD_CALL
+        or k == flow.SCALAR_CALL and b.numbers[i] == 5
+        or k == flow.BYTE_CALL
+        or k == flow.BUFFER_CALL
+        or k == flow.WORD_TEST
+        or k == flow.SET_TEST
+    then
         for id in ipairs(g.arrays or {}) do
             if not g.byteSpan or id ~= 1 then
                 resize(s, id, 0, maxLength(g, id))
@@ -267,32 +307,39 @@ local function outgoing(g: control.Graph, input: State, last: integer, n: intege
     return dest, s
 end
 
-local function solve(g: control.Graph, entry: State, budget: workbudget.Budget): Facts
+local function solve(g: control.Graph, entry: State, budget: workbudget.Budget): Facts?
     local entries: {State} = {entry}
-    local pending: integer = 1
+    -- Keep source-order sweeps so a backedge is revisited next pass.
+    local pending: {[integer]: boolean} = {[1] = true}
+    local count = 1
     local b = g.body
     local facts: Facts = {entries = entries, removed = {}, safe = {}, exhausted = false, work = 0}
-    while pending ~= 0 do
+    while count > 0 do
         for id, block in ipairs(b.blocks) do
-            local mask = 1 << (id - 1)
-            if pending & mask ~= 0 then
-                pending = pending & ~mask
+            if pending[id] then
+                pending[id] = false
+                count -= 1
                 local s = copy(entries[id], g)
                 local last = block.first + block.count
                 for i = block.first + 1, last do
-                    cons.charge(budget)
+                    if not cons.charge(budget) then
+                        return nil
+                    end
                     step(g, s, i, nil)
                 end
                 local k = b.operations[last].kind
                 for n = 1, k == ir.BRANCH and 2 or (k == control.JUMP and 1 or 0) do
-                    cons.charge(budget)
+                    if not cons.charge(budget) then
+                        return nil
+                    end
                     local dest, edge = outgoing(g, s, last, n)
                     local prior = entries[dest]
                     if not prior then
                         entries[dest] = edge
                     end
-                    if not prior or merge(g, prior, edge, dest <= id) then
-                        pending = pending | (1 << (dest - 1))
+                    if (not prior or merge(g, prior, edge, dest <= id)) and not pending[dest] then
+                        pending[dest] = true
+                        count += 1
                     end
                 end
             end
@@ -302,7 +349,9 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget):
     for id, block in ipairs(b.blocks) do
         local s = copy(entries[id], g)
         for i = block.first + 1, block.first + block.count do
-            cons.charge(budget)
+            if not cons.charge(budget) then
+                return nil
+            end
             step(g, s, i, facts)
         end
     end
@@ -318,15 +367,11 @@ export function analyze(g: control.Graph, limit: integer): Facts
         return {entries = {}, removed = {}, safe = {}, work = 0, exhausted = true}
     end
     local units = math.min(capacity.WORK, math.max(0, limit))
-    local budget: workbudget.Budget = {left = units}
-    local ok, result = pcall(solve, g, state(), budget)
-    if not ok then
-        if result ~= "sharing budget" then
-            error(result, 0)
-        end
+    local budget: workbudget.Budget = budgetfactory.new(units)
+    local facts = solve(g, state(), budget)
+    if not facts then
         return {entries = {}, removed = {}, safe = {}, work = units, exhausted = true}
     end
-    local facts = result as Facts
     facts.work = units - budget.left
 
     return facts
@@ -338,8 +383,33 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
     for i, op in ipairs(g.body.operations) do
         local k = op.kind
         if k == flow.BOUNDS and not facts.removed[i]
+            or k == flow.DIGEST
             or k == flow.ASSERT
-            or (k == flow.BORROW or k == flow.PAIR_CALL or k == flow.BYTE_CALL or k == flow.SCAN or k == flow.VIEW)
+            or (
+                k == flow.BORROW
+                or k == flow.PAIR_CALL
+                or k == flow.WORD_PAIR_CALL
+                or k == flow.SCALAR_CALL
+                or k == flow.RECORD_CALL
+                or k == flow.OWNED_RECORD_CALL
+                or k == flow.MANAGED_CALL
+                or k == flow.RESULT_CALL
+                or k == flow.ARRAY_PRODUCER
+                or k == flow.WORD_UPDATE
+                or k == flow.WORD_PRODUCER
+                or k == flow.BYTE_CALL
+                or k == flow.BUFFER_CALL
+                or k == flow.SCAN
+                or k == flow.SCAN_RANGE
+                or k == flow.WORD_TEST
+                or k == flow.SET_TEST
+                or k == flow.STRUCT_CALL
+                or k == flow.DECODE
+                or k == flow.FORWARD_BYTES
+                or k == flow.FORWARD_UPDATE
+                or k == flow.FORWARD_WORDS
+                or k == flow.VIEW
+            )
             and not (safeCalls and safeCalls[g.body.names[i]])
             or k == flow.PUSH
             or k == arithmetic.MUL
@@ -403,18 +473,44 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         body = out,
         slot = g.slot,
         span = g.span,
+        digest = g.digest,
         byteSpan = g.byteSpan,
+        textSlice = g.textSlice,
         byteArrays = g.byteArrays,
+        immutable = g.immutable,
         byteMask = g.byteMask,
         boolMask = g.boolMask,
+        callMasks = g.callMasks,
+        boolResult = g.boolResult,
+        recordLinks = g.recordLinks,
+        wordMapMask = g.wordMapMask,
+        mapCalls = g.mapCalls,
+        recordArrays = g.recordArrays,
+        recordMaps = g.recordMaps,
+        recordScalars = g.recordScalars,
+        recordFlags = g.recordFlags,
         recordWidths = g.recordWidths,
+        recordKeys = g.recordKeys,
+        recordInputs = g.recordInputs,
+        localRecords = g.localRecords,
+        ownedRecords = g.ownedRecords,
+        ownedWidths = g.ownedWidths,
+        recordSizes = g.recordSizes,
         optionalResult = g.optionalResult,
         pairResult = g.pairResult,
         parameters = g.parameters,
         arguments = g.arguments,
         arrays = g.arrays,
         arrayParams = g.arrayParams,
+        arrayFields = g.arrayFields,
         growing = g.growing,
+        resultOwner = g.resultOwner,
+        aliasResult = g.aliasResult,
+        arrayResult = g.arrayResult,
+        managedResult = g.managedResult,
+        ownedManaged = g.ownedManaged,
+        recordResult = g.recordResult,
+        recordSize = g.recordSize,
         safe = safe,
         accesses = accesses
     }

@@ -1,0 +1,171 @@
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "wordguards"
+const PREDICATES = "compiler.edit.valuepredicates"
+const WIPE = ROOT .. ".wipe"
+const IMPORT = "import compiler.edit.valuepredicates\n"
+
+const CLIENT = IMPORT
+    .. [[
+local function wipe(xs: Array<i64>, ys: Array<i64>): boolean
+    ys:clear()
+    return true
+end
+
+export function membership(xs: Array<i64>, value: i64): i64
+    if valuepredicates.has(xs, value) then
+        return 11
+    end
+    return 22
+end
+
+export function disjoint(xs: Array<i64>, ys: Array<i64>): i64
+    if valuepredicates.disjoint(xs, ys) then
+        return 31
+    end
+    return 32
+end
+
+export function remaining(xs: Array<i64>, ys: Array<i64>): i64
+    local before = #xs
+    if wipe(xs, ys) then
+        return before - #xs
+    end
+    return -1
+end
+
+export function read(xs: Array<i64>, ys: Array<i64>): i64
+    if #xs > 0 then
+        if wipe(xs, ys) then
+            return xs[0]
+        end
+    end
+    return -1
+end]]
+
+export function sources(): modules.Sources
+    local edition = realmodules.capture(PREDICATES)
+    edition[ROOT] = CLIENT
+    return edition
+end
+
+export function readSite(): integer
+    local start = assert(CLIENT:find("export function read", 1, true))
+    return assert(CLIENT:find("[0]", start, true)) - start + 1
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local leaves: ir.Signatures = {
+        [PREDICATES .. ".has"] = control.WORD_TEST,
+        [PREDICATES .. ".disjoint"] = control.SET_TEST,
+        [WIPE] = control.SET_TEST
+    }
+    local graphs: {[string]: control.Graph} = {}
+    for slot, d in ipairs(modules.resolve(ROOT, edition)) do
+        if d.name:sub(1, #PREDICATES + 1) == PREDICATES .. "."
+            and d.name ~= PREDICATES .. ".has"
+            and d.name ~= PREDICATES .. ".disjoint"
+        then
+            continue
+        end
+        local graph = sourcegraph.lower(d, leaves)
+        assert(graph.slot == slot)
+        control.verify(graph, leaves)
+        graphs[d.name] = graph
+    end
+
+    local membership = assert(graphs[ROOT .. ".membership"])
+    local disjoint = assert(graphs[ROOT .. ".disjoint"])
+    local remaining = assert(graphs[ROOT .. ".remaining"])
+    local read = assert(graphs[ROOT .. ".read"])
+    for _, graph in ipairs({membership, disjoint, remaining, read}) do
+        local count: integer = 0
+        local kind = graph == membership and flow.WORD_TEST or flow.SET_TEST
+        for _, op in ipairs(graph.body.operations) do
+            if op.kind == kind then
+                count += 1
+            end
+        end
+        assert(count == 1)
+    end
+
+    local function check(graph: control.Graph, words: {{integer}}, scalar: integer, expected: integer): nil
+        local value, site = evaluator.evaluate(graph, 0, scalar, unreachable, words, graphs)
+        assert(value == expected and site == 0)
+    end
+
+    check(membership, {{0, math.mininteger}}, 127, 11)
+    check(membership, {{0, math.mininteger}}, 126, 22)
+    check(membership, {{}}, 0, 22)
+    check(disjoint, {{1}, {2}}, 0, 31)
+    local same = {1}
+    check(disjoint, {same, same}, 0, 32)
+    check(remaining, {{42, 7}, {9}}, 0, 0)
+    local shared = {42, 7}
+    check(remaining, {shared, shared}, 0, 2)
+    assert(#shared == 0)
+    check(read, {{42}, {9}}, 0, 42)
+
+    shared = {42}
+    local _, site = evaluator.evaluate(read, 0, 0, unreachable, {shared, shared}, graphs)
+    assert(site == readSite() and #shared == 0)
+    local facts = bounds.analyze(read, 8192)
+    assert(not facts.exhausted)
+    local checked = false
+    for i, op in ipairs(read.body.operations) do
+        if op.kind == flow.BOUNDS then
+            assert(not facts.removed[i])
+            checked = true
+        end
+    end
+    assert(checked)
+
+    for _, condition in ipairs({
+        "valuepredicates.has(value, xs)",
+        "valuepredicates.has(xs, ys)",
+        "valuepredicates.has(packed, value)",
+        "valuepredicates.disjoint(xs, value)",
+        "valuepredicates.disjoint(xs, packed)",
+        "valuepredicates.disjoint(packed, xs)",
+        "scalar(xs, value)",
+        "xs[0]"
+    }) do
+        local args = "xs: Array<i64>, value: i64"
+        if condition:find("ys", 1, true) then
+            args = "xs: Array<i64>, ys: Array<i64>"
+        elseif condition:find("packed", 1, true) then
+            if condition:find("has", 1, true) then
+                args = "packed: Array<u8>, value: i64"
+            else
+                args = "xs: Array<i64>, packed: Array<u8>"
+            end
+        end
+        local bad = IMPORT
+            .. [[
+local function scalar(xs: Array<i64>, value: i64): i64 return #xs + value end
+]]
+            .. "export function bad("
+            .. args
+            .. "): i64 if "
+            .. condition
+            .. " then return 1 end return 0 end"
+        assert(not pcall(workspace.edit, work, ROOT, bad), condition)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end

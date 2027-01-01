@@ -18,6 +18,29 @@ function M.theLibTemplateChecksBuildsAndTests(): nil
     end)
 end
 
+-- What planning the template called `kind` for a project called `name` says, or nil
+-- when it accepts the name.
+local function refusal(kind: string, name: string): string?
+    local template: any = fixture.template
+    local plan, err = template.plan(assert(template.resolve(kind)), fixture.tempDirectory(), {name = name})
+
+    return plan == nil and tostring(err) or nil
+end
+
+function M.aLibraryNameNoImportCanSpellIsRefused(): nil
+    local digit = assert(refusal("lib", "3d-lib"))
+    assert(digit:find("3d-lib would name a module no import can reach", 1, true) ~= nil, digit)
+    assert(digit:find("starts with a letter", 1, true) ~= nil, digit)
+    for _, word in ipairs({"end", "export", "e-nd"}) do
+        local reserved = assert(refusal("lib", word))
+        assert(reserved:find("is a reserved word", 1, true) ~= nil, reserved)
+    end
+    -- A word with a meaning only in its place can name a module.
+    assert.eq(refusal("lib", "record"), nil)
+    -- A program's template names no module for the project.
+    assert.eq(refusal("app", "3d-game"), nil)
+end
+
 local function signature(body: string, library: string): string
     local module: any = assert(doc.extract(body, library, "sample"))
     assert.eq(#module.items, 1)

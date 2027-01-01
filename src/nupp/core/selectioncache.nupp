@@ -16,10 +16,11 @@ import nupp.core.kernelcompiler
 import nupp.compiler.project.fingerprint
 import nupp.compiler.vm.coretarget
 import nupp.compiler.project.nativeplaincodec
+import nupp.internal.loading
 
 -- Use the same data codecs as the module pieces. The core carries the plain
 -- codec rather than the VM's persist module.
-local persisted, persist = pcall(require, "nupp.vm.persist")
+local persisted, persist = pcall(loading.program, "nupp.vm.persist")
 local saveData: function(any): string
 local loadData: function(string): any
 if persisted then

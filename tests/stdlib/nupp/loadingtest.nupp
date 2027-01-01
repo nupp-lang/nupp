@@ -1,0 +1,52 @@
+-- How a module is loaded by a name known only as the program runs
+-- (nupp.internal.loading), from the image and by a module loaded from its source.
+import assert
+
+local loader: any = require
+-- A carried function that loads through `loading.image`.
+local values: any = loader("nupp.runtime.libraryvalues")
+-- And one that loads through `loading.program`.
+local derive: any = loader("nupp.runtime.provider.corederive")
+local luaload: any = loader("nupp.runtime.luaload")
+
+const ON_DISK = "tests.fixtures.loadedbyname"
+const CARRIED = "nupp.util.internal.structpool"
+
+local M = {}
+
+local function throughProgram(module: string, member: string): any
+    return derive.member({}, {arguments = {}, module = module, member = member})()
+end
+
+function M.imageNeverLooksForAFile(): nil
+    local ok, problem = pcall(values.imageModule, ON_DISK)
+    assert.eq(ok, false)
+    assert(tostring(problem):find("module '" .. ON_DISK .. "' not found", 1, true), tostring(problem))
+end
+
+function M.imageNeverReadsPackageLoaded(): nil
+    local ambient: any = values.functions.package
+    local held = ambient.loaded[CARRIED]
+    local stand: any = {
+        answer = function(): string
+            return "a stand-in"
+        end
+    }
+    ambient.loaded[CARRIED] = stand
+    local ok, problem = pcall(function(): nil
+        assert(values.imageModule(CARRIED) ~= stand, "the image's own module answers")
+        assert.eq(throughProgram(CARRIED, "answer"), "a stand-in")
+    end)
+    ambient.loaded[CARRIED] = held
+    assert(ok, tostring(problem))
+end
+
+-- A module loaded from its source is answered by a stand-in for the loader, both of
+-- whose functions find sources, as its `require` does.
+function M.aModuleFromItsSourceFindsSourcesByName(): nil
+    local loading: any = luaload.functions.require("nupp.internal.loading")
+    assert.eq(loading.image(ON_DISK).answer, "from its source")
+    assert.eq(loading.program(ON_DISK).answer, "from its source")
+end
+
+return M

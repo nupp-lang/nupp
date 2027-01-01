@@ -1,0 +1,62 @@
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.packedfields
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.setsharing
+
+local function run(target: native.Target): nil
+    local root = setsharing.ROOT
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(root)))
+    local group: integer = 0
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function launch(): nil
+        group += 1
+        local path = ".nupp/setsharing_" .. target .. "_" .. tostring(group)
+        local image = link.update(path, revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+        probes, expected = {}, ""
+    end
+
+    for _, case in ipairs(setsharing.cases()) do
+        probes[
+            #probes + 1
+        ] = {
+            name = root .. "." .. case.name,
+            x = 0,
+            y = case.scalar,
+            xs = case.left,
+            ys = case.right,
+            alias = case.alias,
+            arrayResult = "i64",
+            mode = "finish",
+            report = true,
+            countFrees = true
+        }
+        local releases = not case.borrowed and #case.expected > 0 and 1 or 0
+        expected ..= packedfields.wide(
+            #case.expected
+        ) .. packedfields.wide(
+            task.DONE
+        ) .. packedfields.wide(
+            releases
+        ) .. packedfields.wide(0) .. packedfields.wide(0) .. packedfields.wide(case.expected[1] or 0)
+        if #probes == 2 then
+            launch()
+        end
+    end
+    if #probes > 0 then
+        launch()
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

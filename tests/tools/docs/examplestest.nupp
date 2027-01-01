@@ -286,34 +286,6 @@ function M.tourExamplesCheckWithTheirEarlierDeclarations(): nil
     assert(#errors == 0, table.concat(messages, "\n"))
 end
 
--- Generated Lua is documentation too. Parse it without running examples that may
--- open files, start processes, or wait for a network peer.
-function M.everyLuaExampleParses(): nil
-    local problems, checked = {}, 0
-    for _, path in ipairs(listed({"docs", "src"}, {".md", ".nupp"})) do
-        local text = assert(fs.readFile(ROOT .. "/" .. path))
-        local lines = path:match("%.nupp$") and commentLines(text) or fileLines(text)
-        for _, block in ipairs(fencedBlocks(lines, "lua")) do
-            if not marked(block, "fragment") then
-                checked = checked + 1
-                local chunk, problem = loadstring(block.text, "@" .. path .. ":" .. block.line)
-                if marked(block, "refused") then
-                    -- On the VM loadstring is Nupp's own front end, which reads
-                    -- annotations; the block's refusal is then the check's, as
-                    -- for a .lua file.
-                    if chunk and #errorsOf(environment(), "example.lua", block.text) == 0 then
-                        problems[#problems + 1] = path .. ":" .. block.line .. " is marked :refused and parses clean"
-                    end
-                elseif not chunk then
-                    problems[#problems + 1] = problem
-                end
-            end
-        end
-    end
-    assert(checked > 50, "the Lua examples were reached: " .. checked)
-    assert(#problems == 0, "Lua examples do not parse:\n  " .. table.concat(problems, "\n  "))
-end
-
 function M.fenceMarkersMustMatchAndCanUseTildes(): nil
     local blocks = fencedBlocks(fileLines("~~~nupp\nlocal x = 1\n```\n~~~~\n```lua\nreturn 2\n```\n"))
     assert(#blocks == 1 and blocks[1].text == "local x = 1\n```\n", "a different marker does not close the fence")

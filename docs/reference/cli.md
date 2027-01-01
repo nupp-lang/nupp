@@ -181,7 +181,7 @@ return {greet = greet}
 ```
 
 ```nupp:fragment [src/main.nupp]
-local greet = require("greet")
+import greet
 
 print(greet.greet("world"))
 ```
@@ -306,7 +306,9 @@ reuse. Nothing in it is called or computed, so reading a template runs none of
 it.
 
 `name`, `moduleName` (the name with its hyphens and underscores removed)
-and `directory` are always defined. A template may declare `name` to constrain
+and `directory` are always defined. A template with `${moduleName}` in a file's path
+refuses a project name that no `import` can spell: one that starts with a digit, or a
+reserved word. A template may declare `name` to constrain
 it, but its value comes from `--name` or the directory. Anything else is
 declared here or it cannot be used, and is supplied with `--set KEY=VALUE`.
 
@@ -539,7 +541,7 @@ Options:
 
 Write new modules in `.nupp` files. The checker reports unknown variables
 and missing types on public declarations. See [File types](../learn/language/file-types.md)
-for the different rules for legacy input. `--target` names a manifest
+for an example. `--target` names a manifest
 target and cannot be combined with explicit files.
 
 `--deny` takes what the `lints` table in the manifest takes -- a lint's name, its
@@ -978,8 +980,8 @@ result as it is found. A use's `relation` is `call`, `reference`, `local`,
           "module": "main",
           "name": "greet.greet",
           "range": {
-            "end": {"column": 18, "line": 3, "offset": 50},
-            "start": {"column": 13, "line": 3, "offset": 45}
+            "end": {"column": 18, "line": 3, "offset": 32},
+            "start": {"column": 13, "line": 3, "offset": 27}
           },
           "relation": "call",
           "text": "print(greet.greet(\"world\"))"
@@ -1038,7 +1040,7 @@ Options:
 
 `--without` names builtin libraries the target must not carry, and adds them to
 the target's own `without` list. A program that reaches one fails with
-`NUPP0006`, naming the requires that reach it. See
+`NUPP0006`, naming each step that reaches it. See
 [builtin libraries](../learn/projects/builtins.md#stripping-a-builtin).
 
 #### Output directories
@@ -1273,7 +1275,7 @@ exhaustiveness                  correctness  warning  a dispatch leaves members 
 exit-suffix-binding             suspicious   warning  a binding list takes more than one value from an exit suffix
 false-default                   correctness  error    an or selection that replaces an explicit false along with nil
 inline-module-path              style        warning  a project module reached by its full path instead of an import
-missing-require                 correctness  error    a project module is used without being required
+missing-import                  correctness  error    a project module is used without being imported
 one-growable-arena              suspicious   warning  a function opens more than one growable arena
 positional-record-construction  style        warning  a record built by field order rather than by naming its fields
 prefer-comptime                 performance  off      a closed no-input function repeats work that comptime can erase
@@ -1938,8 +1940,7 @@ The first non-option argument names the program. The remaining arguments,
 including options, go to the program as varargs and in `io.cli.args`.
 Index 0 holds the program name and index 1 holds its first argument.
 
-`nupp run` checks a `.nupp` file and runs it on the Nupp VM. Legacy
-`.lua` scripts can read the same arguments through `arg`.
+`nupp run` checks a `.nupp` file and runs it on the Nupp VM.
 
 ```text [nupp run src/main.nupp]
 Hello, world
@@ -2362,8 +2363,7 @@ append counted from the length, a constant position, `number`, the long sized
 names, an empty `{}`, and a string made from byte values and read only as bytes,
 which becomes a `bytes.Buffer`. Every other such site is reported as a `NUPP2157`
 warning with its rule and its reason, a note `rule: RULE` under `--json`, and
-left unchanged. The `groups.lua` in the package's `tests` directory becomes
-`groups.nupp` when it checks as Nupp. The manifest takes `edition = 2`, so running the tool again
+left unchanged. The manifest takes `edition = 2`, so running the tool again
 changes nothing. Positions are in the files as they were before the run, and
 each migrated file lists its `rewrites` by rule and position.
 

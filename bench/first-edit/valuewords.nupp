@@ -1,0 +1,157 @@
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.packedfields
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+
+const ROOT = "wordclient"
+const CLIENT = [[import compiler.edit.valuewords
+export function first(n: i64): i64
+    local words = valuewords.empty()
+    words:push(n)
+    return words[0]
+end
+
+export function bytes(): Array<u8>
+    local out: Array<u8> = {}
+    out:push(255)
+    return out
+end
+
+export function bit(n: i64): i64
+    local words: Array<i64> = valuewords.singleton(n)
+    local last = #words - 1
+    return words[last]
+end
+
+export function prefix(n: i64): i64
+    local words: Array<i64> = valuewords.prefix(n)
+    if #words == 0 then
+        return 0
+    end
+    local last = #words - 1
+    return words[last]
+end
+
+export function shift(x: i64, y: i64): i64
+    local count = y & 63
+    local result = x >> count
+    return result ~ count
+end]]
+
+local function aliasEdit(target: native.Target): nil
+    local words = "export type Set = Array<i64>"
+    local bytes = "export type Set = Array<u8>"
+    local client = [[import model
+export function extend(items: model.Set): i64
+    items:push(255)
+    return #items
+end]]
+    local work = workspace.open(ROOT, target, 1)
+    local path = ".nupp/valuewords_alias_" .. target
+
+    local function check(revision: session.Revision, mask: integer, base: link.Executable?): link.Executable
+        local entry = revision.entries[1]
+        assert(#revision.entries == 1 and entry.name == ROOT .. ".extend")
+        assert(entry.arity == 1 and entry.arrayMask == 1 and (entry.byteMask or 0) == mask)
+        local probe: macho.Probe = {
+            name = entry.name,
+            x = 0,
+            y = 0,
+            xs = {17, 42},
+            byteMask = mask,
+            mode = "finish",
+            report = true
+        }
+        if base then
+            local old = base.revision.entries[1]
+            assert(old.key ~= entry.key and old.code ~= entry.code)
+            probe.byteMask = old.byteMask
+            assert(not pcall(link.update, path .. "_stale", revision, {probe}, nil))
+            probe.byteMask = mask
+        end
+        local image = link.update(path, revision, {probe}, base)
+        link.verify(image)
+        arrayprobes.launch(path, arrayprobes.record(3, task.DONE, 0))
+
+        return image
+    end
+
+    local initial = check(assert(workspace.refresh(work, {wordclient = client, model = words})), 0, nil)
+    local edited = assert(workspace.edit(work, "model", bytes))
+    local changed = check(edited, 1, initial)
+    assert(changed.probes ~= initial.probes)
+    local fresh = workspace.open(ROOT, target, 1)
+    local clean = assert(workspace.refresh(fresh, {wordclient = client, model = bytes}))
+    assert(edited.entries[1].key == clean.entries[1].key and edited.entries[1].code == clean.entries[1].code)
+    workspace.close(fresh)
+    local undo = check(assert(workspace.edit(work, "model", words)), 0, changed)
+    assert(undo.probes == initial.probes and undo.revision.entries[1].code == initial.revision.entries[1].code)
+    workspace.close(work)
+end
+
+local function run(target: native.Target): nil
+    aliasEdit(target)
+    local sources = realmodules.capture("compiler.edit.valuewords")
+    sources[ROOT] = CLIENT
+    local work = workspace.open(ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local constructors: {
+        macho.Probe
+    } = {
+        {name = "compiler.edit.valuewords.empty", x = 0, y = 0, arrayResult = "i64"},
+        {name = ROOT .. ".bytes", x = 0, y = 0, arrayResult = "u8"},
+        {name = ROOT .. ".first", x = -4294967297, y = 0}
+    }
+    for _, p in ipairs(constructors) do
+        p.mode, p.report, p.countFrees = "finish", true, true
+    end
+    local path = ".nupp/valuewords_empty_" .. target
+    local empty = link.update(path, revision, constructors, nil)
+    link.verify(empty)
+
+    local function released(value: integer): string
+        return packedfields.wide(
+            value
+        ) .. packedfields.wide(task.DONE) .. packedfields.wide(1) .. packedfields.wide(0) .. packedfields.wide(0)
+    end
+
+    arrayprobes.launch(
+        empty.path,
+        arrayprobes.record(
+            0,
+            task.DONE,
+            0
+        ) .. packedfields.wide(0) .. released(1) .. packedfields.wide(255) .. released(-4294967297)
+    )
+    local invalid = constructors[1]
+    invalid.x = 1
+    assert(not pcall(link.update, path .. "_invalid", revision, {invalid}, nil))
+    for _, n in ipairs({0, 1, 63, 64, 65, 127, 128, 255, 256}) do
+        local probes: {
+            macho.Probe
+        } = {
+            {name = ROOT .. ".bit", x = n, y = 0, mode = "finish", report = true},
+            {name = ROOT .. ".prefix", x = n, y = 0, mode = "finish", report = true},
+            {name = ROOT .. ".shift", x = -1, y = n, mode = "finish", report = true}
+        }
+        local tail = n & 63
+        local mask = n == 0 and 0 or tail == 0 and -1 or ~(-1 << tail)
+        local expected = arrayprobes.record(
+            1 << tail,
+            task.DONE,
+            0
+        ) .. arrayprobes.record(mask, task.DONE, 0) .. arrayprobes.record((-1 >> tail) ~ tail, task.DONE, 0)
+        local image = link.update(".nupp/valuewords_" .. target, revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

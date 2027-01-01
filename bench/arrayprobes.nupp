@@ -1,9 +1,12 @@
 -- The framed probe writes five signed 64-bit words per call. Measure
 -- launch through exit, checking the saved output outside the interval.
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.control
 import compiler.edit.session
+import compiler.edit.macho
+import compiler.edit.task
+import compiler.edit.workspace
 
 export function routedSite(revision: session.Revision, caller: string, callee: string, site: integer): integer
     local from: integer, to: integer = 0, 0
@@ -21,8 +24,10 @@ export function routedSite(revision: session.Revision, caller: string, callee: s
     return routed
 end
 
-export function record(result: integer, status: integer, site: integer): string
-    return binary.wide(result) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site)
+export function record(result: integer, status: integer, site: integer, frees: integer?): string
+    return packedfields.wide(
+        result
+    ) .. packedfields.wide(status) .. packedfields.wide(frees or 0) .. packedfields.wide(0) .. packedfields.wide(site)
 end
 
 export function launch(path: string, expected: string): number
@@ -33,4 +38,30 @@ export function launch(path: string, expected: string): number
     assert(link.read(path .. ".out") == expected, path)
 
     return elapsed
+end
+
+-- Both record probes reorder two fields and then undo the edit.
+export function reorder(
+    work: workspace.Workspace,
+    path: string,
+    cold: session.Revision,
+    probes: {macho.Probe},
+    model: string,
+    edit: string
+): session.Revision
+    local function check(image: link.Executable, other: integer): nil
+        link.verify(image)
+        launch(image.path, record(math.mininteger, task.DONE, 0) .. record(other, task.DONE, 0))
+    end
+
+    local initial = link.update(path, cold, probes, nil)
+    check(initial, 45)
+    local changed = assert(workspace.edit(work, "model", edit))
+    assert(table.concat(changed.selected) == probes[1].name)
+    local patched = link.update(path, changed, probes, initial)
+    check(patched, math.maxinteger)
+    local restored = assert(workspace.edit(work, "model", model))
+    check(link.update(path, restored, probes, patched), 45)
+
+    return restored
 end

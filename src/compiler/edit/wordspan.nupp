@@ -1,0 +1,91 @@
+-- Offsets into a borrowed byte span. Only ASCII bytes are name bytes.
+import compiler.edit.lexeme
+
+export function nameEnd(text: string, at: integer): integer
+    assert(at >= 0)
+    if at >= #text then
+        return at
+    end
+    local byte = assert(text:byte(at + 1))
+    local kind = lexeme.wordClass(byte)
+    if kind ~= 1 then
+        return at
+    end
+    local stop = lexeme.tokenEnd(text, at)
+
+    return stop
+end
+
+-- Type expressions can contain qualified names. Delimiters and digits
+-- between names are skipped, including a leading dot.
+export function nextWord(text: string, at: integer): (integer?, integer)
+    assert(at >= 0)
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        local kind = lexeme.wordClass(byte)
+        if kind == 1 then
+            local first = at
+            at += 1
+            while at < #text do
+                local part = assert(text:byte(at + 1))
+                if part ~= 46 then
+                    local code = lexeme.wordClass(part)
+                    if code == 0 then
+                        return first, at
+                    end
+                end
+                at += 1
+            end
+            return first, at
+        end
+        at += 1
+    end
+
+    return nil, #text
+end
+
+-- Return the first byte outside the development linker's path alphabet.
+export function pathEnd(text: string, at: integer): integer
+    assert(at >= 0)
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        if byte ~= 46 then
+            if byte ~= 47 then
+                local kind = lexeme.wordClass(byte)
+                if kind == 0 then
+                    return at
+                end
+            end
+        end
+        at += 1
+    end
+
+    return at
+end
+
+-- Skip the optional length marker before the identifier.
+export function rootStart(text: string): integer
+    local at: integer = 0
+    if at < #text then
+        local byte = assert(text:byte(at + 1))
+        if byte == 35 then
+            return 1
+        end
+    end
+
+    return at
+end
+
+-- An ASCII dot cannot be part of a multibyte UTF-8 code point.
+export function headEnd(text: string): integer
+    local at: integer = 0
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        if byte == 46 then
+            return at
+        end
+        at += 1
+    end
+
+    return at
+end

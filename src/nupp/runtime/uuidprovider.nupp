@@ -5,12 +5,18 @@
 Public utilities use the same retained functions.]]
 import nupp.runtime.target
 import nupp.runtime.contracts
+import nupp.internal.loading
+
+const _LOADED_REQUIRES = [[
+@requires-dynamically nupp.runtime.provider.osuuid
+@requires-dynamically nupp.runtime.browser.crypto
+]]
 
 local provider: contracts.UuidProvider = do
     if target.host == "native" then
-        yield _G.require("nupp.runtime.provider.osuuid") as contracts.UuidProvider
+        yield loading.image("nupp.runtime.provider.osuuid") as contracts.UuidProvider
     end
-    yield _G.require("nupp.runtime.browser.crypto") as contracts.UuidProvider
+    yield loading.image("nupp.runtime.browser.crypto") as contracts.UuidProvider
 end
 
 return provider

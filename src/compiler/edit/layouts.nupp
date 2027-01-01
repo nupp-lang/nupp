@@ -3,6 +3,7 @@
 import compiler.edit.binary
 import compiler.edit.typesyntax
 import compiler.edit.tokens
+import compiler.edit.wordspan
 
 -- Compound aliases carry nominal dependencies across the import
 -- boundary, even when the underlying declaration is private.
@@ -13,7 +14,21 @@ local type Reference = {
     words: integer
 }
 
+-- A module shares one index of nominal payloads. Qualified field
+-- types are edges, including private dependencies of imported types.
+-- Record cycles never require a recursive type in the seed.
+export type Payload = {
+    key: string,
+    nested: boolean?,
+    kind: string,
+    fields: {string},
+    types: {string},
+    offsets: {integer},
+    words: integer
+}
+
 export type Layout = {
+    payloads: {[string]: Payload}?,
     references: {Reference}?,
     generic: boolean?,
     name: string,
@@ -62,12 +77,15 @@ end
 local function field(text: string, at: integer, raw: string, names: Scope): Field
     local result: Field = {name = "", references = {}, words = 1}
     local size: integer = #raw
-    result.name = raw:gsub("([%a_][%w_.]*)()", function(word: string, after: integer): string
+
+    local function qualify(word: string, after: integer): string
         if word == "i64"
+            or word == "u8"
             or word == "boolean"
             or word == "string"
             or word == "Array"
             or word == "Map"
+            or word == "HashMap"
             or word == "function"
             or word == "nil"
             or word == "bytes"
@@ -97,14 +115,34 @@ local function field(text: string, at: integer, raw: string, names: Scope): Fiel
 
         -- Parentheses distinguish an optional callback alias from a
         -- callback returning an optional, also inside collections.
-        if target.name:sub(1, 9) == "function(" and raw:sub(after, after) == "?" then
-            return "(" .. target.name .. ")"
+        if raw:sub(after, after) == "?" then
+            if target.name:sub(1, 9) == "function(" then
+                return "(" .. target.name .. ")"
+            end
+            -- The use site already supplies the optional suffix.
+            if target.name:sub(#target.name) == "?" then
+                return target.name:sub(1, #target.name - 1)
+            end
         end
 
         return target.name
-    end)
-    -- An optional alias used as T? still has just one nil alternative.
-    result.name = result.name:gsub("%?%?", "?")
+    end
+
+    local parts: {string} = {}
+    local cursor: integer = 0
+    while cursor < #raw do
+        local first, stop = wordspan.nextWord(raw, cursor)
+        if not first then
+            parts[#parts + 1] = raw:sub(cursor + 1)
+            break
+        end
+        if first > cursor then
+            parts[#parts + 1] = raw:sub(cursor + 1, first)
+        end
+        parts[#parts + 1] = qualify(raw:sub(first + 1, stop), stop + 1)
+        cursor = stop
+    end
+    result.name = table.concat(parts)
     local first = result.references[1]
     if first and first.kind == "struct" and (result.name == first.name or result.name == first.name .. "?") then
         result.inline = first
@@ -132,8 +170,14 @@ local function expand(text: string, names: Scope, aliases: {typesyntax.Layout}):
     for _, raw in ipairs(aliases) do
         local count: integer = 0
         local target = assert(raw.alias)
-        for word in target:gmatch("[%a_][%w_.]*") do
-            local dependents = users[word]
+        local cursor: integer = 0
+        while cursor < #target do
+            local first, stop = wordspan.nextWord(target, cursor)
+            if not first then
+                break
+            end
+            cursor = stop
+            local dependents = users[target:sub(first + 1, stop)]
             if dependents then
                 dependents[#dependents + 1] = raw
                 count += 1
@@ -207,7 +251,7 @@ end
 
 -- Traverse only inline edges. Keep the work stack explicit so long
 -- forward chains and cyclic input never consume the host call stack.
-local function measure(text: string, root: Definition, definitions: Definitions): nil
+local function measure(text: string, root: Definition, definitions: Definitions, payloads: {[string]: Payload}): nil
     local stack: {Definition} = {root}
     local active: {[string]: boolean} = {[root.layout.name] = true}
     while #stack > 0 do
@@ -233,6 +277,18 @@ local function measure(text: string, root: Definition, definitions: Definitions)
         local width = member.words + (nested and nested.words or 0)
         if width > math.maxinteger // 8 - layout.words then
             tokens.reject(text, current.raw.positions[i], "layout too large for " .. layout.name)
+        end
+        local name = member.name
+        local child = payloads[name]
+        if not child and name:sub(-1) == "?" then
+            child = payloads[name:sub(1, -2)]
+        end
+        if name == "Array<i64>"
+            or name == "HashMap<i64,i64>"
+            or child and (child.kind == "record" or nested and child.nested)
+        then
+            local payload = assert(payloads[layout.name])
+            payload.nested = true
         end
         layout.offsets[i] = layout.words
         layout.words += width
@@ -273,6 +329,15 @@ export function resolve(path: string, text: string, declarations: {typesyntax.La
         return
     end
     local definitions: Definitions = {}
+    local payloads: {[string]: Payload} = {}
+    for _, imported in pairs(names) do
+        local index = imported.payloads
+        if index and not payloads[imported.name] then
+            for key, payload in pairs(index) do
+                payloads[key] = payload
+            end
+        end
+    end
     local aliases: {typesyntax.Layout}, nominal: {typesyntax.Layout} = {}, {}
     for _, raw in ipairs(declarations) do
         if raw.alias then
@@ -283,6 +348,7 @@ export function resolve(path: string, text: string, declarations: {typesyntax.La
         local name = raw.name.text
         local layout: Layout = {
             name = path .. "." .. name,
+            payloads = payloads,
             kind = raw.kind,
             generic = raw.generic ~= nil,
             fields = raw.fields,
@@ -292,14 +358,27 @@ export function resolve(path: string, text: string, declarations: {typesyntax.La
             key = ""
         }
         names[name] = layout
+        payloads[
+            layout.name
+        ] = {
+            fields = layout.fields,
+            types = layout.types,
+            offsets = layout.offsets,
+            words = 0,
+            kind = layout.kind,
+            key = ""
+        }
         definitions[layout.name] = {layout = layout, raw = raw, members = {}, signature = ""}
     end
     local compounds = expand(text, names, aliases)
     bind(text, names, definitions, nominal)
     for _, raw in ipairs(nominal) do
         local layout = assert(names[raw.name.text])
-        measure(text, assert(definitions[layout.name]), definitions)
+        measure(text, assert(definitions[layout.name]), definitions, payloads)
+        local payload = assert(payloads[layout.name])
+        payload.words = layout.words
         layout.key = identity(layout, definitions)
+        payload.key = layout.key
     end
     for _, layout in ipairs(compounds) do
         local parts = {"alias", layout.name}

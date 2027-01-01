@@ -6,6 +6,7 @@ import nupp.runtime.storage
 import nupp.io.internal
 import assert
 import nupp.compression.contracts
+import nupp.internal.loading
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativecompression"
 
@@ -792,7 +793,7 @@ local function initialize(providerName: string): nil
         return
     end
     assert(target.host == "native", "bytes.compress: no implementation is available")
-    local selected = _G.require(providerName) as contracts.Provider
+    local selected = loading.image(providerName) as contracts.Provider
     validate(selected)
     for name, implementation in pairs(selected.formats) do
         available[name] = CompressionFormat(name = name, _implementation = implementation)

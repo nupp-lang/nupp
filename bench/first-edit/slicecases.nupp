@@ -1,0 +1,97 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.slicecases
+
+local function probe(sample: slicecases.Case): macho.Probe
+    return {
+        name = sample.name,
+        x = 0,
+        y = 0,
+        z = sample.first,
+        w = sample.last,
+        byteSpan = sample.text,
+        textSlice = true,
+        arrayResult = "bytes",
+        mode = "finish",
+        report = true,
+        optionalResult = sample.name == slicecases.NAME or sample.name == slicecases.PREFIX,
+        countFrees = true
+    }
+end
+
+export function run(target: native.Target): nil
+    local work = workspace.open(slicecases.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, slicecases.sources()))
+    local path = ".nupp/slicecases_" .. target
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    local group = 0
+
+    local function launch(): nil
+        group += 1
+        local image = link.update(path .. "_" .. tostring(group), revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+        probes, expected = {}, ""
+    end
+
+    for _, sample in ipairs(slicecases.cases()) do
+        local input = probe(sample)
+        probes[#probes + 1] = input
+        local value = sample.expected
+        local size = value and #value or 0
+        local status = sample.split and task.ASSERTION or task.DONE
+        local site = sample.split and slicecases.splitSite() or 0
+        expected ..= arrayprobes.record(size, status, site, size > 0 and 1 or 0)
+        expected ..= packedfields.wide(value and value:byte(1) or 0)
+        if value and size > 0 then
+            input.reportSize = size
+            expected ..= value .. string.rep("\0", (-size) % 8)
+        end
+        if input.optionalResult then
+            expected ..= packedfields.wide(value ~= nil and 1 or 0)
+        end
+        if #probes == 2 then
+            launch()
+        end
+    end
+    if #probes > 0 then
+        launch()
+    end
+
+    local function reject(input: macho.Probe): nil
+        assert(not pcall(link.update, path .. "_invalid", revision, {input}, nil), input.name)
+    end
+
+    local valid = probe({name = slicecases.ENTRY, text = "abc", first = 0, last = 1})
+    for _, bytes in ipairs({string.char(255), string.char(192, 175), "a" .. string.char(226, 130)}) do
+        local bad = table.clone(valid)
+        bad.byteSpan = bytes
+        reject(bad)
+    end
+    local wrong = table.clone(valid)
+    wrong.textSlice = nil
+    reject(wrong)
+    wrong = table.clone(valid)
+    wrong.arrayResult = "u8"
+    reject(wrong)
+    wrong = table.clone(valid)
+    wrong.w = nil
+    reject(wrong)
+    wrong = table.clone(valid)
+    wrong.optionalResult = true
+    reject(wrong)
+    wrong = probe({name = slicecases.NAME, text = "#x"})
+    wrong.optionalResult = nil
+    reject(wrong)
+    reject(probe({name = slicecases.HEAD, text = "x", first = 1}))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

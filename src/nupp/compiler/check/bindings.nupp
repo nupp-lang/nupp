@@ -159,7 +159,11 @@ export function install(c: Checker): StatHandlers
                         availableNames[#availableNames + 1] = name
                     end
                     if not moduleName then
-                        c.diag("NUPP1002", entry.typeOnly, "'type' may select only from a literal module require")
+                        c.diag(
+                            "NUPP1002",
+                            entry.typeOnly,
+                            "'type' selects only from a module; import its types with `import a.b.{T}`"
+                        )
                     end
                 else
                     fieldType, definition = c.fieldType(sourceType, fieldName)

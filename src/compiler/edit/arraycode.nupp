@@ -1,12 +1,13 @@
 -- Native array storage. Scratch x9/rcx is excluded from the allocator.
 import compiler.edit.armfields
 import compiler.edit.arrayabi
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.native
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 
-const word = binary.word
+const word = packedfields.word
+const words = packedfields.words
 const byte = string.char
 const stack = resumecode.stack
 const modrm = x64fields.modrm
@@ -37,17 +38,61 @@ export function descriptor(arm: boolean, slot: integer, borrowed: boolean, reg: 
     return address(arm, slot, reg)
 end
 
-export function init(target: native.Target, slot: integer, length: integer, growing: boolean): string
+export function init(target: native.Target, slot: integer, length: integer, growing: boolean, escapes: boolean?): string
     local arm = target == "arm64"
     local temp = scratch(arm)
     local code = native.load(target, temp, length) .. stack(arm, slot + arrayabi.LENGTH, temp, false)
     if growing then
         code ..= stack(arm, slot + arrayabi.CAPACITY, temp, false)
-        code ..= address(arm, slot + arrayabi.WORDS, temp)
+        -- An escaping empty array must never publish a stack address.
+        if escapes then
+            assert(length == 0)
+        else
+            code ..= address(arm, slot + arrayabi.WORDS, temp)
+        end
         code ..= stack(arm, slot + arrayabi.DATA, temp, false)
     end
 
     return code
+end
+
+local function frameWord(arm: boolean, index: integer, reg: integer, read: boolean): string
+    assert(index >= 0 and index < 16)
+    return arm and word((read and 0xf9400040 or 0xf9000040) | armfields.scaled(index, reg))
+        or byte(x64fields.rex(reg, 2), read and 0x8b or 0x89, 0x40 | modrm(reg, 2), index * 8)
+end
+
+-- The task frame belongs to the caller. Only a successful return
+-- moves ownership. Clearing the local flag leaves failure cleanup intact.
+export function result(target: native.Target, dest: integer, slot: integer?): string
+    local arm = target == "arm64"
+    local temp = scratch(arm)
+    local zero = native.load(target, temp, 0)
+    local code = slot and "" or zero
+    for i = 0, arrayabi.WORDS - 1 do
+        if slot then
+            code ..= stack(arm, slot + i, temp, true)
+        end
+        code ..= frameWord(arm, dest + i, temp, false)
+    end
+    if slot then
+        code ..= zero .. stack(arm, slot + arrayabi.HEAP, temp, false)
+    end
+
+    return code
+end
+
+-- After DONE the new local owns the descriptor. Clear the shared result
+-- before any later failure can expose the caller's freed storage.
+export function takeResult(target: native.Target, src: integer, slot: integer): string
+    local arm = target == "arm64"
+    local temp = scratch(arm)
+    local code = ""
+    for i = 0, arrayabi.WORDS - 1 do
+        code ..= frameWord(arm, src + i, temp, true) .. stack(arm, slot + i, temp, false)
+    end
+
+    return code .. result(target, src)
 end
 
 export function zeroHeap(target: native.Target, slots: {integer}, owned: {integer}): string
@@ -70,10 +115,23 @@ local function descriptorLength(arm: boolean, reg: integer): string
     return arm and word(0xf9400120 | reg) or byte(x64fields.rex(reg, temp), 0x8b, modrm(reg, temp))
 end
 
-local function descriptorData(arm: boolean, reg: integer): string
+local function descriptorField(arm: boolean, reg: integer, field: integer): string
     local temp = scratch(arm)
-    return arm and word(0xf9400120 | armfields.scaled(arrayabi.DATA, reg))
-        or byte(x64fields.rex(reg, temp), 0x8b, 0x40 | modrm(reg, temp), arrayabi.DATA * 8)
+    return arm and word(0xf9400120 | armfields.scaled(field, reg))
+        or byte(x64fields.rex(reg, temp), 0x8b, 0x40 | modrm(reg, temp), field * 8)
+end
+
+-- The length is already in x0/rax. Copy the borrowed descriptor without
+-- moving its heap ownership or exposing a pointer to the wrapper's stack.
+export function aliasResult(target: native.Target, dest: integer, slot: integer): string
+    local arm = target == "arm64"
+    local temp = arm and 1 or 6
+    local code = descriptor(arm, slot, true, scratch(arm)) .. frameWord(arm, dest + arrayabi.LENGTH, 0, false)
+    for field = arrayabi.CAPACITY, arrayabi.DATA do
+        code ..= descriptorField(arm, temp, field) .. frameWord(arm, dest + field, temp, false)
+    end
+
+    return code .. native.load(target, temp, 0) .. frameWord(arm, dest + arrayabi.HEAP, temp, false)
 end
 
 export function length(arm: boolean, slot: integer, borrowed: boolean, reg: integer): string
@@ -88,7 +146,12 @@ end
 export function view(arm: boolean, slot: integer, borrowed: boolean, growing: boolean): string
     local data: integer, size: integer = arm and 0 or 7, arm and 1 or 6
     if borrowed then
-        return descriptor(arm, slot, true, scratch(arm)) .. descriptorLength(arm, size) .. descriptorData(arm, data)
+        return descriptor(
+            arm,
+            slot,
+            true,
+            scratch(arm)
+        ) .. descriptorLength(arm, size) .. descriptorField(arm, data, arrayabi.DATA)
     end
     local pointer = growing and stack(arm, slot + arrayabi.DATA, data, true) or address(arm, slot + 1, data)
 
@@ -149,7 +212,7 @@ export function cell(
     local base: integer = arm and 31 or 4
     if borrowed then
         code = descriptor(arm, slot, true, temp)
-        code ..= descriptorData(arm, temp)
+        code ..= descriptorField(arm, temp, arrayabi.DATA)
         base, offset = temp, 0
     elseif growing then
         code = stack(arm, slot + arrayabi.DATA, temp, true)
@@ -175,4 +238,47 @@ export function cell(
     end
 
     return code .. byte(prefix, op, 0x80 | field, sib) .. word(offset)
+end
+
+-- Return element zero in x0/rax. A failed or empty result has length
+-- zero, so skip the data pointer entirely and retain that zero instead.
+export function firstElement(arm: boolean, slot: integer, packed: boolean): string
+    local read = stack(arm, slot + arrayabi.DATA, 0, true)
+    local size = length(arm, slot, false, 0)
+    if arm then
+        read ..= word(packed and 0x39400000 or 0xf9400000)
+        return size .. word(0xb4000000 | ((1 + #read // 4) << 5)) .. read
+    end
+    read ..= packed and byte(0x0f, 0xb6, 0x00) or byte(0x48, 0x8b, 0x00)
+
+    return size .. byte(0x48, 0x85, 0xc0, 0x74, #read) .. read
+end
+
+-- Compare the descriptor length before reading. Zero the entire report
+-- first, including padding and stale bytes from a previous invocation.
+export function captureBytes(arm: boolean, slot: integer, at: integer, size: integer): string
+    assert(at % 8 == 0 and size > 0 and size <= 32)
+    local zero = arm and "" or byte(0x31, 0xc0)
+    local copy = stack(arm, slot + arrayabi.DATA, 1, true)
+    for i = 0, size - 1, 8 do
+        zero ..= stack(arm, (at + i) // 8, arm and 31 or 0, false)
+    end
+    for i = 0, size // 8 - 1 do
+        copy ..= arm and word(0xf9400020 | (i << 10)) or byte(0x48, 0x8b, 0x41, i * 8)
+        copy ..= stack(arm, at // 8 + i, 0, false)
+    end
+    for i = size - size % 8, size - 1 do
+        copy ..= arm and words({
+            0x39400020 | (i << 10),
+            0x390003e0 | ((at + i) << 10)
+        }) or byte(0x8a, 0x41, i, 0x88, 0x84, 0x24) .. word(at + i)
+    end
+    assert(arm or #copy <= 127)
+    local check = length(arm, slot, false, 0)
+    check ..= arm and words({
+        0xf100001f | (size << 10),
+        0x54000001 | ((1 + #copy // 4) << 5)
+    }) or byte(0x48, 0x83, 0xf8, size, 0x75, #copy)
+
+    return zero .. check .. copy
 end

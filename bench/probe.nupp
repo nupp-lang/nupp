@@ -1,0 +1,26 @@
+-- Standalone ABI fixture for a resizable word array and paired results.
+-- Each bucket alternates exact keys and sparse IDs. A negative
+-- remaining budget signals exhaustion, leaving the bucket unchanged.
+export function intern(cells: {integer}, key: integer, id: integer, remaining: integer): (integer, integer)
+    local at: integer = 0
+    local size = #cells
+    while at < size do
+        if remaining <= 0 then
+            return 0, -1
+        end
+        remaining -= 1
+        if cells[at + 1] == key then
+            local nextId = at + 1
+            local existing = cells[nextId + 1]
+            return existing, remaining
+        end
+        at += 2
+    end
+    if remaining < 0 then
+        return 0, -1
+    end
+    cells[#cells + 1] = key
+    cells[#cells + 1] = id
+
+    return id, remaining
+end

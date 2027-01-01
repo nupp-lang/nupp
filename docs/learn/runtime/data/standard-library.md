@@ -38,7 +38,7 @@ const text = "four"
 local bytes = bytes.span.fromstring(text)
 ```
 
-It lowers to one hidden `require` in the containing module. It does not build a
+It lowers to one hidden import in the containing module. It does not build a
 global `bytes.span` table and does not add a load check at every call. The same
 rule applies to a dependency root such as `tecs`. See [modules.md](../../language/modules.md)
 for how a declared module is named and resolved.

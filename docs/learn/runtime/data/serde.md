@@ -281,7 +281,7 @@ registry of entry names, bindings, versions, and migrations, and any codec
 carries the snapshot through `document.storebinding()`.
 
 A value with no binding uses `serde.native.encodevalue` and `decodevalue`.
-The native core reads and writes LuaJIT's plain-value wire format without a
+The native core reads and writes a plain-value wire format without a
 binding frame. `encodevalueinto` appends a value to a `bytes.Buffer`, and
 `decodevaluefrom` reads one value at a time. Values can share a stream with
 raw bytes.

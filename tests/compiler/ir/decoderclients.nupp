@@ -1,0 +1,154 @@
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.quoted
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "decoderclients"
+export const FORWARD = ROOT .. ".forward"
+export const INSPECT = ROOT .. ".inspect"
+const DECODER = "compiler.edit.quoted.scan"
+const DIGIT = "compiler.edit.literals.digit"
+const SIMPLE = "compiler.edit.literals.simpleByte"
+const IMPORT = "import compiler.edit.quoted\n"
+const CLIENT = IMPORT
+    .. [[
+export function forward(text: Span<u8>, output: Array<u8>, start: i64): (i64?, i64)
+    local size, cursor = quoted.scan(text, output, start)
+    if size == nil then
+        return nil, cursor
+    end
+    return size, cursor
+end
+
+export function inspect(text: Span<u8>, output: Array<u8>, start: i64): (i64?, i64)
+    local before = #output
+    local size, cursor = quoted.scan(text, output, start)
+    if size == nil then
+        return nil, cursor
+    end
+    return i64(output[before]), cursor
+end]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture("compiler.edit.quoted")
+    files[ROOT] = CLIENT
+    return files
+end
+
+local function bytes(text: string): {integer}
+    local result: {integer} = {}
+    for i = 1, #text do
+        result[i] = assert(text:byte(i))
+    end
+
+    return result
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, files))
+    local leaves: ir.Signatures = {
+        [DECODER] = control.DECODE,
+        [DIGIT] = 1,
+        [SIMPLE] = 1,
+        ["compiler.edit.literals.hex"] = control.SCAN,
+        ["compiler.edit.literals.decimalByte"] = control.SCAN_PAIR,
+        ["compiler.edit.literals.skipSpace"] = control.OFFSET,
+        ["compiler.edit.literals.chunkEnd"] = control.OFFSET,
+        ["compiler.edit.literals.hexByte"] = control.SCAN_PAIR,
+        ["compiler.edit.literals.unicode"] = control.SCAN_PAIR,
+        ["compiler.edit.literals.escapedCode"] = control.SCAN_PAIR,
+        ["compiler.edit.literals.readEscape"] = control.SCAN_PAIR,
+        ["compiler.edit.quoted.append"] = control.BYTE_CALL,
+        ["compiler.edit.utf8encode.pack"] = control.PAIR
+    }
+    local graphs: {[string]: control.Graph} = {}
+    for slot, d in ipairs(modules.resolve(ROOT, files)) do
+        local graph = sourcegraph.lower(d)
+        assert(graph.slot == slot)
+        control.verify(graph, leaves)
+        graphs[d.name] = graph
+    end
+
+    local function leaf(name: string, x: integer): integer
+        assert(name == SIMPLE or name == DIGIT, name)
+        local result, site = evaluator.evaluate(assert(graphs[name]), x, 0, unreachable)
+        assert(site == 0)
+        return result
+    end
+
+    local forward, inspect = assert(graphs[FORWARD]), assert(graphs[INSPECT])
+    local priorLength: integer? = nil
+    local calls: integer, paths: integer = 0, 0
+    local facts = bounds.analyze(inspect, 8192)
+    assert(not facts.exhausted)
+    for blockId, block in ipairs(inspect.body.blocks) do
+        for i = block.first + 1, block.first + block.count do
+            local op = inspect.body.operations[i]
+            if op.kind == flow.LENGTH and calls == 0 then
+                priorLength = op.result
+            elseif op.kind == flow.DECODE then
+                assert(inspect.body.names[i] == DECODER and inspect.body.numbers[i] == 1 and op.y == 2)
+                calls += 1
+            elseif op.kind == flow.BOUNDS or op.kind == ir.RETURN then
+                if priorLength ~= nil then
+                    assert(facts.entries[blockId].length[priorLength] == nil)
+                    if op.kind == flow.BOUNDS then
+                        assert(not facts.removed[i])
+                    else
+                        paths += 1
+                    end
+                end
+            end
+        end
+    end
+    assert(calls == 1 and paths == 2)
+
+    local function check(text: string, initial: string, start: integer): nil
+        local input, output = bytes(text), bytes(initial)
+        local expected = bytes(initial)
+        local size, cursor = quoted.scan(text, expected, start)
+        local actual, after, site = evaluator.evaluatePairInto(forward, input, output, leaf, graphs, start)
+        assert(site == 0 and actual == size and after == cursor)
+        assert(table.concat(output, ",") == table.concat(expected, ","))
+        assert(table.concat(input, ",") == table.concat(bytes(text), ","))
+
+        if size == nil or size > #initial then
+            output = bytes(initial)
+            actual, after, site = evaluator.evaluatePairInto(inspect, input, output, leaf, graphs, start)
+            assert(site == 0 and actual == (size and expected[#initial + 1] or nil) and after == cursor)
+            assert(table.concat(output, ",") == table.concat(expected, ","))
+        end
+    end
+
+    check([[skip "ab" tail]], "prefix", 5)
+    check([[""]], "", 0)
+    check([["\u{1F30D}\x00"]], "A", 0)
+    check([["a\xG0"]], "B", 0)
+    check([["ok"]], "B", -1)
+    check("\"" .. string.rep("a", 140) .. "\"", "B", 0)
+
+    for _, body in ipairs({
+        "local size, cursor = quoted.scan(text, output, start) return size, cursor",
+        "local size, cursor = quoted.scan(text, output, start) if cursor == nil then return nil, cursor end return size, cursor"
+    }) do
+        local bad = IMPORT
+            .. "export function run(text: Span<u8>, output: Array<u8>, start: i64): (i64?, i64) "
+            .. body
+            .. " end"
+        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert(work.current == original)
+    end
+    workspace.close(work)
+end

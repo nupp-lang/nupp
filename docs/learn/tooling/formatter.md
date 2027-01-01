@@ -5,8 +5,8 @@ order: 530
 # Formatter
 
 `nupp fmt` rewrites Nupp source into one canonical layout. The style is fixed:
-there is no configuration file and no editor setting, and only `--width` and
-`--no-method-parens` change what the output looks like.
+there is no configuration file and no editor setting, and only `--width`
+changes what the output looks like.
 
 ```bash
 nupp fmt              # list what is unformatted, project-wide
@@ -132,11 +132,11 @@ between them rather than inside the first call's arguments. The receiver keeps
 the call that heads the chain and every later step lines up under it:
 
 ::: code-group
-```lua:norun [Written]
+```nupp:fragment [Written]
 local production = endpoint:withuserinfo(nil):withhost("api.example.com"):withport(nil):withquery(nil):withfragment(nil)
 ```
 
-```lua:norun [Formatted]
+```nupp:fragment [Formatted]
 local production = endpoint:withuserinfo(nil)
     :withhost("api.example.com")
     :withport(nil)
@@ -244,41 +244,10 @@ of the same character at least as long as their opener.
 local function open(id: uint64): Session
 ```
 
-### Method parentheses
-
-A `.nupp` file has no call sugar, so every call already carries its
-parentheses. In a `.lua` file a method call left in its sugar form gets them
-back:
-
-::: code-group
-```lua:norun [Written]
-obj:configure{retries = 3}
-obj:log"starting"
-```
-
-```lua:norun [Formatted]
-obj:configure({retries = 3})
-obj:log("starting")
-```
-:::
-
-A plain call is not a method call and keeps its sugar. Pass
-`--no-method-parens` to turn the rewrite off and leave every call exactly as
-written, or set it once for the whole project in `nupp.lua`:
-
-```lua
-return {
-    fmt = { methodParens = false },
-}
-```
-
-`--no-method-parens` wins if both are given; there is no flag to force parens
-back on over a manifest that turned them off.
-
 ### Line width
 
 `--width N` changes the code column past which a line breaks, at least 20. The
-default, 120, is unchanged from before this was a flag; docblock text keeps
+default is 120; docblock text keeps
 wrapping at 88 columns regardless of `--width`.
 
 ### Opting a file out

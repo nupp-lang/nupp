@@ -1,5 +1,5 @@
 -- A selection job owns exactly one verified body. Its only link inputs
--- are the locations of declarations that the body calls.
+-- are the locations and constructor contracts of declarations it calls.
 import compiler.edit.allocation
 import compiler.edit.control
 import compiler.edit.encoding
@@ -15,11 +15,13 @@ import compiler.edit.frame
 import compiler.edit.expressions
 
 export type Job = {
+    localConstructors: {[string]: boolean}?,
     graph: control.Graph?,
     leaves: ir.Signatures?,
     body: rows.Body?,
     target: native.Target,
     base: integer,
+    distances: native.Slots?,
     slots: native.Slots,
     share: boolean
 }
@@ -42,6 +44,7 @@ export type Timings = {
 
 -- Keep the experimental join columns out of the portable wire format.
 export type GraphJob = {
+    localConstructors: {[string]: boolean}?,
     -- Force either allocator for measurements. Otherwise use the smaller
     -- checked encoding during the migration, keeping the reference on ties.
     blockOnly: boolean?,
@@ -52,6 +55,7 @@ export type GraphJob = {
     target: native.Target,
     leaves: ir.Signatures,
     base: integer,
+    distances: native.Slots?,
     slots: native.Slots
 }
 
@@ -78,9 +82,9 @@ export function selectGraph(job: GraphJob): Timings
             return smaller
         end
         local allocated = os.monotonic()
-        locationcheck.check(f, plan)
+        locationcheck.check(f, plan, job.localConstructors)
         local checked = os.monotonic()
-        local result = encoding.encode(f, plan, base, slots)
+        local result = encoding.encode(f, plan, base, slots, job.distances)
         allocateMs += allocated - begin
         checkMs += checked - allocated
         encodeMs += os.monotonic() - checked
@@ -118,10 +122,12 @@ export function selectBody(job: Job): Result
     local graph = job.graph
     if graph then
         local t = selectGraph({
+            localConstructors = job.localConstructors,
             graph = graph,
             target = job.target,
             base = job.base,
             slots = job.slots,
+            distances = job.distances,
             leaves = assert(job.leaves)
         })
         return {fragment = t.fragment, optimizeMs = os.monotonic() - started - t.encodeMs, encodeMs = t.encodeMs}

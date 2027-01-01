@@ -158,7 +158,7 @@ local ENTRIES: {any} = {
     {
         code = "NUPP0001",
         summary = "A file could not be read or written",
-        rule = "The path named on the command line, reached from a require, or "
+        rule = "The path named on the command line, reached from an import, or "
         .. "written as output could not be opened. Check the spelling and that the "
         .. "file is readable, or its directory writable, from the directory the "
         .. "compiler was run in. The diagnostic has no position: the run never got "
@@ -206,12 +206,12 @@ local ENTRIES: {any} = {
         rule = "`nupp build --without NAME` and a target's `without = {...}` strip a "
         .. "builtin library, and a target whose host cannot provide a builtin goes "
         .. "without it too. A program that still reaches one of its modules -- through "
-        .. "a require, a qualified path or a literal dynamic require, however many "
+        .. "an import or a qualified path, however many "
         .. "modules away -- fails to build rather than failing at run time, and the "
-        .. "diagnostic names each require on the chain from the entry. For example, "
+        .. "diagnostic names each step on the chain from the entry. For example, "
         .. "`without = {\"sqlite\"}` on a target whose `src/main.nupp` reaches "
-        .. "`require(\"sqlite\")` through `app.store` fails, naming both requires; "
-        .. "removing the require from `app.store`, or `sqlite` from the without list, "
+        .. "`sqlite` through `app.store` fails, naming both steps; "
+        .. "removing the use from `app.store`, or `sqlite` from the without list, "
         .. "builds. The check is a build's, so no single file a check is given "
         .. "reports it.",
         related = {"NUPP0002", "NUPP0003"},
@@ -275,7 +275,7 @@ local ENTRIES: {any} = {
     {
         code = "NUPP1006",
         summary = "The typed layer appears in a plain Lua file",
-        rule = "A `.lua` file is Lua. The toolchain will require, build and run "
+        rule = "A `.lua` file is Lua. The toolchain will load, build and run "
         .. "one unchanged, so typed Nupp syntax cannot be written into it. Rename "
         .. "the file `.nupp` to mean it.",
         related = {"NUPP2105", "NUPP2106"},
@@ -404,7 +404,7 @@ local ENTRIES: {any} = {
         summary = "A type name cannot be resolved",
         rule = "A type name must be a built-in, a declaration visible in this "
         .. "file, or a member reached through its module. Declare the type, "
-        .. "require the module that exports it, or correct its spelling.",
+        .. "import the module that exports it, or correct its spelling.",
         wrong = "local count: Count = 1\nreturn count\n",
         right = "local type Count = integer\nlocal count: Count = 1\nreturn count\n",
         related = {"NUPP2105", "NUPP2120"},
@@ -621,7 +621,7 @@ local ENTRIES: {any} = {
         .. "Only the standard library's own modules can report this: a program "
         .. "has no metatables, and gets NUPP2161 instead.",
         related = {"NUPP2118", "NUPP2006"},
-        docs = "docs/learn/language/metamethods.md#retired-names",
+        docs = "docs/learn/language/metamethods.md#refused-names",
     },
     {
         code = "NUPP2124",
@@ -866,7 +866,7 @@ return use
     {
         code = "NUPP2167",
         summary = "An import names no module",
-        rule = "The path of an import, or of `export a.b.{x}`, has to name a module the project or one of its dependencies has, or a namespace with modules below it. A name chosen while the program runs is loaded with `require` instead.",
+        rule = "The path of an import, or of `export a.b.{x}`, has to name a module the project or one of its dependencies has, or a namespace with modules below it.",
         wrong = "import app.missing\n\nreturn 1\n",
         right = "return 1\n",
         related = {"NUPP2120"},
@@ -882,7 +882,7 @@ return use
     {
         code = "NUPP2102",
         summary = "A function is written inside the block of its type",
-        rule = "The block of a record, struct or interface lists what the type has. A function of the type is written after the block as `function Type.name(...)`, so a search for `function Type.` finds every one. An interface lists the signature of each function in its block, and a default's body stands outside under `@default`. `nupp migrate --methods` moves the functions of a file.",
+        rule = "The block of a record, struct or interface lists what the type has. A function of the type is written after the block as `function Type.name(...)`, so a search for `function Type.` finds every one. An interface lists the signature of each function in its block, and a default's body stands outside under `@default`.",
         wrong = "local record Point\n    x: integer\n\n    function double(self): integer\n        return self.x * 2\n    end\nend\n\nreturn Point(x = 1):double()\n",
         right = "local record Point\n    x: integer\nend\n\nfunction Point.double(self): integer\n    return self.x * 2\nend\n\nreturn Point(x = 1):double()\n",
         related = {"NUPP2118"},
@@ -914,24 +914,23 @@ return use
         rule = "Nupp has no metatables: a type's behavior is the methods with reserved names in "
         .. "its declaration. Where a program called `setmetatable`, declare a record and define "
         .. "its operators, indexing or call as methods. Where it called `getmetatable`, test the "
-        .. "value's type with `is`. `.lua` files keep both functions.",
+        .. "value's type with `is`.",
         wrong = "local point = setmetatable({x = 1}, {\n    __len = function(): integer\n"
         .. "        return 1\n    end\n})\nreturn #point\n",
         right = "local record Point\n    x: integer\n\n    function __len(self): integer\n"
         .. "        return self.x\n    end\nend\n\nlocal point = Point(x = 1)\nreturn #point\n",
         related = {"NUPP2162", "NUPP2160"},
-        docs = "docs/learn/language/metamethods.md#retired-names",
+        docs = "docs/learn/language/metamethods.md#refused-names",
     },
     {
         code = "NUPP2162",
         summary = "A module calls a `raw` table function",
         rule = "Without metatables, indexing a table is what `rawget` and `rawset` did, `==` is "
-        .. "what `rawequal` did, and `#` is what `rawlen` did. The fix writes the operation. "
-        .. "`.lua` files keep the four functions.",
+        .. "what `rawequal` did, and `#` is what `rawlen` did. The fix writes the operation.",
         wrong = "local names: {[string]: string} = {}\nrawset(names, \"a\", \"Ada\")\nreturn names\n",
         right = "local names: {[string]: string} = {}\nnames[\"a\"] = \"Ada\"\nreturn names\n",
         related = {"NUPP2161"},
-        docs = "docs/learn/language/metamethods.md#retired-names",
+        docs = "docs/learn/language/metamethods.md#refused-names",
     },
     {
         code = "NUPP2160",
@@ -944,7 +943,7 @@ return use
         right = "local record Span\n    size: integer\n\n    function __len(self): integer\n"
         .. "        return self.size\n    end\nend\nreturn Span\n",
         related = {"NUPP2118", "NUPP2161"},
-        docs = "docs/learn/language/metamethods.md#retired-names",
+        docs = "docs/learn/language/metamethods.md#refused-names",
     },
     {
         code = "NUPP2154",
@@ -1088,11 +1087,10 @@ return use
         .. "prove. Only a declaration in the interface's own module may explicitly name "
         .. "it after `is`; structural lookalikes do not satisfy it. Obtain the value from "
         .. "that module's constructors instead of declaring another implementation.",
-        wrong = "local spans = require(\"bytes.span\")\n\n"
-        .. "local record Forged is spans.Span<int32>\nend\n\nreturn Forged\n",
-        right = "local spans = require(\"bytes.span\")\n\n"
+        wrong = "import bytes.span\n\n" .. "local record Forged is span.Span<int32>\nend\n\nreturn Forged\n",
+        right = "import bytes.span\n\n"
         .. "local storage = ffi.new<int32[4]>()\n"
-        .. "local view = spans.fromfixedcarray(storage, 4)\n\nreturn #view\n",
+        .. "local view = span.fromfixedcarray(storage, 4)\n\nreturn #view\n",
         related = {"NUPP2001", "NUPP2117"},
         docs = "docs/learn/language/types/interfaces.md#sealed-interfaces",
     },
@@ -1227,8 +1225,7 @@ return use
         rule = "A leading @!internal or an internal module segment restricts static imports "
         .. "to modules with the same first canonical namespace segment. An internal init.nupp "
         .. "restricts its descendants too. Import the package's public module instead. "
-        .. "This applies to require, qualified values and qualified types; dynamic Lua loading "
-        .. "remains unchecked and is not an access-control sandbox.",
+        .. "This applies to imports, qualified values and qualified types.",
         docs = "docs/learn/language/modules.md#internal-modules",
     },
     {

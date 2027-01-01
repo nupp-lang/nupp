@@ -1,0 +1,31 @@
+-- Name scans use zero-based, half-open byte ranges. The seed's sub
+-- takes one-based, inclusive byte indices.
+import compiler.edit.wordspan
+
+export function root(text: string): string?
+    local at = wordspan.rootStart(text)
+    local stop = wordspan.nameEnd(text, at)
+    if stop == at then
+        return nil
+    end
+
+    return text:sub(at + 1, stop)
+end
+
+export function prefix(text: string): string?
+    local stop = wordspan.nameEnd(text, 0)
+    if stop == 0 then
+        return nil
+    end
+
+    return text:sub(1, stop)
+end
+
+export function head(text: string): string
+    local stop = wordspan.headEnd(text)
+    if stop == 0 then
+        return ""
+    end
+
+    return text:sub(1, stop)
+end

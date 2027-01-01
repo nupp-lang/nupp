@@ -485,7 +485,7 @@ end
 -- The seed represents both byte buffers and full-width integer arrays
 -- as {integer}. Select the element type at capture, leaving the original
 -- expressions, control flow and imports intact.
-local function buffers(text: string, packed: boolean): string
+local function buffers(text: string, packed: boolean, wordArray: string?, binaryResult: boolean?, map: string?): string
     local items = tokens(text)
     local parts: {string} = {}
     local start: integer, i: integer = 1, 1
@@ -509,28 +509,41 @@ local function buffers(text: string, packed: boolean): string
         local name = items[i].text
         if name == "integer" then
             replace(i, "i64")
+        elseif name == "string"
+            and binaryResult
+            and (tokenText(items, i - 1) == "(" or tokenText(items, i - 3) == "local")
+        then
+            replace(i, "bytes")
         elseif name == "string" and tokenText(items, i - 1) == ":" then
             replace(i, "Span<u8>")
         elseif name == "{" and matches({"{", "integer", "}"}) then
-            replace(i + 2, packed and "Array<u8>" or "Array<i64>")
+            local bytes = packed and (wordArray == nil or tokenText(items, i - 2) ~= wordArray)
+            replace(i + 2, bytes and "Array<u8>" or "Array<i64>")
         elseif name == "assert" and tokenText(items, i + 3) == ":" then
             local input, index = tokenText(items, i + 2), tokenText(items, i + 6)
             assert(identifier(input) and identifier(index))
             assert(matches({"assert", "(", input, ":", "byte", "(", index, "+", "1", ")", ")"}))
             replace(i + 10, "i64(" .. input .. "[" .. index .. "])")
-        elseif not packed and tokenText(items, i + 1) == "[" and identifier(name) then
-            local index = tokenText(items, i + 2)
-            assert(identifier(index) and matches({name, "[", index, "+", "1", "]"}))
-            replace(i + 5, name .. "[" .. index .. "]")
-        elseif tokenText(items, i + 1) == "[" and identifier(name) then
-            assert(matches({name, "[", "#", name, "+", "1", "]", "="}))
+        elseif identifier(name) and matches({name, "[", "#", name, "+", "1", "]", "="}) then
             local first = i + 8
             local last = first
             while last < #items and not endsDeclaration(text, items, last) do
                 last += 1
             end
             local value = text:sub(items[first].first, items[last].last)
-            replace(last, name .. ":push(u8(" .. value .. "))")
+            if packed and name ~= wordArray then
+                value = "u8(" .. value .. ")"
+            end
+            replace(last, name .. ":push(" .. value .. ")")
+        elseif name == map and tokenText(items, i + 1) == "[" then
+            -- Integer map keys retain their exact values in both languages.
+            i += 1
+        elseif (not packed or name == wordArray) and tokenText(items, i + 1) == "[" and identifier(name) then
+            local index = tokenText(items, i + 2)
+            assert(identifier(index) and matches({name, "[", index, "+", "1", "]"}))
+            replace(i + 5, name .. "[" .. index .. "]")
+        elseif tokenText(items, i + 1) == "[" and identifier(name) then
+            error("unsupported packed buffer access: " .. name)
         else
             i += 1
         end
@@ -540,14 +553,98 @@ local function buffers(text: string, packed: boolean): string
     return table.concat(parts)
 end
 
+-- The seed's string slices use inclusive one-based byte endpoints.
+-- Convert only returned slices, leaving the validated string ABI intact.
+local function textRanges(text: string): string
+    local items = tokens(text)
+    local result: {string} = {}
+    local copied: integer = 1
+    for i, item in ipairs(items) do
+        if item.text == "sub" and tokenText(items, i - 1) == ":" then
+            assert(tokenText(items, i - 3) == "return" and identifier(tokenText(items, i - 2)))
+            assert(tokenText(items, i + 1) == "(")
+            local first = tokenText(items, i + 2)
+            local comma: integer = i + 3
+            if first == "1" then
+                first = "0"
+            else
+                assert(identifier(first) and tokenText(items, comma) == "+" and tokenText(items, comma + 1) == "1")
+                comma += 2
+            end
+            local last = tokenText(items, comma + 1)
+            assert(tokenText(items, comma) == "," and identifier(last) and tokenText(items, comma + 2) == ")")
+            result[#result + 1] = text:sub(copied, items[i + 1].last) .. first .. ", " .. last .. " - 1"
+            copied = items[comma + 1].last + 1
+        end
+    end
+    result[#result + 1] = text:sub(copied)
+
+    return migrate(table.concat(result))
+end
+
 export function read(path: string): string
-    assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
+    assert(path == "bench.probe" or path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
-    local text = link.read("src/" .. stem .. ".nupp")
-    if path == "compiler.edit.quoted" then
-        return buffers(text, true)
-    elseif path == "compiler.edit.probe" then
-        return buffers(text, false)
+    local text = link.read((path == "bench.probe" and "" or "src/") .. stem .. ".nupp")
+    if path == "compiler.edit.locations" then
+        -- The pinned seed has one table type for both records and structs.
+        -- Position is an immutable pair of coordinates with value semantics.
+        local fields, count = migrate(text):gsub("export record Position", "export struct Position")
+        assert(count == 1)
+        return buffers(fields, true, nil)
+    elseif path == "compiler.edit.binary" then
+        local unbound, count = text:gsub("import compiler%.edit%.seeddigest%s+const bytes = seeddigest%.provider", "")
+        assert(count == 1)
+        local result, signatures = unbound:gsub("%): string", "): bytes")
+        assert(signatures == 1)
+        return buffers(result, true, nil)
+    elseif path == "compiler.edit.storage"
+        or path == "compiler.edit.packedfields"
+        or path == "compiler.edit.immediates"
+        or path == "compiler.edit.padding"
+    then
+        -- Strip only the frozen seed binding. The constructor and its
+        -- argument must come from the actual source being compiled.
+        local unbound, count = text:gsub("import compiler%.edit%.seedbytes%s+const bytes = seedbytes%.copy", "")
+        assert(count == 1)
+        local result, signatures = unbound:gsub("%): string", "): bytes")
+        local packedFields = path == "compiler.edit.packedfields"
+        local expected = packedFields and 3 or path == "compiler.edit.immediates" and 2 or 1
+        assert(signatures == expected)
+        return buffers(result, true, packedFields and "values" or nil)
+    elseif path == "compiler.edit.literalbytes"
+        or path == "compiler.edit.escaped"
+        or path == "compiler.edit.rawliteral"
+        or path == "compiler.edit.textliteral"
+    then
+        return buffers(text, true, nil, true)
+    elseif path == "compiler.edit.nametext" then
+        return textRanges(text)
+    elseif path == "compiler.edit.quoted"
+        or path == "compiler.edit.literaloffset"
+        or path == "compiler.edit.lexeme"
+        or path == "compiler.edit.wordspan"
+        or path == "compiler.edit.nameguards"
+        or path == "compiler.edit.digitspan"
+        or path == "compiler.edit.fieldreader"
+        or path == "compiler.edit.signaturecommand"
+    then
+        return buffers(text, true, nil)
+    elseif path == "compiler.edit.interning" then
+        -- The constructor owns a concrete hash map, never an interface.
+        local fields, count = migrate(text):gsub("buckets: Map<", "buckets: HashMap<")
+        assert(count == 1)
+        return buffers(fields, false, nil, nil, "buckets")
+    elseif path == "compiler.edit.fieldwriter" then
+        return buffers(text, true, "fields")
+    elseif path == "bench.probe"
+        or path == "compiler.edit.wordmap"
+        or path == "compiler.edit.valuewords"
+        or path == "compiler.edit.valuepredicates"
+        or path == "compiler.edit.setupdates"
+        or path == "compiler.edit.valueset"
+    then
+        return buffers(text, false, nil)
     end
 
     return migrate(text)

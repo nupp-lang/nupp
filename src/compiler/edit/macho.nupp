@@ -4,42 +4,218 @@ import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.arrayruntime
 import compiler.edit.resumecode
-import compiler.edit.binary
+import compiler.edit.digestruntime
+import compiler.edit.seedpad
+import compiler.edit.packedfields
 import compiler.edit.capacity
 import compiler.edit.native
 import compiler.edit.frame
+import compiler.edit.flow
 import compiler.edit.recovery
 import compiler.edit.task
 import compiler.edit.utf8scan
+import compiler.edit.wordmap
 
-const words = binary.words
-const word = binary.word
-const pad = binary.pad
+const words = packedfields.words
+const word = packedfields.word
+const pad = seedpad.pad
 const byte = string.char
 export const SLOT: integer = capacity.SLOT
+const REPORT_BYTES = 40
+export type Children = {[integer]: {integer}}
 export type Probe = {
     name: string,
     x: integer,
     y: integer,
     z: integer?,
     w: integer?,
+    fifth: integer?,
     text: string?,
     byteSpan: string?,
     textResult: boolean?,
+    textSlice: boolean?,
+    recordResult: string?,
+    recordSize: integer?,
+    arrayResult: string?,
     optionalResult: boolean?,
     pairResult: boolean?,
+    wordMap: {integer}?,
     xs: {integer}?,
     ys: {integer}?,
     byteMask: integer?,
     recordX: {integer}?,
     recordY: {integer}?,
+    childrenX: Children?,
+    childrenY: Children?,
+    arraysX: Children?,
+    arraysY: Children?,
     alias: boolean?,
     transfer: string?,
     report: boolean?,
+    reportBytes: boolean?,
+    reportSize: integer?,
     countFrees: boolean?,
     iterations: integer?,
     mode: ("pause" | "resume" | "cancel" | "finish")?
 }
+
+-- The probe frame can hold at most sixteen triples plus the header.
+-- Rebuild from the bounded ordered log. No supplied slot is followed
+-- until the entire table matches the canonical zero-seed representation.
+const MAX_MAP_CAPACITY = 16
+
+export function requireMapStorage(cells: {integer}): nil
+    local n = #cells
+    assert(n <= 3 + 3 * MAX_MAP_CAPACITY, "map exceeds probe frame")
+    local count = 0
+    for i, value in pairs(cells) do
+        assert(math.type(i) == "integer" and i >= 1 and i <= n and math.type(value) == "integer", "invalid map word")
+        count += 1
+    end
+    assert(count == n, "missing map word")
+    if n == 0 then
+        return
+    end
+    assert(n >= 3 and cells[2] == 0, "expected a zero-seed map header")
+    local size, slotsAvailable = cells[1], cells[3]
+    assert(
+        slotsAvailable >= 4 and slotsAvailable <= MAX_MAP_CAPACITY and slotsAvailable & (slotsAvailable - 1) == 0,
+        "invalid map capacity"
+    )
+    assert(size >= 1 and size <= slotsAvailable // 2 and n == 3 + 3 * slotsAvailable, "invalid map size")
+    local expected: {integer} = {}
+    for i = 1, size do
+        local _, present = wordmap.put(expected, cells[3 * i + 1], cells[3 * i + 2], 0)
+        assert(present == 0, "duplicate map key")
+    end
+    assert(#expected == n, "invalid map capacity")
+    for i = 1, n do
+        assert(cells[i] == expected[i], "invalid packed map layout")
+    end
+end
+
+export function requireWordMap(p: Probe, growth: boolean): nil
+    assert(
+        p.mode == "finish"
+        and not p.transfer
+        and p.x == 0
+        and math.type(p.y) == "integer"
+        and not p.xs
+        and not p.ys
+        and not p.alias
+        and (p.byteMask or 0) == 0
+        and not p.recordX
+        and not p.recordY
+        and not p.text
+        and not p.byteSpan
+        and not p.childrenX
+        and not p.childrenY
+        and not p.arraysX
+        and not p.arraysY
+        and p.z == nil
+        and p.w == nil
+        and p.fifth == nil
+        and not p.optionalResult
+        and not p.pairResult
+        and not p.textResult
+        and not p.arrayResult
+        and (not p.countFrees or growth and p.report),
+        "invalid borrowed map probe for " .. p.name
+    )
+    requireMapStorage(assert(p.wordMap))
+end
+
+export function requireArrayResult(p: Probe, growth: boolean): nil
+    if p.reportSize then
+        assert(p.arrayResult == "bytes" and not p.reportBytes and not p.pairResult and not p.recordResult)
+        assert(math.type(p.reportSize) == "integer" and p.reportSize >= 1 and p.reportSize <= 32)
+    end
+    local key = p.recordResult
+    if key then
+        local width = assert(p.recordSize)
+        assert(#key > 0 and math.type(width) == "integer" and width > 0 and width <= flow.MAX_FIELDS)
+        assert(
+            not p.arrayResult
+            and not p.textSlice
+            and not p.pairResult
+            and not p.optionalResult
+            and not p.byteSpan
+            and not p.wordMap
+            and not p.xs
+            and not p.ys
+            and not p.alias
+            and (p.byteMask or 0) == 0
+            and p.y == 0
+            and p.z == nil
+            and p.w == nil
+            and p.fifth == nil,
+            "expected a unary record constructor for " .. p.name
+        )
+    elseif p.textSlice then
+        local span = assert(p.byteSpan, "missing dynamic text argument for " .. p.name)
+        assert(
+            p.textSlice == true
+            and p.arrayResult == "bytes"
+            and type(span) == "string"
+            and not p.pairResult
+            and not p.reportBytes
+            and not p.wordMap
+            and not p.xs
+            and not p.ys
+            and not p.alias
+            and (p.byteMask or 0) == 0
+            and p.x == 0
+            and p.y == 0
+            and math.type(p.x) == "integer"
+            and math.type(p.y) == "integer"
+            and (p.z == nil or math.type(p.z) == "integer")
+            and (p.w == nil or (p.z ~= nil and math.type(p.w) == "integer"))
+            and p.fifth == nil,
+            "invalid dynamic text probe for " .. p.name
+        )
+        assert(utf8scan.invalidOffset(span) == #span, "invalid UTF-8 argument for " .. p.name)
+    elseif p.optionalResult or p.byteSpan ~= nil then
+        assert(
+            p.arrayResult == "bytes"
+            and (p.pairResult == true) == (p.optionalResult == true)
+            and p.byteSpan ~= nil
+            and (p.byteMask or 0) == 0
+            and not p.xs
+            and not p.ys
+            and not p.alias
+            and p.x == 0
+            and p.y == 0
+            and (p.z ~= nil or not p.pairResult)
+            and p.w == nil,
+            "invalid byte span result for " .. p.name
+        )
+    elseif p.arrayResult == "bytes" then
+        local mask = p.byteMask or 0
+        assert(
+            (mask == 0 or mask == 1 and p.xs)
+            and (not p.pairResult or mask == 1)
+            and (not p.xs or p.x == 0)
+            and not p.ys
+            and (not p.xs or p.y == 0)
+            and p.z == nil
+            and p.w == nil,
+            "expected one or two integers or one array for " .. p.name
+        )
+    end
+    assert(
+        (key ~= nil or p.arrayResult == "u8" or p.arrayResult == "i64" or p.arrayResult == "bytes")
+        and growth
+        and p.mode == "finish"
+        and p.report
+        and not p.transfer
+        and (not p.pairResult or p.arrayResult == "bytes")
+        and not p.textResult
+        and not p.text
+        and not p.recordX
+        and not p.recordY,
+        "expected a synchronous owned array report for " .. p.name
+    )
+end
 
 -- Only the first argument can be a descriptor in a wide scalar call.
 -- Its address takes the place of x. The remaining words are all i64.
@@ -56,8 +232,12 @@ export function wideArray(p: Probe): boolean
         and not p.byteSpan
         and not p.recordX
         and not p.recordY
+        and not p.childrenX
+        and not p.childrenY
+        and not p.arraysX
+        and not p.arraysY
         and not p.optionalResult
-        and not p.pairResult
+        and not (p.pairResult and p.arrayResult)
         and not p.textResult
 end
 
@@ -153,6 +333,7 @@ local function stackStore(arm: boolean, at: integer, reg: integer): string
 end
 
 local function recordAddress(arm: boolean, at: integer, reg: integer): string
+    assert(at >= 0 and at < 4096 and at % 8 == 0, "invalid record displacement")
     if arm then
         return word(0x910003e0 | (at << 10) | reg)
     end
@@ -160,12 +341,59 @@ local function recordAddress(arm: boolean, at: integer, reg: integer): string
     return byte(0x48, 0x8d, 0x84 | (reg << 3), 0x24) .. word(at)
 end
 
-local function recordArgument(target: native.Target, items: {integer}, at: integer, reg: integer): string
+local function recordSpace(items: {integer}?, children: Children?, arrays: Children?): integer
+    local count = items and #items or 0
+    if children then
+        assert(items and next(children) ~= nil, "unexpected record children")
+        for field, child in pairs(children) do
+            assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
+            assert(#child > 0, "empty record child")
+            count += #child
+        end
+    end
+
+    if arrays then
+        assert(items and next(arrays) ~= nil, "unexpected record arrays")
+        for field, values in pairs(arrays) do
+            assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
+            assert(not (children and children[field]), "overlapping record fields")
+            count += space(values, false)
+        end
+    end
+
+    return count
+end
+
+-- Children follow the parent in field order. Install only addresses
+-- computed from this invocation's stack, never a caller-supplied pointer.
+local function recordArgument(
+    target: native.Target,
+    items: {integer},
+    at: integer,
+    reg: integer,
+    children: Children?,
+    arrays: Children?,
+    descriptors: {integer}
+): string
     local arm = target == "arm64"
     local scratch = arm and 9 or 0
     local code = ""
+    local nextChild = at + #items * 8
     for i, value in ipairs(items) do
-        code ..= native.load(target, scratch, value) .. stackStore(arm, at + (i - 1) * 8, scratch)
+        local child = children and children[i]
+        local values = arrays and arrays[i]
+        if child then
+            code ..= recordArgument(target, child, nextChild, scratch, nil, nil, descriptors)
+            nextChild += #child * 8
+        elseif values then
+            local slot = nextChild // 8
+            descriptors[#descriptors + 1] = slot
+            code ..= argument(target, values, slot, scratch, false)
+            nextChild += space(values, false) * 8
+        else
+            code ..= native.load(target, scratch, value)
+        end
+        code ..= stackStore(arm, at + (i - 1) * 8, scratch)
     end
 
     return code .. recordAddress(arm, at, reg)
@@ -173,7 +401,14 @@ end
 
 -- Three words: presence (2 means malformed), byte length, padded prefix.
 -- Validate the entire returned range against the callee slot before reading it.
-local function captureText(target: native.Target, slot: integer, pc: integer, at: integer, optional: boolean): string
+local function captureText(
+    target: native.Target,
+    slot: integer,
+    extent: integer,
+    pc: integer,
+    at: integer,
+    optional: boolean
+): string
     local arm = target == "arm64"
     local base = arm and word(0x10000009) .. native.load(target, 10, slot - pc) .. word(0x8b0a0129)
         or byte(0x4c, 0x8d, 0x05) .. word(slot - pc - 7)
@@ -204,7 +439,7 @@ local function captureText(target: native.Target, slot: integer, pc: integer, at
 
     -- Unsigned subtraction rejects pointers below the slot or past its end.
     put(arm and word(0xcb090009) or byte(0x49, 0x89, 0xc1, 0x4d, 0x29, 0xc1))
-    put(native.load(target, 10, SLOT))
+    put(native.load(target, 10, extent))
     put(arm and word(0xeb09014a) or byte(0x4d, 0x29, 0xca))
     branch(done, "uge", true)
     put(arm and word(0xeb01015f) or byte(0x49, 0x39, 0xd2)) -- remaining >= length
@@ -240,9 +475,28 @@ local function captureText(target: native.Target, slot: integer, pc: integer, at
     return native.resolve(target, parts, labels, patches, pc, {})
 end
 
-local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
+local function entry(
+    target: native.Target,
+    slots: native.Slots,
+    extents: {[integer]: integer},
+    probes: {Probe},
+    growth: boolean
+): (string, integer)
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
+        if probe.reportBytes then
+            assert(
+                not probe.textSlice and probe.arrayResult == "bytes" and probe.byteSpan ~= nil and probe.z == nil,
+                "expected digest result"
+            )
+        end
+        if probe.wordMap then
+            requireWordMap(probe, growth)
+        end
+        assert((probe.recordSize ~= nil) == (probe.recordResult ~= nil), "incomplete result layout")
+        if probe.arrayResult or probe.recordResult or probe.textSlice or probe.reportSize then
+            requireArrayResult(probe, growth)
+        end
         local mask = probe.byteMask or 0
         local buffered = probe.byteSpan ~= nil and probe.ys ~= nil
         if buffered then
@@ -257,14 +511,19 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             local arrays = (probe.xs and 1 or 0) | ((probe.ys or probe.alias) and 2 or 0)
             assert(mask & arrays == mask and (not probe.alias or mask == 3), "invalid byte array probe")
         end
-        if probe.pairResult then
+        if probe.pairResult and probe.xs then
+            assert(
+                (probe.arrayResult == "bytes" or wideArray(probe))
+                and (not probe.countFrees or growth and probe.report),
+                "invalid array result pair probe"
+            )
+        elseif probe.pairResult then
             assert(
                 probe.mode == "finish"
                 and not probe.transfer
                 and not probe.textResult
                 and not probe.text
-                and not probe.xs
-                and (buffered or not probe.ys and not probe.countFrees)
+                and (buffered or probe.arrayResult == "bytes" or not probe.ys and not probe.countFrees)
                 and not probe.alias
                 and not probe.recordX
                 and not probe.recordY
@@ -272,13 +531,16 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
                 "result pairs require synchronous scalar or byte span arguments"
             )
         end
+        assert(not (probe.childrenX or probe.arraysX) or probe.recordX, "missing first parent record")
+        assert(
+            not (probe.childrenY or probe.arraysY) or (probe.recordY and not probe.alias),
+            "unexpected second record children"
+        )
         if probe.recordX or probe.recordY then
             assert(
                 probe.mode == "finish"
                 and not probe.transfer
-                and not probe.countFrees
-                and probe.z == nil
-                and probe.w == nil
+                and (not probe.countFrees or growth and probe.report and (probe.arraysX or probe.arraysY))
                 and probe.text == nil
                 and probe.byteSpan == nil
                 and not probe.xs
@@ -320,7 +582,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         if payload ~= nil then
             assert(probe.x == 0 and probe.y == 0)
             assert(not probe.xs and not probe.alias and not probe.transfer)
-            assert(buffered or not probe.ys and not probe.countFrees)
+            assert(buffered or not probe.ys and (not probe.countFrees or probe.arrayResult ~= nil))
             if probe.byteSpan ~= nil then
                 assert(probe.text == nil and probe.mode == "finish", "invalid byte span probe")
             else
@@ -335,9 +597,15 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             end
             buffers[#buffers + 1] = payload
         end
+        assert(
+            probe.fifth == nil or (probe.w ~= nil and (probe.recordX or probe.recordY)),
+            "expected a five-argument record probe"
+        )
         assert(probe.w == nil or probe.z ~= nil or buffered, "the fourth argument requires a third")
         assert(
             probe.z == nil
+            or probe.recordX
+            or probe.recordY
             or wideArray(probe)
             or (
                 (not probe.mode or probe.mode == "finish")
@@ -345,8 +613,6 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
                 and not probe.xs
                 and not probe.ys
                 and not probe.alias
-                and not probe.recordX
-                and not probe.recordY
             ),
             "extra arguments require a synchronous scalar entry"
         )
@@ -372,13 +638,24 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
         if probe.iterations then
             repeated = true
         end
-        local records = (probe.recordX and #probe.recordX or 0) + (probe.recordY and #probe.recordY or 0)
+        local records = recordSpace(
+            probe.recordX,
+            probe.childrenX,
+            probe.arraysX
+        ) + recordSpace(probe.recordY, probe.childrenY, probe.arraysY)
         local bytes_ = probe.byteMask or 0
-        storage = math.max(storage, space(probe.xs, bytes_ & 1 ~= 0) + space(probe.ys, bytes_ & 2 ~= 0) + records)
+        storage = math.max(
+            storage,
+            space(probe.wordMap or probe.xs, bytes_ & 1 ~= 0) + space(probe.ys, bytes_ & 2 ~= 0) + records
+        )
         if probe.textResult then
             size += 24
         else
-            size += probe.report and 40 or (probe.mode and 32 or 8)
+            size += probe.report and REPORT_BYTES or (probe.mode and 32 or 8)
+            if probe.arrayResult or probe.recordResult then
+                size += 8
+            end
+            size += probe.reportBytes and digestruntime.SIZE or ((probe.reportSize or 0) + 7) // 8 * 8
             if probe.optionalResult then
                 size += 8
             end
@@ -391,7 +668,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
     local counter = scratch + (framed and frame.BYTES or 0)
     local first = (counter + (repeated and 16 or 0)) // 8
     local room = ((first + storage + 1) // 2) * 16
-    assert(#probes > 0 and room <= 1024)
+    assert(#probes > 0 and room <= 1024, "invalid probe frame size")
     local code = arm and words({
         0xa9bf7bfd,
         0x910003fd,
@@ -441,7 +718,8 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
                 end
             end
         end
-        local xs, ys = probe.xs, probe.ys
+        local descriptors: {integer} = {}
+        local xs, ys = probe.wordMap or probe.xs, probe.ys
         local bytes_ = probe.byteMask or 0
         local leftBytes, rightBytes = bytes_ & 1 ~= 0, bytes_ & 2 ~= 0
         local second = first + space(xs, leftBytes)
@@ -464,12 +742,16 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             nextBuffer += #payload
         elseif recordX or recordY then
             local firstByte = first * 8
-            code ..= recordX and recordArgument(target, recordX, firstByte, a) or native.load(target, a, probe.x)
+            code ..= recordX
+                and recordArgument(target, recordX, firstByte, a, probe.childrenX, probe.arraysX, descriptors)
+                or native.load(target, a, probe.x)
             if probe.alias then
                 code ..= recordAddress(arm, firstByte, b)
             else
-                local secondByte = firstByte + (recordX and #recordX * 8 or 0)
-                code ..= recordY and recordArgument(target, recordY, secondByte, b) or native.load(target, b, probe.y)
+                local secondByte = firstByte + recordSpace(recordX, probe.childrenX, probe.arraysX) * 8
+                code ..= recordY
+                    and recordArgument(target, recordY, secondByte, b, probe.childrenY, probe.arraysY, descriptors)
+                    or native.load(target, b, probe.y)
             end
         else
             code ..= xs and argument(target, xs, first, a, leftBytes) or native.load(target, a, probe.x)
@@ -489,26 +771,48 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             local reg = probe.mode and (arm and 4 or 9) or native.parameterRegister(target, 4)
             code ..= native.load(target, reg, w)
         end
+        local fifth = probe.fifth
+        if fifth ~= nil then
+            code ..= native.load(target, arm and 5 or 8, fifth)
+        end
         local dest = assert(slots[probe.name])
         code ..= native.jump(target, dest - #code, true)
         -- Framed callees preserve the frame pointer in x2 or rdx.
         if probe.mode == "resume" or probe.mode == "cancel" then
             resume(dest, probe.mode == "cancel")
         end
+        local row = at
         if probe.textResult then
-            code ..= captureText(target, dest, #code, at, probe.optionalResult == true)
+            code ..= captureText(target, dest, assert(extents[dest]), #code, at, probe.optionalResult == true)
             at += 24
         else
             save()
         end
-        -- The probe owns its input descriptors. Save the payload first, then
-        -- include caller-side releases in the frame report when requested.
-        if growth and (xs or ys) then
-            for arg = 1, 2 do
-                if arg == 1 and xs or arg == 2 and ys then
-                    code ..= arraycode.descriptor(arm, arg == 1 and first or second, false, a)
-                    code ..= native.jump(target, arrayabi.FREE - #code, true)
-                end
+        -- Capture before releasing the owned descriptor. Report the free
+        -- with the other releases, even for a cleared but allocated array.
+        if probe.arrayResult or probe.recordResult then
+            local slot = scratch // 8 + frame.ARRAY_RESULT
+            code ..= arraycode.firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
+            code ..= stackStore(arm, row + REPORT_BYTES, 0)
+            local width = probe.reportBytes and digestruntime.SIZE or probe.reportSize
+            if width then
+                code ..= arraycode.captureBytes(arm, slot, row + REPORT_BYTES + 8, width)
+            end
+            code ..= arraycode.descriptor(arm, slot, false, a)
+            code ..= native.jump(target, arrayabi.FREE - #code, true)
+        end
+        -- The probe owns its input descriptors as well.
+        if growth then
+            if xs then
+                descriptors[#descriptors + 1] = first
+            end
+            if ys then
+                descriptors[#descriptors + 1] = second
+            end
+            -- An aliased parent was materialized only once.
+            for _, slot in ipairs(descriptors) do
+                code ..= arraycode.descriptor(arm, slot, false, a)
+                code ..= native.jump(target, arrayabi.FREE - #code, true)
             end
         end
         if not probe.textResult and probe.optionalResult and not probe.mode then
@@ -522,6 +826,12 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
                 code ..= arm and word(0xf9401040) or byte(0x48, 0x8b, 0x42, 32)
                 save()
             end
+            -- The first element was saved before release. Presence and
+            -- the cursor follow it, distinguishing empty bytes from nil.
+            if probe.arrayResult or probe.recordResult then
+                at += 8
+            end
+            at += probe.reportBytes and digestruntime.SIZE or ((probe.reportSize or 0) + 7) // 8 * 8
             if probe.optionalResult then
                 code ..= arm and word(0xf9400040 | (frame.PRESENCE << 10)) or byte(0x48, 0x8b, 0x42, frame.PRESENCE * 8)
                 save()
@@ -577,10 +887,23 @@ export function object(
     slots: native.Slots,
     probes: {Probe},
     fragments: {string},
-    growth: boolean?
+    growth: boolean?,
+    digest: boolean?
 ): string
+    assert(not digest or growth)
+    for _, probe in ipairs(probes) do
+        if probe.arrayResult and probe.byteSpan and probe.z == nil and not probe.textSlice then
+            assert(digest, "missing digest runtime")
+        end
+    end
     local arm = target == "arm64"
-    local start, fix = entry(target, slots, probes, growth == true)
+    local extents: {[integer]: integer} = {}
+    local address: integer = SLOT
+    for _, fragment in ipairs(fragments) do
+        extents[address] = #fragment
+        address += #fragment
+    end
+    local start, fix = entry(target, slots, extents, probes, growth == true)
     local prefix = ""
     local calls = ""
     local imports = ""
@@ -588,12 +911,23 @@ export function object(
     if growth then
         local alloc: integer, free: integer = 0, 0
         prefix, alloc, free = arrayruntime.prefix(target, probes[1].countFrees)
-        -- Mach-O branch relocations are ordered by descending address.
-        calls = words({free, 0x2d000003, alloc, 0x2d000002})
         imports = words({#names, 1, 0, 0, #names + 9, 1, 0, 0})
         names ..= "_realloc\0_free\0"
+        if digest then
+            local stub, reserve, sha = digestruntime.prefix(target)
+            prefix = stub .. prefix
+            alloc += #stub
+            free += #stub
+            -- The second realloc branch reuses the same undefined symbol.
+            calls = words({sha, 0x2d000004, reserve, 0x2d000002})
+            imports ..= words({#names, 1, 0, 0})
+            names ..= "_CC_SHA256\0"
+        end
+        -- Mach-O branch relocations are ordered by descending address.
+        calls = words({free, 0x2d000003, alloc, 0x2d000002}) .. calls
     end
-    local count = growth and 3 or 1
+    local count = digest and 4 or growth and 3 or 1
+    local relocations = 1 + #calls // 8
     local text = prefix .. start .. table.concat(fragments)
     local commands = 152 + 24 + 24 + 80
     local offset = 32 + commands
@@ -623,14 +957,14 @@ export function object(
         offset,
         3,
         reloc,
-        count,
+        relocations,
         0x80000400,
         0,
         0,
         0
     })
     local build = words({0x32, 24, 1, 0x0d0000, 0x0d0000, 0})
-    local symoff = reloc + 8 * count
+    local symoff = reloc + 8 * relocations
     local symbols = words({
         2,
         24,

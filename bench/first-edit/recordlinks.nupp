@@ -1,0 +1,82 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.workspace
+import tests.compiler.ir.recordlinks
+
+local function run(target: native.Target): nil
+    local path = ".nupp/recordlinks_" .. target
+    local work = workspace.open(recordlinks.ROOT, target, 1)
+    local cold = assert(workspace.refresh(work, {recordlinks = recordlinks.CLIENT, model = recordlinks.MODEL}))
+    local name, child = recordlinks.UPDATE, recordlinks.CHILD
+    local probes: {
+        macho.Probe
+    } = {
+        {
+            name = name,
+            x = 0,
+            y = 0,
+            recordX = {0, math.mininteger, 0},
+            childrenX = {[child] = {7, 100}},
+            alias = true,
+            mode = "finish",
+            report = true
+        },
+        {
+            name = name,
+            x = 0,
+            y = 0,
+            recordX = {0, -42, 0},
+            childrenX = {[child] = {7, 100}},
+            recordY = {0, 90, 0},
+            childrenY = {[child] = {45, math.maxinteger}},
+            mode = "finish",
+            report = true
+        }
+    }
+
+    local restored = arrayprobes.reorder(work, path, cold, probes, recordlinks.MODEL, recordlinks.editedModel())
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = name, x = 0, y = 0, recordX = {0, 42, 0}, alias = true, mode = "finish"},
+        {
+            name = name,
+            x = 0,
+            y = 0,
+            recordX = {1, 42, 0},
+            childrenX = {[child] = {7, 100}},
+            alias = true,
+            mode = "finish"
+        },
+        {
+            name = name,
+            x = 0,
+            y = 0,
+            recordX = {0, 42, 1},
+            childrenX = {[child] = {7, 100}},
+            alias = true,
+            mode = "finish"
+        },
+        {name = name, x = 0, y = 0, recordX = {0, 42, 0}, childrenX = {[1] = {7, 100}}, alias = true, mode = "finish"},
+        {name = name, x = 0, y = 0, recordX = {0, 42, 0}, childrenX = {[child] = {7}}, alias = true, mode = "finish"},
+        {
+            name = name,
+            x = 0,
+            y = 0,
+            recordX = {0, 42, 0},
+            childrenX = {[child] = {7, 100}},
+            childrenY = {[child] = {45, 99}},
+            alias = true,
+            mode = "finish"
+        }
+    }
+    for _, probe in ipairs(invalid) do
+        assert(not pcall(link.update, path .. "_invalid", restored, {probe}, nil))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

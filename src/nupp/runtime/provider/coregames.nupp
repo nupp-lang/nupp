@@ -13,7 +13,6 @@ import nupp
 import nupp.runtime.workerlanes
 import nupp.runtime.provider.corechannels
 import nupp.runtime.rawcoroutine
-import nupp.vm
 import nupp.runtime.luastreams
 
 -- The worker entry resolves the private command handler through this name.
@@ -498,7 +497,7 @@ function Recording.checkpoint(self): string
 end
 
 export function spawn<A..., R...>(body: function(A...): R..., ...: A...): affine(Game)
-    if restorepolicies.loading() then
+    if restorepolicies.isLoading() then
         -- The program's own first module, say, loaded again for a policy it declares.
         error("nupp.vm.spawn: this module is loading for a restore policy it declares", 0)
     end
@@ -571,7 +570,7 @@ local function captured(
         error("snapshot: the game cannot be captured: " .. problem, 0)
     end
     local _ = restorepolicies.takeEndpoints()
-    local saved = envelope(session, vm.files.checkpointFiles())
+    local saved = envelope(session, nupp.vm.files.checkpointFiles())
     write(saved)
     -- A socket no `io.net` value holds is one nothing would tell that its peer
     -- is gone, unless the wait that opens it is interrupted.
@@ -751,7 +750,7 @@ export function _serve(inbound: any, outbound: any, checkpoint: string, mode: re
     operations.track(true)
     local _ = require("nupp.runtime.luaio")
     luastreams.enableCheckpointFiles()
-    vm.files.carryWholeTable(true)
+    nupp.vm.files.carryWholeTable(true)
     local report: RestoreReport? = nil
     local opened, root, outcome, initialNow, initialWake = pcall(function(): (thread, Event?, number, number?)
         local saved = nupp.snapshot.loadData(checkpoint)
@@ -763,7 +762,7 @@ export function _serve(inbound: any, outbound: any, checkpoint: string, mode: re
         taskcalls.setclock(now)
 
         if saved.files ~= nil then
-            vm.files.restoreFiles(saved.files)
+            nupp.vm.files.restoreFiles(saved.files)
         end
 
         -- Again, since starting this instance has loaded more. The game hasn't run.

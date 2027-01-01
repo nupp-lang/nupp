@@ -1,0 +1,117 @@
+import bench.realmodules
+import compiler.edit.packedfields
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.fieldwriter
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+import tests.compiler.ir.immutablebytes
+
+export const ROOT = "arrayproducers"
+export const ENCODE = "compiler.edit.fieldwriter.encode"
+export const READBACK = ROOT .. ".readback"
+export const RELAY = ROOT .. ".relay"
+export const CLIENT = [[import compiler.edit.fieldwriter
+
+export function readback(fields: Array<i64>): i64
+    local data: Array<u8> = fieldwriter.encode(fields)
+    return i64(data[0])
+end
+
+export function relay(fields: Array<i64>): Array<u8>
+    local data: Array<u8> = fieldwriter.encode(fields)
+    assert(#fields < 49)
+    return data
+end]]
+
+export function sources(): modules.Sources
+    local edition = realmodules.capture("compiler.edit.fieldwriter")
+    edition[ROOT] = CLIENT
+
+    return edition
+end
+
+export function fields(count: integer): {integer}
+    local result: {integer} = {-4294967297, math.mininteger, 0x7f80ff00}
+    for i = 4, count do
+        result[i] = i * 257
+    end
+
+    return result
+end
+
+export function failureSite(name: string, marker: string): integer
+    local first = assert(CLIENT:find("export function " .. name, 1, true))
+    return assert(CLIENT:find(marker, first, true)) - first + 1
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, edition))
+    local leaves: ir.Signatures = {
+        ["compiler.edit.fieldwriter.append"] = control.BYTE_CALL,
+        ["compiler.edit.fieldwriter.words"] = control.BUFFER_CALL,
+        [ENCODE] = control.U8_FROM_WORDS
+    }
+    local graphs: {[string]: control.Graph} = {}
+    for slot, declaration in ipairs(modules.resolve(ROOT, edition)) do
+        local graph = sourcegraph.lower(declaration)
+        assert(graph.slot == slot)
+        control.verify(graph, leaves)
+        graphs[declaration.name] = graph
+    end
+    for _, name in ipairs({READBACK, RELAY}) do
+        local graph = assert(graphs[name])
+        local producers: integer = 0
+        for i, op in ipairs(graph.body.operations) do
+            if op.kind == flow.ARRAY_PRODUCER then
+                assert(graph.body.names[i] == ENCODE)
+                producers += 1
+            end
+        end
+        assert(producers == 1)
+    end
+
+    local input = fields(48)
+    local expected = fieldwriter.encode(input)
+    local serialized = packedfields.words(input)
+    assert(#expected == 192 and #serialized == #expected)
+    for i, value in ipairs(expected) do
+        assert(value == serialized:byte(i))
+    end
+    for _, name in ipairs({ENCODE, RELAY}) do
+        local graph = assert(graphs[name])
+        local output, site = evaluator.evaluateArray(graph, 0, 0, unreachable, {input}, graphs)
+        assert(site == 0 and table.concat(output, ",") == table.concat(expected, ","))
+        output, site = evaluator.evaluateArray(graph, 0, 0, unreachable, {{}}, graphs)
+        assert(site == 0 and #output == 0)
+    end
+    local readback = assert(graphs[READBACK])
+    local value, site = evaluator.evaluate(readback, 0, 0, unreachable, {input}, graphs)
+    assert(value == 255 and site == 0)
+    value, site = evaluator.evaluate(readback, 0, 0, unreachable, {{}}, graphs)
+    assert(value == 0 and site == failureSite("readback", "[0]"))
+    local output, failed = evaluator.evaluateArray(assert(graphs[RELAY]), 0, 0, unreachable, {fields(49)}, graphs)
+    assert(#output == 0 and failed == failureSite("relay", "assert("))
+
+    for _, declaration in ipairs({
+        "fields: Array<u8>): Array<u8> local data: Array<u8>",
+        "fields: Array<i64>): Array<i64> local data: Array<i64>"
+    }) do
+        local bad = "import compiler.edit.fieldwriter\nexport function bad("
+            .. declaration
+            .. " = fieldwriter.encode(fields) return data end"
+        assert(not pcall(workspace.edit, work, ROOT, bad), declaration)
+        assert(work.current == original)
+    end
+    workspace.close(work)
+    immutablebytes.adoption()
+end

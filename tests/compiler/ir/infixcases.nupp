@@ -1,5 +1,6 @@
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.session
 import compiler.edit.sourcegraph
@@ -25,7 +26,7 @@ local function check(files: modules.Sources, x: integer, y: integer, expected: i
     control.verify(reduced, {})
     local site = marker and assert(d.text:find(marker, 1, true)) or 0
     for _, variant in ipairs({g, reduced}) do
-        local value, failure = control.evaluate(variant, x, y, noLeaf)
+        local value, failure = evaluator.evaluate(variant, x, y, noLeaf)
         assert(
             value == expected and failure == site,
             d.text .. " gave " .. tostring(value) .. " at " .. tostring(failure)

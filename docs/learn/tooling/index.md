@@ -134,9 +134,7 @@ nupp fmt --check      # report only; exits 1 if anything is unformatted
 nupp fmt src/x.nupp   # format one file to stdout
 ```
 
-The formatting rules are fixed. `--width` controls the code wrap column, while
-`--no-method-parens` and `fmt.methodParens = false` preserve unparenthesized
-method-call sugar. The formatter guarantees the output re-lexes to an identical
+The formatting rules are fixed. `--width` controls the code wrap column. The formatter guarantees the output re-lexes to an identical
 token sequence, so it cannot change a quote style, numeric literal, or trailing
 comma. See
 [formatter](formatter.md#formatter-modes) for what each way of calling it

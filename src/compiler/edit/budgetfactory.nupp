@@ -1,0 +1,6 @@
+-- Each sharing pass owns one budget, shared by all its tables.
+import compiler.edit.workbudget
+
+export function new(units: integer): workbudget.Budget
+    return {left = units}
+end

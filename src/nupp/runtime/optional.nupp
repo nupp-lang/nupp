@@ -1,17 +1,18 @@
 @!internal
 
+import nupp.internal.loading
 -- The binding modules name every target passed here for dependency tracking.
 const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"
 
 export function load(name: string): any
     if package.loaded[name] ~= nil or package.preload[name] ~= nil then
-        return require(name)
+        return loading.image(name)
     end
     local loaders = (package as any).searchers or (package as any).loaders
     assert(type(loaders) == "table", "nupp: module loaders are unavailable")
     for _, search in ipairs(loaders) do
         if type(search(name)) == "function" then
-            return require(name)
+            return loading.image(name)
         end
     end
 

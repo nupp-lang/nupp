@@ -111,6 +111,11 @@ PATCH_ONLY=1 ./bin/nupp run bench/first-edit/resume.nupp
 ./bin/nupp run bench/first-edit/rowcode.nupp
 ./bin/nupp run bench/first-edit/predicates.nupp
 ./bin/nupp run bench/first-edit/stringabi.nupp
+./bin/nupp run bench/first-edit/widegraph.nupp
+./bin/nupp run bench/first-edit/widespills.nupp
+./bin/nupp run bench/first-edit/fieldio.nupp
+./bin/nupp run bench/first-edit/mixedrecords.nupp
+./bin/nupp run bench/first-edit/recordlinks.nupp
 ./bin/nupp run bench/first-edit/bootstrap.nupp
 ```
 
@@ -177,9 +182,38 @@ addition, then edits an executable. It also runs the compiler's
 work budget and three-part hash-consing key on both targets. The
 four-argument case keeps all inputs live across checked arithmetic.
 The same driver checks a boolean guard on the hash calculation and
-the [collision scan](../../src/compiler/edit/probe.nupp) over an
-integer array, with exact and exhausted budgets.
+the [bucket update fixture](../../bench/probe.nupp) over an
+integer array, including growth, exact budgets and exhaustion.
 The driver checks assertion positions relative to the declaration.
+
+Run these signed checks with `./bin/nupp run bench/first-edit/NAME.nupp`,
+substituting the driver name for `NAME`.
+
+| Driver | What the executable checks |
+| --- | --- |
+| [recordresults](recordresults.nupp) | Record construction, nominal type and field order |
+| [commandcases](commandcases.nupp) | Mach-O load commands, absolute signature ranges and malformed input |
+| [guardcases](guardcases.nupp) | Boolean byte-span readers, identifier segments and linker paths |
+| [scannercases](scannercases.nupp) | Name ranges, allowed path bytes and exact decimal and hexadecimal scans |
+| [keywordcases](keywordcases.nupp) | String predicates, keyword boundaries, edits and undo |
+| [digestcases](digestcases.nupp) | Full SHA-256 result, release, cache reuse and report changes |
+| [indexclients](indexclients.nupp) | Owned index, shared child budget and collection cleanup |
+| [sharingresults](sharingresults.nupp) | Boolean budget charges and optional node IDs |
+| [recordclients](recordclients.nupp) | Repeated borrows, field updates and cleanup after overflow |
+| [interncases](interncases.nupp) | Exact keys, collisions, budget exhaustion and record mutation through calls |
+| [mapinputs](mapinputs.nupp) | Borrowed map probes, growth and malformed storage |
+| [maplocals](maplocals.nupp) | Local maps, overwrite and miss handling |
+| [wordmapcases](wordmapcases.nupp) | Probing and growth of ordered map storage |
+| [recordmaps](recordmaps.nupp) | Map fields and alias visibility |
+| [paddingcases](paddingcases.nupp) | Borrowed bytes, padding, size checks and independent publication |
+| [arrayresults](arrayresults.nupp) | Empty and grown byte and word results, including failure cleanup |
+| [arraycallers](arraycallers.nupp) | Transfer to a caller, forwarding and failure after transfer |
+| [arrayproducers](arrayproducers.nupp) | Borrowed array inputs and the compiler's binary field encoder |
+| [bytecopy](bytecopy.nupp) | Independent byte storage, embedded zeros, growth and release |
+| [decoderclients](decoderclients.nupp) | A borrowed input, a mutable destination and the cursor after partial writes |
+| [escapedcases](escapedcases.nupp) | Plain and escaped literals, UTF-8 fault positions, empty results and release counts |
+| [valuewords](valuewords.nupp) | Empty and multiword sets, an imported element width edit and undo |
+| [wordpredicates](wordpredicates.nupp) | Membership, equality and disjointness with aliased and separate arrays |
 
 Run only the signed probes for literal offsets with
 `BYTE_OFFSETS=1 ./bin/nupp run bench/first-edit/sourceloops.nupp`.
@@ -207,6 +241,12 @@ run also checks the three overflow sites of a nested product and
 reconstructs a signed word from two 32-bit parts. It also passes
 inline, grown and borrowed arrays directly to the UTF-8 validator,
 including invalid sequences and two aliases of the same array.
+
+[Source coordinates](locations.nupp) cover struct returns and layout
+edits. [Word updates](wordclients.nupp), [predicates](wordguards.nupp)
+and [shared results](setsharing.nupp) cover the compiler's SSA sets.
+[Binary fields](packedfields.nupp) checks byte order and ownership
+transfer. Each driver builds signed ARM64 and x64 probes on the MBP.
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
 as a root, first verbatim and then after capture-time migration. The
@@ -288,7 +328,8 @@ checks each declaration key. The linker visits only the changed slots.
 | Add an unused parameter to `run` | `run` | 1 | 0 | 0 |
 | Repeat the edit after reopening | None | 0 | 32 | 26 |
 
-Each declaration occupies a 1024-byte development slot. Apple `ld` places
+Each declaration occupies one or more 1024-byte development slots.
+Crossing a slot boundary triggers a new layout. Apple `ld` places
 the text on the first link. An edit clones the executable on APFS, patches
 the changed code, signs the copy, verifies the signature and publishes it
 by rename. Counts include the ranges written in declaration slots. They

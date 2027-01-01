@@ -1,0 +1,24 @@
+-- Publish little-endian binary fields as independent byte snapshots.
+import compiler.edit.fieldwriter
+import compiler.edit.seedbytes
+
+const bytes = seedbytes.copy
+
+export function word(n: integer): string
+    local output: {integer} = {}
+    local _ = fieldwriter.append(output, n)
+    return bytes(output)
+end
+
+export function wide(n: integer): string
+    local output: {integer} = {}
+    local _low = fieldwriter.append(output, n)
+    local _high = fieldwriter.append(output, n >> 32)
+    return bytes(output)
+end
+
+export function words(values: {integer}): string
+    local output: {integer} = {}
+    local _ = fieldwriter.words(output, values)
+    return bytes(output)
+end

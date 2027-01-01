@@ -1,6 +1,7 @@
 -- A source process returns its suspension buffer. The host saves only
 -- logical values, reopens the file and materializes the destination ABI.
-import compiler.edit.binary
+import compiler.edit.seedpad
+import compiler.edit.packedfields
 import compiler.edit.ir
 import compiler.edit.link
 import compiler.edit.loopexamples
@@ -205,7 +206,7 @@ local function patched(base: Artifact, edited: Artifact, input: string, resume: 
     assert(exe.written > 0 and exe.written < #change.entries * macho.SLOT)
     for i, entry in ipairs(change.entries) do
         local at = exe.start + i * macho.SLOT
-        assert(exe.contents:sub(at + 1, at + macho.SLOT) == binary.pad(entry.code, macho.SLOT))
+        assert(exe.contents:sub(at + 1, at + macho.SLOT) == seedpad.pad(entry.code, macho.SLOT))
     end
     print("patch", base.target, #change.changed, exe.written)
     local output = launch(path)
@@ -217,7 +218,7 @@ end
 -- its point and rollback token once, keyed by the parent's commit number.
 local function publishOnce(path: string, frame: string): boolean
     assert(read(frame, 0) == task.WAITING)
-    local entry = binary.wide(read(frame, recovery.POINT)) .. binary.wide(read(frame, recovery.OWNER))
+    local entry = packedfields.wide(read(frame, recovery.POINT)) .. packedfields.wide(read(frame, recovery.OWNER))
     local offset = (read(frame, recovery.COMMITS) - 1) * #entry
     local saved = link.read(path)
     if offset < #saved then
@@ -280,7 +281,7 @@ local function replay(a: Artifact, b: Artifact): nil
     local nextTrip = patched(compatible, changed, repeated, false)
     verify(nextTrip, task.WAITING, 0, 3, 0, -1)
     assert(publishOnce(path, nextTrip))
-    assert(link.read(path) == recorded .. binary.wide(11) .. binary.wide(43))
+    assert(link.read(path) == recorded .. packedfields.wide(11) .. packedfields.wide(43))
     local done = patched(compatible, changed, nextTrip, true)
     verify(done, task.DONE, 1, 6, 0, -1)
     print("replay", a.target, b.target, #recorded, #link.read(path))

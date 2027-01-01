@@ -1,0 +1,66 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.maplocals
+
+local function report(value: integer, status: integer, frees: integer, site: integer): string
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(status) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(site)
+end
+
+export function run(target: native.Target): nil
+    local work = workspace.open(maplocals.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, maplocals.sources()))
+    local path = ".nupp/maplocals_" .. target
+
+    local function check(current: session.Revision, group: string, inputs: {macho.Probe}, expected: string): nil
+        for _, input in ipairs(inputs) do
+            input.mode, input.report, input.countFrees = "finish", true, true
+        end
+        local image = link.update(path .. group, current, inputs, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    local function lookup(current: session.Revision, group: string, missing: integer): nil
+        check(
+            current,
+            group,
+            {
+                {name = maplocals.LOOKUP, x = 4, y = 1},
+                {name = maplocals.LOOKUP, x = 5, y = 1},
+                {name = maplocals.LOOKUP, x = 4, y = 0}
+            },
+            report(0, task.DONE, 1, 0) .. report(missing, task.DONE, 1, 0) .. report(missing, task.DONE, 0, 0)
+        )
+    end
+
+    lookup(revision, "_lookup", 123)
+    check(
+        revision,
+        "_grow",
+        {
+            {name = maplocals.GROW, x = 13, y = 48},
+            {name = maplocals.GROW, x = 13, y = 52},
+            {name = maplocals.GROW, x = 13, y = -1}
+        },
+        report(
+            99,
+            task.DONE,
+            1,
+            0
+        ) .. report(-1, task.DONE, 1, 0) .. report(0, task.ASSERTION, 1, maplocals.failureSite())
+    )
+    lookup(assert(workspace.edit(work, maplocals.ROOT, maplocals.edited())), "_edited", 125)
+    lookup(assert(workspace.edit(work, maplocals.ROOT, maplocals.PROGRAM)), "_restored", 123)
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")
