@@ -95,6 +95,7 @@ local function start(name: string, parameters: {lane.Parameter}): lane.Lane
         numbers = {},
         names = {},
         proved = {},
+        reads = {},
         operands = {},
         edges = {},
         arguments = {},
@@ -123,6 +124,14 @@ local function emit(k: lane.Lane, kind: integer, x: integer, y: integer, number:
     end
     k.operations[#k.operations + 1] = {kind = kind, result = result, x = x, y = y}
     k.numbers[#k.operations] = number
+    -- Each read at a computed index here is inside its span: a word of
+    -- the padded text, a byte into 256 classes, the element before a
+    -- nonzero index, or two classes below four into 16 rules.
+    if kind == lane.LOAD and x ~= 0 then
+        k.reads[
+            #k.operations
+        ] = {operation = #k.operations, owner = number, version = lane.ENTRY_VERSION, width = lane.INDEX_WIDTH}
+    end
     k.blocks[#k.blocks].count += 1
     if kind == lane.BRANCH or kind == lane.JUMP then
         for _ = 1, kind == lane.BRANCH and 2 or 1 do

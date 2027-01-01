@@ -129,6 +129,25 @@ export type Field = {
     type: integer,
     builtin: string
 }
+-- The proof that a gather read is inside its span, as the bounds pass
+-- hands it over. It names the LOAD it is for, the span parameter whose
+-- length bounds the index, the version of that length the proof used,
+-- and the width in bits of the index it reasoned about. The verifier
+-- holds each against the read: a proof for another operation, another
+-- span, a length since changed, or a wider integer says nothing here.
+export type Read = {
+    operation: integer,
+    owner: integer,
+    version: integer,
+    width: integer
+}
+
+-- A span's length cannot change inside a kernel, so every read is
+-- against the length the kernel was entered with.
+export const ENTRY_VERSION: integer = 0
+-- Every index in a lane is a u32.
+export const INDEX_WIDTH: integer = 32
+
 export type Lane = {
     name: string,
     stage: integer,
@@ -142,6 +161,7 @@ export type Lane = {
     numbers: {[integer]: number},
     names: {[integer]: string},
     proved: {[integer]: boolean},
+    reads: {[integer]: Read},
     operands: {[integer]: {integer}},
     edges: {integer},
     arguments: {{integer}},
@@ -266,6 +286,25 @@ local function loopDepth(k: Lane, block: integer): integer
     end
 
     return depth
+end
+
+-- A shader cannot fail on a read outside a span: a device gives some
+-- other element or zero. So a read at a computed index is in a lane only
+-- with the proof that it is inside.
+local function readProof(read: Read?, i: integer, owner: integer): string?
+    if read == nil then
+        return "a shader cannot trap: prove this index is inside the span"
+    elseif read.operation ~= i then
+        return "the read proof is for another operation"
+    elseif read.owner ~= owner then
+        return "the read proof is for another span"
+    elseif read.version ~= ENTRY_VERSION then
+        return "the read proof is for a length the span no longer has"
+    elseif read.width ~= INDEX_WIDTH then
+        return "the read proof is for an index of another width"
+    end
+
+    return nil
 end
 
 local function operation(k: Lane, i: integer, op: Operation, primary: integer): string?
@@ -437,6 +476,12 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
             end
             if op.x ~= 0 and not k.gather then
                 return "a map kernel reads only its own element"
+            end
+            if op.x ~= 0 then
+                local problem = readProof(k.reads[i], i, position)
+                if problem then
+                    return problem
+                end
             end
             if typeOf(op.result) ~= p.type then
                 return "a loaded value has the span's element type"

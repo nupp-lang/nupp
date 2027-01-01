@@ -34,6 +34,7 @@ local function start(name: string, parameters: {lane.Parameter}, gather: boolean
         numbers = {},
         names = {},
         proved = {},
+        reads = {},
         operands = {},
         edges = {},
         arguments = {},
@@ -300,6 +301,10 @@ local function classify(gather: boolean): lane.Lane
     local mask = constant(k, lane.U32, 255)
     local low = emit(k, lane.BAND, lane.U32, byte, mask)
     local class = access(k, lane.LOAD, 3, lane.U32, low, 0)
+    -- A byte is below the 256 classes.
+    k.reads[
+        #k.operations
+    ] = {operation = #k.operations, owner = 3, version = lane.ENTRY_VERSION, width = lane.INDEX_WIDTH}
     access(k, lane.STORE, 1, lane.U32, 0, class)
     leave(k, lane.RETURN, 0)
 
@@ -703,6 +708,43 @@ function M.aVectorParameterIsAlignedInTheUniformBlock(): nil
         reals = {}
     })
     assert.eq(table.concat(out, " "), table.concat({14.0, -3.0}, " "))
+end
+
+function M.aGatherReadNeedsAProofOfItsOwn(): nil
+    local bare = classify(true)
+    bare.reads = {}
+    local problem, at = lane.verify(bare)
+    assert.eq(problem, "a shader cannot trap: prove this index is inside the span")
+    assert.eq(at, 4)
+
+    -- Each part of a proof is held against the read it is offered for.
+    local cases: {
+        {any}
+    } = {
+        {"operation", 1, "the read proof is for another operation"},
+        {"owner", 2, "the read proof is for another span"},
+        {"version", 1, "the read proof is for a length the span no longer has"},
+        {"width", 64, "the read proof is for an index of another width"}
+    }
+    for _, case in ipairs(cases) do
+        local k = classify(true)
+        local read = assert(k.reads[4])
+        if case[1] == "operation" then
+            read.operation = case[2] as integer
+        elseif case[1] == "owner" then
+            read.owner = case[2] as integer
+        elseif case[1] == "version" then
+            read.version = case[2] as integer
+        else
+            read.width = case[2] as integer
+        end
+        assert.eq((lane.verify(k)), case[3] as string)
+    end
+
+    -- A proof does not make a false claim true: the CPU route still fails.
+    local out: {integer} = {0}
+    local ok = pcall(run, classify(true), {}, {[1] = out, [2] = {0x41}, [3] = {0, 0}})
+    assert.eq(ok, false)
 end
 
 function M.theVerifierRefusesAStageItCannotPrint(): nil
