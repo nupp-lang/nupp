@@ -1,0 +1,116 @@
+-- A `@noraise` function that keeps an assertion is rejected with the
+-- comparison, what is known of each side, and the fact that is missing,
+-- or with the exhausted work budget.
+import assert
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+local function lower(text: string): control.Graph
+    local graph = sourcegraph.lower(source.parse(text)[1])
+    control.verify(graph, {})
+    return graph
+end
+
+local function assertions(graph: control.Graph): {integer}
+    local checks: {integer} = {}
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == flow.ASSERT then
+            checks[#checks + 1] = i
+        end
+    end
+
+    return checks
+end
+
+local function reasons(text: string, limit: integer): {string?}
+    local graph = lower(text)
+    local facts = bounds.analyze(graph, limit)
+    local found: {string?} = {}
+    for n, at in ipairs(assertions(graph)) do
+        found[n] = bounds.unproved(graph, facts, at)
+    end
+
+    return found
+end
+
+local function has(text: string?, piece: string): nil
+    assert(text ~= nil and text:find(piece, 1, true) ~= nil, (text or "nil") .. " lacks " .. piece)
+end
+
+const RANGED = [[export function run(x: i64, y: i64): i64
+    if x < 0 then
+        return 0
+    end
+    assert(x >= 0)
+    assert(x < 5)
+    assert(x < y)
+    assert(x ~= 3)
+    assert(x == 3)
+    assert(y >= x)
+    return x
+end]]
+
+const LENGTH = [[export function run(xs: Array<i64>, i: i64): i64
+    assert(i < #xs)
+    xs:clear()
+    assert(i < #xs)
+    return i
+end]]
+
+export function run(): nil
+    local found = reasons(RANGED, 8192)
+    -- The first is proved, so there is nothing to explain.
+    assert(found[1] == nil)
+    has(found[2], "the assertion's `<` is not proved")
+    has(found[2], "the left side is at least 0")
+    has(found[2], "the right side is 5")
+    has(found[2], "nothing puts the left side below the right side")
+    has(found[3], "the left side is between 0 and 4")
+    has(found[3], "the right side has no known bound")
+    has(found[4], "the assertion's `~=` is not proved")
+    has(found[4], "the right side is 3")
+    has(found[4], "nothing keeps the two sides apart")
+    has(found[5], "the assertion's `==` is not proved")
+    has(found[5], "nothing makes the two sides equal")
+    has(found[6], "the assertion's `>=` is not proved")
+    has(found[6], "the left side is at least 1")
+    has(found[6], "the right side is 3")
+    has(found[6], "nothing puts the left side at or above the right side")
+
+    found = reasons(LENGTH, 8192)
+    has(found[1], "the left side has no known bound")
+    has(found[1], "the right side is between 0 and 1152921504606846975 and is an array's current length")
+    has(found[2], "the left side is at most 1152921504606846974")
+    has(found[2], "the right side is 0 and is an array's current length")
+
+    -- An exhausted budget is its own reason, with no claim about the sides.
+    found = reasons(RANGED, 0)
+    for n = 1, 6 do
+        has(found[n], "the work budget of 0 units ran out before it was decided")
+        assert(not assert(found[n]):find("side", 1, true))
+    end
+
+    -- The session puts the reason in the rejection, at the assertion.
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local ok, message = pcall(function()
+            session.compile("@noraise\n" .. LENGTH, name as any, store.new(), nil, true, 1)
+        end)
+        assert(not ok)
+        has(tostring(message), "possible failure in @noraise function run: the assertion's `<` is not proved")
+        has(tostring(message), "the left side has no known bound")
+    end
+    local proved = [[@noraise
+export function run(x: i64): i64
+    if x < 0 then
+        return 0
+    end
+    assert(x >= 0)
+    return x
+end]]
+    assert(session.compile(proved, "arm64", store.new(), nil, true, 1))
+end
