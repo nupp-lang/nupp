@@ -3,6 +3,7 @@
 -- checks every candidate before publication. All offsets are zero-based.
 import compiler.edit.adhoclayout
 import compiler.edit.adhocpages
+import compiler.edit.adhoctail
 import compiler.edit.adhocdigest
 import compiler.edit.signaturecommand
 
@@ -32,18 +33,16 @@ export function sign(data: string, changes: {Range}): string?
     parts[#parts + 1] = data:sub(offset + 1, limit)
     local pages = adhocpages.plan(ranges, limit)
     local code = table.concat(parts)
-    parts = {code}
-    offset = limit
+    local slots: {integer} = {#data - limit}
+    local hashes: {string} = {}
     for _, page in ipairs(pages) do
         local start = page * pageSize
         local hash = adhocdigest.page(code, start + 1, math.min(start + pageSize, limit))
         local at = limit + signaturecommand.FIRST_HASH + page * 32
         changes[#changes + 1] = {at = at, data = hash}
-        parts[#parts + 1] = data:sub(offset + 1, at)
-        parts[#parts + 1] = hash
-        offset = at + #hash
+        slots[#slots + 1] = at - limit
+        hashes[#hashes + 1] = hash
     end
-    parts[#parts + 1] = data:sub(offset + 1)
 
-    return table.concat(parts)
+    return code .. adhoctail.finish(data:sub(limit + 1) .. table.concat(hashes), slots)
 end

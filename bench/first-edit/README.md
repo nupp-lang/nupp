@@ -266,6 +266,7 @@ substituting the driver name for `NAME`.
 | [digestrange](digestrange.nupp) | Compile and run the native adapter writer, then use its output for full and partial CodeDirectory pages and time the range calls |
 | [adhocpages](adhocpages.nupp) | Dirty-page planning for ordered edits, including page boundaries and shared pages |
 | [adhoclayout](adhoclayout.nupp) | Signed signing gate and checked SHA-256 page bytes on both native targets |
+| [adhoctail](adhoctail.nupp) | Signed byte-for-byte assembly of a signature tail with ordered digest replacements |
 | [keywordcache](keywordcache.nupp) | Parse and classify identifiers in eight compiler modules, with paired original and cached cursor checks |
 | [literaldecode](literaldecode.nupp) | Signed byte-for-byte decoding of packed scanner literals, including shared refs and partial words |
 | [indexclients](indexclients.nupp) | Owned index, shared child budget and collection cleanup |
