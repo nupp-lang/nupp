@@ -43,7 +43,16 @@ export const ARRAY_PRODUCER: integer = 95
 export const DECODE: integer = 96
 -- Return the callee's complete optional byte result and cursor.
 export const FORWARD_BYTES: integer = 97
+-- First input is a word array. The second is another array owner for
+-- WORD_PRODUCER or an SSA scalar for WORD_UPDATE.
+export const WORD_PRODUCER: integer = 98
 export const YIELD: integer = 99
+export const WORD_UPDATE: integer = 100
+
+export function wordProducer(kind: integer): boolean
+    return kind == WORD_PRODUCER or kind == WORD_UPDATE
+end
+
 export const MAX_VALUES: integer = 32
 export const MAX_FIELDS: integer = 24
 

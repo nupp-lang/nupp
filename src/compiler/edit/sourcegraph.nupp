@@ -7,6 +7,7 @@ import compiler.edit.bitwise
 import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
+import compiler.edit.producerlower
 import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.statements
@@ -84,6 +85,17 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     local counts: {[integer]: boolean} = {}
     local constants: {integer}, offsets: {integer} = {}, {}
     local at = d.first
+
+    local producers: producerlower.Context = {
+        source = d.source,
+        span = d.span,
+        byteSpan = d.byteSpan,
+        byteArrays = byteArrays,
+        immutable = immutable,
+        borrowed = borrowed,
+        growing = growing,
+        leaves = leaves
+    }
 
     local function value(ty: integer): integer
         local id = #b.types
@@ -365,21 +377,18 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         return flip and no or yes, flip and yes or no
     end
 
-    local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?): integer
-        if s.values[callee.text] ~= nil
-            or s.arrays[callee.text] ~= nil
-            or s.presences[callee.text] ~= nil
-            or booleans[callee.text] ~= nil
-        then
+    local function bound(s: Scope, name: string): boolean
+        return s.values[name] ~= nil or s.arrays[name] ~= nil or s.presences[name] ~= nil or booleans[name] ~= nil
+    end
+
+    local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?, second: integer?): integer
+        if bound(s, callee.text) then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
-        local arrayCall = kind == flow.BYTE_CALL
-            or kind == flow.BUFFER_CALL
-            or kind == flow.RESULT_CALL
-            or kind == flow.ARRAY_PRODUCER
+        local arrayCall = kind == flow.BYTE_CALL or kind == flow.BUFFER_CALL
 
-        return emit(kind or ir.CALL, argument, arrayCall and -1 or 1, callee.text, callee.at)
+        return emit(kind or ir.CALL, argument, second or (arrayCall and -1 or 1), callee.text, callee.at)
     end
 
     local function statement(s: Scope, a: statements.Action, top: boolean): nil
@@ -398,7 +407,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             tokens.reject(d.source, a.key.at, "cannot shadow or assign a boolean parameter")
         end
         if kind == "list" or kind == "arrayCall" or kind == "bind" or kind == "alias" then
-            if s.values[key] ~= nil or s.arrays[key] ~= nil or s.presences[key] ~= nil then
+            if bound(s, key) then
                 tokens.reject(d.source, at, "duplicate local " .. key)
             end
         end
@@ -414,71 +423,29 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             if cells > flow.MAX_FIELDS then
                 tokens.reject(d.source, at, "too many array cells")
             end
-            local argument: integer? = nil
-            local input: integer? = nil
-            local resultBytes = a.byteArray == true or frozen
-            if kind == "arrayCall" and #a.args == 0 then
-                argument = -1
-                local callee = assert(a.callee)
-                local signature = leaves and leaves[callee.text]
-                if a.byteArray == nil and signature == control.U8_EMPTY then
-                    resultBytes = true
-                end
-                if leaves and signature ~= control.nullaryProducerSignature(resultBytes) then
-                    tokens.reject(d.source, callee.at, "expected a nullary producer of the declared array type")
-                end
-            elseif kind == "arrayCall" then
-                local e = a.args[1]
-                local name = not e.left.index and not e.left.widenByte and statements.arrayName(e)
-                input = name and s.arrays[name] or nil
-                local inputBytes: boolean? = nil
-                if input then
-                    if d.byteSpan and input == 1 or d.span then
-                        tokens.reject(d.source, e.left.at, "expected an Array argument, got a Span")
-                    end
-                    if immutable[input] then
-                        tokens.reject(d.source, e.left.at, "cannot pass immutable bytes as a mutable array")
-                    end
-                    inputBytes = byteArrays[input] == true
-                    if not borrowed[input] then
-                        growing[input] = true
-                    end
-                    argument = input
-                else
-                    argument = evaluate(s, e)
-                end
-                local callee = assert(a.callee)
-                local signature = control.producerSignature(resultBytes, inputBytes)
-                if frozen then
-                    if inputBytes ~= true then
-                        tokens.reject(d.source, e.left.at, "expected an Array<u8> argument for a bytes producer")
-                    end
-                    signature = bytesPair and control.BYTES_PAIR or control.BYTES_RESULT
-                end
-                if leaves and leaves[callee.text] ~= signature then
-                    tokens.reject(d.source, e.left.at, "array producer argument type mismatch")
-                end
+            local operands: producerlower.Operands? = nil
+            if kind == "arrayCall" then
+                operands = producerlower.operands(producers, s.arrays, a, frozen, bytesPair, function(
+                    e: infix.Expression
+                ): integer
+                    return evaluate(s, e)
+                end)
             end
             local owner = #arrays + 1
             arrays[owner] = initial
-            if resultBytes then
+            if (operands and operands.bytes) or kind == "list" and a.byteArray then
                 byteArrays[owner] = true
             end
             arrayOp(flow.LIST, owner, -1, -1, at)
             if frozen then
                 immutable[owner] = true
             end
-            if argument then
-                call(s, assert(a.callee), argument, input and flow.ARRAY_PRODUCER or flow.RESULT_CALL)
+            if operands then
+                call(s, assert(a.callee), operands.x, operands.kind, operands.y)
                 b.numbers[#b.operations] = owner
                 growing[owner] = true
                 if extra then
-                    if extra.text == key
-                        or s.values[extra.text] ~= nil
-                        or s.arrays[extra.text] ~= nil
-                        or s.presences[extra.text] ~= nil
-                        or booleans[extra.text] ~= nil
-                    then
+                    if extra.text == key or bound(s, extra.text) then
                         tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
                     end
                     local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
@@ -516,7 +483,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             local alias = e.op == "" and not callee and s.arrays[e.left.text] or nil
             local extra = a.unpack
             if extra then
-                if s.values[extra.text] ~= nil or s.arrays[extra.text] ~= nil or s.presences[extra.text] ~= nil then
+                if bound(s, extra.text) then
                     tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
                 end
                 local argument = evaluate(s, e)
@@ -697,10 +664,10 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         local miss = a.scanMiss
         local callee = assert(a.callee)
         local key = a.key.text
-        if s.values[key] ~= nil or s.arrays[key] ~= nil or s.presences[key] ~= nil then
+        if bound(s, key) then
             tokens.reject(d.source, a.key.at, "duplicate local " .. key)
         end
-        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil then
+        if bound(s, callee.text) then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
         assert(d.byteSpan and a.args[1].left.text == d.parameters[1])
@@ -737,11 +704,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         local flag = emit(flow.PRESENCE, -1, -1, "", callee.at, ir.I64)
         local extra = a.unpack
         if extra then
-            if extra.text == key
-                or s.values[extra.text] ~= nil
-                or s.arrays[extra.text] ~= nil
-                or s.presences[extra.text] ~= nil
-            then
+            if extra.text == key or bound(s, extra.text) then
                 tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
             end
             local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
@@ -770,7 +733,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         if #arrays ~= 1 or borrowed[1] ~= 1 then
             tokens.reject(d.source, callee.at, "cannot forward an optional bytes result with live array storage")
         end
-        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil or s.presences[callee.text] ~= nil then
+        if bound(s, callee.text) then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
         if leaves and leaves[callee.text] ~= control.OPTIONAL_BYTES then

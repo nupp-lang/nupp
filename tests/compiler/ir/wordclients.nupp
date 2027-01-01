@@ -1,0 +1,83 @@
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+
+export const ROOT = "wordclients"
+const UPDATES = "compiler.edit.setupdates"
+const SOURCE = [[import compiler.edit.setupdates
+export function add(xs: Array<i64>, v: i64): Array<i64>
+    local out: Array<i64> = setupdates.add(xs, v)
+    return out
+end
+export function union(xs: Array<i64>, ys: Array<i64>): Array<i64>
+    local out: Array<i64> = setupdates.union(xs, ys)
+    return out
+end
+local function shrink(xs: Array<i64>, ys: Array<i64>): Array<i64>
+    local out: Array<i64> = {}
+    ys:clear()
+    return out
+end
+export function after(xs: Array<i64>, ys: Array<i64>): i64
+    assert(#xs > 0)
+    local out: Array<i64> = shrink(xs, ys)
+    return xs[0]
+end]]
+
+export function sources(): modules.Sources
+    local edition = realmodules.capture(UPDATES)
+    edition[ROOT] = SOURCE
+    return edition
+end
+
+local function unexpected(name: string, _: integer): integer
+    error(name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local leaves: ir.Signatures = {
+        [UPDATES .. ".add"] = control.WORD_UPDATE,
+        [UPDATES .. ".union"] = control.WORD_PRODUCER,
+        [ROOT .. ".shrink"] = control.WORD_PRODUCER
+    }
+    local graphs: {[string]: control.Graph} = {}
+    for _, d in ipairs(modules.resolve(ROOT, edition)) do
+        local g = sourcegraph.lower(d, leaves)
+        control.verify(g, leaves)
+        graphs[d.name] = g
+    end
+    local xs = {5}
+    local added, site = evaluator.evaluateArray(assert(graphs[ROOT .. ".add"]), 0, 130, unexpected, {xs}, graphs)
+    assert(site == 0 and #added == 3 and added[1] == 5 and added[2] == 0 and added[3] == 4)
+    local union = assert(graphs[ROOT .. ".union"])
+    local result, fault = evaluator.evaluateArray(union, 0, 0, unexpected, {xs, xs}, graphs)
+    assert(fault == 0 and result ~= xs and #result == 1 and result[1] == 5)
+    local after = assert(graphs[ROOT .. ".after"])
+    local facts = bounds.analyze(after, 8192)
+    boundscheck.check(after, facts, leaves)
+    local at: integer = 0
+    for i, op in ipairs(after.body.operations) do
+        if op.kind == flow.BOUNDS then
+            assert(not facts.removed[i])
+            at = flow.site(after.body, i)
+        end
+    end
+    local _, failed = evaluator.evaluate(after, 0, 0, unexpected, {xs, xs}, graphs)
+    assert(at ~= 0 and failed == at and #xs == 0)
+    for _, edit in ipairs({"setupdates.add(xs, ys)", "setupdates.union(xs, 1)", "setupdates.union(xs)"}) do
+        local invalid = SOURCE:gsub("setupdates%.union%(xs, ys%)", edit)
+        assert(not pcall(workspace.edit, work, ROOT, invalid))
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end

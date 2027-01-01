@@ -236,13 +236,27 @@ local function interpret(
                 if optional then
                     presence, pending = present and 1 or 0, extra
                 end
-            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER then
+            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
                 local child = assert(assert(helpers)[b.names[i]])
                 local nullary = k == flow.RESULT_CALL and op.x == -1
-                assert(child.body.arity == (nullary and 0 or 1) and not child.recordWidths and not child.boolMask)
+                assert(
+                    child.body.arity == (nullary and 0 or flow.wordProducer(k) and 2 or 1)
+                    and not child.recordWidths
+                    and not child.boolMask
+                )
                 local data: {{integer}}? = nil
-                local input: integer = 0
-                if k == flow.ARRAY_PRODUCER then
+                local input: integer, other: integer = 0, 0
+                if flow.wordProducer(k) then
+                    local params = assert(child.arrayParams)
+                    assert(params[1] == 1 and not child.byteMask and not child.span and not child.byteSpan)
+                    if k == flow.WORD_UPDATE then
+                        assert(not params[2])
+                        data, other = {arrays[op.x]}, values[op.y + 1]
+                    else
+                        assert(params[2] == 2)
+                        data = {arrays[op.x], arrays[op.y]}
+                    end
+                elseif k == flow.ARRAY_PRODUCER then
                     assert(assert(child.arrayParams)[1] == 1 and not child.byteSpan and not child.span)
                     assert((child.byteMask == 1) == (g.byteArrays ~= nil and g.byteArrays[op.x] == true))
                     data = {arrays[op.x]}
@@ -259,7 +273,18 @@ local function interpret(
                 assert(not paired or frozen and control.bytesPair(child))
                 assert(child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
-                local length, site, _, extra = interpret(child, input, 0, leaf, data, helpers, nil, nil, nil, result)
+                local length, site, _, extra = interpret(
+                    child,
+                    input,
+                    other,
+                    leaf,
+                    data,
+                    helpers,
+                    nil,
+                    nil,
+                    nil,
+                    result
+                )
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end

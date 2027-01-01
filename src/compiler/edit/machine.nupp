@@ -26,6 +26,7 @@ export type Instruction = {
     name: string,
     owner: integer,
     secondOwner: integer?,
+    thirdOwner: integer?,
     site: integer,
     edge: integer,
     after: valuewords.Set
@@ -41,8 +42,12 @@ export function scalarCall(kind: integer): boolean
     return kind == ir.CALL or kind == flow.PAIR_CALL or kind == flow.RESULT_CALL
 end
 
+export function arrayProducer(kind: integer): boolean
+    return kind == flow.ARRAY_PRODUCER or kind == flow.WORD_PRODUCER or kind == flow.WORD_UPDATE
+end
+
 export function resultCall(kind: integer): boolean
-    return kind == flow.RESULT_CALL or kind == flow.ARRAY_PRODUCER
+    return kind == flow.RESULT_CALL or arrayProducer(kind)
 end
 
 export function arrayCall(kind: integer): boolean
@@ -50,7 +55,7 @@ export function arrayCall(kind: integer): boolean
         or kind == flow.VIEW
         or kind == flow.BYTE_CALL
         or kind == flow.BUFFER_CALL
-        or kind == flow.ARRAY_PRODUCER
+        or arrayProducer(kind)
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
         or kind == flow.DECODE
@@ -148,9 +153,15 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if k == flow.BUFFER_CALL or k == flow.ARRAY_PRODUCER then
-                        -- Both operands name array owners, never SSA values.
-                        ins.secondOwner, ins.x = op.x, -1
+                    if k == flow.BUFFER_CALL or arrayProducer(k) then
+                        -- Keep owner IDs out of SSA liveness. Only an update
+                        -- uses a scalar in the second argument register.
+                        ins.secondOwner, ins.x, ins.y = op.x, -1, -1
+                        if k == flow.WORD_PRODUCER then
+                            ins.thirdOwner = op.y
+                        elseif k == flow.WORD_UPDATE then
+                            ins.x = op.y
+                        end
                     elseif k == flow.DECODE then
                         -- The destination is an owner. The live scalar inputs
                         -- are the offset and the original byte span length.
@@ -289,7 +300,12 @@ export function listing(f: Function): string
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
             elseif resultCall(ins.kind) then
-                local input = ins.kind == flow.ARRAY_PRODUCER and "array" .. tostring(ins.secondOwner) or x
+                local input = arrayProducer(ins.kind) and "array" .. tostring(ins.secondOwner) or x
+                if ins.kind == flow.WORD_PRODUCER then
+                    input ..= ", array" .. tostring(ins.thirdOwner)
+                elseif ins.kind == flow.WORD_UPDATE then
+                    input ..= ", " .. x
+                end
                 s ..= "call.array " .. ins.name .. "(" .. input .. ") -> array" .. tostring(ins.owner)
             elseif ins.kind == flow.BUFFER_CALL then
                 s ..= "call.buffers " .. ins.name .. "(array" .. tostring(

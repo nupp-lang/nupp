@@ -53,6 +53,8 @@ export const BYTES_RESULT: integer = -19
 export const BYTES_PAIR: integer = -20
 export const DECODE: integer = -21
 export const OPTIONAL_BYTES: integer = -22
+export const WORD_PRODUCER: integer = -23
+export const WORD_UPDATE: integer = -24
 
 export function nullaryProducerSignature(resultBytes: boolean): integer
     return resultBytes and U8_EMPTY or I64_EMPTY
@@ -662,26 +664,41 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(j > 1 and op.x == -1 and op.y == -1)
                 local scan = b.operations[cursor - 1]
                 assert(scan.kind == flow.DECODE or scan.kind == flow.SCAN and scan.y == 1)
-            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER then
+            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
                 local owner = b.numbers[cursor]
-                local inputBytes: boolean? = nil
-                if k == flow.ARRAY_PRODUCER then
-                    local input = op.x
+
+                local function inputBytes(input: integer): boolean
                     assert(input > 0 and input < owner and not (g.byteSpan and input == 1))
                     assert((paramsByOwner[input] or growing[input]) and filled[input] == assert(arrays[input]))
                     assert(not immutable[input], "expected a mutable array argument")
-                    inputBytes = byteArrays[input] == true
                     pushed[input] = true
+
+                    return byteArrays[input] == true
+                end
+
+                local packed: boolean? = nil
+                if k ~= flow.RESULT_CALL then
+                    packed = inputBytes(op.x)
                 elseif op.x ~= -1 then
                     use(op.x)
                 end
-                assert(not g.waits and op.y == -1 and j > 1 and i == 1)
+                assert(not g.waits and j > 1 and i == 1)
+                assert(flow.wordProducer(k) or op.y == -1)
                 assert(b.operations[cursor - 1].kind == flow.LIST and b.numbers[cursor - 1] == owner)
                 assert(growing[owner] and arrays[owner] == 0 and not paramsByOwner[owner])
                 local bytes = byteArrays[owner] == true
-                local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, inputBytes)
-                if immutable[owner] then
-                    assert(k == flow.ARRAY_PRODUCER and inputBytes, "bytes must be copied from packed input")
+                local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, packed)
+                if flow.wordProducer(k) then
+                    assert(not packed and not bytes and not immutable[owner])
+                    if k == flow.WORD_PRODUCER then
+                        assert(not inputBytes(op.y))
+                        signature = WORD_PRODUCER
+                    else
+                        use(op.y)
+                        signature = WORD_UPDATE
+                    end
+                elseif immutable[owner] then
+                    assert(k == flow.ARRAY_PRODUCER and packed, "bytes must be copied from packed input")
                     local pair = j < block.count and b.operations[cursor + 1].kind == flow.UNPACK
                     signature = pair and BYTES_PAIR or BYTES_RESULT
                 end

@@ -1,5 +1,6 @@
 -- Only a callee's signature, frame requirements and relative slot enter
 -- the caller key. A body change can change suspension without a type edit.
+import compiler.edit.callabi
 import compiler.edit.bounds
 import compiler.edit.capacity
 import compiler.edit.control
@@ -116,15 +117,6 @@ export function failure(r: Revision, entry: string, site: integer): string
     return tokens.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
 end
 
--- Four bits each for descriptor, byte element and boolean positions.
--- A scalar i64 call requires all three masks to be empty.
-const FIRST_BYTE_ARRAY = 1 | (1 << 4)
-const BUFFER_ARRAYS = FIRST_BYTE_ARRAY | 2
-
-local function parameterMask(d: source.Declaration): integer
-    return (d.arrayMask or 0) | ((d.byteMask or 0) << 4) | ((d.boolMask or 0) << 8)
-end
-
 local function mayFail(t: tokens.Token?): boolean
     if not t then
         return false
@@ -192,6 +184,14 @@ local function summary(
                     if d.suspended or not synchronous or signature ~= expected or #a.args ~= 1 then
                         tokens.reject(d.source, callee.at, "expected a synchronous bytes producer")
                     end
+                elseif #a.args == 2 then
+                    if d.suspended
+                        or not synchronous
+                        or bytes
+                        or (signature ~= control.WORD_PRODUCER and signature ~= control.WORD_UPDATE)
+                    then
+                        tokens.reject(d.source, callee.at, "expected a synchronous two-input Array<i64> producer")
+                    end
                 elseif #a.args == 0 then
                     local expected = control.nullaryProducerSignature(bytes)
                     local inferred = a.byteArray == nil and signature == control.U8_EMPTY
@@ -231,8 +231,8 @@ local function summary(
                     tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>) helper returning i64")
                 end
             elseif a.byteCall then
-                local scalar = known[name] == 2 and masks[name] == FIRST_BYTE_ARRAY
-                local buffers = known[name] == control.BUFFER_CALL and masks[name] == BUFFER_ARRAYS
+                local scalar = known[name] == 2 and masks[name] == callabi.FIRST_BYTE_ARRAY
+                local buffers = known[name] == control.BUFFER_CALL and masks[name] == callabi.BUFFER_ARRAYS
                 if d.suspended or not synchronous or not (scalar or buffers) then
                     tokens.reject(
                         d.source,
@@ -300,7 +300,7 @@ local function summary(
             if (d.boolMask or 0) & prefix ~= target >> 8 then
                 tokens.reject(d.source, s.left.at, "boolean parameter mismatch in call to " .. s.left.text)
             end
-            if parameterMask(d) & (prefix | (prefix << 4)) ~= target & 255 then
+            if callabi.parameterMask(d) & (prefix | (prefix << 4)) ~= target & 255 then
                 tokens.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
             end
             local called = effects[s.left.text] or 0
@@ -696,56 +696,11 @@ local function compileBodies(
         if checkpoint then
             checkpoint()
         end
-        local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
-        local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask
-        local decode = d.byteSpan
-            and #d.parameters == 3
-            and d.arrayMask == 3
-            and d.byteMask == 2
-            and d.optionalResult
-            and d.pairResult
-        local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
-        local mask = parameterMask(d)
-        local arrayHelper = d.arrayResult
-            and #d.parameters == 1
-            and (mask == 0 or mask == 1 or mask == FIRST_BYTE_ARRAY)
-            and not d.span
-            and not d.byteSpan
-            and not d.textInput
-            and not d.structInputs
-            and not d.recordWidths
-            and not d.suspended
-        local inputBytes: boolean? = nil
-        if mask ~= 0 then
-            inputBytes = mask == FIRST_BYTE_ARRAY
-        end
-        local signature = d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
-            or d.arrayResult == "bytes"
-            and (
-                d.optionalResult and control.OPTIONAL_BYTES
-                or d.pairResult and control.BYTES_PAIR
-                or control.BYTES_RESULT
-            )
-            or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
-            or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
-            or d.span and control.SPAN
-            or decode and control.DECODE
-            or view and control.VIEW
-            or d.byteSpan
-            and #d.parameters == 3
-            and not d.byteMask
-            and not d.optionalResult
-            and not d.pairResult
-            and control.SCAN_RANGE
-            or #d.parameters == 2 and parameterMask(d) == BUFFER_ARRAYS and control.BUFFER_CALL
-            or unaryPair and control.PAIR
-            or scan and d.optionalResult and (d.pairResult and control.SCAN_PAIR or control.SCAN)
-            or scan and not d.pairResult and control.OFFSET
-            or #d.parameters
+        local signature, trackFailure = callabi.classify(d)
         local i = position
         if reuse then
             local slot = index.byName[d.name]
-            if not slot or known[d.name] ~= signature or masks[d.name] ~= parameterMask(d) then
+            if not slot or known[d.name] ~= signature or masks[d.name] ~= callabi.parameterMask(d) then
                 return nil
             end
             i = slot
@@ -788,7 +743,7 @@ local function compileBodies(
         end
         local flags, growth = summary(d, effects, known, masks)
         if not reuse then
-            masks[d.name] = parameterMask(d)
+            masks[d.name] = callabi.parameterMask(d)
             if d.arrayResult then
                 index.arrayResults[d.name] = d.arrayResult
             end
@@ -822,15 +777,7 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if d.span
-                or unaryPair
-                or d.byteMask
-                or scan
-                or decode
-                or view
-                or arrayHelper
-                or d.arrayResult and #d.parameters == 0
-            then
+            if trackFailure then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then

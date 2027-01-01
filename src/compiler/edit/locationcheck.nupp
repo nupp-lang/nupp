@@ -246,10 +246,15 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(j > 1 and block[j - 1].kind == flow.LIST and block[j - 1].owner == owner)
                 local at = assert(results[owner], "unexpected array result owner")
                 local op = g.body.operations[at]
-                local input = ins.kind == flow.ARRAY_PRODUCER and assert(ins.secondOwner) or ins.x
+                local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.x
                 assert(
                     op.kind == ins.kind and op.x == input and op.result == ins.result and ins.name == g.body.names[at]
                 )
+                if ins.kind == flow.WORD_PRODUCER then
+                    assert(ins.thirdOwner == op.y)
+                elseif ins.kind == flow.WORD_UPDATE then
+                    assert(ins.x == op.y)
+                end
                 local paired = g.body.operations[at + 1].kind == flow.UNPACK
                 -- A dead companion needs no frame read.
                 if j < #block and block[j + 1].kind == flow.UNPACK then
@@ -317,20 +322,33 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 else
                     assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
                 end
-                if ins.kind == flow.BUFFER_CALL or ins.kind == flow.ARRAY_PRODUCER then
+                if machine.arrayProducer(ins.kind) then
+                    local input = assert(ins.secondOwner)
+                    assert(not g.waits and not g.span and ins.immediate == nil)
+                    assert(input >= 1 and input < ins.owner and not (g.byteSpan and input == 1))
+                    assert(params[input] or growing[input], "expected an initialized producer input")
+                    if ins.kind == flow.WORD_UPDATE then
+                        assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
+                    else
+                        assert(ins.x == -1 and s.left == 0)
+                    end
+                    if ins.kind ~= flow.ARRAY_PRODUCER then
+                        local packed = g.byteArrays or {}
+                        assert(not packed[input] and not packed[ins.owner])
+                        if ins.kind == flow.WORD_PRODUCER then
+                            -- Inputs may alias, but both precede the fresh destination.
+                            local other = assert(ins.thirdOwner)
+                            assert(other >= 1 and other < ins.owner and not (g.byteSpan and other == 1))
+                            assert(not packed[other] and (params[other] or growing[other]))
+                        end
+                    end
+                elseif ins.kind == flow.BUFFER_CALL then
                     local other = assert(ins.secondOwner)
                     assert(not g.waits and ins.x == -1 and s.left == 0 and ins.immediate == nil)
                     assert(p.arrays[other] ~= nil and (params[other] or growing[other]))
                     assert(not g.byteSpan or ins.owner ~= 1 and other ~= 1)
-                    if ins.kind == flow.ARRAY_PRODUCER then
-                        assert(
-                            not g.span and other >= 1 and other < ins.owner,
-                            "expected an initialized mutable producer input"
-                        )
-                    else
-                        local packed = assert(g.byteArrays)
-                        assert(packed[ins.owner] and not packed[other] and (params[ins.owner] or growing[ins.owner]))
-                    end
+                    local packed = assert(g.byteArrays)
+                    assert(packed[ins.owner] and not packed[other] and (params[ins.owner] or growing[ins.owner]))
                 elseif ins.kind == flow.BORROW or ins.kind == flow.VIEW then
                     assert(ins.x == -1 and s.left == 0 and ins.immediate == nil)
                     local packed = g.byteArrays and g.byteArrays[ins.owner]

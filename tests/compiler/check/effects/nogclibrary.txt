@@ -4,12 +4,12 @@ compiler.edit.armfields indexed
 compiler.edit.armfields scaled
 compiler.edit.bitwise classify
 compiler.edit.bitwise contains
-compiler.edit.bounds failure
 compiler.edit.branches armConditional
 compiler.edit.branches armTransfer
 compiler.edit.branches x64Conditional
 compiler.edit.branches x64Short
 compiler.edit.branches x64Transfer
+compiler.edit.callabi parameterMask
 compiler.edit.control arrayPair
 compiler.edit.control bytesPair
 compiler.edit.control countFact grows 1
@@ -22,6 +22,7 @@ compiler.edit.fieldreader big
 compiler.edit.fieldreader little
 compiler.edit.fieldwriter append grows 1
 compiler.edit.fieldwriter words grows 1
+compiler.edit.flow wordProducer
 compiler.edit.infix binaryOperator
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
@@ -42,6 +43,7 @@ compiler.edit.literals skipSpace
 compiler.edit.literals unicode
 compiler.edit.live position
 compiler.edit.machine arrayCall
+compiler.edit.machine arrayProducer
 compiler.edit.machine clobbers
 compiler.edit.machine frameRead
 compiler.edit.machine resultCall

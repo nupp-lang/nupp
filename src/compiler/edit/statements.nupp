@@ -232,6 +232,9 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
                 if take(c, "(") then
                     if not take(c, ")") then
                         args[1] = expression(c)
+                        if take(c, ",") then
+                            args[2] = expression(c)
+                        end
                         expect(c, ")")
                     end
                     if immutable and #args ~= 1 then

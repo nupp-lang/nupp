@@ -444,9 +444,8 @@ export function encode(
     end
 
     local function arrayArguments(ins: machine.Instruction, step: allocation.Step): nil
-        -- A producer receives only its input descriptor. Its destination
-        -- stays empty until the callee has published a successful result.
-        local input = ins.kind == flow.ARRAY_PRODUCER and assert(ins.secondOwner) or ins.owner
+        -- A producer's destination stays empty until the callee succeeds.
+        local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.owner
         local slot = p.arrays[input]
         local fromArgument = borrowed(f, input)
         if ins.kind == flow.VIEW then
@@ -456,8 +455,8 @@ export function encode(
         end
         -- The third argument register x3/rcx is outside the allocator.
         -- Reload the saved pointer last because x0 may hold either operand.
-        if ins.kind == flow.BUFFER_CALL then
-            local other = assert(ins.secondOwner)
+        if ins.kind == flow.BUFFER_CALL or ins.kind == flow.WORD_PRODUCER then
+            local other = ins.kind == flow.WORD_PRODUCER and assert(ins.thirdOwner) or assert(ins.secondOwner)
             put(arraycode.descriptor(arm, p.arrays[other], borrowed(f, other), arm and 1 or 6))
         elseif ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
             -- Read the length before overwriting a possible r9 home.

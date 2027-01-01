@@ -1,0 +1,78 @@
+-- Call shapes used by the dependency index and the effect checker.
+import compiler.edit.source
+import compiler.edit.control
+
+-- Four bits each for descriptor, byte element and boolean positions.
+-- A scalar i64 call requires all three masks to be empty.
+export const FIRST_BYTE_ARRAY = 1 | (1 << 4)
+export const BUFFER_ARRAYS = FIRST_BYTE_ARRAY | 2
+
+export function parameterMask(d: source.Declaration): integer
+    return (d.arrayMask or 0) | ((d.byteMask or 0) << 4) | ((d.boolMask or 0) << 8)
+end
+
+export function classify(d: source.Declaration): (integer, boolean)
+    local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
+    local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask
+    local decode = d.byteSpan
+        and #d.parameters == 3
+        and d.arrayMask == 3
+        and d.byteMask == 2
+        and d.optionalResult
+        and d.pairResult
+    local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
+    local mask = parameterMask(d)
+    local arrayHelper = d.arrayResult
+        and #d.parameters == 1
+        and (mask == 0 or mask == 1 or mask == FIRST_BYTE_ARRAY)
+        and not d.span
+        and not d.byteSpan
+        and not d.textInput
+        and not d.structInputs
+        and not d.recordWidths
+        and not d.suspended
+    local wordHelper = d.arrayResult == "i64"
+        and #d.parameters == 2
+        and (mask == 1 or mask == 3)
+        and not d.byteSpan
+        and not d.span
+        and not d.textInput
+        and not d.structInputs
+        and not d.recordWidths
+        and not d.suspended
+    local inputBytes: boolean? = nil
+    if mask ~= 0 then
+        inputBytes = mask == FIRST_BYTE_ARRAY
+    end
+    local signature = d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
+        or d.arrayResult == "bytes"
+        and (d.optionalResult and control.OPTIONAL_BYTES or d.pairResult and control.BYTES_PAIR or control.BYTES_RESULT)
+        or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
+        or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
+        or wordHelper and (mask == 3 and control.WORD_PRODUCER or control.WORD_UPDATE)
+        or d.span and control.SPAN
+        or decode and control.DECODE
+        or view and control.VIEW
+        or d.byteSpan
+        and #d.parameters == 3
+        and not d.byteMask
+        and not d.optionalResult
+        and not d.pairResult
+        and control.SCAN_RANGE
+        or #d.parameters == 2 and mask == BUFFER_ARRAYS and control.BUFFER_CALL
+        or unaryPair and control.PAIR
+        or scan and d.optionalResult and (d.pairResult and control.SCAN_PAIR or control.SCAN)
+        or scan and not d.pairResult and control.OFFSET
+        or #d.parameters
+    local track = d.span
+        or unaryPair
+        or d.byteMask
+        or scan
+        or decode
+        or view
+        or arrayHelper
+        or wordHelper
+        or d.arrayResult and #d.parameters == 0
+
+    return signature, track and true or false
+end
