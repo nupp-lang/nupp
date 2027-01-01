@@ -175,8 +175,8 @@ local REPORT_SCHEMA = {
         ok = {type = "boolean", description = "Whether the build completed. False when a " .. "diagnostic stopped it."},
         builtins = {
             type = "array",
-            description = "The builtin libraries a core binary carries: those its require closure "
-            .. "reaches, each with the modules it carries and the libraries and notices staged for it. "
+            description = "The builtin libraries a core binary carries: those its imports reach, "
+            .. "each with the modules it carries and the libraries and notices staged for it. "
             .. "A builtin the program does not reach is absent and costs nothing.",
             items = {
                 type = "object",

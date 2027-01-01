@@ -1565,7 +1565,7 @@ export function install(c: checkState.Checker): nil
                     fixes = c.edits.nameSpellingFix(nameTok, visibleNames())
                     c.diag("NUPP2105", nameTok, ("unknown variable %q"):format(nameText), fixes, {
                         help = fixes and "use the suggested visible name"
-                        or "declare the value, require its module, or correct " .. "the spelling"
+                        or "declare the value, import its module, or correct " .. "the spelling"
                     })
                 end
             end

@@ -3,7 +3,7 @@ The builtin libraries that sit on a pinned C library, or are large enough to
 be worth stripping, and what each one owns.
 
 A builtin is a set of modules and the logical C libraries they bind. A
-program carries one only when its require closure reaches one of those
+program carries one only when what it imports reaches one of those
 modules (`nupp.core.guestbuild`), and a build can strip one by name
 (`nupp build --without NAME`, or a target's `without = {...}`): a stripped
 builtin the program reaches fails the build, naming the chain of requires
