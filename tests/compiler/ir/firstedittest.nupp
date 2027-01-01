@@ -90,6 +90,7 @@ import tests.compiler.ir.logicalguards
 import tests.compiler.ir.assertionchains
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.iteration
+import tests.compiler.ir.bancases
 import tests.compiler.ir.sourceloops
 import tests.compiler.ir.unpackcases
 import tests.compiler.ir.bytearrays
@@ -1306,6 +1307,8 @@ M.literalBoundsProofs = literalbounds.certificates
 M.literalBoundsCleanup = literalbounds.cleanup
 M.zeroBasedIteration = iteration.adoption
 M.rangeLoops = iteration.ranges
+M.removedNames = bancases.programs
+M.removedNamesInSource = bancases.sources
 M.sourceLoopValues = sourceloops.values
 M.sourceLoopMultiply = sourceloops.multiply
 M.sourceByteSpan = sourceloops.byteSpan

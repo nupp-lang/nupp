@@ -1,0 +1,168 @@
+-- Things the replacement must never accept or use. Each removed name
+-- is refused with a diagnostic, and the compiler's own source is
+-- scanned for the same names.
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.store
+import compiler.edit.session
+
+const CALLS: {
+    string
+} = {
+    "require",
+    "pcall",
+    "xpcall",
+    "getmetatable",
+    "setmetatable",
+    "rawget",
+    "rawset",
+    "rawequal",
+    "rawlen",
+    "next",
+    "select",
+    "warn",
+    "load",
+    "loadfile",
+    "dofile",
+    "collectgarbage",
+    "setfenv",
+    "getfenv",
+    "string.pack",
+    "string.unpack",
+    "string.packsize",
+    "math.type",
+    "table.pack",
+    "io.input",
+    "io.output",
+    "io.type",
+    "os.difftime"
+}
+
+-- Uses in src/compiler/edit that cannot go yet, by file and name. A
+-- count here is exact, so it only shrinks: clearing a use fails the
+-- check until the count drops. Never add a name or raise a count.
+const ALLOWED: {
+    [string]: {[string]: integer}
+} = {
+    ["control.nupp"] = {["math.type"] = 1},
+    ["evaluator.nupp"] = {["math.type"] = 3},
+    ["flow.nupp"] = {["math.type"] = 1},
+    ["graphinputs.nupp"] = {["math.type"] = 24},
+    ["ir.nupp"] = {["math.type"] = 1},
+    ["link.nupp"] = {["math.type"] = 9},
+    ["locationcheck.nupp"] = {["math.type"] = 1},
+    ["macho.nupp"] = {["math.type"] = 11}
+}
+
+-- Collect every miss, so one run shows them all.
+local function refused(misses: {string}, text: string, expected: string): nil
+    local ok, reason = pcall(session.compile, text, "arm64", store.new(), nil, true, 1)
+    if ok then
+        misses[#misses + 1] = "accepted: " .. text
+    elseif not tostring(reason):find(expected, 1, true) then
+        misses[#misses + 1] = text .. " gave " .. tostring(reason)
+    end
+end
+
+export function programs(): nil
+    local misses: {string} = {}
+    for _, name in ipairs(CALLS) do
+        local missing = name .. " does not exist in Nupp"
+        refused(misses, "export function f(x: i64): i64 local y = " .. name .. "(x) return y end", missing)
+        refused(misses, "export function f(x: i64): i64 " .. name .. "(x) return x end", missing)
+        refused(misses, "export function f(x: i64): i64 return " .. name .. "(x) end", missing)
+        refused(misses, "local m = " .. name .. "(\"m\") export function f(x: i64): i64 return x end", missing)
+        refused(misses, name .. "(\"m\") export function f(x: i64): i64 return x end", missing)
+    end
+    refused(misses, "export function f(x: i64): i64 return package.loaded end", "package does not exist in Nupp")
+    refused(
+        misses,
+        "export function f(x: i64): i64 local y = package.path return y end",
+        "package does not exist in Nupp"
+    )
+    for _, name in ipairs({"_G", "_ENV"}) do
+        refused(misses, "export function f(x: i64): i64 return " .. name .. ".x end", name .. " does not exist in Nupp")
+        refused(
+            misses,
+            "export function f(x: i64): i64 local y = " .. name .. ".x return y end",
+            name .. " does not exist in Nupp"
+        )
+    end
+    refused(misses, "@private local function f(x: i64): i64 return x end", "@private does not exist in Nupp")
+    refused(misses, "export @private function f(x: i64): i64 return x end", "@private does not exist in Nupp")
+
+    local jump = "goto and labels do not exist in Nupp"
+    refused(misses, "export function f(x: i64): i64 goto done return x end", jump)
+    refused(misses, "export function f(x: i64): i64 ::done:: return x end", jump)
+    refused(misses, "export function f(x: i64): i64 while x > 0 do goto done end return x end", jump)
+    -- A condition is a comparison or a boolean. An integer is never tested for truth.
+    for _, text in ipairs({
+        "export function f(x: i64): i64 if x then return 1 end return 0 end",
+        "export function f(x: i64): i64 while x do x -= 1 end return x end",
+        "export function f(x: i64): i64 if not x then return 1 end return 0 end"
+    }) do
+        assert(not pcall(session.compile, text, "arm64", store.new(), nil, true, 1), text)
+    end
+
+    assert(#misses == 0, table.concat(misses, "\n"))
+
+    -- Lua source is not a module: untyped parameters, a module table and a chunk
+    -- return.
+    for _, text in ipairs({
+        "local function f(x) return x end",
+        "function f(x) return x end",
+        "local M = {} function M.f(x) return x end return M",
+        "return {f = function(x) return x end}"
+    }) do
+        assert(not pcall(modules.resolve, "lua", {lua = text}), text)
+    end
+end
+
+-- Blank out comments and quoted text so only code is searched.
+local function code(text: string): string
+    text = text:gsub("%[%[.-%]%]", "")
+    text = text:gsub("\"[^\"\n]*\"", "\"\"")
+    text = text:gsub("%-%-[^\n]*", "")
+
+    return text
+end
+
+-- A call to a bare name, unless the file defines that name itself.
+local function uses(text: string, name: string): integer
+    if text:find("function " .. name .. "(", 1, true) or text:find("local " .. name .. "[^%w_]") then
+        return 0
+    end
+    local count: integer = 0
+    for _ in ("\n" .. text):gmatch("[^%w_.:]" .. name:gsub("%.", "%%.") .. "%(") do
+        count += 1
+    end
+
+    return count
+end
+
+export function sources(): nil
+    local root = "src/compiler/edit"
+    local listing = assert(io.popen("ls " .. root))
+    local names = listing:read("*a") as string
+    listing:close()
+    local files: integer = 0
+    for file in names:gmatch("([%w_]+%.nupp)\n") do
+        files += 1
+        local text = code(link.read(root .. "/" .. file))
+        local allowed = ALLOWED[file] or {}
+        for _, name in ipairs(CALLS) do
+            local found = uses(text, name)
+            assert(found == (allowed[name] or 0), file .. " calls " .. name .. " " .. found .. " times")
+        end
+        assert(not text:find("[^%w_]goto%s"), file .. " uses goto")
+        assert(not text:find("::[%a_][%w_]*::"), file .. " declares a label")
+        assert(not text:find("[^%w_]_G[^%w_]") and not text:find("[^%w_]_ENV[^%w_]"), file .. " uses _G or _ENV")
+        assert(not text:find("@private", 1, true), file .. " uses @private")
+        assert(not text:find("[^%w_.]package%."), file .. " uses package")
+        assert(not text:find("%.lua[^%w_]"), file .. " names a Lua file")
+    end
+    assert(files > 100)
+    for file in pairs(ALLOWED) do
+        assert(link.read(root .. "/" .. file) ~= "", file)
+    end
+end

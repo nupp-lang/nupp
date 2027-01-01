@@ -19,6 +19,7 @@ import compiler.edit.recovery
 import compiler.edit.taskabi
 import compiler.edit.utf8scan
 import compiler.edit.wordmap
+import compiler.edit.emptiness
 
 const words = packedfields.words
 const word = packedfields.word
@@ -374,7 +375,7 @@ end
 local function recordSpace(items: {integer}?, children: Children?, arrays: Children?, strings: integer?): integer
     local count = items and #items or 0
     if children then
-        assert(items and next(children) ~= nil, "unexpected record children")
+        assert(items and not emptiness.none(children), "unexpected record children")
         for field, child in pairs(children) do
             assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
             assert(#child > 0, "empty record child")
@@ -383,7 +384,7 @@ local function recordSpace(items: {integer}?, children: Children?, arrays: Child
     end
 
     if arrays then
-        assert(items and next(arrays) ~= nil, "unexpected record arrays")
+        assert(items and not emptiness.none(arrays), "unexpected record arrays")
         for field, values in pairs(arrays) do
             assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
             assert(not (children and children[field]), "overlapping record fields")

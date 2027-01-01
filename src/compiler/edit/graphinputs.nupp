@@ -8,6 +8,7 @@ import compiler.edit.ir
 import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.tokens
+import compiler.edit.emptiness
 
 export type Inputs = {
     boolMask: integer?,
@@ -289,7 +290,10 @@ export function results(
                 if g.byteSpan then
                     assert((g.textSlice or b.arity == 3) and not g.byteMask and paramsByOwner[1] == 1)
                 elseif b.arity == 2 then
-                    assert(not next(paramsByOwner) and not g.byteMask, "expected two scalar inputs to a bytes result")
+                    assert(
+                        emptiness.none(paramsByOwner) and not g.byteMask,
+                        "expected two scalar inputs to a bytes result"
+                    )
                 else
                     assert(b.arity == 1)
                 end
@@ -345,7 +349,7 @@ local function borrowKey(g: Inputs, arg: integer, field: integer): string
     -- Same-type arguments may alias. A callee could invalidate a live
     -- descriptor borrow through either name, even on another SSA value.
     local fields = g.arrayFields
-    if fields and next(fields) and (field ~= 0 or not stableDescriptors(g, arg)) then
+    if fields and not emptiness.none(fields) and (field ~= 0 or not stableDescriptors(g, arg)) then
         local params = assert(g.arrayParams)
         for owner in pairs(fields) do
             assert(assert(keys[assert(params[owner])]) ~= key, "record call conflicts with borrowed array field")
@@ -447,7 +451,7 @@ export function verify(
         if widths then
             assert(arity == 1 and widths[1], "expected a unary record predicate")
         else
-            assert(g.arrayParams and next(g.arrayParams))
+            assert(g.arrayParams and not emptiness.none(g.arrayParams))
         end
         if g.byteSpan then
             assert(arity == 2 and not widths and not g.byteMask and assert(g.arrayParams)[1] == 1)
@@ -463,7 +467,7 @@ export function verify(
     if arity > 2 then
         assert(not suspended and not g.span)
         if g.recordWidths then
-            assert(next(g.recordWidths) and boolMask == 0)
+            assert(not emptiness.none(g.recordWidths) and boolMask == 0)
             assert(not g.arrayResult and not g.pairResult and not g.boolResult)
         else
             assert(arity <= 4)

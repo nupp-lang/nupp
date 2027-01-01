@@ -15,6 +15,7 @@ import compiler.edit.recovery
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
 import compiler.edit.valueset
+import compiler.edit.emptiness
 
 const A = machine.A
 const B = machine.B
@@ -784,7 +785,9 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
         end
     end
     assert(fieldIndex == #fields, "missing record field access")
-    assert(allocated == #arrays and next(results) == nil and next(spanPairs) == nil and next(checkedCalls) == nil)
+    assert(
+        allocated == #arrays and emptiness.none(results) and emptiness.none(spanPairs) and emptiness.none(checkedCalls)
+    )
     if p.layout then
         assert(points == #assert(p.layout).points)
     end

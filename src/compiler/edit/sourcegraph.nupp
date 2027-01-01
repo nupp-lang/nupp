@@ -17,6 +17,7 @@ import compiler.edit.infix
 import compiler.edit.textslice
 import compiler.edit.tokens
 import compiler.edit.widecall
+import compiler.edit.emptiness
 
 local type Scope = lexicalscope.Scope
 const fork = lexicalscope.fork
@@ -850,7 +851,7 @@ export function lower(
         end
         sourceoperands.arrayOp(operandContext, flow.ARGARRAY, owner, args[field.parameter], -1, d.first)
     end
-    if next(arrayFields) then
+    if not emptiness.none(arrayFields) then
         g.arrayFields, g.arrayParams = arrayFields, borrowed
     end
     if d.textSlice then
@@ -860,10 +861,10 @@ export function lower(
     if #arrays > 0 then
         g.arrays = arrays
     end
-    if next(byteArrays) ~= nil then
+    if not emptiness.none(byteArrays) then
         g.byteArrays = byteArrays
     end
-    if next(borrowed) ~= nil then
+    if not emptiness.none(borrowed) then
         g.arrayParams = borrowed
     end
 
@@ -985,10 +986,10 @@ export function lower(
     if d.arrayResult == "bytes" and not g.resultOwner and not hasForward then
         tokens.reject(d.source, d.first, "expected a present return of an owned immutable bytes value")
     end
-    if next(growing) ~= nil then
+    if not emptiness.none(growing) then
         g.growing = growing
     end
-    if next(immutable) ~= nil then
+    if not emptiness.none(immutable) then
         g.immutable = immutable
     end
 

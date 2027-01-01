@@ -28,6 +28,7 @@ import compiler.edit.textrecord
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 import compiler.edit.valuepredicates
+import compiler.edit.emptiness
 
 const word = packedfields.word
 const byte = string.char
@@ -470,7 +471,7 @@ local function fallthrough(parts: {string}, labels: {[integer]: integer}, patche
             targets[p.index] = assert(labels[p.to])
         end
     end
-    if next(targets) == nil then
+    if emptiness.none(targets) then
         return patches
     end
 

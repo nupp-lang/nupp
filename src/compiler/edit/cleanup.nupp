@@ -10,6 +10,7 @@ import compiler.edit.flow
 import compiler.edit.limits
 import compiler.edit.rows
 import compiler.edit.taskabi
+import compiler.edit.emptiness
 
 export type Tail = {
     owner: integer,
@@ -131,7 +132,7 @@ end
 
 export function analyze(b: rows.Body, collide: boolean, limit: integer): Plan?
     flow.verify(b)
-    if next(assert(b.widths)) == nil then
+    if emptiness.none(assert(b.widths)) then
         return nil
     end
 
