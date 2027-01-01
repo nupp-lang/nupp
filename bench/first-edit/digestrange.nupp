@@ -8,7 +8,7 @@ import compiler.edit.digestrange
 import compiler.edit.digestruntime
 import compiler.edit.frame
 import compiler.edit.link
-import compiler.edit.machobject
+import compiler.edit.machinput
 import compiler.edit.native
 import compiler.edit.packedfields
 import compiler.edit.padding
@@ -62,7 +62,7 @@ local function release(target: native.Target, distance: integer): string
     return address .. call
 end
 
-local function clockCall(target: native.Target, codeAt: integer, calls: {machobject.Call}): string
+local function clockCall(target: native.Target, codeAt: integer, calls: {machinput.Call}): string
     local arm = target == "arm64"
     local clock = native.load(target, arm and 0 or 7, CLOCK_MONOTONIC_RAW)
     local at = codeAt + #clock + (arm and 0 or 1)
@@ -79,7 +79,7 @@ local function timed(
     free: integer,
     size: integer,
     range: Range,
-    calls: {machobject.Call}
+    calls: {machinput.Call}
 ): string
     local arm = target == "arm64"
     local code = clockCall(target, codeAt, calls)
@@ -118,7 +118,7 @@ local function entry(
     free: integer,
     sample: string,
     ranges: {Range},
-    calls: {machobject.Call}
+    calls: {machinput.Call}
 ): string
     local arm = target == "arm64"
     local code = arm and words({
@@ -169,7 +169,7 @@ local function buildProbe(target: native.Target, path: string, sample: string, r
     local sha = arm and digestruntime.ARM_SHA or digestruntime.X64_SHA
     local reserve = arm and digestruntime.ARM_ALLOC or digestruntime.X64_ALLOC
     local calls: {
-        machobject.Call
+        machinput.Call
     } = {
         {at = #digest + free, symbol = 3},
         {at = #digest + alloc, symbol = 2},
@@ -180,7 +180,7 @@ local function buildProbe(target: native.Target, path: string, sample: string, r
     local freeAt = #digest + arrayabi.FREE - arrayabi.PUSH
     local main = entry(target, start, base, freeAt, sample, ranges, calls)
     local imports = {"_write", "_realloc", "_free", "_CC_SHA256", "_clock_gettime_nsec_np"}
-    link.publish(path .. ".o", machobject.write(arm, digest .. array .. stub .. main, start, imports, calls))
+    link.publish(path .. ".o", machinput.write(arm, digest .. array .. stub .. main, start, imports, calls))
     arrayprobes.capture({
         "/usr/bin/ld",
         "-arch",

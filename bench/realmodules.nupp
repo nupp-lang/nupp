@@ -483,16 +483,38 @@ export function migrate(text: string): string
     return table.concat(result)
 end
 
+-- Join two local byte buffers around a borrowed span at publication.
+-- Reuse the first buffer. Capture rejects collisions with generated
+-- locals rather than changing the meaning of the original identifiers.
+local function appendBytes(items: {Token}, output: string, input: string): string
+    local index = "_next_" .. input
+    local octet = "_byte_" .. input
+    for _, item in ipairs(items) do
+        assert(item.text ~= index and item.text ~= octet, "byte join temporary already in use")
+    end
+
+    return (
+        [[local %s: i64 = 0
+    while %s < #%s do
+        local %s = i64(%s[%s])
+        %s:push(u8(%s))
+        %s = %s + 1
+    end
+    ]]
+    ):format(index, index, input, octet, input, index, output, octet, index, index)
+end
+
 -- The seed represents both byte buffers and full-width integer arrays
--- as {integer}. Select the element type at capture, leaving the original
--- expressions, control flow and imports intact.
+-- as {integer}. Select the element type at capture.
 local function buffers(text: string, packed: boolean, exception: string?, binaryResult: boolean?, map: string?): string
     local items = tokens(text)
     local parts: {string} = {}
     local start: integer, i: integer = 1, 1
 
+    local tail: string? = nil
+
     local function byteArray(name: string): boolean
-        if name == exception then
+        if name == exception or name == tail then
             return not packed
         end
         return packed
@@ -513,9 +535,62 @@ local function buffers(text: string, packed: boolean, exception: string?, binary
         return true
     end
 
+    local join: integer = 0
+    if not packed and exception then
+        -- Match the entire return expression before assigning array
+        -- element types. Ordinary arithmetic and string joins stay intact.
+        local storage = false
+        local locals: {[string]: boolean} = {}
+        for at, item in ipairs(items) do
+            i = at
+            if item.text == "import" and matches({"import", "compiler", ".", "edit", ".", "storage"}) then
+                storage = true
+            elseif item.text == "local" then
+                local name = tokenText(items, at + 1)
+                if matches({"local", name, ":", "{", "integer", "}", "=", "{", "}"}) then
+                    locals[name] = true
+                end
+            elseif storage and item.text == "return" then
+                local input = tokenText(items, at + 9)
+                local suffix = tokenText(items, at + 16)
+                if matches({
+                    "return",
+                    "storage",
+                    ".",
+                    "pack",
+                    "(",
+                    exception,
+                    ")",
+                    ".",
+                    ".",
+                    input,
+                    ".",
+                    ".",
+                    "storage",
+                    ".",
+                    "pack",
+                    "(",
+                    suffix,
+                    ")",
+                    "end"
+                }) then
+                    assert(join == 0 and identifier(input) and locals[exception] and locals[suffix])
+                    assert(exception ~= suffix and input ~= exception and input ~= suffix)
+                    tail, join = suffix, at
+                end
+            end
+        end
+        i = 1
+    end
+
     while i <= #items do
         local name = items[i].text
-        if name == "integer" then
+        if i == join then
+            local output = assert(exception)
+            local copy = appendBytes(items, output, tokenText(items, i + 9))
+            local suffix = appendBytes(items, output, assert(tail))
+            replace(i + 17, copy .. suffix .. "return storage.pack(" .. output .. ")")
+        elseif name == "integer" then
             replace(i, "i64")
         elseif name == "string"
             and binaryResult
@@ -601,6 +676,7 @@ const BYTE_RESULTS: {
     ["compiler.edit.packedfields"] = 3,
     ["compiler.edit.objectheader"] = 1,
     ["compiler.edit.objectrows"] = 1,
+    ["compiler.edit.machobject"] = 1,
     ["compiler.edit.branchbytes"] = 5,
     ["compiler.edit.registerbytes"] = 8,
     ["compiler.edit.digestruntime"] = 2,
@@ -657,6 +733,9 @@ export function read(path: string): string
             or path == "compiler.edit.objectheader"
             or path == "compiler.edit.objectrows"
         assert(signatures == BYTE_RESULTS[path])
+        if path == "compiler.edit.machobject" then
+            return buffers(result, false, "output")
+        end
         return buffers(result, true, wordInput and "values" or nil)
     elseif path == "compiler.edit.literalbytes"
         or path == "compiler.edit.escaped"

@@ -2,7 +2,7 @@
 -- directory and basename strings and a borrowed span. No name containing
 -- a separator reaches the OS. The staging entry and rename share one
 -- directory descriptor, so they always address the same directory.
-import compiler.edit.machobject
+import compiler.edit.machinput
 import compiler.edit.native
 import compiler.edit.publishbytes
 
@@ -18,7 +18,7 @@ export const CLEANUP_FAILED: integer = -5
 const MODE: integer = 438
 
 -- External call relocations are ordered by descending address.
-export function entry(target: native.Target): (string, {machobject.Call}, {string})
+export function entry(target: native.Target): (string, {machinput.Call}, {string})
     local imports = {
         "_open",
         "_arc4random",

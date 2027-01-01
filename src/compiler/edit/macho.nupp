@@ -6,7 +6,7 @@ import compiler.edit.arrayruntime
 import compiler.edit.resumecode
 import compiler.edit.digestruntime
 import compiler.edit.fileruntime
-import compiler.edit.machobject
+import compiler.edit.machinput
 import compiler.edit.padding
 import compiler.edit.packedfields
 import compiler.edit.capacity
@@ -204,7 +204,7 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and p.byteSpan ~= nil
             and (p.byteMask or 0) == 0
             and not p.xs
-            and not p.ys
+            and (not p.ys or p.z == nil and not p.pairResult)
             and not p.alias
             and p.x == 0
             and p.y == 0
@@ -953,7 +953,7 @@ export function object(
 ): string
     assert(not (digest or fileRead) or growth)
     for _, probe in ipairs(probes) do
-        if probe.arrayResult and probe.byteSpan and probe.z == nil and not probe.textSlice then
+        if probe.arrayResult and probe.byteSpan and probe.z == nil and not probe.ys and not probe.textSlice then
             assert(digest or fileRead, "missing whole-span provider runtime")
         end
     end
@@ -966,7 +966,7 @@ export function object(
     end
     local start, fix = entry(target, slots, extents, probes, growth == true)
     local prefix = ""
-    local calls: {machobject.Call} = {}
+    local calls: {machinput.Call} = {}
     local imports = {"_write"}
     if growth then
         local alloc: integer, free: integer = 0, 0
@@ -1016,5 +1016,5 @@ export function object(
     end
     table.insert(calls, 1, {at = fix + #prefix, symbol = 1})
 
-    return machobject.write(arm, prefix .. start .. table.concat(fragments), #prefix, imports, calls)
+    return machinput.write(arm, prefix .. start .. table.concat(fragments), #prefix, imports, calls)
 end

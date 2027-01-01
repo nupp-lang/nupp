@@ -153,8 +153,11 @@ executable from the emitted jump. It also compares each 64-byte
 window of the native array, digest, file reader and publisher
 routines with the original instruction fixtures. The encoder and [digest](digestcases.nupp)
 drivers check both external relocations in each installed stub.
-The encoder driver also checks the native Mach-O header, branch
-relocations and symbol records against a complete object fixture.
+The encoder driver checks the 312-byte Mach-O header and relocation
+and symbol rows separately, then all 473 bytes of the complete object.
+It lends the writer the unmodified text span and a separate word
+array of call pairs and length-prefixed import names. Each window
+checks five releases, including the two temporary metadata arrays.
 The [row driver](rowcode.nupp) changes the imported
 `Block` declaration, compares the signed patch with a clean build and
 checks both clients again after undo. The [predicate driver](predicates.nupp)
@@ -272,9 +275,15 @@ and [shared results](setsharing.nupp) cover the compiler's SSA sets.
 transfer. Each driver builds signed ARM64 and x64 probes on the MBP.
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
-as a root, first verbatim and then after capture-time migration. The
+as a root, first verbatim and then after capture-time migration.
+The inventory and root counts cover only `compiler.edit` modules.
+Each `external` row identifies a direct import outside that set by
+group, importer and dependency. Those edges remain unresolved in
+both compilations, including the seed's file providers. The
 `annotations` label includes declaration migration and conversion of
-asserted one-based byte reads to zero-based span accesses. The `frontier` rows
+one-based byte reads to zero-based span accesses. It also lowers
+the seed's join of two packed buffers around a span into checked
+appends and one final publication. The `frontier` rows
 give each blocked module's first parse error, even when its importer
 fails earlier. The summary separates roots with no emitted functions
 and counts a shared function variant only once. Each `combined` row

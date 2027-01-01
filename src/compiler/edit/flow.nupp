@@ -79,9 +79,15 @@ export const SPAN_WRITE: integer = 118
 export const TEXT_RANGE: integer = 119
 export const TEXT_RECORD: integer = 120
 export const TEXT_RECORD_CALL: integer = 121
+-- A borrowed span and a distinct word descriptor produce owned bytes.
+export const SPAN_WORD_PRODUCER: integer = 122
 
 export function spanProducer(kind: integer): boolean
-    return kind == SPAN_PRODUCER or kind == TEXT_PRODUCER or kind == TEXT_RANGE or kind == TEXT_RECORD_CALL
+    return kind == SPAN_PRODUCER
+        or kind == SPAN_WORD_PRODUCER
+        or kind == TEXT_PRODUCER
+        or kind == TEXT_RANGE
+        or kind == TEXT_RECORD_CALL
 end
 
 export function wordProducer(kind: integer): boolean

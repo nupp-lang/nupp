@@ -3021,29 +3021,53 @@ runs in alternating order. Outputs and offsets matched before timing.
 
 ### Writing Darwin object files
 
-The [object writer](../../../../src/compiler/edit/machobject.nupp)
-passes section sizes and counts to the
-[header encoder](../../../../src/compiler/edit/objectheader.nupp).
-It produces all 312 bytes before the text, including the four load
-commands. The [row encoder](../../../../src/compiler/edit/objectrows.nupp)
-writes the branch relocations in descending address order, then the
-entry and imported symbols. The caller still assembles the text and
-the string table.
+The [typed adapter](../../../../src/compiler/edit/machinput.nupp)
+borrows the text section unchanged and packs call pairs and
+length-prefixed import names into one word array. The
+[object writer](../../../../src/compiler/edit/machobject.nupp)
+accepts this array alongside a byte span and returns owned bytes.
+The span occupies two argument words. The third holds a separate
+array descriptor. A call can change the array's length, so the
+caller must recheck any previous bound on later reads.
+
+The writer builds the [312-byte header](../../../../src/compiler/edit/objectheader.nupp),
+text, [relocations and symbol rows](../../../../src/compiler/edit/objectrows.nupp)
+and terminated string table. The seed concatenates the text between
+two packed buffers. [Capture](../../../../bench/realmodules.nupp)
+translates that return expression to two checked append loops into
+the first local buffer. The writer checks section sizes, descending
+branch addresses, symbol indices and name lengths.
+An empty name or embedded zero fails before publication.
 
 | Native writer with dependencies | Functions | ARM64 bytes | x64 bytes |
 | --- | ---: | ---: | ---: |
-| Header | 10 | 4,636 | 4,978 |
-| Rows | 8 | 2,808 | 2,953 |
+| Header | 11 | 4,768 | 5,077 |
+| Rows | 9 | 2,916 | 3,031 |
+| Complete object | 17 | 8,756 | 9,704 |
 
 The [direct tests](../../../../tests/compiler/ir/objectcases.nupp)
-check an object with no imports, a nonzero entry with three imports,
-and malformed offsets, counts and symbol indices. The
-[signed driver](../../../../bench/first-edit/selfhost.nupp)
-compares both native writers with the original object in windows
-of up to 64 bytes and checks both releases per window. In the pinned
-compiler, building 400 three-import objects on alternating targets
-took 41.08 ms of median CPU time, down from 58.05 ms. Six paired runs
-alternated which writer ran first.
+cover a leaf and an object with three imports and a nonzero entry.
+The [signed driver](../../../../bench/first-edit/selfhost.nupp)
+compares all 473 bytes of the latter in windows of up to 64 bytes.
+Each window releases five buffers. Two hold the header and row
+metadata. The others hold the trailer, object and returned slice.
+The evaluator also compares the captured writer with the exact seed
+join on six more text lengths from one to 1,025 bytes.
+
+In the pinned compiler the complete path includes the typed adapter.
+Building 400 three-import objects with 40 bytes of text took 86.71 ms
+of median CPU time, previously 53.62 ms. Four objects with 128 KiB
+of text each took 1.44 ms, previously 1.14 ms. Four paired runs
+alternated the writer order and target. A first version that copied
+every text byte through an integer array took 684.34 ms for the four
+large objects under the seed.
+
+Calling the signed native writer directly took 1.69 ms on ARM64 and
+3.00 ms on x64 for the 400 small objects, and 1.70 and 2.17 ms for
+the four large objects. These are medians of eleven CPU samples per
+target. The measurement starts with packed metadata and includes
+the foreign call, result length check and release. It excludes the
+typed adapter, linking and signing.
 
 ### Emitting the Darwin file routines
 
@@ -3073,15 +3097,22 @@ publisher routines took 22.97 ms, up from 12.18 ms with the original
 fixed byte strings. Six paired runs alternated which writer ran first.
 The publisher remains outside the editor and linker dependency graph.
 
-With the file writers on `0a6f66ddb`, the
+### Editor and linker coverage
+
+With the object writer on `70b92d2c6`, the
 [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 72 of 135 module roots after capture, including 8 roots
+accepts 75 of 138 module roots after capture, including 8 roots
 with no machine code. Only the keyword root compiles unchanged.
-Compiling the accepted roots together selects 205 functions once.
-Their bodies occupy 83,444 bytes on ARM64 and 88,125 bytes on x64.
-Compiling each root separately produces 250 distinct variants,
-totaling 103,292 bytes on ARM64 and 108,592 bytes on x64.
-The original source contains 842 named functions. Neither the editor
+The two filesystem imports of the seed clone routine appear as
+external edges. They are outside the compiler root count and do not
+receive stub implementations. The typed object adapter remains in
+the count. Its arrays of strings and call records still need the seed.
+
+Compiling the accepted roots together selects 213 functions once.
+Their bodies occupy 87,248 bytes on ARM64 and 92,394 bytes on x64.
+Compiling each root separately produces 262 distinct variants,
+totaling 108,836 bytes on ARM64 and 114,735 bytes on x64.
+The original source contains 854 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

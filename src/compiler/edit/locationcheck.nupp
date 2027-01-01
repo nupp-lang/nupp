@@ -494,7 +494,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     assert((ins.x == -1) == (layout ~= nil and layout.child == 0))
                     assert(assert(g.recordInputs)[ins.name] == records[owner])
                 end
-                if ins.kind == flow.WORD_PRODUCER then
+                if ins.kind == flow.WORD_PRODUCER or ins.kind == flow.SPAN_WORD_PRODUCER then
                     assert(ins.thirdOwner == op.y)
                 elseif flow.spanProducer(ins.kind) or ins.kind == flow.WORD_UPDATE or ins.kind == flow.MANAGED_CALL then
                     assert(ins.x == op.y)
@@ -658,6 +658,11 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     local input = assert(ins.secondOwner)
                     assert(g.byteSpan and not g.waits and input >= 1 and input < ins.owner)
                     assert(ins.immediate == nil)
+                    if ins.kind == flow.SPAN_WORD_PRODUCER then
+                        local other = assert(ins.thirdOwner)
+                        assert(ins.x == -1 and other > 1 and other < ins.owner and (params[other] or growing[other]))
+                        assert(not (g.byteArrays and g.byteArrays[other]) and not records[other])
+                    end
                     if ins.kind == flow.TEXT_RECORD_CALL then
                         assert(g.textReader and input == 1 and ins.x >= 0 and records[ins.owner])
                         assert(g.ownedText and g.ownedText[ins.owner] and not results[ins.owner])

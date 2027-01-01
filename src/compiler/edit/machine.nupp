@@ -233,6 +233,8 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         ins.secondOwner, ins.x, ins.y = op.x, -1, -1
                         if k == flow.TEXT_RANGE then
                             ins.secondOwner, ins.x, ins.y = 1, op.y, 1
+                        elseif k == flow.SPAN_WORD_PRODUCER then
+                            ins.thirdOwner, ins.y = op.y, op.x == 1 and 1 or -1
                         elseif flow.spanProducer(k) then
                             ins.x, ins.y = op.y, op.x == 1 and 1 or -1
                         elseif k == flow.WORD_PRODUCER then
@@ -414,7 +416,7 @@ export function listing(f: Function): string
                     ins.secondOwner
                 ) .. ", " .. x .. ") -> owned" .. tostring(ins.owner)
             elseif flow.spanProducer(ins.kind) then
-                local size = ins.x >= 0 and ", " .. x or ""
+                local size = ins.thirdOwner and ", array" .. tostring(ins.thirdOwner) or ins.x >= 0 and ", " .. x or ""
                 local input = ins.secondOwner == 1 and "span1, " .. y or "array" .. tostring(ins.secondOwner)
                 local action = ins.kind == flow.TEXT_RANGE and "call.slice "
                     or ins.kind == flow.TEXT_PRODUCER and "call.string "

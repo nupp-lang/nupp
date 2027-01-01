@@ -1,5 +1,5 @@
 import compiler.edit.filepublishruntime
-import compiler.edit.machobject
+import compiler.edit.machinput
 import compiler.edit.native
 import compiler.edit.packedfields
 
@@ -19,7 +19,7 @@ export function relocationRows(): nil
         end
         assert(imports[7] == "_renameat" and used[7] == 1)
         assert(imports[8] == "_unlinkat" and used[8] == 1)
-        local object = machobject.write(target == "arm64", code, 0, imports, calls)
+        local object = machinput.write(target == "arm64", code, 0, imports, calls)
         local strings = "\0_main\0" .. table.concat(imports, "\0") .. "\0"
         assert(object:sub(-#strings) == strings)
     end

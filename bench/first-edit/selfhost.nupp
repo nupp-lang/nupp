@@ -80,13 +80,18 @@ end]]
     ):format(name, parameters, call, first, first, width)
 end
 
--- A byte result admits one borrowed word array. Specialize the offset
--- in the caller so each probe passes the writer's unchanged input.
-local function object(path: string, target: native.Target, header: boolean): nil
-    local root = header and objectcases.HEADER or objectcases.ROWS
-    local values = header and objectcases.header(target) or objectcases.rows()
-    local raw = header and objectcases.expectedHeader(target) or objectcases.expectedRows()
-    local call = header and "objectheader.encode(values)" or "objectrows.encode(values)"
+-- Each wrapper selects one report window from the unchanged writer.
+local function object(path: string, target: native.Target, root: string): nil
+    local header = root == objectcases.HEADER
+    local whole = root == objectcases.OBJECT
+    local values = whole and objectcases.metadata(target) or header and objectcases.header(target) or objectcases.rows()
+    local raw = whole and objectcases.expectedObject(target)
+        or header and objectcases.expectedHeader(target)
+        or objectcases.expectedRows()
+    local call = whole and "machobject.write(text, values)"
+        or header and "objectheader.encode(values)"
+        or "objectrows.encode(values)"
+    local parameters = whole and "text: Span<u8>, values: Array<i64>" or "values: Array<i64>"
     local files = realmodules.capture(root)
     local body = {"import " .. root}
     local probes: {macho.Probe} = {}
@@ -95,23 +100,34 @@ local function object(path: string, target: native.Target, header: boolean): nil
     for first = 0, #raw - 1, width do
         local bytes_ = raw:sub(first + 1, first + width)
         local name = "window" .. tostring(first)
-        body[#body + 1] = window(name, "values: Array<i64>", call, tostring(first), #bytes_)
+        body[#body + 1] = window(name, parameters, call, tostring(first), #bytes_)
         local probe = result("driver." .. name, 0, 0, #bytes_)
-        probe.xs = values
+        if whole then
+            probe.byteSpan = objectcases.TEXT
+            probe.ys = values
+        else
+            probe.xs = values
+        end
         probes[#probes + 1] = probe
-        expected[#expected + 1] = report(bytes_, 2)
+        expected[#expected + 1] = report(bytes_, whole and 5 or 2)
     end
     files.driver = table.concat(body, "\n")
     local work = workspace.open("driver", target, 1)
     local revision = assert(workspace.refresh(work, files))
-    for i = 1, #probes, 2 do
+    local batch = whole and 1 or 2
+    for i = 1, #probes, batch do
         local pair = {probes[i]}
         local output = expected[i]
-        if i < #probes then
+        if batch == 2 and i < #probes then
             pair[2] = probes[i + 1]
             output ..= expected[i + 1]
         end
-        local exe = link.update(path .. (header and "_header_" or "_rows_") .. tostring(i), revision, pair, nil)
+        local exe = link.update(
+            path .. (whole and "_object_" or header and "_header_" or "_rows_") .. tostring(i),
+            revision,
+            pair,
+            nil
+        )
         link.verify(exe)
         arrayprobes.launch(exe.path, output)
     end
@@ -279,8 +295,9 @@ local function build(target: native.Target): nil
     runtime(path, target, digeststubs.ROOT, frame.ARRAY_RESULT, digeststubs.expected(target), 1)
     runtime(path, target, filewriters.READER, frame.ARRAY_RESULT, filewriters.reader(target), 1)
     runtime(path, target, filewriters.PUBLISHER, filewriters.MODE, filewriters.publisher(target), 1)
-    object(path, target, true)
-    object(path, target, false)
+    object(path, target, objectcases.HEADER)
+    object(path, target, objectcases.ROWS)
+    object(path, target, objectcases.OBJECT)
     releases(path, target)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"
     local files = realmodules.captureAll({branchcases.ROOT, registercases.ROOT})
