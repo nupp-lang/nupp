@@ -582,6 +582,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         arity = b.arity,
         blocks = {},
         types = b.types,
+        scalars = b.scalars,
         operations = {},
         numbers = {},
         positions = {},
