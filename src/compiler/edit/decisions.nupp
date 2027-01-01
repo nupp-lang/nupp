@@ -6,6 +6,7 @@ import compiler.edit.bdd
 import compiler.edit.indexfactory
 import compiler.edit.ir
 import compiler.edit.limits
+import compiler.edit.nodekey
 
 export type Input = {
     parameter: integer,
@@ -29,7 +30,7 @@ local type Atoms = {
     atoms: {Node},
     atomIds: {[string]: integer},
     ranks: {string},
-    variables: {integer}
+    diagram: bdd.Diagram
 }
 
 local function identity(value: Input): string
@@ -70,7 +71,7 @@ local function decode(b: rows.Body, pool: Atoms?): Plan
         local id = #nodes + 1
         nodes[id] = n
         if pool then
-            pool.variables[id] = atom(pool, n, operand)
+            pool.diagram.source[id] = nodekey.triple(atom(pool, n, operand), n.yes, n.no)
         end
     end
 
@@ -154,30 +155,17 @@ local function rank(d: bdd.Diagram, ranks: {string}): nil
     end
 end
 
-local function ordered(raw: Plan, pool: Atoms, collide: boolean, budget: integer): Plan?
-    local d = bdd.new()
+local function ordered(pool: Atoms, collide: boolean, budget: integer): Plan?
+    local d = pool.diagram
     rank(d, pool.ranks)
     local index = indexfactory.new(budgetfactory.new(budget), collide)
-    local roots: {integer} = {}
-    for id, n in ipairs(raw.nodes) do
-        local variable = pool.variables[id]
-        local root: integer
-        if n.yes == 0 then
-            root = bdd.terminal(d, index, variable)
-        else
-            root = bdd.choose(d, index, variable, roots[n.yes], roots[n.no])
-        end
-        if root == 0 then
-            return nil
-        end
-        roots[id] = root
+    local root = bdd.build(d, index)
+    if root == 0 then
+        return nil
     end
-
-    local root = bdd.visit(d, roots[raw.root])
     local nodes: {Node} = {}
-    for i, old in ipairs(d.order) do
-        local n = pool.atoms[d.variables[old]]
-        local yes = d.positive[old]
+    for i, row in ipairs(d.order) do
+        local n = pool.atoms[row >> 40]
         nodes[
             i
         ] = {
@@ -185,8 +173,8 @@ local function ordered(raw: Plan, pool: Atoms, collide: boolean, budget: integer
             left = n.left,
             right = n.right,
             target = n.target,
-            yes = yes == 0 and 0 or d.numbers[yes],
-            no = yes == 0 and 0 or d.numbers[d.negative[old]]
+            yes = (row >> 20) & 1048575,
+            no = row & 1048575
         }
     end
 
@@ -195,12 +183,17 @@ end
 
 export function candidates(b: rows.Body, share: boolean, collide: boolean, budget: integer): (Plan, Plan?)
     assert(not b.framed, "a decision cannot cross an effect")
-    if not share then
-        return decode(b, nil), nil
+    -- Every terminal or test consumes at least one unit, even a hit.
+    -- This also bounds every source ID packed into a node key.
+    local units = limits.budget(budget)
+    if not share or #b.blocks > units then
+        local raw = decode(b, nil)
+        raw.exhausted = share
+        return raw, nil
     end
-    local pool: Atoms = {atoms = {}, atomIds = {}, ranks = {}, variables = {}}
+    local pool: Atoms = {atoms = {}, atomIds = {}, ranks = {}, diagram = bdd.new()}
     local raw = decode(b, pool)
-    local result = ordered(raw, pool, collide, limits.budget(budget))
+    local result = ordered(pool, collide, units)
     if result then
         return result, result.nodes[result.root].yes ~= 0 and raw or nil
     end

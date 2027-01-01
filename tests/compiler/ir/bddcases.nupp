@@ -7,6 +7,7 @@ import compiler.edit.ir
 import compiler.edit.evaluator
 import compiler.edit.indexfactory
 import compiler.edit.modules
+import compiler.edit.nodekey
 import compiler.edit.workspace
 import tests.compiler.ir.mapgraphs
 
@@ -43,6 +44,7 @@ end
 const CLIENT = [[
 import compiler.edit.bdd
 import compiler.edit.interning
+import compiler.edit.nodekey
 
 local function setup(d: bdd.Diagram): i64
     local ranks = d.ranks
@@ -51,25 +53,35 @@ local function setup(d: bdd.Diagram): i64
     ranks:push(1)
     ranks:push(2)
     ranks:push(3)
-    return #ranks
+    local source = d.source
+    local t = nodekey.triple(1, 0, 0)
+    local f = nodekey.triple(2, 0, 0)
+    local a = nodekey.triple(3, 1, 2)
+    local b = nodekey.triple(4, 2, 1)
+    local c = nodekey.triple(5, 3, 4)
+    local same = nodekey.triple(3, 6, 5)
+    local repeated = nodekey.triple(3, 7, 2)
+    source:push(t)
+    source:push(f)
+    source:push(a)
+    source:push(b)
+    source:push(c)
+    source:push(c)
+    source:push(same)
+    source:push(repeated)
+    return #source
 end
 
 local function summary(d: bdd.Diagram): i64
     local order = d.order
-    local variables = d.variables
-    local positive = d.positive
-    local negative = d.negative
-    local numbers = d.numbers
     local result: i64 = 0
     local i: i64 = 0
     while i < #order do
-        local at = order[i] - 1
-        local row = variables[at] * 100
-        if positive[at] > 0 then
-            local y = positive[at] - 1
-            local n = negative[at] - 1
-            row += numbers[y] * 10 + numbers[n]
-        end
+        local key = order[i]
+        local tag = key >> 40
+        local yes = (key >> 20) & 1048575
+        local no = key & 1048575
+        local row = tag * 100 + yes * 10 + no
         result = result * 1000 + row
         i += 1
     end
@@ -77,20 +89,12 @@ local function summary(d: bdd.Diagram): i64
 end
 
 export function run(d: bdd.Diagram, index: interning.Index): i64
-    local n = setup(d)
-    assert(n == 5)
-    local t = bdd.terminal(d, index, 1)
-    local f = bdd.terminal(d, index, 2)
-    local a = bdd.choose(d, index, 3, t, f)
-    local b = bdd.choose(d, index, 4, f, t)
-    local c = bdd.choose(d, index, 5, a, b)
-    local cached = bdd.choose(d, index, 5, a, b)
-    local same = bdd.choose(d, index, 3, cached, c)
-    local repeated = bdd.choose(d, index, 3, same, f)
-    if repeated == 0 then
+    local size = setup(d)
+    assert(size == 8)
+    local count = bdd.build(d, index)
+    if count == 0 then
         return -1
     end
-    local count = bdd.visit(d, repeated)
     assert(count == 5)
     local result = summary(d)
     return result
@@ -103,8 +107,25 @@ export function sources(): modules.Sources
     return files
 end
 
+local function rows(): {integer}
+    return {
+        nodekey.triple(1, 0, 0),
+        nodekey.triple(2, 0, 0),
+        nodekey.triple(3, 1, 2),
+        nodekey.triple(4, 2, 1),
+        nodekey.triple(5, 3, 4),
+        nodekey.triple(5, 3, 4),
+        nodekey.triple(3, 6, 5),
+        nodekey.triple(3, 7, 2)
+    }
+end
+
+local function ranked(): {integer}
+    return {4, 4, 1, 2, 3}
+end
+
 export function columns(): {[integer]: {integer}}
-    return {[1] = {}, [2] = {}, [3] = {}, [4] = {}, [5] = {}, [6] = {}, [7] = {}, [8] = {}}
+    return {[1] = {}, [2] = {}, [3] = {}, [4] = {}, [5] = {}, [6] = {}, [7] = {}}
 end
 
 local function unexpected(name: string, _: integer): integer
@@ -115,28 +136,33 @@ local function build(limit: integer, collide: boolean): (integer, integer)
     local budget = {left = limit}
     local index = indexfactory.new(budget, collide)
     local d = bdd.new()
-    d.ranks = {4, 4, 1, 2, 3}
-    local t = bdd.terminal(d, index, 1)
-    local f = bdd.terminal(d, index, 2)
-    local a = bdd.choose(d, index, 3, t, f)
-    local b = bdd.choose(d, index, 4, f, t)
-    local c = bdd.choose(d, index, 5, a, b)
-    local cached = bdd.choose(d, index, 5, a, b)
-    local same = bdd.choose(d, index, 3, cached, c)
-    assert(cached == c and same == c and c == 9)
-    local repeated = bdd.choose(d, index, 3, same, f)
-    if repeated == 0 then
+    d.ranks = ranked()
+    d.source = rows()
+    local count = bdd.build(d, index)
+    if count == 0 then
         assert(#d.order == 0)
         return -1, budget.left
     end
-    assert(#d.variables == 10)
-    assert(bdd.visit(d, repeated) == 5)
-    assert(table.concat(d.order, ",") == "1,2,5,6,10")
+    assert(#d.nodes == 10 and count == 5)
+    assert(d.source[5] == 9 and d.source[6] == 9 and d.source[7] == 9)
+    assert(d.order[1] == nodekey.triple(1, 0, 0))
+    assert(d.order[2] == nodekey.triple(2, 0, 0))
+    assert(d.order[3] == nodekey.triple(5, 1, 2))
+    assert(d.order[4] == nodekey.triple(4, 3, 1))
+    assert(d.order[5] == nodekey.triple(3, 4, 2))
 
     return SHAPE, budget.left
 end
 
 local function candidates(): nil
+    local text = "export function leaf(x: i64): i64 return 8 end"
+    local leaf = modules.resolve("single", {single = text})
+    local single = ir.check(text, leaf[1], {})
+    local exact = decisions.reduce(single, true, false, 1)
+    local short = decisions.reduce(single, true, false, 0)
+    assert(not exact.exhausted and exact.nodes[exact.root].left.literal == 8)
+    assert(short.exhausted and short.nodes[short.root].left.literal == 8)
+
     for _, d in ipairs(modules.resolve("choices", {choices = PROGRAM})) do
         local body = ir.check(PROGRAM, d, {})
         local raw, spare = decisions.candidates(body, false, false, 0)
@@ -176,7 +202,7 @@ export function adoption(): nil
                 0,
                 0,
                 unexpected,
-                {{0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, collide and 1 or 0, 0}},
+                {{0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, collide and 1 or 0, 0}},
                 graphs,
                 nil,
                 nil,
@@ -185,7 +211,7 @@ export function adoption(): nil
                 {[1] = fields, [2] = {[1] = {}, [2] = {}}}
             )
             assert(site == 0 and result == value and budget[1] == left)
-            assert(table.concat(assert(fields[7]), ",") == (left == 0 and "1,2,5,6,10" or ""))
+            assert(#assert(fields[5]) == (left == 0 and 5 or 0))
         end
     end
     workspace.close(work)
@@ -197,5 +223,5 @@ export function adoption(): nil
         assert(bdd.terminal(d, index, i) == i)
     end
     assert(bdd.terminal(d, index, 1) == 1)
-    assert(bdd.terminal(d, index, capacity.NODES + 1) == 0 and #d.variables == capacity.NODES)
+    assert(bdd.terminal(d, index, capacity.NODES + 1) == 0 and #d.nodes == capacity.NODES)
 end

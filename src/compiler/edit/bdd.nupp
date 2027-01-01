@@ -7,44 +7,31 @@ import compiler.edit.workbudget
 
 export type Diagram = {
     ranks: {integer},
-    variables: {integer},
-    positive: {integer},
-    negative: {integer},
+    nodes: {integer},
     computed: {[integer]: integer},
     numbers: {integer},
     order: {integer},
-    pending: {integer}
+    pending: {integer},
+    source: {integer}
 }
 
 export function new(): Diagram
-    return {
-        ranks = {},
-        variables = {},
-        positive = {},
-        negative = {},
-        computed = {},
-        numbers = {},
-        order = {},
-        pending = {}
-    }
+    return {ranks = {}, nodes = {}, computed = {}, numbers = {}, order = {}, pending = {}, source = {}}
 end
 
 local function count(d: Diagram): integer
-    local variables = d.variables
-    return #variables
+    local nodes = d.nodes
+    return #nodes
 end
 
 local function append(d: Diagram, variable: integer, yes: integer, no: integer): integer
-    local variables = d.variables
-    local positive = d.positive
-    local negative = d.negative
+    local nodes = d.nodes
     local numbers = d.numbers
-    variables[#variables + 1] = variable
-    positive[#positive + 1] = yes
-    negative[#negative + 1] = no
+    local key = nodekey.triple(variable, yes, no)
+    nodes[#nodes + 1] = key
     numbers[#numbers + 1] = 0
 
-    return #variables
+    return #nodes
 end
 
 local function intern(d: Diagram, index: interning.Index, variable: integer, yes: integer, no: integer): integer
@@ -77,11 +64,11 @@ end
 -- outranks both, including when one child repeats the test.
 local function least(d: Diagram, test: integer, yes: integer, no: integer): integer
     local ranks = d.ranks
-    local variables = d.variables
+    local nodes = d.nodes
     local y = yes - 1
     local n = no - 1
-    local a = variables[y + 1] - 1
-    local b = variables[n + 1] - 1
+    local a = (nodes[y + 1] >> 40) - 1
+    local b = (nodes[n + 1] >> 40) - 1
     local first = b
     if ranks[a + 1] < ranks[b + 1] then
         first = a
@@ -95,18 +82,18 @@ local function least(d: Diagram, test: integer, yes: integer, no: integer): inte
 end
 
 local function restrict(d: Diagram, id: integer, first: integer, side: integer): integer
-    local variables = d.variables
-    local positive = d.positive
-    local negative = d.negative
+    local nodes = d.nodes
     local at = id - 1
-    if variables[at + 1] ~= first then
+    local key = nodes[at + 1]
+    local variable = key >> 40
+    if variable ~= first then
         return id
     end
     if side == 1 then
-        return positive[at + 1]
+        return (key >> 20) & 1048575
     end
 
-    return negative[at + 1]
+    return key & 1048575
 end
 
 local function lookup(d: Diagram, key: integer): integer
@@ -159,7 +146,7 @@ end
 
 -- Each pending expansion saves both children, the least predicate and
 -- a slot for the positive result. The test is constant across cofactors.
-export function choose(d: Diagram, index: interning.Index, test: integer, yes: integer, no: integer): integer
+local function choose(d: Diagram, index: interning.Index, test: integer, yes: integer, no: integer): integer
     assert(yes > 0)
     assert(no > 0)
     local depth: integer = 0
@@ -234,12 +221,11 @@ end
 
 -- Number reachable nodes in positive-before-negative postorder. Dead
 -- cofactors must not enter native flag analysis.
-export function visit(d: Diagram, root: integer): integer
+local function visit(d: Diagram, root: integer): integer
     local pending = d.pending
-    local positive = d.positive
-    local negative = d.negative
     local numbers = d.numbers
     local order = d.order
+    local nodes = d.nodes
     assert(#order == 0)
     local depth: integer = 1
     local start: integer = 0
@@ -252,21 +238,28 @@ export function visit(d: Diagram, root: integer): integer
         local top = depth - 1
         local id = pending[top + 1]
         local at = id - 1
-        local yes = positive[at + 1]
-        local no = negative[at + 1]
+        local key = nodes[at + 1]
+        local variable = key >> 40
+        local yes = (key >> 20) & 1048575
+        local no = key & 1048575
         local child: integer = 0
+        local y: integer = 0
+        local n: integer = 0
         if yes > 0 then
             local a = yes - 1
             local b = no - 1
-            if numbers[a + 1] == 0 then
+            y = numbers[a + 1]
+            n = numbers[b + 1]
+            if y == 0 then
                 child = yes
-            elseif numbers[b + 1] == 0 then
+            elseif n == 0 then
                 child = no
             end
         end
         if child == 0 then
             depth = top
-            order[#order + 1] = id
+            local row = nodekey.triple(variable, y, n)
+            order[#order + 1] = row
             numbers[at + 1] = #order
         else
             if depth == #pending then
@@ -279,4 +272,58 @@ export function visit(d: Diagram, root: integer): integer
     end
 
     return #order
+end
+
+local function sourceRow(d: Diagram, at: integer): integer
+    local source = d.source
+    return source[at + 1]
+end
+
+local function sourceCount(d: Diagram): integer
+    local source = d.source
+    return #source
+end
+
+local function saveRoot(d: Diagram, at: integer, root: integer): integer
+    local source = d.source
+    source[at + 1] = root
+    return 0
+end
+
+-- Both input and output use (atom, positive, negative) triples. Children
+-- precede their parents, so each consumed input can hold its new root.
+-- Only publish the ordered rows once every expansion has succeeded.
+export function build(d: Diagram, index: interning.Index): integer
+    local i: integer = 0
+    local size = sourceCount(d)
+    assert(size > 0)
+    local root: integer = 0
+    while i < size do
+        local row = sourceRow(d, i)
+        local variable = row >> 40
+        local yes = (row >> 20) & 1048575
+        local no = row & 1048575
+        if yes == 0 then
+            assert(no == 0)
+            local result = terminal(d, index, variable)
+            root = result
+        else
+            local a = yes - 1
+            local b = no - 1
+            assert(a < i)
+            assert(b < i)
+            local y = sourceRow(d, a)
+            local n = sourceRow(d, b)
+            local result = choose(d, index, variable, y, n)
+            root = result
+        end
+        if root == 0 then
+            return 0
+        end
+        local _saved = saveRoot(d, i, root)
+        i += 1
+    end
+    local count = visit(d, root)
+
+    return count
 end
