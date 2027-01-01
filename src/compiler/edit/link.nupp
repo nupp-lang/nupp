@@ -501,7 +501,15 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         if bytes_ & 2 ~= 0 then
             validateBytes(p.ys, p.name)
         end
-        assert(p.arrayResult == entry.arrayResult, "wrong array result ABI for " .. p.name)
+        assert(
+            p.recordResult == entry.recordResult and p.recordSize == entry.recordSize,
+            "wrong record result ABI for " .. p.name
+        )
+        if p.recordResult then
+            assert(entry.arrayResult == "i64" and entry.arity == 1 and (entry.boolMask or 0) == 0)
+        else
+            assert(not p.recordSize and p.arrayResult == entry.arrayResult, "wrong array result ABI for " .. p.name)
+        end
         assert((p.textResult == true) == (entry.textResult == true), "wrong text result ABI for " .. p.name)
         assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
         assert((p.pairResult == true) == (entry.pairResult == true), "wrong result pair ABI for " .. p.name)
@@ -522,7 +530,10 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             extra == "" or ((mask == 0 or entry.byteSpan) and not p.transfer) or macho.wideArray(p),
             "invalid extra arguments"
         )
-        if p.arrayResult then
+        if p.recordResult then
+            macho.requireArrayResult(p, growth)
+            extra = "record result:" .. packedfields.word(assert(p.recordSize)) .. assert(p.recordResult)
+        elseif p.arrayResult then
             macho.requireArrayResult(p, growth)
             if entry.byteSpan then
                 assert(entry.arity == 2, "expected a byte span and integer for " .. p.name)

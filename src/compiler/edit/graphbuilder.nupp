@@ -1,5 +1,6 @@
 -- Construct typed control graphs and place shared constants at entry.
 import compiler.edit.control
+import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.rows
 import compiler.edit.source
@@ -42,6 +43,8 @@ export function start(d: source.Declaration): (control.Graph, integer)
         boolResult = d.boolResult,
         optionalResult = d.optionalResult,
         arrayResult = d.arrayResult,
+        recordResult = d.recordResult,
+        recordSize = d.recordSize,
         aliasResult = d.aliasResult,
         pairResult = d.pairResult,
         span = d.span,
@@ -128,4 +131,22 @@ export function finish(
     end
 
     return g
+end
+
+-- The payload owner exists only in the graph, after all initializers
+-- have been evaluated. No name in the source can borrow this owner.
+export function publishRecord(g: control.Graph, text: string, pending: integer, words: {integer}, at: integer): nil
+    local b = g.body
+    assert(not g.arrays and not g.growing and not g.resultOwner)
+    g.arrays, g.growing, g.resultOwner = {0}, {[1] = true}, 1
+    emit(b, text, pending, flow.LIST, -1, -1, "", at, -1)
+    b.numbers[#b.operations] = 1
+    for _, word in ipairs(words) do
+        emit(b, text, pending, flow.PUSH, word, -1, "", at, -1)
+        b.numbers[#b.operations] = 1
+    end
+    local length = emit(b, text, pending, flow.LENGTH, -1, -1, "", at, ir.I64)
+    b.numbers[#b.operations] = 1
+    emit(b, text, pending, ir.RETURN, length, 0, assert(g.recordResult), at)
+    b.numbers[#b.operations] = assert(g.recordSize)
 end

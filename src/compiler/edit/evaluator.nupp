@@ -217,7 +217,7 @@ local function interpret(
                     scalar = values[op.y + 1]
                 end
                 if transfer then
-                    assert(child.arrayResult == "i64" and not child.aliasResult)
+                    assert(child.arrayResult == "i64" and not child.aliasResult and not child.recordResult)
                     local length, site = interpret(child, 0, scalar, leaf, data, helpers, nil, nil, nil, published)
                     if site ~= 0 then
                         return 0, helperSite(g, child, site), false, 0
@@ -343,6 +343,7 @@ local function interpret(
                 local paired = b.operations[i + 1].kind == flow.UNPACK
                 assert(paired == (child.pairResult == true))
                 assert(not paired or frozen and control.bytesPair(child))
+                assert(not child.recordResult, "a record is not an array")
                 assert(not child.aliasResult, "a borrowed result is not a fresh allocation")
                 assert(child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
@@ -569,7 +570,7 @@ export function evaluateArray(
     helpers: {[string]: Graph}?,
     z: integer?
 ): ({integer}, integer)
-    assert(not g.pairResult)
+    assert(not g.pairResult and not g.recordResult)
     if g.byteSpan then
         local data = assert(arguments)
         assert(#data == 1 and x == 0 and y == 0 and z ~= nil, "expected a byte span and integer")
@@ -578,6 +579,14 @@ export function evaluateArray(
     local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers, z)
 
     return result, site
+end
+
+export function evaluateRecord(g: Graph, units: integer, leaf: function(string, integer): integer): ({integer}, integer)
+    assert(g.recordResult and g.arrayResult == "i64" and g.recordSize)
+    local fields, _, site = ownedResult(g, units, 0, leaf, nil, nil)
+    assert(site ~= 0 or #fields == g.recordSize)
+
+    return fields, site
 end
 
 export function evaluateBytesPair(

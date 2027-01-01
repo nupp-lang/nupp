@@ -1,6 +1,7 @@
 -- Intraprocedural interval and current-length facts for typed block SSA.
 -- A negative key denotes an owner's mutable length. A positive bit in
 -- below[v] relates an immutable value to that owner's *current* length.
+import compiler.edit.budgetfactory
 import compiler.edit.capacity
 import compiler.edit.cons
 import compiler.edit.workbudget
@@ -359,7 +360,7 @@ export function analyze(g: control.Graph, limit: integer): Facts
         return {entries = {}, removed = {}, safe = {}, work = 0, exhausted = true}
     end
     local units = math.min(capacity.WORK, math.max(0, limit))
-    local budget: workbudget.Budget = {left = units}
+    local budget: workbudget.Budget = budgetfactory.new(units)
     local ok, result = pcall(solve, g, state(), budget)
     if not ok then
         if result ~= "sharing budget" then
@@ -494,6 +495,8 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         resultOwner = g.resultOwner,
         aliasResult = g.aliasResult,
         arrayResult = g.arrayResult,
+        recordResult = g.recordResult,
+        recordSize = g.recordSize,
         safe = safe,
         accesses = accesses
     }

@@ -9,6 +9,7 @@ import compiler.edit.packedfields
 import compiler.edit.capacity
 import compiler.edit.native
 import compiler.edit.frame
+import compiler.edit.flow
 import compiler.edit.recovery
 import compiler.edit.task
 import compiler.edit.utf8scan
@@ -31,6 +32,8 @@ export type Probe = {
     text: string?,
     byteSpan: string?,
     textResult: boolean?,
+    recordResult: string?,
+    recordSize: integer?,
     arrayResult: string?,
     optionalResult: boolean?,
     pairResult: boolean?,
@@ -119,7 +122,27 @@ export function requireWordMap(p: Probe, growth: boolean): nil
 end
 
 export function requireArrayResult(p: Probe, growth: boolean): nil
-    if p.optionalResult or p.byteSpan ~= nil then
+    local key = p.recordResult
+    if key then
+        local width = assert(p.recordSize)
+        assert(#key > 0 and math.type(width) == "integer" and width > 0 and width <= flow.MAX_FIELDS)
+        assert(
+            not p.arrayResult
+            and not p.pairResult
+            and not p.optionalResult
+            and not p.byteSpan
+            and not p.wordMap
+            and not p.xs
+            and not p.ys
+            and not p.alias
+            and (p.byteMask or 0) == 0
+            and p.y == 0
+            and p.z == nil
+            and p.w == nil
+            and p.fifth == nil,
+            "expected a unary record constructor for " .. p.name
+        )
+    elseif p.optionalResult or p.byteSpan ~= nil then
         assert(
             p.arrayResult == "bytes"
             and (p.pairResult == true) == (p.optionalResult == true)
@@ -149,7 +172,7 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
         )
     end
     assert(
-        (p.arrayResult == "u8" or p.arrayResult == "i64" or p.arrayResult == "bytes")
+        (key ~= nil or p.arrayResult == "u8" or p.arrayResult == "i64" or p.arrayResult == "bytes")
         and growth
         and p.mode == "finish"
         and p.report
@@ -447,7 +470,8 @@ local function entry(
         if probe.wordMap then
             requireWordMap(probe, growth)
         end
-        if probe.arrayResult then
+        assert((probe.recordSize ~= nil) == (probe.recordResult ~= nil), "incomplete result layout")
+        if probe.arrayResult or probe.recordResult then
             requireArrayResult(probe, growth)
         end
         local mask = probe.byteMask or 0
@@ -605,7 +629,7 @@ local function entry(
             size += 24
         else
             size += probe.report and REPORT_BYTES or (probe.mode and 32 or 8)
-            if probe.arrayResult then
+            if probe.arrayResult or probe.recordResult then
                 size += 8
             end
             if probe.optionalResult then
@@ -742,9 +766,9 @@ local function entry(
         end
         -- Capture before releasing the owned descriptor. Report the free
         -- with the other releases, even for a cleared but allocated array.
-        if probe.arrayResult then
+        if probe.arrayResult or probe.recordResult then
             local slot = scratch // 8 + frame.ARRAY_RESULT
-            code ..= firstElement(arm, slot, probe.arrayResult ~= "i64")
+            code ..= firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
             code ..= stackStore(arm, row + REPORT_BYTES, 0)
             code ..= arraycode.descriptor(arm, slot, false, a)
             code ..= native.jump(target, arrayabi.FREE - #code, true)
@@ -776,7 +800,7 @@ local function entry(
             end
             -- The first element was saved before release. Presence and
             -- the cursor follow it, distinguishing empty bytes from nil.
-            if probe.arrayResult then
+            if probe.arrayResult or probe.recordResult then
                 at += 8
             end
             if probe.optionalResult then

@@ -22,6 +22,11 @@ export function wordPairArity(signature: integer?): integer?
 end
 
 export function classify(d: source.Declaration): (integer, boolean)
+    if d.recordResult then
+        assert(d.arrayResult == "i64" and d.recordSize and #d.parameters == 1 and parameterMask(d) == 0)
+        assert(not d.suspended and not d.recordWidths and not d.structInputs and not d.textInput)
+        return control.RECORD_RESULT, true
+    end
     -- A map borrows a descriptor but does not accept a raw word array.
     if d.wordMapMask then
         assert(d.wordMapMask == 1 and d.arrayMask == 1 and (#d.parameters == 1 or #d.parameters == 2))

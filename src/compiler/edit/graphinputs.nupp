@@ -1,9 +1,17 @@
--- Verify input storage separately from SSA control flow. Field masks
+-- Verify argument and result storage separately from SSA control flow. Field masks
 -- describe the full layout, even when a function borrows only a subset.
+import compiler.edit.arithmetic
+import compiler.edit.bitwise
 import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.rows
 import compiler.edit.source
 
 export type Inputs = {
+    recordResult: string?,
+    recordSize: integer?,
+    resultOwner: integer?,
+    aliasResult: boolean?,
     recordWidths: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     recordInputs: {[string]: string}?,
@@ -27,6 +35,27 @@ export type Inputs = {
     span: boolean?,
     arrays: {integer}?
 }
+
+-- A flat constructor evaluates its fields before allocating the payload.
+-- A single straight-line suffix initializes all words in layout order.
+export function recordResult(g: Inputs, b: rows.Body): nil
+    local key, width = assert(g.recordResult), assert(g.recordSize)
+    assert(#key > 0 and math.type(width) == "integer" and width >= 1 and width <= flow.MAX_FIELDS)
+    assert(b.arity == 1 and b.types[1] == ir.I64 and #b.blocks == 1 and not g.recordWidths)
+    assert(g.arrayResult == "i64" and g.resultOwner == 1 and not g.aliasResult and #assert(g.arrays) == 1)
+    local last = #b.operations
+    local first = last - width - 2
+    assert(first >= 1 and b.operations[first].kind == flow.LIST and b.numbers[first] == 1)
+    assert(b.operations[first].x == -1 and b.operations[first].y == -1)
+    for i = 1, first - 1 do
+        local kind = b.operations[i].kind
+        assert(kind == ir.CONSTANT or kind >= arithmetic.ADD and kind <= arithmetic.MUL or bitwise.contains(kind))
+    end
+    for i = first + 1, last - 2 do
+        assert(b.operations[i].kind == flow.PUSH and b.numbers[i] == 1, "expected a record field initializer")
+    end
+    assert(b.operations[last - 1].kind == flow.LENGTH and b.operations[last].kind == ir.RETURN)
+end
 
 -- Low five bits select one of at most 24 payload words. Zero in
 -- the upper bits means the original record, otherwise follow one

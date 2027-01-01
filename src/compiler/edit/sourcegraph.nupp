@@ -1,6 +1,7 @@
 -- Scalar and array source to typed block arguments. Only scalar bindings
 -- assigned in the loop get header parameters. A branch joins distinct
 -- definitions once for each ordered pair of incoming values.
+import compiler.edit.budgetfactory
 import compiler.edit.cons
 import compiler.edit.callabi
 import compiler.edit.control
@@ -501,7 +502,7 @@ export function lower(
     local function join(s: Scope, left: Scope, right: Scope, a: integer, z: integer): nil
         b.edges[a], b.edges[z] = #b.blocks, #b.blocks
         local params: {integer} = {}
-        local index = cons.new({left = 1024}, false)
+        local index = cons.new(budgetfactory.new(1024), false)
         for _, key in ipairs(s.order) do
             local x, y = assert(left.values[key]), assert(right.values[key])
             if x == y then
@@ -615,6 +616,18 @@ export function lower(
 
     local function finishStruct(s: Scope, items: {tokens.StructItem}): nil
         local fields = assert(d.structFields)
+        if d.recordResult then
+            local values: {[string]: integer} = {}
+            for _, item in ipairs(items) do
+                values[item.key.text] = sourceoperands.read(operandContext, at, s, item.value)
+            end
+            local words: {integer} = {}
+            for i, field in ipairs(fields) do
+                words[i] = assert(values[field])
+            end
+            graphbuilder.publishRecord(g, d.source, #constants, words, at)
+            return
+        end
         local first = sourceoperands.read(operandContext, at, s, items[1].value)
         local second = sourceoperands.read(operandContext, at, s, items[2].value)
         if items[1].key.text ~= fields[1] then

@@ -63,6 +63,8 @@ export type Declaration = {
     parameterTypes: {[integer]: tokens.Token}?,
     resultType: tokens.Token?,
     structInputs: boolean?,
+    recordResult: string?,
+    recordSize: integer?,
     structResult: string?,
     structFields: {string}?,
     suspended: boolean?,

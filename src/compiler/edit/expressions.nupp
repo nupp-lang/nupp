@@ -1,6 +1,7 @@
 -- Extract from a saturated region in source order. Every possibly
 -- failing operation stays at its original position, including operations
 -- whose result is unused. A prior successful check may supply its value.
+import compiler.edit.budgetfactory
 import compiler.edit.cons
 import compiler.edit.workbudget
 import compiler.edit.egraph
@@ -184,7 +185,7 @@ local function compact(b: rows.Body, choices: Choices): rows.Body
 end
 
 local function optimize(b: rows.Body, collide: boolean, limit: integer): rows.Body
-    local budget: workbudget.Budget = {left = limits.budget(limit)}
+    local budget: workbudget.Budget = budgetfactory.new(limits.budget(limit))
     local choices: Choices = {}
     local i: integer = 1
     while i <= #b.operations do

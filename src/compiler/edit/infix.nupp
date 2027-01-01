@@ -94,8 +94,8 @@ export function structLiteral(c: Cursor): {tokens.StructItem}
     local items: {tokens.StructItem} = {}
     if not take(c, "}") then
         repeat
-            if #items == 2 then
-                reject(c.source, c.token.at, "expected two struct field initializers")
+            if #items == 24 then
+                reject(c.source, c.token.at, "expected at most 24 field initializers")
             end
             local key = tokens.name(c)
             expect(c, "=")

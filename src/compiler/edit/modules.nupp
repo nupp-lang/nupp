@@ -788,6 +788,9 @@ export function prepareEdit(path: string, text: string, previous: Cache): Edit
     local changes: {source.Declaration} = {}
     for i, d in ipairs(unit.declarations) do
         local before = old.declarations[i]
+        if d.recordResult ~= before.recordResult or d.recordSize ~= before.recordSize then
+            return edit
+        end
         if d.text ~= before.text then
             if mapruntime.changed(path, before, d) then
                 return edit

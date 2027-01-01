@@ -32,6 +32,8 @@ export type Entry = {
     recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
+    recordResult: string?,
+    recordSize: integer?,
     arrayResult: string?,
     arrayMask: integer?,
     wordMapMask: integer?,
@@ -181,7 +183,9 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and known[callee.text] == control.SPAN_BYTES then
+        if callee and known[callee.text] == control.RECORD_RESULT then
+            tokens.reject(d.source, callee.at, "calls returning owned records are unsupported")
+        elseif callee and known[callee.text] == control.SPAN_BYTES then
             tokens.reject(d.source, callee.at, "calls returning bytes from a span are unsupported")
         elseif callee and a.region then
             local signature = known[callee.text]
@@ -416,6 +420,9 @@ local function identity(
     if d.boolResult and d.structured then
         parts[#parts + 1] = "array-predicate-v1"
     end
+    if d.recordResult then
+        parts[#parts + 1] = "owned-record-v1:" .. d.recordResult .. ":" .. tostring(d.recordSize)
+    end
     if d.arrayResult then
         parts[#parts + 1] = "owned-array-v1:" .. d.arrayResult
         parts[#parts + 1] = "runtime:" .. tostring(base)
@@ -633,7 +640,9 @@ end
 -- Scalar forwarding has no nominal argument information. Even a
 -- single-field struct cannot accept a caller passing a bare integer.
 local function checkArrayCall(index: Index, text: string, target: tokens.Token): nil
-    if index.arrayResults[target.text] then
+    if index.known[target.text] == control.RECORD_RESULT then
+        tokens.reject(text, target.at, "calls returning owned records are unsupported")
+    elseif index.arrayResults[target.text] then
         tokens.reject(text, target.at, "calls returning owned arrays are unsupported")
     end
 end
@@ -720,6 +729,8 @@ local function compileBodies(
                 index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult or d.pairResult)
                 or revision.entries[i].optionalResult ~= d.optionalResult
                 or revision.entries[i].arrayResult ~= d.arrayResult
+                or revision.entries[i].recordResult ~= d.recordResult
+                or revision.entries[i].recordSize ~= d.recordSize
                 or index.structResults[d.name] ~= d.structResult
                 or index.recordInputs[d.name] ~= recordInput
                 or index.aggregates[
@@ -866,6 +877,8 @@ local function compileBodies(
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
             arrayResult = d.arrayResult,
+            recordResult = d.recordResult,
+            recordSize = d.recordSize,
             boolMask = d.boolMask
         }
     end

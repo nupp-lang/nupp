@@ -1,5 +1,6 @@
 -- Emit the checked block plan. A and B are x0/x1 or rax/rsi. The
 -- incoming frame pointer is x2 or rdx and is private to the encoder.
+import compiler.edit.budgetfactory
 import compiler.edit.allocation
 import compiler.edit.armfields
 import compiler.edit.arrayabi
@@ -434,7 +435,7 @@ export function encode(
     local parts: {string}, patches: {native.Patch}, labels: {[integer]: integer} = {enter}, {}, {}
     local failures: {Failure}, split: {integer}, shared: {[integer]: integer} = {}, {}, {}
     local edges = f.graph.body.edges
-    local index = cons.new({left = capacity.WORK}, false)
+    local index = cons.new(budgetfactory.new(capacity.WORK), false)
     local tests: integer, branches: integer = 0, 0
 
     local function put(s: string): nil

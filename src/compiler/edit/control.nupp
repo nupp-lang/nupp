@@ -71,6 +71,7 @@ export const WORD_MAP: integer = -35
 export const WORD_MAP_KEY: integer = -36
 export const SPAN_BYTES: integer = -37
 export const WIDE_RECORD_CALL: integer = -38
+export const RECORD_RESULT: integer = -39
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -117,6 +118,8 @@ export type Graph = {
     mapCalls: {[integer]: integer}?,
     arrayParams: {[integer]: integer}?,
     arrayFields: {[integer]: integer}?,
+    recordResult: string?,
+    recordSize: integer?,
     arrayResult: string?,
     resultOwner: integer?,
     aliasResult: boolean?,
@@ -378,6 +381,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local defined = valuewords.empty()
     local cursor: integer, edge: integer = 0, 0
     local resultOwner = g.resultOwner
+    if g.recordResult or g.recordSize then
+        graphinputs.recordResult(g, b)
+    end
     assert(not resultOwner or not mapOwners[resultOwner])
     local forwarded = false
     local words = not resultOwner and g.arrayResult == "i64"
@@ -894,6 +900,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     returned = b.numbers[cursor]
                     assert(paramsByOwner[returned] and g.aliasResult)
                     shared = true
+                end
+                if resultOwner then
+                    assert((b.numbers[cursor] or 0) == (g.recordSize or 0), "wrong result field count")
+                    assert((b.names[cursor] or "") == (g.recordResult or ""), "wrong result type")
                 end
                 if returned and op.y ~= ir.ABSENT then
                     local before = snapshotPair and 2 or 1
