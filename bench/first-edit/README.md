@@ -178,6 +178,12 @@ resident bytes and physical footprint bytes for the host process. The
 [replay driver](resume.nupp) checks a compatible patch, a refused migration
 and replay from an earlier checkpoint in each direction. It records effects in a single-writer file.
 
+The [layout driver](branchlayout.nupp) exercises the replacement compiler's
+[slot assignment and symbol binding](../../src/compiler/edit/branchslots.nupp).
+It checks the end of a variable-width image, the number of transfers
+bound and the entry address of the digest range adapter. The same driver
+checks x64 local branch relaxation on both targets.
+
 The [encoder driver](selfhost.nupp) runs the production branch,
 register and ARM64 memory operand encoders. It checks a mixed batch
 of [branch patches](../../src/compiler/edit/branchpatch.nupp) in

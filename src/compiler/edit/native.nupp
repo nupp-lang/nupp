@@ -5,6 +5,7 @@ import compiler.edit.branchlayout
 import compiler.edit.branchabi
 import compiler.edit.branchpatch
 import compiler.edit.branchsplice
+import compiler.edit.branchslots
 import compiler.edit.padding
 import compiler.edit.immediates
 import compiler.edit.packedfields
@@ -267,16 +268,26 @@ end
 
 -- Resolve a template in one forward copy. The immutable cache bytes can
 -- serve several revisions with different slot layouts at the same time.
-export function relocate(target: Target, code: string, fixups: transfers.List, base: integer, slots: Slots): string
+export function relocate(
+    target: Target,
+    code: string,
+    fixups: transfers.List,
+    caller: integer,
+    ordinals: {[string]: integer},
+    addresses: {integer}
+): string
     assert(fixups.arm == (target == "arm64"))
     local width = fixups.arm and 4 or 5
-    local values: {integer} = {base, width}
+    local values: {integer} = {caller, width}
     for _, item in ipairs(fixups.items) do
-        local dest = item.runtime and assert(transfers.runtime[item.callee]) or assert(slots[item.callee])
+        local symbol = item.runtime and assert(transfers.symbols[item.callee]) or assert(ordinals[item.callee])
         values[#values + 1] = item.at
-        values[#values + 1] = dest
+        values[#values + 1] = symbol
         values[#values + 1] = item.call and 1 or 0
     end
+
+    local bound = branchslots.bind(values, addresses)
+    assert(bound == #fixups.items)
 
     return branchsplice.place(code, values)
 end

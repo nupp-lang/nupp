@@ -14,6 +14,10 @@ compiler.edit.branches armTransfer
 compiler.edit.branches x64Conditional
 compiler.edit.branches x64Short
 compiler.edit.branches x64Transfer
+compiler.edit.branchslots bind grows 1
+compiler.edit.branchslots extent
+compiler.edit.branchslots layout grows 1
+compiler.edit.branchslots runtime
 compiler.edit.callabi parameterMask
 compiler.edit.callabi wordPairArity
 compiler.edit.calleffects callsBytesPair
@@ -96,7 +100,6 @@ compiler.edit.releasebytes x64Offset
 compiler.edit.scanrows literal
 compiler.edit.scanrows locate
 compiler.edit.scanrows range
-compiler.edit.session extent
 compiler.edit.source borrowedWordResult
 compiler.edit.source markAliasResult grows 1
 compiler.edit.source recordArrayField

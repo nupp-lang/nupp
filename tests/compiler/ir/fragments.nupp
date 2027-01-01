@@ -72,6 +72,9 @@ export function fixture(target: native.Target): ({session.Revision}, {string})
         )
         assert(index.slots[CHECKED] == macho.SLOT and index.slots[PAYLOAD] == 2 * macho.SLOT)
         assert(index.slots[CALLER] == (payloadExtent and 4 or 3) * macho.SLOT)
+        for ordinal, entry in ipairs(r.entries) do
+            assert(index.addresses[ordinal] == index.slots[entry.name])
+        end
         assert(r.layoutChanged == not patch)
         assert(session.failure(r, CALLER, routedSite()) == session.failure(r, CHECKED, assertionSite()))
         local clean = session.compileDeclarations(declarations, target, store.new(), nil, true)
@@ -213,23 +216,22 @@ local function relaxed(target: native.Target): nil
     local width = arm and 4 or 5
     assert(#list.items == 2 and list.items[1].at == 140 + width and list.items[2].at == 140 + 2 * width)
     assert(not list.items[1].call and list.items[2].call)
-    assert(native.relocate(target, code, list, base, locations) == direct)
+    local ordinals = {helper = 1}
+    local addresses = {macho.SLOT, base}
+    assert(native.relocate(target, code, list, 2, ordinals, addresses) == direct)
     local other = base + macho.SLOT
     assert(
-        native.relocate(
-            target,
-            code,
-            list,
-            other,
-            locations
-        ) == native.resolve(target, parts(), labels, patches, other, locations)
+        native.relocate(target, code, list, 2, ordinals, {
+            macho.SLOT,
+            other
+        }) == native.resolve(target, parts(), labels, patches, other, locations)
     )
     local c = store.new()
     local key = binary.digest(target)
     store.remember(c, key, code, list)
     local saved = store.snapshot(c)
     local restored, restoredList = store.fragment(store.restore(saved), key)
-    assert(restored == code and native.relocate(target, code, assert(restoredList), base, locations) == direct)
+    assert(restored == code and native.relocate(target, code, assert(restoredList), 2, ordinals, addresses) == direct)
     assert(store.snapshot(c) == saved)
 end
 
