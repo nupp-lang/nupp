@@ -682,8 +682,11 @@ now unpacks that pair and appends the bytes to a
   three set predicates and the budgeted bucket update compile with the
   adopted array syntax. Both [immediate encoders](unified-backend.md#emitting-a-load-for-the-next-image)
   now publish a register load from two integer inputs. A second signed
-  image executes that instruction sequence. The seed still links both
-  images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  image executes that instruction sequence. The five [branch writers](unified-backend.md#milestone-16-compile-the-branch-encoders)
+  publish complete instructions. The next executable uses their bytes
+  to transfer control to the displacement encoder. The [x64 layout
+  pass](unified-backend.md#choosing-short-x64-branches) settles local
+  branch widths before emission. The seed still links both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
   reuse a borrowed input or transfer a new array. Keep the distinction
   when adding internal callers that retain a possibly borrowed result.
   [Byte publication](unified-backend.md#publishing-immutable-bytes)
@@ -721,7 +724,7 @@ now unpacks that pair and appends the bytes to a
   [token columns](../../../../src/compiler/edit/tokenrows.nupp)
   share the same terminal row across repeated lookahead.
   The [parser client census](unified-backend.md#parser-client-census)
-  accepts 55 of the 117 modules reachable from the editor and linker
+  on `bc374037a` accepted 55 of the 117 modules reachable from the editor and linker
   after translation, including seven that emit no code. One root
   compiles unchanged. Neither entry point compiles yet.
   Single-buffer edits now reuse token rows across the changed region

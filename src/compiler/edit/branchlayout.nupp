@@ -1,0 +1,49 @@
+-- Local x64 branches start at two bytes. Edges store zero-based source
+-- and destination part numbers followed by the full instruction width.
+-- Each round reads the previous offsets and updates widths in place.
+export function positions(widths: {integer}, edges: {integer}): {integer}
+    local offsets: {integer} = {}
+    local size: integer = 0
+    local i: integer = 0
+    while i < #widths do
+        offsets[#offsets + 1] = size
+        size += widths[i + 1]
+        i += 1
+    end
+    local round: integer = 1
+    local changed: integer = 1
+    while changed ~= 0 do
+        changed = 0
+        i = 0
+        while i < #edges do
+            local source = edges[i + 1]
+            i += 1
+            local target = edges[i + 1]
+            i += 1
+            local wide = edges[i + 1]
+            i += 1
+            assert(wide == 5 or wide == 6)
+            if widths[source + 1] == 2 then
+                local start = offsets[source + 1]
+                local finish = offsets[target + 1]
+                local distance = finish - start
+                if round >= 5 or distance < -126 or distance > 129 then
+                    widths[source + 1] = wide
+                    changed = 1
+                end
+            end
+        end
+        if changed ~= 0 then
+            size = 0
+            i = 0
+            while i < #widths do
+                offsets[i + 1] = size
+                size += widths[i + 1]
+                i += 1
+            end
+            round += 1
+        end
+    end
+
+    return offsets
+end

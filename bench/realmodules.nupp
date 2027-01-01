@@ -667,6 +667,7 @@ export function read(path: string): string
         or path == "compiler.edit.names"
         or path == "compiler.edit.textmap"
         or path == "compiler.edit.wordmap"
+        or path == "compiler.edit.branchlayout"
         or path == "compiler.edit.valuewords"
         or path == "compiler.edit.valuepredicates"
         or path == "compiler.edit.setupdates"
