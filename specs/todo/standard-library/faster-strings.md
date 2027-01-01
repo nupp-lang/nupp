@@ -23,9 +23,11 @@ end
 
 - R1. Checking that text is UTF-8, plain search, equality and ordering read at
   least 8 bytes at a time wherever that many are left, on every target.
-- R2. Typed code reads a byte of a string without a library call.
-- R3. A chain of `..`, or an interpolated string, makes one string and no
-  others, whatever its number of pieces.
+- R2. Typed code reads a byte of a string without a library call. The read
+  gives an integer, never `nil`, and an index outside the string is an error.
+- R3. A chain of `..`, an interpolated string, a run of `..=` on one local
+  with no branch between them, or a `string.format` whose format is a
+  literal, makes one string and no others, whatever its number of pieces.
 - R4. A string's bytes are hashed at most once, and only for a string that is
   interned or used as a key.
 - R5. `serde.json` decodes with the vector parser, and a decoded string makes
@@ -35,6 +37,13 @@ end
 - R7. Everything this spec adds to `src/` uses only what the pinned seed
   understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
   requires.
+- R8. A string with one owner that a loop appends to grows in place, so a
+  loop of appends copies each byte a bounded number of times.
+- R9. Where an assertion or a loop's condition proves that several byte reads
+  are in range, none of them is checked again, and reads of neighbouring
+  bytes that are joined into one number become one load.
+- R10. `bytes.Buffer` appends a fixed-width integer at its end in one call,
+  for 8, 16, 32 and 64 bits in both byte orders.
 
 ## Design
 
@@ -95,6 +104,25 @@ the index, the optimizer leaves the check out, as it does for an `Array`.
 A string's bytes never move while the string is live, so a loop keeps their
 address. The read is a borrow and changes no claim on the string.
 
+The read has no `nil` answer. On 1 January 2027 the first-edit compiler's
+sources wrote `assert(text:byte(at + 1))` 37 times, each to turn an optional
+into an integer, and asserted the range besides. `fieldreader.little` makes
+six checks for one four-byte load. With R2 and R9 that function is one
+assertion and one load:
+
+```nupp
+export function little(text: string, at: integer): integer
+    assert(at >= 0 and at + 4 <= #text)
+    return text:byte(at) | (text:byte(at + 1) << 8) | (text:byte(at + 2) << 16) | (text:byte(at + 3) << 24)
+end
+```
+
+A proof comes from a loop's condition, such as `while at < #text`, or from an
+assertion that dominates the reads. A read with no proof keeps its check.
+`bytes.u32le(text, at)` and its siblings for 16 and 64 bits and the other byte
+order are library functions written this way, so code that reads fields of a
+file doesn't write the shifts.
+
 ### Joining
 
 The lowering collects the pieces of a `..` chain or an interpolated string
@@ -106,8 +134,38 @@ A piece of any other type may have a `__concat` or a `__tostring` of its own, so
 a chain with one keeps today's calls and their order. The two sides of it are
 still joined whole.
 
-A loop that appends to one string stays quadratic. `table.concat` and a buffer
-remain the way to write that.
+A run of `..=` on one local, with no branch or loop between the statements,
+is the same chain written down the page, and is joined the same way. Reading
+the local's length between two of them, as an encoder does to find a jump's
+distance, reads a running total and ends no run.
+
+`string.format` with a literal format is split where it is compiled into its
+fixed text and its directives. Those with no flags, width or precision,
+which are `%s`, `%d`, `%q` and `%%`, become pieces of a join. Any other
+directive keeps the library's formatter for that piece alone. Of 2,060 format
+calls in `src` on 1 January 2027, 1,670 had a literal format, and fewer than
+100 of their directives carried a width or a precision.
+
+### Appending in a loop
+
+A loop that appends to a string with one owner grows the string in place. The
+string keeps spare room behind its bytes, as an `Array` does, and an append
+that fits copies only the new piece. The ownership plan already says whether
+another reference to the string exists. Where one does, the append copies, as
+it does today.
+
+A function that returns a string its caller appends at once, such as one that
+gives an instruction's four bytes, writes into the caller's string where the
+call is inlined. Otherwise it makes its own string and the caller copies it.
+
+An explicit `bytes.Buffer` is for a value that a loop hands to other
+functions to fill. `put` appends bytes, and `putu8`, `putu16le`, `putu32le`,
+`putu64le` and their `be` forms append a number without making a string. The
+writes at an offset that exist today, such as `writeu16be`, fill in a place
+left earlier.
+
+The first-edit compiler shows each shape. Of its 126 `..=`, 56 stood outside
+any loop and 70 inside one, and 100 lines chained two or more `..`.
 
 ### Hashing
 
@@ -236,11 +294,24 @@ graph TD
     - An in-process test counts one string made for a chain of 2, 6 and 40 pieces and for an interpolated string, and the same text as today for strings, integers and floats.
   - [ ] `strings-join-order` Keep the order around types with their own `__concat` (R3, R6)
     - A chain with such a value in each position calls the same methods with the same operands in the same order as today, including one that raises.
+  - [ ] `strings-join-run` Join a run of `..=` (R3)
+    - An in-process test counts one string made for five `..=` on one local, and for the same five with the local's length read between them, and two where a branch separates them.
+  - [ ] `strings-join-format` Join a literal format (R3, R6)
+    - A format of fixed text with `%s`, `%d`, `%q` and `%%` makes one string and calls no formatter, and gives the library's text for strings, integers, floats, `nil` and a value with `__tostring`. A directive with a width keeps the library's text.
+- [ ] `strings-append` Append in place (**PHASE**)
+  - [ ] `strings-append-owned` Grow a string with one owner (R8)
+    - A loop of 10,000 one-byte appends allocates at most 20 times, by an in-process count, and gives the same string as `table.concat`.
+    - A string that a second local also holds is left unchanged by an append through the first.
+  - [ ] `strings-append-buffer` Append numbers to a buffer (R10)
+    - `bufferapitest` covers each width and byte order at the end of an empty buffer, after other bytes and across a growth, and a value outside the width is an error.
 - [ ] `strings-bytes` Read a byte without a call (**PHASE**)
   - [ ] `strings-byte-opcode` Read a string's byte in typed code (R2)
     - Door: one-way: the opcode becomes part of the chunk format.
     - The typed code of a loop over `s:byte(i)` makes no library call. An index outside the string, a negative one and a value that isn't a string answer as they do today, by conformance cases on the interpreter and both native profiles.
     - `load` refuses a chunk whose instruction names a slot of another kind.
+  - [ ] `strings-byte-proved` Drop proved checks and merge loads (R9)
+    - The typed code of `while at < #text` reading `text:byte(at)` holds no range check, and that of four reads under one assertion holds one load and no check. A read with no proof keeps its check.
+    - `bytes.u32le`, `u32be` and the 16 and 64 bit forms agree with the shifts written out, over every offset of a 16-byte string, and an offset that leaves too few bytes is an error.
   - [ ] `strings-byte-library` Read through it in the library (R2)
     - `codes`, `fields`, `trim` and the JSON number scanner make no library call for a byte, and `bench/strings` gives their times before and after.
 - [ ] `strings-json` Decode JSON with the vector parser (**PHASE**)
