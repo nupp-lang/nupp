@@ -1280,6 +1280,7 @@ M.boundsDependencies = boundstestcases.dependencies
 M.literalBoundsProofs = literalbounds.certificates
 M.literalBoundsCleanup = literalbounds.cleanup
 M.zeroBasedIteration = iteration.adoption
+M.rangeLoops = iteration.ranges
 M.sourceLoopValues = sourceloops.values
 M.sourceLoopMultiply = sourceloops.multiply
 M.sourceByteSpan = sourceloops.byteSpan

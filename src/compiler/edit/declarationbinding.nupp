@@ -183,7 +183,7 @@ export function bind(
             or names.generics[kind]
             or names.maps[kind]
         then
-            local operation = kind == "range" and kind or kind .. " conversion"
+            local operation = (kind == "range" or kind == "ipairs") and kind or kind .. " conversion"
             tokens.reject(d.source, position, operation .. " is shadowed by a local value")
         end
     end
@@ -568,6 +568,11 @@ export function bind(
                 local iterator = action.iterator
                 if iterator then
                     if action.arrayIteration then
+                        local input = action.iterated
+                        if input then
+                            checkBuiltin("ipairs", iterator.at)
+                            iterator = input
+                        end
                         if not array(iterator.text) or bytes[iterator.text] then
                             tokens.reject(d.source, iterator.at, "expected an Array<i64> for iteration")
                         end
