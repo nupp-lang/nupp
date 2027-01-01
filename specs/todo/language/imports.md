@@ -39,8 +39,10 @@ end
 - R5. `require` is deleted. Code loaded by a name chosen at run time goes
   through `compiler.load<T>`, which checks it against a declared signature.
 - R6. Modules may import each other in a cycle. A module's top-level code
-  may not read or call an export of a module in its own cycle, which is
-  reported at check time with the cycle and the reference.
+  may copy a function that a module in its own cycle declares with
+  `export function`. It may not call one, or read any other export of such
+  a module, which is reported at check time with the cycle and the
+  reference.
 - R7. A migration tool rewrites every `require` the checker can resolve
   into an import, renaming the local bindings it replaces, and reports each
   one it cannot rewrite with its reason.
@@ -172,6 +174,24 @@ export const scale = b.base * 2      -- refused: b is in a's cycle
 error: top-level code in `a` reads `b.base`, and `a` and `b` import each other
 help: compute it inside a function, or move `base` out of the cycle
 ```
+
+One read is safe in either load order and is accepted: a copy of a function
+the other module declares with `export function`. A module in a cycle
+publishes those as it starts, before it loads anything, so the copy holds the
+function whichever module was entered first.
+
+```nupp
+-- statements.nupp
+import expressions
+
+const expr = expressions.expression  -- accepted: a function statement in `expressions`
+```
+
+A call through the copy at top level is still a call and is refused. A
+function stored in a constant (`export const f = function() ... end`) is
+stored when its statement runs, so copying it is refused like any value.
+Start-up is not reordered: two modules where one reads the other's constant
+at top level stay an error in both directions.
 
 Inside a function body every reference is allowed, because no function
 runs until the cycle has loaded. Types are always allowed, since naming a

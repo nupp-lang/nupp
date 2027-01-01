@@ -2389,7 +2389,8 @@ Mutually dependent modules are checked against their written interfaces as a
 group. Exported function signatures are available before bodies are checked,
 so recursive functions keep their types instead of falling back to `any`.
 Runtime evaluation remains eager, so top-level code that reads an imported
-module of its own cycle reports NUPP2169. Read it inside a function.
+module of its own cycle reports NUPP2169, unless it only copies a function that
+module declares with `export function`. Read anything else inside a function.
 
 A file that constructs and returns a table is a return-table module. It is
 valid -- every test suite is one, because the runner reads the table a suite
