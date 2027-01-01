@@ -31,6 +31,7 @@ local lintRegistry = require("nupp.compiler.lints")
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local anchors = require("nupp.compiler.syntax.anchors")
 local fixits = require("nupp.compiler.check.fixits")
+local errorresults = require("nupp.compiler.check.errorresults")
 local annotate = require("nupp.compiler.check.annotate")
 local bodies = require("nupp.compiler.check.bodies")
 local ownership = require("nupp.compiler.check.ownership")
@@ -2381,14 +2382,14 @@ export function check(
         return "plain"
     end
 
-    local function checkPackDiscard(pack, first, at)
+    local function discardsOwner(pack, first, at)
         if not pack then
             return false
         end
         local discarded = false
         if pack.alternatives then
             for _, arm in ipairs(S.items(view, pack.alternatives)) do
-                discarded = checkPackDiscard(arm, first, at) or discarded
+                discarded = discardsOwner(arm, first, at) or discarded
             end
             return discarded
         end
@@ -2411,6 +2412,16 @@ export function check(
         end
 
         return discarded
+    end
+
+    --- Holds the results from `first` on, which nothing takes, to what may be left
+    --- behind: no owner, and no error.
+    local function checkPackDiscard(pack, first, at)
+        if pack and at then
+            errorresults.refuseDropped(c, pack, first, at)
+        end
+
+        return discardsOwner(pack, first, at)
     end
 
     local function inferListPack(exprs, paramModes, destinationFor)

@@ -10,6 +10,7 @@ says. The FFI intrinsics are next door; everything else is here.
 A method call is the same thing with the receiver threaded in as the first
 argument, which is all `:` means.
 ]]
+import nupp.compiler.check.errorresults
 import nupp.compiler.check.moduleaccess
 import nupp.compiler.apiidentity
 import nupp.compiler.check.snapshotcapture
@@ -1555,8 +1556,15 @@ export function install(c: Checker): ExprHandlers
                 local function asserted(source: types.Pack): types.Pack
                     if source.alternatives then
                         local alternatives: {types.Pack} = {}
+                        -- An arm that holds an error is the one `assert` panics on, so
+                        -- only the others come back.
                         for _, alternative in ipairs(source.alternatives) do
-                            alternatives[#alternatives + 1] = asserted(alternative)
+                            if not errorresults.holdsError(c, alternative) then
+                                alternatives[#alternatives + 1] = asserted(alternative)
+                            end
+                        end
+                        if #alternatives == 0 then
+                            return types.pack({types.never})
                         end
                         return types.packUnion(alternatives)
                     end

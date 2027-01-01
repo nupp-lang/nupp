@@ -13,6 +13,7 @@ import nupp.compiler.check.state
 import nupp.compiler.check.editioncollections
 import nupp.compiler.types
 import nupp.compiler.types.relations
+import nupp.compiler.syntax.cst
 
 --- The root `Error` as the file `c` checks reaches it, or nil where nothing can
 --- resolve it. The module that declares it is not asked for itself.
@@ -95,4 +96,103 @@ export function correlate(c: state.Checker, pack: types.Pack): types.Pack
     succeeded[count], failed[count] = types.nil_, held as types.Type
 
     return types.packUnion({types.pack(succeeded, nil, pack.modes), types.pack(failed, nil, pack.modes)})
+end
+
+--- Whether one arm of a result union holds an `Error` in some slot, which makes it
+--- the arm of a failure.
+export function holdsError(c: state.Checker, arm: types.Pack): boolean
+    for _, held in ipairs(arm.head) do
+        if held ~= types.nil_ and isError(c, held) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- The two arms of a result union that an error decides: the one without it, then
+--- the one that holds it. Nil for every other shape.
+export function arms(c: state.Checker, pack: types.Pack): (types.Pack?, types.Pack?)
+    local alternatives = pack.alternatives
+    if alternatives == nil or #alternatives ~= 2 then
+        return nil, nil
+    end
+    local first, second = alternatives[1], alternatives[2]
+    if first.tail or second.tail or #first.head ~= #second.head or #first.head < 2 then
+        return nil, nil
+    end
+    local firstFails, secondFails = holdsError(c, first), holdsError(c, second)
+    if firstFails == secondFails then
+        return nil, nil
+    end
+    if firstFails then
+        return second, first
+    end
+
+    return first, second
+end
+
+--- The first slot from `first` on that can hold an `Error` in any arm of `pack`, or
+--- nil.
+export function dropped(c: state.Checker, pack: types.Pack, first: integer): integer?
+    local each: {types.Pack} = pack.alternatives or {pack}
+    local widest = 0
+    for _, arm in ipairs(each) do
+        widest = math.max(widest, #arm.head)
+    end
+    for slot = first, widest do
+        local members: {types.Type} = {}
+        for _, arm in ipairs(each) do
+            local held = arm.head[slot]
+            if held ~= nil and held ~= types.nil_ then
+                members[#members + 1] = held
+            end
+        end
+        if #members > 0 then
+            local held = types.union(members)
+            if isError(c, held) or failure(c, held) ~= nil then
+                return slot
+            end
+        end
+    end
+
+    return nil
+end
+
+--- Refuses a call whose results from `first` on, which nothing takes, can hold an
+--- `Error`. A binding to `_` takes the slot, and so does `assert`.
+---
+--- @param at the call, which the fixes rewrite
+export function refuseDropped(c: state.Checker, pack: types.Pack, first: integer, at: any): nil
+    local slot = dropped(c, pack, first)
+    if slot == nil then
+        return
+    end
+    local fixes: {any} = {}
+    local opening, closing = cst.firstToken(at), cst.lastToken(at)
+    if opening and closing then
+        local after = closing.offset + #closing.text
+        fixes[#fixes + 1] = c.edits.fix("panic on the error with `assert`", c.edits.insertBefore(opening, "assert("), {
+            offset = after,
+            length = 0,
+            newText = ")"
+        })
+        fixes[#fixes + 1] = c.edits.fix("return the error with `or return`", {
+            offset = after,
+            length = 0,
+            newText = " or return"
+        })
+        if at.discardingResults then
+            -- A call written as a statement binds nothing yet.
+            fixes[
+                #fixes + 1
+            ] = c.edits.fix(
+                "bind the error",
+                c.edits.insertBefore(opening, "local " .. ("_, "):rep((slot as integer) - 1) .. "err = ")
+            )
+        end
+    end
+    c.diag("NUPP2179", at, "this call can return an error that nothing takes", fixes, {
+        help = "bind the error and test it, bind it to `_` to drop it on purpose, or pass the call to `assert`"
+    })
 end

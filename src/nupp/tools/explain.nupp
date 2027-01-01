@@ -1187,6 +1187,44 @@ return use
         docs = "docs/learn/language/exit-suffixes.md#exit-suffixes",
     },
     {
+        code = "NUPP2179",
+        summary = "A call drops an error it can return",
+        rule = "A call whose results can hold an `Error` has to deliver that slot somewhere. "
+        .. "A binding list that leaves the error slot unbound, and a call written as a "
+        .. "statement, are refused. Bind the error and test it, bind it to `_` to drop it on "
+        .. "purpose, or pass the call to `assert`, which panics on the error.",
+        wrong = "local record Missing is Error\nend\n"
+        .. "local function read(path: string): string, Missing?\n"
+        .. "    if path == \"\" then\n        return nil, Missing()\n    end\n    return path\nend\n"
+        .. "local text = read(\"a\")\nreturn text\n",
+        right = "local record Missing is Error\nend\n"
+        .. "local function read(path: string): string, Missing?\n"
+        .. "    if path == \"\" then\n        return nil, Missing()\n    end\n    return path\nend\n"
+        .. "local text, _ = read(\"a\")\nreturn text\n",
+        related = {"NUPP2180", "NUPP2605"},
+        docs = "docs/learn/language/types/packs.md#a-trailing-error",
+    },
+    {
+        code = "NUPP2180",
+        summary = "A loop's exit suffix would drop an error",
+        rule = "`or break` and `or continue` have no caller to deliver an error to, so they are "
+        .. "refused on an operand whose results can hold an `Error`. Bind the error and test "
+        .. "it, so that skipping a failed item is written out. On optionals and booleans, "
+        .. "where nothing is dropped, both suffixes work.",
+        wrong = "local record Missing is Error\nend\n"
+        .. "local function read(path: string): string, Missing?\n"
+        .. "    if path == \"\" then\n        return nil, Missing()\n    end\n    return path\nend\n"
+        .. "local found: {string} = {}\nfor _, path in ipairs({\"a\", \"\"}) do\n"
+        .. "    local text = read(path) or continue\n    found[#found + 1] = text\nend\nreturn found\n",
+        right = "local record Missing is Error\nend\n"
+        .. "local function read(path: string): string, Missing?\n"
+        .. "    if path == \"\" then\n        return nil, Missing()\n    end\n    return path\nend\n"
+        .. "local found: {string} = {}\nfor _, path in ipairs({\"a\", \"\"}) do\n"
+        .. "    local text, err = read(path)\n    if not err then\n        found[#found + 1] = text\n    end\nend\nreturn found\n",
+        related = {"NUPP2149", "NUPP2179"},
+        docs = "docs/learn/language/exit-suffixes.md#exit-suffixes",
+    },
+    {
         code = "NUPP2517",
         summary = "A binding list takes more than one value from an exit suffix",
         rule = "An exit suffix supplies its operand's first result and nothing else, "

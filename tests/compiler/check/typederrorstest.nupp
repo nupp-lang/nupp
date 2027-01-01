@@ -507,4 +507,338 @@ return size("abc") * 10 + size("")
     )
 end
 
+function M.aBindingListCannotLeaveTheErrorOut(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local size = parse("abc")
+]],
+        "NUPP2179",
+        "bind the error"
+    )
+end
+
+function M.aStatementCallCannotDropItsError(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+parse("abc")
+]],
+        "NUPP2179",
+        "nothing takes"
+    )
+end
+
+function M.anArgumentListCannotDropTheError(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function show(size: integer?): nil
+end
+
+show(parse("abc"))
+]],
+        "NUPP2179",
+        "nothing takes"
+    )
+end
+
+function M.anErrorBoundToAnUnderscoreIsDroppedOnPurpose(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local size, _ = parse("abc")
+local other, err = parse("")
+
+return tostring(size) .. tostring(other) .. tostring(err ~= nil)
+]]
+        ),
+        "3niltrue"
+    )
+end
+
+function M.aStringReasonMayBeLeftUnbound(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function old(text: string): integer?, string?
+    return #text, nil
+end
+
+local size = old("abcd")
+old("x")
+
+return size
+]]
+        ),
+        4
+    )
+end
+
+function M.assertGivesTheSuccessValues(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function stat(path: string): string, integer, ParseError?
+    if path == "" then
+        return nil, nil, ParseError(at = 2)
+    end
+
+    return path, #path
+end
+
+local size: integer = assert(parse("abc"))
+local name, length = assert(stat("ab"))
+local exactName: string = name
+local exactLength: integer = length
+assert(size == 3, "size")
+
+return exactName .. tostring(exactLength + size)
+]]
+        ),
+        "ab5"
+    )
+end
+
+function M.assertStopsOnTheError(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function size(text: string): integer
+    return assert(parse(text))
+end
+
+local ok = pcall(size, "")
+
+return tostring(ok) .. tostring(size("ab"))
+]]
+        ),
+        "false2"
+    )
+end
+
+function M.orReturnForwardsTheError(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local function double(text: string): integer, ParseError?
+    local size = parse(text) or return
+
+    return size * 2
+end
+
+local doubled, _ = double("abc")
+local missing, err = double("")
+
+return tostring(doubled) .. tostring(missing) .. tostring(err and err.at)
+]]
+        ),
+        "6nil0"
+    )
+end
+
+function M.orReturnHoldsTheErrorToTheDeclaredResults(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local record OtherError is Error
+end
+
+local function double(text: string): integer, OtherError?
+    local size = parse(text) or return
+
+    return size * 2
+end
+]],
+        "NUPP2002",
+        "ParseError"
+    )
+end
+
+function M.orContinueCannotDropAnError(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local total = 0
+for _, text in ipairs({"a", ""}) do
+    local size = parse(text) or continue
+    total += size
+end
+]],
+        "NUPP2180",
+        "or continue"
+    )
+end
+
+function M.orBreakCannotDropAnError(): nil
+    refuses(
+        [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local total = 0
+for _, text in ipairs({"a", ""}) do
+    local size = parse(text) or break
+    total += size
+end
+]],
+        "NUPP2180",
+        "or break"
+    )
+end
+
+function M.orContinueStillSkipsAnOptional(): nil
+    assert.eq(
+        runs(
+            [[
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local sizes: {[string]: integer} = {a = 1, b = 2}
+local total = 0
+for _, key in ipairs({"a", "c", "b"}) do
+    local size = sizes[key] or continue
+    total += size
+end
+
+return total
+]]
+        ),
+        3
+    )
+end
+
 return M
