@@ -281,6 +281,7 @@ inlinepathtest                | keep        | -                     | the checke
 genericversionstest           | keep        | -                     | typed versions of generic functions: which calls run one, one per kind across modules, the same answers with and without, replaced exports, damaged records refused
 gpulanetest                   | keep        | -                     | GPU kernel lanes built by hand: what the verifier refuses, the WGSL printed for them, and the CPU evaluator's values
 gpuroutinestest               | keep        | -                     | GPU scan, compact and sort as plans of kernel dispatches, run on the CPU evaluator and compared with plain loops.
+gpusourcetest                 | keep        | -                     | `@gpu` functions from source: the kernel lane, the WGSL printed for it, the CPU evaluator against the same loop in plain code, and what a kernel refuses
 inlinetest                    | keep        | -                     | Small functions put in place of calls: random programs answer the same and leave the same bytes (nupp.compiler.backend.inline)
 interfacehashtest             | keep        | -                     | the project model: what an interface digest reads of a function, and what its facts carry
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
