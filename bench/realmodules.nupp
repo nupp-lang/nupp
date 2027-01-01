@@ -800,6 +800,7 @@ export function read(path: string): string
         assert(count == 1)
         return buffers(typed, false, "output")
     elseif path == "compiler.edit.adhocpages"
+        or path == "compiler.edit.selectionorder"
         or path == "bench.probe"
         or path == "compiler.edit.names"
         or path == "compiler.edit.literalpool"

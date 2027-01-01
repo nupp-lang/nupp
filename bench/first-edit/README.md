@@ -103,6 +103,12 @@ task counts for those three operations. This mode checks all fragments
 against one-worker builds. See the
 [worker measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-12-selection-batches).
 
+Use `SCALE_PHASES=1 ./bin/nupp run bench/first-edit/scaling.nupp` for
+six pairs of cold builds at one and four workers. Each pair reverses
+the previous order. The [phase measurements](../../specs/design/planning/rewrite-core/incremental-compiler.md#measuring-a-cold-build)
+cover a small-body workload that stays serial and a mixed workload that
+starts three background tasks. Neither links or launches a program.
+
 ## Signed edits, replay and bootstrap coverage
 
 Run the following from the repository root on the MBP. Run the two

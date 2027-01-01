@@ -497,6 +497,11 @@ type interning. A diagnostic retained by a client owns its source span or
 text. Closing a document releases its last revision once active requests,
 snapshots and explicitly retained results have finished with it.
 
+Use the [cold build measurements](incremental-compiler.md#measuring-a-cold-build)
+to prioritize worker scheduling, relocation, parsing and cache reuse.
+Compare the same declarations and emitted bytes at one and four workers.
+Keep the bootstrap interpreter and native self-build results separate.
+
 ### Ownership and execution
 
 The programmer chooses value semantics for structs and identity for records.
