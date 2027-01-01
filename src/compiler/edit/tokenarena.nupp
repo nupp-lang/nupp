@@ -6,6 +6,7 @@ import compiler.edit.names
 import compiler.edit.nametext
 import compiler.edit.textliteral
 import compiler.edit.tokenrows
+import compiler.edit.scanrows
 import compiler.edit.storage
 
 export type Arena = {
@@ -69,9 +70,8 @@ local function append(a: Arena, kind: integer, start: integer, stop: integer, li
 end
 
 -- A short last word uses only its low bytes, in source order.
-local function unpackLiteral(words: {integer}, at: integer): string
-    local length = words[at]
-    assert(length >= 0 and ((length + 7) >> 3) <= #words - at)
+local function unpackLiteral(words: {integer}, trailer: integer, ref: integer): string
+    local at, length = scanrows.literal(words, trailer, ref)
     local output: {integer} = {}
     while #output < length do
         at += 1
@@ -90,18 +90,21 @@ end
 -- any preexisting prefix. Decode each distinct literal only once.
 export function fromScan(text: string, words: {integer}, prefix: integer, count: integer): Arena
     local trailer = prefix + count * 4
-    assert(count >= 0 and prefix >= 0 and trailer <= #words)
     local a = new(text)
     local decoded: {[integer]: string} = {}
-    local base = prefix
-    while base < trailer do
-        local kind, first, stop, ref = words[base + 1], words[base + 2], words[base + 3], words[base + 4]
-        assert(first < stop and stop <= #text and kind < tokenrows.EOF)
+    local ordinal: integer = 1
+    while true do
+        local kind, base = scanrows.locate(words, prefix, count, ordinal)
+        if kind == tokenrows.EOF then
+            tokenrows.append(a.rows, kind, #text, #text, 0)
+            return a
+        end
+        local first, stop = scanrows.range(words, base, #text)
+        local ref = words[base + 4]
         if kind == tokenrows.QUOTED then
-            assert(ref > 0 and ref <= #words - trailer)
             local literal = decoded[ref]
             if literal == nil then
-                literal = unpackLiteral(words, trailer + ref)
+                literal = unpackLiteral(words, trailer, ref)
                 decoded[ref] = literal
             end
             local id = tokenrows.append(a.rows, kind, first, stop, 0)
@@ -114,11 +117,8 @@ export function fromScan(text: string, words: {integer}, prefix: integer, count:
             end
             tokenrows.append(a.rows, kind, first, stop, ref)
         end
-        base += 4
+        ordinal += 1
     end
-    tokenrows.append(a.rows, tokenrows.EOF, #text, #text, 0)
-
-    return a
 end
 
 -- A token can inspect the byte past its end (for example, a second

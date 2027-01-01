@@ -1,0 +1,307 @@
+-- Compare native, borrowed range digests to real CodeDirectory entries.
+import bench.arrayprobes
+import compiler.edit.arrayabi
+import compiler.edit.arrayruntime
+import compiler.edit.branches
+import compiler.edit.fieldreader
+import compiler.edit.digestrange
+import compiler.edit.digestruntime
+import compiler.edit.frame
+import compiler.edit.link
+import compiler.edit.machobject
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.padding
+import compiler.edit.signaturecommand
+import compiler.edit.taskabi
+import compiler.edit.workspace
+import tests.compiler.ir.digestcases
+
+const word = packedfields.word
+const words = packedfields.words
+const wide = packedfields.wide
+const byte = string.char
+const PAYLOAD = 4096
+const HEADER = 56
+const STACK = 112
+const ITERATIONS = 2048
+const CLOCK_MONOTONIC_RAW = 4
+const RESULT = frame.ARRAY_RESULT * 8
+
+local type Range = {
+    first: integer,
+    stop: integer,
+    expected: string?
+}
+
+local function callArgs(target: native.Target, distance: integer, size: integer, range: Range): string
+    local arm = target == "arm64"
+    local address = arm and word(0x10000000 | ((distance & 3) << 29) | (((distance >> 2) & 0x7ffff) << 5))
+        or byte(0x48, 0x8d, 0x3d) .. word(distance - 7)
+    local task = arm and word(0x910003e2) or byte(0x48, 0x89, 0xe2)
+    local length = native.load(target, native.parameterRegister(target, 2), size)
+    local first = native.load(target, native.parameterRegister(target, 4), range.first)
+    local stop = native.load(target, arm and 4 or 8, range.stop)
+
+    return address .. task .. length .. first .. stop
+end
+
+local function writeReport(target: native.Target, position: integer, address: string, size: integer): (string, integer)
+    local arm = target == "arm64"
+    local args = native.load(target, arm and 0 or 7, 1) .. address .. native.load(target, 2, size)
+    local at = position + #args + (arm and 0 or 1)
+    local call = arm and word(0x94000000) or byte(0xe8) .. word(0)
+
+    return args .. call, at
+end
+
+local function release(target: native.Target, distance: integer): string
+    local address = target == "arm64" and word(0x910003e0 | (RESULT << 10)) or byte(0x48, 0x8d, 0x7c, 0x24, RESULT)
+    local call = native.jump(target, distance - #address, true)
+
+    return address .. call
+end
+
+local function clockCall(target: native.Target, codeAt: integer, calls: {machobject.Call}): string
+    local arm = target == "arm64"
+    local clock = native.load(target, arm and 0 or 7, CLOCK_MONOTONIC_RAW)
+    local at = codeAt + #clock + (arm and 0 or 1)
+    table.insert(calls, 1, {at = at, symbol = 5})
+
+    return clock .. (arm and word(0x94000000) or byte(0xe8) .. word(0))
+end
+
+local function timed(
+    target: native.Target,
+    codeAt: integer,
+    dataAt: integer,
+    provider: integer,
+    free: integer,
+    size: integer,
+    range: Range,
+    calls: {machobject.Call}
+): string
+    local arm = target == "arm64"
+    local code = clockCall(target, codeAt, calls)
+    code ..= arm and word(0xf90033e0) or byte(0x48, 0x89, 0x44, 0x24, 96)
+    code ..= native.load(target, arm and 9 or 0, ITERATIONS)
+    code ..= arm and word(0xf9002fe9) or byte(0x48, 0x89, 0x44, 0x24, 88)
+    local loop = #code
+    code ..= callArgs(target, dataAt - codeAt - #code, size, range)
+    code ..= native.jump(target, provider - codeAt - #code, true)
+    code ..= release(target, free - codeAt - #code)
+    code ..= arm and words({0xf9402fe9, 0xf1000529, 0xf9002fe9}) or byte(0x48, 0xff, 0x4c, 0x24, 88)
+    local distance = loop - #code
+    if arm then
+        code ..= word(branches.armConditional(distance, 1))
+    else
+        local back = branches.x64Short(distance, 0x75)
+        code ..= byte(back & 255, back >> 8)
+    end
+    code ..= clockCall(target, codeAt + #code, calls)
+    code ..= arm and words({
+        0xf94033e9,
+        0xcb090000,
+        0xf90037e0
+    }) or byte(0x48, 0x2b, 0x44, 0x24, 96, 0x48, 0x89, 0x44, 0x24, 104)
+    local address = arm and word(0x9101a3e1) or byte(0x48, 0x8d, 0x74, 0x24, 104)
+    local report, at = writeReport(target, codeAt + #code, address, 8)
+    table.insert(calls, 1, {at = at, symbol = 1})
+
+    return code .. report
+end
+
+local function entry(
+    target: native.Target,
+    base: integer,
+    adapter: integer,
+    free: integer,
+    sample: string,
+    ranges: {Range},
+    calls: {machobject.Call}
+): string
+    local arm = target == "arm64"
+    local code = arm and words({
+        0xa9bf7bfd,
+        0x910003fd,
+        0xd101c3ff
+    }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, STACK)
+    -- Clear the entire frame so success and failure reports can include
+    -- unchanged fields and the complete empty owned descriptor.
+    for at = 0, STACK - 16, 16 do
+        code ..= arm and word(0xa9007fff | (at << 12)) or byte(0x66, 0x0f, 0xef, 0xc0, 0xf3, 0x0f, 0x7f, 0x44, 0x24, at)
+    end
+    for _, range in ipairs(ranges) do
+        code ..= callArgs(target, PAYLOAD - #code, #sample, range)
+        code ..= native.jump(target, adapter - base - #code, true)
+        local stack = arm and word(0x910003e1) or byte(0x48, 0x89, 0xe6)
+        local header, at = writeReport(target, base + #code, stack, range.expected and HEADER or RESULT + 32)
+        code ..= header
+        table.insert(calls, 1, {at = at, symbol = 1})
+        if range.expected then
+            local data = RESULT + arrayabi.DATA * 8
+            local address = arm and word(0xf94003e1 | (data << 7)) or byte(0x48, 0x8b, 0x74, 0x24, data)
+            local digest, nextAt = writeReport(target, base + #code, address, digestruntime.SIZE)
+            code ..= digest
+            table.insert(calls, 1, {at = nextAt, symbol = 1})
+            code ..= release(target, free - base - #code)
+        end
+    end
+    for i = 1, 2 do
+        local range = ranges[i]
+        local data = base + PAYLOAD
+        code ..= timed(target, base + #code, data, adapter, free, #sample, range, calls)
+        code ..= timed(target, base + #code, data + range.first, 0, free, range.stop - range.first, range, calls)
+    end
+    code ..= arm and words({0x52800000, 0x9101c3ff, 0xa8c17bfd, 0xd65f03c0}) or byte(0x31, 0xc0, 0xc9, 0xc3)
+
+    return padding.pad(code, PAYLOAD) .. sample
+end
+
+local function buildProbe(target: native.Target, path: string, sample: string, ranges: {Range}, sdk: string): integer
+    local arm = target == "arm64"
+    local digest = arm and digestruntime.arm(frame.ARRAY_RESULT) or digestruntime.x64(frame.ARRAY_RESULT)
+    local array = arm and arrayruntime.arm(0) or arrayruntime.x64(0)
+    local base = #digest + #array
+    local stub = arm and digestrange.arm(-base, frame.ARRAY_RESULT) or digestrange.x64(-base, frame.ARRAY_RESULT)
+    local free = arm and arrayruntime.armRelease(0) or arrayruntime.x64Release(0)
+    local alloc = arm and arrayruntime.ARM_ALLOCATION or arrayruntime.X64_ALLOCATION
+    local sha = arm and digestruntime.ARM_SHA or digestruntime.X64_SHA
+    local reserve = arm and digestruntime.ARM_ALLOC or digestruntime.X64_ALLOC
+    local calls: {
+        machobject.Call
+    } = {
+        {at = #digest + free, symbol = 3},
+        {at = #digest + alloc, symbol = 2},
+        {at = sha, symbol = 4},
+        {at = reserve, symbol = 2}
+    }
+    local start = base + #stub
+    local freeAt = #digest + arrayabi.FREE - arrayabi.PUSH
+    local main = entry(target, start, base, freeAt, sample, ranges, calls)
+    local imports = {"_write", "_realloc", "_free", "_CC_SHA256", "_clock_gettime_nsec_np"}
+    link.publish(path .. ".o", machobject.write(arm, digest .. array .. stub .. main, start, imports, calls))
+    arrayprobes.capture({
+        "/usr/bin/ld",
+        "-arch",
+        target,
+        "-platform_version",
+        "macos",
+        "13.0",
+        "13.0",
+        "-syslibroot",
+        sdk,
+        "-lSystem",
+        "-o",
+        path,
+        path .. ".o"
+    })
+    arrayprobes.capture({"/usr/bin/codesign", "--force", "--sign", "-", path})
+
+    return #stub
+end
+
+local function signedSample(target: native.Target, path: string): string
+    local work = workspace.open(digestcases.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, digestcases.sources()))
+    local image = link.update(
+        path,
+        revision,
+        {
+            {
+                name = digestcases.ENTRY,
+                x = 0,
+                y = 0,
+                byteSpan = "abc",
+                arrayResult = "bytes",
+                mode = "finish",
+                report = true,
+                reportBytes = true
+            }
+        },
+        nil
+    )
+    workspace.close(work)
+
+    return image.contents
+end
+
+local function signingRanges(sample: string): ({Range}, integer, integer)
+    local start, _ = signaturecommand.locate(sample, 0)
+    local limit = assert(start)
+    local page = signaturecommand.pageSize(sample, limit)
+    assert(page > 0 and page < limit)
+    local last = (limit // page) * page
+    assert(last < limit)
+    local firstHash = limit + signaturecommand.FIRST_HASH
+    local lastHash = firstHash + (last // page) * digestruntime.SIZE
+    local standard = bytes.digest("sha256")
+    local edge = #sample
+
+    return {
+        {first = 0, stop = page, expected = sample:sub(firstHash + 1, firstHash + digestruntime.SIZE)},
+        {first = last, stop = limit, expected = sample:sub(lastHash + 1, lastHash + digestruntime.SIZE)},
+        {first = edge, stop = edge, expected = standard:compute("")},
+        {first = 3, stop = 35, expected = standard:compute(sample:sub(4, 35))},
+        {first = -1, stop = 0},
+        {first = 34, stop = 12},
+        {first = 0, stop = edge + 1},
+        {first = 0, stop = math.maxinteger}
+    }, page, limit - last
+end
+
+local function expectedReport(ranges: {Range}): string
+    local report = ""
+    for _, range in ipairs(ranges) do
+        local hash = range.expected
+        local status = hash and taskabi.DONE or taskabi.BOUNDS
+        report ..= wide(status) .. wide(0) .. wide(0) .. wide(hash and digestruntime.SIZE or 0) .. wide(hash and 0 or 1)
+        report ..= wide(0) .. wide(0)
+        report ..= hash or string.rep("\0", 32)
+    end
+
+    return report
+end
+
+local function run(target: native.Target, root: string, sdk: string): nil
+    local path = root .. "/" .. target
+    local sample = signedSample(target, path .. "_sample")
+    local ranges, full, tail = signingRanges(sample)
+    local bytes_ = buildProbe(target, path, sample, ranges, sdk)
+    local expected = expectedReport(ranges)
+    local samples: {{number}} = {{}, {}, {}, {}}
+    for i = 1, 5 do
+        local got = arrayprobes.capture({path})
+        assert(#got == #expected + 32)
+        assert(got:sub(1, #expected) == expected, "native digest or failure metadata mismatch")
+        for j = 1, #samples do
+            local at = #expected + (j - 1) * 8
+            local elapsed = fieldreader.little(got, at) + fieldreader.little(got, at + 4) * 0x100000000
+            assert(elapsed > 0)
+            samples[j][i] = elapsed / ITERATIONS
+        end
+    end
+    for _, times in ipairs(samples) do
+        table.sort(times)
+    end
+    print(
+        string.format(
+            "%s: %d adapter bytes, %d-byte page %.1f/%.1f ns, %d-byte tail %.1f/%.1f ns (range/whole)",
+            target,
+            bytes_,
+            full,
+            samples[1][3],
+            samples[2][3],
+            tail,
+            samples[3][3],
+            samples[4][3]
+        )
+    )
+end
+
+local scratch = assert(os.mktempdir("digestrange", nil, ".nupp"))
+local root = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+local sdk = assert(arrayprobes.capture({"/usr/bin/xcrun", "--show-sdk-path"}):match("([^\r\n]+)"))
+run("arm64", root, sdk)
+run("x86_64", root, sdk)
+scratch:close()
