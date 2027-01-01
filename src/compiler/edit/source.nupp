@@ -1,6 +1,7 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.nametext
+import compiler.edit.textslice
 import compiler.edit.bitwise
 import compiler.edit.consteval
 import compiler.edit.infix
@@ -61,6 +62,7 @@ export type Declaration = {
     wordMapMask: integer?,
     pairResult: boolean?,
     textInput: boolean?,
+    textSlice: boolean?,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
     resultType: tokens.Token?,
@@ -427,6 +429,9 @@ export function parseModule(text: string): Module
                 expect(c, ">")
                 byteSpan = param.text
             elseif take(c, "string") then
+                if #params ~= 1 then
+                    reject(text, param.at, "expected a single string parameter first")
+                end
                 textInput = param.text
             elseif take(c, "boolean") then
                 boolMask = boolMask | (1 << (#params - 1))
@@ -507,6 +512,15 @@ export function parseModule(text: string): Module
             end
             arrayMask = arrayMask | 1
         end
+        local slice = textInput and textResult and textslice.starts(c)
+        if slice then
+            if suspended or generic or parameterTypes or boolMask ~= 0 or arrayMask ~= 0 or #params > 3 then
+                reject(text, fn.at, "expected a string and up to two i64 parameters")
+            end
+            c.textSlice = true
+            byteSpan, arrayMask = textInput, 1
+            textInput, textResult = nil, false
+        end
         if textInput and #params ~= 1 or textResult and not textInput then
             reject(text, fn.at, "expected a single string parameter and an i64, boolean or string result")
         end
@@ -567,7 +581,10 @@ export function parseModule(text: string): Module
             if not textInput then
                 structured = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
             end
-            if not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end" then
+            if slice then
+                body[1] = textslice.result(c, params[1])
+                c.textSlice = nil
+            elseif not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end" then
                 local hash = byteSpan
                     and #params == 1
                     and arrayResult == "bytes"
@@ -583,7 +600,7 @@ export function parseModule(text: string): Module
                 end
             end
         end
-        c.byteSpan, c.pairResult, c.booleans = nil, nil, nil
+        c.byteSpan, c.pairResult, c.booleans, c.textSlice = nil, nil, nil, nil
         local maps = borrowedMap ~= nil
         if c.localMaps and not maps then
             for _, action in ipairs(actions) do
@@ -698,7 +715,8 @@ export function parseModule(text: string): Module
             textResult = textResult or nil,
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
-            arrayResult = arrayResult,
+            arrayResult = slice and "bytes" or arrayResult,
+            textSlice = slice or nil,
             digest = digest or nil,
             localMaps = maps or nil,
             wordMapMask = borrowedMap and 1 or nil,

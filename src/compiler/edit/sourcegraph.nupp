@@ -17,6 +17,7 @@ import compiler.edit.source
 import compiler.edit.sourceoperands
 import compiler.edit.statements
 import compiler.edit.infix
+import compiler.edit.textslice
 import compiler.edit.tokens
 import compiler.edit.widecall
 
@@ -31,6 +32,7 @@ export function lower(
     recordInputs: {[string]: string}?
 ): control.Graph
     local g, lengthWord = graphbuilder.start(d)
+    local actions = d.textSlice and textslice.expand(d.source, d.actions, d.body[1]) or d.actions
     local b = g.body
     local recordWidths, recordFields = d.recordWidths, d.recordFields
     local scope = lexicalscope.empty()
@@ -406,11 +408,13 @@ export function lower(
                     tokens.reject(d.source, target.at, "expected a borrowed array argument")
                 end
                 local owner = sourceoperands.array(operandContext, s, e.left.text, e.left.at)
-                if (byteArrays[owner] == true) ~= (a.byteView == true) or d.byteSpan and owner == 1 then
+                local direct = d.byteSpan and owner == 1
+                local packed = direct or byteArrays[owner] == true
+                if packed ~= (a.byteView == true) then
                     tokens.reject(d.source, e.left.at, "array and borrowed span element types differ")
                 end
                 local kind = a.byteView and flow.VIEW or flow.BORROW
-                local result = emit(kind, -1, -1, target.text, target.at)
+                local result = emit(kind, direct and 1 or -1, -1, target.text, target.at)
                 b.numbers[#b.operations] = owner
                 s.order[#s.order + 1] = key
                 s.values[key] = result
@@ -538,10 +542,18 @@ export function lower(
         g.resultOwner = owner
         growing[owner] = true
         local length = sourceoperands.arrayOp(operandContext, flow.LENGTH, owner, -1, -1, at)
-        emit(ir.RETURN, length, 0, "", at)
+        emit(ir.RETURN, length, d.optionalResult and ir.PRESENT or 0, "", at)
     end
 
     local function finishWith(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
+        if d.textSlice then
+            if e or second or not d.optionalResult then
+                tokens.reject(d.source, at, "expected a string result")
+            end
+            local zero = sourceoperands.readScalar(operandContext, at, s, {text = "0", at = at})
+            emit(ir.RETURN, zero, ir.ABSENT, "", at)
+            return
+        end
         local result = d.arrayResult
         if result then
             local name = e and not e.left.index and not e.left.widenByte and statements.arrayName(e)
@@ -726,10 +738,13 @@ export function lower(
     local function sequence(s: Scope, first: integer, finish: integer, top: boolean): boolean
         local i = first
         while i < finish do
-            local a = d.actions[i]
+            local a = actions[i]
             local region = a.region
             at = a.key.at
-            if a.kind == "return" then
+            if a.kind == "emptyText" then
+                finishOwned(2)
+                return true
+            elseif a.kind == "return" then
                 local items = a.structItems
                 if items then
                     finishStruct(s, items)
@@ -753,7 +768,7 @@ export function lower(
             elseif a.kind == "while" then
                 local written: {[string]: boolean} = {}
                 for j = i + 1, region.finish - 1 do
-                    local item = d.actions[j]
+                    local item = actions[j]
                     if item.kind == "write" then
                         written[item.key.text] = true
                     end
@@ -859,7 +874,10 @@ export function lower(
     if next(arrayFields) then
         g.arrayFields, g.arrayParams = arrayFields, borrowed
     end
-    local done = sequence(scope, 1, #d.actions + 1, true)
+    if d.textSlice then
+        statement(scope, textslice.output(d.body[1].left.at), true)
+    end
+    local done = sequence(scope, 1, #actions + 1, true)
     if #arrays > 0 then
         g.arrays = arrays
     end
@@ -925,7 +943,9 @@ export function lower(
     local function finishBody(id: integer): nil
         local ret = d.body[id]
         at = ret.left.at
-        if ret.op == "digest" then
+        if ret.op == "slice" then
+            finishOwned(2)
+        elseif ret.op == "digest" then
             assert(d.digest and ret.right.text == d.parameters[1])
             emit(flow.DIGEST, -1, 1, "sha256", ret.left.at, -1)
             b.numbers[#b.operations] = 1

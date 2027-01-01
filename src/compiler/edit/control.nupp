@@ -77,6 +77,8 @@ export const RECORD_RESULT: integer = -39
 export const MANAGED_RESULT: integer = -40
 export const DIGEST_RESULT: integer = -43
 export const SPAN_PREDICATE: integer = -44
+export const TEXT_SLICE: integer = -45
+export const OPTIONAL_TEXT_SLICE: integer = -46
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -99,6 +101,7 @@ export type Graph = {
     byteArrays: {[integer]: boolean}?,
     immutable: {[integer]: boolean}?,
     digest: boolean?,
+    textSlice: boolean?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
@@ -311,12 +314,17 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(not g.byteSpan and not g.span and not g.recordWidths and (g.byteMask or 0) == 0 and boolMask == 0)
         assert(not g.pairResult and not g.optionalResult and not g.boolResult and not g.waits)
     end
+    if g.textSlice then
+        assert(g.byteSpan and not g.digest and g.arrayResult == "bytes" and resultOwner == 2)
+        assert(not g.pairResult and not g.byteMask and not g.aliasResult and #arrays == 2)
+        assert(b.arity >= 2 and b.arity <= 4 and paramsByOwner[1] == 1)
+    end
     if resultOwner then
         assert(g.arrayResult == "u8" or g.arrayResult == "i64" or g.arrayResult == "bytes")
         if g.arrayResult == "bytes" then
             if not snapshotPair then
                 if g.byteSpan then
-                    assert(b.arity == 3 and not g.byteMask and paramsByOwner[1] == 1)
+                    assert((g.textSlice or b.arity == 3) and not g.byteMask and paramsByOwner[1] == 1)
                 else
                     assert(b.arity == 1)
                 end
@@ -324,7 +332,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(boolMask == 0 and not immutable[resultOwner])
             end
         end
-        assert(not g.waits and (snapshotPair or not g.pairResult and not g.optionalResult))
+        assert(not g.waits and (snapshotPair or g.textSlice or not g.pairResult and not g.optionalResult))
         assert(not paramsByOwner[resultOwner] and growing[resultOwner] and arrays[resultOwner] == 0)
         assert((byteArrays[resultOwner] == true) == (g.arrayResult ~= "i64"))
     end
@@ -457,7 +465,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     )
                 end
                 if g.byteSpan and owner == 1 then
-                    if k == flow.LENGTH then
+                    if k == flow.LENGTH or k == flow.VIEW then
                         assert(op.x == 1 and op.y == -1)
                         use(op.x)
                     else
@@ -513,7 +521,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         assert(not byteArrays[owner] and op.x == -1 and op.y == -1 and leaves[b.names[cursor]] == SPAN)
                         calls = true
                     elseif k == flow.VIEW then
-                        assert(byteArrays[owner] and not g.waits and op.x == -1 and op.y == -1)
+                        local direct = g.byteSpan and owner == 1
+                        assert(not g.waits and op.y == -1)
+                        assert(direct and op.x == 1 or not direct and byteArrays[owner] and op.x == -1)
                         assert(leaves[b.names[cursor]] == VIEW, "expected a read-only byte span reader")
                         calls = true
                     elseif k == flow.PUSH then
@@ -556,7 +566,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         else
                             assert(guard.kind == flow.BOUNDS and guard.x == op.x, "unguarded array access")
                         end
-                        if k == flow.LOAD and byteArrays[owner] then
+                        if k == flow.LOAD and (byteArrays[owner] or g.byteSpan and owner == 1) then
                             lower, upper = valueset.add(lower, v), valueset.add(upper, v)
                         end
                     end

@@ -24,6 +24,9 @@ export function wordPairArity(signature: integer?): integer?
 end
 
 export function classify(d: source.Declaration): (integer, boolean)
+    if d.textSlice then
+        return d.optionalResult and control.OPTIONAL_TEXT_SLICE or control.TEXT_SLICE, true
+    end
     if d.byteSpan and d.boolResult then
         assert(#d.parameters == 1 and d.arrayMask == 1 and not d.byteMask and not d.suspended)
         return control.SPAN_PREDICATE, true
@@ -49,14 +52,14 @@ export function classify(d: source.Declaration): (integer, boolean)
         return #d.parameters == 1 and control.WORD_MAP or control.WORD_MAP_KEY, true
     end
     local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
-    local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask
+    local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask and not d.arrayResult
     local decode = d.byteSpan
         and #d.parameters == 3
         and d.arrayMask == 3
         and d.byteMask == 2
         and d.optionalResult
         and d.pairResult
-    local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
+    local view = d.byteSpan and not d.arrayResult and not d.optionalResult and not d.pairResult and #d.parameters == 1
     local mask = parameterMask(d)
     local arity = #d.parameters
     local wordPair = d.pairResult
@@ -128,6 +131,7 @@ export function classify(d: source.Declaration): (integer, boolean)
         or decode and control.DECODE
         or view and control.VIEW
         or d.byteSpan
+        and not d.arrayResult
         and #d.parameters == 3
         and not d.byteMask
         and not d.optionalResult

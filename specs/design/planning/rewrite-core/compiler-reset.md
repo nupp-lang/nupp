@@ -677,6 +677,10 @@ now unpacks that pair and appends the bytes to a
   replace pattern searches and substitutions under `src/compiler/edit`.
   The [name and path checks](unified-backend.md#boolean-results-from-byte-spans)
   return booleans from a single borrowed byte span.
+  The [name extractors](unified-backend.md#checked-string-slices)
+  borrow UTF-8 input and return owned text. Empty text and a missing
+  name remain distinct. Add support for consuming those results inside
+  the compiler and for returning token records that include strings.
   Move remaining one-based storage and substring operations to the
   adopted collection and text APIs. Finish file access, hash calls on
   byte ranges and signing in the replacement runtime.

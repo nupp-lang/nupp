@@ -480,7 +480,9 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
     local bound = bindArrayParameters(d, names)
     checkArraySignature(d)
     source.markAliasResult(d)
-    if d.arrayResult == "bytes" then
+    if d.textSlice then
+        assert(d.byteSpan and d.arrayResult == "bytes" and not d.pairResult and d.arrayMask == 1)
+    elseif d.arrayResult == "bytes" then
         if d.optionalResult then
             if not d.pairResult or not d.byteSpan or #d.parameters ~= 2 or d.arrayMask ~= 1 or d.byteMask then
                 tokens.reject(d.source, d.first, "expected (Span<u8>, i64) for an optional bytes result")

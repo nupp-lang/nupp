@@ -142,11 +142,11 @@ end
 local function callArguments(c: Cursor, action: Action): nil
     local argument = callOperand(c)
     action.args[1] = argument
+    local span = not argument.left.index and not argument.left.widenByte and arrayName(argument)
     if take(c, ",") then
         if action.kind ~= "bind" then
             reject(c.source, argument.left.at, "multiple call arguments require a local binding")
         end
-        local span = not argument.left.index and not argument.left.widenByte and arrayName(argument)
         action.scan = span ~= nil and span == c.byteSpan or nil
         action.byteCall = not action.scan and not action.unpack or nil
         action.args[2] = callOperand(c)
@@ -165,6 +165,8 @@ local function callArguments(c: Cursor, action: Action): nil
                 action.args[#action.args + 1] = callOperand(c)
             end
         end
+    elseif action.kind == "bind" and not action.unpack and span and span == c.byteSpan then
+        action.byteView = true
     end
     expect(c, ")")
     if action.unpack and not action.scan and #action.args > 1 then
@@ -432,7 +434,10 @@ export function sequence(
         end
         if kind == "return" and depth > 0 then
             advance(c)
-            if c.structReturn and c.token.text == "{" then
+            if c.textSlice and c.token.literal == "" then
+                advance(c)
+                actions[#actions + 1] = {kind = "emptyText", key = token, fields = {}, args = {}}
+            elseif c.structReturn and c.token.text == "{" then
                 local items = infix.structLiteral(c)
                 actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}, structItems = items}
             else
