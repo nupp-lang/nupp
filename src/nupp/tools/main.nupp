@@ -28,7 +28,7 @@ end
 -- nothing to answer with, so a checkout without one, or with a stale one, simply
 -- loads the way it always did.
 -- What the CLI's root sets up too: the trivia store the parser writes into.
-triviaarena.install(require("nupp.compiler.syntax.triviaarena.table"))
+triviaarena.install(triviaarena.table)
 
 local carriesResources, resources = pcall(loading.program, "nupp.embedded")
 if carriesResources and type(resources) == "table" then

@@ -5,6 +5,9 @@ import nupp.compiler.hash
 import nupp.compiler.targetlayout
 import nupp.compiler
 import nupp.compiler.process
+import nupp.internal.loading
+
+const _LOADS_ENV = "@requires-dynamically nupp.compiler.project.env"
 
 export type Binding = {
     name: string,
@@ -92,7 +95,7 @@ local type Provisioned = {
 local provisioned: {[string]: Provisioned} = {}
 
 local function checkoutScript(): string?
-    local envMod: any = require("nupp.compiler.project.env")
+    local envMod: any = loading.image("nupp.compiler.project.env")
     local root = envMod.compilerRoot()
     if root == nil then
         return nil
@@ -180,7 +183,7 @@ local function standardNotices(name: string, path: string): {string}
         return found
     end
     local artifact = fs.dirname(fs.dirname(path))
-    local envMod: any = require("nupp.compiler.project.env")
+    local envMod: any = loading.image("nupp.compiler.project.env")
     local checkout = envMod.compilerRoot()
     for _, notice in ipairs(library.notices) do
         local candidates = {fs.join(artifact, "notices/" .. notice)}

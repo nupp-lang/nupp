@@ -34,11 +34,14 @@ import nupp.compiler.fs
 import nupp.compiler.hash
 import nupp.compiler.builtinextensions
 import nupp.compiler.check
+import nupp.internal.loading
+
+const _LOADS_ENV = "@requires-dynamically nupp.compiler.project.env"
 
 const {lineAndColumn} = diagnosticsource
 local types = require("nupp.compiler.types")
 local checker: any = check
-local environment: any = require("nupp.compiler.project.env")
+local environment: any = loading.image("nupp.compiler.project.env")
 local program = programgraph
 local executable = coregraphexecutable
 local writer = coreartifact
@@ -156,7 +159,7 @@ local function untyped(node: any): nil
 end
 
 -- The core has no FFI: the lexer keeps its trivia in tables.
-triviaarena.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
+triviaarena.installDefault(triviaarena.table)
 
 -- Whether module instances are checked in a project's environment
 -- (`useEnvironment`), which keeps nothing.

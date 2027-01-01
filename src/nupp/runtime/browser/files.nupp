@@ -7,6 +7,10 @@ import nupp.runtime.browser.effects
 import io.internal.files.messages
 import bytes.span
 import nupp.suspension
+import nupp.internal.loading
+
+const _LOADS_MEMORY = "@requires-dynamically nupp.runtime.browser.memory"
+const _LOADS_SPAN = "@requires-dynamically nupp.mem.span"
 
 local byteapi = require("nupp.io.internal.bytes")
 
@@ -14,7 +18,7 @@ const paths = require("io.internal.path")
 local appPaths = require("io.internal.files.path")
 local privateIo = require("nupp.io")
 local scalarAdapters = scalars
-local memory = require("nupp.runtime.browser.memory") as any
+local memory = loading.image("nupp.runtime.browser.memory") as any
 const {type Entries} = contracts
 
 local pending: integer = 0
@@ -529,7 +533,7 @@ local function wholeWrite(path: any, bytes: any, mode: messages.Mode): (boolean,
     if type(bytes) == "string" then
         wrote, failure = file:write(bytes as string)
     else
-        local _, count = (require("nupp.mem.span") as any).__sharedRef(bytes)
+        local _, count = (loading.image("nupp.mem.span") as any).__sharedRef(bytes)
         if count == nil then
             file:close()
             pending = pending - 1

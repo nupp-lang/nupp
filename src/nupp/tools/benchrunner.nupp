@@ -9,6 +9,8 @@ import nupp.tools.version
 import nupp.bench.internal.statistics
 import nupp.tools.cli.report
 
+const _LOADS_BENCH = "@requires-dynamically debug.bench"
+
 const assert2 = require("assert")
 
 --- Runs the benchmark set and merges what each case reported.
@@ -1428,7 +1430,7 @@ export function run(options: Options): integer
     local function refuse(code: string, message: string, file: string?): integer
         if asJson then
             return writeRunDocument(
-                {schema = (require("debug.bench") as any).schema, recordedAt = "", benchmarks = json.asarray({})},
+                {schema = (loading.image("debug.bench") as any).schema, recordedAt = "", benchmarks = json.asarray({})},
                 1,
                 {problem(code, message, file)}
             )

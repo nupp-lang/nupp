@@ -373,7 +373,7 @@ export function session(
 ): any
     -- Lazy imports avoid native profile -> unit -> checker -> profile loading.
     local trivia = triviaarena
-    trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
+    trivia.installDefault(triviaarena.table)
     loading.image("nupp.compiler.project.projectconfig")
     loading.image("nupp.compiler.hash")
     need(type(requested) == "table" and #requested > 0, "nonempty module batch required")

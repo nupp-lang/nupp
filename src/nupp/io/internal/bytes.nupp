@@ -8,6 +8,8 @@ import bytes.span
 import nupp.io.internal.bufferstate
 import nupp.internal.metatable
 import nupp.io.internal.bounds
+
+const _LOADS_SPAN = "@requires-dynamically nupp.mem.span"
 local immutable = bytestypes
 local physical = storage
 local allocation = allocatorcontract
@@ -17,12 +19,12 @@ local foreignRead: function(
     borrows pointer: any,
     integer,
     integer
-): span.Span<uint8> borrows (owner, pointer) = (require("nupp.mem.span") as any).__foreignByteSpan
+): span.Span<uint8> borrows (owner, pointer) = (loading.image("nupp.mem.span") as any).__foreignByteSpan
 local foreignWrite: function(
     borrows owner: any,
     borrows pointer: any,
     integer
-): span.Writable<uint8> borrows (owner, pointer) = (require("nupp.mem.span") as any).__foreignByteWriteSpan
+): span.Writable<uint8> borrows (owner, pointer) = (loading.image("nupp.mem.span") as any).__foreignByteWriteSpan
 
 local DEFAULT_READ = 65536
 
@@ -2056,7 +2058,7 @@ local function openReader(source: any): any
     elseif source.span ~= nil and source.reserve ~= nil then
         return (newBufferReader as any)(source)
     end
-    local _, count = (require("nupp.mem.span") as any).__sharedRef(source)
+    local _, count = (loading.image("nupp.mem.span") as any).__sharedRef(source)
     if count ~= nil then
         return (newSpanReader as any)(source)
     end
