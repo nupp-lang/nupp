@@ -182,7 +182,7 @@ addition, then edits an executable. It also runs the compiler's
 work budget and three-part hash-consing key on both targets. The
 four-argument case keeps all inputs live across checked arithmetic.
 The same driver checks a boolean guard on the hash calculation and
-the [bucket update](../../src/compiler/edit/probe.nupp) over an
+the [bucket update fixture](../../bench/probe.nupp) over an
 integer array, including growth, exact budgets and exhaustion.
 The driver checks assertion positions relative to the declaration.
 

@@ -3,17 +3,17 @@ import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.ir
 import compiler.edit.modules
-import compiler.edit.probe
+import bench.probe
 import compiler.edit.sourcegraph
 import compiler.edit.workspace
 
 export const ROOT = "bucketcalls"
-export const INTERN = "compiler.edit.probe.intern"
+export const INTERN = "bench.probe.intern"
 export const BORROWED = ROOT .. ".borrowed"
 export const LOCAL = ROOT .. ".owned"
 export const THREE = ROOT .. ".three"
 const ADD = ROOT .. ".append"
-const IMPORT = "import compiler.edit.probe\n"
+const IMPORT = "import bench.probe\n"
 const CLIENT = IMPORT
     .. [[
 local function append(bucket: Array<i64>, value: i64, salt: i64): (i64, i64)
@@ -65,7 +65,7 @@ export function reference(case: Case): (integer, integer, {integer})
 end
 
 export function sources(): modules.Sources
-    local files = realmodules.capture("compiler.edit.probe")
+    local files = realmodules.capture("bench.probe")
     files[ROOT] = CLIENT
     return files
 end

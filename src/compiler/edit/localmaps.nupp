@@ -119,11 +119,13 @@ local function narrow(text: string, actions: {statements.Action}, i: integer, na
         or region.alternate ~= i + 3
         or region.finish ~= i + 3
         or not miss
-        or miss.kind ~= "return"
         or #miss.args ~= 1
         or miss.second
     then
-        tokens.reject(text, actions[i].key.at, "expected an immediate nil guard returning an i64 on a missing key")
+        tokens.reject(text, actions[i].key.at, "expected an immediate nil guard with one statement on a missing key")
+    end
+    if miss.kind ~= "return" and (miss.kind ~= "write" or miss.key.text ~= name or miss.key.index or miss.callee) then
+        tokens.reject(text, miss.key.at, "expected an i64 return or assignment to the missing map value")
     end
     local value = miss.args[1]
     if tokens.references(value.left, name) or tokens.references(value.right, name) then

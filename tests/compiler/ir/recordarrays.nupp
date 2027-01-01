@@ -5,7 +5,7 @@ import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.modules
-import compiler.edit.probe
+import bench.probe
 import compiler.edit.sourcegraph
 import compiler.edit.workspace
 
@@ -13,9 +13,9 @@ export const ROOT = "recordarrays"
 export const INSERT = ROOT .. ".insert"
 export const SHRINK = ROOT .. ".shrink"
 export const FIELD = 2
-const INTERN = "compiler.edit.probe.intern"
+const INTERN = "bench.probe.intern"
 const CLEAR = ROOT .. ".clear"
-const IMPORTS = [[import compiler.edit.probe
+const IMPORTS = [[import bench.probe
 import model
 ]]
 const MODEL = [[export record Index
@@ -55,7 +55,7 @@ export function shrink(first: model.Index, second: model.Index): i64
 end]]
 
 export function sources(): modules.Sources
-    local edition = realmodules.capture("compiler.edit.probe")
+    local edition = realmodules.capture("bench.probe")
     edition.model = MODEL
     edition[ROOT] = CLIENT
 

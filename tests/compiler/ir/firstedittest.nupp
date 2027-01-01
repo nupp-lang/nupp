@@ -13,6 +13,7 @@ import tests.compiler.ir.recordcalls
 import tests.compiler.ir.recordarrays
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.fiveinputs
+import tests.compiler.ir.interncases
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
@@ -1227,6 +1228,7 @@ M.borrowedRecordCalls = recordcalls.adoption
 M.borrowedRecordArrays = recordarrays.adoption
 M.borrowedRecordMaps = recordmaps.adoption
 M.fiveInputs = fiveinputs.adoption
+M.packedInterning = interncases.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption

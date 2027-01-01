@@ -1,3 +1,4 @@
+-- Standalone ABI fixture for a resizable word array and paired results.
 -- Each bucket alternates exact keys and sparse IDs. A negative
 -- remaining budget signals exhaustion, leaving the bucket unchanged.
 export function intern(cells: {integer}, key: integer, id: integer, remaining: integer): (integer, integer)

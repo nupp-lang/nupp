@@ -1,0 +1,46 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.interncases
+
+local function report(value: integer, releases: integer): string
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(task.DONE) .. packedfields.wide(releases) .. packedfields.wide(0) .. packedfields.wide(0)
+end
+
+export function run(target: native.Target): nil
+    local work = workspace.open(interncases.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, interncases.sources()))
+    local path = ".nupp/interncases_" .. target
+
+    for i, case in ipairs(interncases.cases()) do
+        local input = interncases.seed(case)
+        local query = case.query
+        local probe: macho.Probe = {
+            name = interncases.INTERN,
+            x = 0,
+            y = query.tag,
+            z = query.x,
+            w = query.y,
+            fifth = query.id,
+            recordX = {0, 0, input.count, input.collide and 1 or 0, 0},
+            childrenX = {[interncases.BUDGET] = {input.budget.left}},
+            arraysX = {[interncases.BUCKETS] = interncases.packed(input), [interncases.CELLS] = input.cells},
+            mode = "finish",
+            report = true,
+            countFrees = true
+        }
+        local image = link.update(path .. "_" .. tostring(i), revision, {probe}, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, report(case.result, case.releases))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

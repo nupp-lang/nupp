@@ -1649,7 +1649,7 @@ can reuse the first ID. Storing the ID beside its key lets rebuilds keep
 sparse IDs without a second table indexed by ID. The edge encoder uses
 the number of distinct entries to propose the next dense ID.
 
-The [bucket update](../../../../src/compiler/edit/probe.nupp) takes a
+The [bucket update fixture](../../../../bench/probe.nupp) takes a
 word array, key, proposed ID and remaining work budget. The index
 charges one unit before entry. Each key inspected costs another unit.
 A hit returns the original ID. A miss appends the key and proposed ID

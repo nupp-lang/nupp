@@ -164,7 +164,7 @@ end]]
 end
 
 local function bucketSearch(target: native.Target): nil
-    local root = "compiler.edit.probe"
+    local root = "bench.probe"
     local work = workspace.open(root, target, 1)
     local revision = assert(workspace.refresh(work, realmodules.capture(root)))
     local path = ".nupp/probe_" .. target

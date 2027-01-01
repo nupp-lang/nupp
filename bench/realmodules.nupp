@@ -485,7 +485,7 @@ end
 -- The seed represents both byte buffers and full-width integer arrays
 -- as {integer}. Select the element type at capture, leaving the original
 -- expressions, control flow and imports intact.
-local function buffers(text: string, packed: boolean, wordArray: string?, binaryResult: boolean?): string
+local function buffers(text: string, packed: boolean, wordArray: string?, binaryResult: boolean?, map: string?): string
     local items = tokens(text)
     local parts: {string} = {}
     local start: integer, i: integer = 1, 1
@@ -535,6 +535,9 @@ local function buffers(text: string, packed: boolean, wordArray: string?, binary
                 value = "u8(" .. value .. ")"
             end
             replace(last, name .. ":push(" .. value .. ")")
+        elseif name == map and tokenText(items, i + 1) == "[" then
+            -- Integer map keys retain their exact values in both languages.
+            i += 1
         elseif (not packed or name == wordArray) and tokenText(items, i + 1) == "[" and identifier(name) then
             local index = tokenText(items, i + 2)
             assert(identifier(index) and matches({name, "[", index, "+", "1", "]"}))
@@ -551,9 +554,9 @@ local function buffers(text: string, packed: boolean, wordArray: string?, binary
 end
 
 export function read(path: string): string
-    assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
+    assert(path == "bench.probe" or path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
-    local text = link.read("src/" .. stem .. ".nupp")
+    local text = link.read((path == "bench.probe" and "" or "src/") .. stem .. ".nupp")
     if path == "compiler.edit.locations" then
         -- The pinned seed has one table type for both records and structs.
         -- Position is an immutable pair of coordinates with value semantics.
@@ -581,9 +584,14 @@ export function read(path: string): string
         or path == "compiler.edit.fieldreader"
     then
         return buffers(text, true, nil)
+    elseif path == "compiler.edit.interning" then
+        -- The constructor owns a concrete hash map, never an interface.
+        local fields, count = migrate(text):gsub("buckets: Map<", "buckets: HashMap<")
+        assert(count == 1)
+        return buffers(fields, false, nil, nil, "buckets")
     elseif path == "compiler.edit.fieldwriter" then
         return buffers(text, true, "fields")
-    elseif path == "compiler.edit.probe"
+    elseif path == "bench.probe"
         or path == "compiler.edit.wordmap"
         or path == "compiler.edit.valuewords"
         or path == "compiler.edit.valuepredicates"

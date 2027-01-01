@@ -10,6 +10,7 @@ import compiler.edit.workspace
 export const ROOT = "maplocals"
 export const LOOKUP = ROOT .. ".lookup"
 export const GROW = ROOT .. ".grow"
+const DEFAULT = ROOT .. ".defaulted"
 const RUNTIME = "compiler.edit.wordmap"
 
 export const PROGRAM = [[export function lookup(key: i64, populate: i64): i64
@@ -39,6 +40,19 @@ export function grow(count: i64, query: i64): i64
         return -1
     end
     return v + 100
+end
+
+export function defaulted(key: i64, fallback: i64): i64
+    local m: Map<i64, i64> = {}
+    m[4] = 0
+    m[5] = 21
+    local v = m[key]
+    if v == nil then
+        v = fallback
+    end
+    local before = v
+    v = v + 1
+    return before + v
 end]]
 
 export function sources(): modules.Sources
@@ -128,6 +142,10 @@ export function adoption(): nil
     check(lookup, 5, 1, 123)
     check(lookup, 4, 0, 123)
     check(lookup, math.maxinteger, 1, 123)
+    local defaulted = assert(plans[DEFAULT])
+    check(defaulted, 4, 12, 1)
+    check(defaulted, 5, 12, 43)
+    check(defaulted, 6, 12, 25)
     for _, count in ipairs({0, 2, 5, 13}) do
         local expected = count > 0 and 87 or -1
         check(grow, count, 0, expected)
@@ -154,6 +172,11 @@ export function adoption(): nil
     for _, body in ipairs({
         "local v = m[key] return v",
         "local v = m[key] if v == nil then return v + 1 end return v",
+        "local v = m[key] if v == nil then v = 1 + (v * 2) end return v",
+        "local v = m[key] if v == nil then v += 1 end return v",
+        "local v = m[key] if v == nil then local v = 0 end return v",
+        "local v = m[key] if v == nil then key = 0 end return v",
+        "local v = m[key] if v == nil then v = 0 else v = 1 end return v",
         "local v = m[key] if v ~= nil then return v end return 0",
         "local v = m[key] local other = 1 if v == nil then return other end return v",
         "m[\"bad\"] = 1 return 0",
