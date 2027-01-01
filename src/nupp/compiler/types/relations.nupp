@@ -888,9 +888,6 @@ local function propertiesFit(a: PropertyType, b: PropertyType): boolean, string?
         local have = aReads[name]
         if not have then
             if not admitsNil(want) then
-                if os.getenv("NUPP_TRACE_MEMBER") == name then
-                    print("TRACE member", name, a.tag, (a as any).declKind, (a as any).name, (a as any).moduleName, (aOwner as any).name, (aOwner as any).declKind, (b as any).name, (b as any).moduleName, debug.traceback())
-                end
                 return false, ("%s is not a %s (no readable member %q)"):format(T.tostring(a), T.tostring(b), name)
             elseif not mayOmit(a, aOwner, fresh, want) then
                 return false, (
