@@ -82,23 +82,6 @@ local function append(a: Arena, kind: integer, start: integer, stop: integer, li
     return ordinal
 end
 
--- A short last word uses only its low bytes, in source order.
-local function unpackLiteral(words: {integer}, trailer: integer, ref: integer): string
-    local at, length = scanrows.literal(words, trailer, ref)
-    local output: {integer} = {}
-    while #output < length do
-        at += 1
-        local word = words[at]
-        local bytes = math.min(length - #output, 8)
-        while bytes > 0 do
-            bytes -= 1
-            output[#output + 1] = (word >> (bytes << 3)) & 255
-        end
-    end
-
-    return storage.pack(output)
-end
-
 -- Consume a successful scan of this snapshot. The first word follows
 -- any preexisting prefix. Decode each distinct literal only once.
 export function fromScan(text: string, words: {integer}, prefix: integer, count: integer): Arena
@@ -117,7 +100,7 @@ export function fromScan(text: string, words: {integer}, prefix: integer, count:
         if kind == tokenrows.QUOTED then
             local literal = decoded[ref]
             if literal == nil then
-                literal = unpackLiteral(words, trailer, ref)
+                literal = storage.pack(scanrows.unpackLiteral(words, trailer, ref))
                 decoded[ref] = literal
             end
             local id = tokenrows.append(a.rows, kind, first, stop, 0)

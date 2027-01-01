@@ -535,7 +535,6 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
                 "invalid dynamic text entry for " .. p.name
             )
         end
-        assert(not p.reportSize or entry.arrayResult == "bytes", "expected a bytes result")
         assert(not p.reportBytes or entry.digest, "expected digest entry for " .. p.name)
         if entry.digest then
             assert(digest and entry.byteSpan and entry.arity == 1 and p.arrayResult == "bytes" and not p.pairResult)
@@ -597,14 +596,15 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             extra == "" or ((mask == 0 or entry.byteSpan) and not p.transfer) or macho.wideArray(p),
             "invalid extra arguments"
         )
-        if p.recordResult then
+        if p.reportSize or p.recordResult or p.arrayResult then
             macho.requireArrayResult(p, growth)
+        end
+        if p.recordResult then
             extra = "record result:" .. packedfields.word(assert(p.recordSize)) .. assert(p.recordResult)
             if entry.textField then
                 extra ..= packedfields.word(entry.textField) .. scalarKey(p, entry)
             end
         elseif p.arrayResult then
-            macho.requireArrayResult(p, growth)
             if entry.byteSpan then
                 assert(
                     entry.digest or entry.fileRead or entry.textSlice or entry.arity == 2,

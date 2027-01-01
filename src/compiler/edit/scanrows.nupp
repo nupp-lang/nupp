@@ -38,3 +38,25 @@ export function literal(words: {integer}, trailer: integer, ref: integer): (inte
 
     return first, length
 end
+
+-- A short last word uses only its low bytes, in source order.
+export function unpackLiteral(words: {integer}, trailer: integer, ref: integer): {integer}
+    local output: {integer} = {}
+    local at, remaining = literal(words, trailer, ref)
+    while remaining > 0 do
+        local word = words[at + 1]
+        at += 1
+        local count: integer = remaining
+        if count > 8 then
+            count = 8
+        end
+        remaining -= count
+        while count > 0 do
+            count -= 1
+            local shift = (count << 3) & 63
+            output[#output + 1] = (word >> shift) & 255
+        end
+    end
+
+    return output
+end
