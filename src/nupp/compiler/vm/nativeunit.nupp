@@ -13,6 +13,8 @@ import nupp.compiler.types.generics
 import nupp.compiler.types
 import nupp.internal.loading
 
+const _LOADS_TRIVIATABLE = "@requires-dynamically nupp.compiler.syntax.triviaarena.table"
+
 const _LOADS_PROJECTCONFIG = "@requires-dynamically nupp.compiler.project.projectconfig"
 const _LOADS_HASH = "@requires-dynamically nupp.compiler.hash"
 
@@ -373,7 +375,7 @@ export function session(
 ): any
     -- Lazy imports avoid native profile -> unit -> checker -> profile loading.
     local trivia = triviaarena
-    trivia.installDefault(triviaarena.table)
+    trivia.installDefault(loading.image("nupp.compiler.syntax.triviaarena.table"))
     loading.image("nupp.compiler.project.projectconfig")
     loading.image("nupp.compiler.hash")
     need(type(requested) == "table" and #requested > 0, "nonempty module batch required")

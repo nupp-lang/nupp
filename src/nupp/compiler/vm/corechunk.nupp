@@ -37,6 +37,8 @@ import nupp.compiler.check
 import nupp.internal.loading
 import nupp.compiler.ir.program
 
+const _LOADS_TRIVIATABLE = "@requires-dynamically nupp.compiler.syntax.triviaarena.table"
+
 const _LOADS_ENV = "@requires-dynamically nupp.compiler.project.env"
 
 const {lineAndColumn} = diagnosticsource
@@ -160,7 +162,7 @@ local function untyped(node: any): nil
 end
 
 -- The core has no FFI: the lexer keeps its trivia in tables.
-triviaarena.installDefault(triviaarena.table)
+triviaarena.installDefault(loading.image("nupp.compiler.syntax.triviaarena.table"))
 
 -- Whether module instances are checked in a project's environment
 -- (`useEnvironment`), which keeps nothing.
