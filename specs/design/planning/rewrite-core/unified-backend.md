@@ -2422,7 +2422,7 @@ With the shared byte constructor, the editor and linker census accepts
 machine code. Only the keyword root compiles unchanged. Three roots
 now include `storage.pack` in their dependencies. The census counts
 121 distinct function variants across the accepted roots. The original
-source contains 710 named functions.
+source contains 711 named functions.
 
 ## Evidence from the loop
 
