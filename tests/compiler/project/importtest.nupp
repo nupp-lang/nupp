@@ -111,10 +111,9 @@ local function reported(files: {[string]: string}, name: string, code: string, h
     end)
 end
 
---- Runs `member` of `name` in a project.
--- Whether loading module `name` of `files` and calling its `member` ran, and what it
--- answered or why it did not.
-local function attempt(files: {[string]: string}, name: string, member: string): (boolean, any)
+-- Whether loading module `name` of `files` and calling its `member` with `argument`
+-- ran, and what it answered or why it did not.
+local function attempt(files: {[string]: string}, name: string, member: string, argument: any?): (boolean, any)
     local ran: boolean, result: any = false, nil
     withProject(files, function(dir: string): nil
         local loaded: {string} = {}
@@ -126,7 +125,7 @@ local function attempt(files: {[string]: string}, name: string, member: string):
         local previous = corechunk.environmentInUse()
         corechunk.useEnvironment(envOf(dir))
         local ok, value = pcall(function(): any
-            return loader(name)[member]()
+            return loader(name)[member](argument)
         end)
         corechunk.useEnvironment(previous)
         for _, module in ipairs(loaded) do
@@ -138,8 +137,9 @@ local function attempt(files: {[string]: string}, name: string, member: string):
     return ran, result
 end
 
-local function answer(files: {[string]: string}, name: string, member: string): any
-    local ok, value = attempt(files, name, member)
+--- Runs `member` of `name` in a project, and answers what it did.
+local function answer(files: {[string]: string}, name: string, member: string, argument: any?): any
+    local ok, value = attempt(files, name, member, argument)
     testAssert(ok, tostring(value))
 
     return value
@@ -662,7 +662,7 @@ function M.aCycleCopiesAFunctionAtTheTopLevel(): nil
     clean(files(LEFT, COPY), "left")
     -- Whichever end is loaded first, the copy calls the function.
     testAssert.eq(answer(files(LEFT, COPY), "left", "total"), 5)
-    testAssert.eq(answer(files(LEFT, COPY), "right", "twice"), 5)
+    testAssert.eq(answer(files(LEFT, COPY), "right", "twice", 2), 5)
 
     -- A call is not a copy: it runs while the other module may be half way.
     reported(
@@ -676,7 +676,7 @@ function M.aCycleCopiesAFunctionAtTheTopLevel(): nil
     )
     -- A function held in a constant is stored when its statement runs, like any value.
     reported(
-        files("export const one = function(): integer\n    return 1\nend\n", COPY),
+        files("local function single(): integer\n    return 1\nend\n\nexport const one = single\n", COPY),
         "right",
         "NUPP2169",
         "compute it inside a function"
@@ -708,7 +708,7 @@ function M.aCallThroughACopyBeforeItsFunctionExistsIsRefusedByName(): nil
 
     clean(files, "right")
     -- From `right`, `left` has finished before `right`'s own code runs.
-    testAssert.eq(answer(files, "right", "twice"), 5)
+    testAssert.eq(answer(files, "right", "twice", 2), 5)
     -- From `left`, `right` runs while `left` has only started.
     local ok, why = attempt(files, "left", "total")
     testAssert.eq(ok, false)
