@@ -9,6 +9,7 @@ import nupp.suspension
 import nupp.internal.loading
 import io.internal.path
 import nupp.io.internal.bytes
+import io.internal.files.contracts
 
 const _LOADS_MEMORY = "@requires-dynamically nupp.runtime.browser.memory"
 const _LOADS_SPAN = "@requires-dynamically nupp.mem.span"
@@ -20,7 +21,6 @@ local appPaths = require("io.internal.files.path")
 local privateIo = require("nupp.io")
 local scalarAdapters = scalars
 local memory = loading.image("nupp.runtime.browser.memory") as any
-const {type Entries} = require("io.internal.files.contracts")
 
 local pending: integer = 0
 local READ_SIZE: integer = 65536
@@ -220,7 +220,7 @@ export function rename(from: any, to: any): (boolean, string?)
     return false, unavailable("rename")
 end
 
-export function list(pathValue: any): (Entries?, string?)
+export function list(pathValue: any): (contracts.Entries?, string?)
     local value, reason = effect("list", pathValue)
     if value == nil then
         return nil, reason

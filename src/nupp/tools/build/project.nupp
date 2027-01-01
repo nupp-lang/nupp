@@ -29,11 +29,8 @@ import nupp.tools.build.tasks
 import nupp.tools.build.modules
 import nupp.tools.build.platform
 import nupp.tools.build.progress
+import nupp.compiler.project.incremental
 
-const {type Stats} = require("nupp.tools.build.modules")
-const {type Inc} = require("nupp.compiler.project.incremental")
-
-const {type Failure as ProjectFailure, type Graph as ProjectGraph} = require("nupp.tools.build.projectgraph")
 local buildPlatform = platform
 local libraryConfig = libraries
 local materializeObserve = observe
@@ -80,7 +77,7 @@ export type BuildOptions = {
     testBuild: boolean?,
 
     --- How many modules were checked, generated and reused.
-    stats: Stats?,
+    stats: modules.Stats?,
 
     --- When to say what the run is doing and what it cost: "always", "never", or
     --- "auto", which means only when standard error is a terminal. Absent, the answer
@@ -241,7 +238,7 @@ export function retireOutputs(previous: {string}, outputs: {[string]: boolean}, 
     end
 end
 
-local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: ProjectFailure?): nil
+local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: projectgraph.Failure?): nil
     local diagnosticsValue = opts.diagnostics
     if problem ~= nil and diagnosticsValue ~= nil then
         diagnosticsValue[#diagnosticsValue + 1] = problem
@@ -250,14 +247,14 @@ local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem
     end
 end
 
-local buildWorkspace: function(root: string, opts: BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+local buildWorkspace: function(root: string, opts: BuildOptions, graph: projectgraph.Graph<manifest.Config>): integer
 
 local function buildOne(
     root: string?,
     opts: BuildOptions?,
     knownConfig: manifest.Config?,
     workspace: workspaceinterfaces.Context?
-): (integer, workspaceinterfaces.Snapshot?, Inc?)
+): (integer, workspaceinterfaces.Snapshot?, incremental.Inc?)
     root, opts = root or ".", (opts or {}) as BuildOptions
     -- Started before the manifest is read, because a build takes as long as it takes
     -- from where the caller asked for one, and a reader timing it with a wristwatch is
@@ -844,10 +841,10 @@ local function buildOne(
     return 0
 end
 
-buildWorkspace = function(root: string, opts: BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+buildWorkspace = function(root: string, opts: BuildOptions, graph: projectgraph.Graph<manifest.Config>): integer
     local exported: {[string]: workspaceinterfaces.Snapshot} = {}
     local reached: {[string]: workspaceinterfaces.Owners} = {}
-    local producers: {[string]: Inc} = {}
+    local producers: {[string]: incremental.Inc} = {}
     local compiled, reused = 0, 0
     -- Each kind's counts summed over the members, in the order kinds first appear.
     local queryCounts: {any} = {}

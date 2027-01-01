@@ -27,18 +27,10 @@ import nupp.tools.doc.home
 import nupp.tools.cli.report
 import nupp.tools.doc.stdlib
 import nupp.tools.doc.internal
+import nupp.compiler.syntax.docblock
+import nupp.tools.build.manifest
 
 local diagnosticMod = diagnostic
-const {type LexError} = require("nupp.compiler.syntax.lexer")
-const {type Module} = require("nupp.tools.doc.internal.extract")
-const {type Page as Page2} = require("nupp.tools.doc.urls")
-const {type Param} = require("nupp.tools.doc.internal.extract")
-const {type Result} = require("nupp.tools.doc.internal.extract")
-const {type Raise} = require("nupp.compiler.syntax.docblock")
-const {type Member} = require("nupp.tools.doc.internal.extract")
-const {type Links} = require("nupp.tools.doc.urls")
-const {type Config as Config2} = require("nupp.tools.build.manifest")
-const {type Target} = require("nupp.tools.build.manifest")
 
 local diagnostics = require("nupp.compiler.diagnostics")
 local stringsMod = strings
@@ -115,7 +107,7 @@ local type BuiltPage = {
     layout: string?,
     redirects: {string}?,
     markdown: string?,
-    module: Module?,
+    module: internal.extract.Module?,
     overview: string?,
     symbols: {[string]: string}?,
     api: boolean?,
@@ -224,7 +216,7 @@ export function extract(
     path: string?,
     name: string,
     opts: extractMod.Options?
-): extractMod.Module?, {LexError}?, {extractMod.Module}?
+): extractMod.Module?, {lexer.LexError}?, {extractMod.Module}?
     return extractMod.extract(source, path, name, opts)
 end
 
@@ -239,7 +231,7 @@ local function renderMarkdown(
     overview: string?,
     annotationItems: {extractMod.Item}?,
     prefix: string?,
-    links: Links?
+    links: urls.Links?
 ): string
     local text = markdownMod.render(modules, title, all, overview, prefix, links)
     if annotationItems and #annotationItems > 0 then
@@ -405,8 +397,8 @@ local function byKindThenName(left, right)
 end
 
 local function loadModules(root, config, settings, requested)
-    local modules: {Module} = {}
-    local errors: {LexError} = {}
+    local modules: {internal.extract.Module} = {}
+    local errors: {lexer.LexError} = {}
     local namespaceBacked, implied = {}, {}
     for _, path in ipairs(sourceFiles(root, config, settings, requested)) do
         local source, readErr = readFile(path)
@@ -425,7 +417,7 @@ local function loadModules(root, config, settings, requested)
                     implied[extra] = true
                 end
             else
-                for _, err in ipairs(parseErrors as {LexError}) do
+                for _, err in ipairs(parseErrors as {lexer.LexError}) do
                     errors[#errors + 1] = err
                 end
             end
@@ -1285,7 +1277,7 @@ local function loadModules(root, config, settings, requested)
     -- An aliased module the site already shows keeps its one page instead of being
     -- copied onto a second. The declaration then spells its target, which the symbol
     -- index links.
-    local aliasedNamespaces: {Module} = {}
+    local aliasedNamespaces: {internal.extract.Module} = {}
     for _, module in ipairs(modules) do
         local kept = {}
         for _, item in ipairs(module.items) do
@@ -1431,7 +1423,7 @@ end
 --
 -- Every prose field is rewritten rather than only the leading text, because a `@param`
 -- description carries a link as readily as the sentence above it does.
-local function rewriteModuleDocLinks(module: Module, pages: {Page2}, file: string): nil
+local function rewriteModuleDocLinks(module: internal.extract.Module, pages: {urls.Page}, file: string): nil
     local pageValue: Page2 = {path = ""}
 
     local function rewrite(text: string?): string
@@ -1442,7 +1434,11 @@ local function rewriteModuleDocLinks(module: Module, pages: {Page2}, file: strin
         return rewriteConfiguredPageLinks(text, pageValue, pages, file)
     end
 
-    local function rewriteParts(params: {Param}, returns: {Result}, raises: {Raise}): nil
+    local function rewriteParts(
+        params: {internal.extract.Param},
+        returns: {internal.extract.Result},
+        raises: {docblock.Raise}
+    ): nil
         for _, param in ipairs(params) do
             param.text = rewrite(param.text)
         end
@@ -1465,7 +1461,7 @@ local function rewriteModuleDocLinks(module: Module, pages: {Page2}, file: strin
         end
     end
 
-    local rewriteMembers: (function(members: {Member}?): nil)
+    local rewriteMembers: (function(members: {internal.extract.Member}?): nil)
     rewriteMembers = function(members)
         for _, member in ipairs(members or {}) do
             member.text = rewrite(member.text)
@@ -1942,7 +1938,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
         }
     end
     pages = ordered
-    local linkPages = pages as {Page2}
+    local linkPages = pages as {urls.Page}
     local navPages = pages as {pageMod.Nav}
     for _, candidate in ipairs(pages) do
         if candidate.module then
@@ -1963,7 +1959,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
     local linkIndex = symbolLinkIndex(modules, nil, generatedLinks)
     local searchEntries: {SearchEntry} = {}
     for _, candidate in ipairs(pages) do
-        local linkCandidate = candidate as Page2
+        local linkCandidate = candidate as urls.Page
         local file = routeFile(candidate.path)
         local markdownValue, body, current = candidate.markdown or "", {}, nil
         local items: {pageMod.Entry} = {}
@@ -2247,7 +2243,12 @@ end
 --- whatever it validated, and a docs target is an ordinary build target with the
 --- generator's keys on it. They arrive as those types and are read as the richer ones
 --- declared above, which describe the same tables in the detail this module needs.
-export function build(root: string?, config: Config2, settings: Target?, opts: table?): integer, string?, string?
+export function build(
+    root: string?,
+    config: manifest.Config,
+    settings: manifest.Target?,
+    opts: table?
+): integer, string?, string?
     root = root or "."
     local manifestValue = config as Config
     local pageValue = (settings or {}) as Settings
