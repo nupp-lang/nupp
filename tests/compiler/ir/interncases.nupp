@@ -70,10 +70,7 @@ export function cases(): {Case}
 end
 
 export function sources(): modules.Sources
-    local files = realmodules.capture(ROOT)
-    for name, text in pairs(realmodules.capture("compiler.edit.wordmap")) do
-        files[name] = text
-    end
+    local files = realmodules.captureAll({ROOT, "compiler.edit.wordmap"})
 
     files[CLIENT] = CALLER_BODY
 

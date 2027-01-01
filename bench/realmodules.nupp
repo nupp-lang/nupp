@@ -731,7 +731,9 @@ export function read(path: string): string
     return migrate(text)
 end
 
-export function capture(root: string): modules.Sources
+-- Walk imports once for the entire input set. The resolver parses and
+-- checks each body when it binds the captured sources.
+export function captureAll(roots: {string}): modules.Sources
     local files: modules.Sources = {}
 
     local function visit(path: string): nil
@@ -740,14 +742,20 @@ export function capture(root: string): modules.Sources
         end
         local text = read(path)
         files[path] = text
-        for _, item in ipairs(source.parseModule(text).imports) do
+        for _, item in ipairs(source.dependencies(text)) do
             visit(item.path)
         end
     end
 
-    visit(root)
+    for _, root in ipairs(roots) do
+        visit(root)
+    end
 
     return files
+end
+
+export function capture(root: string): modules.Sources
+    return captureAll({root})
 end
 
 -- Both the portable evaluator and the signed probes use this caller.
@@ -784,12 +792,7 @@ export function width(code: i64): i64
 end]]
 
 export function decoderSources(): modules.Sources
-    local sources: modules.Sources = {}
-    for _, root in ipairs({"compiler.edit.quoted", "compiler.edit.utf8scan"}) do
-        for path, text in pairs(capture(root)) do
-            sources[path] = text
-        end
-    end
+    local sources = captureAll({"compiler.edit.quoted", "compiler.edit.utf8scan"})
     sources.byteparameters = link.read("bench/first-edit/edition/byteparameters.nupp")
     sources.decoderbuffers = link.read("bench/first-edit/edition/decoderbuffers.nupp")
 

@@ -74,11 +74,8 @@ end
 
 local function run(target: native.Target, base: string, count: integer): nil
     local work = workspace.open(sourcetokencases.ROOT, target, 1)
-    local files = realmodules.capture(sourcetokencases.ROOT)
     local cursor = "compiler.edit.scanrows"
-    for name, body in pairs(realmodules.capture(cursor)) do
-        files[name] = body
-    end
+    local files = realmodules.captureAll({sourcetokencases.ROOT, cursor})
     files[sourcetokencases.ROOT] = "import " .. cursor .. "\n" .. assert(files[sourcetokencases.ROOT]) .. "\n" .. VERIFY
     local start = os.monotonic()
     local revision = assert(workspace.refresh(work, files))

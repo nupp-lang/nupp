@@ -32,10 +32,7 @@ export function lookup(limit: i64): i64
 end]]
 
 export function sources(): modules.Sources
-    local edition = realmodules.capture(FACTORY)
-    for name, text in pairs(realmodules.capture("compiler.edit.wordmap")) do
-        edition[name] = text
-    end
+    local edition = realmodules.captureAll({FACTORY, "compiler.edit.wordmap"})
     edition["compiler.edit.budgetfactory"] = realmodules.read("compiler.edit.budgetfactory")
     edition[ROOT] = PROGRAM
 

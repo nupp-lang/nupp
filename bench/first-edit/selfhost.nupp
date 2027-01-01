@@ -274,11 +274,8 @@ local function build(target: native.Target): nil
     object(path, target, true)
     object(path, target, false)
     releases(path, target)
-    local files = realmodules.capture(branchcases.ROOT)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"
-    for module, text in pairs(realmodules.capture(registercases.ROOT)) do
-        files[module] = text
-    end
+    local files = realmodules.captureAll({branchcases.ROOT, registercases.ROOT})
     files.driver = "import compiler.edit.registerbytes\nimport compiler.edit.armfields\nimport compiler.edit.branchbytes\nimport compiler.edit.branches\nconst encode = branches."
         .. encoder
         .. "\nexport function transfer(d: i64, link: i64): i64 return encode(d, link) end"

@@ -229,8 +229,8 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
     end
 end
 
--- The bootstrap inventory still needs the dependencies of modules
--- whose declarations the replacement cannot yet parse.
+-- Dependency discovery ends at the first token after the imports.
+-- Declaration diagnostics belong to the module parse.
 export function dependencies(text: string): {tokens.Import}
     return tokens.readImports(tokens.cursor(text), {})
 end
