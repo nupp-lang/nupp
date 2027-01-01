@@ -263,9 +263,6 @@ new pinned compiler.
   `compiler.types.generics` keeps `compiler.types.narrowing` from copying `isA`
   early. Break each by moving the shared declarations into a module of their own, or
   by reading through the module where the value is used.
-- **A module named by a keyword.** `compiler/check/init.nupp` loads
-  `nupp.compiler.check.cdef`, and `import` refuses a path segment that is a keyword
-  (NUPP1003). Rename the module, or decide that a path segment may be a keyword.
 - **Loads made for their effect, or only when wanted.** `runtime/provider/corereflection.nupp`
   loads three compiler modules inside functions because a runtime image may not carry
   them. `luaio`, `luaos`, `luacoroutine`, `objecthash` and `guestscope` are loaded

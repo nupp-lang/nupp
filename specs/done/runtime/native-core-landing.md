@@ -125,7 +125,7 @@ those targets is ported as a direct call to the code it reaches.
     `removingACaseAliasKeepsTheLibraryTheTargetStillOwns` is ported to
     `projectnativetest` as a direct call to it.
   - Core-dev carries its static binding check in
-    `src/nupp/compiler/check/cdef.nupp`. Its NUPP2904 case in
+    `src/nupp/compiler/check/foreigndecls.nupp`. Its NUPP2904 case in
     `projectmanifesttest/checkedCdefIdentityUsesTheResolvedLibrary` is
     ported as written.
   - Its watch session changes are ported in
