@@ -180,7 +180,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     elseif g.arrayFields then
                         ins.field = g.arrayFields[ins.owner]
                     end
-                elseif k == flow.LIST or k == flow.CLEAR or k == flow.LENGTH then
+                elseif k == flow.LIST or k == flow.CLEAR or k == flow.POP or k == flow.LENGTH then
                     ins.owner, ins.result = b.numbers[i], op.result
                     if k == flow.LENGTH then
                         -- Byte spans carry the length as a live argument. Arrays use
@@ -407,6 +407,7 @@ export function listing(f: Function): string
             elseif ins.owner > 0 then
                 local name = ins.kind == flow.LIST and "list"
                     or ins.kind == flow.CLEAR and "clear"
+                    or ins.kind == flow.POP and "pop"
                     or ins.kind == flow.LENGTH and "length"
                     or ins.kind == flow.LOAD and "load"
                     or ins.kind == flow.INIT and "init"

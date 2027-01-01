@@ -295,6 +295,10 @@ local function assertion(c: Cursor, key: tokens.Token, actions: {Action}): ({Exp
     return tests, message
 end
 
+export function arrayMethod(kind: string): boolean
+    return kind == "clear" or kind == "push" or kind == "pop"
+end
+
 local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}): Action
     local binding = take(c, "local")
     local scalar = false
@@ -430,8 +434,8 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             reject(c.source, key.at, "expected an array name")
         end
         local method = name(c)
-        if method.text ~= "clear" and method.text ~= "push" then
-            reject(c.source, method.at, "expected array method 'clear' or 'push'")
+        if not arrayMethod(method.text) then
+            reject(c.source, method.at, "expected array method 'clear', 'pop' or 'push'")
         end
         kind, methodAt = method.text, method.at
         expect(c, "(")
@@ -509,6 +513,7 @@ export function sequence(
         local token = c.token
         local kind = token.text
         local decision = kind == "if"
+            and not c.nilResult
             and not booleanResult
             and not c.byteSpan
             and not c.pairResult
@@ -517,7 +522,7 @@ export function sequence(
         if depth == 0
             and (
                 kind == "return"
-                or (c.forwardBytes or c.forwardWords) and kind == "end"
+                or (c.nilResult or c.forwardBytes or c.forwardWords) and kind == "end"
                 or decision and startsDecision(c)
             )
         then
@@ -528,7 +533,10 @@ export function sequence(
         end
         if kind == "return" and depth > 0 then
             advance(c)
-            if c.textSlice and c.token.literal == "" then
+            if c.nilResult then
+                take(c, "nil")
+                actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}}
+            elseif c.textSlice and c.token.literal == "" then
                 advance(c)
                 actions[#actions + 1] = {kind = "emptyText", key = token, fields = {}, args = {}}
             elseif c.structReturn and c.token.text == "{" then
@@ -609,8 +617,7 @@ export function sequence(
                 or a.arrayType ~= nil
                 or a.kind == "alias"
                 or a.kind == "assert"
-                or a.kind == "clear"
-                or a.kind == "push"
+                or arrayMethod(a.kind)
                 or structuredOperand(a.key)
             for _, arg in ipairs(a.args) do
                 structured = structured

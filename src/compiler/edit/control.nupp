@@ -80,6 +80,18 @@ export const SPAN_PREDICATE: integer = -44
 export const TEXT_SLICE: integer = -45
 export const OPTIONAL_TEXT_SLICE: integer = -46
 export const BINARY_BYTES: integer = -47
+export const EMPTY_RECORD: integer = -48
+
+export function recordSignature(layout: tokens.Managed?): integer
+    if not layout then
+        return RECORD_RESULT
+    end
+    return layout.child == 0 and EMPTY_RECORD or MANAGED_RESULT
+end
+
+export function recordProducer(signature: integer?): boolean
+    return signature == RECORD_RESULT or signature == MANAGED_RESULT or signature == EMPTY_RECORD
+end
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -281,64 +293,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local arrayFields = g.arrayFields or {}
     local byteArrays = g.byteArrays or {}
     local immutable = g.immutable or {}
-    for owner, frozen in pairs(immutable) do
-        assert(frozen and byteArrays[owner] and growing[owner] and not paramsByOwner[owner])
-        assert(
-            (owner ~= g.resultOwner or snapshotPair) and arrays[owner] == 0,
-            "bytes cannot escape as a mutable array"
-        )
-    end
     local allocated: integer, total = 0, 0
     local filled: {integer} = {}
     local defined = valuewords.empty()
     local cursor: integer, edge: integer = 0, 0
     local resultOwner = g.resultOwner
-    if g.recordResult or g.recordSize or g.managedResult then
-        graphinputs.recordResult(g, b)
-    end
-    assert(not resultOwner or not mapOwners[resultOwner])
-    local forwarded = false
-    local words = not resultOwner and g.arrayResult == "i64"
-    local shared = false
-    if g.digest then
-        assert(g.byteSpan and not g.byteMask and not g.waits and not g.span)
-        assert(b.arity == 2 and #b.blocks == 1 and #b.operations == 2 and #b.types == 2)
-        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.DIGEST)
-        assert(g.arrayResult == "bytes" and not resultOwner and not g.aliasResult)
-        assert(not g.optionalResult and not g.pairResult and not g.boolResult)
-        assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])
-    else
-        assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair or words)
-    end
-    if words then
-        assert(b.arity == 2 and paramsByOwner[1] == 1 and (#arrays == 1 or #arrays == 2 and paramsByOwner[2] == 2))
-        assert(not g.byteSpan and not g.span and not g.recordWidths and (g.byteMask or 0) == 0 and boolMask == 0)
-        assert(not g.pairResult and not g.optionalResult and not g.boolResult and not g.waits)
-    end
-    if g.textSlice then
-        assert(g.byteSpan and not g.digest and g.arrayResult == "bytes" and resultOwner == 2)
-        assert(not g.pairResult and not g.byteMask and not g.aliasResult and #arrays == 2)
-        assert(b.arity >= 2 and b.arity <= 4 and paramsByOwner[1] == 1)
-    end
-    if resultOwner then
-        assert(g.arrayResult == "u8" or g.arrayResult == "i64" or g.arrayResult == "bytes")
-        if g.arrayResult == "bytes" then
-            if not snapshotPair then
-                if g.byteSpan then
-                    assert((g.textSlice or b.arity == 3) and not g.byteMask and paramsByOwner[1] == 1)
-                elseif b.arity == 2 then
-                    assert(not next(paramsByOwner) and not g.byteMask, "expected two scalar inputs to a bytes result")
-                else
-                    assert(b.arity == 1)
-                end
-                assert(not g.span and not g.boolResult and not g.recordWidths)
-                assert(boolMask == 0 and not immutable[resultOwner])
-            end
-        end
-        assert(not g.waits and (snapshotPair or g.textSlice or not g.pairResult and not g.optionalResult))
-        assert(not paramsByOwner[resultOwner] and growing[resultOwner] and arrays[resultOwner] == 0)
-        assert((byteArrays[resultOwner] == true) == (g.arrayResult ~= "i64"))
-    end
+    local words = graphinputs.results(g, b, mapOwners, snapshotPair, g.waits ~= nil)
+    local forwarded, shared = false, false
     -- Even an empty result goes through the guarded cleanup call.
     -- Comparisons use transient machine flags. Only normalized input
     -- parameters and typed loads may be stored or passed as booleans.
@@ -443,6 +404,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 or k == flow.LOAD
                 or k == flow.LENGTH
                 or k == flow.CLEAR
+                or k == flow.POP
                 or k == flow.BOUNDS
             then
                 local owner = b.numbers[cursor]
@@ -474,6 +436,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     else
                         assert(k == flow.LOAD or k == flow.ARGARRAY or k == flow.BOUNDS)
                     end
+                elseif k == flow.POP then
+                    assert(not byteArrays[owner] and op.x == -1 and op.y == -1)
                 elseif k == flow.LENGTH then
                     assert(op.x == -1 and op.y == -1)
                 end
@@ -712,8 +676,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local bytes = byteArrays[owner] == true
                 local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, packed)
                 if owned[owner] then
-                    assert(k == flow.RESULT_CALL and op.x ~= -1 and not bytes and not immutable[owner])
-                    signature = RECORD_RESULT
+                    assert(k == flow.RESULT_CALL and not bytes and not immutable[owner])
+                    signature = op.x == -1 and EMPTY_RECORD or RECORD_RESULT
                 elseif flow.wordProducer(k) then
                     assert(not packed and not bytes and not immutable[owner])
                     if k == flow.WORD_PRODUCER then

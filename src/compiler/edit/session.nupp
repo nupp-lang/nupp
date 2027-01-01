@@ -34,6 +34,7 @@ export type Entry = {
     recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
+    nilResult: boolean?,
     digest: boolean?,
     managedRecord: boolean?,
     recordResult: string?,
@@ -204,6 +205,8 @@ local function identity(
         parts[#parts + 1] = d.optionalResult and "optional-slice-v1" or "text-slice-v1"
     elseif d.textResult then
         parts[#parts + 1] = d.optionalResult and "optional-utf8-v1" or "static-utf8-v1"
+    elseif d.nilResult then
+        parts[#parts + 1] = "nil-v1"
     elseif d.optionalResult then
         parts[#parts + 1] = "optional-i64-v1"
     end
@@ -444,7 +447,7 @@ end
 -- Scalar forwarding has no nominal argument information. Even a
 -- single-field struct cannot accept a caller passing a bare integer.
 local function checkArrayCall(index: Index, text: string, target: tokens.Token): nil
-    if index.known[target.text] == control.RECORD_RESULT or index.known[target.text] == control.MANAGED_RESULT then
+    if control.recordProducer(index.known[target.text]) then
         tokens.reject(text, target.at, "owned records require an inferred local binding")
     elseif index.arrayResults[target.text] then
         tokens.reject(text, target.at, "calls returning owned arrays are unsupported")
@@ -534,7 +537,10 @@ local function compileBodies(
         nextBase += estimate and extent(estimate.code) or macho.SLOT
         if reuse
             and (
-                index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult or d.pairResult)
+                index.nonIntegerResults[
+                    d.name
+                ] ~= (d.boolResult or d.nilResult or d.optionalResult or d.textResult or d.pairResult)
+                or revision.entries[i].nilResult ~= d.nilResult
                 or revision.entries[i].optionalResult ~= d.optionalResult
                 or revision.entries[i].digest ~= d.digest
                 or revision.entries[i].arrayResult ~= d.arrayResult
@@ -567,7 +573,12 @@ local function compileBodies(
                 and action.kind ~= "forwardWords"
                 and not calleffects.callsBytesPair(action, known)
             then
-                if known[called.text] == control.RECORD_CALL
+                local slot = index.byName[called.text]
+                if slot and revision.entries[slot].nilResult and action.kind ~= "call" then
+                    tokens.reject(d.source, called.at, "cannot use a nil result as a value")
+                end
+                if slot and revision.entries[slot].nilResult
+                    or known[called.text] == control.RECORD_CALL
                     or known[called.text] == control.WIDE_RECORD_CALL
                     or action.region
                     or action.unpack
@@ -601,7 +612,7 @@ local function compileBodies(
             if d.structInputs or d.textInput or d.byteSpan or d.recordWidths or d.wordMapMask then
                 index.aggregates[d.name] = true
             end
-            if d.boolResult or d.optionalResult or d.textResult or d.pairResult then
+            if d.boolResult or d.nilResult or d.optionalResult or d.textResult or d.pairResult then
                 index.nonIntegerResults[d.name] = true
             end
         end
@@ -704,6 +715,7 @@ local function compileBodies(
             recordFlags = d.recordFlags,
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
+            nilResult = d.nilResult,
             arrayResult = d.arrayResult,
             digest = d.digest,
             managedRecord = d.managedResult ~= nil or nil,
