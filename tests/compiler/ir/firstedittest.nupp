@@ -1316,6 +1316,7 @@ M.boundedIdentities = moduleedits.boundedIdentities
 M.constantBindings = moduleedits.constantBindings
 M.declaredSignature = moduleedits.declaredSignature
 M.moduleReuse = moduleedits.reuseAndEviction
+M.changedImportValues = moduleedits.changedValues
 M.transactionalRebinding = moduleedits.transactionalRebinding
 M.editEquivalence = localedits.editEquivalence
 M.selectionBatches = localedits.selectionBatches
