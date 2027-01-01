@@ -99,6 +99,16 @@ so a function added later declares its edition 2 behavior with it.
 `regex` counts from 1 in both editions until the
 [text matching spec](../standard-library/nupp-text-patterns.md#tasks)'s
 `text-edition-offsets` adds its edition 2 bindings.
+
+`string.byte` keeps its results in edition 2 and only its positions move: it
+takes a range, gives one result for each byte, and gives none past the end,
+which code that scans to the end of a string tests for. The read that takes
+one position from 0, always gives an integer and stops the program out of
+range is a function of its own, `byteat`, on strings and spans alike, with
+`u32le` and `u32be` beside it. It counts from 0 in both editions, so it has
+no edition 2 binding. `string.byte` is not made to mean `byteat`, since a
+scan that relied on the missing result would then stop the program where it
+used to finish.
 Storing arrays from 0 belongs to the new core, under the
 [portable typed IR](../../design/planning/rewrite-core/typed-bytecode.md)
 contract, not to this spec.
