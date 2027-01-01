@@ -1,6 +1,6 @@
 -- The full-capture baseline: a supervised game captured once a frame.
 return Manifest(
-    edition = 1,
+    edition = 2,
     include = {"src"},
     build = {
         default = "baseline",
