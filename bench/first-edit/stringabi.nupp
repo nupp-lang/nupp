@@ -4,7 +4,7 @@ import bench.realmodules
 import compiler.edit.arithmetic
 import compiler.edit.binary
 import compiler.edit.bitwise
-import compiler.edit.escapes
+import bench.escapes
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.modules
@@ -196,11 +196,11 @@ local function stringRow(value: string?): string
 end
 
 local function staticResults(target: native.Target): nil
-    local root = "compiler.edit.escapes"
+    local root = "escapes"
     local entry = root .. ".simple"
     local path = ".nupp/escape_text_" .. target
     local work = workspace.open(root, target, 1)
-    local revision = assert(workspace.refresh(work, realmodules.capture(root)))
+    local revision = assert(workspace.refresh(work, {escapes = realmodules.migrate(link.read("bench/escapes.nupp"))}))
     local values: {string} = {"a", "b", "f", "n", "r", "t", "v", "\\", "\"", "'", "unknown", ""}
     for i = 1, #values, 2 do
         local probes: {macho.Probe} = {}

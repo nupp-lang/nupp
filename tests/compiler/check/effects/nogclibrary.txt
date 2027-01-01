@@ -12,7 +12,6 @@ compiler.edit.branches x64Short
 compiler.edit.branches x64Transfer
 compiler.edit.control scalarPair
 compiler.edit.encoding minimum
-compiler.edit.escapes simple
 compiler.edit.infix binaryOperator
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
@@ -26,6 +25,7 @@ compiler.edit.literals escapedCode
 compiler.edit.literals hex
 compiler.edit.literals hexByte
 compiler.edit.literals integer
+compiler.edit.literals readEscape
 compiler.edit.literals skipSpace
 compiler.edit.literals unicode
 compiler.edit.live position

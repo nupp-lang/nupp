@@ -163,10 +163,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     end
     if g.byteSpan then
         -- The span occupies two words. A mutable byte destination uses
-        -- the third word instead of an extra scalar.
+        -- the third word, leaving the fourth for an optional scalar.
         assert(b.arity >= 2 and paramsByOwner[1] == 1 and not g.span)
         if mixed then
-            assert(b.arity == 3 and paramsByOwner[2] == 3 and byteArrays[2] and not g.waits)
+            assert((b.arity == 3 or b.arity == 4) and paramsByOwner[2] == 3 and byteArrays[2] and not g.waits)
         end
     end
     if g.span then
@@ -785,10 +785,13 @@ export function evaluatePairInto(
     input: {integer},
     output: {integer},
     leaf: function(string, integer): integer,
-    helpers: {[string]: Graph}?
+    helpers: {[string]: Graph}?,
+    start: integer?
 ): (integer?, integer, integer)
     assert(g.pairResult and hasSpanDestination(g), "expected a span and destination pair signature")
-    local value, site, present, second = interpret(g, 0, 0, leaf, {input, output}, helpers)
+    local arity = g.body.arity
+    assert((arity == 3 or arity == 4) and (start ~= nil) == (arity == 4), "wrong destination start arity")
+    local value, site, present, second = interpret(g, 0, 0, leaf, {input, output}, helpers, nil, start)
 
     return present and value or nil, second, site
 end

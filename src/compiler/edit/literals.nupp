@@ -284,3 +284,69 @@ export function escapedCode(text: string, at: integer): (integer?, integer)
 
     return byte, nextAt
 end
+
+local function simpleByte(byte: integer): integer
+    local decoded: integer = -1
+    if byte == 97 then
+        decoded = 7 -- a
+    elseif byte == 98 then
+        decoded = 8 -- b
+    elseif byte == 102 then
+        decoded = 12 -- f
+    elseif byte == 110 then
+        decoded = 10 -- n
+    elseif byte == 114 then
+        decoded = 13 -- r
+    elseif byte == 116 then
+        decoded = 9 -- t
+    elseif byte == 118 then
+        decoded = 11 -- v
+    elseif byte == 92 then
+        decoded = 92 -- backslash
+    elseif byte == 34 then
+        decoded = 34 -- double quote
+    elseif byte == 39 then
+        decoded = 39 -- apostrophe
+    end
+
+    return decoded
+end
+
+-- The offset points to the escape marker. Unicode escapes return a scalar,
+-- while z returns -1 to consume input without appending any bytes.
+export function readEscape(text: string, at: integer): (integer?, integer)
+    if at < 0 then
+        return nil, at
+    end
+    if at >= #text then
+        return nil, at
+    end
+    local marker = assert(text:byte(at + 1))
+    local nextAt = at + 1
+    local simple = simpleByte(marker)
+    if simple >= 0 then
+        return simple, nextAt
+    end
+
+    local opposite: integer = 0
+    if marker == 13 then
+        opposite = 10
+    elseif marker == 10 then
+        opposite = 13
+    end
+    if opposite ~= 0 then
+        if nextAt < #text then
+            if assert(text:byte(nextAt + 1)) == opposite then
+                nextAt += 1
+            end
+        end
+        return 10, nextAt
+    end
+
+    local code, after = escapedCode(text, at)
+    if code == nil then
+        return nil, after
+    end
+
+    return code, after
+end

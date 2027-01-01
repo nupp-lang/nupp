@@ -592,7 +592,7 @@ also runs natively with a borrowed UTF-8 string and an
 [optional integer result](unified-backend.md#optional-integer-results).
 The [integer literal parser](unified-backend.md#integer-literal-parser),
 [UTF-8 scanner](unified-backend.md#utf-8-scanner) and
-[simple escape decoder](unified-backend.md#static-string-results)
+[static escape fixture](unified-backend.md#static-string-results)
 run on both targets. The [hash-consing helpers](unified-backend.md#borrowed-records-and-wider-scalar-arguments)
 exercise an aliased record update and a three-argument key. The seed
 still drives compilation and linking. The [byte scans](unified-backend.md#byte-offsets-and-limits)
@@ -617,7 +617,12 @@ now unpacks that pair and appends the bytes to a
   A [decoder](unified-backend.md#decoding-into-a-byte-array) can
   grow a separate destination without invalidating input bounds.
   The [offset reader](unified-backend.md#calling-an-offset-reader)
-  supports whitespace skips and decimal byte escapes.
+  supports whitespace skips and decimal byte escapes. The lexer uses
+  the [quoted literal scanner](unified-backend.md#scanning-a-quoted-literal)
+  for escaped literals. Its 15-function dependency closure compiles
+  on both targets after the capture harness translates byte storage.
+  The seed still assembles the string and maps invalid UTF-8 back to
+  the source.
   Publish an owned string after validation succeeds. Use these
   operations to compile the complete string literal decoder, the
   hash-consing index and the binary writer.
