@@ -1424,7 +1424,7 @@ end
 -- Every prose field is rewritten rather than only the leading text, because a `@param`
 -- description carries a link as readily as the sentence above it does.
 local function rewriteModuleDocLinks(module: internal.extract.Module, pages: {urls.Page}, file: string): nil
-    local pageValue: Page2 = {path = ""}
+    local pageValue: urls.Page = {path = ""}
 
     local function rewrite(text: string?): string
         if not text or text == "" then
@@ -1946,7 +1946,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
         end
     end
 
-    local generatedLinks: Links = {}
+    local generatedLinks: urls.Links = {}
     for _, candidate in ipairs(pages) do
         for name, anchor in pairs(candidate.symbols or {}) do
             generatedLinks[name] = routeFile(candidate.path) .. "#" .. anchor
