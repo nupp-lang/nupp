@@ -89,7 +89,7 @@ end
 function M.columnPointers(element, instance, base)
     local columns = {}
     for ordinal, segment in ipairs(instance.segments) do
-        columns[ordinal] = foreign.cast(segment.field.pointerType, base + segment.offset)
+        columns[ordinal] = foreign.cast(segment.field._pointerType, base + segment.offset)
     end
 
     return columns
