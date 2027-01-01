@@ -2701,7 +2701,24 @@ offset of the literal data. The readers check source limits separately
 from payload limits. The final empty literal can point one word past
 the array because no read follows. The signed driver walks every token
 of the lexer source and reads a shared literal by its reference.
-The declaration parser and development driver still run on the seed.
+
+The same reader module unpacks a literal directly from the original
+word array into one owned byte buffer. The stage-zero arena packs that
+buffer once per reference and shares the immutable result across
+equivalent tokens. The [signed literal probe](../../../../bench/first-edit/literaldecode.nupp)
+checks every resulting byte, including empty literals, NUL, UTF-8 and
+full or partial final words. The decoder occupies 444 bytes on ARM64
+and 473 on x64. Cold reader-module refreshes on the M5 Pro took 36.96 ms
+and 33.34 ms, respectively.
+
+In the stage-zero path, importing already-scanned token rows took
+4.07 ms before the change and 4.00 ms afterward for `lexeme.nupp`,
+which contains no quoted literals. The corresponding medians were
+17.09 and 16.68 ms for `tokens.nupp` (78 uses, 40 distinct references)
+and 22.38 and 21.06 ms for `infix.nupp` (134 uses, 67 references).
+Each run measured eleven batches of twelve arena imports, excluding
+scanning. The declaration parser and development driver still run
+on the seed.
 
 ### Locating the executable entry
 
