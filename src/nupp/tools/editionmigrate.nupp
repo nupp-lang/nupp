@@ -375,9 +375,7 @@ local function untyped(t: any): boolean
 end
 
 --- The operators that refuse nil on either side.
-const ORDERING: {
-    [string]: boolean
-} = {["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
+const ORDERING: {[string]: boolean} = {["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
 
 --- The text a key of an array is written as once the array counts from 0:
 --- what `lessOne` writes, and otherwise the key less one, for a number the
@@ -1160,7 +1158,9 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                 local key = node.expr
                 local countable = numeric(key.inferredType) and not untyped(key.inferredType)
                 if countable and onlyShifted(key) then
-                    local arithmetic = key.kind == "binop" and key.op ~= nil and ARITHMETIC[key.op.kind as string] == true
+                    local arithmetic = key.kind == "binop"
+                        and key.op ~= nil
+                        and ARITHMETIC[key.op.kind as string] == true
                     local was = asCounted(key)
                     p.replace(key, arithmetic and was .. " - 1" or "(" .. was .. ") - 1")
                     p.rewrote(node, "position")
@@ -1274,7 +1274,8 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
             -- A position `find` reported may be nil, which arithmetic and an
             -- ordering refuse in either edition and anything else passes on.
             local operator = parent ~= nil and parent.kind == "binop" and parent.op and parent.op.kind or nil
-            local computes = operator ~= nil and (ARITHMETIC[operator as string] == true or ORDERING[operator as string] == true)
+            local computes = operator ~= nil
+                and (ARITHMETIC[operator as string] == true or ORDERING[operator as string] == true)
             if missing[definitionOf(use)] and not computes then
                 p.replace(use, ("(%s and %s + 1)"):format(name, name))
             elseif minus == 1 then

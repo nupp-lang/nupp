@@ -43,12 +43,7 @@ const REASONS: {
 --- Flags through `report` each site of `parsed`, checked as edition 1, that edition 2
 --- gives another meaning. `textOf` answers a node's source, and `mark`, when given,
 --- takes each parameter its function writes.
-export function flag(
-    parsed: any,
-    textOf: function(any): string,
-    report: Report,
-    mark: (function(any): nil)?
-): nil
+export function flag(parsed: any, textOf: function(any): string, report: Report, mark: (function(any): nil)?): nil
     local facts = structwrites.read(parsed.root)
     structvalues.each(syntaxview.begin(parsed), parsed.root, function(node: any, use: structvalues.Use): nil
         local source = facts.placeOf(node)
