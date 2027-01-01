@@ -287,11 +287,14 @@ export function sweep(c: state.Checker, root: any): nil
     if not env or not env.loadingCycle or not here then
         return
     end
-    if next(c.imports) == nil and next(c.importedTypes) == nil then
-        return
-    end
     local members = env.loadingCycle(env, here)
     if not members then
+        return
+    end
+    -- What compiles this module alone reads this: such a module publishes the
+    -- functions it exports before its body runs, as a whole program's does.
+    root.loadingCycleMember = true
+    if next(c.imports) == nil and next(c.importedTypes) == nil then
         return
     end
     local cyclic: {[string]: boolean} = {}

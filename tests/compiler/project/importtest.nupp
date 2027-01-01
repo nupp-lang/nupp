@@ -112,8 +112,10 @@ local function reported(files: {[string]: string}, name: string, code: string, h
 end
 
 --- Runs `member` of `name` in a project.
-local function answer(files: {[string]: string}, name: string, member: string): any
-    local result: any = nil
+-- Whether loading module `name` of `files` and calling its `member` ran, and what it
+-- answered or why it did not.
+local function attempt(files: {[string]: string}, name: string, member: string): (boolean, any)
+    local ran: boolean, result: any = false, nil
     withProject(files, function(dir: string): nil
         local loaded: {string} = {}
         for path in pairs(files) do
@@ -130,11 +132,17 @@ local function answer(files: {[string]: string}, name: string, member: string): 
         for _, module in ipairs(loaded) do
             package.loaded[module] = nil
         end
-        testAssert(ok, tostring(value))
-        result = value
+        ran, result = ok, value
     end)
 
-    return result
+    return ran, result
+end
+
+local function answer(files: {[string]: string}, name: string, member: string): any
+    local ok, value = attempt(files, name, member)
+    testAssert(ok, tostring(value))
+
+    return value
 end
 
 local M = {}
@@ -682,6 +690,31 @@ function M.aCycleCopiesAFunctionAtTheTopLevel(): nil
         "right",
         "NUPP2169",
         "compute it inside a function"
+    )
+end
+
+function M.aCallThroughACopyBeforeItsFunctionExistsIsRefusedByName(): nil
+    -- The copy is there from the start, and the function behind it once its statement
+    -- has run. Top-level code that reaches it sooner, through a function of its own, is
+    -- told which function and module, where it once called nil.
+    local files = {
+        [
+            "src/left.nupp"
+        ] = "import right\n\nexport function one(): integer\n    return 1\nend\n\nexport function total(): integer\n    return right.twice(2)\nend\n",
+        [
+            "src/right.nupp"
+        ] = "import left\n\nconst one = left.one\n\nlocal function now(): integer\n    return one()\nend\n\nconst made = now()\n\nexport function twice(n: integer): integer\n    return n * 2 + made\nend\n"
+    }
+
+    clean(files, "right")
+    -- From `right`, `left` has finished before `right`'s own code runs.
+    testAssert.eq(answer(files, "right", "twice"), 5)
+    -- From `left`, `right` runs while `left` has only started.
+    local ok, why = attempt(files, "left", "total")
+    testAssert.eq(ok, false)
+    testAssert(
+        tostring(why):find("left.one was called before left finished starting", 1, true) ~= nil,
+        tostring(why)
     )
 end
 
