@@ -1657,7 +1657,7 @@ and returns that ID. The second result carries the remaining budget.
 A negative budget means exhaustion, even if the ID is zero. Exhaustion
 leaves the bucket and entry count unchanged. The signed probes cover a
 key equal to a stored ID, exact and insufficient budgets, and growth
-when the new pair no longer fits.
+when the new pair exceeds the allocation.
 
 ### Lexer offsets and larger functions
 
