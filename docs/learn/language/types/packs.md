@@ -84,11 +84,46 @@ local protected: function<A..., R...>(
 ): ((true, R...) | (false, any))
 ```
 
-Destructuring assigns a shared correlation to the bindings. Testing the first
-result for truthiness or literal equality narrows every sibling to the same
-arm. Copying the discriminator keeps the correlation, and assigning to a
+Destructuring assigns a shared correlation to the bindings. Testing any result
+whose type differs between the arms, for truthiness or literal equality,
+narrows every sibling to the same arm. Copying the discriminator keeps the correlation, and assigning to a
 correlated binding invalidates that binding's link. See
 [narrowing.md](narrowing.md#narrowing-tests) for the tests that select an arm.
+
+### A trailing error
+
+A result list whose last type is `E?`, where `E` is an
+[`Error`](interfaces.md#field-defaults), is a correlated union without being
+written as one. `T, E?` means `(T, nil) | (nil, E)`, and with several values
+each arm is complete: `string, integer, ParseError?` is
+`(string, integer, nil) | (nil, nil, ParseError)`.
+
+```nupp
+local record ParseError is Error
+    at: integer
+end
+
+local function parse(text: string): integer, ParseError?
+    if text == "" then
+        return nil, ParseError(at = 0)
+    end
+
+    return #text
+end
+
+local size, err = parse("abc")
+if err then
+    print(err.at)
+else
+    print(size * 2)
+end
+```
+
+Test the error, since that works for every success type: a `false` or a `nil`
+that a function returns on purpose is a success, and only the error slot tells
+it from a failure. A result list where a value and an error can both be
+present writes its pack union out. `T?, string?` is two independent results,
+because a string is no `Error`.
 
 ## Pack compatibility
 

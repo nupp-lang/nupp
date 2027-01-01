@@ -31,6 +31,68 @@ export type Scope = {
     generics: {[string]: string}
 }
 
+export function sameRecordProducers(a: Scope, b: Scope): boolean
+    for name, layout in pairs(a.recordProducers) do
+        local other = b.recordProducers[name]
+        if not other
+            or other.key ~= layout.key
+            or other.width ~= layout.width
+            or (other.managed == nil) ~= (layout.managed == nil)
+        then
+            return false
+        end
+    end
+    for name in pairs(b.recordProducers) do
+        if not a.recordProducers[name] then
+            return false
+        end
+    end
+
+    return true
+end
+
+export function scope(): Scope
+    return {
+        strings = {},
+        types = {},
+        maps = {},
+        constants = {},
+        functions = {},
+        arrayProducers = {},
+        recordProducers = {},
+        generics = {}
+    }
+end
+
+-- Module aliases qualify source names. Producers have already been
+-- resolved to package identities before another module imports them.
+export function include(names: Scope, api: Scope, prefix: string): nil
+    for name, value in pairs(api.strings) do
+        names.strings[prefix .. name] = value
+    end
+    for name, values in pairs(api.maps) do
+        names.maps[prefix .. name] = values
+    end
+    for name, ref in pairs(api.types) do
+        names.types[prefix .. name] = ref
+    end
+    for name, value in pairs(api.constants) do
+        names.constants[prefix .. name] = value
+    end
+    for name, fn in pairs(api.functions) do
+        names.functions[prefix .. name] = fn
+    end
+    for fn, result in pairs(api.arrayProducers) do
+        names.arrayProducers[fn] = result
+    end
+    for fn, result in pairs(api.recordProducers) do
+        names.recordProducers[fn] = result
+    end
+    for name, fn in pairs(api.generics) do
+        names.generics[prefix .. name] = fn
+    end
+end
+
 local function constantValue(text: string, t: tokens.Token, names: Scope): string?
     if digitspan.decimal(t.text, 0) >= 0 then
         return exact.decimal(text, t)

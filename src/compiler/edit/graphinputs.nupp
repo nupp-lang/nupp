@@ -10,6 +10,10 @@ import compiler.edit.source
 import compiler.edit.tokens
 
 export type Inputs = {
+    immutable: {[integer]: boolean}?,
+    digest: boolean?,
+    textSlice: boolean?,
+    growing: {[integer]: boolean}?,
     managedResult: tokens.Managed?,
     ownedManaged: {[integer]: tokens.Managed}?,
     recordResult: string?,
@@ -44,6 +48,10 @@ export type Inputs = {
 }
 
 local function managedWidth(m: tokens.Managed, width: integer): integer
+    if m.child == 0 then
+        assert(m.key == "" and m.flags == 0 and m.maps == 0 and m.arrays == (1 << width) - 1)
+        return width * (1 + arrayabi.WORDS)
+    end
     assert(m.child >= 1 and m.child <= width and m.key ~= "")
     local child = 1 << (m.child - 1)
     assert(m.arrays ~= 0 and m.maps & m.arrays == m.maps)
@@ -82,7 +90,11 @@ export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[in
             local owner = b.numbers[i]
             local layout = managed[owner]
             if op.kind == flow.MANAGED_CALL then
-                assert(layout and not managed[op.x] and keys[op.x] == layout.key and producers[op.x])
+                assert(
+                    layout and layout.child > 0 and not managed[op.x] and keys[op.x] == layout.key and producers[op.x]
+                )
+            elseif keys[owner] and op.x == -1 then
+                assert(layout and layout.child == 0)
             else
                 assert(not layout)
             end
@@ -115,7 +127,7 @@ end
 
 -- A flat constructor evaluates its fields before allocating the payload.
 -- A single straight-line suffix initializes all words in layout order.
-export function recordResult(g: Inputs, b: rows.Body): nil
+local function recordResult(g: Inputs, b: rows.Body): nil
     local key, width = assert(g.recordResult), assert(g.recordSize)
     assert(#key > 0 and math.type(width) == "integer" and width >= 1 and width <= flow.MAX_FIELDS)
     assert(#b.blocks == 1)
@@ -123,8 +135,12 @@ export function recordResult(g: Inputs, b: rows.Body): nil
     local total = width
     if managed then
         total = managedWidth(managed, width)
-        assert(b.arity == 2 and g.boolMask == 2 and b.types[1] == ir.RECORD and b.types[2] == ir.BOOL)
-        assert(assert(g.recordKeys)[1] == managed.key and not g.recordArrays and not g.recordLinks)
+        if managed.child == 0 then
+            assert(b.arity == 0 and not g.boolMask and not g.recordWidths)
+        else
+            assert(b.arity == 2 and g.boolMask == 2 and b.types[1] == ir.RECORD and b.types[2] == ir.BOOL)
+            assert(assert(g.recordKeys)[1] == managed.key and not g.recordArrays and not g.recordLinks)
+        end
     else
         assert(b.arity == 1 and b.types[1] == ir.I64 and not g.recordWidths)
     end
@@ -152,6 +168,77 @@ export function recordResult(g: Inputs, b: rows.Body): nil
         assert(b.operations[i].kind == flow.PUSH and b.numbers[i] == 1, "expected a record field initializer")
     end
     assert(b.operations[last - 1].kind == flow.LENGTH and b.operations[last].kind == ir.RETURN)
+end
+
+-- Validate result descriptors and keep borrowed inputs out of owned
+-- results. Return whether an array is forwarded by a word helper.
+export function results(
+    g: Inputs,
+    b: rows.Body,
+    mapOwners: {[integer]: boolean},
+    snapshotPair: boolean,
+    suspended: boolean
+): boolean
+    local arrays = g.arrays or {}
+    local boolMask = g.boolMask or 0
+    local resultOwner = g.resultOwner
+    local paramsByOwner = g.arrayParams or {}
+    local growing = g.growing or {}
+    local byteArrays = g.byteArrays or {}
+    local immutable = g.immutable or {}
+    for owner, frozen in pairs(immutable) do
+        assert(frozen and byteArrays[owner] and growing[owner] and not paramsByOwner[owner])
+        assert(
+            (owner ~= g.resultOwner or snapshotPair) and arrays[owner] == 0,
+            "bytes cannot escape as a mutable array"
+        )
+    end
+    if g.recordResult or g.recordSize or g.managedResult then
+        recordResult(g, b)
+    end
+    assert(not resultOwner or not mapOwners[resultOwner])
+    local words = not resultOwner and g.arrayResult == "i64"
+    if g.digest then
+        assert(g.byteSpan and not g.byteMask and not suspended and not g.span)
+        assert(b.arity == 2 and #b.blocks == 1 and #b.operations == 2 and #b.types == 2)
+        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.DIGEST)
+        assert(g.arrayResult == "bytes" and not resultOwner and not g.aliasResult)
+        assert(not g.optionalResult and not g.pairResult and not g.boolResult)
+        assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])
+    else
+        assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair or words)
+    end
+    if words then
+        assert(b.arity == 2 and paramsByOwner[1] == 1 and (#arrays == 1 or #arrays == 2 and paramsByOwner[2] == 2))
+        assert(not g.byteSpan and not g.span and not g.recordWidths and (g.byteMask or 0) == 0 and boolMask == 0)
+        assert(not g.pairResult and not g.optionalResult and not g.boolResult and not suspended)
+    end
+    if g.textSlice then
+        assert(g.byteSpan and not g.digest and g.arrayResult == "bytes" and resultOwner == 2)
+        assert(not g.pairResult and not g.byteMask and not g.aliasResult and #arrays == 2)
+        assert(b.arity >= 2 and b.arity <= 4 and paramsByOwner[1] == 1)
+    end
+    if resultOwner then
+        assert(g.arrayResult == "u8" or g.arrayResult == "i64" or g.arrayResult == "bytes")
+        if g.arrayResult == "bytes" then
+            if not snapshotPair then
+                if g.byteSpan then
+                    assert((g.textSlice or b.arity == 3) and not g.byteMask and paramsByOwner[1] == 1)
+                elseif b.arity == 2 then
+                    assert(not next(paramsByOwner) and not g.byteMask, "expected two scalar inputs to a bytes result")
+                else
+                    assert(b.arity == 1)
+                end
+                assert(not g.span and not g.boolResult and not g.recordWidths)
+                assert(boolMask == 0 and not immutable[resultOwner])
+            end
+        end
+        assert(not suspended and (snapshotPair or g.textSlice or not g.pairResult and not g.optionalResult))
+        assert(not paramsByOwner[resultOwner] and growing[resultOwner] and arrays[resultOwner] == 0)
+        assert((byteArrays[resultOwner] == true) == (g.arrayResult ~= "i64"))
+    end
+
+    return words
 end
 
 -- Low five bits select one of at most 24 payload words. Zero in

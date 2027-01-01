@@ -15,6 +15,7 @@ export type IndexOperand = {
     at: integer
 }
 export type Index = {
+    path: string,
     left: IndexOperand,
     right: IndexOperand?,
     op: string?,
@@ -80,6 +81,7 @@ export type Import = {
     path: string,
     alias: Token
 }
+-- Zero child and an empty key denote a constructor with no borrowed record.
 export type Managed = {
     arrays: integer,
     maps: integer,
@@ -87,6 +89,12 @@ export type Managed = {
     child: integer,
     key: string
 }
+
+export function hiddenFields(layout: Managed): integer
+    local child = layout.child == 0 and 0 or 1 << (layout.child - 1)
+    return layout.arrays | layout.flags | child
+end
+
 export type StructItem = {
     key: Token,
     value: Token
@@ -107,6 +115,7 @@ export type Cursor = {
     booleans: {[string]: boolean}?,
     pairResult: boolean?,
     structReturn: boolean?,
+    nilResult: boolean?,
     forwardBytes: boolean?,
     forwardWords: boolean?,
     localMaps: boolean?,
@@ -315,13 +324,11 @@ local function access(c: Cursor, first: Token): Token
     if not nameguards.start(first.text) then
         return first
     end
-    if take(c, ".") then
-        return member(c, first)
-    end
+    local target = take(c, ".") and member(c, first) or first
     if c.token.text == "[" then
         local bracket = advance(c)
         local left = indexOperand(c)
-        local index: Index = {left = left}
+        local index: Index = {path = target.text, left = left}
         local display = left.text
         if c.token.text == "+" or c.token.text == "-" then
             local op = advance(c)
@@ -331,10 +338,10 @@ local function access(c: Cursor, first: Token): Token
         end
         expect(c, "]")
 
-        return {text = first.text .. "[" .. display .. "]", at = first.at, bracket = bracket.at, index = index}
+        return {text = target.text .. "[" .. display .. "]", at = target.at, bracket = bracket.at, index = index}
     end
 
-    return first
+    return target
 end
 
 export function takeNarrowing(c: Cursor): Token?

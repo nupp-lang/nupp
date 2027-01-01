@@ -37,6 +37,7 @@ export type RecordArgument = {
     link: integer?
 }
 export type RecordField = {
+    borrowed: boolean?,
     array: boolean?,
     map: boolean?,
     flag: boolean?,
@@ -56,6 +57,7 @@ export type Declaration = {
     recordArguments: {[string]: RecordArgument}?,
     byteSpan: boolean?,
     optionalResult: boolean?,
+    nilResult: boolean?,
     arrayResult: string?,
     digest: boolean?,
     aliasResult: boolean?,
@@ -153,8 +155,8 @@ export function requireScalarGraph(d: Declaration): nil
         reject(d.source, d.first, "expected a synchronous scalar graph with i64 results")
     end
     for _, a in ipairs(d.actions) do
-        local arrayAction = (arrayPair or d.recordArrays) and (a.kind == "push" or a.kind == "clear")
-            or d.arrayResult and (a.kind == "list" or a.kind == "push" or a.kind == "clear" or a.kind == "alias")
+        local arrayAction = (arrayPair or d.recordArrays or d.arrayResult) and statements.arrayMethod(a.kind)
+            or d.arrayResult and (a.kind == "list" or a.kind == "alias")
         if (not SCALAR_ACTIONS[a.kind] and not arrayAction) or a.span then
             reject(d.source, a.key.at, "expected a scalar statement in this graph")
         end
@@ -482,7 +484,8 @@ export function parseModule(text: string): Module
         local textResult = not pairResult and not booleanResult and take(c, "string")
         local resultType: tokens.Token? = nil
         local arrayResult: string? = bytesPair and "bytes" or nil
-        if not pairResult and not booleanResult and not textResult and not take(c, "i64") then
+        local nilResult = not pairResult and not booleanResult and not textResult and take(c, "nil")
+        if not pairResult and not booleanResult and not textResult and not nilResult and not take(c, "i64") then
             if c.token.text == "Array" then
                 arrayResult = tokens.arrayType(c) and "u8" or "i64"
             elseif take(c, "bytes") then
@@ -492,6 +495,10 @@ export function parseModule(text: string): Module
             end
         end
         local optionalResult = optionalPair or not pairResult and not booleanResult and take(c, "?")
+        if nilResult and (optionalResult or suspended or generic or textInput or byteSpan or borrowedMap) then
+            reject(text, fn.at, "expected a synchronous nil result")
+        end
+        c.nilResult = nilResult or nil
         if #params == 0 and not arrayResult and not resultType then
             reject(text, fn.at, "nullary functions require an owned Array result")
         end
@@ -587,7 +594,17 @@ export function parseModule(text: string): Module
             if not textInput then
                 structured, complete = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
             end
-            if slice then
+            if nilResult and not complete then
+                local at = c.token.at
+                if take(c, "return") then
+                    take(c, "nil")
+                end
+                if c.token.text ~= "end" then
+                    reject(text, c.token.at, "expected a bare return or nil")
+                end
+                local absent: tokens.Token = {text = "nil", at = at}
+                body[1] = {left = absent, op = "return", right = absent, yes = 0, no = 0, arguments = {}}
+            elseif slice then
                 body[1] = textslice.result(c, params[1])
                 c.textSlice = nil
             elseif not complete and (not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end") then
@@ -606,7 +623,7 @@ export function parseModule(text: string): Module
                 end
             end
         end
-        c.byteSpan, c.pairResult, c.booleans, c.textSlice = nil, nil, nil, nil
+        c.byteSpan, c.pairResult, c.booleans, c.textSlice, c.nilResult = nil, nil, nil, nil, nil
         local maps = borrowedMap ~= nil
         if c.localMaps and not maps then
             for _, action in ipairs(actions) do
@@ -635,7 +652,12 @@ export function parseModule(text: string): Module
             end
         end
         for _, s in ipairs(body) do
-            if s.op == "return" and s.left.text == "nil" and not optionalResult and not resultType then
+            if s.op == "return"
+                and s.left.text == "nil"
+                and not optionalResult
+                and not nilResult
+                and not resultType
+            then
                 reject(text, s.left.at, "nil requires an optional result")
             end
             structured = structured
@@ -690,6 +712,7 @@ export function parseModule(text: string): Module
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured
+            or nilResult
             or booleanGuards
             or arrayPredicate
             or byteSpan ~= nil
@@ -721,6 +744,7 @@ export function parseModule(text: string): Module
             textResult = textResult or nil,
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
+            nilResult = nilResult or nil,
             arrayResult = slice and "bytes" or arrayResult,
             textSlice = slice or nil,
             digest = digest or nil,

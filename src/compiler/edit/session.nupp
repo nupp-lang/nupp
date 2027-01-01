@@ -34,6 +34,7 @@ export type Entry = {
     recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
+    nilResult: boolean?,
     digest: boolean?,
     managedRecord: boolean?,
     recordResult: string?,
@@ -48,6 +49,7 @@ export type Entry = {
     code: string
 }
 local type Origin = {
+    messages: {[integer]: string}?,
     digestAt: integer?,
     forward: string?,
     name: string,
@@ -123,7 +125,10 @@ export function failure(r: Revision, entry: string, site: integer): string
         return tokens.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
     end
     if site > 0 and d.source:sub(at, at + 5) == "assert" then
-        return tokens.diagnostic(d.source, at, "assertion failed in " .. d.name)
+        local messages = d.messages
+        local message = messages and messages[site]
+        local context = message and message .. ": " or ""
+        return tokens.diagnostic(d.source, at, context .. "assertion failed in " .. d.name)
     end
     if site > 0 and d.source:sub(at, at + 1) == "u8" then
         return tokens.diagnostic(d.source, at, "integer out of range for u8 in " .. d.name)
@@ -137,6 +142,23 @@ export function failure(r: Revision, entry: string, site: integer): string
     assert(site > 0 and arithmetic.classify(op) ~= nil)
 
     return tokens.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
+end
+
+-- Failure sites are relative to the function. A relocation can keep
+-- this table and the native code while a previous revision remains live.
+local function assertionMessages(d: source.Declaration): {[integer]: string}?
+    local messages: {[integer]: string}? = nil
+    for _, action in ipairs(d.actions) do
+        local message = action.assertionMessage
+        if message ~= nil then
+            if not messages then
+                messages = {}
+            end
+            messages[action.key.at - d.first + 1] = message
+        end
+    end
+
+    return messages
 end
 
 local function identity(
@@ -183,6 +205,8 @@ local function identity(
         parts[#parts + 1] = d.optionalResult and "optional-slice-v1" or "text-slice-v1"
     elseif d.textResult then
         parts[#parts + 1] = d.optionalResult and "optional-utf8-v1" or "static-utf8-v1"
+    elseif d.nilResult then
+        parts[#parts + 1] = "nil-v1"
     elseif d.optionalResult then
         parts[#parts + 1] = "optional-i64-v1"
     end
@@ -423,7 +447,7 @@ end
 -- Scalar forwarding has no nominal argument information. Even a
 -- single-field struct cannot accept a caller passing a bare integer.
 local function checkArrayCall(index: Index, text: string, target: tokens.Token): nil
-    if index.known[target.text] == control.RECORD_RESULT or index.known[target.text] == control.MANAGED_RESULT then
+    if control.recordProducer(index.known[target.text]) then
         tokens.reject(text, target.at, "owned records require an inferred local binding")
     elseif index.arrayResults[target.text] then
         tokens.reject(text, target.at, "calls returning owned arrays are unsupported")
@@ -513,7 +537,10 @@ local function compileBodies(
         nextBase += estimate and extent(estimate.code) or macho.SLOT
         if reuse
             and (
-                index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult or d.pairResult)
+                index.nonIntegerResults[
+                    d.name
+                ] ~= (d.boolResult or d.nilResult or d.optionalResult or d.textResult or d.pairResult)
+                or revision.entries[i].nilResult ~= d.nilResult
                 or revision.entries[i].optionalResult ~= d.optionalResult
                 or revision.entries[i].digest ~= d.digest
                 or revision.entries[i].arrayResult ~= d.arrayResult
@@ -546,7 +573,12 @@ local function compileBodies(
                 and action.kind ~= "forwardWords"
                 and not calleffects.callsBytesPair(action, known)
             then
-                if known[called.text] == control.RECORD_CALL
+                local slot = index.byName[called.text]
+                if slot and revision.entries[slot].nilResult and action.kind ~= "call" then
+                    tokens.reject(d.source, called.at, "cannot use a nil result as a value")
+                end
+                if slot and revision.entries[slot].nilResult
+                    or known[called.text] == control.RECORD_CALL
                     or known[called.text] == control.WIDE_RECORD_CALL
                     or action.region
                     or action.unpack
@@ -580,7 +612,7 @@ local function compileBodies(
             if d.structInputs or d.textInput or d.byteSpan or d.recordWidths or d.wordMapMask then
                 index.aggregates[d.name] = true
             end
-            if d.boolResult or d.optionalResult or d.textResult or d.pairResult then
+            if d.boolResult or d.nilResult or d.optionalResult or d.textResult or d.pairResult then
                 index.nonIntegerResults[d.name] = true
             end
         end
@@ -638,6 +670,7 @@ local function compileBodies(
                 source = d.source,
                 first = d.first,
                 digestAt = d.digest and first.left.at or nil,
+                messages = assertionMessages(d),
                 forward = first and first.op == "call" and first.left.text or nil
             }
         end
@@ -682,6 +715,7 @@ local function compileBodies(
             recordFlags = d.recordFlags,
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
+            nilResult = d.nilResult,
             arrayResult = d.arrayResult,
             digest = d.digest,
             managedRecord = d.managedResult ~= nil or nil,

@@ -53,6 +53,7 @@ export type ScanMiss = {
     at: integer
 }
 export type Action = {
+    assertionMessage: string?,
     structItems: {tokens.StructItem}?,
     scan: boolean?,
     decode: boolean?,
@@ -98,7 +99,7 @@ local function requireChainTerm(c: Cursor, test: Expression): nil
     end
 end
 
-local function guardTail(c: Cursor, first: Expression): {GuardTerm}?
+local function guardTail(c: Cursor, first: Expression, scalarOnly: boolean?): {GuardTerm}?
     if not infix.guardJoin(c.token.text) then
         return nil
     end
@@ -109,7 +110,7 @@ local function guardTail(c: Cursor, first: Expression): {GuardTerm}?
         if #tail == MAX_GUARD_TERMS - 1 then
             reject(c.source, join.at, "guard chain exceeds 32 terms")
         end
-        local test = infix.guard(c)
+        local test = scalarOnly and comparison(c) or infix.guard(c)
         requireChainTerm(c, test)
         tail[#tail + 1] = {join = join.text, test = test}
     until not infix.guardJoin(c.token.text)
@@ -254,7 +255,51 @@ local function callArguments(c: Cursor, action: Action): nil
     end
 end
 
-local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
+-- Each comparison in the last and-group must succeed. Emit a guard
+-- for earlier alternatives so any success skips the entire final group.
+local function assertion(c: Cursor, key: tokens.Token, actions: {Action}): ({Expression}, string?)
+    local first = comparison(c)
+    local tail = guardTail(c, first, true)
+    local message: string? = nil
+    if take(c, ",") then
+        if c.token.literal == nil then
+            reject(c.source, c.token.at, "expected a string literal as the assertion message")
+        end
+        message = advance(c).literal
+    end
+    expect(c, ")")
+    if not tail then
+        return {first}, message
+    end
+    local lastOr: integer = 0
+    for i, term in ipairs(tail) do
+        if term.join == "or" then
+            lastOr = i
+        end
+    end
+    if lastOr > 0 then
+        local prefix: {GuardTerm} = {}
+        for i = 1, lastOr - 1 do
+            prefix[i] = tail[i]
+        end
+        local at = #actions + 1
+        local region: Region = {test = first, tail = prefix, alternate = at + 1, finish = at + 2}
+        actions[at] = {kind = "if", key = key, region = region, fields = {}, args = {}}
+        first = tail[lastOr].test
+    end
+    local tests: {Expression} = {first}
+    for i = lastOr + 1, #tail do
+        tests[#tests + 1] = tail[i].test
+    end
+
+    return tests, message
+end
+
+export function arrayMethod(kind: string): boolean
+    return kind == "clear" or kind == "push" or kind == "pop"
+end
+
+local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}): Action
     local binding = take(c, "local")
     local scalar = false
     local byteArray: boolean? = nil
@@ -266,6 +311,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     local args: {Expression} = {}
     local kind = "write"
     local methodAt: integer? = nil
+    local assertionMessage: string? = nil
     if binding then
         if not nameguards.identifier(key.text) then
             reject(c.source, key.at, "expected a local name")
@@ -382,15 +428,14 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         expect(c, ")")
     elseif key.text == "assert" and take(c, "(") then
         kind = "assert"
-        args[1] = comparison(c)
-        expect(c, ")")
+        args, assertionMessage = assertion(c, key, actions)
     elseif take(c, ":") then
-        if not nameguards.identifier(key.text) then
+        if not nameguards.qualified(key.text) then
             reject(c.source, key.at, "expected an array name")
         end
         local method = name(c)
-        if method.text ~= "clear" and method.text ~= "push" then
-            reject(c.source, method.at, "expected array method 'clear' or 'push'")
+        if not arrayMethod(method.text) then
+            reject(c.source, method.at, "expected array method 'clear', 'pop' or 'push'")
         end
         kind, methodAt = method.text, method.at
         expect(c, "(")
@@ -427,6 +472,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         args = args,
         scalar = scalar,
         methodAt = methodAt,
+        assertionMessage = assertionMessage,
         byteArray = byteArray,
         arrayType = arrayType
     }
@@ -467,6 +513,7 @@ export function sequence(
         local token = c.token
         local kind = token.text
         local decision = kind == "if"
+            and not c.nilResult
             and not booleanResult
             and not c.byteSpan
             and not c.pairResult
@@ -475,7 +522,7 @@ export function sequence(
         if depth == 0
             and (
                 kind == "return"
-                or (c.forwardBytes or c.forwardWords) and kind == "end"
+                or (c.nilResult or c.forwardBytes or c.forwardWords) and kind == "end"
                 or decision and startsDecision(c)
             )
         then
@@ -486,7 +533,10 @@ export function sequence(
         end
         if kind == "return" and depth > 0 then
             advance(c)
-            if c.textSlice and c.token.literal == "" then
+            if c.nilResult then
+                take(c, "nil")
+                actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}}
+            elseif c.textSlice and c.token.literal == "" then
                 advance(c)
                 actions[#actions + 1] = {kind = "emptyText", key = token, fields = {}, args = {}}
             elseif c.structReturn and c.token.text == "{" then
@@ -558,7 +608,7 @@ export function sequence(
             end
             structured = true
         else
-            local a = action(c, layouts, inputs)
+            local a = action(c, layouts, inputs, actions)
             actions[#actions + 1] = a
             structured = structured
                 or a.callee ~= nil
@@ -567,8 +617,7 @@ export function sequence(
                 or a.arrayType ~= nil
                 or a.kind == "alias"
                 or a.kind == "assert"
-                or a.kind == "clear"
-                or a.kind == "push"
+                or arrayMethod(a.kind)
                 or structuredOperand(a.key)
             for _, arg in ipairs(a.args) do
                 structured = structured
