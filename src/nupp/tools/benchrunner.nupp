@@ -43,7 +43,7 @@ local type Bench = {
     decode: function(string, string, integer?): (any, string?),
     format: function(any, any?): string
 }
-local bench = require("debug.bench") as Bench
+local bench = loading.image("debug.bench") as Bench
 local recordio = internal.record
 
 local function compare(recordValue: any, baseline: any): ({string}, {string})
