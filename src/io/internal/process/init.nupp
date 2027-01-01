@@ -1671,16 +1671,16 @@ local function fileHandle(takes child: Process): Process
         data[key] = value
     end
     meta.__tostring = function(): string
-        return data.state.reaped and "file (closed)" or "file (process " .. tostring(data.pid) .. ")"
+        return data._state.reaped and "file (closed)" or "file (process " .. tostring(data.pid) .. ")"
     end
     meta.__gc = function(): nil
-        data.state.forceBlocking = true
+        data._state.forceBlocking = true
         pcall(function(): nil
             data:_drop()
         end)
-        data.state.forceBlocking = false
+        data._state.forceBlocking = false
     end
-    data.state.file = proxy
+    data._state.file = proxy
     processHandles[proxy] = data
     restorepolicies.represent(proxy, data)
 
@@ -1783,7 +1783,7 @@ export const processRestore = restorepolicies.policy<Process, ProcessState>({
 
         return ProcessState(
             pid = value.pid,
-            child = held.state,
+            child = held._state,
             stdin = held.stdin,
             stdout = held.stdout,
             stderr = held.stderr

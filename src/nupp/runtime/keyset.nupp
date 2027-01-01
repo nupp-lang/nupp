@@ -2,7 +2,7 @@
 import nupp.runtime.setoperators
 
 local function keyStep(view: any, previous: any): ((any, true) | (nil))
-    local key = next(view.source, previous)
+    local key = next(view._source, previous)
     if key == nil then
         return nil
     end

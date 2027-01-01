@@ -314,9 +314,9 @@ end
 --- those. Answers their count too.
 export function elements(array: any, kind: integer?, like: any?): (any, integer)
     local source = array
-    if like ~= nil and not array.inline then
-        source = structs(like, array.items)
+    if like ~= nil and not array._inline then
+        source = structs(like, array._items)
     end
 
-    return storagecalls.lend(source.items, kind), source.count
+    return storagecalls.lend(source._items, kind), source._count
 end

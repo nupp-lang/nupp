@@ -1218,7 +1218,7 @@ function ColumnWriteSpanImpl.copyfrom(
         -- One element offset each: a column is storage, which only adds
         -- an offset to make a view of it.
         local destination = (self._columns[ordinal] as any) + (self._offset + targetfirst - 1)
-        local input = (other.columns[ordinal] as any) + (other.offset + sourcefirst - 1)
+        local input = (other._columns[ordinal] as any) + (other._offset + sourcefirst - 1)
         copyElements(destination, input, count)
     end
 end

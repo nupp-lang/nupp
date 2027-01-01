@@ -342,28 +342,28 @@ local function resumeTask(pump: any, task: thread, keepRunning: boolean?): nil
         return
     end
     local succeeded, failure = coroutine.resume(task, keepRunning)
-    if not succeeded and pump.failure == nil then
-        pump.failure = failure
+    if not succeeded and pump._failure == nil then
+        pump._failure = failure
     end
 end
 
 local function settled(pump: any): PumpState
-    local failure = pump.failure
+    local failure = pump._failure
     if failure ~= nil then
-        pump.failure = nil
-        pump.active = nil
+        pump._failure = nil
+        pump._active = nil
         error(failure, 0)
     end
-    local task = pump.active
+    local task = pump._active
     if task ~= nil and coroutine.status(task) ~= "dead" then
         return "parked"
     end
-    pump.active = nil
-    if pump.result == false then
-        pump.result = nil
+    pump._active = nil
+    if pump._result == false then
+        pump._result = nil
         return "stopped"
     end
-    pump.result = nil
+    pump._result = nil
 
     return "continue"
 end

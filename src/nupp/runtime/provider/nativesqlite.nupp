@@ -364,9 +364,9 @@ end
 @allow("private-export-type")
 export const statementRestore = restorepolicies.policy<Statement, StatementState>({
     capture = function(value: Statement): StatementState
-        local prepared = value._handle:prepared() and value._database.handle:opened()
+        local prepared = value._handle:prepared() and value._database._handle:opened()
         if prepared and value._handle:busy() then
-            refuse(value._database.path, "has a statement in the middle of its rows: " .. value._sql)
+            refuse(value._database._path, "has a statement in the middle of its rows: " .. value._sql)
         end
 
         return StatementState(
