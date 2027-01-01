@@ -1,0 +1,89 @@
+import bench.realmodules
+import compiler.edit.branchbytes
+import compiler.edit.evaluator
+import compiler.edit.packedfields
+import compiler.edit.session
+import compiler.edit.storage
+import compiler.edit.workspace
+import tests.compiler.ir.instructiongraphs
+
+export const ROOT = "compiler.edit.branchbytes"
+export type Case = {
+    name: string,
+    distance: integer,
+    field: integer,
+    instruction: integer?
+}
+
+-- Displacements are relative to the instruction on ARM64 and its end on x64.
+export function cases(): {Case}
+    return {
+        {name = "armTransfer", distance = -134217728, field = 0, instruction = 0x16000000},
+        {name = "armTransfer", distance = 134217724, field = 1, instruction = 0x95ffffff},
+        {name = "armTransfer", distance = -134217732, field = 0},
+        {name = "armTransfer", distance = 134217728, field = 1},
+        {name = "armTransfer", distance = -2, field = 0},
+        {name = "armConditional", distance = -1048576, field = 1, instruction = 0x54800001},
+        {name = "armConditional", distance = 1048572, field = 0, instruction = 0x547fffe0},
+        {name = "armConditional", distance = -1048580, field = 0},
+        {name = "armConditional", distance = 1048576, field = 1},
+        {name = "armConditional", distance = 3, field = 0},
+        {name = "x64Transfer", distance = -2147483643, field = 0, instruction = 0x80000000e9},
+        {name = "x64Transfer", distance = 2147483652, field = 1, instruction = 0x7fffffffe8},
+        {name = "x64Transfer", distance = -2147483644, field = 1},
+        {name = "x64Transfer", distance = 2147483653, field = 0},
+        {name = "x64Conditional", distance = -2147483642, field = 5, instruction = 0x80000000850f},
+        {name = "x64Conditional", distance = 2147483653, field = 4, instruction = 0x7fffffff840f},
+        {name = "x64Conditional", distance = -2147483643, field = 5},
+        {name = "x64Conditional", distance = 2147483654, field = 4},
+        {name = "x64Short", distance = -126, field = 0xeb, instruction = 0x80eb},
+        {name = "x64Short", distance = 129, field = 0x75, instruction = 0x7f75},
+        {name = "x64Short", distance = -127, field = 0xeb},
+        {name = "x64Short", distance = 130, field = 0x75}
+    }
+end
+
+const ENCODERS: {
+    [string]: function(integer, integer): string
+} = {
+    armTransfer = branchbytes.armTransfer,
+    armConditional = branchbytes.armConditional,
+    x64Transfer = branchbytes.x64Transfer,
+    x64Conditional = branchbytes.x64Conditional,
+    x64Short = branchbytes.x64Short
+}
+const WIDTH: {
+    [string]: integer
+} = {armTransfer = 4, armConditional = 4, x64Transfer = 5, x64Conditional = 6, x64Short = 2}
+
+export function expected(case: Case): string
+    return packedfields.wide(assert(case.instruction)):sub(1, assert(WIDTH[case.name]))
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local files = realmodules.capture(ROOT)
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs = instructiongraphs.lower(ROOT, files)
+    for _, case in ipairs(cases()) do
+        local name = ROOT .. "." .. case.name
+        local graph = assert(graphs[name])
+        assert(graph.arrayResult == "bytes" and graph.body.arity == 2)
+        local out, site = evaluator.evaluateArray(graph, case.distance, case.field, unreachable, nil, graphs)
+        local write = assert(ENCODERS[case.name])
+        if case.instruction then
+            local bytes_ = expected(case)
+            assert(site == 0 and storage.pack(out) == bytes_, name)
+            assert(write(case.distance, case.field) == bytes_, name)
+        else
+            assert(not pcall(write, case.distance, case.field))
+            assert(site > 0 and #out == 0, name)
+            assert(session.failure(revision, name, site):find("assertion failed", 1, true))
+        end
+    end
+    workspace.close(work)
+end

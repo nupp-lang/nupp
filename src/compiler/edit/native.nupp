@@ -3,7 +3,7 @@
 import compiler.edit.seedpad
 import compiler.edit.immediates
 import compiler.edit.packedfields
-import compiler.edit.branches
+import compiler.edit.branchbytes
 import compiler.edit.decisions
 import compiler.edit.x64fields
 
@@ -127,10 +127,9 @@ end
 export function jump(target: Target, distance: integer, call: boolean): string
     local link = call and 1 or 0
     if target == "arm64" then
-        return word(branches.armTransfer(distance, link))
+        return branchbytes.armTransfer(distance, link)
     else
-        local instruction = branches.x64Transfer(distance, link)
-        return byte(instruction & 255) .. word(instruction >> 8)
+        return branchbytes.x64Transfer(distance, link)
     end
 end
 
@@ -155,11 +154,10 @@ local function branch(target: Target, distance: integer, order: string, invert: 
     local arm = target == "arm64"
     local cc = condition(arm, order) ~ (invert and 1 or 0)
     if arm then
-        return word(branches.armConditional(distance, cc))
+        return branchbytes.armConditional(distance, cc)
     end
-    local instruction = branches.x64Conditional(distance, cc)
 
-    return byte(instruction & 255, (instruction >> 8) & 255) .. word(instruction >> 16)
+    return branchbytes.x64Conditional(distance, cc)
 end
 
 export type Patch = {
@@ -174,9 +172,7 @@ export type Patch = {
 local function shortBranch(p: Patch, distance: integer): string
     local op = p.order == "" and 0xeb or (0x70 + (condition(false, p.order) ~ (p.invert and 1 or 0)))
 
-    local instruction = branches.x64Short(distance, op)
-
-    return byte(instruction & 255, instruction >> 8)
+    return branchbytes.x64Short(distance, op)
 end
 
 -- Start local x64 edges short. Widening one can move another out of
