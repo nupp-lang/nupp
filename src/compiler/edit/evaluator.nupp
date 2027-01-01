@@ -6,7 +6,7 @@ import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.storage
-import compiler.edit.sourceinput
+import compiler.edit.seedfile
 import compiler.edit.task
 import compiler.edit.utf8scan
 
@@ -284,8 +284,8 @@ local function interpret(
                 local text = storage.pack(input)
                 local result: string
                 if g.fileRead then
-                    local ok, loaded = pcall(sourceinput.read, text)
-                    if not ok then
+                    local loaded = seedfile.provider.read(text)
+                    if loaded == nil then
                         return 0, 1, false, 0
                     end
                     result = loaded

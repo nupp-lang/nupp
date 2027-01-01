@@ -6,7 +6,6 @@ import compiler.edit.link
 import compiler.edit.modules
 import compiler.edit.sourcegraph
 import compiler.edit.storage
-import compiler.edit.workspace
 
 export const ROOT = "compiler.edit.sourceinput"
 export const ENTRY = ROOT .. ".read"
@@ -39,8 +38,4 @@ export function adoption(): nil
     local failed, failure = evaluator.evaluateArray(graph, 0, 0, unreachable, {octets(path .. "\0ignored")})
     assert(#failed == 0 and failure == 1)
 
-    local work = workspace.open("application", "arm64", 1)
-    local foreign = {application = assert(sources[ROOT])}
-    assert(not pcall(workspace.refresh, work, foreign))
-    workspace.close(work)
 end

@@ -94,15 +94,30 @@ local function run(target: native.Target, output: string, cases: {Case}, expecte
             .. ".o"
         ) == 0
     )
-    assert(os.execute("/usr/bin/codesign --force --sign - " .. path) == 0)
-    arrayprobes.launch(path, expected)
+    local sdk = assert(arrayprobes.capture({"/usr/bin/xcrun", "--show-sdk-path"}):match("([^\r\n]+)"))
+    arrayprobes.capture({
+        "/usr/bin/ld",
+        "-arch",
+        target,
+        "-platform_version",
+        "macos",
+        "13.0",
+        "13.0",
+        "-syslibroot",
+        sdk,
+        "-lSystem",
+        "-o",
+        path,
+        path .. ".o"
+    })
+    arrayprobes.capture({"/usr/bin/codesign", "--force", "--sign", "-", path})
+    assert(arrayprobes.capture({path}) == expected)
     print(target, #stub, "runtime bytes", #cases, "file reads")
 end
 
 filecases.relocationRows()
-local temporary = os.tmpname()
-local output = ".nupp/fileread_" .. assert(temporary:match("([%w_]+)$"))
-os.remove(temporary)
+local scratch = assert(os.mktempdir("fileread", nil, ".nupp"))
+local output = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$")) .. "/probe"
 local source = "src/compiler/edit/branchbytes.nupp"
 local bytes_ = link.read(source)
 local empty = output .. "_empty"
@@ -127,20 +142,6 @@ local expected = ""
 for _, case in ipairs(cases) do
     expected ..= packedfields.wide(case.result) .. (case.data or "")
 end
-local arm: native.Target, intel: native.Target = "arm64", "x86_64"
-local targets = {arm, intel}
-local ok, why = pcall(function(): nil
-    for _, target in ipairs(targets) do
-        run(target, output, cases, expected)
-    end
-end)
-for _, target in ipairs(targets) do
-    local path = output .. "_" .. target
-    os.remove(path)
-    os.remove(path .. ".o")
-    os.remove(path .. ".out")
-end
-os.remove(output)
-os.remove(empty)
-os.remove(binary)
-assert(ok, why)
+run("arm64", output, cases, expected)
+run("x86_64", output, cases, expected)
+scratch:close()

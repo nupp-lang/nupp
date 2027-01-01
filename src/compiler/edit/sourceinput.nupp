@@ -4,5 +4,5 @@ import compiler.edit.seedfile
 const sourcefile = seedfile.provider
 
 export function read(path: string): string
-    return sourcefile.read(path)
+    return (assert(sourcefile.read(path)))
 end

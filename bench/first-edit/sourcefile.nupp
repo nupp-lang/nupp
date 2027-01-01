@@ -35,7 +35,7 @@ local function client(target: native.Target, source: string, base: string): nil
         })
     )
     local image = link.update(base .. "_client", revision, {{name = "client.run", x = 0, y = 0}}, nil)
-    arrayprobes.launch(image.path, packedfields.wide(37))
+    assert(arrayprobes.capture({image.path}) == packedfields.wide(37))
     workspace.close(work)
 end
 
@@ -58,31 +58,20 @@ local function run(target: native.Target, source: string, fixture: string, base:
     local refused = arrayprobes.record(0, task.ASSERTION, 1, 0) .. padding.pad("", 8 + width)
     local image = link.update(base, revision, probes, nil)
     link.verify(image)
-    arrayprobes.launch(image.path, ok .. refused .. refused)
-    local actual = link.read(image.path .. ".out"):sub(49, 48 + #source)
+    local report = arrayprobes.capture({image.path})
+    assert(report == ok .. refused .. refused)
+    local actual = report:sub(49, 48 + #source)
     client(target, actual, base)
     workspace.close(work)
     print(target, #revision.entries[1].code, "entry bytes", #actual, "compiled source bytes")
 end
 
 sourcefilecases.adoption()
-local name = os.tmpname()
-local base = ".nupp/sourcefile_" .. assert(name:match("([%w_]+)$"))
-os.remove(name)
-local fixture = base .. "_source"
+local scratch = assert(os.mktempdir("sourcefile", nil, ".nupp"))
+local base = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+local fixture = base .. "/source"
 local source = "export const ANSWER:i64=37"
 link.publish(fixture, source)
-local ok, why = pcall(function(): nil
-    run("arm64", source, fixture, base .. "_arm64")
-    run("x86_64", source, fixture, base .. "_x86_64")
-end)
-os.remove(fixture)
-for _, arch in ipairs({"arm64", "x86_64"}) do
-    for _, suffix in ipairs({"", "_client"}) do
-        local path = base .. "_" .. arch .. suffix
-        os.remove(path)
-        os.remove(path .. ".next.o")
-        os.remove(path .. ".out")
-    end
-end
-assert(ok, why)
+run("arm64", source, fixture, base .. "/arm64")
+run("x86_64", source, fixture, base .. "/x86_64")
+scratch:close()

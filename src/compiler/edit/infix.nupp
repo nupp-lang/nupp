@@ -382,7 +382,12 @@ end
 
 export function readSource(c: Cursor, parameter: string): tokens.Statement?
     local look = tokens.lookahead(c)
-    if not take(look, "return") or look.token.text ~= "sourcefile" then
+    if not take(look, "return")
+        or not take(look, "(")
+        or not take(look, "assert")
+        or not take(look, "(")
+        or look.token.text ~= "sourcefile"
+    then
         return nil
     end
     local root = advance(look)
@@ -392,6 +397,8 @@ export function readSource(c: Cursor, parameter: string): tokens.Statement?
     expect(look, "(")
     local input = look.token
     expect(look, parameter)
+    expect(look, ")")
+    expect(look, ")")
     expect(look, ")")
     tokens.accept(c, look)
 

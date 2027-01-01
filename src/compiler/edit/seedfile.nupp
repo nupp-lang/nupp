@@ -2,16 +2,25 @@
 const PATH_LIMIT = 1023
 const SOURCE_LIMIT = 1048576
 
-local function read(path: string): string
-    assert(#path <= PATH_LIMIT and not path:find("\0", 1, true), "invalid source path")
-    local file = assert(io.open(path, "rb"))
+local function read(path: string): (string?, string?)
+    if #path > PATH_LIMIT or path:find("\0", 1, true) then
+        return nil, "invalid source path"
+    end
+    local file, failure = io.open(path, "rb")
+    if not file then
+        return nil, failure
+    end
     local text, problem = file:read(SOURCE_LIMIT + 1)
     local closed = file:close()
-    assert(problem == nil and closed, "cannot read source file")
+    if problem ~= nil or not closed then
+        return nil, "cannot read source file"
+    end
     local contents = (text or "") as string
-    assert(#contents <= SOURCE_LIMIT, "source file is too large")
+    if #contents > SOURCE_LIMIT then
+        return nil, "source file is too large"
+    end
 
-    return contents
+    return contents, nil
 end
 
-export const provider: {read: function(string): string} = {read = read}
+export const provider: {read: function(string): (string?, string?)} = {read = read}
