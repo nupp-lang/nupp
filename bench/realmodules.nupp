@@ -609,6 +609,8 @@ export function read(path: string): string
         local fields, count = migrate(text):gsub("export record Position", "export struct Position")
         assert(count == 1)
         return buffers(fields, true, nil)
+    elseif path == "compiler.edit.sourceprefix" then
+        return buffers(text, true, "ranges", true)
     elseif path == "compiler.edit.sourceinput" then
         local unbound, count = text:gsub("import compiler%.edit%.seedfile%s+const sourcefile = seedfile%.provider", "")
         assert(count == 1)
