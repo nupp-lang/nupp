@@ -53,7 +53,7 @@ function Memo.find(self, key: unknown, direction: Direction): (boolean, unknown)
             return false, nil
         end
         self._clock += 1
-        entry._used = self._clock
+        entry.used = self._clock
         self._lastKey, self._lastEntry = key, entry
     end
     local slot: Slot? = nil
@@ -144,8 +144,8 @@ function Memo.evict(self): nil
     local oldest: unknown = nil
     local age = self._clock + 1
     for key, entry in pairs(self._entries) do
-        local busy = entry.write ~= nil and entry.write.state == "initializing"
-            or entry.read ~= nil and entry.read.state == "initializing"
+        local busy = entry.write ~= nil and entry.write._state == "initializing"
+            or entry.read ~= nil and entry.read._state == "initializing"
         if not busy and entry.used < age then
             oldest, age = key, entry.used
         end

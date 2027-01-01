@@ -84,29 +84,29 @@ function HashMap.__literal<K, V>(count: integer): HashMap<K, V>
 end
 
 function HashMap.__index(self, key: K): V?
-    local slots = self.slots
+    local slots = self._slots
     local at = hashentries.place(slots, key)
     if at == nil then
         return nil
     end
 
-    return slots._values[at] as V
+    return slots.values[at] as V
 end
 
 function HashMap.__newindex(self, key: K, value: V): nil
-    hashentries.put(self.slots, key, value, "a map key")
+    hashentries.put(self._slots, key, value, "a map key")
 end
 
 function HashMap.__len(self): integer
-    return self.slots._count
+    return self._slots.count
 end
 
 function HashMap.__iter(self): Steps<K, V>
-    return Entries<K, V>(_slots = self.slots, _at = 0, _used = self.slots._used)
+    return Entries<K, V>(_slots = self._slots, _at = 0, _used = self._slots.used)
 end
 
 function HashMap.contains(self, key: K): boolean
-    return hashentries.place(self.slots, key) ~= nil
+    return hashentries.place(self._slots, key) ~= nil
 end
 
 --- Always `"insertion"`.
@@ -115,11 +115,11 @@ function HashMap.order(self): Order
 end
 
 function HashMap.remove(self, key: K): V?
-    return hashentries.take(self.slots, key) as V?
+    return hashentries.take(self._slots, key) as V?
 end
 
 function HashMap.clear(self): nil
-    hashentries.clear(self.slots)
+    hashentries.clear(self._slots)
 end
 
 --- The map of `count` keys and their values, side by side in two lists, which gives a

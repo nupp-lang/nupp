@@ -188,7 +188,7 @@ end
 
 -- Moves to the next key and answers its run, or nil when none is left.
 function Cursor.step(self): Run?
-    local runs = self.runs
+    local runs = self._runs
     if runs.added ~= self.added then
         error("a collection can't gain keys or be cleared in a loop over it", 3)
     end
@@ -256,7 +256,7 @@ function SortedMap.__literal<K, V>(count: integer): SortedMap<K, V>
 end
 
 function SortedMap.__index(self, key: K): V?
-    local run, at = find(self.runs, key)
+    local run, at = find(self._runs, key)
     if run == nil then
         return nil
     end
@@ -265,31 +265,31 @@ function SortedMap.__index(self, key: K): V?
 end
 
 function SortedMap.__newindex(self, key: K, value: V): nil
-    put(self.runs, key, value, "a map key")
+    put(self._runs, key, value, "a map key")
 end
 
 function SortedMap.__len(self): integer
-    return self.runs._count
+    return self._runs.count
 end
 
 function SortedMap.__iter(self): Steps<K, V>
-    return Entries<K, V>(_cursor = start(self.runs))
+    return Entries<K, V>(_cursor = start(self._runs))
 end
 
 function SortedMap.contains(self, key: K): boolean
-    local run = find(self.runs, key)
+    local run = find(self._runs, key)
 
     return run ~= nil
 end
 
 function SortedMap.remove(self, key: K): V?
-    local _, value = take(self.runs, key)
+    local _, value = take(self._runs, key)
 
     return valueOf(value) as V?
 end
 
 function SortedMap.clear(self): nil
-    clear(self.runs)
+    clear(self._runs)
 end
 
 --- Always `"sorted"`.

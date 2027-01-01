@@ -1146,7 +1146,7 @@ end
 
 function ColumnWriteSpanImpl.set(exclusive self, index: integer, value: T): nil
     local physical = self:checkedIndex(index)
-    for ordinal, field in ipairs(self.layout._fields) do
+    for ordinal, field in ipairs(self.layout.fields) do
         (self._columns[ordinal] as {[integer]: any})[physical] = rowField(self._element, value, field.name)
     end
 end
@@ -1203,7 +1203,7 @@ function ColumnWriteSpanImpl.copyfrom(
         return
     end
     local other = source as any
-    for ordinal, field in ipairs(self.layout._fields) do
+    for ordinal, field in ipairs(self.layout.fields) do
         -- One element offset each: a column is storage, which only adds
         -- an offset to make a view of it.
         local destination = (self._columns[ordinal] as any) + (self._offset + targetfirst - 1)
