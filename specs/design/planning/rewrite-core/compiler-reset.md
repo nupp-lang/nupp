@@ -582,11 +582,11 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 107
-modules. Forty-eight compile as roots after capture migrates the
-supported seed declarations and storage operations. Seven emit no
-functions. Neither top-level root
-compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
+as a prerequisite to milestone 17. The editor and linker reach 113
+modules. One compiles unchanged as a root. After capture translates
+supported seed declarations and storage operations, 50 compile as
+roots on both targets. Seven emit no functions. Neither top-level
+root compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
 The [arithmetic classifier](unified-backend.md#borrowed-string-input)
 also runs natively with a borrowed UTF-8 string and an
@@ -684,9 +684,10 @@ now unpacks that pair and appends the bytes to a
   borrow UTF-8 input and return owned text. Empty text and a missing
   name remain distinct. The parser shares a [token arena](incremental-compiler.md#revision-owned-tokens)
   across speculative reads. Unchanged modules retain their token ranges
-  and name IDs. Move expression and declaration nodes to postorder
-  storage. Add support for consuming owned text results inside the
-  compiler and for returning token records that include strings.
+  and name IDs. Scalar infix expressions now use postorder rows and
+  sparse bindings for resolved operands. Move statement and declaration
+  nodes to the same storage. Consume owned text results inside the
+  compiler and return token records that include strings.
   Move remaining one-based storage and substring operations to the
   adopted collection and text APIs. Finish file access, hash calls on
   byte ranges and signing in the replacement runtime.

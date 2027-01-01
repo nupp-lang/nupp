@@ -105,6 +105,7 @@ export type Constant = {
     value: tokens.Token
 }
 export type Module = {
+    expressions: tokens.Syntax,
     arena: tokenarena.Arena,
     layouts: {typesyntax.Layout},
     imports: {tokens.Import},
@@ -188,8 +189,10 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
     local function scalar(t: tokens.Token): nil
         local parts = t.infix
         if parts then
-            for _, part in ipairs(parts) do
-                scalar(tokens.fromTerm(part))
+            for i = parts.first, parts.last do
+                if parts.syntax.nodes.children[i] == 0 then
+                    scalar(tokens.term(parts, i))
+                end
             end
         end
         if t.index or nametext.prefix(t.text) == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
@@ -753,7 +756,14 @@ export function parseModule(text: string): Module
         end
     end
 
-    return {arena = c.arena, imports = imports, constants = constants, functions = result, layouts = ordered}
+    return {
+        arena = c.arena,
+        expressions = c.syntax,
+        imports = imports,
+        constants = constants,
+        functions = result,
+        layouts = ordered
+    }
 end
 
 export function parse(text: string): {Declaration}
