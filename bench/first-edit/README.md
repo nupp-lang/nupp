@@ -191,6 +191,7 @@ substituting the driver name for `NAME`.
 
 | Driver | What the executable checks |
 | --- | --- |
+| [arrayrecords](arrayrecords.nupp) | Empty array fields, growth through a borrow and cleanup after overflow |
 | [recordresults](recordresults.nupp) | Record construction, nominal type and field order |
 | [commandcases](commandcases.nupp) | Mach-O load commands, absolute signature ranges and malformed input |
 | [guardcases](guardcases.nupp) | Boolean byte-span readers, identifier segments and linker paths |

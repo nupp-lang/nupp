@@ -1,3 +1,4 @@
+import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.infix
@@ -42,6 +43,62 @@ end
 
 local function unavailable(name: string, _: integer): integer
     error("unexpected call to " .. name)
+end
+
+-- Exercise the same tree edits through the seed and through the
+-- production module captured with zero-based storage operations.
+local function compiledNodes(): nil
+    local root = "compiler.edit.postorder"
+    local files = realmodules.capture(root)
+    local declarations = modules.resolve(root, files)
+    assert(#declarations == 3 and declarations[2].name == root .. ".append" and declarations[3].nilResult)
+    local append = sourcegraph.lower(declarations[2])
+    local truncate = sourcegraph.lower(declarations[3])
+    control.verify(append, {})
+    control.verify(truncate, {})
+    local seed, rows = postorder.new(), postorder.new()
+    local columns = {[1] = {[1] = rows.tokens, [2] = rows.children, [3] = rows.first}}
+
+    local function step(token: integer, children: integer?, fault: string?): nil
+        local g = children and append or truncate
+        local result, at = evaluator.evaluate(
+            g,
+            0,
+            token,
+            unavailable,
+            {{0, 0, 0}},
+            nil,
+            children,
+            nil,
+            nil,
+            nil,
+            columns
+        )
+        if fault then
+            local d = children and declarations[2] or declarations[3]
+            assert(at == assert(d.text:find(fault, 1, true)))
+        elseif children then
+            assert(at == 0 and result == postorder.append(seed, token, children))
+        else
+            assert(at == 0 and result == 0)
+            postorder.truncate(seed, token)
+        end
+        assert(table.concat(seed.tokens, ",") == table.concat(rows.tokens, ","))
+        assert(table.concat(seed.children, ",") == table.concat(rows.children, ","))
+        assert(table.concat(seed.first, ",") == table.concat(rows.first, ","))
+    end
+
+    step(7, 0)
+    step(9, 0)
+    step(8, 2)
+    step(11, 0)
+    step(10, 2)
+    step(12, 2, "assert(child > 0")
+    step(3)
+    step(13, 1)
+    step(5, nil, "assert(count >= 0")
+    step(0)
+    step(0)
 end
 
 local function check(d: source.Declaration, x: integer, y: integer, expected: integer, fault: string?): nil
@@ -171,6 +228,7 @@ end
 
 export function adoption(): nil
     denseNodes()
+    compiledNodes()
     limits()
     parsedTree()
     lookahead()

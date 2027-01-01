@@ -158,6 +158,20 @@ export function view(arm: boolean, slot: integer, borrowed: boolean, growing: bo
     return length(arm, slot, false, size) .. pointer
 end
 
+-- A discarded pop changes only the descriptor length. Both inline
+-- arrays and borrowed descriptors start with that word.
+export function pop(arm: boolean, slot: integer, borrowed: boolean): string
+    local pointer = descriptor(arm, slot, borrowed, scratch(arm))
+    if arm then
+        -- ldr x16, [x9] / cbz x16, done / sub x16, x16, #1 / str x16, [x9]
+        return pointer .. words({0xf9400130, 0xb4000070, 0xd1000610, 0xf9000130})
+    end
+
+    -- cmp qword [rcx], 0 / je done / dec qword [rcx]
+
+    return pointer .. byte(0x48, 0x83, 0x39, 0, 0x74, 3, 0x48, 0xff, 0x09)
+end
+
 export function clear(target: native.Target, slot: integer, borrowed: boolean): string
     local arm = target == "arm64"
     local temp = scratch(arm)

@@ -89,7 +89,8 @@ local function maxLength(g: control.Graph, owner: integer): integer
     return assert(g.arrays)[owner]
 end
 
-local function checkMutation(g: control.Graph, s: State, target: integer, push: boolean): nil
+local function checkMutation(g: control.Graph, s: State, target: integer, kind: integer): nil
+    local push = kind == flow.PUSH
     local params = g.arrayParams or {}
     for owner in ipairs(g.arrays or {}) do
         local knownTarget = owner == target
@@ -102,6 +103,8 @@ local function checkMutation(g: control.Graph, s: State, target: integer, push: 
                 local increment = knownTarget and 1 or 0
                 local lowEnd = math.min(lo, flow.MAX_LENGTH - increment) + increment
                 setRange(s, -owner, lowEnd, math.min(hi + 1, flow.MAX_LENGTH))
+            elseif kind == flow.POP and knownTarget then
+                setRange(s, -owner, lo > 0 and lo - 1 or 0, hi > 0 and hi - 1 or 0)
             else
                 setRange(s, -owner, 0, knownTarget and 0 or hi)
             end
@@ -272,8 +275,8 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
         s.length[v] = result
     elseif k == flow.LOAD and (g.byteSpan and b.numbers[at] == 1 or g.byteArrays and g.byteArrays[b.numbers[at]]) then
         setRange(s, v, 0, 255)
-    elseif k == flow.CLEAR or k == flow.PUSH then
-        checkMutation(g, s, b.numbers[at], k == flow.PUSH)
+    elseif k == flow.CLEAR or k == flow.PUSH or k == flow.POP then
+        checkMutation(g, s, b.numbers[at], k)
     elseif k == flow.LENGTH then
         local owner = b.numbers[at]
         local lo, hi = range(s, -owner)

@@ -318,6 +318,8 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
             return ""
         end
         return arraycode.init(f.target, slot, assert(f.graph.arrays)[ins.owner], owns, f.graph.resultOwner == ins.owner)
+    elseif ins.kind == flow.POP then
+        return arraycode.pop(arm, slot, fromArgument)
     elseif ins.kind == flow.CLEAR then
         return arraycode.clear(f.target, slot, fromArgument)
     end

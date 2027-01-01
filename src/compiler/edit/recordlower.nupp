@@ -167,7 +167,7 @@ export function bindFields(g: control.Graph, fields: {[string]: OwnedField}, own
         local layouts: {[integer]: tokens.Managed} = g.ownedManaged or {}
         layouts[owner] = managed
         g.ownedManaged = layouts
-        hidden = managed.arrays | managed.flags | (1 << (managed.child - 1))
+        hidden = tokens.hiddenFields(managed)
     end
     for i, field in ipairs(names) do
         if hidden & (1 << (i - 1)) == 0 then

@@ -68,6 +68,7 @@ export const OWNED_GET: integer = 111
 export const OWNED_SET: integer = 112
 export const MANAGED_CALL: integer = 113
 export const DIGEST: integer = 114
+export const POP: integer = 115
 
 export function wordProducer(kind: integer): boolean
     return kind == WORD_PRODUCER or kind == WORD_UPDATE

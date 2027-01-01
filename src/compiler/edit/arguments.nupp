@@ -281,6 +281,20 @@ export function checkStructItems(d: source.Declaration, items: {tokens.StructIte
 end
 
 local function managedResult(d: source.Declaration, layout: layouts.Layout, names: layouts.Scope, at: integer): nil
+    if #d.parameters == 0 then
+        for i, ty in ipairs(layout.types) do
+            if ty ~= "Array<i64>" then
+                tokens.reject(d.source, at, "expected an Array<i64> field " .. layout.fields[i])
+            end
+        end
+        for _, item in ipairs(assert(d.body[1].structItems)) do
+            if item.value.text ~= "{}" then
+                tokens.reject(d.source, item.value.at, "expected an empty array initializer")
+            end
+        end
+        d.managedResult = {arrays = (1 << layout.words) - 1, maps = 0, flags = 0, child = 0, key = ""}
+        return
+    end
     local types = d.parameterTypes
     local first = types and types[1]
     if not first or d.boolMask ~= 2 then
@@ -333,7 +347,7 @@ end
 local function bindRecordResult(d: source.Declaration, layout: layouts.Layout, names: layouts.Scope, at: integer): nil
     local row = d.body[1]
     local size = layout.words
-    local managed = #d.parameters == 2 and d.boolMask == 2 and d.parameterTypes
+    local managed = #d.parameters == 0 or #d.parameters == 2 and d.boolMask == 2 and d.parameterTypes ~= nil
     if not managed and (#d.parameters ~= 1 or d.parameterTypes or d.boolMask)
         or d.arrayMask
         or d.byteSpan
