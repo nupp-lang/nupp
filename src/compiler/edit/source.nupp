@@ -700,15 +700,13 @@ export function parseModule(text: string): Module
             local call = body[1]
             if #body ~= 1
                 or call.op ~= "call"
-                or call.left.text ~= "bytes"
                 or #call.arguments ~= 1
-                or params[1] == "bytes"
-                or params[2] == "bytes"
-                or known.bytes
+                or call.left.index
+                or call.left.text == "bytes" and (params[1] == "bytes" or params[2] == "bytes" or known.bytes)
             then
                 reject(text, fn.at, "expected a final bytes conversion of an Array<u8> buffer")
             end
-            call.op = "publish"
+            call.op = call.left.text == "bytes" and "publish" or "publishCall"
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         structured = structured

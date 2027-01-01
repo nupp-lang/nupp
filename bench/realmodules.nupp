@@ -603,11 +603,14 @@ export function read(path: string): string
         or path == "compiler.edit.immediates"
         or path == "compiler.edit.padding"
     then
-        -- Strip only the frozen seed binding. The constructor and its
-        -- argument must come from the actual source being compiled.
-        local unbound, count = text:gsub("import compiler%.edit%.seedbytes%s+const bytes = seedbytes%.copy", "")
-        assert(count == 1)
-        local result, signatures = unbound:gsub("%): string", "): bytes")
+        -- Only the constructor bridges the seed's unvalidated string type.
+        -- Its clients retain their imports and calls.
+        if path == "compiler.edit.storage" then
+            local unbound, count = text:gsub("import compiler%.edit%.seedbytes%s+const bytes = seedbytes%.copy", "")
+            assert(count == 1)
+            text = unbound
+        end
+        local result, signatures = text:gsub("%): string", "): bytes")
         local packedFields = path == "compiler.edit.packedfields"
         local expected = packedFields and 3 or path == "compiler.edit.immediates" and 2 or 1
         assert(signatures == expected)

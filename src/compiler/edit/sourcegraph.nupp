@@ -864,7 +864,7 @@ export function lower(
     end
 
     local function publish(ret: tokens.Statement): nil
-        if bound(scope, "bytes") then
+        if ret.left.text == "bytes" and bound(scope, "bytes") then
             tokens.reject(d.source, at, "bytes conversion is shadowed by a local value")
         end
         local buffer = ret.arguments[1]
