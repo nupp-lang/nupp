@@ -2644,8 +2644,34 @@ four directory probes on each target. The in-process tests change each
 checked field, try all shorter prefixes and confirm that two writes on
 one page recompute just one hash. A development run patched a real image
 on each target, verified the new signature with the system verifier and
-recovered the exact original on undo. Page assembly, hashing byte ranges
-and publishing the executable still depend on the host.
+recovered the exact original on undo.
+
+The [range adapter](../../../../src/compiler/edit/digestrange.nupp)
+validates signed offsets for a half-open slice before adjusting the
+borrowed pointer and length. It tail-calls the existing SHA-256
+provider without copying the input. Invalid ranges report a bounds
+failure and clear the result descriptor. The caller must have released
+any earlier result before reusing the frame. The adapter adds 68 bytes
+on ARM64 and 67 bytes on x64.
+
+The [signed range probe](../../../../bench/first-edit/digestrange.nupp)
+compares complete digests for a full and a partial page against the
+existing CodeDirectory of a linked image. It also covers empty and
+unaligned ranges, negative starts, reversed ranges, and stops beyond
+the span. The native timings compare the range adapter with the same
+provider called directly on an already-adjusted span. Each timed
+iteration includes obtaining and releasing the owned digest. Five
+runs of 2,048 iterations per case on an M5 Pro produced these medians.
+The ranged calls ran first in each size pair, so the results include
+order and warmup effects.
+
+| Target | Full page | Range / whole (ns) | Final page | Range / whole (ns) |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 16,384 bytes | 7,589 / 6,885 | 384 bytes | 376 / 378 |
+| x64 under Rosetta | 4,096 bytes | 16,051 / 15,429 | 384 bytes | 1,654 / 1,699 |
+
+The development linker's page assembly, calls to hash pages, and
+executable publication still run on the host.
 
 ### Publishing compiler artifacts
 
