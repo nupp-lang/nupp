@@ -1,0 +1,414 @@
+-- Parse initializers and structured statement ranges. Module binding
+-- resolves calls, named array widths and field positions afterwards.
+import compiler.edit.bitwise
+import compiler.edit.infix
+import compiler.edit.tokens
+import compiler.edit.typesyntax
+
+local type Cursor = tokens.Cursor
+const take = tokens.take
+const name = tokens.name
+const advance = tokens.advance
+const expect = tokens.expect
+const operand = tokens.operand
+
+const reject = tokens.reject
+
+local type Expression = infix.Expression
+-- Nested statements occupy half-open ranges in declaration order.
+export type Region = {
+    test: Expression,
+    alternate: integer,
+    finish: integer
+}
+export type ScanMiss = {
+    first: Expression?,
+    second: tokens.Token?,
+    at: integer
+}
+export type Action = {
+    scan: boolean?,
+    scanMiss: ScanMiss?,
+    byteCall: boolean?,
+    byteView: boolean?,
+    byteArray: boolean?,
+    arrayType: tokens.Token?,
+    unpack: tokens.Token?,
+    second: tokens.Token?,
+    constructor: tokens.Token?,
+    span: boolean?,
+    region: Region?,
+    callee: tokens.Token?,
+    methodAt: integer?,
+    scalar: boolean?,
+    kind: string,
+    key: tokens.Token,
+    fields: {string},
+    args: {Expression}
+}
+local type Layouts = {[string]: typesyntax.Layout}
+
+const structuredOperand = infix.structuredOperand
+const expression = infix.expression
+const returnValues = infix.returnValues
+const element = infix.element
+const comparison = infix.comparison
+const startsDecision = infix.startsDecision
+
+-- A qualified call with named initializers can be parsed before we
+-- know the imported layout. Binding validates its field order and types.
+local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
+    if c.token.text == "i64" or not c.token.text:match("^[%a_]") then
+        return nil
+    end
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local prefix = advance(peek)
+    local layout = layouts[prefix.text]
+    local full = prefix.text
+    if take(peek, ".") then
+        full ..= "." .. name(peek).text
+        layout = nil
+    elseif not layout then
+        return nil
+    end
+    if not take(peek, "(") then
+        return nil
+    end
+    local field = advance(peek)
+    if not field.text:match("^[%a_]") or peek.token.text ~= "=" then
+        return nil
+    end
+    local constructor: tokens.Token = {text = full, at = prefix.at}
+    local fields: {string}, args: {Expression} = {}, {}
+    c.next, c.token = peek.token.at, field
+    repeat
+        fields[#fields + 1] = name(c).text
+        expect(c, "=")
+        args[#args + 1] = expression(c)
+    until not take(c, ",")
+    expect(c, ")")
+
+    local kind = "constructor"
+    if layout and not layout.alias then
+        if #layout.fields ~= #fields then
+            reject(c.source, constructor.at, "wrong field count for " .. full)
+        end
+        for i, field in ipairs(fields) do
+            if layout.fields[i] ~= field then
+                reject(c.source, constructor.at, "expected field " .. layout.fields[i] .. " in " .. full)
+            end
+        end
+        kind = layout.kind
+        inputs[#inputs + 1] = full .. ":" .. kind .. ":" .. table.concat(fields, ",")
+    end
+
+    return {kind = kind, key = constructor, constructor = constructor, fields = fields, args = args}
+end
+
+-- Only a bare name can forward a descriptor. Indexing or taking the
+-- length of an array still passes a scalar to the byte writer.
+export function arrayName(e: Expression): string?
+    if e.op == "" and e.left.text:match("^[%a_][%w_]*$") then
+        return e.left.text
+    end
+
+    return nil
+end
+
+local function callArguments(c: Cursor, action: Action): nil
+    local argument = expression(c)
+    action.args[1] = argument
+    if take(c, ",") then
+        if action.kind ~= "bind" or not arrayName(argument) then
+            reject(c.source, argument.left.at, "expected a byte array name as the first argument")
+        end
+        action.scan = argument.left.text == c.byteSpan or nil
+        if action.unpack and not action.scan then
+            reject(c.source, argument.left.at, "expected the borrowed byte span in a two-argument pair call")
+        end
+        action.byteCall = not action.scan or nil
+        action.args[2] = expression(c)
+        if action.scan and take(c, ",") then
+            action.args[3] = expression(c)
+        end
+    end
+    expect(c, ")")
+    if action.scan then
+        local key = action.key
+        local at = tokens.scanGuard(c, key.text)
+        if action.args[3] and (at or action.unpack) then
+            reject(c.source, key.at, "expected one i64 result from a three-argument span helper")
+        end
+        if not at then
+            if action.unpack then
+                reject(c.source, key.at, "expected an immediate nil guard on the first result")
+            end
+            return
+        end
+        if action.scalar then
+            reject(c.source, key.at, "cannot assign an optional result to i64")
+        end
+        local first, second = returnValues(c)
+        if tokens.references(first.left, key.text)
+            or tokens.references(first.right, key.text)
+            or second and tokens.references(second, key.text)
+        then
+            reject(c.source, at, "cannot use an absent scan result")
+        end
+        expect(c, "end")
+        action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
+    end
+end
+
+local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
+    local binding = take(c, "local")
+    local scalar = false
+    local byteArray: boolean? = nil
+    local arrayType: tokens.Token? = nil
+    local key = operand(c)
+    if key.widenByte then
+        reject(c.source, key.at, "cannot assign to a converted byte")
+    end
+    local args: {Expression} = {}
+    local kind = "write"
+    local methodAt: integer? = nil
+    if binding then
+        if not key.text:match("^[%a_][%w_]*$") then
+            reject(c.source, key.at, "expected a local name")
+        end
+        if take(c, ",") then
+            local second = name(c)
+            if second.text == key.text or (c.booleans and c.booleans[second.text]) then
+                reject(c.source, second.at, "expected two distinct local names")
+            end
+            expect(c, "=")
+            local callee = name(c)
+            if take(c, ".") then
+                callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
+            end
+            expect(c, "(")
+            local result: Action = {kind = "bind", key = key, unpack = second, callee = callee, fields = {}, args = {}}
+            callArguments(c, result)
+            return result
+        end
+        local annotated = take(c, ":")
+        scalar = annotated and take(c, "i64")
+        if annotated and not scalar then
+            if c.token.text == "Array" then
+                byteArray = tokens.arrayType(c)
+            else
+                arrayType = typesyntax.namedType(c)
+            end
+            expect(c, "=")
+            if take(c, "{") then
+                if not take(c, "}") then
+                    repeat
+                        args[#args + 1] = element(c)
+                    until not take(c, ",")
+                    expect(c, "}")
+                end
+                kind = "list"
+            else
+                local callee = name(c)
+                local qualified = take(c, ".")
+                if qualified then
+                    callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
+                end
+                if take(c, "(") then
+                    if not take(c, ")") then
+                        args[1] = expression(c)
+                        expect(c, ")")
+                    end
+                    return {
+                        kind = "arrayCall",
+                        key = key,
+                        fields = {},
+                        args = args,
+                        callee = callee,
+                        byteArray = byteArray,
+                        arrayType = arrayType
+                    }
+                end
+                if qualified then
+                    reject(c.source, callee.at, "expected an array initializer")
+                end
+                args[1] = {left = callee, right = callee, op = ""}
+                kind = "alias"
+            end
+        else
+            expect(c, "=")
+            local created = construct(c, layouts, inputs)
+            if created then
+                if scalar then
+                    reject(c.source, created.key.at, "expected an i64 initializer")
+                end
+                created.key = key
+                return created
+            end
+            if layouts[c.token.text] then
+                reject(c.source, c.token.at, "expected named field initializers")
+            end
+            kind = "bind"
+            args[1] = expression(c)
+        end
+    elseif key.text == "coroutine.yield" then
+        if c.byteSpan then
+            reject(c.source, key.at, "Span<u8> functions must be synchronous")
+        end
+        kind = "yield"
+        expect(c, "(")
+        expect(c, ")")
+    elseif key.text == "own.drop" then
+        kind = "drop"
+        expect(c, "(")
+        key = name(c)
+        expect(c, ")")
+    elseif key.text == "assert" and take(c, "(") then
+        kind = "assert"
+        args[1] = comparison(c)
+        expect(c, ")")
+    elseif take(c, ":") then
+        if not key.text:match("^[%a_][%w_]*$") then
+            reject(c.source, key.at, "expected an array name")
+        end
+        local method = name(c)
+        if method.text ~= "clear" and method.text ~= "push" then
+            reject(c.source, method.at, "expected array method 'clear' or 'push'")
+        end
+        kind, methodAt = method.text, method.at
+        expect(c, "(")
+        if kind == "push" then
+            args[1] = element(c)
+        end
+        expect(c, ")")
+    elseif take(c, "(") then
+        local argument = expression(c)
+        expect(c, ")")
+
+        return {kind = "call", key = key, callee = key, fields = {}, args = {argument}}
+    elseif c.token.text == "+=" or c.token.text == "-=" then
+        local op = advance(c)
+        if key.index or not key.text:match("^[%a_]") then
+            reject(c.source, key.at, "expected a scalar or field assignment")
+        end
+        args[1] = {left = key, right = infix.parse(c), op = op.text:sub(1, 1), operatorAt = op.at}
+    else
+        expect(c, "=")
+        args[1] = key.index and element(c) or expression(c)
+    end
+
+    local result: Action = {
+        kind = kind,
+        key = key,
+        fields = {},
+        args = args,
+        scalar = scalar,
+        methodAt = methodAt,
+        byteArray = byteArray,
+        arrayType = arrayType
+    }
+    if (kind == "bind" or kind == "write")
+        and not args[1].narrowAt
+        and args[1].op == ""
+        and not args[1].left.infix
+        and take(c, "(")
+    then
+        if args[1].left.widenByte then
+            reject(c.source, args[1].left.at, "cannot call a converted byte")
+        end
+        result.callee = args[1].left
+        if take(c, ")") then
+            if kind ~= "bind" or scalar then
+                reject(c.source, key.at, "expected a local owned array binding for a nullary call")
+            end
+            result.kind = "arrayCall"
+            result.args = {}
+        else
+            callArguments(c, result)
+        end
+    end
+
+    return result
+end
+
+export function sequence(
+    c: Cursor,
+    layouts: Layouts,
+    inputs: {string},
+    actions: {Action},
+    depth: integer,
+    booleanResult: boolean
+): boolean
+    local structured = false
+    while true do
+        local token = c.token
+        local kind = token.text
+        local decision = kind == "if" and not booleanResult and not c.byteSpan and not c.pairResult and #actions == 0
+        if depth == 0 and (kind == "return" or decision and startsDecision(c)) then
+            break
+        end
+        if depth > 0 and (kind == "else" or kind == "elseif" or kind == "end") then
+            break
+        end
+        if kind == "return" and depth > 0 then
+            advance(c)
+            local first, second = returnValues(c, booleanResult)
+            local args: {Expression} = {}
+            if first.left.text ~= "nil" then
+                args[1] = first
+            end
+            actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args, second = second}
+            if c.token.text ~= "else" and c.token.text ~= "elseif" and c.token.text ~= "end" then
+                reject(c.source, c.token.at, "unreachable statement after return")
+            end
+            return true
+        end
+        if kind == "while" or kind == "if" then
+            -- An elseif opens a nested false arm but shares the final end.
+            local chain: {Region} = {}
+            repeat
+                local header = advance(c)
+                if depth + #chain >= 16 then
+                    reject(c.source, header.at, "control nesting exceeds 16")
+                end
+                local test = infix.guard(c)
+                expect(c, kind == "while" and "do" or "then")
+                local region: Region = {test = test, alternate = 0, finish = 0}
+                chain[#chain + 1] = region
+                actions[#actions + 1] = {kind = kind, key = header, fields = {}, args = {}, region = region}
+                sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
+                region.alternate = #actions + 1
+            until kind ~= "if" or c.token.text ~= "elseif"
+            if kind == "if" and take(c, "else") then
+                sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
+            end
+            for _, region in ipairs(chain) do
+                region.finish = #actions + 1
+            end
+            expect(c, "end")
+            structured = true
+        else
+            local a = action(c, layouts, inputs)
+            actions[#actions + 1] = a
+            structured = structured
+                or a.callee ~= nil
+                or a.scalar == true
+                or a.byteArray == true
+                or a.arrayType ~= nil
+                or a.kind == "alias"
+                or a.kind == "assert"
+                or a.kind == "clear"
+                or a.kind == "push"
+                or structuredOperand(a.key)
+            for _, arg in ipairs(a.args) do
+                structured = structured
+                    or arg.narrowAt ~= nil
+                    or bitwise.classify(arg.op) ~= nil
+                    or structuredOperand(arg.left)
+                    or structuredOperand(arg.right)
+            end
+        end
+    end
+
+    return structured
+end

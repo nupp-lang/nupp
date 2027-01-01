@@ -1649,14 +1649,15 @@ can reuse the first ID. Storing the ID beside its key lets rebuilds keep
 sparse IDs without a second table indexed by ID. The edge encoder uses
 the number of distinct entries to propose the next dense ID.
 
-The [probe loop](../../../../src/compiler/edit/probe.nupp) takes an
-integer array, a key and the remaining work budget. It returns the
-zero-based key position, the array length on a miss or −1 if the next
-comparison would exceed the budget. Insertion costs one unit for the
-lookup and one for each inspected key, including a matching key.
-Exhaustion leaves the bucket and count unchanged. Native probes check
-a key that also occurs as an ID, the final key with exactly enough work
-and a forced collision that bypasses overflowing hash arithmetic.
+The [bucket update](../../../../src/compiler/edit/probe.nupp) takes a
+word array, key, proposed ID and remaining work budget. The index
+charges one unit before entry. Each key inspected costs another unit.
+A hit returns the original ID. A miss appends the key and proposed ID
+and returns that ID. The second result carries the remaining budget.
+A negative budget means exhaustion, even if the ID is zero. Exhaustion
+leaves the bucket and entry count unchanged. The signed probes cover a
+key equal to a stored ID, exact and insufficient budgets, and growth
+when the new pair exceeds the allocation.
 
 ### Lexer offsets and larger functions
 
@@ -1724,6 +1725,65 @@ distinct and aliased arguments, reorder fields in the imported type,
 then undo the edit. The update function changes and the unrelated
 identity function keeps its code. Optional handles and map contents
 remain inaccessible.
+
+### Owned array results
+
+A synchronous producer can return a local `Array<u8>` or `Array<i64>`
+that started empty. Every successful exit must transfer the same owner.
+Returning borrowed storage or changing the element width fails before
+code generation. The initial empty descriptor contains a null data
+pointer so the caller can never receive a pointer into a dead frame.
+
+On success the callee moves four descriptor words into the task frame
+starting at word 7 and clears its local ownership flag. The caller
+takes the descriptor and clears the transfer area before it can fail.
+On failure the callee still owns its allocation. Signed probes count
+the releases on either side of the transfer, including nested failures.
+A call with an array input invalidates bounds facts for storage it can
+resize. A scalar input carries no such effect.
+
+The [field encoder](../../../../src/compiler/edit/fieldwriter.nupp)
+borrows an array of words and returns the low four bytes of each word
+in little-endian order. The three functions `append`, `words` and
+`encode` occupied 732 bytes on ARM64 and 723 on x64. A cold workspace
+refresh took 6.14 ms and 5.25 ms respectively in one MBP run. For
+10,000 calls with eight words each, the median of three launches after
+warmup was 11.68 ms on ARM64 and 24.11 ms under Rosetta. Execution
+includes process startup and release of the returned storage. Capture,
+opening the workspace, linking and signing were outside both timers.
+Other checks were running. This measures the writer alone.
+
+The [set constructors](../../../../src/compiler/edit/valuewords.nupp)
+build empty, singleton and prefix sets in 64-bit words. The verifier accepts
+a variable shift count when a mask proves it lies in 0 through 63.
+The [set predicates](../../../../src/compiler/edit/valuepredicates.nupp)
+test membership, equality and disjointness. Every return must define
+a boolean literal. The verifier checks that the resulting word is zero
+or one before either encoder can use it.
+
+A producer can take no arguments. Its caller passes only the frame,
+even when the first operation creates a live scalar value. Named
+array types can be local, imported or chained. Changing an alias from
+`Array<i64>` to `Array<u8>` changes the width of loads and stores.
+The resolved type enters the cache key of each affected declaration.
+A signed probe compares the edit with a clean build and then undoes it.
+
+### Publishing immutable bytes
+
+The [storage helper](../../../../src/compiler/edit/storage.nupp) returns
+`bytes(output)`. This first conversion accepts a single `Array<u8>`
+parameter. The copy has its own owner and preserves every byte,
+including embedded zeros and invalid UTF-8. The graph initially guards
+each load. The loop proves the offset is nonnegative and below the
+source length. Growth touches only the destination, so the bounds pass
+can remove the guard. The independent proof checker checks the removal.
+
+The pinned seed binds the constructor to its own chunked byte packer.
+Capture drops that binding and translates the input and result types.
+It keeps the return expression intact. The native ABI distinguishes
+`bytes` from mutable `Array<u8>` even though both pass a descriptor.
+The caller releases the snapshot. Converting arbitrary bytes into a
+string still requires UTF-8 validation.
 
 ## Evidence from the loop
 

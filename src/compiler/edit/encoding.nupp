@@ -92,7 +92,7 @@ local function moves(f: machine.Function, list: {allocation.Move}): string
     return code
 end
 
-local function stackFrame(arm: boolean, bytes_: integer, calls: boolean): (string, string)
+local function stackFrame(arm: boolean, bytes_: integer, calls: boolean, hasInput: boolean): (string, string)
     -- ARM64 uses unshifted immediate SP adjustments and frame addresses.
     assert(bytes_ >= 0 and bytes_ < FRAME_LIMIT and bytes_ % 16 == 0)
     if arm then
@@ -104,7 +104,7 @@ local function stackFrame(arm: boolean, bytes_: integer, calls: boolean): (strin
         end
         return enter, leave .. word(0xd65f03c0)
     end
-    local arg = byte(0x48, 0x89, 0xf8)
+    local arg = hasInput and byte(0x48, 0x89, 0xf8) or ""
     if bytes_ == 0 then
         return arg, byte(0xc3)
     end
@@ -167,7 +167,22 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
     local dst = register(arm, step.dst)
     local k = ins.kind
     if k == bitwise.SHL or k == bitwise.SHR then
-        local n = assert(ins.immediate)
+        local n = ins.immediate
+        if n == nil then
+            local count = register(arm, step.right)
+            if arm then
+                local op = k == bitwise.SHL and 0x9ac02000 or 0x9ac02400
+                return word(op | (count << 16) | (left << 5) | dst)
+            end
+            -- CL is reserved. Copy the count after the allocator has
+            -- established the destination tie, preserving the count's home.
+            assert(dst == left and dst ~= 1 and count ~= 1)
+            return moveRegister(
+                false,
+                count,
+                1
+            ) .. byte(rex(0, dst), 0xd3, 0xc0 | modrm(k == bitwise.SHL and 4 or 5, dst))
+        end
         if arm then
             -- LSL and LSR are aliases of UBFM with different source bit ranges.
             local rotate = k == bitwise.SHL and ((64 - n) & 63) or n
@@ -249,7 +264,7 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     elseif ins.kind == flow.LENGTH then
         return arraycode.length(arm, slot, fromArgument, register(arm, step.dst))
     elseif ins.kind == flow.LIST then
-        return arraycode.init(f.target, slot, assert(f.graph.arrays)[ins.owner], owns)
+        return arraycode.init(f.target, slot, assert(f.graph.arrays)[ins.owner], owns, f.graph.resultOwner == ins.owner)
     elseif ins.kind == flow.CLEAR then
         return arraycode.clear(f.target, slot, fromArgument)
     end
@@ -305,8 +320,8 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
             if ins.kind == control.JUMP then
                 size += transferFloor(p.edges[ins.edge], arm)
             elseif ins.kind == bitwise.SHL or ins.kind == bitwise.SHR then
-                -- x64 includes an immediate byte even for a zero shift.
-                size += 4
+                -- The register form on x64 also copies the count into rcx.
+                size += (arm or ins.immediate ~= nil) and 4 or 6
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 size += arm and 4 or 3
             elseif ins.kind >= bitwise.BAND and ins.kind <= bitwise.BXOR then
@@ -321,9 +336,10 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += arm and 8 or 5
             elseif ins.kind == machine.RANGE_OFFSET then
                 size += arm and 4 or 3
-            elseif machine.arrayCall(ins.kind) or ins.kind == flow.PAIR_CALL then
+            elseif machine.arrayCall(ins.kind) or ins.kind == flow.PAIR_CALL or ins.kind == flow.RESULT_CALL then
                 -- Argument setup, call, frame reload, status test and branch.
-                size += arm and (ins.kind == flow.PAIR_CALL and 20 or 24) or 22
+                size += arm and (machine.scalarCall(ins.kind) and 20 or 24)
+                    or (ins.kind == flow.RESULT_CALL and ins.x < 0 and 19 or 22)
             elseif ins.owner > 0 then
                 -- A span length can already be in the destination register.
                 if not (ins.kind == flow.LENGTH and ins.x >= 0) then
@@ -379,7 +395,7 @@ export function encode(
     distancesByName: native.Slots?
 ): native.Fragment
     local arm = f.target == "arm64"
-    local enter, leave = stackFrame(arm, p.bytes, f.facts.calls)
+    local enter, leave = stackFrame(arm, p.bytes, f.facts.calls, f.graph.body.arity > 0)
     local saved: integer = 1
     while saved <= p.saved do
         local slot = p.words + (f.facts.calls and 1 or 0) + saved - 1
@@ -428,8 +444,11 @@ export function encode(
     end
 
     local function arrayArguments(ins: machine.Instruction, step: allocation.Step): nil
-        local slot = p.arrays[ins.owner]
-        local fromArgument = borrowed(f, ins.owner)
+        -- A producer receives only its input descriptor. Its destination
+        -- stays empty until the callee has published a successful result.
+        local input = ins.kind == flow.ARRAY_PRODUCER and assert(ins.secondOwner) or ins.owner
+        local slot = p.arrays[input]
+        local fromArgument = borrowed(f, input)
         if ins.kind == flow.VIEW then
             local growing = f.graph.growing
             put(arraycode.view(arm, slot, fromArgument, growing ~= nil and growing[ins.owner] == true))
@@ -486,6 +505,10 @@ export function encode(
         put(stack(arm, p.words, 2, false))
     end
     put(arraycode.zeroHeap(f.target, p.arrays, p.owned))
+    local resultOwner = f.graph.resultOwner
+    if resultOwner then
+        put(arraycode.result(f.target, frame.ARRAY_RESULT))
+    end
     local runtime = false
     local distances: {integer}, seen: {[integer]: boolean} = {}, {}
     local writer: resumecode.Writer? = nil
@@ -541,7 +564,7 @@ export function encode(
             elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) then
                 if machine.arrayCall(ins.kind) then
                     arrayArguments(ins, step)
-                elseif not arm then
+                elseif not arm and ins.x >= 0 then
                     put(byte(0x48, 0x89, 0xc7))
                 end
                 patch(0, "", false, ins.name)
@@ -563,6 +586,9 @@ export function encode(
                         }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, task.DONE)
                     )
                     patch(CALLEE_SITE - distance, "ne", false, "")
+                    if machine.resultCall(ins.kind) then
+                        put(arraycode.takeResult(f.target, frame.ARRAY_RESULT, p.arrays[ins.owner]))
+                    end
                 end
             elseif ins.owner > 0 then
                 put(array(f, p, ins, step))
@@ -575,6 +601,9 @@ export function encode(
                     or byte(rex(reg, 2), read and 0x8b or 0x89, 0x40 | modrm(reg, 2), slot * 8)
                 )
             elseif ins.kind == ir.RETURN then
+                if resultOwner then
+                    put(arraycode.result(f.target, frame.ARRAY_RESULT, p.arrays[resultOwner]))
+                end
                 presence(ins.returnTag == ir.PRESENT)
                 put(native.load(f.target, arm and 1 or 6, task.DONE))
                 if id < #f.blocks or #split > 0 or writer or #distances > 0 or #failures > 0 then

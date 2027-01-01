@@ -1,4 +1,5 @@
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.modules
 import compiler.edit.sourcegraph
@@ -53,11 +54,11 @@ export function adoption(): nil
     control.verify(graph, {})
 
     local first, second = {0, 91, 7, -42}, {0, 10, 45, 99}
-    local value, site = control.evaluate(graph, 0, 0, unreachable, {first, second})
+    local value, site = evaluator.evaluate(graph, 0, 0, unreachable, {first, second})
     assert(value == 45 and site == 0 and first[3] == -42 and second[3] == 45)
     assert(first[1] == 0 and first[2] == 91 and first[4] == -42)
     first[3], first[4] = 7, math.mininteger
-    value, site = control.evaluate(graph, 0, 0, unreachable, {first, first})
+    value, site = evaluator.evaluate(graph, 0, 0, unreachable, {first, first})
     assert(value == math.mininteger and site == 0 and first[3] == math.mininteger)
 
     local reads: integer, writes: integer = 0, 0

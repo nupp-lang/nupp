@@ -18,10 +18,8 @@ export function words(values: {integer}): string
     elseif #values == 2 then
         return word(values[1]) .. word(values[2])
     end
-    local output: {integer} = {}
-    local _ = fieldwriter.words(output, values)
 
-    return storage.pack(output)
+    return storage.pack(fieldwriter.encode(values))
 end
 
 export function pad(s: string, size: integer): string

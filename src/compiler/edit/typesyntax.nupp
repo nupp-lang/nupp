@@ -64,6 +64,7 @@ end
 
 export function builtin(word: string): boolean
     return word == "i64"
+        or word == "u8"
         or word == "string"
         or word == "boolean"
         or word == "Array"

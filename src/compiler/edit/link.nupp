@@ -65,7 +65,7 @@ local function probeIndex(r: session.Revision): ({[string]: integer}, boolean)
     local growth = false
     for i, entry in ipairs(r.entries) do
         byName[entry.name] = i
-        growth = growth or entry.growth == true
+        growth = growth or entry.growth == true or entry.arrayResult ~= nil
     end
 
     return byName, growth
@@ -216,7 +216,7 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             and not p.transfer
             and not p.xs
             and not p.alias
-            and (not p.countFrees or p.ys ~= nil),
+            and (not p.countFrees or p.ys ~= nil or p.arrayResult ~= nil),
             "wrong byte span arguments for " .. p.name
         )
         local trailing = ""
@@ -262,6 +262,10 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
     end
     assert(text == nil, "unexpected text argument for " .. p.name)
     local extra = extraKey(p, arity)
+    if arity == 0 and entry.arrayResult then
+        assert(p.x == 0 and p.y == 0 and not p.xs and not p.ys, "unexpected array producer argument for " .. p.name)
+        extra = "nullary"
+    end
     assert(
         not p.mode or (bools == 0 and p.z == nil) or (p.mode == "finish" and not p.transfer),
         "expected a synchronous scalar frame for " .. p.name
@@ -394,6 +398,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         if bytes_ & 2 ~= 0 then
             validateBytes(p.ys, p.name)
         end
+        assert(p.arrayResult == entry.arrayResult, "wrong array result ABI for " .. p.name)
         assert((p.textResult == true) == (entry.textResult == true), "wrong text result ABI for " .. p.name)
         assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
         assert((p.pairResult == true) == (entry.pairResult == true), "wrong result pair ABI for " .. p.name)
@@ -414,6 +419,13 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             extra == "" or ((mask == 0 or entry.byteSpan) and not p.transfer) or macho.wideArray(p),
             "invalid extra arguments"
         )
+        if p.arrayResult then
+            macho.requireArrayResult(p, growth)
+            if p.arrayResult == "bytes" then
+                assert(entry.arity == 1, "expected a unary bytes constructor for " .. p.name)
+            end
+            extra = "array result:" .. p.arrayResult .. ":" .. extra
+        end
         if p.optionalResult then
             assert(
                 not p.transfer and (not p.mode or p.mode == "finish"),
@@ -433,13 +445,14 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
                 and p.z == nil
                 and p.w == nil
                 and (arity == 2 or p.y == 0)
+            local array = (arity == 3 or arity == 4) and macho.wideArray(p)
             assert(
-                (entry.byteSpan and p.byteSpan ~= nil or scalar)
+                (entry.byteSpan and p.byteSpan ~= nil or scalar or array)
                 and p.mode == "finish"
                 and not p.transfer
                 and not p.textResult
-                and (not p.countFrees or p.ys ~= nil),
-                "result pairs require synchronous scalar or byte span arguments"
+                and (not p.countFrees or p.ys ~= nil or array),
+                "invalid synchronous result pair arguments for " .. p.name
             )
             extra = "pair result" .. extra
         end

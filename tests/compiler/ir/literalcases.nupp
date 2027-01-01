@@ -1,6 +1,7 @@
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.literals
@@ -58,7 +59,7 @@ end
 local function digitCall(digit: control.Graph, digitName: string): function(string, integer): integer
     return function(name: string, value: integer): integer
         assert(name == digitName, name)
-        local parsed, site = control.evaluate(digit, value, 0, unreachable)
+        local parsed, site = evaluator.evaluate(digit, value, 0, unreachable)
         assert(site == 0)
         return parsed
     end
@@ -115,7 +116,7 @@ export function nativeInputs(): nil
         assert(literals.integer(input) == expected, label)
         local data = bytes(input)
         for _, g in ipairs({parser, reduced}) do
-            local parsed, site = control.evaluateOptional(g, data, leaf)
+            local parsed, site = evaluator.evaluateOptional(g, data, leaf)
             assert(site == 0, label .. " trapped at " .. tostring(site))
             assert(parsed == expected, label)
         end
@@ -162,7 +163,7 @@ export function nativeInputs(): nil
     local trap = [[export function head(xs: Span<u8>): i64? return i64(xs[0]) end]]
     local checked = sourcegraph.lower(modules.resolve("head", {head = trap})[1])
     control.verify(checked, {})
-    local value, site = control.evaluateOptional(checked, {}, unreachable)
+    local value, site = evaluator.evaluateOptional(checked, {}, unreachable)
     assert(value == nil and site == trap:find("[0]", 1, true))
 end
 
@@ -362,23 +363,23 @@ export function byteOffsets(): nil
         assert(literals.hex(input, 1) == expected)
         local data = bytes(input)
         for _, g in ipairs(hex) do
-            local value, site = control.evaluateOptional(g, data, leaf, 1)
+            local value, site = evaluator.evaluateOptional(g, data, leaf, 1)
             assert(value == expected and site == 0, tostring(byte))
         end
     end
     for _, g in ipairs(hex) do
         for _, at in ipairs({math.mininteger, -1, 1, math.maxinteger}) do
-            local value, site = control.evaluateOptional(g, {48}, leaf, at)
+            local value, site = evaluator.evaluateOptional(g, {48}, leaf, at)
             assert(value == nil and site == 0)
         end
-        assert(not pcall(control.evaluateOptional, g, {48}, leaf))
-        assert(not pcall(control.evaluateOptional, g, {48}, leaf, 0, 1))
+        assert(not pcall(evaluator.evaluateOptional, g, {48}, leaf))
+        assert(not pcall(evaluator.evaluateOptional, g, {48}, leaf, 0, 1))
     end
 
     local function scan(plans: {control.Graph}, input: string, at: integer, expected: integer, limit: integer?): nil
         local data = bytes(input)
         for _, g in ipairs(plans) do
-            local result, site = control.evaluate(g, 0, 0, unreachable, {data}, nil, at, limit)
+            local result, site = evaluator.evaluate(g, 0, 0, unreachable, {data}, nil, at, limit)
             assert(site == 0 and result == expected)
         end
     end
@@ -396,8 +397,8 @@ export function byteOffsets(): nil
     scan(decimal, "x0123" .. raw, 1, 5, math.maxinteger)
     scan(decimal, "x0123", 5, 5, 3)
     for _, g in ipairs(decimal) do
-        assert(not pcall(control.evaluate, g, 0, 0, unreachable, {{48}}, nil, 0))
-        local _, site = control.evaluate(g, 0, 0, unreachable, {{48}}, nil, -1, 0)
+        assert(not pcall(evaluator.evaluate, g, 0, 0, unreachable, {{48}}, nil, 0))
+        local _, site = evaluator.evaluate(g, 0, 0, unreachable, {{48}}, nil, -1, 0)
         assert(site > 0)
     end
 
@@ -407,13 +408,13 @@ export function byteOffsets(): nil
 end]]
     local read = sourcegraph.lower(modules.resolve("app", {app = code})[1])
     for _, g in ipairs(checked(read, 4)) do
-        local value, site = control.evaluateOptional(g, {255}, unreachable, 0, -255)
+        local value, site = evaluator.evaluateOptional(g, {255}, unreachable, 0, -255)
         assert(value == 0 and site == 0)
         for _, at in ipairs({-1, 1}) do
-            value, site = control.evaluateOptional(g, {255}, unreachable, at, 0)
+            value, site = evaluator.evaluateOptional(g, {255}, unreachable, at, 0)
             assert(value == nil and site == code:find("[at]", 1, true))
         end
-        value, site = control.evaluateOptional(g, {255}, unreachable, 0, math.maxinteger)
+        value, site = evaluator.evaluateOptional(g, {255}, unreachable, 0, math.maxinteger)
         assert(value == nil and site == code:find("+ add", 1, true))
     end
 end
@@ -427,7 +428,7 @@ export function decimalBytePairs(): nil
         assert(value == expected and offset == nextAt, input)
         local data = bytes(input)
         for _, g in ipairs(plans) do
-            local byte, position, site = control.evaluatePair(g, data, unreachable, at)
+            local byte, position, site = evaluator.evaluatePair(g, data, unreachable, at)
             assert(byte == expected and position == nextAt and site == 0, input)
         end
     end
@@ -460,7 +461,7 @@ export function hexBytePairs(): nil
         assert(value == expected and offset == nextAt)
         local data = bytes(input)
         for _, g in ipairs(plans) do
-            local byte, position, site = control.evaluatePair(g, data, leaf, at, nil, graphs)
+            local byte, position, site = evaluator.evaluatePair(g, data, leaf, at, nil, graphs)
             assert(byte == expected and position == nextAt and site == 0, input)
         end
     end
@@ -566,7 +567,7 @@ export function pairedReaders(): nil
         assert(code == expected and position == after)
         local data = bytes(text)
         for _, g in ipairs(plans) do
-            local n, cursor, site = control.evaluatePair(g, data, leaf, at, nil, graphs)
+            local n, cursor, site = evaluator.evaluatePair(g, data, leaf, at, nil, graphs)
             assert(n == expected and cursor == after and site == 0, text)
         end
     end
@@ -606,9 +607,9 @@ export function unicodePairs(): nil
     local plans = checked(assert(graphs[ROOT .. ".unicode"]), 3)
     for _, g in ipairs(plans) do
         assert(g.optionalResult and g.pairResult)
-        assert(not pcall(control.evaluateOptional, g, {}, leaf, 0))
-        assert(not pcall(control.evaluatePair, g, {}, leaf))
-        assert(not pcall(control.evaluatePair, g, {}, leaf, 0, 0))
+        assert(not pcall(evaluator.evaluateOptional, g, {}, leaf, 0))
+        assert(not pcall(evaluator.evaluatePair, g, {}, leaf))
+        assert(not pcall(evaluator.evaluatePair, g, {}, leaf, 0, 0))
     end
 
     local function check(text: string, at: integer, expected: integer?, offset: integer): nil
@@ -616,7 +617,7 @@ export function unicodePairs(): nil
         assert(value == expected and nextAt == offset, text)
         local data = bytes(text)
         for _, g in ipairs(plans) do
-            local code, position, site = control.evaluatePair(g, data, leaf, at)
+            local code, position, site = evaluator.evaluatePair(g, data, leaf, at)
             assert(site == 0 and code == expected and position == offset, text)
         end
     end
@@ -645,13 +646,13 @@ end]]
     local graph = sourcegraph.lower(modules.resolve("app", {app = text})[1])
     for _, g in ipairs(checked(graph, 4)) do
         assert(g.pairResult and not g.optionalResult)
-        local first, second, site = control.evaluatePair(g, {12, 255}, unreachable, 1, -3)
+        local first, second, site = evaluator.evaluatePair(g, {12, 255}, unreachable, 1, -3)
         assert(first == -2 and second == 255 and site == 0)
-        first, second, site = control.evaluatePair(g, {12, 255}, unreachable, 1, math.maxinteger)
+        first, second, site = evaluator.evaluatePair(g, {12, 255}, unreachable, 1, math.maxinteger)
         assert(first == nil and second == 0 and site == text:find("+ delta", 1, true))
-        first, second, site = control.evaluatePair(g, {}, unreachable, 1, 0)
+        first, second, site = evaluator.evaluatePair(g, {}, unreachable, 1, 0)
         assert(first == nil and second == 0 and site == text:find("[at]", 1, true))
-        assert(not pcall(control.evaluate, g, 0, 0, unreachable, {{12}}, nil, 0, 1))
+        assert(not pcall(evaluator.evaluate, g, 0, 0, unreachable, {{12}}, nil, 0, 1))
     end
 
     for _, bad in ipairs({
@@ -692,12 +693,12 @@ end]]
     local graph = sourcegraph.lower(modules.resolve("app", {app = text})[1])
     for _, g in ipairs(checked(graph, 2)) do
         for _, x in ipairs({math.mininteger, 0, math.maxinteger}) do
-            local low, high, site = control.evaluateScalarPair(g, x, 0, unreachable)
+            local low, high, site = evaluator.evaluateScalarPair(g, x, 0, unreachable)
             assert(site == 0 and low == math.min(x, 0) and high == math.max(x, 0))
         end
-        assert(not pcall(control.evaluateScalarPair, g, 0, nil, unreachable))
-        assert(not pcall(control.evaluatePair, g, {}, unreachable))
-        assert(not pcall(control.evaluate, g, 0, 0, unreachable))
+        assert(not pcall(evaluator.evaluateScalarPair, g, 0, nil, unreachable))
+        assert(not pcall(evaluator.evaluatePair, g, {}, unreachable))
+        assert(not pcall(evaluator.evaluate, g, 0, 0, unreachable))
     end
     graph.optionalResult = true
     assert(not pcall(control.verify, graph, {}))
@@ -755,16 +756,16 @@ export function utf8Packing(): nil
         local packed, length = utf8encode.pack(code)
         assert(packed == expected and length == #encoded)
         for _, g in ipairs(plans) do
-            local word, size, site = control.evaluateScalarPair(g, code, nil, unreachable)
+            local word, size, site = evaluator.evaluateScalarPair(g, code, nil, unreachable)
             assert(site == 0 and word == expected and size == #encoded, tostring(code))
         end
     end
     for _, code in ipairs({math.mininteger, -1, 0xd800, 0xdabc, 0xdfff, 0x110000, math.maxinteger}) do
         assert(not pcall(utf8encode.pack, code))
         for _, g in ipairs(plans) do
-            local word, size, site = control.evaluateScalarPair(g, code, nil, unreachable)
+            local word, size, site = evaluator.evaluateScalarPair(g, code, nil, unreachable)
             assert(word == 0 and size == 0 and site > 0 and d.text:sub(site, site + 5) == "assert")
         end
     end
-    assert(not pcall(control.evaluateScalarPair, plans[1], 0, 0, unreachable))
+    assert(not pcall(evaluator.evaluateScalarPair, plans[1], 0, 0, unreachable))
 end

@@ -1,6 +1,7 @@
 import compiler.edit.allocation
 import compiler.edit.coloring
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.encoding
 import compiler.edit.locationcheck
 import compiler.edit.macho
@@ -8,7 +9,8 @@ import compiler.edit.machine
 import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.sourcegraph
-import compiler.edit.valueset
+import compiler.edit.valuepredicates
+import compiler.edit.valuewords
 
 export const HELPER: string = [[export function weight(x: i64): i64
     if x == 7 then return 14 end
@@ -53,7 +55,7 @@ export function fixture(target: native.Target): (string, string)
     local declarations = modules.resolve("fixture", {fixture = program(), helper = HELPER})
     local g = sourcegraph.lower(declarations[2])
     local f = machine.select(g, target, control.verify(g, {["helper.weight"] = 1}))
-    local live: valueset.Set? = nil
+    local live: valuewords.Set? = nil
     for _, block in ipairs(f.blocks) do
         for _, ins in ipairs(block) do
             if machine.scalarCall(ins.kind) then
@@ -65,7 +67,7 @@ export function fixture(target: native.Target): (string, string)
     local across = assert(live)
     local count: integer = 0
     for v = 0, #g.body.types - 1 do
-        if valueset.has(across, v) and f.facts.literals[v] == nil then
+        if valuepredicates.has(across, v) and f.facts.literals[v] == nil then
             count += 1
         end
     end
@@ -91,13 +93,13 @@ export function fixture(target: native.Target): (string, string)
     local whole = allocation.allocate(f, 4)
     local preserved = false
     for v, color in pairs(assert(whole.homes)) do
-        if color >= coloring.PRESERVED and valueset.has(across, v) then
+        if color >= coloring.PRESERVED and valuepredicates.has(across, v) then
             preserved = true
         end
     end
     assert(preserved and whole.saved > 0)
     for _, x in ipairs({7, -3}) do
-        local n, site = control.evaluate(g, x, 0, function(name: string, arg: integer): integer
+        local n, site = evaluator.evaluate(g, x, 0, function(name: string, arg: integer): integer
             assert(name == "helper.weight")
             return weight(arg)
         end)

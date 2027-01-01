@@ -1,6 +1,7 @@
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.link
@@ -22,20 +23,20 @@ local function mutations(helpers: Graphs, surrogate: integer, revision: session.
     local append = assert(helpers[APPEND])
     local tail = assert(helpers["byteparameters.tail"])
     local xs: {integer} = {0, 255}
-    local value, site = control.evaluate(append, 0, 0x1f30d, noLeaf, {xs}, helpers)
+    local value, site = evaluator.evaluate(append, 0, 0x1f30d, noLeaf, {xs}, helpers)
     assert(value == 6 and site == 0 and table.concat(xs, ",") == "0,255,240,159,140,141")
-    value, site = control.evaluate(tail, 0, 0xe9, noLeaf, {xs}, helpers)
+    value, site = evaluator.evaluate(tail, 0, 0xe9, noLeaf, {xs}, helpers)
     assert(value == 169 and site == 0 and table.concat(xs, ",") == "0,255,240,159,140,141,195,169")
-    value, site = control.evaluate(tail, 0, 0xd800, noLeaf, {xs}, helpers)
+    value, site = evaluator.evaluate(tail, 0, 0xd800, noLeaf, {xs}, helpers)
     local distance = assert(tail.slot) - assert(assert(helpers[PACK]).slot)
     assert(value == 0 and site == distance * control.BORROW_SITE + surrogate)
     assert(session.failure(revision, "byteparameters.tail", site) == session.failure(revision, PACK, surrogate))
     assert(table.concat(xs, ",") == "0,255,240,159,140,141,195,169")
-    value, site = control.evaluate(assert(helpers["byteparameters.cleared"]), 0, 0, noLeaf, {xs}, helpers)
+    value, site = evaluator.evaluate(assert(helpers["byteparameters.cleared"]), 0, 0, noLeaf, {xs}, helpers)
     assert(value == 0 and site == 0 and #xs == 0)
     for _, invalid in ipairs({-1, 256}) do
         xs[1] = invalid
-        assert(not pcall(control.evaluate, append, 0, 65, noLeaf, {xs}, helpers))
+        assert(not pcall(evaluator.evaluate, append, 0, 65, noLeaf, {xs}, helpers))
         assert(#xs == 1 and xs[1] == invalid)
     end
 end
@@ -44,16 +45,16 @@ local function aliases(helpers: Graphs, access: integer): nil
     local through = assert(helpers["byteparameters.through"])
     local mixed = assert(helpers["byteparameters.mixed"])
     local xs: {integer}, ys: {integer} = {}, {1, 2, 3, 4}
-    local value, site = control.evaluate(through, 0, 0, noLeaf, {xs, ys}, helpers)
+    local value, site = evaluator.evaluate(through, 0, 0, noLeaf, {xs, ys}, helpers)
     assert(value == 4 and site == 0 and table.concat(xs, ",") == "240,159,140,141")
-    value, site = control.evaluate(through, 0, 0, noLeaf, {xs, ys}, helpers)
+    value, site = evaluator.evaluate(through, 0, 0, noLeaf, {xs, ys}, helpers)
     assert(value == 0 and site == access and table.concat(ys, ",") == "1,2,3,4")
     assert(table.concat(xs, ",") == "240,159,140,141,240,159,140,141")
-    value, site = control.evaluate(through, 0, 0, noLeaf, {ys, ys}, helpers)
+    value, site = evaluator.evaluate(through, 0, 0, noLeaf, {ys, ys}, helpers)
     assert(value == 141 and site == 0 and table.concat(ys, ",") == "1,2,3,4,240,159,140,141")
-    assert(not pcall(control.evaluate, mixed, 0, 0, noLeaf, {ys, ys}, helpers))
+    assert(not pcall(evaluator.evaluate, mixed, 0, 0, noLeaf, {ys, ys}, helpers))
     assert(#ys == 8)
-    value, site = control.evaluate(mixed, 0, 0, noLeaf, {ys, {-2000}}, helpers)
+    value, site = evaluator.evaluate(mixed, 0, 0, noLeaf, {ys, {-2000}}, helpers)
     assert(value == -1935 and site == 0 and #ys == 9 and ys[9] == 65)
 end
 
@@ -81,10 +82,10 @@ export function borrowedBytes(): nil
     for _, helpers in ipairs({original, reduced}) do
         assert(assert(helpers[APPEND]).byteMask == 1 and assert(helpers["byteparameters.through"]).byteMask == 3)
         local localBuffer = assert(helpers["byteparameters.localBuffer"])
-        local value, site = control.evaluate(localBuffer, 0x1f30d, 0, noLeaf, nil, helpers)
+        local value, site = evaluator.evaluate(localBuffer, 0x1f30d, 0, noLeaf, nil, helpers)
         assert(value == 141 and site == 0)
         local ys: {integer} = {0}
-        value, site = control.evaluate(assert(helpers["byteparameters.second"]), 255, 0, noLeaf, {{}, ys}, helpers)
+        value, site = evaluator.evaluate(assert(helpers["byteparameters.second"]), 255, 0, noLeaf, {{}, ys}, helpers)
         assert(value == 255 and site == 0 and ys[1] == 255)
         mutations(helpers, surrogate, revision)
         aliases(helpers, access)

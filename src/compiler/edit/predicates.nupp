@@ -15,12 +15,21 @@ local type Tree = {
     cursor: tokens.Cursor
 }
 
+export function literal(c: tokens.Cursor): tokens.Token
+    local t = c.token
+    if t.text ~= "true" and t.text ~= "false" then
+        tokens.reject(c.source, t.at, "expected true or false as the boolean result")
+    end
+    tokens.advance(c)
+
+    return {text = t.text == "true" and "1" or "0", at = t.at}
+end
+
 local function scalar(tree: Tree): (tokens.Token, boolean)
     local c = tree.cursor
     local t = c.token
     if t.text == "true" or t.text == "false" then
-        tokens.advance(c)
-        return {text = t.text == "true" and "1" or "0", at = t.at}, true
+        return literal(c), true
     end
     local value = tokens.operand(c)
     if value.index or value.text:sub(1, 1) == "#" then

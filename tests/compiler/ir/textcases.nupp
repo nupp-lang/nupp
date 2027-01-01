@@ -1,6 +1,7 @@
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.sourcegraph
 import compiler.edit.utf8scan
@@ -105,7 +106,7 @@ export function validation(): nil
             data[i] = assert(input:byte(i))
         end
         for _, g in ipairs({graph, reduced}) do
-            local value, site = control.evaluate(g, 0, 0, unreachable, {data})
+            local value, site = evaluator.evaluate(g, 0, 0, unreachable, {data})
             assert(site == 0 and value == offset, label .. " offset " .. tostring(value) .. " site " .. tostring(site))
         end
     end

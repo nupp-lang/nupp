@@ -8,7 +8,7 @@ import compiler.edit.ir
 import compiler.edit.resumeslots
 import compiler.edit.slots
 import compiler.edit.task
-import compiler.edit.valueset
+import compiler.edit.valuepredicates
 
 export const WORDS: integer = slots.WORDS
 export const POINT: integer = 5
@@ -96,7 +96,7 @@ export function build(g: control.Graph, facts: control.Facts, reverse: boolean, 
             end
             local live: {integer}, locations: {integer} = {}, {}
             for v = 0, #g.body.types - 1 do
-                if valueset.has(facts.incoming[dest], v) and facts.literals[v] == nil then
+                if valuepredicates.has(facts.incoming[dest], v) and facts.literals[v] == nil then
                     local j = #live + 1
                     locations[j] = reverse and resumeslots.reverse(live) or resumeslots.forward(live)
                     live[j] = v

@@ -3,6 +3,7 @@
 -- edge, including back edges, without following runtime loop iterations.
 import compiler.edit.arithmetic
 import compiler.edit.arrayabi
+import compiler.edit.bitwise
 import compiler.edit.coloring
 import compiler.edit.control
 import compiler.edit.allocation
@@ -10,6 +11,8 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.recovery
+import compiler.edit.valuewords
+import compiler.edit.valuepredicates
 import compiler.edit.valueset
 
 const A = machine.A
@@ -64,7 +67,7 @@ local function checkEdge(f: machine.Function, p: allocation.Plan, state: State, 
         params[v] = g.arguments[e][i]
     end
     for v = 0, #g.body.types - 1 do
-        if params[v] ~= nil or (valueset.has(f.facts.incoming[dest], v) and f.facts.literals[v] == nil) then
+        if params[v] ~= nil or (valuepredicates.has(f.facts.incoming[dest], v) and f.facts.literals[v] == nil) then
             local slot = allocation.home(p, v)
             assert(valid(p, slot) and expected[slot] == nil, "overlapping live homes")
             expected[slot] = params[v] or v
@@ -100,6 +103,17 @@ export function check(f: machine.Function, p: allocation.Plan): nil
         end
     end
     assert(#p.owned == owned)
+    local results: {[integer]: integer} = {}
+    if owned > 0 then
+        for at, op in ipairs(g.body.operations) do
+            if machine.resultCall(op.kind) then
+                local owner = g.body.numbers[at]
+                assert(not results[owner], "duplicate array result owner")
+                results[owner] = at
+            end
+        end
+    end
+    local allocated: integer = 0
     assert(p.bytes < 4096 and p.bytes == ((words + 1) // 2) * 16)
     if p.homes then
         for v, color in pairs(assert(p.homes)) do
@@ -111,7 +125,9 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     for i, block in ipairs(f.blocks) do
         local state: State = {}
         if i == 1 then
-            state[A] = 0
+            if g.body.arity > 0 then
+                state[A] = 0
+            end
             if g.body.arity >= 2 then
                 state[B] = 1
             end
@@ -125,7 +141,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
         else
             for v = 0, #g.body.types - 1 do
-                if valueset.has(f.facts.incoming[i], v) and f.facts.literals[v] == nil then
+                if valuepredicates.has(f.facts.incoming[i], v) and f.facts.literals[v] == nil then
                     local slot = allocation.home(p, v)
                     assert(valid(p, slot) and state[slot] == nil)
                     state[slot] = v
@@ -149,7 +165,11 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     assert(ins.result == -1 and ins.y >= 0 and g.body.types[ins.y + 1] == ir.I64)
                 end
             end
-            if ins.kind == arithmetic.MUL then
+            if ins.kind == bitwise.SHL or ins.kind == bitwise.SHR then
+                assert(ins.x >= 0 and ins.y >= 0 and ins.result >= 0)
+                local count = f.facts.literals[ins.y]
+                assert(ins.immediate == count and (count == nil or count >= 0 and count < 64))
+            elseif ins.kind == arithmetic.MUL then
                 assert(ins.x >= 0 and ins.y >= 0 and ins.result >= 0 and ins.site > 0)
                 local n = ins.immediate
                 assert(n == nil or f.target == "x86_64" and n >= -128 and n <= 127, "illegal multiply immediate")
@@ -160,19 +180,24 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(register(p, s.right) and state[s.right] == ins.y, "wrong right operand")
             end
             if ins.kind == flow.SECOND then
-                assert(g.pairResult and (g.byteSpan and not g.waits or control.scalarPair(g)))
+                assert(g.pairResult and (g.byteSpan and not g.waits or control.scalarPair(g) or control.arrayPair(g)))
                 assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
                 assert(j < #block and block[j + 1].kind == ir.RETURN)
-                assert(valueset.has(ins.after, block[j + 1].x), "first result must stay live")
+                assert(valuepredicates.has(ins.after, block[j + 1].x), "first result must stay live")
             elseif ins.kind == ir.RETURN then
                 assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
+            end
+            if ins.kind == flow.LIST or ins.kind == flow.ARGARRAY then
+                allocated += 1
+                assert(i == 1 and ins.owner == allocated and (params[allocated] ~= nil) == (ins.kind == flow.ARGARRAY))
             end
             if ins.kind == machine.RANGE_OFFSET then
                 assert(j < #block and block[j + 1].kind == flow.SCAN_RANGE)
                 assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
                 assert(ins.owner == 0 and ins.immediate == nil)
-            elseif ins.kind == flow.PAIR_CALL then
-                assert(not g.waits and ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
+            elseif ins.kind == flow.PAIR_CALL or ins.kind == flow.RESULT_CALL then
+                local nullary = ins.kind == flow.RESULT_CALL and ins.x == -1
+                assert(not g.waits and (nullary or ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64))
                 assert(ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
             elseif machine.frameRead(ins.kind) then
                 assert(j > 1)
@@ -184,7 +209,19 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 end
                 assert(ins.x == -1 and ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
             end
-            if machine.scalarCall(ins.kind) or ins.kind == ir.RETURN then
+            if machine.resultCall(ins.kind) then
+                local owner = ins.owner
+                assert(arrays[owner] == 0 and growing[owner] and not params[owner])
+                assert(j > 1 and block[j - 1].kind == flow.LIST and block[j - 1].owner == owner)
+                local at = assert(results[owner], "unexpected array result owner")
+                local op = g.body.operations[at]
+                local input = ins.kind == flow.ARRAY_PRODUCER and assert(ins.secondOwner) or ins.x
+                assert(
+                    op.kind == ins.kind and op.x == input and op.result == ins.result and ins.name == g.body.names[at]
+                )
+                results[owner] = nil
+            end
+            if machine.scalarCall(ins.kind) and ins.x >= 0 or ins.kind == ir.RETURN then
                 assert(s.left == A)
             end
             if machine.arrayCall(ins.kind) then
@@ -201,13 +238,20 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     assert(ins.y == -1 and s.right == 0)
                 end
                 assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
-                if ins.kind == flow.BUFFER_CALL then
+                if ins.kind == flow.BUFFER_CALL or ins.kind == flow.ARRAY_PRODUCER then
                     local other = assert(ins.secondOwner)
-                    local packed = assert(g.byteArrays)
                     assert(not g.waits and ins.x == -1 and s.left == 0 and ins.immediate == nil)
-                    assert(packed[ins.owner] and not packed[other] and p.arrays[other] ~= nil)
+                    assert(p.arrays[other] ~= nil and (params[other] or growing[other]))
                     assert(not g.byteSpan or ins.owner ~= 1 and other ~= 1)
-                    assert((params[ins.owner] or growing[ins.owner]) and (params[other] or growing[other]))
+                    if ins.kind == flow.ARRAY_PRODUCER then
+                        assert(
+                            not g.span and other >= 1 and other < ins.owner,
+                            "expected an initialized mutable producer input"
+                        )
+                    else
+                        local packed = assert(g.byteArrays)
+                        assert(packed[ins.owner] and not packed[other] and (params[ins.owner] or growing[ins.owner]))
+                    end
                 elseif ins.kind == flow.BORROW or ins.kind == flow.VIEW then
                     assert(ins.x == -1 and s.left == 0 and ins.immediate == nil)
                     local packed = g.byteArrays and g.byteArrays[ins.owner]
@@ -249,20 +293,22 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     if w.owner >= 0 then
                         assert(state[w.owner] == w.owner and state[w.field] == w.field)
                     end
-                    local seen = valueset.empty()
+                    local seen = valuewords.empty()
                     local used: integer = 0
                     assert(#point.slots == #point.values)
                     for k, v in ipairs(point.values) do
                         local slot = point.slots[k]
                         assert(slot >= recovery.FIRST and slot < recovery.WORDS and used & (1 << slot) == 0)
-                        assert(allocation.home(p, v) == v and v >= 0 and v < p.words and not valueset.has(seen, v))
+                        assert(
+                            allocation.home(p, v) == v and v >= 0 and v < p.words and not valuepredicates.has(seen, v)
+                        )
                         seen, used = valueset.add(seen, v), used | (1 << slot)
                     end
                     local required = f.facts.incoming[point.dest]
                     for v in pairs(f.facts.literals) do
                         required = valueset.remove(required, v)
                     end
-                    assert(valueset.equal(seen, required) and (w.pending < 0 or valueset.has(seen, w.pending)))
+                    assert(valueset.equal(seen, required) and (w.pending < 0 or valuepredicates.has(seen, w.pending)))
                 end
                 checkEdge(f, p, state, ins.edge)
                 if ins.kind == ir.BRANCH then
@@ -271,6 +317,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
         end
     end
+    assert(allocated == #arrays and next(results) == nil)
     if p.layout then
         assert(points == #assert(p.layout).points)
     end

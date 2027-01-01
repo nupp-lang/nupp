@@ -2,6 +2,7 @@
 import bench.realmodules
 import bench.arrayprobes
 import compiler.edit.link
+import compiler.edit.binary
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.task
@@ -172,21 +173,34 @@ local function bucketSearch(target: native.Target): nil
     local probes: {macho.Probe} = {}
     local expected = ""
 
-    local function find(key: integer, remaining: integer, result: integer): nil
+    local function check(key: integer, remaining: integer, result: integer, rest: integer, frees: integer): nil
         probes[
             #probes + 1
-        ] = {name = root .. ".find", x = 0, xs = cells, y = key, z = remaining, mode = "finish", report = true}
-        expected ..= record(result, task.DONE, 0)
+        ] = {
+            name = root .. ".intern",
+            x = 0,
+            xs = cells,
+            y = key,
+            z = 91,
+            w = remaining,
+            mode = "finish",
+            report = true,
+            pairResult = true,
+            countFrees = true
+        }
+        expected ..= binary.wide(
+            result
+        ) .. binary.wide(task.DONE) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(0) .. binary.wide(rest)
     end
 
-    find(11, 0, -1)
-    find(last, 2, -1)
-    find(last, 3, 4)
+    check(11, 0, 0, -1, 0)
+    check(last, 2, 0, -1, 0)
+    check(last, 3, 44, 0, 0)
     run(link.update(path, revision, probes, nil), expected)
     probes, expected = {}, ""
-    -- The first id equals the second key. Only even positions may match.
-    find(22, 2, 2)
-    find(33, 3, #cells)
+    -- The first ID equals the second key. Only keys may match.
+    check(22, 2, 33, 0, 0)
+    check(33, 3, 91, 0, 1)
     run(link.update(path .. "_miss", revision, probes, nil), expected)
     workspace.close(work)
 end

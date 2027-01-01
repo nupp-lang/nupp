@@ -182,9 +182,21 @@ addition, then edits an executable. It also runs the compiler's
 work budget and three-part hash-consing key on both targets. The
 four-argument case keeps all inputs live across checked arithmetic.
 The same driver checks a boolean guard on the hash calculation and
-the [collision scan](../../src/compiler/edit/probe.nupp) over an
-integer array, with exact and exhausted budgets.
+the [bucket update](../../src/compiler/edit/probe.nupp) over an
+integer array, including growth, exact budgets and exhaustion.
 The driver checks assertion positions relative to the declaration.
+
+Run these signed checks with `./bin/nupp run bench/first-edit/NAME.nupp`,
+substituting the driver name for `NAME`.
+
+| Driver | What the executable checks |
+| --- | --- |
+| [arrayresults](arrayresults.nupp) | Empty and grown byte and word results, including failure cleanup |
+| [arraycallers](arraycallers.nupp) | Transfer to a caller, forwarding and failure after transfer |
+| [arrayproducers](arrayproducers.nupp) | Borrowed array inputs and the compiler's binary field encoder |
+| [bytecopy](bytecopy.nupp) | Independent byte storage, embedded zeros, growth and release |
+| [valuewords](valuewords.nupp) | Empty and multiword sets, an imported element width edit and undo |
+| [wordpredicates](wordpredicates.nupp) | Membership, equality and disjointness with aliased and separate arrays |
 
 Run only the signed probes for literal offsets with
 `BYTE_OFFSETS=1 ./bin/nupp run bench/first-edit/sourceloops.nupp`.

@@ -1,0 +1,64 @@
+import bench.arrayprobes
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.arraycallers
+
+local function record(value: integer, status: integer, frees: integer, site: integer): string
+    return binary.wide(value) .. binary.wide(status) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(site)
+end
+
+local function run(target: native.Target): nil
+    local root = arraycallers.ROOT
+    local path = ".nupp/arraycallers_" .. target
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, {arraycallers = arraycallers.CLIENT, maker = arraycallers.MAKER}))
+    local consume, relay = root .. ".consume", root .. ".relay"
+
+    local function check(group: string, probes: {macho.Probe}, expected: string): nil
+        for _, probe in ipairs(probes) do
+            probe.mode, probe.report, probe.countFrees = "finish", true, true
+        end
+        local exe = link.update(path .. group, revision, probes, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, expected)
+    end
+
+    local nested = arrayprobes.routedSite(
+        revision,
+        consume,
+        "maker.bytes",
+        arraycallers.assertionSite(arraycallers.MAKER, "bytes")
+    )
+    check(
+        "_consume",
+        {{name = consume, x = 1, y = 0}, {name = consume, x = -1, y = 0}, {name = consume, x = 2, y = 0}},
+        record(
+            332,
+            task.DONE,
+            1,
+            0
+        ) .. record(
+            0,
+            task.ASSERTION,
+            1,
+            nested
+        ) .. record(0, task.ASSERTION, 1, arraycallers.assertionSite(arraycallers.CLIENT, "consume"))
+    )
+
+    check(
+        "_relay",
+        {{name = relay, x = 140, y = 0, arrayResult = "i64"}, {name = relay, x = 0, y = 0, arrayResult = "i64"}},
+        record(141, task.DONE, 1, 0) .. binary.wide(-4294967297) .. record(0, task.DONE, 0, 0) .. binary.wide(0)
+    )
+
+    local invalid: macho.Probe = {name = relay, x = 1, y = 0, arrayResult = "u8", mode = "finish", report = true}
+    assert(not pcall(link.update, path .. "_invalid", revision, {invalid}, nil))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

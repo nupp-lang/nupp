@@ -6,8 +6,14 @@ import tests.compiler.ir.lexemes
 import tests.compiler.ir.fieldio
 import tests.compiler.ir.mixedrecords
 import tests.compiler.ir.recordlinks
+import tests.compiler.ir.arrayresults
+import tests.compiler.ir.arraycallers
+import tests.compiler.ir.arrayproducers
+import tests.compiler.ir.wordpredicates
 import tests.compiler.ir.widegraph
 import tests.compiler.ir.widespills
+import compiler.edit.valuewords
+import compiler.edit.valuepredicates
 import compiler.edit.valueset
 import tests.compiler.ir.rangecalls
 import tests.compiler.ir.layoutcases
@@ -36,6 +42,7 @@ import tests.compiler.ir.literalbounds
 import compiler.edit.allocation
 import compiler.edit.coloring
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.loopexamples
 import compiler.edit.locationcheck
 import compiler.edit.machine
@@ -921,13 +928,13 @@ function M.loopDominanceAndSimultaneousBindings(): nil
         local count = math.max(0, n)
         local sum = count * (count - 1) // 2
         for k = -1, 9 do
-            assert(control.evaluate(total, n, k, weight) == sum + (n > 7 and k == 7 and 7 or 0))
-            assert(control.evaluate(swap, n, k, weight) == (count % 2 == 0 and k or -7))
-            assert(control.evaluate(frequent, n, k, weight) == sum + count * k + (n > 7 and 7 or 0))
+            assert(evaluator.evaluate(total, n, k, weight) == sum + (n > 7 and k == 7 and 7 or 0))
+            assert(evaluator.evaluate(swap, n, k, weight) == (count % 2 == 0 and k or -7))
+            assert(evaluator.evaluate(frequent, n, k, weight) == sum + count * k + (n > 7 and 7 or 0))
         end
     end
-    local _, first = control.evaluate(frequent, 2, math.maxinteger, weight)
-    local _, second = control.evaluate(frequent, 3, math.maxinteger // 3, weight)
+    local _, first = evaluator.evaluate(frequent, 2, math.maxinteger, weight)
+    local _, second = evaluator.evaluate(frequent, 3, math.maxinteger // 3, weight)
     assert(first == 1 and second == 2)
     total.arguments[8][1] = 8
     assert(not pcall(control.verify, total, {weight = 1}))
@@ -1172,17 +1179,18 @@ M.scalarBits = bitops.scalarValues
 M.infixPrecedence = infixcases.precedence
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
+M.valueWords = bitops.valueWords
 M.shiftChecks = bitops.invalidShiftsAndMetadata
 M.bitSelection = bitops.nativeSelection
 M.wideScalarInputs = bitops.wideInputs
 function M.valueSets(): nil
-    local prior = valueset.empty()
+    local prior = valuewords.empty()
     for v = 0, 255 do
         local with = valueset.add(prior, v)
-        local one = valueset.singleton(v)
-        assert(valueset.has(with, v) and not valueset.has(prior, v))
-        assert(valueset.equal(with, valueset.prefix(v + 1)))
-        assert(valueset.disjoint(prior, one) and not valueset.disjoint(with, one))
+        local one = valuewords.singleton(v)
+        assert(valuepredicates.has(with, v) and not valuepredicates.has(prior, v))
+        assert(valueset.equal(with, valuewords.prefix(v + 1)))
+        assert(valuepredicates.disjoint(prior, one) and not valuepredicates.disjoint(with, one))
         assert(valueset.equal(valueset.remove(with, v), prior))
         assert(valueset.equal(valueset.union(one, prior), with))
         assert(valueset.equal(valueset.difference(with, prior), one))
@@ -1194,6 +1202,10 @@ end
 
 M.mixedRecordArguments = mixedrecords.adoption
 M.recordReferences = recordlinks.adoption
+M.arrayResults = arrayresults.adoption
+M.arrayCalls = arraycallers.adoption
+M.arrayProducers = arrayproducers.adoption
+M.wordPredicates = wordpredicates.adoption
 M.fieldInputOutput = fieldio.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run

@@ -17,6 +17,7 @@ const word = binary.word
 const pad = binary.pad
 const byte = string.char
 export const SLOT: integer = capacity.SLOT
+const REPORT_BYTES = 40
 export type Children = {[integer]: {integer}}
 export type Probe = {
     name: string,
@@ -27,6 +28,7 @@ export type Probe = {
     text: string?,
     byteSpan: string?,
     textResult: boolean?,
+    arrayResult: string?,
     optionalResult: boolean?,
     pairResult: boolean?,
     xs: {integer}?,
@@ -43,6 +45,37 @@ export type Probe = {
     iterations: integer?,
     mode: ("pause" | "resume" | "cancel" | "finish")?
 }
+
+export function requireArrayResult(p: Probe, growth: boolean): nil
+    if p.arrayResult == "bytes" then
+        assert(
+            p.xs
+            and p.byteMask == 1
+            and not p.ys
+            and not p.alias
+            and not p.byteSpan
+            and p.x == 0
+            and p.y == 0
+            and p.z == nil
+            and p.w == nil,
+            "expected one packed byte array for " .. p.name
+        )
+    end
+    assert(
+        (p.arrayResult == "u8" or p.arrayResult == "i64" or p.arrayResult == "bytes")
+        and growth
+        and p.mode == "finish"
+        and p.report
+        and not p.transfer
+        and not p.optionalResult
+        and not p.pairResult
+        and not p.textResult
+        and not p.text
+        and not p.recordX
+        and not p.recordY,
+        "expected a synchronous owned array report for " .. p.name
+    )
+end
 
 -- Only the first argument can be a descriptor in a wide scalar call.
 -- Its address takes the place of x. The remaining words are all i64.
@@ -62,7 +95,7 @@ export function wideArray(p: Probe): boolean
         and not p.childrenX
         and not p.childrenY
         and not p.optionalResult
-        and not p.pairResult
+        and not (p.pairResult and p.arrayResult)
         and not p.textResult
 end
 
@@ -283,6 +316,20 @@ local function captureText(
     return native.resolve(target, parts, labels, patches, pc, {})
 end
 
+-- Return element zero in x0/rax. A failed or empty result has length
+-- zero, so skip the data pointer entirely and retain that zero instead.
+local function firstElement(arm: boolean, slot: integer, packed: boolean): string
+    local read = resumecode.stack(arm, slot + arrayabi.DATA, 0, true)
+    local length = arraycode.length(arm, slot, false, 0)
+    if arm then
+        read ..= word(packed and 0x39400000 or 0xf9400000)
+        return length .. word(0xb4000000 | ((1 + #read // 4) << 5)) .. read
+    end
+    read ..= packed and byte(0x0f, 0xb6, 0x00) or byte(0x48, 0x8b, 0x00)
+
+    return length .. byte(0x48, 0x85, 0xc0, 0x74, #read) .. read
+end
+
 local function entry(
     target: native.Target,
     slots: native.Slots,
@@ -292,6 +339,9 @@ local function entry(
 ): (string, integer)
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
+        if probe.arrayResult then
+            requireArrayResult(probe, growth)
+        end
         local mask = probe.byteMask or 0
         local buffered = probe.byteSpan ~= nil and probe.ys ~= nil
         if buffered then
@@ -306,13 +356,17 @@ local function entry(
             local arrays = (probe.xs and 1 or 0) | ((probe.ys or probe.alias) and 2 or 0)
             assert(mask & arrays == mask and (not probe.alias or mask == 3), "invalid byte array probe")
         end
-        if probe.pairResult then
+        if probe.pairResult and probe.xs then
+            assert(
+                wideArray(probe) and (not probe.countFrees or growth and probe.report),
+                "invalid wide array result pair probe"
+            )
+        elseif probe.pairResult then
             assert(
                 probe.mode == "finish"
                 and not probe.transfer
                 and not probe.textResult
                 and not probe.text
-                and not probe.xs
                 and (buffered or not probe.ys and not probe.countFrees)
                 and not probe.alias
                 and not probe.recordX
@@ -371,7 +425,7 @@ local function entry(
         if payload ~= nil then
             assert(probe.x == 0 and probe.y == 0)
             assert(not probe.xs and not probe.alias and not probe.transfer)
-            assert(buffered or not probe.ys and not probe.countFrees)
+            assert(buffered or not probe.ys and (not probe.countFrees or probe.arrayResult ~= nil))
             if probe.byteSpan ~= nil then
                 assert(probe.text == nil and probe.mode == "finish", "invalid byte span probe")
             else
@@ -429,8 +483,8 @@ local function entry(
         if probe.textResult then
             size += 24
         else
-            size += probe.report and 40 or (probe.mode and 32 or 8)
-            if probe.optionalResult then
+            size += probe.report and REPORT_BYTES or (probe.mode and 32 or 8)
+            if probe.optionalResult or probe.arrayResult then
                 size += 8
             end
             if probe.pairResult then
@@ -548,14 +602,23 @@ local function entry(
         if probe.mode == "resume" or probe.mode == "cancel" then
             resume(dest, probe.mode == "cancel")
         end
+        local row = at
         if probe.textResult then
             code ..= captureText(target, dest, assert(extents[dest]), #code, at, probe.optionalResult == true)
             at += 24
         else
             save()
         end
-        -- The probe owns its input descriptors. Save the payload first, then
-        -- include caller-side releases in the frame report when requested.
+        -- Capture before releasing the owned descriptor. Report the free
+        -- with the other releases, even for a cleared but allocated array.
+        if probe.arrayResult then
+            local slot = scratch // 8 + frame.ARRAY_RESULT
+            code ..= firstElement(arm, slot, probe.arrayResult ~= "i64")
+            code ..= stackStore(arm, row + REPORT_BYTES, 0)
+            code ..= arraycode.descriptor(arm, slot, false, a)
+            code ..= native.jump(target, arrayabi.FREE - #code, true)
+        end
+        -- The probe owns its input descriptors as well.
         if growth and (xs or ys) then
             for arg = 1, 2 do
                 if arg == 1 and xs or arg == 2 and ys then
@@ -575,7 +638,9 @@ local function entry(
                 code ..= arm and word(0xf9401040) or byte(0x48, 0x8b, 0x42, 32)
                 save()
             end
-            if probe.optionalResult then
+            if probe.arrayResult then
+                at += 8
+            elseif probe.optionalResult then
                 code ..= arm and word(0xf9400040 | (frame.PRESENCE << 10)) or byte(0x48, 0x8b, 0x42, frame.PRESENCE * 8)
                 save()
             end

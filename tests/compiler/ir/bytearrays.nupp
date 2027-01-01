@@ -1,6 +1,7 @@
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.link
@@ -51,7 +52,7 @@ export function localBytes(): nil
             end
         end
         for _, variant in ipairs({assert(original[index]), optimized}) do
-            local value, failure = control.evaluate(variant, x, y, noLeaf, nil, helpers)
+            local value, failure = evaluator.evaluate(variant, x, y, noLeaf, nil, helpers)
             assert(value == expected and failure == site, d.name .. " at " .. tostring(failure))
         end
     end
@@ -150,9 +151,9 @@ export function lengthAcrossCall(): nil
     for _, graph in ipairs({g, optimized}) do
         control.verify(graph, leaves)
         local xs: {integer} = {0, 255}
-        local last, site = control.evaluate(graph, 0, 0, noLeaf, {xs, {1}}, helpers)
+        local last, site = evaluator.evaluate(graph, 0, 0, noLeaf, {xs, {1}}, helpers)
         assert(last == 255 and site == 0 and #xs == 2)
-        last, site = control.evaluate(graph, 0, 0, noLeaf, {xs, xs}, helpers)
+        last, site = evaluator.evaluate(graph, 0, 0, noLeaf, {xs, xs}, helpers)
         assert(last == 0 and site == at and #xs == 0)
     end
     local w = workspace.open("app", "arm64", 1)

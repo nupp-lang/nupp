@@ -190,6 +190,22 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     elseif k == flow.LIST then
         local size = assert(g.arrays)[owner]
         resize(s, owner, size, size)
+    elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER then
+        -- A scalar input cannot alias. A mutable input can also
+        -- invalidate the caller's other borrowed descriptor.
+        if k == flow.ARRAY_PRODUCER then
+            resize(s, x, 0, maxLength(g, x))
+            local params = g.arrayParams
+            if params and params[x] then
+                for alias in pairs(params) do
+                    if alias ~= x and not (g.byteSpan and alias == 1) then
+                        resize(s, alias, 0, maxLength(g, alias))
+                    end
+                end
+            end
+        end
+        resize(s, owner, 0, maxLength(g, owner))
+        s.lo[v], s.hi[v], s.length[v] = 0, maxLength(g, owner), owner
     elseif k == flow.ARGARRAY then
         resize(s, owner, 0, maxLength(g, owner))
     elseif k == flow.LOAD and (g.byteSpan and owner == 1 or g.byteArrays and g.byteArrays[owner]) then
@@ -345,6 +361,8 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
             or (
                 k == flow.BORROW
                 or k == flow.PAIR_CALL
+                or k == flow.RESULT_CALL
+                or k == flow.ARRAY_PRODUCER
                 or k == flow.BYTE_CALL
                 or k == flow.BUFFER_CALL
                 or k == flow.SCAN
@@ -418,6 +436,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         byteArrays = g.byteArrays,
         byteMask = g.byteMask,
         boolMask = g.boolMask,
+        boolResult = g.boolResult,
         recordLinks = g.recordLinks,
         recordScalars = g.recordScalars,
         recordWidths = g.recordWidths,
@@ -428,6 +447,8 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         arrays = g.arrays,
         arrayParams = g.arrayParams,
         growing = g.growing,
+        resultOwner = g.resultOwner,
+        arrayResult = g.arrayResult,
         safe = safe,
         accesses = accesses
     }

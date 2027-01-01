@@ -1,5 +1,6 @@
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.link
 import compiler.edit.modules
 import compiler.edit.source
@@ -56,7 +57,7 @@ function M.registerPairs(): nil
                     expected = 72 + (reg >= 8 and 4 or 0) + (base >= 8 and 2 or 0)
                     host = x64fields.indexedRex(reg, base)
                 end
-                local value, site = control.evaluate(g, reg, base, noCall)
+                local value, site = evaluator.evaluate(g, reg, base, noCall)
                 assert(site == 0 and value == expected and host == expected, d.name)
             end
         end

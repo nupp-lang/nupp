@@ -1,6 +1,7 @@
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.modules
@@ -39,8 +40,8 @@ function M.resumeSlots(): nil
         assert(not pcall(control.verify, g, {[POSITION] = 1}))
     end
     for count = 0, 8 do
-        local a, x = control.evaluate(forward, 0, 0, noLeaf, {xs}, helpers)
-        local b, y = control.evaluate(reverse, 0, 0, noLeaf, {xs}, helpers)
+        local a, x = evaluator.evaluate(forward, 0, 0, noLeaf, {xs}, helpers)
+        local b, y = evaluator.evaluate(reverse, 0, 0, noLeaf, {xs}, helpers)
         assert(#xs == count)
         if count == 8 then
             assert(a == 0 and b == 0 and x == control.BORROW_SITE + at and y == 2 * control.BORROW_SITE + at)
@@ -89,7 +90,7 @@ function M.borrowProofs(): nil
     assert(next(facts.removed) ~= nil)
     local helpers: {[string]: control.Graph} = {["sizes.size<i64>"] = sourcegraph.lower(ds[1])}
     for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
-        local value, site = control.evaluate(graph, 0, 1, noLeaf, {{4, 9}}, helpers)
+        local value, site = evaluator.evaluate(graph, 0, 1, noLeaf, {{4, 9}}, helpers)
         assert(value == 11 and site == 0)
     end
     local w = workspace.open("app", "arm64", 1)

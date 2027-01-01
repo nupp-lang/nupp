@@ -26,6 +26,7 @@ export type Entry = {
     recordScalars: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
+    arrayResult: string?,
     arrayMask: integer?,
     byteMask: integer?,
     growth: boolean?,
@@ -46,6 +47,7 @@ local type Index = {
     slots: native.Slots,
     masks: {[string]: integer},
     nonIntegerResults: {[string]: boolean},
+    arrayResults: {[string]: string},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
     growthCount: integer
@@ -102,6 +104,9 @@ export function failure(r: Revision, entry: string, site: integer): string
     if site > 0 and d.source:sub(at, at + 1) == "u8" then
         return tokens.diagnostic(d.source, at, "integer out of range for u8 in " .. d.name)
     end
+    if site > 0 and d.source:sub(at, at + 4) == "bytes" then
+        return tokens.diagnostic(d.source, at, "byte allocation failed in " .. d.name)
+    end
     if site > 0 and d.source:sub(at, at + 3) == "push" then
         return tokens.diagnostic(d.source, at, "array growth failed in " .. d.name)
     end
@@ -144,19 +149,42 @@ local function summary(
     if d.generic then
         tokens.reject(d.source, d.first, "expected a concrete specialization")
     end
-    local growth = false
+    local growth = d.arrayResult ~= nil
     local flags = (d.structured or #d.actions > 0) and FRAMED or 0
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan) then
+        if callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan or a.kind == "arrayCall") then
             if wide and a.span then
                 tokens.reject(d.source, callee.at, "cannot forward a wide frame to a span helper")
             end
             local name = callee.text
             local called = effects[name] or 0
             local synchronous = called & (FRAMED | SUSPENDS) == FRAMED
-            if a.scan then
+            if a.kind == "arrayCall" then
+                local signature = known[name]
+                local bytes = a.byteArray == true
+                if #a.args == 0 then
+                    local expected = control.nullaryProducerSignature(bytes)
+                    local inferred = a.byteArray == nil and signature == control.U8_EMPTY
+                    if d.suspended or not synchronous or signature ~= expected and not inferred then
+                        tokens.reject(d.source, callee.at, "expected a synchronous nullary array producer")
+                    end
+                elseif d.suspended
+                    or not synchronous
+                    or signature ~= control.producerSignature(bytes, nil)
+                    and signature ~= control.producerSignature(bytes, false)
+                    and signature ~= control.producerSignature(bytes, true)
+                then
+                    local result = a.byteArray and "u8" or "i64"
+                    tokens.reject(
+                        d.source,
+                        callee.at,
+                        "expected a synchronous unary helper returning Array<" .. result .. ">"
+                    )
+                end
+                growth = true
+            elseif a.scan then
                 local signature = a.args[3] and control.SCAN_RANGE
                     or a.unpack and control.SCAN_PAIR
                     or a.scanMiss and control.SCAN
@@ -223,7 +251,12 @@ local function summary(
         end
     end
     for _, s in ipairs(d.body) do
-        if arithmetic.classify(s.op) ~= nil or mayFail(s.left) or mayFail(s.right) or mayFail(s.second) then
+        if s.op == "publish"
+            or arithmetic.classify(s.op) ~= nil
+            or mayFail(s.left)
+            or mayFail(s.right)
+            or mayFail(s.second)
+        then
             flags = flags | FRAMED | FAILS
         end
         if s.op == "call" then
@@ -275,6 +308,13 @@ local function identity(
     if d.pairResult then
         parts[#parts + 1] = "paired-i64-v1"
     end
+    if d.boolResult and d.structured then
+        parts[#parts + 1] = "array-predicate-v1"
+    end
+    if d.arrayResult then
+        parts[#parts + 1] = "owned-array-v1:" .. d.arrayResult
+        parts[#parts + 1] = "runtime:" .. tostring(base)
+    end
     if d.textResult then
         parts[#parts + 1] = d.optionalResult and "optional-utf8-v1" or "static-utf8-v1"
     elseif d.optionalResult then
@@ -309,7 +349,7 @@ local function identity(
     if d.structured then
         for _, action in ipairs(d.actions) do
             -- Array runtime entries have fixed addresses before slot zero.
-            if action.kind == "push" or action.byteCall then
+            if action.kind == "push" or action.kind == "arrayCall" or action.byteCall then
                 parts[#parts + 1] = "runtime:" .. tostring(base)
             end
             local callee = action.callee
@@ -431,7 +471,7 @@ local function needsProofs(d: source.Declaration): boolean
         return true
     end
     for _, a in ipairs(d.actions) do
-        if a.kind == "list" or a.kind == "assert" or a.unpack or a.byteCall or a.byteView then
+        if a.kind == "list" or a.kind == "arrayCall" or a.kind == "assert" or a.unpack or a.byteCall or a.byteView then
             return true
         end
     end
@@ -535,6 +575,7 @@ local function newIndex(): Index
         slots = {},
         masks = {},
         nonIntegerResults = {},
+        arrayResults = {},
         aggregates = {},
         safeCalls = {},
         growthCount = 0
@@ -543,7 +584,14 @@ end
 
 -- Scalar forwarding has no nominal argument information. Even a
 -- single-field struct cannot accept a caller passing a bare integer.
+local function checkArrayCall(index: Index, text: string, target: tokens.Token): nil
+    if index.arrayResults[target.text] then
+        tokens.reject(text, target.at, "calls returning owned arrays are unsupported")
+    end
+end
+
 local function scalarCall(index: Index, text: string, target: tokens.Token): nil
+    checkArrayCall(index, text, target)
     if index.aggregates[target.text] then
         tokens.reject(text, target.at, "cannot pass scalar arguments to " .. target.text)
     end
@@ -603,10 +651,28 @@ local function compileBodies(
         if checkpoint then
             checkpoint()
         end
-        local unaryPair = d.pairResult and not d.byteSpan and #d.parameters == 1
+        local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
         local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask
         local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
-        local signature = d.span and control.SPAN
+        local mask = parameterMask(d)
+        local arrayHelper = d.arrayResult
+            and #d.parameters == 1
+            and (mask == 0 or mask == 1 or mask == FIRST_BYTE_ARRAY)
+            and not d.span
+            and not d.byteSpan
+            and not d.textInput
+            and not d.structInputs
+            and not d.recordWidths
+            and not d.suspended
+        local inputBytes: boolean? = nil
+        if mask ~= 0 then
+            inputBytes = mask == FIRST_BYTE_ARRAY
+        end
+        local signature = d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
+            or d.arrayResult == "bytes" and control.BYTES_RESULT
+            or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
+            or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
+            or d.span and control.SPAN
             or view and control.VIEW
             or d.byteSpan
             and #d.parameters == 3
@@ -634,6 +700,7 @@ local function compileBodies(
             and (
                 index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult or d.pairResult)
                 or revision.entries[i].optionalResult ~= d.optionalResult
+                or revision.entries[i].arrayResult ~= d.arrayResult
                 or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan or d.recordWidths and true)
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
@@ -650,13 +717,20 @@ local function compileBodies(
         end
         for _, action in ipairs(d.actions) do
             local called = action.callee
-            if called and not action.unpack and not action.scan and not action.byteView then
-                scalarCall(index, d.source, called)
+            if called and action.kind ~= "arrayCall" then
+                if action.unpack or action.scan or action.byteView then
+                    checkArrayCall(index, d.source, called)
+                else
+                    scalarCall(index, d.source, called)
+                end
             end
         end
         local flags, growth = summary(d, effects, known, masks)
         if not reuse then
             masks[d.name] = parameterMask(d)
+            if d.arrayResult then
+                index.arrayResults[d.name] = d.arrayResult
+            end
             if d.structInputs or d.textInput or d.byteSpan or d.recordWidths then
                 index.aggregates[d.name] = true
             end
@@ -687,7 +761,14 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if d.span or unaryPair or d.byteMask or scan or view then
+            if d.span
+                or unaryPair
+                or d.byteMask
+                or scan
+                or view
+                or arrayHelper
+                or d.arrayResult and #d.parameters == 0
+            then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then
@@ -745,6 +826,7 @@ local function compileBodies(
             recordScalars = d.recordScalars,
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
+            arrayResult = d.arrayResult,
             boolMask = d.boolMask
         }
     end

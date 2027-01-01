@@ -10,7 +10,13 @@ compiler.edit.branches armTransfer
 compiler.edit.branches x64Conditional
 compiler.edit.branches x64Short
 compiler.edit.branches x64Transfer
+compiler.edit.control arrayPair
+compiler.edit.control countFact grows 1
+compiler.edit.control hasSpanDestination
+compiler.edit.control nullaryProducerSignature
+compiler.edit.control producerSignature
 compiler.edit.control scalarPair
+compiler.edit.control scanPair
 compiler.edit.fieldreader big
 compiler.edit.fieldreader little
 compiler.edit.fieldwriter append grows 1
@@ -37,13 +43,14 @@ compiler.edit.live position
 compiler.edit.machine arrayCall
 compiler.edit.machine clobbers
 compiler.edit.machine frameRead
+compiler.edit.machine resultCall
 compiler.edit.machine scalarCall
 compiler.edit.macho wideArray
 compiler.edit.modules equal
 compiler.edit.native parameterRegister
 compiler.edit.nodekey bucket
 compiler.edit.nodekey triple
-compiler.edit.probe find
+compiler.edit.probe intern grows 1
 compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.session extent
@@ -52,9 +59,8 @@ compiler.edit.task readWeak
 compiler.edit.typesyntax builtin
 compiler.edit.utf8encode pack
 compiler.edit.utf8scan invalidOffset
-compiler.edit.valueset disjoint
-compiler.edit.valueset equal
-compiler.edit.valueset has
+compiler.edit.valuepredicates equal
+compiler.edit.valuepredicates has
 compiler.edit.valueset isEmpty
 compiler.edit.workbudget consume grows 1
 compiler.edit.x64fields indexedRex

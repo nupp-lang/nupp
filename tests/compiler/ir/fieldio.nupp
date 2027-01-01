@@ -1,5 +1,6 @@
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.fieldreader
 import compiler.edit.fieldwriter
 import compiler.edit.flow
@@ -92,11 +93,11 @@ export function adoption(): nil
         local graph = assert(graphs[name])
         for at = 0, #INPUT - 4 do
             local expected = name == LITTLE and fieldreader.little(INPUT, at) or fieldreader.big(INPUT, at)
-            local value, site = control.evaluate(graph, 0, 0, unexpected, {data}, graphs, at)
+            local value, site = evaluator.evaluate(graph, 0, 0, unexpected, {data}, graphs, at)
             assert(value == expected and site == 0)
         end
         for _, at in ipairs({math.mininteger, -1, #INPUT - 3, math.maxinteger}) do
-            local _, site = control.evaluate(graph, 0, 0, unexpected, {data}, graphs, at)
+            local _, site = evaluator.evaluate(graph, 0, 0, unexpected, {data}, graphs, at)
             assert(site > 0)
         end
     end
@@ -106,13 +107,13 @@ export function adoption(): nil
         local fields, output, expected = words(), {42, 255}, {42, 255}
         local before = table.concat(fields, ",")
         assert(fieldwriter.words(expected, fields) == 2 + #fields * 4)
-        local size, site = control.evaluate(assert(graphs[name]), 0, 0, unexpected, {output, fields}, graphs)
+        local size, site = evaluator.evaluate(assert(graphs[name]), 0, 0, unexpected, {output, fields}, graphs)
         assert(size == (name == WORDS and #expected or 0x7f80ff00) and site == 0)
         assert(table.concat(output, ",") == table.concat(expected, ","))
         assert(table.concat(fields, ",") == before)
     end
     local prefix: {integer} = {42, 255}
-    local size, site = control.evaluate(writer, 0, 0, unexpected, {prefix, {}}, graphs)
+    local size, site = evaluator.evaluate(writer, 0, 0, unexpected, {prefix, {}}, graphs)
     assert(size == 2 and site == 0 and #prefix == 2 and prefix[1] == 42 and prefix[2] == 255)
-    assert(not pcall(control.evaluate, writer, 0, 0, unexpected, {prefix, prefix}, graphs))
+    assert(not pcall(evaluator.evaluate, writer, 0, 0, unexpected, {prefix, prefix}, graphs))
 end
