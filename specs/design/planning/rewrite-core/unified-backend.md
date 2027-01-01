@@ -2718,9 +2718,16 @@ ranges that straddle a page boundary. The development linker uses the
 same planner when updating its CodeDirectory. The
 [signed planner probe](../../../../bench/first-edit/adhocpages.nupp)
 uses the ordinary array capture to compile the production body for
-both targets. The pinned edition-1 package still requires capture for
-the array type and indexing. Image assembly, calls to hash pages, and
-executable publication still run on the host.
+both targets. The planner occupies 596 bytes on ARM64 and 763 on x64.
+One cold refresh of the planner and its probe caller took 25.71 ms and
+23.61 ms on the M5 Pro, respectively, excluding linking and execution.
+For a 30,000-byte synthetic image with four writes touching three
+pages, the seed signer produced identical bytes. Six alternating
+250-call batches measured 0.459 ms per sign before the extraction and
+0.480 ms after it, including construction of the change lists.
+The pinned edition-1 package still requires capture for the array type
+and indexing. Image assembly, calls to hash pages, and executable
+publication still run on the host.
 
 ### Publishing compiler artifacts
 
