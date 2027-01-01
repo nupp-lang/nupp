@@ -795,10 +795,13 @@ export function read(path: string): string
         return buffers(text, true, nil)
     elseif path == "compiler.edit.fieldwriter" then
         return buffers(text, true, "fields")
+    elseif path == "compiler.edit.scanrows" then
+        local typed, count = text:gsub("(export function unpackLiteral%([^\n]+%): )%{integer%}", "%1Array<u8>")
+        assert(count == 1)
+        return buffers(typed, false, "output")
     elseif path == "compiler.edit.adhocpages"
         or path == "bench.probe"
         or path == "compiler.edit.names"
-        or path == "compiler.edit.scanrows"
         or path == "compiler.edit.literalpool"
         or path == "compiler.edit.textmap"
         or path == "compiler.edit.wordmap"

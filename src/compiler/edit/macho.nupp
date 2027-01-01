@@ -147,7 +147,12 @@ end
 
 export function requireArrayResult(p: Probe, growth: boolean): nil
     if p.reportSize then
-        assert(p.arrayResult == "bytes" and not p.reportBytes and not p.pairResult and not p.recordResult)
+        assert(
+            (p.arrayResult == "bytes" or p.arrayResult == "u8")
+            and not p.reportBytes
+            and not p.pairResult
+            and not p.recordResult
+        )
         assert(math.type(p.reportSize) == "integer" and p.reportSize >= 1 and p.reportSize <= arraycode.CAPTURE_LIMIT)
     end
     local key = p.recordResult
