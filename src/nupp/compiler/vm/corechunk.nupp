@@ -1385,7 +1385,7 @@ end
 export function keepModule(directory: string, path: string, entry: string, text: string, chunk: string): nil
     -- A check that did not record its reads keeps nothing. Stamp the chunk
     -- with the target its compile used, even if the facts file has changed.
-    local session, check = held.session, lastCheck
+    local session, checkValue = held.session, lastCheck
     if session == nil or checkValue == nil or checkValue.text ~= text or checkValue.target == nil then
         trace(path, "not kept: the check did not go through the session")
         return

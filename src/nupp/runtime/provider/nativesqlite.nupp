@@ -279,7 +279,7 @@ local function digestOf(bytes: string): string
     local hash = digests.digest("sha256"):create()
     assert(hash:write(bytes))
 
-    return hash:digestValue()
+    return hash:digest()
 end
 
 --- A database in memory is saved whole. One in a file is not: the file is the
@@ -331,7 +331,7 @@ export const databaseRestore = restorepolicies.policy<Database, DatabaseState>({
             return Database(handle = sqlitecodec.closeddatabase(), path = state.path, readonly = state.readonly)
         end
         local made = connect(state.path, state.readonly, false, state.busytimeout)
-        local contents, digest = state.contents, state.digest
+        local contents, digestValue = state.contents, state.digest
         if contents ~= nil and #contents > 0 then
             local status = made.handle:deserialize(contents)
             if status ~= sqlitecodec.OK then

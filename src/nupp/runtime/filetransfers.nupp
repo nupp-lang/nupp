@@ -342,7 +342,7 @@ local function fingerprint(fd: integer, path: string): (integer, string)
                 error("snapshot: " .. path .. " changed during verification")
             end
 
-            return count, hash:digestValue()
+            return count, hash:digest()
         end
         local ok, problem = hash:write(bytes)
         if not ok then
@@ -386,7 +386,7 @@ local function fingerprintCursor(cursor: FileCursor, position: integer): (intege
     if not cursor.direct then
         return fingerprint(cursor.descriptor, path)
     end
-    local ok, size, digest = pcall(fingerprint, cursor.descriptor, path)
+    local ok, size, digestValue = pcall(fingerprint, cursor.descriptor, path)
     local reset = files.seek(cursor.descriptor, position, files.FROMSTART)
     assert(reset.code == 0 and reset.value == position, "snapshot: cannot reset the stream cursor for " .. path)
     if not ok then
@@ -413,9 +413,9 @@ local function describe(handle: integer, cursor: FileCursor): SavedFile
     local digestValue: string?
     if strategy == "verify" then
         if assert(MODES[cursor.mode]) & filesystemfd.READING == 0 then
-            size, digest = fingerprintPath(path)
+            size, digestValue = fingerprintPath(path)
         else
-            size, digest = fingerprintCursor(cursor, position)
+            size, digestValue = fingerprintCursor(cursor, position)
         end
     end
 
@@ -494,9 +494,9 @@ local function openCheckpoint(file: SavedFile, merged: {[integer]: FileCursor}, 
         local size: integer
         local digestValue: string
         if flags & filesystemfd.READING ~= 0 then
-            size, digest = fingerprint(fd, file.path)
+            size, digestValue = fingerprint(fd, file.path)
         else
-            size, digest = fingerprintPath(file.path)
+            size, digestValue = fingerprintPath(file.path)
         end
         if size ~= file.size or digestValue ~= file.digest then
             error("snapshot: restoring " .. file.path .. ": its contents changed since the capture")

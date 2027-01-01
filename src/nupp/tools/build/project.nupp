@@ -511,7 +511,7 @@ local function buildOne(
     -- this build's leftovers. Only its test build is written to travel.
     newState.root = fs.absolute(root)
     if oldState.root ~= nil and oldState.root ~= newState.root then
-        local carried, libraries = oldState.testBuild, oldState.nativeLibraries
+        local carried, librariesValue = oldState.testBuild, oldState.nativeLibraries
         oldState = cache.emptyState()
         -- The libraries are names, and the test build's key reads them.
         oldState.testBuild, oldState.nativeLibraries = carried, librariesValue

@@ -138,7 +138,7 @@ end
 ---
 ---     nupp ast src/main.nupp
 ---     nupp ast --json-pretty src/main.nupp
-@cliValue("ast")
+@cli("ast")
 @derive(cliModule.command)
 local record Ast
     --- Indent the JSON instead of printing it on one line.
@@ -148,7 +148,7 @@ local record Ast
     schema: boolean = false
 
     --- Source file to parse.
-    @cliValue(positional = "FILE")
+    @cli(positional = "FILE")
     file: string
 end
 

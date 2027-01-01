@@ -1553,7 +1553,7 @@ end
 
 local function configuredPages(root, settings, title, standardLibrary: stdlibMod.Page?): {BuiltPage}?, string?
     local pages: {BuiltPage} = {}
-    local seen, home = {}, false
+    local seen, homeValue = {}, false
     -- A collection publishes the documents in its directory itself. A glob over the
     -- tree that holds it would publish every one of them a second time at a route of
     -- its own, so the directories are collected before any file is matched.
@@ -1583,7 +1583,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
                 if seen[swept.path] then
                     return nil, "duplicate documentation page path: " .. swept.path
                 end
-                seen[swept.path], home = true, homeValue or swept.path == ""
+                seen[swept.path], homeValue = true, homeValue or swept.path == ""
                 pages[#pages + 1] = swept
             end
         elseif configured.directory then
@@ -1620,7 +1620,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
             if seen[route] then
                 return nil, "duplicate documentation page path: " .. route
             end
-            seen[route], home = true, homeValue or route == ""
+            seen[route], homeValue = true, homeValue or route == ""
             local candidate = {}
             for key, value in pairs(configured) do
                 candidate[key] = value
@@ -2406,7 +2406,7 @@ export function manifestSettings(config: Config, requested: string?): Settings?,
         end
 
         return nil, (
-            "the manifestValue has %d docs targets (%s): name one with --target, "
+            "the manifest has %d docs targets (%s): name one with --target, "
         ):format(#found, table.concat(names, ", ")) .. "or say which the build defaults to with build.default"
     end
 
