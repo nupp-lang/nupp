@@ -69,7 +69,7 @@ export function triviaEnd(text: string, at: integer): integer
 end
 
 -- A name byte starts an identifier. Digits only continue one.
-local function wordClass(byte: integer): integer
+export function wordClass(byte: integer): integer
     if byte < 48 then
         return 0
     elseif byte <= 57 then

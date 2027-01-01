@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 98
-modules. Forty-two compile as roots after capture migrates the
+as a prerequisite to milestone 17. The editor and linker reach 103
+modules. Forty-five compile as roots after capture migrates the
 supported seed declarations and storage operations. Seven emit no
 functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
@@ -663,15 +663,19 @@ now unpacks that pair and appends the bytes to a
   when adding internal callers that retain a possibly borrowed result.
   [Byte publication](unified-backend.md#publishing-immutable-bytes)
   copies packed input into independent storage. The census includes the
-  seed-only byte packer in the original dependencies. No source root
-  compiles unchanged. The UTF-8 reader now borrows the snapshot.
+  seed-only byte packer in the original dependencies. The [keyword check](unified-backend.md#keyword-decisions-and-token-ranges)
+  compiles unchanged on both targets. The
+  [digest entry](unified-backend.md#hashing-binary-input) uses the
+  Darwin provider for a whole byte span. The native
+  [load command reader](unified-backend.md#locating-the-signing-directory)
+  locates the signing directory. The UTF-8 reader borrows the snapshot.
   Add general argument and result types, managed fields, calls with
   struct values, function values, optional narrowing and operations on
   strings, bytes and maps. Extend
   exact constants to the remaining numeric operators and types.
   Move one-based storage and pattern uses to the adopted collection
-  and text APIs. Make the file, hash and signing boundaries available
-  through the replacement runtime.
+  and text APIs. Finish file access, hash calls on byte ranges and signing in the
+  replacement runtime.
 - [ ] **17. Prove independence before changing defaults.** Build the
   compiler driver, editor and linker from the intended sources. Use the
   pinned release only for the first build. Compare the next two native

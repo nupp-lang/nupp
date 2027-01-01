@@ -1,6 +1,7 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.locations
+import compiler.edit.keywords
 import compiler.edit.lexeme
 import compiler.edit.literals
 import compiler.edit.textliteral
@@ -141,11 +142,10 @@ export function resultPair(c: Cursor): (boolean?, boolean?)
     return optional, bytes or nil
 end
 
-const RESERVED = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while export const global continue "
-
 export function name(c: Cursor): Token
     local t = c.token
-    if not t.text:match("^[%a_]") or RESERVED:find(" " .. t.text .. " ", 1, true) then
+    local lead = t.text:byte(1)
+    if lead == nil or lexeme.wordClass(lead) ~= 1 or keywords.reserved(t.text) then
         reject(c.source, t.at, "expected an identifier")
     end
 

@@ -75,6 +75,7 @@ export const SPAN_BYTES: integer = -37
 export const WIDE_RECORD_CALL: integer = -38
 export const RECORD_RESULT: integer = -39
 export const MANAGED_RESULT: integer = -40
+export const DIGEST_RESULT: integer = -43
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -88,7 +89,6 @@ export function nullaryProducerSignature(resultBytes: boolean): integer
 end
 
 export const BORROW_SITE: integer = 0x100000000
-export type Wait = blockflow.Wait
 export type Graph = {
     slot: integer?,
     boolMask: integer?,
@@ -97,6 +97,7 @@ export type Graph = {
     byteMask: integer?,
     byteArrays: {[integer]: boolean}?,
     immutable: {[integer]: boolean}?,
+    digest: boolean?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
@@ -128,7 +129,7 @@ export type Graph = {
     growing: {[integer]: boolean}?,
     safe: {[integer]: boolean}?,
     accesses: {[integer]: refinement.Proof}?,
-    waits: {[integer]: Wait}?,
+    waits: {[integer]: blockflow.Wait}?,
     body: rows.Body,
     parameters: {{integer}},
     arguments: {{integer}}
@@ -292,7 +293,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local forwarded = false
     local words = not resultOwner and g.arrayResult == "i64"
     local shared = false
-    assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair or words)
+    if g.digest then
+        assert(g.byteSpan and not g.byteMask and not g.waits and not g.span)
+        assert(b.arity == 2 and #b.blocks == 1 and #b.operations == 2 and #b.types == 2)
+        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.DIGEST)
+        assert(g.arrayResult == "bytes" and not resultOwner and not g.aliasResult)
+        assert(not g.optionalResult and not g.pairResult and not g.boolResult)
+        assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])
+    else
+        assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair or words)
+    end
     if words then
         assert(b.arity == 2 and paramsByOwner[1] == 1 and (#arrays == 1 or #arrays == 2 and paramsByOwner[2] == 2))
         assert(not g.byteSpan and not g.span and not g.recordWidths and (g.byteMask or 0) == 0 and boolMask == 0)
@@ -379,6 +389,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     k == JUMP
                     or k == ir.BRANCH
                     or k == ir.RETURN
+                    or k == flow.DIGEST
                     or k == flow.FORWARD_BYTES
                     or k == flow.FORWARD_UPDATE
                     or k == flow.FORWARD_WORDS
@@ -842,6 +853,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert(leaves[b.names[cursor]] == WORD_UPDATE)
                 end
                 calls, forwarded = true, true
+            elseif k == flow.DIGEST then
+                assert(g.digest and allocated == 1 and op.x == -1 and op.y == 1 and v == -1)
+                assert(b.numbers[cursor] == 1 and b.names[cursor] == "sha256")
+                use(1)
+                calls = true
             elseif k == flow.FORWARD_BYTES then
                 assert(snapshotPair and g.optionalResult and #arrays == 1 and allocated == 1)
                 assert(op.y == -1 and v == -1 and b.numbers[cursor] == 1)

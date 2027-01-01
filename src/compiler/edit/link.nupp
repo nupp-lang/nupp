@@ -2,6 +2,7 @@
 -- inode, replace the changed ranges, sign and verify, then publish by rename.
 import compiler.edit.adhoc
 import compiler.edit.binary
+import compiler.edit.seedpad
 import compiler.edit.packedfields
 import compiler.edit.flow
 import compiler.edit.macho
@@ -55,21 +56,22 @@ export function verify(exe: Executable): nil
     assert(read(exe.path) == exe.contents, "executable changed since linking")
 end
 
-local function probeIndex(r: session.Revision): ({[string]: integer}, boolean)
+local function probeIndex(r: session.Revision): ({[string]: integer}, boolean, boolean)
     local index = r.index
     if index then
-        return index.byName, index.growthCount > 0
+        return index.byName, index.growthCount > 0, index.digestCount > 0
     end
 
     -- Synthetic revisions can supply just the entries.
     local byName: {[string]: integer} = {}
-    local growth = false
+    local growth, digest = false, false
     for i, entry in ipairs(r.entries) do
         byName[entry.name] = i
+        digest = digest or entry.digest == true
         growth = growth or entry.growth == true or entry.arrayResult ~= nil
     end
 
-    return byName, growth
+    return byName, growth, digest
 end
 
 local function revisionSlots(r: session.Revision): native.Slots
@@ -92,7 +94,8 @@ local function cold(
     r: session.Revision,
     probes: {macho.Probe},
     path: string,
-    growth: boolean
+    growth: boolean,
+    digest: boolean
 ): (integer, integer, integer)
     local slots = revisionSlots(r)
     local fragments: {string} = {}
@@ -100,10 +103,10 @@ local function cold(
     for i, entry in ipairs(r.entries) do
         assert(slots[entry.name] == macho.SLOT + written, "inconsistent fragment address")
         local extent = session.extent(entry.code)
-        fragments[i] = binary.pad(entry.code, extent)
+        fragments[i] = seedpad.pad(entry.code, extent)
         written += extent
     end
-    local object = macho.object(r.target, slots, probes, fragments, growth)
+    local object = macho.object(r.target, slots, probes, fragments, growth, digest)
     publish(path .. ".o", object)
     shell(
         "/usr/bin/ld -arch "
@@ -131,7 +134,7 @@ local function patch(r: session.Revision, base: Executable, path: string, costs:
         assert(previous.name == entry.name and previousSlots[entry.name] == address, "fragment moved without relink")
         assert(session.extent(entry.code) == session.extent(previous.code), "fragment resized without relink")
         local count = math.max(#previous.code, #entry.code)
-        changes[#changes + 1] = {at = base.start + address, data = binary.pad(entry.code, count)}
+        changes[#changes + 1] = {at = base.start + address, data = seedpad.pad(entry.code, count)}
         written += count
     end
     table.sort(changes, function(a: adhoc.Range, b: adhoc.Range): boolean
@@ -475,15 +478,23 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
     return table.concat(parts) .. extraKey(p, arity)
 end
 
-local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean)
-    local byName, growth = probeIndex(r)
+local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean, boolean)
+    local byName, growth, digest = probeIndex(r)
     local count = probes[1] and probes[1].countFrees == true
     local parts: {string} = {count and "count" or growth and "grow" or "fixed"}
+    if digest then
+        assert(growth)
+        parts[1] = "digest " .. parts[1]
+    end
     local extended = false
     for i, p in ipairs(probes) do
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
         local mask = ((p.wordMap or p.xs or p.byteSpan) and 1 or 0) | ((p.ys or (p.alias and not p.recordX)) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
+        assert(not p.reportBytes or entry.digest, "expected digest entry for " .. p.name)
+        if entry.digest then
+            assert(digest and entry.byteSpan and entry.arity == 1 and p.arrayResult == "bytes" and not p.pairResult)
+        end
         assert((entry.wordMapMask or 0) == (p.wordMap and 1 or 0), "wrong borrowed map ABI for " .. p.name)
         if p.wordMap then
             macho.requireWordMap(p, growth)
@@ -539,7 +550,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         elseif p.arrayResult then
             macho.requireArrayResult(p, growth)
             if entry.byteSpan then
-                assert(entry.arity == 2, "expected a byte span and integer for " .. p.name)
+                assert(entry.digest or entry.arity == 2, "expected a byte span and integer for " .. p.name)
             elseif p.arrayResult == "bytes" then
                 assert(
                     entry.arity == 1 and (entry.boolMask or 0) == 0,
@@ -602,7 +613,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         ) .. (
             p.alias and "a" or "b"
         ) .. (
-            p.report and "report" or ""
+            p.reportBytes and "reportBytes" or p.report and "report" or ""
         ) .. (
             p.mode or ""
         ) .. "\0" .. packedfields.word(
@@ -619,7 +630,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         end
     end
 
-    return binary.digest(table.concat(parts)), growth
+    return binary.digest(table.concat(parts)), growth, digest
 end
 
 export function update(path: string, r: session.Revision, probes: {macho.Probe}, base: Executable?): Executable
@@ -627,12 +638,12 @@ export function update(path: string, r: session.Revision, probes: {macho.Probe},
     local costs: Costs = {cloneMs = 0, checkMs = 0, writeMs = 0, sealMs = 0, hashBytes = 0}
     local contents: string? = nil
     local began = os.monotonic()
-    local key, growth = probeKey(probes, r)
+    local key, growth, digest = probeKey(probes, r)
     local start: integer, written: integer, bytesRead: integer = 0, 0, 0
     local pending = path .. ".next"
     assert(not base or r.layoutChanged or base.revision.entries == r.parent, "stale link base")
     if base == nil or r.layoutChanged or key ~= base.probes or path ~= base.path then
-        start, written, bytesRead = cold(r, probes, pending, growth)
+        start, written, bytesRead = cold(r, probes, pending, growth, digest)
     else
         start, bytesRead = base.start, #base.contents
         if #r.changed == 0 then

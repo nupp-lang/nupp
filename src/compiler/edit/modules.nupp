@@ -627,7 +627,7 @@ local function bind(
             end
         elseif s.structItems then
             s.structItems = bindStructItems(s.structItems, s.left.at)
-        elseif s.op == "publish" then
+        elseif s.op == "publish" or s.op == "digest" then
             checkConversion("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then
             if not d.optionalResult then
@@ -815,6 +815,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.boolResult ~= d.boolResult
             or before.optionalResult ~= d.optionalResult
             or before.arrayResult ~= d.arrayResult
+            or before.digest ~= d.digest
             or before.pairResult ~= d.pairResult
             or before.textInput ~= d.textInput
             or before.textResult ~= d.textResult

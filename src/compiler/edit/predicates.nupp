@@ -12,6 +12,7 @@ local type Term = {
 local type Tree = {
     terms: {Term},
     booleans: {[string]: boolean},
+    parameter: string?,
     cursor: tokens.Cursor
 }
 
@@ -23,6 +24,10 @@ export function literal(c: tokens.Cursor): tokens.Token
     tokens.advance(c)
 
     return {text = t.text == "true" and "1" or "0", at = t.at}
+end
+
+export function textOperand(c: tokens.Cursor): tokens.Token
+    return c.token.literal ~= nil and tokens.advance(c) or tokens.operand(c)
 end
 
 local function scalar(tree: Tree): (tokens.Token, boolean)
@@ -41,6 +46,15 @@ end
 
 local function comparison(tree: Tree): Term
     local c = tree.cursor
+    if tree.parameter then
+        local left = textOperand(c)
+        local op = c.token
+        if op.text ~= "==" and op.text ~= "~=" then
+            tokens.reject(c.source, op.at, "expected string equality or inequality")
+        end
+        tokens.advance(c)
+        return {op = op.text, left = left, right = textOperand(c), yes = 0, no = 0}
+    end
     local left, booleanLeft = scalar(tree)
     local op = c.token
     if op.text == "==" or op.text == "~=" or op.text == "<" or op.text == ">" or op.text == "<=" or op.text == ">=" then
@@ -99,10 +113,14 @@ local function expression(tree: Tree, minimum: integer, depth: integer): nil
     end
 end
 
-export function parse(c: tokens.Cursor, parameters: {string}, mask: integer): {tokens.Statement}
+export function parse(c: tokens.Cursor, parameters: {string}, mask: integer, parameter: string?): {tokens.Statement}
     tokens.expect(c, "return")
     local at = c.token.at
-    local tree: Tree = {terms = {}, booleans = {}, cursor = c}
+    if parameter and (c.token.text == "true" or c.token.text == "false") then
+        local t = literal(c)
+        return {{op = "return", left = t, right = t, yes = 0, no = 0, arguments = {}}}
+    end
+    local tree: Tree = {terms = {}, booleans = {}, cursor = c, parameter = parameter}
     for i, name in ipairs(parameters) do
         tree.booleans[name] = mask & (1 << (i - 1)) ~= 0
     end
@@ -120,6 +138,9 @@ export function parse(c: tokens.Cursor, parameters: {string}, mask: integer): {t
             yes = term.yes > 0 and term.yes or last - term.yes,
             no = term.no > 0 and term.no or last - term.no
         }
+        if parameter then
+            tokens.textComparison(c, result[i], parameter)
+        end
     end
     for _, value in ipairs({"1", "0"}) do
         local t: tokens.Token = {at = at, text = value}

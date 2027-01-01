@@ -1,6 +1,6 @@
 -- Leaf arguments use x0 through x3 or rdi, rsi, rdx, rcx. Results use
 -- x0 or rax. Literals use x9/x10 or rax/r8 to preserve incoming arguments.
-import compiler.edit.binary
+import compiler.edit.seedpad
 import compiler.edit.packedfields
 import compiler.edit.branches
 import compiler.edit.decisions
@@ -111,7 +111,7 @@ local function giveText(target: Target, text: string, presence: string): string
         -- ADR x0 addresses from the current PC. Its displacement is aligned.
         local distance = 4 + #tail
         local size = math.max(4, ((#text + 3) // 4) * 4)
-        return word(0x10000000 | ((distance >> 2) << 5)) .. tail .. binary.pad(text, size)
+        return word(0x10000000 | ((distance >> 2) << 5)) .. tail .. seedpad.pad(text, size)
     end
 
     -- LEA rax addresses from the end of the instruction.

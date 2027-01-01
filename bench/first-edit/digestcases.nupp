@@ -1,0 +1,81 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.digestcases
+
+local function report(digest: string, full: boolean): string
+    assert(#digest == 32)
+    local header = packedfields.wide(
+        32
+    ) .. packedfields.wide(
+        task.DONE
+    ) .. packedfields.wide(
+        1
+    ) .. packedfields.wide(0) .. packedfields.wide(0) .. packedfields.wide(assert(digest:byte(1)))
+
+    return full and header .. digest or header
+end
+
+local function probe(data: string): macho.Probe
+    return {
+        name = digestcases.ENTRY,
+        x = 0,
+        y = 0,
+        byteSpan = data,
+        arrayResult = "bytes",
+        mode = "finish",
+        report = true,
+        reportBytes = true,
+        countFrees = true
+    }
+end
+
+export function run(target: native.Target): nil
+    local root = digestcases.ROOT
+    local work = workspace.open(root, target, 1)
+    local sources = digestcases.sources()
+    local cold = assert(workspace.refresh(work, sources))
+    local path = ".nupp/digestcases_" .. target
+    local inputs = digestcases.inputs()
+
+    local function check(image: link.Executable, expected: string): nil
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    local standard = bytes.digest("sha256")
+    for i, data in ipairs(inputs) do
+        local image = link.update(path .. "_" .. tostring(i), cold, {probe(data)}, nil)
+        check(image, report(standard:compute(data), true))
+    end
+
+    local sample = assert(inputs[1])
+    local selected = probe(sample)
+    local expected = standard:compute(sample)
+    local image = link.update(path .. "_edit", cold, {selected}, nil)
+    local edited = assert(workspace.edit(work, root, "-- Move the digest declaration.\n" .. assert(sources[root])))
+    assert(#edited.changed == 0)
+    local retained = link.update(image.path, edited, {selected}, image)
+    assert(retained.written == 0 and retained.probes == image.probes)
+    check(retained, report(expected, true))
+
+    selected.reportBytes = false
+    local unchanged = assert(workspace.refresh(work, work.files))
+    local compact = link.update(retained.path, unchanged, {selected}, retained)
+    assert(compact.probes ~= retained.probes)
+    check(compact, report(expected, false))
+
+    local wrong = probe(sample)
+    wrong.z = 0
+    assert(not pcall(link.update, path .. "_invalid", edited, {wrong}, nil))
+    wrong.z, wrong.arrayResult = nil, nil
+    assert(not pcall(link.update, path .. "_invalid", edited, {wrong}, nil))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

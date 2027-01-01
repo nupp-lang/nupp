@@ -1,6 +1,6 @@
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.seedpad
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -42,7 +42,7 @@ export function run(target: native.Target): nil
     end
 
     for i, case in ipairs(paddingcases.cases()) do
-        local expected = binary.pad(case.data, case.size)
+        local expected = seedpad.pad(case.data, case.size)
         check(
             "_" .. tostring(i),
             case,

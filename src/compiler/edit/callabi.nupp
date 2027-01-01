@@ -24,6 +24,10 @@ export function wordPairArity(signature: integer?): integer?
 end
 
 export function classify(d: source.Declaration): (integer, boolean)
+    if d.digest then
+        assert(d.byteSpan and d.arrayResult == "bytes" and #d.parameters == 1)
+        return control.DIGEST_RESULT, true
+    end
     if d.managedResult then
         assert(d.recordResult and d.arrayResult == "i64" and d.recordSize)
         assert(#d.parameters == 2 and parameterMask(d) == 512 and not d.suspended)

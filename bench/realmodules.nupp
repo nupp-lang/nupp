@@ -563,6 +563,12 @@ export function read(path: string): string
         local fields, count = migrate(text):gsub("export record Position", "export struct Position")
         assert(count == 1)
         return buffers(fields, true, nil)
+    elseif path == "compiler.edit.binary" then
+        local unbound, count = text:gsub("import compiler%.edit%.seeddigest%s+const bytes = seeddigest%.provider", "")
+        assert(count == 1)
+        local result, signatures = unbound:gsub("%): string", "): bytes")
+        assert(signatures == 1)
+        return buffers(result, true, nil)
     elseif path == "compiler.edit.storage"
         or path == "compiler.edit.packedfields"
         or path == "compiler.edit.padding"
@@ -585,6 +591,7 @@ export function read(path: string): string
         or path == "compiler.edit.literaloffset"
         or path == "compiler.edit.lexeme"
         or path == "compiler.edit.fieldreader"
+        or path == "compiler.edit.signaturecommand"
     then
         return buffers(text, true, nil)
     elseif path == "compiler.edit.interning" then

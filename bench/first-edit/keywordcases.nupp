@@ -1,0 +1,83 @@
+import bench.arrayprobes
+import compiler.edit.keywords
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.workspace
+import tests.compiler.ir.keywordcases
+
+local function result(value: boolean): string
+    return packedfields.wide(value and 1 or 0)
+end
+
+local function check(image: link.Executable, expected: string): nil
+    link.verify(image)
+    arrayprobes.launch(image.path, expected)
+end
+
+export function run(target: native.Target): nil
+    local root, entry = keywordcases.ROOT, keywordcases.ENTRY
+    local files = keywordcases.sources()
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    local path = ".nupp/keywordcases_" .. target
+
+    local groups: {
+        {string}
+    } = {
+        {"switch", "const", "struct", "cdef"},
+        {"if", "return", "local", "false"},
+        {"end", "nil", "elseif", "whilex"},
+        {"", "\0", "while\0", "whilé"},
+        {"café", "RETURN", string.rep("w", 32)}
+    }
+    for i, values in ipairs(groups) do
+        local probes: {macho.Probe} = {}
+        local expected = ""
+        for _, word in ipairs(values) do
+            probes[#probes + 1] = {name = entry, x = 0, y = 0, text = word}
+            expected ..= result(keywords.reserved(word))
+        end
+        check(link.update(path .. "_" .. tostring(i), revision, probes, nil), expected)
+    end
+
+    assert(keywords.reserved("while") and not keywords.reserved("wHile"))
+    local probes: {
+        macho.Probe
+    } = {
+        {name = entry, x = 0, y = 0, text = "while"},
+        {name = entry, x = 0, y = 0, text = "wHile"},
+        {name = entry, x = 0, y = 0, text = "while\0"}
+    }
+    local baseline = link.update(path .. "_edit", revision, probes, nil)
+    local original = assert(files[root])
+    local edited, changes = original:gsub([["while"]], [["wHile"]])
+    assert(changes == 1)
+    local before = result(true) .. result(false) .. result(false)
+    check(baseline, before)
+    local changed = assert(workspace.edit(work, root, edited))
+    assert(#changed.changed == 1)
+    local patched = link.update(baseline.path, changed, probes, baseline)
+    assert(patched.probes == baseline.probes and patched.written > 0)
+    check(patched, result(false) .. result(true) .. result(false))
+    local undo = assert(workspace.edit(work, root, original))
+    local restored = link.update(baseline.path, undo, probes, patched)
+    assert(restored.contents == baseline.contents)
+    check(restored, before)
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = entry, x = 0, y = 0},
+        {name = entry, x = 0, y = 0, text = "while", mode = "finish"},
+        {name = entry, x = 0, y = 0, text = string.char(255)}
+    }
+    for _, probe in ipairs(invalid) do
+        assert(not pcall(link.update, path .. "_invalid", undo, {probe}, nil))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

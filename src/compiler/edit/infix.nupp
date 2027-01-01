@@ -279,6 +279,32 @@ local function lookup(c: Cursor, parameter: string): tokens.Statement?
     return {left = {text = path, at = root.at}, op = "lookup", right = key, yes = 0, no = 0, arguments = {}}
 end
 
+export function digest(c: Cursor, parameter: string): tokens.Statement?
+    local look: Cursor = {source = c.source, next = c.next, token = c.token}
+    if not take(look, "return") or look.token.text ~= "bytes" then
+        return nil
+    end
+    local root = advance(look)
+    if not take(look, ".") or not take(look, "digest") then
+        return nil
+    end
+    expect(look, "(")
+    if look.token.literal ~= "sha256" then
+        tokens.reject(c.source, look.token.at, "expected the sha256 digest algorithm")
+    end
+    advance(look)
+    expect(look, ")")
+    expect(look, ":")
+    expect(look, "compute")
+    expect(look, "(")
+    local input = look.token
+    expect(look, parameter)
+    expect(look, ")")
+    c.token, c.next = look.token, look.next
+
+    return {left = root, right = input, op = "digest", yes = 0, no = 0, arguments = {}}
+end
+
 export function statement(
     c: Cursor,
     body: {tokens.Statement},
@@ -352,7 +378,7 @@ export function statement(
     if boolean then
         value = boolean
     elseif acceptsText or parameter then
-        value = acceptsText and c.token.literal ~= nil and tokens.advance(c) or tokens.operand(c)
+        value = acceptsText and predicates.textOperand(c) or tokens.operand(c)
     elseif branch then
         value = parse(c)
     else
@@ -379,7 +405,7 @@ export function statement(
             local op = tokens.advance(c)
             item.op, item.operatorAt = op.text, op.at
             if parameter then
-                item.right = c.token.literal ~= nil and tokens.advance(c) or tokens.operand(c)
+                item.right = predicates.textOperand(c)
                 tokens.textComparison(c, item, parameter)
             else
                 item.right = parse(c)

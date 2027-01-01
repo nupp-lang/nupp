@@ -192,6 +192,9 @@ substituting the driver name for `NAME`.
 | Driver | What the executable checks |
 | --- | --- |
 | [recordresults](recordresults.nupp) | Record construction, nominal type and field order |
+| [commandcases](commandcases.nupp) | Mach-O load commands, absolute signature ranges and malformed input |
+| [keywordcases](keywordcases.nupp) | String predicates, keyword boundaries, edits and undo |
+| [digestcases](digestcases.nupp) | Full SHA-256 result, release, cache reuse and report changes |
 | [indexclients](indexclients.nupp) | Owned index, shared child budget and collection cleanup |
 | [sharingresults](sharingresults.nupp) | Boolean budget charges and optional node IDs |
 | [recordclients](recordclients.nupp) | Repeated borrows, field updates and cleanup after overflow |
