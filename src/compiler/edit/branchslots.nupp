@@ -1,0 +1,103 @@
+-- Physical addresses change when a fragment grows. Keep them separate
+-- from the declaration ordinals used to route checked failures.
+import compiler.edit.capacity
+import compiler.edit.arrayabi
+
+export function extent(length: integer, stride: integer): integer
+    assert(length >= 0)
+    assert(stride > 0)
+    local mask = stride - 1
+    local remainder = stride & mask
+    assert(remainder == 0)
+    if length == 0 then
+        return stride
+    end
+    local aligned = 0 - stride
+
+    return (length + mask) & aligned
+end
+
+-- Replace private byte lengths in place with final addresses. Slot zero
+-- belongs to the start stub. Return the first free byte after the image.
+export function layout(lengths: {integer}): integer
+    local base: integer = capacity.SLOT
+    local i: integer = 0
+    while i < #lengths do
+        local size = lengths[i + 1]
+        local width = extent(size, capacity.SLOT)
+        lengths[i + 1] = base
+        base += width
+        i += 1
+    end
+
+    return base
+end
+
+-- Reserved ordinals never enter cache keys. Only names persist.
+export const PUSH: integer = -1
+export const PUSH_BYTE: integer = -2
+export const REALLOC: integer = -3
+export const FREE: integer = -4
+export const DIGEST_RANGE: integer = -5
+export const DIGEST: integer = -6
+export const FILE_READ: integer = -7
+
+export function runtime(symbol: integer, link: integer): integer
+    assert(symbol < 0 and symbol >= FILE_READ)
+    if symbol >= FREE then
+        assert(link == 1)
+    else
+        assert(link == 0)
+    end
+    local address: integer = arrayabi.FILE_READ
+    if symbol == PUSH then
+        address = arrayabi.PUSH
+    elseif symbol == PUSH_BYTE then
+        address = arrayabi.PUSH_BYTE
+    elseif symbol == REALLOC then
+        address = arrayabi.REALLOC
+    elseif symbol == FREE then
+        address = arrayabi.FREE
+    elseif symbol == DIGEST_RANGE then
+        address = arrayabi.DIGEST_RANGE
+    elseif symbol == DIGEST then
+        address = arrayabi.DIGEST
+    end
+
+    return address
+end
+
+-- Convert the private relocation rows to absolute addresses in place.
+-- A positive target names an earlier declaration. Negative targets
+-- name runtime entry points before the first declaration.
+export function bind(rows: {integer}, addresses: {integer}): integer
+    local i: integer = 0
+    local caller = rows[i + 1]
+    assert(caller > 0 and caller <= #addresses)
+    local index = caller - 1
+    local base = addresses[index + 1]
+    rows[i + 1] = base
+    i += 2
+    local count: integer = 0
+    while i < #rows do
+        i += 1
+        local symbol = rows[i + 1]
+        assert(symbol ~= 0 and symbol < caller)
+        if symbol > 0 then
+            local slot = symbol - 1
+            local target = addresses[slot + 1]
+            assert(target > 0 and target < base)
+            rows[i + 1] = target
+        else
+            local kind = i + 1
+            local link = rows[kind + 1]
+            local address = runtime(symbol, link)
+            rows[i + 1] = address
+        end
+        i += 2
+        count += 1
+    end
+    assert(i == #rows)
+
+    return count
+end

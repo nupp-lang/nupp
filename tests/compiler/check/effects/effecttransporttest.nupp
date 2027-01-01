@@ -229,7 +229,7 @@ function M.aMayYieldFunctionDoesNotSatisfyANoYieldSlot(): nil
     local any = T.func({}, {T.nil_})
     local ok, why = relations.isA(any, safe)
     assert.eq(ok, false, "a may-yield function cannot fill a slot that forbids it")
-    assert(tostring(why):find("suspend", 1, true) ~= nil, "the refusal says why: " .. tostring(why))
+    assert.contains(tostring(why), "suspend", "the refusal says why: " .. tostring(why))
 end
 
 function M.theQualifierReachesBothIdentityMechanisms(): nil

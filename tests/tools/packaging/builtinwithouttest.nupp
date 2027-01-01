@@ -107,7 +107,7 @@ return Manifest(
     assert(not built)
     diagnostic = only(report)
     assert(diagnostic.code == "NUPP0002", json.encode(diagnostic))
-    assert(diagnostic.message:find("without: unknown builtin \"crcfixtur\"; did you mean \"crcfixture\"?", 1, true))
+    assert.contains(diagnostic.message, "without: unknown builtin \"crcfixtur\"; did you mean \"crcfixture\"?")
     scratchdir.remove(directory)
 end
 
@@ -118,9 +118,9 @@ local function assertChain(directory: any, report: any, headline: any): any
     assert(diagnostic.code == "NUPP0006", json.encode(diagnostic))
     assert(diagnostic.docs == "docs/learn/projects/builtins.md#stripping-a-builtin", tostring(diagnostic.docs))
     local message = diagnostic.message
-    assert(message:find(headline, 1, true), message)
-    assert(message:find("src/main.nupp:1          import app.checksum", 1, true), message)
-    assert(message:find("src/app/checksum.nupp:1  import crcfixture", 1, true), message)
+    assert.contains(message, headline)
+    assert.contains(message, "src/main.nupp:1          import app.checksum")
+    assert.contains(message, "src/app/checksum.nupp:1  import crcfixture")
     assert(diagnostic.file:match("src/app/checksum%.nupp$"), diagnostic.file)
     assert(diagnostic.range.start.line == 1, json.encode(diagnostic.range))
     local related = diagnostic.related
@@ -183,8 +183,8 @@ function M.aProgramWithoutTheCompilerSaysSoWhenItCompiles(): nil
     local pipe = assert(io.popen("'" .. directory .. "/" .. report.artifact .. "' 2>&1"))
     local text = pipe:read("*a")
     pipe:close()
-    assert(text:find("started", 1, true), text)
-    assert(text:find("NUPP6005", 1, true), text)
+    assert.contains(text, "started")
+    assert.contains(text, "NUPP6005")
     scratchdir.remove(directory)
 end
 
@@ -195,7 +195,7 @@ function M.aCompilerModuleTheCoreCannotCarryIsNamed(): nil
     write(root .. "/src/service.nupp", "import part\nreturn part\n")
     write(root .. "/src/part.nupp", "import nupp.vm.missing const host = missing\nreturn host\n")
     local problem = loader("nupp.core.guestbuild").compilerProblem(root, "src/service")
-    assert(problem:find("part needs nupp.vm.missing", 1, true), problem)
+    assert.contains(problem, "part needs nupp.vm.missing")
     scratchdir.remove(root)
 end
 
@@ -207,7 +207,7 @@ function M.aCompilerModuleThatDoesNotParseIsNamed(): nil
     write(root .. "/src/part.nupp", "import service\nimport broken\nreturn {service, broken}\n")
     write(root .. "/src/broken.nupp", "module broken\n\nimport service\nreturn service\n")
     local problem = loader("nupp.core.guestbuild").compilerProblem(root, "src/service")
-    assert(problem:find("broken does not parse: line 1: ", 1, true), problem)
+    assert.contains(problem, "broken does not parse: line 1: ")
     scratchdir.remove(root)
 end
 
@@ -251,7 +251,7 @@ function M.explainDescribesTheCode(): nil
     assert(entry.rule:find("--without", 1, true) and entry.rule:find("without = {", 1, true), entry.rule)
     -- A Windows checkout may write the page with CRLF line endings.
     local page = assert(read(ROOT .. "/docs/learn/projects/builtins.md")):gsub("\r\n", "\n")
-    assert(page:find("\n## Stripping a builtin\n", 1, true), "the docs anchor names a section")
+    assert.contains(page, "\n## Stripping a builtin\n", "the docs anchor names a section")
 end
 
 function M.theRepositoryManifestStripsNothing(): nil

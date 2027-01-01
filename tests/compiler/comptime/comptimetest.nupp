@@ -164,7 +164,7 @@ function M.rejectsANonHandleMapWriteSide(): nil
       return types.map(types.string, types.number, 42)
    ]])
     assert.eq(failure.code, "NUPP2415", "a stray write key fails at the call")
-    assert(failure.message:find("types.map", 1, true), failure.message)
+    assert.contains(failure.message, "types.map")
 end
 
 function M.finalizesAndValidatesStructuralTypeHandles(): nil
@@ -264,7 +264,7 @@ queue.submit(
 print(resource.value)
 ]]
     )
-    assert(table.concat(codes, " "):find("NUPP2601", 1, true), table.concat(codes, " "))
+    assert.contains(table.concat(codes, " "), "NUPP2601")
 end
 
 function M.aTakingChildCannotKeepAnOwnerBorrowedFromAnotherScope(): nil
@@ -290,7 +290,7 @@ do
 end
 ]]
     )
-    assert(table.concat(codes, " "):find("NUPP2621", 1, true), table.concat(codes, " "))
+    assert.contains(table.concat(codes, " "), "NUPP2621")
 end
 
 function M.preservesStructuralFieldAndIndexerCapabilities(): nil
@@ -621,7 +621,7 @@ return comptime do return types.sizeof(Value) end
         layoutEnv("x86_64-unknown-linux-gnu")
     )
     assert.eq(invalid[1].code, "NUPP2419", "records have no C layout")
-    assert(invalid[1].message:find("no runtime layout", 1, true), invalid[1].message)
+    assert.contains(invalid[1].message, "no runtime layout")
 end
 
 function M.offsetofRequiresAKnownExistingField(): nil
@@ -635,7 +635,7 @@ return comptime do return types.offsetof(Value, "missing") end
         layoutEnv("x86_64-unknown-linux-gnu")
     )
     assert.eq(unknown[1].code, "NUPP2419", "unknown field")
-    assert(unknown[1].message:find("no field \"missing\"", 1, true), unknown[1].message)
+    assert.contains(unknown[1].message, "no field \"missing\"")
 
     local _, dynamic = compile(
         [[
@@ -653,7 +653,7 @@ return comptime do return types.offsetof(Value, name) end
         dynamicCodes[#dynamicCodes + 1] = diag.code
     end
     -- The layout query refuses the unknown field at the same position.
-    assert(table.concat(dynamicCodes, ","):find("NUPP2410", 1, true), "runtime locals remain unavailable")
+    assert.contains(table.concat(dynamicCodes, ","), "NUPP2410", "runtime locals remain unavailable")
 end
 
 function M.evaluatesAnArithmeticBlock(): nil
@@ -1114,7 +1114,7 @@ function M.aLoopReachesItsBoundAtTheSameCountEverywhere(): nil
     assert.eq(#codes, 0, "the last iteration the bound allows")
     local past, diags = errorsOf(counting(100001))
     assert.eq(past[1], "NUPP2412", "the first iteration past the bound")
-    assert(diags[1].message:find("exceeded 100000 steps", 1, true), diags[1].message)
+    assert.contains(diags[1].message, "exceeded 100000 steps")
 end
 
 function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
@@ -1142,7 +1142,7 @@ function M.boundsAComptimeStringSizeBomb(): nil
     local codes, diags = errorsOf([[return comptime do return string.rep("x", 600000) end]])
     assert(codes[1] == "NUPP2412" or codes[1] == "NUPP2416", "the string allocation is bounded")
     local message = diags[1] and diags[1].message or ""
-    assert(message:find("limit", 1, true) ~= nil, "the diagnostic names the size limit: " .. message)
+    assert.contains(message, "limit", "the diagnostic names the size limit: " .. message)
 end
 
 function M.boundsAComptimeResultGraph(): nil
@@ -1264,7 +1264,7 @@ function M.callableAssertionFailuresKeepTheLuaErrorContract(): nil
             "return comptime do local verify = assert; verify(" .. value .. ", \"assertion marker\"); return 1 end"
         )
         assert.eq(codes[1], "NUPP2412", "a falsy assertion raises through the call boundary")
-        assert(diags[1].message:find("assertion marker", 1, true), diags[1].message)
+        assert.contains(diags[1].message, "assertion marker")
     end
     local codes = errorsOf("return comptime do assert(); return 1 end")
     assert.eq(codes[1], "NUPP2412", "omitting the condition keeps the Lua argument error")
@@ -1278,7 +1278,7 @@ return comptime do
 end
 ]])
     assert.eq(codes[1], "NUPP2411", "a shadowed table is not the registered callable")
-    assert(diags[1].message:find("a table is not callable", 1, true), diags[1].message)
+    assert.contains(diags[1].message, "a table is not callable")
     assert.eq(
         run(
             "comptimetest.callableAssertionCapabilitiesDoNotAdmitOtherTables",
@@ -1295,7 +1295,7 @@ end
     for _, member in ipairs({"suite.fixture", "raises"}) do
         local unavailable, failures = errorsOf("return comptime do return assert." .. member .. " end")
         assert.eq(unavailable[1], "NUPP2411", "effectful and callback helpers stay outside the allowlist")
-        assert(failures[1].message:find("assert.", 1, true), failures[1].message)
+        assert.contains(failures[1].message, "assert.")
     end
 end
 
@@ -1339,7 +1339,7 @@ return comptime do return descend(200) end
     )
     assert.eq(codes[1], "NUPP2412", "helper recursion has a frame limit")
     local message = diags[1] and diags[1].message or ""
-    assert(message:find("128 frames", 1, true) ~= nil, "the diagnostic names the recursion bound: " .. message)
+    assert.contains(message, "128 frames", "the diagnostic names the recursion bound: " .. message)
 end
 
 function M.materializesACyclicOpaqueGraphAtAnExplicitBoundary(): nil

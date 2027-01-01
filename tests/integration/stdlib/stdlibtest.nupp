@@ -74,7 +74,7 @@ function M.everyStandardOwnerClosesThroughOwnDropAlone(): nil
         -- Read as a field rather than called: a method call on an owner is not
         -- checked for the member's existence, and a field read is.
         local got = diagsOf(acquire .. "\nprint(owner.drop)")
-        assert(got:find("NUPP2004", 1, true), "a public drop must not resolve beside close:\n" .. acquire)
+        assert.contains(got, "NUPP2004", "a public drop must not resolve beside close:\n" .. acquire)
     end
 end
 
@@ -110,7 +110,7 @@ end
 function M.aLineReaderReadTakesNoArguments(): nil
     local source = "local lines = io.Reader.of(\"a\"):lines()\nprint(lines:read(1))"
     local got = diagsOf(source)
-    assert(got:find("NUPP", 1, true), "Lines:read takes nothing but the reader: " .. got)
+    assert.contains(got, "NUPP", "Lines:read takes nothing but the reader: " .. got)
     assertClean("local lines = io.Reader.of(\"a\"):lines()\nprint(lines:read())")
 end
 
@@ -421,7 +421,7 @@ end
 
 function M.removedPegNamespaceDoesNotResolve(): nil
     local got = diagsOf("return nupp.peg")
-    assert(got:find("NUPP2004", 1, true), got)
+    assert.contains(got, "NUPP2004")
     assert.eq(
         #native.features({
             ["stdlib.peg"] = true,

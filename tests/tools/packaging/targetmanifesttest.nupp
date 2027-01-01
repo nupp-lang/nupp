@@ -44,7 +44,7 @@ function M.capabilityDescriptorsRejectUnknownAndDuplicateEntries(): nil
 
     write(dir .. "/capabilities.json", "{\"schema\":2,\"capabilities\":[],\"extra\":true}\n")
     local _, unknown = capabilities.find(record, "provider", "generator", "codegen")
-    assert(unknown:find("unknown key extra", 1, true), unknown)
+    assert.contains(unknown, "unknown key extra")
 
     write(
         dir .. "/capabilities.json",
@@ -55,7 +55,7 @@ function M.capabilityDescriptorsRejectUnknownAndDuplicateEntries(): nil
 ]]
     )
     local _, duplicate = capabilities.find(record, "provider", "generator", "codegen")
-    assert(duplicate:find("duplicates capability codegen", 1, true), duplicate)
+    assert.contains(duplicate, "duplicates capability codegen")
     remove(dir)
 end
 

@@ -450,7 +450,7 @@ function M.publicModesRejectInvalidCallsBeforeLaunching(): nil
     for _, mode in ipairs({"x", "r+", "rw", "", true, 42}) do
         local ok, reason = pcall(public.popen, shell("exit 0"), mode)
         assert(not ok, "accepted invalid popen mode " .. tostring(mode))
-        assert(tostring(reason):find("argument #2", 1, true), tostring(reason))
+        assert.contains(tostring(reason), "argument #2")
     end
     local ok, reason = pcall(public.popen, shell("exit 0"), {args = shell("exit 0")})
     assert(not ok and tostring(reason):find("first argument", 1, true), tostring(reason))

@@ -198,7 +198,7 @@ function M.whatAReaderDoesNotKnowIsRefusedUnlessItIsOptional(): nil
     local bytes = seal.seal(w.unit)
     local ok, problem = pcall(load, bytes, {})
     assert.eq(ok, false)
-    assert(tostring(problem):find("needs tests.feature", 1, true), tostring(problem))
+    assert.contains(tostring(problem), "needs tests.feature")
     load(bytes, {["tests.feature"] = true})
 
     -- One more section, empty and of a kind there isn't. Its row moves all sections on.
@@ -227,7 +227,7 @@ function M.whatAReaderDoesNotKnowIsRefusedUnlessItIsOptional(): nil
     load(extended(0), {["tests.feature"] = true})
     ok, problem = pcall(load, extended(layout.REQUIRED), {["tests.feature"] = true})
     assert.eq(ok, false)
-    assert(tostring(problem):find("needs section 99", 1, true), tostring(problem))
+    assert.contains(tostring(problem), "needs section 99")
 end
 
 return M

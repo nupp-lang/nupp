@@ -43,7 +43,7 @@ end
 local function raises(body: any, argument: any, why: string): nil
     local ok, problem = pcall(body, argument)
     assert(not ok, "raises " .. why)
-    assert(tostring(problem):find(why, 1, true) ~= nil, tostring(problem))
+    assert.contains(tostring(problem), why)
 end
 
 conformance.case("typed-bytecode#typed-opcodes", "KV names nil, false and true and no other value", function(): nil
@@ -304,7 +304,7 @@ conformance.case(
             return snapshots.loadThread(snapshots.saveThread(co))
         end)
         assert(not kept, "a checkpoint holds it")
-        assert(tostring(problem):find("snapshot: ", 1, true) ~= nil, tostring(problem))
+        assert.contains(tostring(problem), "snapshot: ")
         local resumed, answer = coroutine.resume(co, 9)
         assert(resumed, tostring(answer))
         assert.eq(answer, 9)

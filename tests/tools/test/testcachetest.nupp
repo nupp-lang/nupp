@@ -185,7 +185,7 @@ function M.environmentAndRuntimeArtifactChangesInvalidateResults(): nil
         end)
         restore()
         io.stderr = stderr
-        assert(table.concat(messages):find("audit: environment lookup CODEX_TOOL_CALL_ID", 1, true))
+        assert.contains(table.concat(messages), "audit: environment lookup CODEX_TOOL_CALL_ID")
         setting = "after"
         local _, changed = opened(options)
         assert.eq(changed.hit, nil)

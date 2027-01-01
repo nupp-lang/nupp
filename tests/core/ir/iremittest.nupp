@@ -185,15 +185,15 @@ function M.whatCantBeWrittenIsRefused(): nil
     emits.block(b, {plain(w.i64)})
     local ok, why = pcall(emits.emit, b, "jump", 0, {}, {}, nil, {{to = ir.UNWIND, passes = {1}}})
     assert.eq(ok, false)
-    assert(tostring(why):find("passes values to the standard unwind", 1, true) ~= nil, tostring(why))
+    assert.contains(tostring(why), "passes values to the standard unwind")
     ok, why = pcall(emits.emit, b, "const", w.i64, {}, {plain(w.i64)}, {constant = nothing})
     assert.eq(ok, false)
-    assert(tostring(why):find("a constant can't be a function", 1, true) ~= nil, tostring(why))
+    assert.contains(tostring(why), "a constant can't be a function")
     local unit = units.new("tests.unit")
     unit.entry = "tests.main"
     ok, why = pcall(emits.module, emits.new(w.all), unit)
     assert.eq(ok, false)
-    assert(tostring(why):find("begins at tests.main, which there isn't", 1, true) ~= nil, tostring(why))
+    assert.contains(tostring(why), "begins at tests.main, which there isn't")
 end
 
 return M

@@ -1,0 +1,77 @@
+-- Each row holds the source and destination byte addresses, settled
+-- width and operation. Emit in patch order, independent of code order.
+import compiler.edit.branchabi
+import compiler.edit.branches
+import compiler.edit.fieldwriter
+import compiler.edit.x64writer
+import compiler.edit.storage
+
+-- Conditions use ARM numbering. Adjacent codes are complements on
+-- both targets, but the order of a pair can differ between targets.
+local function x64Condition(pair: integer, invert: integer): integer
+    local code: integer = 15
+    if pair == 0 then
+        code = 4
+    elseif pair == 2 then
+        code = 3
+    elseif pair == 6 then
+        code = 0
+    elseif pair == 10 then
+        code = 13
+    else
+        assert(pair == 12)
+    end
+
+    return code ~ invert
+end
+
+export function encode(values: {integer}): string
+    local output: {integer} = {}
+    local i: integer = 0
+    while i < #values do
+        local source = values[i + 1]
+        i += 1
+        local destination = values[i + 1]
+        i += 1
+        local width = values[i + 1]
+        i += 1
+        local op = values[i + 1]
+        i += 1
+        local distance = destination - source
+        assert(op >= 0 and op <= branchabi.CALL)
+        local pair = op & 14
+        local invert = op & 1
+        if width == 4 then
+            if op >= branchabi.JUMP then
+                local link = op - branchabi.JUMP
+                local direct = branches.armTransfer(distance, link)
+                local _direct = fieldwriter.append(output, direct)
+            else
+                local predicated = branches.armConditional(distance, op)
+                local _predicated = fieldwriter.append(output, predicated)
+            end
+        elseif width == 2 then
+            local opcode: integer = 0xeb
+            if op ~= branchabi.JUMP then
+                assert(op < branchabi.JUMP)
+                local cc = x64Condition(pair, invert)
+                opcode = 0x70 + cc
+            end
+            local short = branches.x64Short(distance, opcode)
+            output[#output + 1] = short & 255
+            output[#output + 1] = short >> 8
+        elseif width == 5 then
+            assert(op >= branchabi.JUMP)
+            local call = op - branchabi.JUMP
+            local transfer = branches.x64Transfer(distance, call)
+            local _transfer = x64writer.transfer(output, transfer)
+        else
+            assert(width == 6 and op < branchabi.JUMP)
+            local condition = x64Condition(pair, invert)
+            local conditional = branches.x64Conditional(distance, condition)
+            local _conditional = x64writer.conditional(output, conditional)
+        end
+    end
+
+    return storage.pack(output)
+end

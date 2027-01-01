@@ -331,7 +331,7 @@ function M.browserEffectsRejectMalformedResponsesBeforeDispatch(): nil
         assert(json.decode(encoded).kind == "effects")
         local completed, problem = coroutine.resume(parked, malformed)
         assert(not completed)
-        assert(tostring(problem):find("invalid effect response", 1, true), tostring(problem))
+        assert.contains(tostring(problem), "invalid effect response")
         assert(not resumed, "a malformed batch must not dispatch any response")
         cancel()
     end

@@ -257,7 +257,7 @@ function M.buildReportsErrorsInDependencies(): nil
         ["main.nupp"] = APP,
     })
     local out = nupp(dir, "build")
-    assert(out:find("NUPP2002", 1, true), "a type error inside a dependency is reported: " .. out)
+    assert.contains(out, "NUPP2002", "a type error inside a dependency is reported: " .. out)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -308,7 +308,7 @@ function M.importCWritesAModule(): nil
     -- runtime, so it is a module and must be built like one
     local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
     local out = nupp(dir, ("import-c '%s/fixtures/mini.h' --lib mini"):format(HERE))
-    assert(out:find("mini.nupp", 1, true), "names the module it wrote: " .. out)
+    assert.contains(out, "mini.nupp", "names the module it wrote: " .. out)
     assert(exists(dir .. "/mini.nupp"), "output is a module, not a .d.nupp")
     assert(not exists(dir .. "/mini.d.nupp"), "no declaration file written")
     loader("tests.helpers.scratchdir").remove(dir)
@@ -329,8 +329,8 @@ function M.buildTakesNoPositionalArguments(): nil
     })
 
     local named = nupp(dir, "build docs")
-    assert(named:find("docs", 1, true), "the stray argument is named: " .. named)
-    assert(named:find("nupp help build", 1, true), "validation errors point to command help: " .. named)
+    assert.contains(named, "docs", "the stray argument is named: " .. named)
+    assert.contains(named, "nupp help build", "validation errors point to command help: " .. named)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -341,23 +341,23 @@ function M.readingSomethingThatIsNotAFileSaysWhy(): nil
     local dir = tempProject({["src/mini.nupp"] = "function value(): number return 1 end\n"})
 
     local directory = nupp(dir, "check src")
-    assert(directory:find("src is a directory", 1, true), "a directory says it is one: " .. directory)
+    assert.contains(directory, "src is a directory", "a directory says it is one: " .. directory)
     assert(not directory:find("nupp: nil", 1, true), "no failure reports itself as nil: " .. directory)
 
     local missing = nupp(dir, "check nosuch.nupp")
-    assert(missing:find("nosuch.nupp", 1, true), "a missing file is named: " .. missing)
+    assert.contains(missing, "nosuch.nupp", "a missing file is named: " .. missing)
     assert(not missing:find("nupp: nil", 1, true), "no failure reports itself as nil: " .. missing)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.cliProvidesCommandHelpAndValidatesOptions(): nil
     local help = nupp(nil, "help build")
-    assert(help:find("Build a configured project target", 1, true), "build help has a command summary: " .. help)
+    assert.contains(help, "Build a configured project target", "build help has a command summary: " .. help)
     assert(help:find("--target NAME", 1, true), "build help documents target selection: " .. help)
 
     local missing = nupp(nil, "build --target")
     assert(missing:find("option --target requires a value", 1, true), "missing option values are rejected: " .. missing)
-    assert(missing:find("nupp help build", 1, true), "validation errors point to command help: " .. missing)
+    assert.contains(missing, "nupp help build", "validation errors point to command help: " .. missing)
 
     local unknown = nupp(nil, "check --wat")
     assert(unknown:find("unknown option --wat", 1, true), "unknown options are rejected: " .. unknown)
@@ -385,7 +385,7 @@ function M.theLoweringDialectIsNotAnOptionAKeyOrAField(): nil
         ["main.nupp"] = "return 42\n",
     })
     local refused = nupp(keyed, "check")
-    assert(refused:find("has no key \"dialect\"", 1, true), refused)
+    assert.contains(refused, "has no key \"dialect\"")
     loader("tests.helpers.scratchdir").remove(dir)
     loader("tests.helpers.scratchdir").remove(keyed)
 end
@@ -393,13 +393,13 @@ end
 function M.cliProvidesMainHelpAndRefusesRemovedCommands(): nil
     local main = nupp(nil, "--help")
     assert(main:find("Usage:\n  nupp <command>", 1, true), "--help prints main help: " .. main)
-    assert(main:find("Commands:", 1, true), "main help lists commands: " .. main)
+    assert.contains(main, "Commands:", "main help lists commands: " .. main)
 
     -- Each command's own `--help` is clitest's everyPublicCommandHelpHasExamples,
     -- which walks every subcommand and resolves the examples it prints.
 
     local removed = nupp(nil, "tasks")
-    assert(removed:find("unknown command tasks", 1, true), "the standalone tasks command still exists: " .. removed)
+    assert.contains(removed, "unknown command tasks", "the standalone tasks command still exists: " .. removed)
 end
 
 -- The indented form is the same document with whitespace in it, so it is checked
@@ -438,8 +438,8 @@ function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty(): nil
 
     local pretty = nuppJson(dir, "ast --json-pretty sample.nupp")
     assert(select(2, pretty:gsub("\n", "")) > 10, "the pretty report spans lines: " .. pretty)
-    assert(pretty:find("{\n  \"", 1, true), "the pretty report indents members: " .. pretty)
-    assert(pretty:find("\"diagnostics\": []", 1, true), "an empty list stays on one line: " .. pretty)
+    assert.contains(pretty, "{\n  \"", "the pretty report indents members: " .. pretty)
+    assert.contains(pretty, "\"diagnostics\": []", "an empty list stays on one line: " .. pretty)
 
     local function same(a: any, b: any): any
         if type(a) ~= type(b) then
@@ -508,7 +508,7 @@ return {
     assert(exists(dir .. "/out/app/main.lua"), "target clean preserves other outputs")
 
     local all = nupp(dir, "clean")
-    assert(all:find("removed out", 1, true), "clean reports all outputs: " .. all)
+    assert.contains(all, "removed out", "clean reports all outputs: " .. all)
     assert(not exists(dir .. "/out/app/main.lua"), "clean removes module outputs")
     loader("tests.helpers.scratchdir").remove(dir)
 end
@@ -518,7 +518,7 @@ function M.cleanRefusesPathsOutsideTheProject(): nil
 return {build = {entries = {"main"}, outDir = "../outside"}}
 ]],})
     local out = nupp(dir, "clean")
-    assert(out:find("refusing to clean unsafe build output path", 1, true), "clean rejects parent traversal: " .. out)
+    assert.contains(out, "refusing to clean unsafe build output path", "clean rejects parent traversal: " .. out)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -580,15 +580,15 @@ return {
         row("release") and row("release"):find("Run the release tool", 1, true),
         "text listing includes custom tasks: " .. listed
     )
-    assert(row("app (default)"):find("modules", 1, true), "and says what kind of entry each one is: " .. listed)
+    assert.contains(row("app (default)"), "modules", "and says what kind of entry each one is: " .. listed)
     assert(
         listed:find("app", 1, true) < listed:find("tools", 1, true),
         "text listing is sorted by task name: " .. listed
     )
 
     local detail = nupp(dir, "task --list --text app")
-    assert(detail:find("Output directory: out", 1, true), "text detail includes inherited configuration: " .. detail)
-    assert(detail:find("  - app.main", 1, true), "text detail includes entries: " .. detail)
+    assert.contains(detail, "Output directory: out", "text detail includes inherited configuration: " .. detail)
+    assert.contains(detail, "  - app.main", "text detail includes entries: " .. detail)
 
     local encoded = nupp(dir, "task --list --json app")
     local decoded = loader("testjson").decode(encoded)
@@ -694,9 +694,9 @@ function M.aComputedRequireFindsItsModule(): nil
     local out = nupp(dir, "build")
     assert.eq(out, "", "the program builds: " .. out)
     local built = capture(("cd '%s' && ./build/app"):format(dir))
-    assert(built:find("found", 1, true), "the module named only by a computed require is in the build: " .. built)
+    assert.contains(built, "found", "the module named only by a computed require is in the build: " .. built)
     local ran = nupp(dir, "run src/app/main.nupp")
-    assert(ran:find("found", 1, true), "and the program finds it at run time: " .. ran)
+    assert.contains(ran, "found", "and the program finds it at run time: " .. ran)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -711,8 +711,8 @@ function M.checksModulesNothingRequires(): nil
         ] = "local orphan = {}\n\nfunction orphan.wrong(): string\n" .. "    return 42\nend\n\nreturn orphan\n",
     })
     local out = nupp(dir, "check")
-    assert(out:find("NUPP2002", 1, true), "the orphan's type error is reported: " .. out)
-    assert(out:find("orphan.nupp", 1, true), "and named: " .. out)
+    assert.contains(out, "NUPP2002", "the orphan's type error is reported: " .. out)
+    assert.contains(out, "orphan.nupp", "and named: " .. out)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 

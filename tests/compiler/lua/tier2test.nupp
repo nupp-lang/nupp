@@ -38,8 +38,8 @@ function M.literalUnionMembersAssignDirectly(): nil
     -- the message names the offending value and the members it is not one of
     local result = parser.parse(COLOR .. "\nlocal c: Color = \"purple\"", "t")
     local d = check.check(result, "t.nupp", env)[1]
-    assert(d.message:find("\"purple\"", 1, true), "names the value: " .. d.message)
-    assert(d.message:find("\"blue\"", 1, true), "names the members: " .. d.message)
+    assert.contains(d.message, "\"purple\"", "names the value: " .. d.message)
+    assert.contains(d.message, "\"blue\"", "names the members: " .. d.message)
 end
 
 function M.literalUnionsRemainStrings(): nil
@@ -117,7 +117,7 @@ function M.unknownNamesAreReported(): nil
     local diags = check.check(result, "test.nupp", env)
     assert.eq(#diags, 1, "one unknown name")
     assert.eq(diags[1].code, "NUPP2105")
-    assert(diags[1].message:find("undefinedThing", 1, true), "names the variable: " .. diags[1].message)
+    assert.contains(diags[1].message, "undefinedThing", "names the variable: " .. diags[1].message)
 end
 
 function M.declaredAndStdlibNamesAreKnown(): nil
@@ -157,7 +157,7 @@ function M.differentArgumentsAreDifferentTypes(): nil
     -- and the message distinguishes them
     local result = parser.parse(BOX .. "\nlocal n: Box<number> = Box(value = 0)\nlocal s: Box<string> = n", "t")
     local d = check.check(result, "t.nupp", env)[1]
-    assert(d.message:find("Box<number>", 1, true), "renders arguments: " .. d.message)
+    assert.contains(d.message, "Box<number>", "renders arguments: " .. d.message)
 end
 
 function M.constructionInfersTheArgument(): nil

@@ -611,8 +611,8 @@ return use
     )
     assert.eq(#issues, 1)
     assert.eq(issues[1].code, "NUPP2151")
-    assert(issues[1].message:find("A.Item == B.Item", 1, true), issues[1].message)
-    assert(issues[1].message:find("got string and integer", 1, true), issues[1].message)
+    assert.contains(issues[1].message, "A.Item == B.Item")
+    assert.contains(issues[1].message, "got string and integer")
     reports(
         SOURCES
         .. [[

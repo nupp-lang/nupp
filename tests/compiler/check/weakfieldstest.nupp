@@ -74,7 +74,7 @@ function M.valuesWithoutASharedOwnerAreRefused(): nil
     for _, written in ipairs({"string?", "integer?", "any"}) do
         local diagnostics = diagnosticsOf(holding(written))
         assert.eq(diagnostics[1] and diagnostics[1].code, "NUPP2177", written)
-        assert(diagnostics[1].message:find("isn't a shared reference", 1, true), diagnostics[1].message)
+        assert.contains(diagnostics[1].message, "isn't a shared reference")
     end
 end
 

@@ -121,7 +121,7 @@ end)
 conformance.case("typed-bytecode#suspension", "YIELD.V outside a coroutine is a guest error", function(): nil
     local ok, failure = pcall(conformance.runCode, YIELDS_ITS_ARGUMENT, ON_THE_MAIN_THREAD)
     assert(not ok, "the yield returns")
-    assert(tostring(failure):find("attempt to yield from outside a coroutine", 1, true) ~= nil, tostring(failure))
+    assert.contains(tostring(failure), "attempt to yield from outside a coroutine")
 end)
 
 conformance.case("typed-bytecode#suspension", "YIELD.V in a task gives up its turn to the next task", function(): nil
@@ -481,7 +481,7 @@ conformance.case(
         } as {{any}}) do
             local restored, problem = named(other[1], other[2])
             assert(not restored, "a frame of " .. tostring(other[2]) .. " restores")
-            assert(tostring(problem):find("invalid coroutine frame identity", 1, true) ~= nil, tostring(problem))
+            assert.contains(tostring(problem), "invalid coroutine frame identity")
         end
     end
 )

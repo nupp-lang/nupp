@@ -513,7 +513,7 @@ function M.aMissSuggestsWhatWasMeant(): nil
     assert.eq(document.diagnostics[1].code, "NUPP0003")
     local none, problem = project().find("a b", {})
     assert.isnil(none)
-    assert(tostring(problem):find("is not a name", 1, true), problem)
+    assert.contains(tostring(problem), "is not a name")
 end
 
 function M.theLibraryIsSearchedWhenTheProjectHasNothing(): nil

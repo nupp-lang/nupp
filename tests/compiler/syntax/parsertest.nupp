@@ -93,7 +93,7 @@ function M.protocolClausesAfterResultsHaveMachineApplicableFixes(): nil
         end
         assert(diagnostic, source)
         assert.eq(diagnostic.code, "NUPP1005")
-        assert(diagnostic.help:find("before ':'", 1, true), diagnostic.help)
+        assert.contains(diagnostic.help, "before ':'")
         assert.eq(#diagnostic.fixes, 1)
         local fixed = applyFix(source, diagnostic.fixes[1])
         local corrected = assertRoundtrip(fixed)
@@ -230,7 +230,7 @@ function M.nestingTooDeepIsASyntaxError(): nil
     assert(ok, "the parser does not throw: " .. tostring(result))
     assert.eq(#result.errors, 1, "one error for the whole nesting")
     assert.eq(result.errors[1].code, "NUPP1005")
-    assert(result.errors[1].message:find("nested more than 1000 levels deep", 1, true), result.errors[1].message)
+    assert.contains(result.errors[1].message, "nested more than 1000 levels deep")
     assert.eq(cst.textOf(result.root), deep, "the refused file round-trips")
 
     local shallow = "return " .. ("("):rep(900) .. "1" .. (")"):rep(900) .. "\n"
@@ -335,7 +335,7 @@ function M.borrowedSourcesAreAlwaysParenthesised(): nil
     -- the source list takes parentheses.
     local bare = parser.parse("local view: function(borrows source: any): any borrows source", "test")
     assert(#bare.errors > 0, "a bare source list is refused")
-    assert(bare.errors[1].message:find("borrow sources", 1, true), bare.errors[1].message)
+    assert.contains(bare.errors[1].message, "borrow sources")
 end
 
 function M.cdefOutputsUseTheOrdinaryBorrowRelation(): nil
@@ -618,7 +618,7 @@ function M.safeMethodCallsAndTheTernary(): nil
     -- spellings are no exception, which is what LuaJIT does.
     local result = parser.parse("x = c ? o?.:m() : y")
     assert(#result.errors > 0, "?.: must not parse in the second arm")
-    assert(result.errors[1].message:find("ternary", 1, true), result.errors[1].message)
+    assert.contains(result.errors[1].message, "ternary")
     assert.eq(#parser.parse("x = c ? (o?.:m()) : y").errors, 0, "parenthesized is fine")
     assertRoundtrip("x = c ? o?.:m() : y")
 end
@@ -822,7 +822,7 @@ function M.syntaxDiagnosticsHaveCodesSpansAndFoundTokens(): nil
     local unclosed = assertRoundtrip("if true then")
     local last = unclosed.errors[#unclosed.errors]
     assert.eq(last.code, "NUPP1002", "missing token code")
-    assert(last.message:find("found end of file", 1, true), last.message)
+    assert.contains(last.message, "found end of file")
 end
 
 function M.selfParseClean(): nil

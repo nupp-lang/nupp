@@ -90,7 +90,7 @@ function M.aDropsErrorJoinsIt(): nil
     assert.eq(interpret.run(task), "failed")
     local says = tasks.describe(task.program, task.gives[1])
     assert(says:find("^tests.unit:0: attempt to divide by zero") ~= nil, says)
-    assert(says:find("no end for bad", 1, true) ~= nil, says)
+    assert.contains(says, "no end for bad")
     assert.eq(table.concat(names, " "), "bad first")
 end
 
@@ -204,7 +204,7 @@ end
 local function refused(w: any, g: any, says: string): nil
     local ok, why = pcall(checker.graph, g, w.all)
     assert.eq(ok, false, says)
-    assert(tostring(why):find(says, 1, true) ~= nil, tostring(why))
+    assert.contains(tostring(why), says)
 end
 
 function M.onlyAFailureOrADropUnwinds(): nil

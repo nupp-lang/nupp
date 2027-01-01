@@ -20,7 +20,7 @@ local M = {}
 local function rejects(body: any, message: any)
     local ok, problem = pcall(body)
     assert(not ok, "expected rejection containing " .. message)
-    assert(tostring(problem):find(message, 1, true), tostring(problem))
+    assert.contains(tostring(problem), message)
 end
 
 local function needsLibrary()
@@ -172,9 +172,9 @@ function M.openRaisesWithoutAPresentableDisplayAndRegistersASourceWithOne(): nil
     local text = tostring(problem)
     if os.getenv("SDL_VIDEODRIVER") == "dummy" then
         -- A window was created and then refused: the driver has no surface source.
-        assert(text:find("dummy video driver has no surface source", 1, true), text)
+        assert.contains(text, "dummy video driver has no surface source")
     else
-        assert(text:find("could not initialize subsystems", 1, true), text)
+        assert.contains(text, "could not initialize subsystems")
     end
     -- And a second open fails the same way, so the first one cleaned up.
     local again, second = pcall(native.provider.open, {})

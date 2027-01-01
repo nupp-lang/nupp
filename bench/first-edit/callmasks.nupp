@@ -1,0 +1,64 @@
+-- Compile and run the production call ABI mask helpers on both targets.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.callmasks
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.growthcases
+
+const ROOT = "compiler.edit.callmasks"
+const PACK = ROOT .. ".pack"
+const MISMATCH = ROOT .. ".prefixMismatch"
+
+local function run(target: native.Target, path: string): nil
+    local work = workspace.open(ROOT, target, 1)
+    local files = realmodules.capture(ROOT)
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local elapsed = os.monotonic() - start
+    local sizes: {[string]: integer} = {}
+    for _, entry in ipairs(revision.entries) do
+        sizes[entry.name] = #entry.code
+    end
+    local expected = arrayprobes.record(0xA21, task.DONE, 0)
+    local probes: {macho.Probe} = {{name = PACK, x = 1, y = 2, z = 10, mode = "finish", report = true}}
+    local cases = {
+        {0, 0, 0, 0, callmasks.MATCH},
+        {0x22, 4, 0, 1, callmasks.MATCH},
+        {0x31, 0, 0x11, 1, callmasks.MATCH},
+        {0x11, 0, 1, 1, callmasks.ARRAY_MISMATCH},
+        {0x11, 0, 0x101, 1, callmasks.BOOLEAN_MISMATCH},
+        {0, 16, 0x1000, 5, callmasks.MATCH}
+    }
+    for _, case in ipairs(cases) do
+        local source, bools, destinations, arity, result = case[1], case[2], case[3], case[4], case[5]
+        assert(callmasks.prefixMismatch(source, bools, destinations, arity) == result)
+        probes[
+            #probes + 1
+        ] = {name = MISMATCH, x = source, y = bools, z = destinations, w = arity, mode = "finish", report = true}
+        expected ..= arrayprobes.record(result, task.DONE, 0)
+    end
+    local image = link.update(path, revision, probes, nil)
+    arrayprobes.launch(image.path, expected)
+    workspace.close(work)
+    print(
+        string.format(
+            "%s: pack %d bytes, prefixMismatch %d bytes, refresh %.2f ms",
+            target,
+            assert(sizes[PACK]),
+            assert(sizes[MISMATCH]),
+            elapsed
+        )
+    )
+end
+
+assert(callmasks.pack(1, 2, 10) == 0xA21)
+growthcases.contracts()
+local scratch = assert(os.mktempdir("callmasks", nil, ".nupp"))
+local path = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+run("arm64", path .. "/arm64")
+run("x86_64", path .. "/x86_64")
+scratch:close()

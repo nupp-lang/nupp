@@ -1,0 +1,65 @@
+-- Native entry sets are explicit. The editor and library builds keep all
+-- bodies because those clients can request a new entry without rebinding.
+import compiler.edit.source
+
+-- Both key construction and reachability must see these same edges.
+-- The binder has already resolved generics and implicit runtime helpers.
+export function visit(d: source.Declaration, dependency: function(string): nil): nil
+    if d.structured then
+        for _, action in ipairs(d.actions) do
+            local callee = action.callee
+            if callee then
+                dependency(callee.text)
+            end
+        end
+    end
+    for _, s in ipairs(d.body) do
+        if s.op == "call" or s.op == "forwardBytes" or s.op == "forwardWords" then
+            dependency(s.left.text)
+        end
+    end
+end
+
+export type Plan = {
+    live: {[string]: boolean},
+    bodies: {source.Declaration},
+    omittedNil: {[string]: boolean}
+}
+
+-- The driver supplies every entry, including any callbacks. Traverse an
+-- edge once per reached caller and retain declaration order for placement.
+export function plan(declarations: {source.Declaration}, roots: {string}): Plan
+    assert(#roots > 0, "expected at least one native entry")
+    local live: {[string]: boolean} = {}
+    local lookup: {[string]: source.Declaration} = {}
+    local pending: {source.Declaration} = {}
+    for _, d in ipairs(declarations) do
+        lookup[d.name] = d
+    end
+
+    local function mark(name: string): nil
+        local d = lookup[name]
+        if d and not live[name] then
+            live[name] = true
+            pending[#pending + 1] = d
+        end
+    end
+
+    for _, name in ipairs(roots) do
+        assert(lookup[name], "missing native entry " .. name)
+        mark(name)
+    end
+    local i: integer = 1
+    while i <= #pending do
+        visit(pending[i], mark)
+        i += 1
+    end
+    local bodies: {source.Declaration} = {}
+    for _, d in ipairs(declarations) do
+        if live[d.name] then
+            bodies[#bodies + 1] = d
+        end
+    end
+
+    return {live = live, bodies = bodies, omittedNil = {}}
+end

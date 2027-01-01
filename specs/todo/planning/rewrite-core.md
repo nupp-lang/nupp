@@ -164,7 +164,8 @@ and tuning outside the bootstrap exception stay frozen.
 | 2 | nupp-text-patterns (except specialization), snapshot-policies (except dirty tracking, delta capture and cross-host exchange), nupp-language-contract's library and diagnostic tasks, associated-types-adoption, nupp-workspaces, nupp-api-on-main, os-filesystem, compression, copy-reduction, debugger's first release | They do not depend on the route being replaced. |
 | 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels, error-handling, effect-bounds, imports, write-tracking | They wait to be re-pointed at the native optimizer and the ownership runtime, or are language features, which wait for core-interpreter. |
 
-device-track and performance-tuning have no stage. Take device-track whenever
+device-track, performance-tuning and value-contracts have no stage. Take
+value-contracts in the new compiler as the bounds pass it extends allows, device-track whenever
 someone is free for it, and a tuning step whenever the implementation it measures has
 landed.
 

@@ -170,7 +170,7 @@ function M.whatIsGivenHasItsOwnClaim(): nil
     objects.release(program.heap, empty.gives[1])
     local failed, last = call(program, found.fails as string, "fails", pack)
     assert.eq(failed, "failed")
-    assert(tasks.describe(program, last.gives[1]):find("why", 1, true) ~= nil, "the function's own error comes out")
+    assert.contains(tasks.describe(program, last.gives[1]), "why", "the function's own error comes out")
     objects.release(program.heap, last.gives[1])
     objects.release(program.heap, pack)
     interpret.run(last)

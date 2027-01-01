@@ -525,7 +525,7 @@ function M.structConstructorClosesPositionalConstruction(): nil
     -- positional form has to match the constructor's parameters rather than the
     -- fields.
     local got = diagsOf(SCALED .. "\nlocal s = S(1.5, 2.5)")
-    assert(got:find("NUPP2", 1, true), "two arguments to a one-parameter constructor: " .. got)
+    assert.contains(got, "NUPP2", "two arguments to a one-parameter constructor: " .. got)
 end
 
 function M.structConstructorMustFillEveryField(): nil

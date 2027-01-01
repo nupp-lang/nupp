@@ -10,3 +10,7 @@ export const IMM19: integer = 524287
 export const JMP: integer = 233
 export const JCC: integer = 32783
 export const REL32: integer = 4294967295
+
+-- Patch operations beyond the four-bit condition field.
+export const JUMP: integer = 16
+export const CALL: integer = 17

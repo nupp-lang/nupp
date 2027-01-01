@@ -1,0 +1,64 @@
+-- An immutable template and a relocation table produce one owned image.
+-- The header gives the base address and fixed instruction width. Each
+-- entry follows with its byte offset, resolved destination and link bit.
+import compiler.edit.branches
+import compiler.edit.fieldwriter
+import compiler.edit.x64writer
+import compiler.edit.storage
+
+export function place(code: string, values: {integer}): string
+    local output: {integer} = {}
+    local i: integer = 0
+    local base = values[i + 1]
+    i += 1
+    local width = values[i + 1]
+    i += 1
+    assert(width == 4 or width == 5)
+    if width == 4 then
+        local alignment = (base | #code) & 3
+        assert(alignment == 0)
+    end
+    local cursor: integer = 0
+    while cursor < #code do
+        local at = #code
+        if i < #values then
+            at = values[i + 1]
+            i += 1
+            assert(at >= cursor)
+            assert(at <= #code - width)
+        end
+        while cursor < at do
+            local octet = assert(code:byte(cursor + 1))
+            output[#output + 1] = octet
+            cursor += 1
+        end
+        if at < #code then
+            local destination = values[i + 1]
+            i += 1
+            local link = values[i + 1]
+            i += 1
+            assert(link == 0 or link == 1)
+            local source = base + at
+            local distance = destination - source
+            local stop = at + width
+            while cursor < stop do
+                local hole = assert(code:byte(cursor + 1))
+                assert(hole == 0)
+                cursor += 1
+            end
+            if width == 4 then
+                local low = at & 3
+                assert(low == 0)
+                local arm = branches.armTransfer(distance, link)
+                local _arm = fieldwriter.append(output, arm)
+            else
+                local x64 = branches.x64Transfer(distance, link)
+                local _x64 = x64writer.transfer(output, x64)
+            end
+        end
+    end
+    assert(i == #values)
+    assert(#output == #code)
+
+    return storage.pack(output)
+end

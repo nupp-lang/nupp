@@ -57,7 +57,7 @@ local function stops(source: any, message: string): nil
     for _, typed in ipairs({false, true}) do
         local ok, problem = run(source, typed)
         assert(not ok, "nothing stopped it")
-        assert(tostring(problem):find(message, 1, true) ~= nil, tostring(problem))
+        assert.contains(tostring(problem), message)
     end
 end
 

@@ -351,12 +351,12 @@ function M.bareLspPrintsHelpAndServingIsSpelledServe(): nil
     end
 
     local bare = run("lsp")
-    assert(bare:find("__exit__:0", 1, true), "bare lsp exits cleanly: " .. bare)
+    assert.contains(bare, "__exit__:0", "bare lsp exits cleanly: " .. bare)
     assert(bare:find("Commands:", 1, true) and bare:find("serve", 1, true), "bare lsp prints help: " .. bare)
     local alias = run("lsp server")
-    assert(alias:find("__exit__:2", 1, true), "server is not a spelling of serve: " .. alias)
+    assert.contains(alias, "__exit__:2", "server is not a spelling of serve: " .. alias)
     local rooted = run("lsp .")
-    assert(rooted:find("__exit__:2", 1, true), "a root belongs to lsp serve: " .. rooted)
+    assert.contains(rooted, "__exit__:2", "a root belongs to lsp serve: " .. rooted)
 end
 
 function M.readerRejectsATruncatedFrame(): nil
@@ -1343,7 +1343,7 @@ function M.crossFileDiagnosticsPublishRelatedInformation(): nil
     local related = diagnostic.relatedInformation or {}
     assert(#related == 1, "the declaration reaches LSP related information")
     assert(related[1].location.uri == modelUri, "and is located in the file that declares it")
-    assert(diagnostic.message:find("help:", 1, true), "LSP message preserves repair help")
+    assert.contains(diagnostic.message, "help:", "LSP message preserves repair help")
     local location = responseWithId(out, 10).result
     assert(location and location.uri == modelUri, "the definition is in the file that declares it")
     loader("tests.helpers.scratchdir").remove(projectDir)

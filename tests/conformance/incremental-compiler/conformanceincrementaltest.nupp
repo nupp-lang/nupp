@@ -2,6 +2,7 @@
 -- (specs/design/planning/rewrite-core/incremental-compiler.md), a case or more
 -- for each of its sections, read from the programs the compiler accepts and
 -- from the query sources incremental core adds.
+import compiler.edit.calltargets
 import compiler.edit.modules
 import compiler.edit.selectionorder
 import compiler.edit.source
@@ -151,6 +152,18 @@ conformance.case(
         assert.eq(table.concat(selectionorder.distribute({1, 1, 1}, 2), ","), "0,1,0")
     end
 )
+
+conformance.case("incremental-compiler#selecting-reachable-functions", "a call retains its imported target", function(): nil
+    local declarations = modules.resolve("app", {
+        helpers = [[export function unused(x: i64): i64 return 1 end
+export function keep(x: i64): i64 return x end]],
+        app = [[import helpers
+export function run(x: i64): i64 return helpers.keep(x) end]]
+    })
+    local plan = calltargets.plan(declarations, {"app.run"})
+    assert(#plan.bodies == 2 and not plan.live["helpers.unused"])
+    assert(plan.bodies[1].name == "helpers.keep" and plan.bodies[2].name == "app.run")
+end)
 
 conformance.case("incremental-compiler#reusing-a-live-front-end", "a second target reuses source units", function(): nil
     local files: modules.Sources = {main = "export function run(x: i64): i64 return x end"}

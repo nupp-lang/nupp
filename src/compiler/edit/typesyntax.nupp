@@ -21,8 +21,8 @@ export type Layout = {
 
 -- Inside nested type arguments the scanner's shift token closes two lists.
 local function closeType(c: Cursor): nil
-    if c.token.text == ">>" then
-        c.token = {text = ">", at = c.token.at + 1}
+    if c.text == ">>" then
+        c.text, c.at = ">", c.at + 1
     else
         expect(c, ">")
     end
@@ -30,7 +30,7 @@ end
 
 local function fieldType(c: Cursor, depth: integer): string
     if depth > 32 then
-        reject(c.source, c.token.at, "field type nesting exceeds 32")
+        reject(c.source, c.at, "field type nesting exceeds 32")
     end
     if take(c, "function") then
         expect(c, "(")
@@ -89,7 +89,7 @@ end
 export function layout(c: Cursor, kind: string, key: tokens.Token, public: boolean): Layout
     if kind == "type" then
         expect(c, "=")
-        local at = c.token.at
+        local at = c.at
         return {
             name = key,
             public = public,
@@ -119,7 +119,7 @@ export function layout(c: Cursor, kind: string, key: tokens.Token, public: boole
         used[field.text] = true
         fields[#fields + 1] = field.text
         expect(c, ":")
-        positions[#positions + 1] = c.token.at
+        positions[#positions + 1] = c.at
         if generic then
             expect(c, generic)
             types[#types + 1] = generic

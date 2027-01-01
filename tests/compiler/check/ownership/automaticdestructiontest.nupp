@@ -295,7 +295,7 @@ do local left = values:write(); local right = values:write() ;
 end
 ]]
     )
-    assert(actual:find("NUPP2607", 1, true), actual)
+    assert.contains(actual, "NUPP2607")
 end
 
 function M.scopedWritableSpansRejectLiveDerivedViews(): nil

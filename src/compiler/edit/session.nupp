@@ -3,7 +3,9 @@
 import compiler.edit.transfers
 import compiler.edit.localrecords
 import compiler.edit.batchselect
+import compiler.edit.branchslots
 import compiler.edit.callabi
+import compiler.edit.calltargets
 import compiler.edit.bounds
 import compiler.edit.capacity
 import compiler.edit.control
@@ -65,9 +67,11 @@ local type Origin = {
 }
 
 local type Index = {
+    closed: boolean?,
     byName: {[string]: integer},
     known: ir.Signatures,
     slots: native.Slots,
+    addresses: {integer},
     masks: {[string]: integer},
     nonIntegerResults: {[string]: boolean},
     arrayResults: {[string]: string},
@@ -79,6 +83,7 @@ local type Index = {
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
     digestCount: integer,
+    digestRangeCount: integer,
     fileReadCount: integer,
     growthCount: integer
 }
@@ -199,7 +204,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v12" or "edition2-i64-frame-v11",
+        d.structured and "edition2-loop-v14" or "edition2-i64-frame-v11",
         target,
         tostring(share),
         tostring(flags),
@@ -278,19 +283,7 @@ local function identity(
         parts[#parts + 1] = tostring(effects[name])
     end
 
-    if d.structured then
-        for _, action in ipairs(d.actions) do
-            local callee = action.callee
-            if callee then
-                dependency(callee.text)
-            end
-        end
-    end
-    for _, s in ipairs(d.body) do
-        if s.op == "call" or s.op == "forwardBytes" or s.op == "forwardWords" then
-            dependency(s.left.text)
-        end
-    end
+    calltargets.visit(d, dependency)
 
     return store.identity(cache, table.concat(parts, "\0"))
 end
@@ -298,7 +291,7 @@ end
 -- Keep the start stub in slot zero. Larger bodies occupy consecutive
 -- whole slots so a patch can never overwrite the following declaration.
 export function extent(code: string): integer
-    return (#code == 0 and 1 or (#code + capacity.SLOT - 1) // capacity.SLOT) * capacity.SLOT
+    return branchslots.extent(#code, capacity.SLOT)
 end
 
 local function accept(r: Revision, cache: store.Cache, index: integer, result: selection.Result): transfers.List?
@@ -367,13 +360,13 @@ local function prepare(
     d: source.Declaration,
     index: Index,
     cache: store.Cache,
-    key: string,
+    key: string?,
     hit: boolean,
     optimize: boolean,
     safeCalls: {[string]: boolean}
 ): (control.Graph?, store.Checked, control.Facts?)
     local prior = cache.prior
-    local saved = cache.proofs[key] or (prior and prior[key])
+    local saved = key and (cache.proofs[key] or (prior and prior[key]))
     if hit and saved then
         return nil, saved, nil
     end
@@ -397,7 +390,9 @@ local function prepare(
         fails = failedAt ~= nil,
         directRecord = localrecords.constructor(g) or nil
     }
-    store.rememberProof(cache, key, checked)
+    if key then
+        store.rememberProof(cache, key, checked)
+    end
     if optimize or d.noraise then
         g = bounds.reduce(g, facts)
     end
@@ -461,6 +456,7 @@ end
 local function newIndex(): Index
     return {
         byName = {},
+        addresses = {},
         known = {},
         slots = {},
         masks = {},
@@ -474,6 +470,7 @@ local function newIndex(): Index
         aggregates = {},
         safeCalls = {},
         digestCount = 0,
+        digestRangeCount = 0,
         fileReadCount = 0,
         growthCount = 0
     }
@@ -499,6 +496,52 @@ local function scalarCall(index: Index, text: string, target: tokens.Token): nil
     end
 end
 
+local function rememberContract(
+    index: Index,
+    effects: {[string]: integer},
+    d: source.Declaration,
+    signature: integer,
+    trackFailure: boolean,
+    flags: integer,
+    directRecord: boolean?
+): nil
+    if directRecord then
+        index.localConstructors[d.name] = true
+    end
+    effects[d.name] = flags
+    if trackFailure or signature >= 2 and assert(index.masks[d.name]) & 255 == 0 then
+        index.safeCalls[d.name] = flags & FAILS == 0
+    end
+end
+
+-- A declaration with no entry slot still owes every source diagnostic.
+-- Check it against the same preceding declarations, without allocating
+-- a fragment key, retaining the graph or running machine selection.
+local function checkOmitted(
+    revision: Revision,
+    d: source.Declaration,
+    index: Index,
+    cache: store.Cache,
+    flags: integer
+): (integer, boolean?)
+    revision.checked[#revision.checked + 1] = d.name
+    if d.structured and needsProofs(d) then
+        local _, checked = prepare(revision, d, index, cache, nil, false, true, index.safeCalls)
+        return FRAMED | (checked.fails and FAILS or 0), checked.directRecord
+    end
+    local start = os.monotonic()
+    if d.structured then
+        local leaves = callees(d, index)
+        local graph = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
+        control.verify(graph, leaves)
+    else
+        ir.verify(ir.check(d.source, d, index.known), index.known)
+    end
+    revision.lowerMs += os.monotonic() - start
+
+    return flags, nil
+end
+
 local function compileBodies(
     declarations: {source.Declaration},
     target: native.Target,
@@ -507,20 +550,25 @@ local function compileBodies(
     share: boolean,
     workers: integer?,
     cancelled: (function(): boolean)?,
-    reuse: Index?
+    reuse: Index?,
+    plan: calltargets.Plan?
 ): Revision?
 
     local limit = limits.workers(workers or 1)
     assert(limit > 0, "invalid worker count")
     local index = reuse or newIndex()
+    local bodies = plan and plan.bodies or declarations
+    if plan then
+        index.closed = true
+    end
     local known, slots, masks = index.known, index.slots, index.masks
     -- Small serial builds can discard each verified graph immediately.
-    local streaming = not reuse and not batchselect.canDispatch(limit, #declarations)
+    local streaming = not reuse and not batchselect.canDispatch(limit, #bodies)
     local work: {batchselect.Work} = {}
     local effects: {[string]: integer} = {}
     local revision: Revision = {
         index = index,
-        keyCount = #declarations,
+        keyCount = #bodies,
         parent = previous and previous.entries,
         target = target,
         changed = {},
@@ -536,7 +584,7 @@ local function compileBodies(
         proofMs = 0,
         optimizeMs = 0,
         encodeMs = 0,
-        layoutChanged = previous == nil or previous.target ~= target or #previous.entries ~= #declarations
+        layoutChanged = previous == nil or previous.target ~= target or #previous.entries ~= #bodies
     }
     if reuse and previous then
         -- The slot array is a shallow snapshot. Never edit a published
@@ -564,7 +612,7 @@ local function compileBodies(
             local keys = assert(d.recordKeys)
             recordInput = keys[2] and graphinputs.pairKey(keys[1], keys[2]) or assert(keys[1])
         end
-        local i = position
+        local i = plan and #revision.entries + 1 or position
         if reuse then
             local slot = index.byName[d.name]
             if not slot or known[d.name] ~= signature or masks[d.name] ~= callabi.parameterMask(d) then
@@ -614,10 +662,11 @@ local function compileBodies(
                 and not calleffects.callsBytesPair(action, known)
             then
                 local slot = index.byName[called.text]
-                if slot and revision.entries[slot].nilResult and action.kind ~= "call" then
+                local procedure = slot and revision.entries[slot].nilResult or plan and plan.omittedNil[called.text]
+                if procedure and action.kind ~= "call" then
                     tokens.reject(d.source, called.at, "cannot use a nil result as a value")
                 end
-                if slot and revision.entries[slot].nilResult
+                if procedure
                     or control.takesRecord(known[called.text])
                     or action.region
                     or action.unpack
@@ -656,6 +705,15 @@ local function compileBodies(
                 index.nonIntegerResults[d.name] = true
             end
         end
+        if plan and not plan.live[d.name] then
+            local summary, direct = checkOmitted(revision, d, index, cache, flags)
+            rememberContract(index, effects, d, signature, trackFailure, summary, direct)
+            known[d.name] = signature
+            if d.nilResult then
+                plan.omittedNil[d.name] = true
+            end
+            continue
+        end
         local keyStart = os.monotonic()
         local key = identity(cache, d, known, index, i, target, share, flags, effects, masks)
         revision.keyMs += os.monotonic() - keyStart
@@ -689,15 +747,12 @@ local function compileBodies(
                 return nil
             end
         else
-            if directRecord then
-                index.localConstructors[d.name] = true
-            end
-            effects[d.name] = flags
-            if trackFailure or signature >= 2 and assert(masks[d.name]) & 255 == 0 then
-                index.safeCalls[d.name] = flags & FAILS == 0
-            end
+            rememberContract(index, effects, d, signature, trackFailure, flags, directRecord)
             if d.digest then
                 index.digestCount += 1
+                if #d.parameters == 3 then
+                    index.digestRangeCount += 1
+                end
             elseif d.fileRead then
                 index.fileReadCount += 1
             end
@@ -798,21 +853,25 @@ local function compileBodies(
         fixups[item.index] = accept(revision, cache, item.index, results[i])
     end
 
-    -- Callees precede callers. External transfers have fixed width, so
-    -- the prefix of final extents places each fragment exactly once.
+    -- Only a full build allocates the ordinal table. A sparse edit
+    -- borrows the published addresses until a changed extent forces
+    -- a new layout. Never write candidate lengths into a prior revision.
+    local addresses = index.addresses
+    if not reuse then
+        for i, entry in ipairs(revision.entries) do
+            addresses[i] = #entry.code
+        end
+        branchslots.layout(addresses)
+    end
     local relocations: integer = 0
-    local base = capacity.SLOT
-    for position, d in ipairs(declarations) do
+    for position, d in ipairs(bodies) do
         local i = reuse and assert(index.byName[d.name]) or position
         local entry = revision.entries[i]
         local old = previous and previous.entries[i]
-        local width = extent(entry.code)
-        if reuse then
-            base = assert(slots[d.name])
-        else
-            slots[d.name] = base
+        if not reuse then
+            slots[d.name] = addresses[i]
         end
-        if old and width ~= extent(old.code) then
+        if old and extent(entry.code) ~= extent(old.code) then
             if reuse then
                 return nil
             end
@@ -821,12 +880,11 @@ local function compileBodies(
         local list = fixups[i]
         if list then
             relocations += #list.items
-            entry.code = native.relocate(target, entry.code, list, base, slots)
+            entry.code = native.relocate(target, entry.code, list, i, index.byName, addresses)
         end
         if not old or old.name ~= entry.name or old.code ~= entry.code then
             revision.changed[#revision.changed + 1] = i
         end
-        base += width
     end
     revision.relocations = relocations
 
@@ -843,6 +901,20 @@ export function compileEdit(
     cancelled: (function(): boolean)?
 ): Revision?
     return compileBodies(declarations, target, cache, previous, share, workers, cancelled, nil)
+end
+
+-- A closed executable lists all externally reachable declaration names.
+-- Recompute reachability on each build. Cached fragments remain reusable
+-- across root changes because their keys include logical call distances.
+export function compileClosed(
+    declarations: {source.Declaration},
+    roots: {string},
+    target: native.Target,
+    cache: store.Cache,
+    workers: integer?
+): Revision
+    local plan = calltargets.plan(declarations, roots)
+    return assert(compileBodies(declarations, target, cache, nil, true, workers, nil, nil, plan))
 end
 
 export function compileDeclarations(
@@ -865,7 +937,7 @@ export function reselect(
     workers: integer,
     cancelled: function(): boolean
 ): Revision?
-    if not previous.index then
+    if not previous.index or previous.index.closed then
         return nil
     end
 

@@ -8,6 +8,7 @@ import compiler.edit.utf8scan
 import compiler.edit.rows
 import compiler.edit.arithmetic
 import compiler.edit.flow
+import compiler.edit.removed
 
 export const CONSTANT: integer = 1
 export const COMPARE: integer = 38
@@ -69,7 +70,7 @@ local function value(text: string, d: source.Declaration, b: Body, t: tokens.Tok
         end
     end
     if digitspan.decimal(t.text, 0) < 0 then
-        tokens.reject(text, t.at, "unknown integer " .. t.text)
+        tokens.reject(text, t.at, removed.unknown("integer", t.text))
     end
     local n = source.integerValue(text, t)
     if expected == BOOL and n ~= 0 and n ~= 1 then
@@ -90,7 +91,7 @@ local function tail(text: string, d: source.Declaration, b: Body, s: tokens.Stat
         end
     end
     if known[name] == nil then
-        tokens.reject(text, s.left.at, "unknown function " .. name)
+        tokens.reject(text, s.left.at, removed.unknown("function", name))
     end
     if known[name] ~= #s.arguments or #s.arguments > b.arity then
         tokens.reject(text, s.left.at, "wrong arity for " .. name)

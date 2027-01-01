@@ -163,7 +163,7 @@ function M.whatNoRegionCanHoldIsNamedByItsPath(): nil
         local message = refusal(function(): any
             return frozen.encode(case[1])
         end)
-        assert(message:find(case[2], 1, true) ~= nil, message)
+        assert.contains(message, case[2])
     end
 end
 

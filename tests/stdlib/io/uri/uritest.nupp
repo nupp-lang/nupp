@@ -267,7 +267,7 @@ function M.derivingReplacesOneComponentAtATime(): nil
             return base:withport(70000)
         end)
     )
-    assert(tostring(raised):find("0 through 65535", 1, true), "a port outside the range raises: " .. tostring(raised))
+    assert.contains(tostring(raised), "0 through 65535", "a port outside the range raises: " .. tostring(raised))
 end
 
 -- One separator between the two, whichever of them wrote it.

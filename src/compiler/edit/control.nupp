@@ -13,6 +13,7 @@ import compiler.edit.tokens
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
 import compiler.edit.valueset
+import compiler.edit.emptiness
 
 export const VALUES: integer = 256
 export const BLOCKS: integer = 256
@@ -86,6 +87,7 @@ export const TEXT_UNARY: integer = -55
 export const SPAN_WRITE: integer = -56
 export const TEXT_RANGE: integer = -57
 export const SPAN_WORD_BYTES: integer = -60
+export const SPAN_RANGE_DIGEST: integer = -65
 const TEXT_FIRST = -58
 const TEXT_SECOND = -59
 
@@ -210,8 +212,7 @@ export function arrayPair(g: Graph): boolean
         and arrays[1] == 0
         and params ~= nil
         and params[1] == 1
-        and next(params) == 1
-        and next(params, 1) == nil
+        and emptiness.single(params, 1)
 end
 
 export function bytesPair(g: Graph): boolean
@@ -939,8 +940,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 calls = true
             elseif k == flow.SPAN_PROVIDER then
                 assert((g.digest or g.fileRead) and allocated == 1 and op.x == -1 and op.y == 1 and v == -1)
-                assert(b.numbers[cursor] == 1 and b.names[cursor] == (g.digest and "sha256" or "readSource"))
+                local ranged = g.digest and b.arity == 4
+                local name = ranged and "sha256Range" or g.digest and "sha256" or "readSource"
+                assert(b.numbers[cursor] == 1 and b.names[cursor] == name and (ranged or b.arity == 2))
                 use(1)
+                if ranged then
+                    use(2)
+                    use(3)
+                end
                 calls = true
             elseif k == flow.FORWARD_BYTES then
                 assert(snapshotPair and g.optionalResult and #arrays == 1 and allocated == 1)

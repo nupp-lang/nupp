@@ -89,7 +89,7 @@ function M.vmLayoutsSupportUnionsAndRejectGenericStructs(): nil
     aggregate.typeParams = {T.typevar("Unused", "vm-layout:unused")}
     local generic = metadata.structLayout({resolvedType = aggregate}, "aarch64-apple-darwin")
     assert(not generic.supported and generic.size == nil)
-    assert(generic.error:find("generic struct", 1, true))
+    assert.contains(generic.error, "generic struct")
 end
 
 -- A record's stored fields are its slots and the order its construction takes
@@ -426,7 +426,7 @@ function M.referencesPreviouslyLoadedStructuralArenas(): nil
 
     local decoded, problem = interfaceimage.decode(consumer, {arenas = {}})
     assert.eq(decoded, nil, "missing arena")
-    assert(problem:find("unavailable arena", 1, true), problem)
+    assert.contains(problem, "unavailable arena")
 end
 
 function M.roundTripsDefinitionsComptimeProgramsEffectsAndDiagnostics(): nil
@@ -536,13 +536,13 @@ function M.rejectsUnknownSchemasAndMalformedGraphs(): nil
     image.schema = schema + 1
     local decoded, problem = interfaceimage.decode(image)
     assert.eq(decoded, nil, "unknown schema")
-    assert(problem:find("malformed", 1, true), problem)
+    assert.contains(problem, "malformed")
     image.schema = schema
 
     image.descriptor.types[#image.descriptor.types + 1] = {kind = "tuple", members = {#image.descriptor.types + 7}}
     decoded, problem = interfaceimage.decode(image)
     assert.eq(decoded, nil, "dangling edge")
-    assert(problem:find("invalid type edge", 1, true), problem)
+    assert.contains(problem, "invalid type edge")
 end
 
 function M.referencesAnotherFilesIndexedDeclarationByKey(): nil
@@ -562,7 +562,7 @@ function M.referencesAnotherFilesIndexedDeclarationByKey(): nil
 
     local decoded, problem = interfaceimage.decode(image, {nominals = {}})
     assert.eq(decoded, nil, "an unindexed reader")
-    assert(problem:find("unavailable declaration", 1, true), problem)
+    assert.contains(problem, "unavailable declaration")
 
     local own = indexed("Shared", producerPath)
     own.selfType = T.typevar("self", "interface-image:shared-self")
@@ -646,7 +646,7 @@ function M.usesTheReadersOwnCarriedDeclaration(): nil
         end,
     })
     assert.eq(decoded, nil, "a reader that cannot produce its own declaration")
-    assert(problem:find("does not check", 1, true), problem)
+    assert.contains(problem, "does not check")
 
     -- With no environment to ask, the image's description is all there is.
     local alone = assert(interfaceimage.decode(image, {nominals = {}}))
@@ -1158,7 +1158,7 @@ function M.refusesUnsupportedWrittenDefaults(): nil
     assert.eq(#diagnostics, 0, "producer diagnostics")
     local image, problem = encode({producer = {["interface"] = {type = moduleType}, exports = exports, path = path}})
     assert.eq(image, nil, "an unsupported default refuses the whole interface")
-    assert(problem:find("unsupported generic default", 1, true), problem)
+    assert.contains(problem, "unsupported generic default")
 end
 
 function M.keepsTransportStateOutOfThePublicDescriptor(): nil

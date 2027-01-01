@@ -240,18 +240,18 @@ function M.browserFilesUseEffectsAndRejectMalformedBoundaries(): nil
         response["file-size"] = {size = math.huge}
         local size, sizeReason = file:size()
         assert.eq(size, nil)
-        assert(tostring(sizeReason):find("invalid size", 1, true), tostring(sizeReason))
+        assert.contains(tostring(sizeReason), "invalid size")
 
         response.info = 7
         assert(not browser.exists(path), "malformed metadata must not report a path")
         response.list = 7
         local listed, listReason = browser.list(path)
         assert.eq(listed, nil)
-        assert(tostring(listReason):find("invalid directory listing", 1, true), tostring(listReason))
+        assert.contains(tostring(listReason), "invalid directory listing")
         response.persist = {granted = "yes"}
         local persisted, persistReason = browser.requestPersistentStorage()
         assert(not persisted)
-        assert(tostring(persistReason):find("invalid persistence result", 1, true), tostring(persistReason))
+        assert.contains(tostring(persistReason), "invalid persistence result")
 
         file:close()
         assert.eq(calls[#calls].operation, "file-close")
@@ -346,11 +346,11 @@ function M.nativeHttpProviderRejectsMalformedBoundaries(): nil
     head.status = 99
     local response, reason = client:send(request)
     assert.eq(response, nil)
-    assert(tostring(reason):find("response status", 1, true), tostring(reason))
+    assert.contains(tostring(reason), "response status")
     head.status, head.version = 200, 99
     response, reason = client:send(request)
     assert.eq(response, nil)
-    assert(tostring(reason):find("protocol version", 1, true), tostring(reason))
+    assert.contains(tostring(reason), "protocol version")
     assert.eq(closed, 2, "malformed native responses release their transfer")
     client:close()
     request:close()
@@ -614,7 +614,7 @@ function M.browserHttpRejectsMalformedHostValuesAndReleasesBodies(): nil
             returned = case.value
             local response, reason = client:send(request)
             assert.eq(response, nil)
-            assert(tostring(reason):find(case.expected, 1, true), tostring(reason))
+            assert.contains(tostring(reason), case.expected)
         end
         assert.eq(table.concat(released, ","), "2,3,4", "malformed metadata releases valid body handles")
 

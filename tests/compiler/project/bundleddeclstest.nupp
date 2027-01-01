@@ -238,7 +238,7 @@ assert(#hmac:compute("key", "hello") == 32)
         ),
         ""
     )
-    assert(diagsUnderPrelude("bytes.formats(\"unknown\")"):find("NUPP2006", 1, true))
+    assert.contains(diagsUnderPrelude("bytes.formats(\"unknown\")"), "NUPP2006")
     for _, expression in ipairs({
         "bytes.compression",
         "bytes.compressionformats",

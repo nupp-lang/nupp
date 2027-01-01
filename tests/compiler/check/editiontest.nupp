@@ -654,7 +654,7 @@ function M.aStringMadeFromBytesIsCheckedInEditionTwo(): nil
     assert.eq(run("return string.char(104, 0xC3, 0xA9)\n", 2), "h\195\169", "valid text passes")
     local problem = raised("return string.char(104, 255)\n", 2)
     assert(problem and problem:find("invalid UTF-8", 1, true), "edition 2 refuses a byte that is not text")
-    assert(problem:find("`bytes`", 1, true), "and names bytes: " .. problem)
+    assert.contains(problem, "`bytes`", "and names bytes: " .. problem)
     assert.eq(run("return string.char(104, 255)\n", 1), "h\255", "edition 1 keeps binary data in a string")
     local buffered = "local buffer = bytes.Buffer.create()\nlocal lease = buffer:reserve(2)\n"
         .. "do\n    local span = lease:span()\n    span[%d], span[%d] = 104, %d\nend\n"

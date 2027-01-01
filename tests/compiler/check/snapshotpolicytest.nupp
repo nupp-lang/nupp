@@ -296,7 +296,7 @@ export const handle = snapshot.policy<world.Handle, integer>({
         function(dir: any): any
             local _, found = checked(dir, "game/again.nupp", "NUPP2833")
             assert.eq(#found, 1, "the second policy is refused")
-            assert(found[1].message:find("in module \"game.restore\"", 1, true), found[1].message)
+            assert.contains(found[1].message, "in module \"game.restore\"")
         end
     )
     local twice = RESTORE:gsub(
@@ -311,7 +311,7 @@ export const handle = snapshot.policy<world.Handle, integer>({
         for _, diag in ipairs(diags) do
             codes[#codes + 1] = diag.code
         end
-        assert(table.concat(codes, ","):find("NUPP2833", 1, true), "a second policy in one module is refused")
+        assert.contains(table.concat(codes, ","), "NUPP2833", "a second policy in one module is refused")
     end)
 end
 
@@ -332,7 +332,7 @@ export const handle = snapshot.policy<world.Handle, integer>({
     project({["game/world.nupp"] = WORLD, ["mods/fix.nupp"] = foreign}, function(dir: any): any
         local parsed, found = checked(dir, "mods/fix.nupp", "NUPP2832")
         assert.eq(#found, 1, "another package cannot supply the policy")
-        assert(found[1].message:find("package \"game\"", 1, true), found[1].message)
+        assert.contains(found[1].message, "package \"game\"")
         assert.eq(#parsed.restorePolicies, 0, "nothing is declared")
     end)
 end
@@ -474,7 +474,7 @@ function M.refusesACaptureThatReachesATypeNoPolicyCovers(): nil
     local found = captureDiags(GAME)
     assert.eq(#found, 1, "the socket is refused once")
     assert.eq(found[1].message, "world.players[*].conn: Socket has no restore policy", "names the field path and type")
-    assert(found[1].help:find("in package \"game\"", 1, true), found[1].help)
+    assert.contains(found[1].help, "in package \"game\"")
 end
 
 function M.acceptsTheCaptureOnceAPolicyCoversTheType(): nil
@@ -651,7 +651,7 @@ function M.whatALoopOverAnUntypedValueCallsIsStillJudged(): nil
         for _ in os.execute("echo restored") as any do
         end]])
     assert.eq(#found, 1, "the call written in the loop, and nothing the loop itself does")
-    assert(found[1].message:find("preparing Log spawns a process", 1, true), found[1].message)
+    assert.contains(found[1].message, "preparing Log spawns a process")
 end
 
 function M.preparationMayNotWriteRequestOrSpawn(): nil
@@ -669,9 +669,9 @@ function M.preparationMayNotWriteRequestOrSpawn(): nil
     end
     local text = table.concat(messages, "\n")
     assert.eq(#found, 4, text)
-    assert(text:find("preparing Log opens a file in a mode that can create or truncate it", 1, true), text)
-    assert(text:find("preparing Log writes a file", 1, true), text)
-    assert(text:find("preparing Log spawns a process", 1, true), text)
+    assert.contains(text, "preparing Log opens a file in a mode that can create or truncate it")
+    assert.contains(text, "preparing Log writes a file")
+    assert.contains(text, "preparing Log spawns a process")
 end
 
 function M.preparationMayNotOpenInAModeNothingProvesOrMakeUnknownCalls(): nil
@@ -693,8 +693,8 @@ end
     end
     local text = table.concat(messages, "\n")
     assert.eq(#found, 2, text)
-    assert(text:find("opens a file in a mode nothing proves", 1, true), text)
-    assert(text:find("preparing Log spawns a process", 1, true), text)
+    assert.contains(text, "opens a file in a mode nothing proves")
+    assert.contains(text, "preparing Log spawns a process")
 end
 
 -- What `prepare` reaches is walked once its scopes have closed. A build worker that
@@ -726,7 +726,7 @@ end
             assert(diag.severity ~= "error", diag.message)
         end
         local names = " " .. table.concat(loaded, " ") .. " "
-        assert(names:find(" nupp.snapshot ", 1, true), "the policy was not checked:" .. names)
+        assert.contains(names, " nupp.snapshot ", "the policy was not checked:" .. names)
         assert(not names:find(" compiler ", 1, true), "checking loaded:" .. names)
     end)
 end
@@ -753,7 +753,7 @@ end
         found = diags
     end)
     assert.eq(#found, 1, "a helper prepare calls is walked")
-    assert(found[1].message:find("can create or truncate", 1, true), found[1].message)
+    assert.contains(found[1].message, "can create or truncate")
 end
 
 function M.aReopenHelperInAnotherModuleIsAdmittedOnlyWhenItReopens(): nil
@@ -802,8 +802,8 @@ function M.preparationMayNotPassALastingFunctionOrAppend(): nil
     end
     local text = table.concat(messages, "\n")
     assert.eq(#found, 2, text)
-    assert(text:find("passes os.execute, which spawns a process", 1, true), text)
-    assert(text:find("a mode that can create or truncate it", 1, true), text)
+    assert.contains(text, "passes os.execute, which spawns a process")
+    assert.contains(text, "a mode that can create or truncate it")
 end
 
 local WIPE = [[
@@ -821,7 +821,7 @@ function M.aLocalFunctionPassedAsAValueIsWalked(): nil
         found = diags
     end)
     assert.eq(#found, 1, "a function pcall runs is judged as called")
-    assert(found[1].message:find("can create or truncate", 1, true), found[1].message)
+    assert.contains(found[1].message, "can create or truncate")
 end
 
 function M.aFunctionPassedThroughAnotherNameIsRefused(): nil
@@ -843,7 +843,7 @@ function M.aFunctionPassedThroughAnotherNameIsRefused(): nil
     )
     assert.eq(#found, 3, "values pcall and xpcall run that nothing proves")
     for _, diag in ipairs(found) do
-        assert(diag.message:find("passes a function whose effects nothing proves", 1, true), diag.message)
+        assert.contains(diag.message, "passes a function whose effects nothing proves")
     end
 end
 
@@ -868,14 +868,14 @@ local function rebuild(state: LogState, _: snapshot.RestoreContext): Log
 end
 ]]
     local source = namedPrepare(helpers, "rebuild")
-    assert(source:find("prepare = rebuild,", 1, true), source)
+    assert.contains(source, "prepare = rebuild,")
     local found
     project({["game/log.nupp"] = source}, function(dir: any): any
         local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
         found = diags
     end)
     assert.eq(#found, 1, "the named prepare is walked")
-    assert(found[1].message:find("preparing Log opens a file", 1, true), found[1].message)
+    assert.contains(found[1].message, "preparing Log opens a file")
 end
 
 function M.aPrepareTheCheckerCannotSeeIsRefused(): nil
@@ -896,7 +896,7 @@ import game.helpers
         end
     )
     assert.eq(#found, 1, "a prepare named from another module")
-    assert(found[1].message:find("names a function whose body the checker cannot see", 1, true), found[1].message)
+    assert.contains(found[1].message, "names a function whose body the checker cannot see")
 end
 
 function M.aPolicyNamesItsTypeAsDeclared(): nil
@@ -905,7 +905,7 @@ function M.aPolicyNamesItsTypeAsDeclared(): nil
     project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = aliased}, function(dir: any): any
         local _, found = checked(dir, "game/restore.nupp", "NUPP2830")
         assert.eq(#found, 1, "the index finds a policy by its type's name")
-        assert(found[1].message:find("as it was declared, \"Handle\"", 1, true), found[1].message)
+        assert.contains(found[1].message, "as it was declared, \"Handle\"")
     end)
 end
 

@@ -1345,6 +1345,72 @@ The [native probes](../../../../bench/first-edit/stringabi.nupp)
 exercise both targets, including the exact negative boundary and the
 first square above the positive limit.
 
+### Native decision construction
+
+The [selector](../../../../src/compiler/edit/selection.nupp) decodes a
+pure decision once. The [adapter](../../../../src/compiler/edit/decisions.nupp)
+assigns local IDs to exact text values, including call targets and
+optional result tags. The empty string has ID zero.
+
+The [atom index](../../../../src/compiler/edit/bddatoms.nupp) interns
+integer literals by their full 64-bit payload. Only the resulting dense
+ID needs room for a tag distinguishing a literal, parameter or text.
+A second index interns a triple of the typed operation with its target
+and the two operand IDs. A call stays opaque. An absent result stays
+distinct from a present zero or a present empty string.
+
+The first occurrence determines the atom ID. Predicate order compares
+the kind first, then the lexical operand keys and target. Less-than
+precedes boolean, integer and text equality, in that order. Terminals
+all have the same final rank.
+
+Each block costs at least one unit of work, even on a cache hit. When
+the budget cannot cover that minimum, the selector skips interning and
+keeps the source order. Otherwise the budget caps the input at 8,192
+blocks, so every atom and edge fits a 20-bit field.
+
+The [BDD engine](../../../../src/compiler/edit/bdd.nupp) reads one packed
+triple per source block. A triple holds an atom and two successors,
+both zero at a terminal. Children precede their parents, so each row can
+hold its root once consumed. The original plan stays available for
+pricing and fallback. An internal node uses the same format, keeping
+the atom and both child IDs in one 64-bit word.
+
+Shannon expansion charges the budget before testing for equal branches
+or a memoized result. On a tie the negative child wins over the
+positive child and the current test wins over either child. A reusable stack saves the child pair, the least
+predicate and the completed positive cofactor. Only a completed expansion
+enters the memo table. A final positive-first walk numbers reachable
+nodes in postorder and emits the same triple format with final edge
+numbers. Discarded cofactors stay out of flag analysis.
+
+Exhaustion returns the source-order plan. Otherwise the selector can
+price the same plan against the shared one after branch relaxation and
+flag reuse. A tie retains source order. A terminal needs no comparison.
+
+After capture, the atom index and its dependencies compile to 12
+functions occupying 4,208 ARM64 bytes and 4,519 x64 bytes. The BDD engine
+and its dependencies compile to 28 functions occupying 10,280 ARM64
+bytes and 11,565 x64 bytes. Both counts include shared helpers. The seed
+still assigns text IDs and builds lexical comparison keys from typed
+operands.
+
+The [native driver](../../../../bench/first-edit/bdd.nupp) distinguishes
+integer literals that differ only in bit 63, reuses equal payloads, and
+checks that result tags and call targets survive interning. It also
+constructs ten unique nodes. The same five remain reachable with ordinary
+hashing and
+forced collisions. Construction needs 22 and 67 work units respectively.
+One fewer unit in each case reports exhaustion. The driver also runs the
+source-order and selected versions of three functions against the same
+inputs. Sizes include only the emitted function body.
+
+| Case | ARM64 source | ARM64 selected | x64 source | x64 selected |
+| --- | ---: | ---: | ---: | ---: |
+| Reordering duplicates a test | 40 B | 40 B | 29 B | 29 B |
+| Equal size on ARM64 | 48 B | 48 B | 35 B | 34 B |
+| Repeated predicate | 36 B | 24 B | 24 B | 16 B |
+
 ### Native equality saturation
 
 The [e-graph](../../../../src/compiler/edit/egraph.nupp) uses positive
@@ -2615,6 +2681,37 @@ With old and new checks run in alternating order in the same process,
 the cached-row cursor workload took 187.9 ms with the original check
 and 123.0 ms with the cache. That pair includes token traversal.
 
+### Import headers
+
+The [header scanner](../../../../src/compiler/edit/importrows.nupp)
+stops at the first declaration. It writes the role and half-open byte
+range of each token into a caller-owned buffer. Dependency discovery
+and module parsing use these same rows. A cold parse interns names in
+the token arena as usual. A body edit can reuse the parsed imports
+once the unchanged token prefix includes the first token after them.
+That extra token matters because a new dot can extend the last path.
+
+The binder checks the [type list](../../../todo/language/imports.md#types-only)
+against exported types. A named record constructor follows the type
+into scope. A call through the module name still needs a module
+import. Name validation, binding and diagnostics run on the seed.
+
+The [signed probe](../../../../bench/first-edit/imports.nupp)
+compiles the scanner and lexer after source capture. The nine bodies
+occupy 2,724 ARM64 bytes and 2,740 x64 bytes, excluding the probe and
+file reader. Both executables checked token positions, distinguished
+a missing separator from a missing path component and counted the
+12 imports of `control.nupp` on the MacBook Pro. The x64 run used
+Rosetta. The one-shot timings include launch and file access.
+
+Eight alternating pairs of 20 body edits took a median 28.91 ms
+when the parser reread the imports and 6.20 ms when it reused them.
+The input had 12 imports with two types each and a single function
+whose return expression changed from `x + 1` to `x + 2`. Both cases
+reused the same token prefix. Only the control set the prior body
+ordinal past the end of the buffer. This measures parsing on the
+bootstrap host and excludes binding, code generation and linking.
+
 ### Hashing binary input
 
 The [digest entry](../../../../src/compiler/edit/binary.nupp) takes a
@@ -2851,8 +2948,31 @@ pages, the seed signer produced identical bytes. Six alternating
 250-call batches measured 0.459 ms per sign before the extraction and
 0.480 ms after it, including construction of the change lists.
 The pinned edition-1 package still requires capture for the array type
-and indexing. Image assembly, calls to hash pages, and executable
-publication still run on the host.
+and indexing.
+
+The production [signing gate](../../../../src/compiler/edit/adhoclayout.nupp)
+combines command lookup with directory validation and accepts only a
+directory occupying the end of the image. The production
+[page helper](../../../../src/compiler/edit/adhocdigest.nupp) hashes a
+borrowed slice of the assembled image. The seed passes the span directly
+to CommonCrypto through its counted argument. A pinned M5 Pro run of
+seven alternating 300-call batches measured 13.40 μs for a borrowed
+16 KiB page and 17.72 μs for a copied substring using the same provider.
+
+The replacement recognizes the page helper's digest of a checked
+inclusive span slice. Its entry converts the bounds to the range
+adapter's half-open interval. It rejects a decrement overflow before
+advancing the pointer. The range adapter fits in the existing digest
+slot's trailing padding, so the shared stubs and transfer offsets
+retain their widths. Images that only hash whole spans retain their
+original digest stub bytes. The
+[signed signing probes](../../../../bench/first-edit/adhoclayout.nupp)
+check the gate's result and all 32 digest bytes on both targets,
+including empty ranges and invalid signed offsets. The gate emits
+332 bytes on ARM64 and 337 on x64. The range entry emits 12 and
+21 bytes, respectively, excluding the existing shared adapter.
+
+Image assembly, orchestration and publication still run on the seed.
 
 ### Publishing compiler artifacts
 
@@ -3255,20 +3375,20 @@ The publisher remains outside the editor and linker dependency graph.
 
 ### Editor and linker coverage
 
-With the equality graph on `3f8f26086`, the
+With the BDD engine on `836bc5129`, the
 [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 79 of 140 module roots after capture, including 8 roots
+accepts 80 of 141 module roots after capture, including 8 roots
 with no machine code. Only the keyword root compiles unchanged.
 The two filesystem imports of the seed clone routine appear as
 external edges. They are outside the compiler root count and do not
 receive stub implementations. The typed object adapter remains in
 the count. Its arrays of strings and call records still need the seed.
 
-Compiling the accepted roots together selects 249 functions once.
-Their bodies occupy 99,968 bytes on ARM64 and 105,495 bytes on x64.
-Compiling each root separately produces 271 distinct variants,
-totaling 115,600 bytes on ARM64 and 121,762 bytes on x64.
-The original source contains 883 named functions. Neither the editor
+Compiling the accepted roots together selects 263 functions once.
+Their bodies occupy 104,788 bytes on ARM64 and 111,035 bytes on x64.
+Compiling each root separately produces 285 distinct variants,
+totaling 120,420 bytes on ARM64 and 127,251 bytes on x64.
+The original source contains 897 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

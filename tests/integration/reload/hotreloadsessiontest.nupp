@@ -298,8 +298,8 @@ function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling(): nil
     assert.eq(result.reason.dependency, "Watched")
     assert.eq(result.reason.path, modelPath)
     assert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].message:find(modelPath, 1, true), result.diagnostics[1].message)
-    assert(result.diagnostics[1].message:find("required by main", 1, true), result.diagnostics[1].message)
+    assert.contains(result.diagnostics[1].message, modelPath)
+    assert.contains(result.diagnostics[1].message, "required by main")
 end
 
 function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi(): nil
@@ -360,8 +360,8 @@ function M.sessionNamesTheImportedModuleWhoseInterfaceChanged(): nil
     assert.eq(result.reason.dependency, "dependency")
     assert.eq(result.reason.path, dependencyPath)
     assert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].message:find("module interface dependency", 1, true), result.diagnostics[1].message)
-    assert(result.diagnostics[1].message:find(dependencyPath, 1, true), result.diagnostics[1].message)
+    assert.contains(result.diagnostics[1].message, "module interface dependency")
+    assert.contains(result.diagnostics[1].message, dependencyPath)
 end
 
 function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
@@ -391,7 +391,7 @@ function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
         result.diagnostics[1].message:find("C declarations in module hot_point", 1, true),
         result.diagnostics[1].message
     )
-    assert(result.diagnostics[1].message:find(nativePath, 1, true), result.diagnostics[1].message)
+    assert.contains(result.diagnostics[1].message, nativePath)
 end
 
 function M.sessionKeysCDeclarationsIndependentOfOrder(): nil

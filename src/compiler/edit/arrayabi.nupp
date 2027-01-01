@@ -10,4 +10,6 @@ export const PUSH_BYTE: integer = -768
 export const REALLOC: integer = -520
 export const FREE: integer = -512
 export const DIGEST: integer = -1280
+-- The range adapter fits in the trailing padding of the whole digest.
+export const DIGEST_RANGE: integer = DIGEST + 188
 export const FILE_READ: integer = -2048

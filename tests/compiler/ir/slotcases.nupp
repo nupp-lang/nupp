@@ -1,0 +1,98 @@
+import assert
+import bench.realmodules
+import compiler.edit.arrayabi
+import compiler.edit.branchslots
+import compiler.edit.capacity
+import compiler.edit.evaluator
+import compiler.edit.native
+import compiler.edit.transfers
+import compiler.edit.workspace
+import tests.compiler.ir.instructiongraphs
+
+export const ROOT = "compiler.edit.branchslots"
+
+local function unexpected(name: string, _: integer): integer
+    error(name)
+end
+
+local function providers(): nil
+    local targets = {
+        [transfers.PUSH] = arrayabi.PUSH,
+        [transfers.PUSH_BYTE] = arrayabi.PUSH_BYTE,
+        [transfers.REALLOC] = arrayabi.REALLOC,
+        [transfers.FREE] = arrayabi.FREE,
+        [transfers.DIGEST] = arrayabi.DIGEST,
+        [transfers.DIGEST_RANGE] = arrayabi.DIGEST_RANGE,
+        [transfers.FILE_READ] = arrayabi.FILE_READ
+    }
+    for name, destination in pairs(targets) do
+        local call = name:startswith("$array.")
+        assert(transfers.runtime[name] == destination)
+        for _, arm in ipairs({true, false}) do
+            local code = native.branchSpace(arm, true)
+            local list = assert(transfers.new(arm, true))
+            transfers.add(list, 0, name, call)
+            local template, restored = transfers.unpack(transfers.pack(code, list))
+            assert(template == code and assert(restored).items[1].callee == name)
+            local item = list.items[1]
+            item.call = not call
+            assert(transfers.unpack(transfers.pack(code, list)) == nil)
+        end
+    end
+end
+
+export function adoption(): nil
+    providers()
+    local files = realmodules.capture(ROOT)
+    local graphs = instructiongraphs.lower(ROOT, files)
+    local layout = assert(graphs[ROOT .. ".layout"])
+    local bind = assert(graphs[ROOT .. ".bind"])
+    local span = capacity.SLOT
+    local sizes = {0, span, span + 1, 2 * span, 1}
+    local addresses = table.clone(sizes)
+    local image, site = evaluator.evaluate(layout, 0, 0, unexpected, {addresses}, graphs)
+    assert(site == 0 and image == 8 * span)
+    assert(branchslots.layout(sizes) == image)
+    for i, slot in ipairs({1, 2, 3, 5, 7}) do
+        assert(addresses[i] == slot * span and sizes[i] == addresses[i])
+    end
+    local overflow, fault = evaluator.evaluate(layout, 0, 0, unexpected, {{math.maxinteger}}, graphs)
+    assert(overflow == 0 and fault > 0)
+    local before = table.concat(addresses, ",")
+    local rows = {5, 4, 0, 4, 1, 4, 1, 0, 8, branchslots.DIGEST_RANGE, 0, 16, branchslots.PUSH, 1}
+    local seed = table.clone(rows)
+    local count, failure = evaluator.evaluate(bind, 0, 0, unexpected, {rows, addresses}, graphs)
+    assert(count == 4 and failure == 0 and branchslots.bind(seed, addresses) == count)
+    assert(rows[1] == 7 * span and rows[4] == 5 * span and rows[7] == span)
+    assert(rows[10] == arrayabi.DIGEST_RANGE and rows[13] == arrayabi.PUSH)
+    assert(table.concat(rows, ",") == table.concat(seed, ","))
+    for _, invalid in ipairs({
+        {},
+        {1},
+        {0, 4},
+        {6, 4},
+        {2, 4, 0, 0, 0},
+        {2, 4, 0, 2, 0},
+        {2, 4, 0, 3, 1},
+        {3, 4, 0, 1},
+        {1, 4, 0, -8, 0},
+        {1, 4, 0, branchslots.DIGEST_RANGE, 1},
+        {1, 4, 0, branchslots.FREE, 0}
+    }) do
+        local _, bad = evaluator.evaluate(bind, 0, 0, unexpected, {table.clone(invalid), addresses}, graphs)
+        assert(bad > 0)
+        assert.raises(function()
+            branchslots.bind(invalid, addresses)
+        end)
+    end
+    assert(table.concat(addresses, ",") == before)
+
+    local function check(target: native.Target): nil
+        local w = workspace.open(ROOT, target, 1)
+        assert(workspace.refresh(w, files))
+        workspace.close(w)
+    end
+
+    check("arm64")
+    check("x86_64")
+end

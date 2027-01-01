@@ -246,7 +246,7 @@ local function traps(p: Program): nil
     emit(p, {"Ret", 0})
     local ok, failure = pcall(conformance.runCode, p.code)
     assert(not ok, "the program runs to its end")
-    assert(tostring(failure):find("integer overflow", 1, true) ~= nil, tostring(failure))
+    assert.contains(tostring(failure), "integer overflow")
 end
 
 -- The lanes of `a` and `b` combined by `f`.

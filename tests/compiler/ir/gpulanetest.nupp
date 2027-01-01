@@ -1,0 +1,763 @@
+--[[
+GPU kernel lanes built by hand: what the verifier refuses, the WGSL the
+emitter prints for straight-line code, branches, loops and vertex and
+fragment functions, and that the CPU evaluator gives the values the source means.
+]]
+
+import assert
+import compiler.gpu.evaluate
+import compiler.gpu.lane
+import compiler.gpu.spike.lexkernels
+import compiler.gpu.wgsl
+
+local M = {}
+
+local function span(name: string, t: integer, writable: boolean): lane.Parameter
+    return {name = name, type = t, span = true, writable = writable}
+end
+
+local function scalar(name: string, t: integer): lane.Parameter
+    return {name = name, type = t, span = false, writable = false}
+end
+
+local function start(name: string, parameters: {lane.Parameter}, gather: boolean): lane.Lane
+    local k: lane.Lane = {
+        name = name,
+        stage = lane.COMPUTE,
+        inputs = {},
+        outputs = {},
+        gather = gather,
+        parameters = parameters,
+        types = {lane.U32},
+        blocks = {},
+        operations = {},
+        numbers = {},
+        names = {},
+        proved = {},
+        operands = {},
+        edges = {},
+        arguments = {},
+        params = {},
+        regions = {}
+    }
+    for _, p in ipairs(parameters) do
+        if not p.span then
+            k.types[#k.types + 1] = p.type
+        end
+    end
+
+    return k
+end
+
+local function value(k: lane.Lane, t: integer): integer
+    k.types[#k.types + 1] = t
+
+    return #k.types - 1
+end
+
+-- Opens the next block and gives its zero-based number, as edges name it.
+local function open(k: lane.Lane, params: {integer}): integer
+    k.blocks[#k.blocks + 1] = {first = #k.operations, count = 0}
+    k.params[#k.blocks] = params
+
+    return #k.blocks - 1
+end
+
+local function emit(k: lane.Lane, kind: integer, t: integer, x: integer, y: integer): integer
+    local result: integer = 0
+    if kind ~= lane.STORE and not lane.terminator(kind) then
+        result = value(k, t)
+    end
+    k.operations[#k.operations + 1] = {kind = kind, result = result, x = x, y = y}
+    k.blocks[#k.blocks].count += 1
+
+    return result
+end
+
+local function constant(k: lane.Lane, t: integer, n: number): integer
+    local result = emit(k, lane.CONSTANT, t, 0, 0)
+    k.numbers[#k.operations] = n
+
+    return result
+end
+
+local function access(k: lane.Lane, kind: integer, position: integer, t: integer, x: integer, y: integer): integer
+    local result = emit(k, kind, t, x, y)
+    k.numbers[#k.operations] = position
+
+    return result
+end
+
+local function compare(k: lane.Lane, name: string, x: integer, y: integer): integer
+    local result = emit(k, lane.COMPARE, lane.BOOL, x, y)
+    k.names[#k.operations] = name
+
+    return result
+end
+
+-- Ends the block. The caller fills each edge once its target is open.
+local function leave(k: lane.Lane, kind: integer, x: integer): integer
+    local base = #k.edges
+    emit(k, kind, 0, x, base)
+    for _ = 1, kind == lane.BRANCH and 2 or (kind == lane.JUMP and 1 or 0) do
+        k.edges[#k.edges + 1] = 0
+        k.arguments[#k.edges] = {}
+    end
+
+    return base
+end
+
+local function connect(k: lane.Lane, edge: integer, target: integer, arguments: {integer}): nil
+    k.edges[edge] = target
+    k.arguments[edge] = arguments
+end
+
+-- Runs an integer kernel: its scalars in declaration order, and its
+-- spans by parameter position.
+local function run(k: lane.Lane, scalars: {integer}, integers: {[integer]: {integer}}): nil
+    local byPosition: {[integer]: integer} = {}
+    local nextScalar: integer = 1
+    for i, p in ipairs(k.parameters) do
+        if not p.span then
+            byPosition[i] = scalars[nextScalar]
+            nextScalar += 1
+        end
+    end
+    evaluate.run(k, {integers = integers, floats = {}, scalars = byPosition, reals = {}})
+end
+
+local function has(text: string, needle: string): nil
+    assert(text:find(needle, 1, true), "expected to find: " .. needle .. "\nin:\n" .. text)
+end
+
+-- out[i] = pixels[i] + amount, with the addition the caller names
+local function brighten(add: integer): lane.Lane
+    local k = start(
+        "brighten",
+        {span("out", lane.U32, true), span("pixels", lane.U32, false), scalar("amount", lane.U32)},
+        false
+    )
+    open(k, {})
+    local pixel = access(k, lane.LOAD, 2, lane.U32, 0, 0)
+    local sum = emit(k, add, lane.U32, pixel, 1)
+    access(k, lane.STORE, 1, lane.U32, 0, sum)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.aMapKernelPrintsOneEntryPoint(): nil
+    local module = wgsl.emit(brighten(lane.WRAPADD))
+    assert.eq(
+        module.text,
+        [[
+@group(0) @binding(0) var<storage, read> storage_2: array<u32>;
+@group(0) @binding(1) var<storage, read_write> storage_1: array<u32>;
+struct Uniforms {
+  count: u32,
+  count_1: u32,
+  count_2: u32,
+  offset_1: u32,
+  offset_2: u32,
+  param_3: u32,
+}
+@group(0) @binding(2) var<uniform> uniforms: Uniforms;
+@compute @workgroup_size(256)
+fn brighten(@builtin(global_invocation_id) global_id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+  let row_width = groups.x * 256u;
+  let v0 = global_id.y * row_width + global_id.x;
+  if (v0 >= uniforms.count) { return; }
+  let v1 = uniforms.param_3;
+  var v2: u32;
+  var v3: u32;
+  v2 = storage_2[uniforms.offset_2 + v0];
+  v3 = v2 + v1;
+  storage_1[uniforms.offset_1 + v0] = v3;
+  return;
+}
+]]
+    )
+    assert.eq(module.uniformBinding, 2)
+    assert.eq(module.uniformWords, 6)
+    assert.eq(module.slots[3].word, 5)
+end
+
+function M.additionThatCanTrapNeedsAProof(): nil
+    local checked = brighten(lane.ADD)
+    local problem, at = lane.verify(checked)
+    assert.eq(problem, "a shader cannot trap: prove this cannot overflow or use the wrapping operation")
+    assert.eq(at, 2)
+    checked.proved[2] = true
+    has(wgsl.emit(checked).text, "  v3 = v2 + v1;\n")
+    local out: {integer} = {0, 0}
+    run(checked, {10}, {[1] = out, [2] = {1, 4294967285}})
+    assert.eq(out[1], 11)
+    assert.eq(out[2], 4294967295)
+end
+
+function M.wrappingAdditionWrapsOnTheCpu(): nil
+    local out: {integer} = {0, 0, 0}
+    run(brighten(lane.WRAPADD), {10}, {[1] = out, [2] = {1, 4294967295, 4294967290}})
+    assert.eq(out[1], 11)
+    assert.eq(out[2], 9)
+    assert.eq(out[3], 4)
+end
+
+-- out[i] = input[i] < limit and input[i] or limit
+local function clamp(): lane.Lane
+    local k = start(
+        "clamp",
+        {span("out", lane.I32, true), span("input", lane.I32, false), scalar("limit", lane.I32)},
+        false
+    )
+    open(k, {})
+    local item = access(k, lane.LOAD, 2, lane.I32, 0, 0)
+    local below = compare(k, "lt", item, 1)
+    local fork = leave(k, lane.BRANCH, below)
+    local yes = open(k, {})
+    local toJoin = leave(k, lane.JUMP, 0)
+    local no = open(k, {})
+    local fromElse = leave(k, lane.JUMP, 0)
+    local chosen = value(k, lane.I32)
+    local join = open(k, {chosen})
+    access(k, lane.STORE, 1, lane.I32, 0, chosen)
+    leave(k, lane.RETURN, 0)
+    connect(k, fork + 1, yes, {})
+    connect(k, fork + 2, no, {})
+    connect(k, toJoin + 1, join, {item})
+    connect(k, fromElse + 1, join, {1})
+    k.regions[1] = {kind = lane.IF, header = 1, alternate = 3, finish = 4}
+
+    return k
+end
+
+function M.aBranchJoinsThroughAParameter(): nil
+    local text = wgsl.emit(clamp()).text
+    has(text, "  if (v3) {\n    v4 = v2;\n  } else {\n    v4 = v1;\n  }\n")
+    has(text, "  storage_1[uniforms.offset_1 + v0] = v4;\n")
+    local out: {integer} = {0, 0, 0}
+    run(clamp(), {5}, {[1] = out, [2] = {-7, 5, 9}})
+    assert.eq(out[1], -7)
+    assert.eq(out[2], 5)
+    assert.eq(out[3], 5)
+end
+
+-- local a, b = 0, 1; for _ = 1, input[i] do a, b = b, a + b end; out[i] = a
+local function fibonacci(): lane.Lane
+    local k = start("fibonacci", {span("out", lane.U32, true), span("input", lane.U32, false)}, false)
+    open(k, {})
+    local turns = access(k, lane.LOAD, 2, lane.U32, 0, 0)
+    local zero = constant(k, lane.U32, 0)
+    local one = constant(k, lane.U32, 1)
+    local enter = leave(k, lane.JUMP, 0)
+    local step, a, b = value(k, lane.U32), value(k, lane.U32), value(k, lane.U32)
+    local header = open(k, {step, a, b})
+    local more = compare(k, "lt", step, turns)
+    local test = leave(k, lane.BRANCH, more)
+    local body = open(k, {})
+    local sum = emit(k, lane.WRAPADD, lane.U32, a, b)
+    local nextStep = emit(k, lane.ADD, lane.U32, step, one)
+    -- The step stays below the turn count, which is a u32.
+    k.proved[#k.operations] = true
+    local back = leave(k, lane.JUMP, 0)
+    local after = open(k, {})
+    access(k, lane.STORE, 1, lane.U32, 0, a)
+    leave(k, lane.RETURN, 0)
+    connect(k, enter + 1, header, {zero, zero, one})
+    connect(k, test + 1, body, {})
+    connect(k, test + 2, after, {})
+    connect(k, back + 1, header, {nextStep, b, sum})
+    k.regions[1] = {kind = lane.LOOP, header = 2, alternate = 4, finish = 4}
+
+    return k
+end
+
+function M.aLoopCopiesItsParametersInParallel(): nil
+    local text = wgsl.emit(fibonacci()).text
+    has(text, "  loop {\n    v7 = v4 < v1;\n    if (!v7) {\n      break;\n    }\n")
+    has(
+        text,
+        "    {\n      let t1 = v9;\n      let t2 = v6;\n      let t3 = v8;\n      v4 = t1;\n      v5 = t2;\n      v6 = t3;\n    }\n  }\n"
+    )
+    local out: {integer} = {0, 0, 0, 0}
+    run(fibonacci(), {}, {[1] = out, [2] = {0, 1, 10, 48}})
+    assert.eq(out[1], 0)
+    assert.eq(out[2], 1)
+    assert.eq(out[3], 55)
+    -- The 48th Fibonacci number is 4807526976, past 32 bits.
+    assert.eq(out[4], 4807526976 - 4294967296)
+end
+
+-- kinds[i] = classes[text[i] & 255]
+local function classify(gather: boolean): lane.Lane
+    local k = start(
+        "classify",
+        {span("kinds", lane.U32, true), span("text", lane.U32, false), span("classes", lane.U32, false)},
+        gather
+    )
+    open(k, {})
+    local byte = access(k, lane.LOAD, 2, lane.U32, 0, 0)
+    local mask = constant(k, lane.U32, 255)
+    local low = emit(k, lane.BAND, lane.U32, byte, mask)
+    local class = access(k, lane.LOAD, 3, lane.U32, low, 0)
+    access(k, lane.STORE, 1, lane.U32, 0, class)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.aGatherKernelReadsByAComputedIndex(): nil
+    assert.eq((lane.verify(classify(false))), "a map kernel reads only its own element")
+    has(wgsl.emit(classify(true)).text, "  v4 = storage_3[uniforms.offset_3 + v3];\n")
+    local classes: {integer} = {}
+    for i = 1, 256 do
+        classes[i] = 0
+    end
+    classes[0x41 + 1], classes[0x20 + 1] = 2, 1
+    local out: {integer} = {0, 0, 0}
+    run(classify(true), {}, {[1] = out, [2] = {0x41, 0x20, 0x141}, [3] = classes})
+    assert.eq(out[1], 2)
+    assert.eq(out[2], 1)
+    assert.eq(out[3], 2)
+end
+
+-- out[i] = input[i] // by, or % by, or shifted by
+local function divide(kind: integer, t: integer): lane.Lane
+    local count = lane.shift(kind) and lane.U32 or t
+    local k = start("divide", {span("out", t, true), span("input", t, false), scalar("by", count)}, false)
+    open(k, {})
+    local item = access(k, lane.LOAD, 2, t, 0, 0)
+    local result = emit(k, kind, t, item, 1)
+    k.proved[#k.operations] = true
+    access(k, lane.STORE, 1, t, 0, result)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.signedDivisionFloors(): nil
+    local text = wgsl.emit(divide(lane.DIV, lane.I32)).text
+    has(text, "fn floor_div(a: i32, b: i32) -> i32 {")
+    has(text, "  v3 = floor_div(v2, v1);\n")
+    assert(not wgsl.emit(divide(lane.DIV, lane.U32)).text:find("floor_div", 1, true))
+    local out: {integer} = {0, 0}
+    run(divide(lane.DIV, lane.I32), {2}, {[1] = out, [2] = {-7, 7}})
+    assert.eq(out[1], -4)
+    assert.eq(out[2], 3)
+    run(divide(lane.MOD, lane.I32), {-3}, {[1] = out, [2] = {-7, 7}})
+    assert.eq(out[1], -1)
+    assert.eq(out[2], -2)
+end
+
+function M.shiftsMeanWhatTheLanguageSays(): nil
+    has(
+        wgsl.emit(divide(lane.SHR, lane.I32)).text,
+        "  v3 = select(0i, bitcast<i32>(bitcast<u32>(v2) >> (v1 & 31u)), v1 < 32u);\n"
+    )
+    has(wgsl.emit(divide(lane.ASHR, lane.I32)).text, "  v3 = v2 >> min(v1, 31u);\n")
+    has(wgsl.emit(divide(lane.ASHR, lane.U32)).text, "  v3 = select(0u, v2 >> (v1 & 31u), v1 < 32u);\n")
+    has(wgsl.emit(divide(lane.SHL, lane.U32)).text, "  v3 = select(0u, v2 << (v1 & 31u), v1 < 32u);\n")
+    local out: {integer} = {0, 0}
+    -- A logical shift of a negative i32 brings zeros in at the top.
+    run(divide(lane.SHR, lane.I32), {1}, {[1] = out, [2] = {-8, 8}})
+    assert.eq(out[1], 2147483644)
+    assert.eq(out[2], 4)
+    run(divide(lane.ASHR, lane.I32), {1}, {[1] = out, [2] = {-8, 8}})
+    assert.eq(out[1], -4)
+    assert.eq(out[2], 4)
+    run(divide(lane.SHL, lane.I32), {31}, {[1] = out, [2] = {1, 2}})
+    assert.eq(out[1], -2147483648)
+    assert.eq(out[2], 0)
+    -- A count at or past the width is not the count modulo 32. A logical
+    -- shift gives 0 and an arithmetic one the sign in every bit.
+    run(divide(lane.SHR, lane.I32), {32}, {[1] = out, [2] = {-8, 8}})
+    assert.eq(out[1], 0)
+    assert.eq(out[2], 0)
+    run(divide(lane.ASHR, lane.I32), {32}, {[1] = out, [2] = {-8, 8}})
+    assert.eq(out[1], -1)
+    assert.eq(out[2], 0)
+    run(divide(lane.ASHR, lane.I32), {40}, {[1] = out, [2] = {-2147483648, 2147483647}})
+    assert.eq(out[1], -1)
+    assert.eq(out[2], 0)
+    run(divide(lane.ASHR, lane.U32), {1}, {[1] = out, [2] = {4294967288, 8}})
+    assert.eq(out[1], 2147483644)
+    assert.eq(out[2], 4)
+end
+
+-- out[i] = a * x[i] + y[i]
+local function saxpy(): lane.Lane
+    local k = start(
+        "saxpy",
+        {span("out", lane.F32, true), span("x", lane.F32, false), span("y", lane.F32, false), scalar("a", lane.F32)},
+        false
+    )
+    open(k, {})
+    local x = access(k, lane.LOAD, 2, lane.F32, 0, 0)
+    local y = access(k, lane.LOAD, 3, lane.F32, 0, 0)
+    local scaled = emit(k, lane.MUL, lane.F32, 1, x)
+    local sum = emit(k, lane.ADD, lane.F32, scaled, y)
+    access(k, lane.STORE, 1, lane.F32, 0, sum)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.floatArithmeticRoundsToBinary32(): nil
+    local text = wgsl.emit(saxpy()).text
+    has(text, "@group(0) @binding(2) var<storage, read_write> storage_1: array<f32>;\n")
+    has(text, "  param_4: f32,\n")
+    has(text, "  v4 = v1 * v2;\n  v5 = v4 + v3;\n")
+    local out: {number} = {0, 0, 0}
+    evaluate.run(saxpy(), {
+        integers = {},
+        floats = {[1] = out, [2] = {1, 2, 0.2}, [3] = {0.25, -4, 0.2}},
+        scalars = {},
+        reals = {[4] = 0.5}
+    })
+    assert.eq(out[1], 0.75)
+    assert.eq(out[2], -3)
+    -- 0.5 * f32(0.2) + f32(0.2) in binary32, which is not the double's sum.
+    assert.eq(out[3], math.f32.narrow(0.3))
+    assert(out[3] ~= 0.2 * 0.5 + 0.2)
+end
+
+-- out[i] = f32x3(p.x * s, p.y, -p.z) + splat(s)
+local function stretch(): lane.Lane
+    local k = start(
+        "stretch",
+        {span("out", lane.F32X3, true), span("points", lane.F32X3, false), scalar("s", lane.F32)},
+        false
+    )
+    open(k, {})
+    local point = access(k, lane.LOAD, 2, lane.F32X3, 0, 0)
+    local x = emit(k, lane.EXTRACT, lane.F32, point, 0)
+    local y = emit(k, lane.EXTRACT, lane.F32, point, 1)
+    local z = emit(k, lane.EXTRACT, lane.F32, point, 2)
+    local wide = emit(k, lane.MUL, lane.F32, x, 1)
+    local down = emit(k, lane.NEG, lane.F32, z, 0)
+    local built = emit(k, lane.VECTOR, lane.F32X3, 0, 0)
+    k.operands[#k.operations] = {wide, y, down}
+    local all = emit(k, lane.SPLAT, lane.F32X3, 1, 0)
+    local moved = emit(k, lane.ADD, lane.F32X3, built, all)
+    access(k, lane.STORE, 1, lane.F32X3, 0, moved)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.vectorsAreBuiltReadAndAddedByLane(): nil
+    local text = wgsl.emit(stretch()).text
+    has(text, "var<storage, read> storage_2: array<vec3<f32>>;\n")
+    has(text, "  var v8: vec3<f32>;\n")
+    has(text, "  v3 = v2.x;\n  v4 = v2.y;\n  v5 = v2.z;\n")
+    has(text, "  v8 = vec3<f32>(v6, v4, v7);\n  v9 = vec3<f32>(v1);\n  v10 = v8 + v9;\n")
+    local out: {number} = {0, 0, 0, 0, 0, 0}
+    evaluate.run(stretch(), {
+        integers = {},
+        floats = {[1] = out, [2] = {1, 2, 3, -4, 0.5, 0}},
+        scalars = {},
+        reals = {[3] = 2}
+    })
+    assert.eq(table.concat(out, " "), table.concat({4.0, 4.0, -1.0, -6.0, 2.5, 2.0}, " "))
+end
+
+-- out[i] = a[i] == b[i] and 1 or 0
+local function same(): lane.Lane
+    local k = start(
+        "same",
+        {span("out", lane.U32, true), span("a", lane.F32X2, false), span("b", lane.F32X2, false)},
+        false
+    )
+    open(k, {})
+    local a = access(k, lane.LOAD, 2, lane.F32X2, 0, 0)
+    local b = access(k, lane.LOAD, 3, lane.F32X2, 0, 0)
+    local equal = compare(k, "eq", a, b)
+    local one = constant(k, lane.U32, 1)
+    local zero = constant(k, lane.U32, 0)
+    local fork = leave(k, lane.BRANCH, equal)
+    local yes = open(k, {})
+    local toJoin = leave(k, lane.JUMP, 0)
+    local chosen = value(k, lane.U32)
+    local join = open(k, {chosen})
+    access(k, lane.STORE, 1, lane.U32, 0, chosen)
+    leave(k, lane.RETURN, 0)
+    connect(k, fork + 1, yes, {})
+    connect(k, fork + 2, join, {zero})
+    connect(k, toJoin + 1, join, {one})
+    k.regions[1] = {kind = lane.IF, header = 1, alternate = 3, finish = 3}
+
+    return k
+end
+
+function M.wholeVectorsCompareEqual(): nil
+    local text = wgsl.emit(same()).text
+    has(text, "  v3 = all(v1 == v2);\n")
+    has(text, "  if (v3) {\n    v6 = v4;\n  } else {\n    v6 = v5;\n  }\n")
+    local out: {integer} = {0, 0, 0}
+    evaluate.run(same(), {
+        integers = {[1] = out},
+        floats = {[2] = {1, 2, 1, 2, 0, 0}, [3] = {1, 2, 1, 3, 0, -0.0}},
+        scalars = {},
+        reals = {}
+    })
+    assert.eq(out[1], 1)
+    assert.eq(out[2], 0)
+    assert.eq(out[3], 1)
+end
+
+-- out[i] = the conversion of input[i] to i32 that the caller names
+local function toInteger(kind: integer): lane.Lane
+    local k = start("toInteger", {span("out", lane.I32, true), span("input", lane.F32, false)}, false)
+    open(k, {})
+    local item = access(k, lane.LOAD, 2, lane.F32, 0, 0)
+    local whole = emit(k, kind, lane.I32, item, 0)
+    access(k, lane.STORE, 1, lane.I32, 0, whole)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.aFloatBecomesAnIntegerTowardZero(): nil
+    assert.eq(
+        (lane.verify(toInteger(lane.CONVERT))),
+        "a shader cannot trap: prove the value fits or use the wrapping or saturating conversion"
+    )
+    has(
+        wgsl.emit(toInteger(lane.SATURATE)).text,
+        "  v2 = select(select(i32(v1), 2147483647i, v1 >= 2147483648.0f), 0i, (bitcast<u32>(v1) & 0x7fffffffu) > 0x7f800000u);\n"
+    )
+    local out: {integer} = {0, 0, 0, 0, 0, 0}
+    local nan = 0.0 / 0.0
+    evaluate.run(toInteger(lane.SATURATE), {
+        integers = {[1] = out},
+        floats = {[2] = {-1.5, 2.75, 3e9, -3e9, nan, 2147483520}},
+        scalars = {},
+        reals = {}
+    })
+    assert.eq(out[1], -1)
+    assert.eq(out[2], 2)
+    assert.eq(out[3], 2147483647)
+    assert.eq(out[4], -2147483648)
+    assert.eq(out[5], 0)
+    assert.eq(out[6], 2147483520)
+end
+
+local function field(name: string, t: integer, builtin: string): lane.Field
+    return {name = name, type = t, builtin = builtin}
+end
+
+local function stage(
+    name: string,
+    kind: integer,
+    inputs: {lane.Field},
+    parameters: {lane.Parameter},
+    outputs: {lane.Field}
+): lane.Lane
+    local k = start(name, parameters, false)
+    k.stage = kind
+    k.inputs = inputs
+    k.outputs = outputs
+    k.types = {}
+    for _, f in ipairs(inputs) do
+        k.types[#k.types + 1] = f.type
+    end
+    for _, p in ipairs(parameters) do
+        if lane.scalar(p) then
+            k.types[#k.types + 1] = p.type
+        end
+    end
+
+    return k
+end
+
+-- An operation over a list of values: a vector, a call or a return.
+local function over(k: lane.Lane, kind: integer, t: integer, name: string, operands: {integer}): integer
+    local result = kind == lane.RETURN and leave(k, kind, 0) or emit(k, kind, t, 0, 0)
+    k.operands[#k.operations] = operands
+    k.names[#k.operations] = name
+
+    return result
+end
+
+-- position = transform * f32x4(position, 1), and uv passes through
+local function project(): lane.Lane
+    local k = stage(
+        "project",
+        lane.VERTEX,
+        {field("position", lane.F32X3, ""), field("uv", lane.F32X2, "")},
+        {scalar("transform", lane.F32X4X4)},
+        {field("position", lane.F32X4, "position"), field("uv", lane.F32X2, "")}
+    )
+    open(k, {})
+    local x = emit(k, lane.EXTRACT, lane.F32, 0, 0)
+    local y = emit(k, lane.EXTRACT, lane.F32, 0, 1)
+    local z = emit(k, lane.EXTRACT, lane.F32, 0, 2)
+    local one = constant(k, lane.F32, 1)
+    local point = over(k, lane.VECTOR, lane.F32X4, "", {x, y, z, one})
+    local placed = emit(k, lane.MUL, lane.F32X4, 2, point)
+    over(k, lane.RETURN, 0, "", {placed, 1})
+
+    return k
+end
+
+function M.aVertexFunctionPlacesAPoint(): nil
+    local module = wgsl.emit(project())
+    local text = module.text
+    has(text, "struct Uniforms {\n  param_1: mat4x4<f32>,\n}\n@group(0) @binding(0) var<uniform> uniforms: Uniforms;\n")
+    has(text, "struct Inputs {\n  @location(0) position: vec3<f32>,\n  @location(1) uv: vec2<f32>,\n}\n")
+    has(text, "struct Outputs {\n  @builtin(position) position: vec4<f32>,\n  @location(0) uv: vec2<f32>,\n}\n")
+    has(text, "@vertex\nfn project(input: Inputs) -> Outputs {\n  let v0 = input.position;\n  let v1 = input.uv;\n")
+    has(text, "  let v2 = uniforms.param_1;\n")
+    has(text, "  v7 = vec4<f32>(v3, v4, v5, v6);\n  v8 = v2 * v7;\n  return Outputs(v8, v1);\n}\n")
+    assert.eq(module.uniformWords, 16)
+    -- Columns: a scale by two, then a move by (1, 2, 3).
+    local transform: {number} = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1}
+    local outputs = evaluate.shade(project(), {{1, 1, 1}, {0.25, 0.75}}, {
+        integers = {},
+        floats = {[1] = transform},
+        scalars = {},
+        reals = {}
+    })
+    assert.eq(table.concat(outputs[1], " "), table.concat({3.0, 4.0, 5.0, 1.0}, " "))
+    assert.eq(table.concat(outputs[2], " "), table.concat({0.25, 0.75}, " "))
+end
+
+-- color = mix(image at uv * tint, tint, uv.x)
+local function paint(): lane.Lane
+    local k = stage(
+        "paint",
+        lane.FRAGMENT,
+        {field("uv", lane.F32X2, "")},
+        {scalar("tint", lane.F32X4), scalar("image", lane.TEXTURE), scalar("filter", lane.SAMPLER)},
+        {field("color", lane.F32X4, "")}
+    )
+    open(k, {})
+    local texel = access(k, lane.SAMPLE, 2, lane.F32X4, 0, 3)
+    local tinted = emit(k, lane.MUL, lane.F32X4, texel, 1)
+    local across = emit(k, lane.EXTRACT, lane.F32, 0, 0)
+    local weight = emit(k, lane.SPLAT, lane.F32X4, across, 0)
+    local color = over(k, lane.CALL, lane.F32X4, "mix", {tinted, 1, weight})
+    over(k, lane.RETURN, 0, "", {color})
+
+    return k
+end
+
+function M.aFragmentFunctionSamplesAndBlends(): nil
+    local module = wgsl.emit(paint())
+    local text = module.text
+    has(text, "struct Uniforms {\n  param_1: vec4<f32>,\n}\n@group(1) @binding(0) var<uniform> uniforms: Uniforms;\n")
+    has(text, "@group(1) @binding(1) var texture_2: texture_2d<f32>;\n@group(1) @binding(2) var sampler_3: sampler;\n")
+    has(text, "struct Outputs {\n  @location(0) color: vec4<f32>,\n}\n")
+    has(text, "@fragment\nfn paint(input: Inputs) -> Outputs {\n  let v0 = input.uv;\n  let v1 = uniforms.param_1;\n")
+    has(text, "  v2 = textureSampleLevel(texture_2, sampler_3, v0, 0.0f);\n  v3 = v2 * v1;\n")
+    has(text, "  v6 = mix(v3, v1, v5);\n  return Outputs(v6);\n}\n")
+    assert.eq(module.group, 1)
+    -- Two texels by two. The uv lands in the second one of the first row.
+    local image: {number} = {0, 0, 0, 1, 0.5, 0.25, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1}
+    local outputs = evaluate.shade(paint(), {{0.75, 0.25}}, {
+        integers = {},
+        floats = {[1] = {0.5, 1, 1, 1}, [2] = image},
+        scalars = {[2] = 2},
+        reals = {}
+    })
+    assert.eq(table.concat(outputs[1], " "), table.concat({0.4375, 0.8125, 1.0, 1.0}, " "))
+end
+
+-- out[i] = dot(points[i], axis) * f32(scale)
+local function along(): lane.Lane
+    local k = start(
+        "along",
+        {
+            span("out", lane.F32, true),
+            span("points", lane.F32X3, false),
+            scalar("scale", lane.U32),
+            scalar("axis", lane.F32X3)
+        },
+        false
+    )
+    open(k, {})
+    local point = access(k, lane.LOAD, 2, lane.F32X3, 0, 0)
+    local length = over(k, lane.CALL, lane.F32, "dot", {point, 2})
+    local scale = emit(k, lane.CONVERT, lane.F32, 1, 0)
+    local scaled = emit(k, lane.MUL, lane.F32, length, scale)
+    access(k, lane.STORE, 1, lane.F32, 0, scaled)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.aVectorParameterIsAlignedInTheUniformBlock(): nil
+    local module = wgsl.emit(along())
+    has(module.text, "  param_3: u32,\n  param_4: vec3<f32>,\n}\n")
+    has(module.text, "  v3 = storage_2[uniforms.offset_2 + v0];\n  v4 = dot(v3, v2);\n")
+    -- count, two counts and two offsets fill five words. The u32 is the
+    -- sixth, and the vector starts at the next multiple of sixteen bytes.
+    assert.eq(module.slots[3].word, 5)
+    assert.eq(module.slots[4].word, 8)
+    assert.eq(module.uniformWords, 12)
+    local out: {number} = {0, 0}
+    evaluate.run(along(), {
+        integers = {},
+        floats = {[1] = out, [2] = {1, 2, 3, 0.5, 0, -1}, [4] = {1, 0, 2}},
+        scalars = {[3] = 2},
+        reals = {}
+    })
+    assert.eq(table.concat(out, " "), table.concat({14.0, -3.0}, " "))
+end
+
+function M.theVerifierRefusesAStageItCannotPrint(): nil
+    local flat = project()
+    flat.outputs[1].builtin = ""
+    assert.eq((lane.verify(flat)), "a vertex function returns an f32x4 position")
+
+    local short = project()
+    short.operands[#short.operations] = {8}
+    assert.eq((lane.verify(short)), "a shader function returns one value for each output")
+
+    local spanned = paint()
+    spanned.parameters[1] = span("tint", lane.F32X4, false)
+    assert.eq((lane.verify(spanned)), "parameter tint has a type this stage cannot bind")
+
+    local unknown = along()
+    unknown.names[2] = "tan"
+    assert.eq((lane.verify(unknown)), "function tan is outside the GPU subset")
+end
+
+function M.theLexingSpikeKernelsMatchThePlainLoop(): nil
+    local text = "local x1 = a_b + 42 -- note\n  return x1<=7"
+    local kinds = lexkernels.twin(text)
+    assert.eq(table.concat(kinds), table.concat(lexkernels.reference(text)))
+    -- local x1 = a_b + 42
+    assert.eq(table.concat(kinds, "", 1, 19), "1000001003010003020")
+    has(wgsl.emit(lexkernels.classify()).text, "  v8 = select(0u, v3 >> (v6 & 31u), v6 < 32u);\n  v9 = v8 & v7;\n")
+    local text2 = wgsl.emit(lexkernels.starts()).text
+    has(text2, "  if (v2) {\n    v6 = v1;\n  } else {\n")
+    has(text2, "    v4 = v0 - v3;\n    v5 = storage_2[uniforms.offset_2 + v4];\n    v6 = v5;\n  }\n")
+end
+
+function M.theVerifierRefusesWhatAShaderCannotDo(): nil
+    local other = brighten(lane.WRAPADD)
+    other.operations[3].x = 1
+    local problem, at = lane.verify(other)
+    assert.eq(problem, "a kernel writes only its own element of its output")
+    assert.eq(at, 3)
+
+    local wide = brighten(lane.WRAPADD)
+    wide.types[3] = 0
+    assert.eq((lane.verify(wide)), "a value's type is outside the GPU subset")
+
+    local mixed = divide(lane.SHR, lane.I32)
+    mixed.types[2] = lane.I32
+    assert.eq((lane.verify(mixed)), "a shift count must be u32")
+
+    local readOnly = start("none", {span("input", lane.U32, false)}, false)
+    assert.eq((lane.verify(readOnly)), "a kernel needs a writable span")
+
+    local deep = fibonacci()
+    for i = 2, lane.MAX_LOOP_DEPTH + 1 do
+        deep.regions[i] = {kind = lane.LOOP, header = 2, alternate = 4, finish = 4}
+    end
+    assert.eq((lane.verify(deep)), "loops nest deeper than 4")
+end
+
+return M

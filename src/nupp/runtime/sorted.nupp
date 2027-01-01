@@ -381,7 +381,7 @@ function SortedSet.order(self): Order
 end
 
 --- The elements of either set.
-function SortedSet.__bor(self, other: SortedSet<T>): SortedSet<T>
+function SortedSet.union(self, other: SortedSet<T>): SortedSet<T>
     local result = SortedSet<T>(runs = empty())
     set.copyInto(result, self)
     set.copyInto(result, other)
@@ -389,20 +389,32 @@ function SortedSet.__bor(self, other: SortedSet<T>): SortedSet<T>
     return result
 end
 
+function SortedSet.__bor(self, other: SortedSet<T>): SortedSet<T>
+    return self:union(other)
+end
+
 --- The elements both sets hold.
-function SortedSet.__band(self, other: SortedSet<T>): SortedSet<T>
+function SortedSet.intersection(self, other: SortedSet<T>): SortedSet<T>
     local result = SortedSet<T>(runs = empty())
     set.copyWhere(result, self, other, true)
 
     return result
 end
 
+function SortedSet.__band(self, other: SortedSet<T>): SortedSet<T>
+    return self:intersection(other)
+end
+
 --- The elements `other` doesn't hold.
-function SortedSet.__sub(self, other: SortedSet<T>): SortedSet<T>
+function SortedSet.difference(self, other: SortedSet<T>): SortedSet<T>
     local result = SortedSet<T>(runs = empty())
     set.copyWhere(result, self, other, false)
 
     return result
+end
+
+function SortedSet.__sub(self, other: SortedSet<T>): SortedSet<T>
+    return self:difference(other)
 end
 
 --- The elements only one of the sets holds.

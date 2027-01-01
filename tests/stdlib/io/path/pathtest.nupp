@@ -414,10 +414,10 @@ function M.storageDerivationKeepsItsRootAndPortableComponents(): nil
     )
     local canonical, reason = file:canonicalize()
     assert.eq(canonical, nil)
-    assert(reason:find("canonicalize", 1, true))
+    assert.contains(reason, "canonicalize")
     local relative, relativeReason = file:relativeto(root)
     assert.eq(relative, nil)
-    assert(relativeReason:find("relativeto", 1, true))
+    assert.contains(relativeReason, "relativeto")
 end
 
 function M.pathCachingNeverGrantsStorageAuthorityFromText(): nil
