@@ -1069,6 +1069,7 @@ export function install(c: Checker): ExprHandlers
                 and ownIndex
                 and ownIndex.declaredModules
                 and ownIndex.declaredModules[ownModule]
+                and ownModule ~= "nupp.internal.loading"
             then
                 c.diag(
                     "NUPP2182",
