@@ -693,9 +693,6 @@ export function install(c: state.Checker): state.ExprHandlers
             end
         end
         local trackedObject = c.infer(target)
-        if os.getenv("NUPP_TRACE_ANY") and (types.unwrapOwnership(trackedObject) as any).tag == "any" then
-            print(("ANYREAD\t%s\t%s\t%s\t%s"):format(c.filename, tostring((member as any).line), tostring((member as any).col), memberName))
-        end
         local intrinsicPath = c.pathKey(node)
         if intrinsicPath then
             local root = target
