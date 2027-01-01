@@ -1756,7 +1756,7 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
     local files: {FilePlan} = {}
     local shardIndex, shardCount = shard()
     local started = os.time()
-    local index = 0
+    local index: integer = 0
     for _, path in ipairs(project.env.listSourceFiles(env)) do
         if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
             local source, readErr = fs.readFile(path)
