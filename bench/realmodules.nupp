@@ -811,6 +811,7 @@ export function read(path: string): string
         return buffers(typed, false, "output")
     elseif path == "compiler.edit.adhocpages"
         or path == "compiler.edit.selectionorder"
+        or path == "compiler.edit.importrows"
         or path == "bench.probe"
         or path == "compiler.edit.names"
         or path == "compiler.edit.literalpool"

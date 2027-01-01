@@ -1,6 +1,7 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.digitspan
+import compiler.edit.importrows
 import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.locations
@@ -75,6 +76,7 @@ export function rewind(syntax: Syntax, count: integer): nil
 end
 
 export type Import = {
+    types: {Token}?,
     path: string,
     alias: Token
 }
@@ -105,6 +107,7 @@ export type Statement = {
     arguments: {Token}
 }
 export type Cursor = {
+    importedTypes: {[string]: boolean}?,
     textSlice: boolean?,
     booleans: {[string]: boolean}?,
     pairResult: boolean?,
@@ -157,18 +160,20 @@ export function accept(c: Cursor, look: Cursor): nil
     c.ordinal, c.token = look.ordinal, look.token
 end
 
-export function advance(c: Cursor): Token
-    local old = c.token
-    if c.ordinal > 0 and old.text == "" then
-        return old
-    end
-    local ordinal = c.ordinal + 1
+local function position(c: Cursor, ordinal: integer): nil
     local text, at, literal, _, message = tokenarena.read(c.arena, ordinal)
     if message then
         reject(c.source, at, message)
     end
     c.token = {text = text, at = at, literal = literal}
     c.ordinal = ordinal
+end
+
+export function advance(c: Cursor): Token
+    local old = c.token
+    if c.ordinal == 0 or old.text ~= "" then
+        position(c, c.ordinal + 1)
+    end
 
     return old
 end
@@ -247,21 +252,96 @@ export function arrayType(c: Cursor): boolean
     return bytes
 end
 
-export function readImports(c: Cursor, known: {[string]: boolean}): {Import}
+local function builtin(path: string): boolean
+    return path == "coroutine"
+        or path == "debug"
+        or path == "io"
+        or path == "math"
+        or path == "os"
+        or path == "string"
+        or path == "table"
+end
+
+export function readImports(c: Cursor, known: {[string]: boolean}, prior: {Import}?, body: integer?): {Import}
+    -- Include the lookahead. A new dot, type list or import just after
+    -- the old header can change the bindings without changing its bytes.
+    if prior and body and body <= c.arena.prefix then
+        for _, item in ipairs(prior) do
+            local types = item.types
+            if types then
+                local imported = c.importedTypes or {}
+                for _, t in ipairs(types) do
+                    known[t.text], imported[t.text] = true, true
+                end
+                c.importedTypes = imported
+            else
+                known[item.alias.text] = true
+            end
+        end
+        position(c, body)
+        return prior
+    end
     local imports: {Import} = {}
     advance(c)
-    while take(c, "import") do
-        local alias = name(c)
-        local path = alias.text
-        while take(c, ".") do
-            alias = name(c)
-            path ..= "." .. alias.text
+    if c.token.text ~= "import" then
+        return imports
+    end
+    local rows, status = tokenarena.header(c.arena)
+    local bound: {[string]: string} = {}
+    local parts: {string} = {}
+
+    local function bind(t: Token, path: string, parent: string, qualifier: string?): nil
+        local key = t.text
+        if known[key] then
+            local message = "duplicate import name " .. key .. " from " .. assert(bound[key])
+            if parent ~= "" then
+                message ..= ", import " .. parent .. " and write " .. (qualifier or path)
+            end
+            reject(c.source, t.at, message)
         end
-        if known[alias.text] then
-            reject(c.source, alias.at, "duplicate import name " .. alias.text)
+        bound[key], known[key] = path, true
+    end
+
+    for i = 1, #rows, 3 do
+        local role = rows[i]
+        if role == importrows.ROOT or role == importrows.PART then
+            local segment = name(c)
+            parts[#parts + 1] = segment.text
+            if rows[i + 3] ~= importrows.DOT or rows[i + 6] == importrows.OPEN then
+                local path = table.concat(parts, ".")
+                if builtin(path) then
+                    reject(c.source, segment.at, "delete the import of built-in library " .. path)
+                end
+                local types: {Token}? = nil
+                if rows[i + 3] == importrows.DOT then
+                    types = {}
+                else
+                    bind(segment, path, table.concat(parts, ".", 1, #parts - 1))
+                end
+                imports[#imports + 1] = {path = path, alias = segment, types = types}
+                parts = {}
+            end
+        elseif role == importrows.TYPE then
+            local item = imports[#imports]
+            local types = assert(item.types)
+            local t = name(c)
+            bind(t, item.path .. "." .. t.text, item.path, item.alias.text .. "." .. t.text)
+            types[#types + 1] = t
+            local imported = c.importedTypes or {}
+            imported[t.text] = true
+            c.importedTypes = imported
+        else
+            advance(c)
         end
-        known[alias.text] = true
-        imports[#imports + 1] = {path = path, alias = alias}
+    end
+    if status == importrows.NEED_NAME then
+        reject(c.source, c.token.at, "expected an identifier")
+    elseif status == importrows.NEED_SEPARATOR then
+        reject(c.source, c.token.at, "expected ',' or '}' in type import")
+    end
+    assert(status == #imports)
+    if c.token.text == "as" and status > 0 then
+        reject(c.source, c.token.at, "imports cannot be renamed")
     end
 
     return imports

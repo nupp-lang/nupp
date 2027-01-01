@@ -54,7 +54,28 @@ local function bindModule(
     local names, public = constantbindings.scope(), constantbindings.scope()
     for _, item in ipairs(syntax.imports) do
         local api = assert(units[item.path]).public
-        constantbindings.include(names, api, item.alias.text .. ".")
+        local types = item.types
+        if types then
+            for _, token in ipairs(types) do
+                local layout = api.types[token.text]
+                if not layout then
+                    local key = token.text
+                    local message = "expected an exported type " .. key .. " in " .. item.path
+                    if api.functions[key]
+                        or api.constants[key]
+                        or api.generics[key]
+                        or api.maps[key]
+                        or api.strings[key]
+                    then
+                        message ..= ", import " .. item.path .. " and write " .. item.alias.text .. "." .. key
+                    end
+                    tokens.reject(text, token.at, message)
+                end
+                names.types[token.text] = layout
+            end
+        else
+            constantbindings.include(names, api, item.alias.text .. ".")
+        end
     end
     layouts.resolve(path, text, syntax.layouts, names.types, public.types)
     local declarations: {source.Declaration} = {}
