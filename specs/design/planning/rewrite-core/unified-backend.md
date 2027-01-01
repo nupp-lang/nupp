@@ -1292,6 +1292,27 @@ The 18 distinct variants total 1,644 ARM64 bytes and 1,476 x64 bytes.
 The editor reaches an optional parameter and the linker still stops
 at a foreign declaration. Neither can build the next generation.
 
+### Equality between two borrowed strings
+
+A boolean decision such as `return left == right` accepts two borrowed
+strings. The second pointer and byte count occupy `x2` and `x3` on ARM64,
+`rdx` and `rcx` on x64. The comparison checks the lengths, accepts equal
+empty strings without a load and then compares bytes until a mismatch
+or the end. Both inputs remain available to later guards.
+
+The [selector](../../../../src/compiler/edit/decisions.nupp) uses the
+second pointer's argument position in both the interned predicate and
+its ordering key. This keeps `left == right` distinct from `left == ""`
+even though neither contributes literal bytes. Swapping the two input
+names in an equality uses the same predicate. Inequality swaps its exits.
+
+The direct equality and inequality functions each occupy 64 bytes on
+ARM64 and 45 on x64. Adding `or left == ""` to equality produces 76 and
+53 bytes, respectively. The [signed probes](../../../../bench/first-edit/stringabi.nupp)
+change only the second payload and verify that the linker replaces the
+entry data. The probe key includes the length and content of each input.
+This entry convention does not yet cover calls forwarding both strings.
+
 ### Optional integer results
 
 The classifier now returns `nil` for an unknown operator. A pure
@@ -1359,10 +1380,19 @@ A second index interns a triple of the typed operation with its target
 and the two operand IDs. A call stays opaque. An absent result stays
 distinct from a present zero or a present empty string.
 
-The first occurrence determines the atom ID. Predicate order compares
-the kind first, then the lexical operand keys and target. Less-than
-precedes boolean, integer and text equality, in that order. Terminals
-all have the same final rank.
+The first occurrence determines the atom ID. A bottom-up merge sort
+ranks the interned atoms before Shannon expansion. Less-than precedes
+boolean, integer and text equality, in that order. Equal keys receive
+the last rank in their run. Terminals all have the same final rank.
+
+A literal precedes a parameter. To keep the original decimal order
+without formatting strings, compare negative magnitudes so the minimum
+signed value fits. In a bare operand comparison, a prefix such as
+`1` precedes `10`. Inside a predicate, `10:` precedes `1:` because the
+separator sorts after every digit. Padding the shorter magnitude with
+zeros or nines and breaking a tie in the same direction preserves both
+orders. Text keys store each byte plus one so zero can end a key even
+when its text contains NUL.
 
 Each block costs at least one unit of work, even on a cache hit. When
 the budget cannot cover that minimum, the selector skips interning and
@@ -1388,19 +1418,19 @@ Exhaustion returns the source-order plan. Otherwise the selector can
 price the same plan against the shared one after branch relaxation and
 flag reuse. A tie retains source order. A terminal needs no comparison.
 
-After capture, the atom index and its dependencies compile to 12
-functions occupying 4,208 ARM64 bytes and 4,519 x64 bytes. The BDD engine
+After capture, the atom index and its dependencies compile to 22
+functions occupying 7,572 ARM64 bytes and 8,010 x64 bytes. The BDD engine
 and its dependencies compile to 28 functions occupying 10,280 ARM64
 bytes and 11,565 x64 bytes. Both counts include shared helpers. The seed
-still assigns text IDs and builds lexical comparison keys from typed
-operands.
+still decodes typed operands, assigns text IDs and supplies the bytes
+for text comparisons. The atom index owns the comparisons and sorting.
 
 The [native driver](../../../../bench/first-edit/bdd.nupp) distinguishes
 integer literals that differ only in bit 63, reuses equal payloads, and
-checks that result tags and call targets survive interning. It also
-constructs ten unique nodes. The same five remain reachable with ordinary
-hashing and
-forced collisions. Construction needs 22 and 67 work units respectively.
+checks that result tags and call targets survive interning. It checks
+prefix ordering at the signed minimum and for a trailing NUL in text.
+Of ten unique nodes, the same five remain reachable with ordinary hashing
+and forced collisions. Construction needs 22 and 67 work units respectively.
 One fewer unit in each case reports exhaustion. The driver also runs the
 source-order and selected versions of three functions against the same
 inputs. Sizes include only the emitted function body.
@@ -1448,9 +1478,28 @@ comparisons. It binds local and imported tables, preserving key order
 and recording each key's byte count, bytes and value for invalidation.
 A change to an unrelated table leaves the caller's code intact.
 
-Only literal maps with no writable alias qualify. Expansion stops at
-32 entries or 512 key bytes, and each target still checks its final
-slot size. General map operations need runtime storage.
+Only literal maps with no writable alias qualify. A private, nonempty
+literal can infer its value type from the first constant. The remaining
+values must agree. An empty map and an exported map need a declared type.
+Expansion stops at 32 entries, 512 key bytes or 512 distinct string
+result bytes. Each target still checks its final slot size.
+
+The [diagnostic dictionary](../../../../src/compiler/edit/removedhints.nupp)
+compiles directly from the file the seed reads. Its 30 keys share 16
+returns through the same interning code as identifiers. A separate
+return for a miss keeps an absent name distinct from an empty hint.
+The result strings occupy 386 bytes before alignment, down from 701
+when counted once per key.
+
+Both encoders check length first, compare complete four-byte words and
+test the last zero to three bytes individually. No read crosses the
+end of the input. On the same dictionary graph this reduced the
+comparison count from 264 to 123. The fragment shrank from 3,724 to
+2,408 bytes on ARM64 and from 2,209 to 1,489 on x64. The keyword
+classifier went from 2,064 to 1,392 bytes and from 1,144 to 778,
+respectively. One fresh dictionary compilation in the seed on the MBP
+took 32.2 ms for ARM64 and 32.9 ms for x64. The native probes checked
+results without timing the lookups.
 
 The five operators take 196 ARM64 bytes and 133 x64 bytes. The native
 probe changes the result of `>>`, checks that only the classifier is

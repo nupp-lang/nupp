@@ -7,6 +7,7 @@ fragment functions, and that the CPU evaluator gives the values the source means
 import assert
 import compiler.gpu.evaluate
 import compiler.gpu.lane
+import compiler.gpu.spike.lexkernels
 import compiler.gpu.wgsl
 
 local M = {}
@@ -720,6 +721,18 @@ function M.theVerifierRefusesAStageItCannotPrint(): nil
     local unknown = along()
     unknown.names[2] = "tan"
     assert.eq((lane.verify(unknown)), "function tan is outside the GPU subset")
+end
+
+function M.theLexingSpikeKernelsMatchThePlainLoop(): nil
+    local text = "local x1 = a_b + 42 -- note\n  return x1<=7"
+    local kinds = lexkernels.twin(text)
+    assert.eq(table.concat(kinds), table.concat(lexkernels.reference(text)))
+    -- local x1 = a_b + 42
+    assert.eq(table.concat(kinds, "", 1, 19), "1000001003010003020")
+    has(wgsl.emit(lexkernels.classify()).text, "  v8 = select(0u, v3 >> (v6 & 31u), v6 < 32u);\n  v9 = v8 & v7;\n")
+    local text2 = wgsl.emit(lexkernels.starts()).text
+    has(text2, "  if (v2) {\n    v6 = v1;\n  } else {\n")
+    has(text2, "    v4 = v0 - v3;\n    v5 = storage_2[uniforms.offset_2 + v4];\n    v6 = v5;\n  }\n")
 end
 
 function M.theVerifierRefusesWhatAShaderCannotDo(): nil

@@ -255,7 +255,58 @@ local function implied(s: State, name: string, x: integer, y: integer): boolean
     return name == "ne" and (xh < yl or yh < xl)
 end
 
-local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
+-- A call through one of these shapes can reach an array of the caller's,
+-- so it ends every length fact unless its callee is known to keep them.
+local function reaches(b: rows.Body, op: rows.Operation): boolean
+    local k = op.kind
+
+    return k == ir.CALL
+        or k == flow.PAIR_CALL
+        or k == flow.WORD_PAIR_CALL
+        or k == flow.RECORD_CALL
+        or k == flow.OWNED_RECORD_CALL
+        or k == flow.SCALAR_CALL and b.types[op.x + 1] == ir.RECORD
+        or k == flow.BYTE_CALL
+        or k == flow.BUFFER_CALL
+        or k == flow.WORD_TEST
+        or k == flow.SET_TEST
+end
+
+--- Whether a function leaves the length of every array it can reach as it
+--- found it: the write boundary a caller's length facts survive. It is read
+--- from the body alone, never from a caller. Of the array and record
+--- operations only reads, element stores, length reads, guards and
+--- assertions are allowed, so the body creates, resizes and fills nothing.
+--- Replacing an element keeps every length. Each call it makes is to a
+--- callee in `kept`. Anything else, a suspension included, answers false.
+export function keeps(g: control.Graph, kept: {[string]: boolean}?): boolean
+    if g.waits then
+        return false
+    end
+    local b = g.body
+    for i, op in ipairs(b.operations) do
+        local k = op.kind
+        if reaches(b, op) then
+            if not (kept and kept[b.names[i]]) then
+                return false
+            end
+        elseif k >= flow.NEW
+            and k <= flow.SPAN_WORD_PRODUCER
+            and k ~= flow.LOAD
+            and k ~= flow.STORE
+            and k ~= flow.BOUNDS
+            and k ~= flow.LENGTH
+            and k ~= flow.ASSERT
+            and k ~= flow.ARGARRAY
+        then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function step(g: control.Graph, s: State, i: integer, facts: Facts?, kept: {[string]: boolean}?): nil
     local b = g.body
     local op = b.operations[i]
     local k, v, x, y = op.kind, op.result, op.x, op.y
@@ -316,20 +367,13 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     elseif k == flow.CLEAR or k == flow.PUSH or k == flow.POP then
         mutate(g, s, owner, k)
         -- BORROW, VIEW and SCAN preserve length. Ordinary calls may resize an alias.
-    elseif k == ir.CALL
-        or k == flow.PAIR_CALL
-        or k == flow.WORD_PAIR_CALL
-        or k == flow.RECORD_CALL
-        or k == flow.OWNED_RECORD_CALL
-        or k == flow.SCALAR_CALL and b.types[op.x + 1] == ir.RECORD
-        or k == flow.BYTE_CALL
-        or k == flow.BUFFER_CALL
-        or k == flow.WORD_TEST
-        or k == flow.SET_TEST
-    then
-        for id in ipairs(g.arrays or {}) do
-            if not g.byteSpan or id ~= 1 then
-                resize(s, id, 0, maxLength(g, id))
+    elseif reaches(b, op) then
+        -- A callee that keeps every length leaves the caller's facts alone.
+        if not (kept and kept[b.names[i]]) then
+            for id in ipairs(g.arrays or {}) do
+                if not g.byteSpan or id ~= 1 then
+                    resize(s, id, 0, maxLength(g, id))
+                end
             end
         end
     elseif k == flow.LENGTH then
@@ -411,7 +455,7 @@ local function outgoing(g: control.Graph, input: State, last: integer, n: intege
     return dest, s
 end
 
-local function solve(g: control.Graph, entry: State, budget: workbudget.Budget): Facts?
+local function solve(g: control.Graph, entry: State, budget: workbudget.Budget, kept: {[string]: boolean}?): Facts?
     local entries: {State} = {entry}
     -- Keep source-order sweeps so a backedge is revisited next pass.
     local pending: {[integer]: boolean} = {[1] = true}
@@ -429,7 +473,7 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget):
                     if not cons.charge(budget) then
                         return nil
                     end
-                    step(g, s, i, nil)
+                    step(g, s, i, nil, kept)
                 end
                 local k = b.operations[last].kind
                 for n = 1, k == ir.BRANCH and 2 or (k == control.JUMP and 1 or 0) do
@@ -456,7 +500,7 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget):
             if not cons.charge(budget) then
                 return nil
             end
-            step(g, s, i, facts)
+            step(g, s, i, facts, kept)
         end
     end
 
@@ -464,7 +508,8 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget):
 end
 
 -- Signature facts can seed entry here once the type system provides them.
-export function analyze(g: control.Graph, limit: integer): Facts
+-- `kept` names the callees whose write boundary keeps every length.
+export function analyze(g: control.Graph, limit: integer, kept: {[string]: boolean}?): Facts
     -- Resuming a child can replace a jump argument with its result.
     -- Keep all guards until the resume schema contributes those facts.
     if g.waits then
@@ -472,7 +517,7 @@ export function analyze(g: control.Graph, limit: integer): Facts
     end
     local units = math.min(capacity.WORK, math.max(0, limit))
     local budget: workbudget.Budget = budgetfactory.new(units)
-    local facts = solve(g, state(), budget)
+    local facts = solve(g, state(), budget, kept)
     if not facts then
         return {entries = {}, removed = {}, safe = {}, work = units, exhausted = true}
     end

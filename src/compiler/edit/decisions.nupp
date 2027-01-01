@@ -33,14 +33,17 @@ local type Atoms = {
     literals: bddatoms.Index,
     texts: {[string]: integer},
     textCount: integer,
-    ranks: {string},
+    order: bddatoms.Order,
     diagram: bdd.Diagram
 }
 
--- Keep the lexical order of comparison operands, including multi-digit
--- constants. Terminals never participate in this ordering.
-local function sortKey(value: Input): string
-    return value.parameter >= 0 and "p" .. tostring(value.parameter) or "k" .. tostring(value.literal)
+-- Constants precede parameters. Two literals compare without the
+-- separator used inside a predicate, so a shorter prefix sorts first.
+local function before(a: Input, b: Input): boolean
+    if a.parameter ~= b.parameter then
+        return a.parameter < b.parameter
+    end
+    return bddatoms.decimal(a.literal, b.literal, 0) < 0
 end
 
 local function textId(o: Atoms, text: string): integer
@@ -69,6 +72,29 @@ local function inputId(o: Atoms, value: Input): integer
     return bddatoms.literal(o.literals, value.literal)
 end
 
+local function comparison(o: bddatoms.Order, n: Node, kind: integer): nil
+    local keys = o.keys
+    o.starts[#o.starts + 1] = #keys
+    if n.yes == 0 then
+        keys[#keys + 1] = bddatoms.CALL
+    elseif kind == bddatoms.TEXT_EQUAL then
+        keys[#keys + 1] = kind
+        -- Both the empty literal and a second input have no target bytes.
+        -- Prefix the nonzero word index so they never share a rank.
+        keys[#keys + 1] = n.right.parameter
+        for i = 1, #n.target do
+            keys[#keys + 1] = n.target:byte(i) + 1
+        end
+        keys[#keys + 1] = 0
+    else
+        keys[#keys + 1] = kind
+        keys[#keys + 1] = n.left.parameter
+        keys[#keys + 1] = n.left.literal
+        keys[#keys + 1] = n.right.parameter
+        keys[#keys + 1] = n.right.literal
+    end
+end
+
 local function atom(o: Atoms, n: Node, kind: integer): integer
     local target = textId(o, n.target)
     local left = inputId(o, n.left)
@@ -76,11 +102,7 @@ local function atom(o: Atoms, n: Node, kind: integer): integer
     local id = bddatoms.atom(o.atomIds, kind, target, left, right)
     if id > #o.atoms then
         o.atoms[id] = n
-        if n.yes == 0 then
-            o.ranks[id] = "~"
-        else
-            o.ranks[id] = tostring(kind) .. ":" .. sortKey(n.left) .. ":" .. sortKey(n.right) .. ":" .. n.target
-        end
+        comparison(o.order, n, kind)
     end
 
     return id
@@ -119,11 +141,18 @@ local function decode(b: rows.Body, pool: Atoms?): Plan
                 if op.kind == ir.TEXT_EQ then
                     -- The guard and all byte reads form one total predicate.
                     kind = bddatoms.TEXT_EQUAL
-                    order, target = "text", b.names[i]
-                    y = {parameter = 1, literal = 0}
+                    -- The second pointer occupies word 2. Word 1 holds the
+                    -- first length, so a literal (even "") has a distinct key.
+                    if op.y == 1 then
+                        order = "textPair"
+                        y = {parameter = 2, literal = 0}
+                    else
+                        order, target = "text", b.names[i]
+                        y = {parameter = 1, literal = 0}
+                    end
                 elseif order == "eq" then
                     kind = b.types[op.x + 1] == ir.BOOL and bddatoms.BOOL_EQUAL or bddatoms.EQUAL
-                    if sortKey(y) < sortKey(x) then
+                    if before(y, x) then
                         x, y = y, x
                     end
                 end
@@ -175,23 +204,11 @@ local function decode(b: rows.Body, pool: Atoms?): Plan
     return {nodes = nodes, root = #nodes, exhausted = false}
 end
 
--- Compare the same typed rank strings once, before Shannon expansion.
--- Equal strings keep equal ranks. Discovery order never breaks a tie.
-local function rank(d: bdd.Diagram, ranks: {string}): nil
-    local sorted = table.clone(ranks)
-    table.sort(sorted)
-    local positions: {[string]: integer} = {}
-    for i, key in ipairs(sorted) do
-        positions[key] = i
-    end
-    for i, key in ipairs(ranks) do
-        d.ranks[i] = assert(positions[key])
-    end
-end
-
 local function ordered(pool: Atoms, collide: boolean, budget: integer): Plan?
     local d = pool.diagram
-    rank(d, pool.ranks)
+    local count = bddatoms.rank(pool.order)
+    assert(count == #pool.atoms)
+    d.ranks = pool.order.ranks
     local index = indexfactory.new(budgetfactory.new(budget), collide)
     local root = bdd.build(d, index)
     if root == 0 then
@@ -231,7 +248,7 @@ export function candidates(b: rows.Body, share: boolean, collide: boolean, budge
         literals = bddatoms.new(),
         texts = {},
         textCount = 0,
-        ranks = {},
+        order = bddatoms.order(),
         diagram = bdd.new()
     }
     local raw = decode(b, pool)

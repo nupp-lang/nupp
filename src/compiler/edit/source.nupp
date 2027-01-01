@@ -8,6 +8,7 @@ import compiler.edit.textslice
 import compiler.edit.bitwise
 import compiler.edit.consteval
 import compiler.edit.infix
+import compiler.edit.operatorclass
 import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.statements
@@ -126,7 +127,6 @@ export record Module
     functions: {Declaration}
 end
 
-const ORDERS = infix.ORDERS
 const structuredOperand = infix.structuredOperand
 
 const SCALAR_ACTIONS: {
@@ -189,7 +189,7 @@ export function requireDecision(d: Declaration): nil
         if step.op == "lookup" and d.textInput and (d.optionalResult or d.resultType) and #d.body == 1 then
             continue
         end
-        if step.op ~= "return" and not ORDERS[step.op] then
+        if step.op ~= "return" and not operatorclass.comparison(step.op) then
             reject(d.source, step.left.at, "expected a pure scalar decision")
         end
     end
@@ -362,28 +362,32 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             known[key.text] = true
             local typed = public or c.text == ":"
             local stringType = false
+            local mapStrings: boolean? = nil
             if typed then
                 expect(c, ":")
                 if c.text == "Map" then
-                    local entries, stringValues = mapliteral.parse(c)
-                    constants[
-                        #constants + 1
-                    ] = {
-                        name = key,
-                        public = public,
-                        typed = true,
-                        value = key,
-                        entries = entries,
-                        stringValues = stringValues or nil
-                    }
-                    continue
-                end
-                stringType = take(c, "string")
-                if not stringType then
+                    mapStrings = mapliteral.annotation(c)
+                elseif take(c, "string") then
+                    stringType = true
+                else
                     expect(c, "i64")
                 end
             end
             expect(c, "=")
+            if mapStrings ~= nil or not typed and c.text == "{" then
+                local entries = mapliteral.parse(c, typed)
+                constants[
+                    #constants + 1
+                ] = {
+                    name = key,
+                    public = public,
+                    typed = typed,
+                    value = key,
+                    entries = entries,
+                    stringValues = mapStrings or nil
+                }
+                continue
+            end
             if stringType or not typed and c.literal ~= nil then
                 local literal = c.literal ~= nil and advance(c) or operand(c)
                 constants[
@@ -446,6 +450,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local parameterTypes: {[integer]: tokens.Token}? = nil
         local arrayMask: integer, byteMask: integer, boolMask: integer = 0, 0, 0
         local textInput: string? = nil
+        local textPair = false
         local borrowedMap: tokens.Token? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
@@ -501,10 +506,13 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 expect(c, ">")
                 byteSpan = param.text
             elseif take(c, "string") then
-                if #params ~= 1 then
-                    reject(text, param.at, "expected a single string parameter first")
+                if #params == 1 then
+                    textInput = param.text
+                elseif #params == 2 and textInput then
+                    textPair = true
+                else
+                    reject(text, param.at, "expected one or two leading string parameters")
                 end
-                textInput = param.text
             elseif take(c, "boolean") then
                 boolMask = boolMask | (1 << (#params - 1))
             elseif c.text == "Array" then
@@ -592,6 +600,9 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
             arrayMask = arrayMask | 1
         end
+        if textPair and (#params ~= 2 or not booleanResult or suspended or noraise) then
+            reject(text, fn.at, "expected a synchronous predicate over two strings")
+        end
         local slice = textInput and textResult and textslice.starts(c)
         local reader = textInput and not textResult and c.text == "local"
         if reader then
@@ -618,7 +629,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             byteSpan, arrayMask = textInput, 1
             textInput, textResult = nil, false
         end
-        if textInput and #params ~= 1 and not (resultType and #params == 2 and c.text == "return") then
+        if textInput and #params ~= 1 and not textPair and not (resultType and #params == 2 and c.text == "return") then
             reject(text, fn.at, "expected a single string parameter and an i64, boolean or string result")
         end
         if textResult
@@ -770,7 +781,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
             structured = structured
                 or bitwise.classify(s.op) ~= nil
-                or (wide or #body > 1) and infix.precedence(s.op) > 0
+                or (wide or #body > 1) and operatorclass.precedence(s.op) ~= nil
                 or structuredOperand(s.left)
                 or structuredOperand(s.right)
                 or s.second ~= nil and structuredOperand(s.second)

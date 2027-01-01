@@ -1,0 +1,21 @@
+-- Shared by constant evaluation and scalar parsing. Larger levels bind
+-- more tightly. A missing operator ends the scalar expression.
+const PRECEDENCE = {
+    ["|"] = 1,
+    ["~"] = 2,
+    ["&"] = 3,
+    ["<<"] = 4,
+    [">>"] = 4,
+    ["~>>"] = 4,
+    ["+"] = 5,
+    ["-"] = 5,
+    ["*"] = 6
+}
+
+export function precedence(text: string): integer?
+    return PRECEDENCE[text]
+end
+
+export function comparison(text: string): boolean
+    return text == "==" or text == "~=" or text == "<" or text == ">" or text == "<=" or text == ">="
+end

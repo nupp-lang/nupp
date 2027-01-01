@@ -1,4 +1,4 @@
--- Register moves, integer comparisons and byte tests for literal text.
+-- Register moves, integer comparisons and tests for literal text.
 import compiler.edit.armfields
 import compiler.edit.fieldwriter
 import compiler.edit.storage
@@ -96,14 +96,30 @@ export function armTextByte(offset: integer, value: integer): string
     return storage.pack(output)
 end
 
--- CMP byte ptr [rdi + offset], imm8. The short displacement is signed.
-export function x64TextByte(offset: integer, value: integer): string
+-- LDR w9, [x0 + offset], MOVZ/MOVK w10, CMP w9, w10.
+export function armTextWord(offset: integer, value: integer): string
     assert(offset >= 0)
     assert(offset < 4096)
+    assert(offset & 3 == 0)
     assert(value >= 0)
-    assert(value < 256)
+    assert(value <= 0xffffffff)
+    local fields = armfields.scaled(offset >> 2, 9)
+    local load = 0xb9400000 | fields
+    local low = 0x5280000a | ((value & 0xffff) << 5)
+    local high = 0x72a0000a | ((value >> 16) << 5)
     local output: {integer} = {}
-    output[#output + 1] = 0x80
+    local _load = fieldwriter.append(output, load)
+    local _low = fieldwriter.append(output, low)
+    local _high = fieldwriter.append(output, high)
+    local _compare = fieldwriter.append(output, 0x6b0a013f)
+
+    return storage.pack(output)
+end
+
+-- CMP [rdi + offset], immediate. An 8-bit displacement is signed.
+local function x64TextAddress(output: {integer}, offset: integer): integer
+    assert(offset >= 0)
+    assert(offset < 4096)
     if offset == 0 then
         output[#output + 1] = 0x3f
     elseif offset < 128 then
@@ -113,7 +129,29 @@ export function x64TextByte(offset: integer, value: integer): string
         output[#output + 1] = 0xbf
         local _ = fieldwriter.append(output, offset)
     end
+
+    return #output
+end
+
+export function x64TextByte(offset: integer, value: integer): string
+    assert(value >= 0)
+    assert(value < 256)
+    local output: {integer} = {}
+    output[#output + 1] = 0x80
+    local _address = x64TextAddress(output, offset)
     output[#output + 1] = value
+
+    return storage.pack(output)
+end
+
+export function x64TextWord(offset: integer, value: integer): string
+    assert(offset <= 4092)
+    assert(value >= 0)
+    assert(value <= 0xffffffff)
+    local output: {integer} = {}
+    output[#output + 1] = 0x81
+    local _address = x64TextAddress(output, offset)
+    local _value = fieldwriter.append(output, value)
 
     return storage.pack(output)
 end
