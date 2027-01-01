@@ -125,10 +125,11 @@ function M.aNumberTheToolCannotFollowKeysAnArrayOneLess()
             "\n"
         )
     )
-    contains(plan.text, "    return t[k - 1] + t[k * 2 - 1] + t[name]", "a numeric key is the same element one less")
+    contains(plan.text, "    return t[k - 1] + t[k * 2 - 1] + t[(name as ", "a numeric key is the same element one less")
+    contains(plan.text, ") - 1]\nend", "and a key held as an any is cast to the position it is")
     contains(plan.text, "    print(i, s:byte(i - 1), s:sub(i - 1, i))", "a counter from 1 is never a position from the end")
     contains(plan.text, "for i = 2, #t do\n    t[i - 1] = t[i - 2]", "a loop from elsewhere keeps its count")
-    testAssert.eq(rules(plan.flagged), "position@4", "a key that is not known to be a number is flagged")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.anIpairsLoopKeepsAnIndexThatOnlyIndexesTheArray()

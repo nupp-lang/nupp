@@ -358,15 +358,27 @@ const ARITHMETIC: {
     [string]: boolean
 } = {["+"] = true, ["-"] = true, ["*"] = true, ["/"] = true, ["//"] = true, ["%"] = true}
 
+--- Whether a value of type `t` is a number only as far as the checker lets
+--- anything be one: an `any`, whose arithmetic edition 2 does not allow.
+local function untyped(t: any): boolean
+    local tag = t ~= nil and types.unwrapOwnership(t).tag or nil
+
+    return tag == "any" or tag == "unknown"
+end
+
 --- The text a key of an array is written as once the array counts from 0:
 --- what `lessOne` writes, and otherwise the key less one, for a number the
 --- tool has no reason to think moved. The key's names hold what they held in
---- edition 1, so one less than it is the same element. Nil for a constant below
---- 1 and for a key that is not known to be a number.
+--- edition 1, so one less than it is the same element. A key held as an `any`
+--- is a position all the same, since it keys an array, and is cast to say so.
+--- Nil for a constant below 1 and for a key that is not known to be a number.
 local function oneBefore(p: any, node: any): string?
     local moved = lessOne(p, node)
     if moved or literal(node) ~= nil or not numeric(node.inferredType) then
         return moved
+    end
+    if untyped(node.inferredType) then
+        return ("(%s as integer) - 1"):format(p.text(node))
     end
     local arithmetic = node.kind == "binop" and node.op ~= nil and ARITHMETIC[node.op.kind as string] == true
     if TIGHT[node.kind as string] or arithmetic then
