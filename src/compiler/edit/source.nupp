@@ -124,7 +124,7 @@ export function requireScalarGraph(d: Declaration): nil
     end
     if d.arrayMask and not leadingArray
         or d.byteSpan
-        or d.recordWidths and not d.boolMask
+        or d.recordWidths and #d.parameters <= 2 and not d.boolMask
         or d.structInputs
         or d.textInput
         or d.textResult
@@ -354,8 +354,23 @@ export function parseModule(text: string): Module
         local seen: {[string]: boolean} = {}
         while c.token.text ~= ")" do
             local param = name(c)
-            if #params == 4 or seen[param.text] then
-                reject(text, param.at, "expected at most four distinct parameters")
+            if seen[param.text] then
+                reject(text, param.at, "expected distinct parameters")
+            end
+            if #params == 5 then
+                reject(text, param.at, "expected at most five parameters")
+            end
+            if #params == 4 then
+                local types = parameterTypes
+                if not types
+                    or not (types[1] or types[2])
+                    or byteSpan
+                    or textInput
+                    or arrayMask ~= 0
+                    or boolMask ~= 0
+                then
+                    reject(text, param.at, "a fifth parameter requires a leading borrowed record")
+                end
             end
             seen[param.text] = true
             params[#params + 1] = param.text

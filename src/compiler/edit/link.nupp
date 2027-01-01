@@ -187,12 +187,17 @@ local function validateBytes(items: {integer}?, name: string): nil
 end
 
 local function extraKey(p: macho.Probe, words: integer): string
-    local z, w = p.z, p.w
-    assert((z ~= nil) == (words >= 3) and (w ~= nil) == (words == 4), "wrong scalar arity for " .. p.name)
+    local z, w, fifth = p.z, p.w, p.fifth
+    assert(
+        (z ~= nil) == (words >= 3) and (w ~= nil) == (words >= 4) and (fifth ~= nil) == (words == 5),
+        "wrong scalar arity for " .. p.name
+    )
     if z == nil then
         return ""
     elseif w == nil then
         return "3" .. binary.wide(z)
+    elseif fifth ~= nil then
+        return "5" .. binary.wide(z) .. binary.wide(w) .. binary.wide(fifth)
     end
 
     return "4" .. binary.wide(z) .. binary.wide(w)
@@ -204,6 +209,7 @@ end
 
 local function scalarKey(p: macho.Probe, entry: session.Entry): string
     local arity, bools = entry.arity or 2, entry.boolMask or 0
+    assert(arity <= 4 and p.fifth == nil, "unexpected fifth argument for " .. p.name)
     local text = p.text
     local span = p.byteSpan
     if entry.byteSpan then
@@ -320,13 +326,15 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
         return ""
     end
     local arity = assert(entry.arity)
-    assert(keys and (arity == 1 or arity == 2) and (widths[1] or widths[2]))
+    assert(keys and arity >= 1 and arity <= 5 and (widths[1] or widths[2]))
+    for position in pairs(widths) do
+        assert(position >= 1 and position <= 2 and position <= arity)
+    end
     assert(
         p.mode == "finish"
         and not p.transfer
         and not p.countFrees
-        and p.z == nil
-        and p.w == nil
+        and (arity <= 2 or bools == 0)
         and p.text == nil
         and p.byteSpan == nil
         and not p.xs
@@ -334,12 +342,12 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
         and not p.textResult
         and (entry.arrayMask or 0) == 0
         and bools >> arity == 0
-        and (arity == 2 or (not p.recordY and p.y == 0)),
+        and (arity >= 2 or (not p.recordY and p.y == 0)),
         "wrong record arguments for " .. p.name
     )
     if p.alias then
         assert(
-            arity == 2 and widths[1] and widths[1] == widths[2] and keys[1] == keys[2] and p.recordX and not p.recordY,
+            arity >= 2 and widths[1] and widths[1] == widths[2] and keys[1] == keys[2] and p.recordX and not p.recordY,
             "incompatible record alias for " .. p.name
         )
     end
@@ -354,7 +362,7 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
         end
     end
     local parts: {string} = {"record", binary.word(bools)}
-    for position = 1, arity do
+    for position = 1, math.min(arity, 2) do
         local width, key = widths[position], keys[position]
         local value = position == 1 and p.x or p.y
         local items, children = p.recordX, p.childrenX
@@ -400,7 +408,7 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
         end
     end
 
-    return table.concat(parts)
+    return table.concat(parts) .. extraKey(p, arity)
 end
 
 local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean)

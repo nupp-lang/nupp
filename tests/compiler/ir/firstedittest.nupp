@@ -10,6 +10,7 @@ import tests.compiler.ir.mixedrecords
 import tests.compiler.ir.recordlinks
 import tests.compiler.ir.recordflags
 import tests.compiler.ir.recordcalls
+import tests.compiler.ir.fiveinputs
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
@@ -1216,6 +1217,7 @@ M.mixedRecordArguments = mixedrecords.adoption
 M.recordReferences = recordlinks.adoption
 M.recordFlags = recordflags.adoption
 M.borrowedRecordCalls = recordcalls.adoption
+M.fiveInputs = fiveinputs.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption

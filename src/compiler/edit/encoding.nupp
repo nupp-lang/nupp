@@ -411,10 +411,16 @@ export function encode(
             saved += 1
         end
     end
-    -- x2/rdx holds the frame. Consume the fourth argument first because
-    -- r9 can also be a home for any of the other three arguments.
+    -- x2/rdx holds the frame. Extra inputs arrive in x3/x4/x5 or
+    -- rcx/r9/r8. The fifth input's home could be r9, so first save
+    -- the fourth in rdi, freed when stackFrame moved input one to rax.
+    local fourthInput = 9
+    if not arm and f.graph.body.arity == 5 then
+        enter ..= moveRegister(false, 9, 7)
+        fourthInput = 7
+    end
     for k = f.graph.body.arity, 3, -1 do
-        local src = arm and k or (k == 4 and 9 or 1)
+        local src = arm and k or (k == 5 and 8 or k == 4 and fourthInput or 1)
         local dst = allocation.home(p, k - 1)
         enter ..= dst < coloring.FIRST and stack(arm, dst, src, false) or moveRegister(arm, src, register(arm, dst))
     end

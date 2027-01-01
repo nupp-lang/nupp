@@ -100,7 +100,9 @@ local function recordFields(
 end
 
 local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.Layout}): nil
-    if #d.parameters > 2
+    local wide = #d.parameters > 2
+    if #d.parameters > 5
+        or wide and (d.boolMask or d.arrayResult or d.structResult)
         or d.arrayMask
         or d.byteSpan
         or d.textInput
@@ -108,12 +110,13 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
         or d.boolResult
         or d.optionalResult
         or d.pairResult
-        or d.body[1].op == "call"
+        or d.body[1] and d.body[1].op == "call"
     then
         tokens.reject(
             d.source,
             d.first,
-            "expected at most two record, boolean, or i64 parameters and a synchronous i64 result"
+            wide and "expected up to two leading records followed by i64 parameters and a synchronous i64 result"
+            or "expected at most two record, boolean, or i64 parameters and a synchronous i64 result"
         )
     end
     local widths: {[integer]: integer} = {}
@@ -131,6 +134,9 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             local at = token.at
             if layout.kind ~= "record" then
                 tokens.reject(d.source, at, "expected a borrowed record or i64 parameter")
+            end
+            if i > 2 then
+                tokens.reject(d.source, at, "borrowed records must use one of the first two parameter slots")
             end
             if layout.words < 1 or layout.words > flow.MAX_FIELDS then
                 tokens.reject(d.source, at, "borrowed record width must be within 1.." .. tostring(flow.MAX_FIELDS))

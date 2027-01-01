@@ -155,7 +155,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
             -- The prologue consumes the extra ABI registers before moves
             -- can reuse them. Only their final homes are live at entry.
-            assert(g.body.arity <= 4)
+            assert(g.body.arity <= 5)
             for v = 2, g.body.arity - 1 do
                 local slot = allocation.home(p, v)
                 assert(valid(p, slot) and state[slot] == nil, "invalid argument home")

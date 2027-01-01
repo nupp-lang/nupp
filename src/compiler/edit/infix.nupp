@@ -400,6 +400,9 @@ export function statement(
         item.op = "call"
         if not tokens.take(c, ")") then
             repeat
+                if #item.arguments == 4 then
+                    tokens.reject(c.source, c.token.at, "expected at most four outgoing call arguments")
+                end
                 item.arguments[#item.arguments + 1] = tokens.name(c)
             until not tokens.take(c, ",")
             tokens.expect(c, ")")

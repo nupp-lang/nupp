@@ -320,7 +320,7 @@ end
 -- reaches entry unsatisfied witnesses a path bypassing its definition.
 export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
-    assert(b.framed and b.arity >= 0 and b.arity <= 4 and #g.parameters[1] == b.arity)
+    assert(b.framed and b.arity >= 0 and b.arity <= 5 and #g.parameters[1] == b.arity)
     assert(b.arity > 0 or g.arrayResult and not g.waits)
     local boolMask = g.boolMask or 0
     assert(boolMask >> b.arity == 0, "boolean mask exceeds parameter count")
@@ -340,7 +340,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         )
     end
     if b.arity > 2 then
-        assert(not g.waits and not g.span and not g.recordWidths)
+        assert(not g.waits and not g.span)
+        if g.recordWidths then
+            assert(next(g.recordWidths) and boolMask == 0)
+            assert(not g.arrayResult and not g.pairResult and not g.boolResult)
+        else
+            assert(b.arity <= 4)
+        end
         assert(g.byteSpan or not g.optionalResult)
         if g.arrays and not g.byteSpan then
             assert(
@@ -414,7 +420,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     end
     for arg, width in pairs(widths) do
         assert(scalars[arg] ~= nil and boolMask & (1 << (arg - 1)) == 0, "missing or conflicting record field types")
-        assert(arg >= 1 and arg <= b.arity and width > 0 and width <= flow.MAX_FIELDS)
+        assert(arg >= 1 and arg <= b.arity and arg <= 2 and width > 0 and width <= flow.MAX_FIELDS)
         assert(not g.waits and not g.byteSpan and not g.span and next(paramsByOwner) == nil)
     end
     if g.byteSpan then

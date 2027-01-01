@@ -25,6 +25,7 @@ export type Probe = {
     y: integer,
     z: integer?,
     w: integer?,
+    fifth: integer?,
     text: string?,
     byteSpan: string?,
     textResult: boolean?,
@@ -398,8 +399,6 @@ local function entry(
                 probe.mode == "finish"
                 and not probe.transfer
                 and not probe.countFrees
-                and probe.z == nil
-                and probe.w == nil
                 and probe.text == nil
                 and probe.byteSpan == nil
                 and not probe.xs
@@ -456,9 +455,15 @@ local function entry(
             end
             buffers[#buffers + 1] = payload
         end
+        assert(
+            probe.fifth == nil or (probe.w ~= nil and (probe.recordX or probe.recordY)),
+            "expected a five-argument record probe"
+        )
         assert(probe.w == nil or probe.z ~= nil or buffered, "the fourth argument requires a third")
         assert(
             probe.z == nil
+            or probe.recordX
+            or probe.recordY
             or wideArray(probe)
             or (
                 (not probe.mode or probe.mode == "finish")
@@ -466,8 +471,6 @@ local function entry(
                 and not probe.xs
                 and not probe.ys
                 and not probe.alias
-                and not probe.recordX
-                and not probe.recordY
             ),
             "extra arguments require a synchronous scalar entry"
         )
@@ -614,6 +617,10 @@ local function entry(
         if w ~= nil then
             local reg = probe.mode and (arm and 4 or 9) or native.parameterRegister(target, 4)
             code ..= native.load(target, reg, w)
+        end
+        local fifth = probe.fifth
+        if fifth ~= nil then
+            code ..= native.load(target, arm and 5 or 8, fifth)
         end
         local dest = assert(slots[probe.name])
         code ..= native.jump(target, dest - #code, true)

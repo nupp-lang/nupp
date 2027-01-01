@@ -44,12 +44,18 @@ local function interpret(
     z: integer?,
     w: integer?,
     children: {[integer]: {[integer]: {integer}}}?,
-    published: {{integer}}?
+    published: {{integer}}?,
+    fifth: integer?
 ): (integer, integer, boolean, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
     local mixed = hasSpanDestination(g)
-    assert((z ~= nil) == (b.arity >= 3 and not mixed) and (w ~= nil) == (b.arity == 4), "wrong scalar arity")
+    assert(
+        (z ~= nil) == (b.arity >= 3 and not mixed)
+        and (w ~= nil) == (b.arity >= 4)
+        and (fifth ~= nil) == (b.arity == 5),
+        "wrong scalar arity"
+    )
     if b.arity > 2 and not g.byteSpan and g.arrayParams then
         assert(arguments and #arguments == 1, "expected one leading Array<i64> argument")
     end
@@ -61,6 +67,9 @@ local function interpret(
     end
     if w ~= nil then
         values[4] = w
+    end
+    if fifth ~= nil then
+        values[5] = fifth
     end
     if g.boolMask then
         for arg = 1, b.arity do
@@ -473,10 +482,11 @@ export function evaluate(
     helpers: {[string]: Graph}?,
     z: integer?,
     w: integer?,
-    children: {[integer]: {[integer]: {integer}}}?
+    children: {[integer]: {[integer]: {integer}}}?,
+    fifth: integer?
 ): (integer, integer)
     assert(not g.arrayResult and not g.optionalResult and not g.pairResult)
-    local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w, children)
+    local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w, children, nil, fifth)
     return value, site
 end
 
