@@ -1417,17 +1417,17 @@ local record WriteLease is BufferWriteLease
 end
 
 function WriteLease.span(exclusive self): span.Writable<uint8> borrows (self)
-    return foreignWrite(self, self.pointer, self.count)
+    return foreignWrite(self, self._pointer, self._count)
 end
 
 function WriteLease.commit(takes self, written: integer): nil
     local used = bounds.count(written, "bytes.Buffer committed byte count", 2)
-    if used > self.count then
+    if used > self._count then
         error("nupp: bytes.Buffer committed byte count exceeds its lease", 2)
     end
-    local ok, why = pcall(bufferstate.commitwrite, self.state, self.token, self.pointer, self.offset, used)
+    local ok, why = pcall(bufferstate.commitwrite, self._state, self._token, self._pointer, self._offset, used)
     if not ok then
-        bufferstate.dropwrite(self.state, self.token)
+        bufferstate.dropwrite(self._state, self._token)
         error(why, 0)
     end
     local _raw = @unsafe own.release(self)
@@ -1440,12 +1440,12 @@ local function allocateWriteLease(
 ): affine(WriteLease, destroyLease) borrows (buffer)
     local state = (buffer as any)._state
     return WriteLease(
-        anchor = buffer,
-        state = state,
-        pointer = bufferstate.data(state),
-        token = 0,
-        offset = offset,
-        count = count
+        _anchor = buffer,
+        _state = state,
+        _pointer = bufferstate.data(state),
+        _token = 0,
+        _offset = offset,
+        _count = count
     )
 end
 
@@ -1462,9 +1462,9 @@ newWriteLease = function(
         -- admitted yet, so either barrier may fail safely. Admission validates
         -- this preparation's generation and is the last call before return.
         @unsafe do
-            lease.pointer = data
+            lease._pointer = data
         end
-        lease.token = token
+        lease._token = token
         bufferstate.admitwrite(state, token, data)
     end
 
@@ -1852,7 +1852,7 @@ end
 function WriteLease.drop(takes self): nil
     @nosuspend do
         local raw = @unsafe own.release(self)
-        bufferstate.dropwrite(raw.state, raw.token)
+        bufferstate.dropwrite(raw._state, raw._token)
     end
 end
 
@@ -1915,7 +1915,7 @@ end
 
 newWriterOver = function(borrows buffer: Buffer): affine(Writer) borrows (buffer)
     return BufferWriter(
-        anchor = buffer,
+        _anchor = buffer,
         _buffer = buffer,
         _at = bufferstate.length((buffer as any)._state),
         _closed = false

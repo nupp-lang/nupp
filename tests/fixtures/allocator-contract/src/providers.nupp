@@ -63,16 +63,16 @@ local record CountedBlock is allocator.Block
 end
 
 function CountedBlock.read(borrows self): span.Span<uint8> borrows (self)
-    return self.data:read()
+    return self._data:read()
 end
 
 function CountedBlock.write(exclusive self): span.Writable<uint8> borrows (self)
-    return self.data:write()
+    return self._data:write()
 end
 
 function CountedBlock.close(takes self): nil
-    self.counters.closed = self.counters.closed + 1
-    destroyStorage(self.data)
+    self._counters.closed = self._counters.closed + 1
+    destroyStorage(self._data)
 end
 
 local record CountingAllocator is allocator.Allocator
@@ -81,22 +81,22 @@ end
 
 function CountingAllocator.allocate(self, count: integer, alignment: integer): allocator.Block
     @nosuspend do
-        if self.counters.fail then
+        if self._counters.fail then
             error("test backing exhausted")
         end
         if alignment ~= 1 then
             error("the test backing provides byte alignment")
         end
         local data = allocateStorage(count)
-        self.counters.allocated = self.counters.allocated + 1
-        local size = self.counters.short and (count - 1) as integer or count
+        self._counters.allocated = self._counters.allocated + 1
+        local size = self._counters.short and (count - 1) as integer or count
 
-        return CountedBlock(size = size, alignment = alignment, data = data, counters = self.counters)
+        return CountedBlock(size = size, alignment = alignment, _data = data, _counters = self._counters)
     end
 end
 
 local counts: Counters = {allocated = 0, closed = 0, fail = false, short = false}
-local backing = CountingAllocator(counters = counts)
+local backing = CountingAllocator(_counters = counts)
 local limited = allocator.limit(backing, 32)
 exercise(limited, 1)
 assert(counts.allocated == 2 and counts.closed == 2)
@@ -149,7 +149,7 @@ aligned:reset()
 aligned:close()
 
 local lifetimeCounts: Counters = {allocated = 0, closed = 0, fail = false, short = false}
-local lifetimeBacking = CountingAllocator(counters = lifetimeCounts)
+local lifetimeBacking = CountingAllocator(_counters = lifetimeCounts)
 local reusable = allocator.arena(pageSize = 8, allocator = lifetimeBacking)
 do
     local first = reusable:allocate(6, 1)

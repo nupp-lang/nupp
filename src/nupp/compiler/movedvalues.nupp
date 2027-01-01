@@ -130,7 +130,7 @@ local function disturbs(stat: any, place: string): boolean
 end
 
 export function of(root: any): Moves
-    local moves = Moves(at = {})
+    local moves = Moves(_at = {})
 
     local function walk(node: any): nil
         if cst.isToken(node) then
@@ -140,11 +140,11 @@ export function of(root: any): Moves
             for index, stat in ipairs(node.stats) do
                 local standing = Standing(stats = node.stats, index = index)
                 if stat.kind == "assignStmt" and #stat.targets == 1 then
-                    moves.at[stat.targets[1]] = standing
+                    moves._at[stat.targets[1]] = standing
                 elseif stat.kind == "localStmt" and #stat.names == 1 and #(stat.exprs or {}) == 1 then
                     local value = bare(stat.exprs[1])
                     if value ~= nil and heapfacts.libraryOf(value) == "table.remove" then
-                        moves.at[value] = standing
+                        moves._at[value] = standing
                     end
                 end
             end
@@ -162,7 +162,7 @@ end
 --- Whether what `at` lets go of has moved: `at` is an index expression that nil is
 --- stored to, or a call that takes an element out of a list.
 export function moved(moves: Moves, at: any): boolean
-    local standing = moves.at[at]
+    local standing = moves._at[at]
     if standing == nil then
         return false
     end

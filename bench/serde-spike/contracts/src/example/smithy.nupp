@@ -12,7 +12,7 @@ export record Shape
 end
 
 function Shape.member(self, name: string): Member?
-    for _, member in ipairs(self.members) do
+    for _, member in ipairs(self._members) do
         if member.name == name then
             return member
         end
@@ -22,11 +22,11 @@ function Shape.member(self, name: string): Member?
 end
 
 function Shape.size(self): integer
-    return #self.members
+    return #self._members
 end
 
 function Shape.at(self, index: integer): Member
-    return (assert(self.members[index], "shape member index out of range"))
+    return (assert(self._members[index], "shape member index out of range"))
 end
 
 export record Member is serde.Member
@@ -47,7 +47,7 @@ export record Model
 end
 
 function Model.shape(self, id: string): Shape
-    return (assert(self.shapes[id], "unknown Smithy shape: " .. id))
+    return (assert(self._shapes[id], "unknown Smithy shape: " .. id))
 end
 
 local function traits(node: serde.document.Document): serde.document.Document
@@ -112,11 +112,11 @@ export function load(ast: serde.document.Document): Model
     -- references preserve this model's identities.
     local function add(container: Shape, name: string, value: serde.document.Document): nil
         local target = assert(value:get("target"), "missing member target"):string()
-        container.members[
-            #container.members + 1
+        container._members[
+            #container._members + 1
         ] = Member(
             name = name,
-            index = #container.members + 1,
+            index = #container._members + 1,
             container = container,
             target = assert(shapes[target], "unknown member target: " .. target),
             traits = traits(value)
@@ -144,7 +144,7 @@ export function load(ast: serde.document.Document): Model
         end
     end
 
-    return Model(shapes = shapes)
+    return Model(_shapes = shapes)
 end
 
 export function parse(source: string): Model

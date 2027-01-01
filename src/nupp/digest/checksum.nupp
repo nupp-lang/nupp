@@ -26,7 +26,7 @@ end
 --- Creates independent owned state for this algorithm.
 --- @return the unfinished incremental context
 function ChecksumFormat.create(self): Checksum
-    return makeContext(self.implementation, self.name, self.width)
+    return makeContext(self._implementation, self.name, self.width)
 end
 
 --- Computes a complete value and closes its context.
@@ -50,11 +50,11 @@ local record Context is Checksum
 end
 
 function Context.algorithm(self): string
-    return self.name
+    return self._name
 end
 
 function Context.width(self): integer
-    return self.bits
+    return self._bits
 end
 
 function Context.write(exclusive self, bytes: string): (boolean, string?)
@@ -62,13 +62,13 @@ function Context.write(exclusive self, bytes: string): (boolean, string?)
         error("nupp: Checksum:write bytes must be a string", 2)
     end
     local view = span.fromstring(bytes)
-    self.state:update(view)
+    self._state:update(view)
 
     return true, nil
 end
 
 function Context.writespan(exclusive self, borrows bytes: Span<uint8>): (integer?, string?)
-    self.state:update(bytes)
+    self._state:update(bytes)
 
     return #bytes, nil
 end
@@ -78,15 +78,15 @@ function Context.flush(self): (boolean, string?)
 end
 
 function Context.value(self): uint64
-    return self.state:value()
+    return self._state:value()
 end
 
 function Context.close(takes self): nil
-    self.state:close()
+    self._state:close()
 end
 
 makeContext = function(implementation: checksumprovider.Algorithm, name: string, width: integer): contracts.Checksum
-    return Context(state = implementation:create(), name = name, bits = width)
+    return Context(_state = implementation:create(), _name = name, _bits = width)
 end
 
 local EXPECTED: {[string]: integer} = {adler32 = 32, crc32 = 32, crc32c = 32, ["crc64-ecma"] = 64, crc64nvme = 64}
@@ -123,7 +123,7 @@ local function initialize(providerName: string): nil
     local selected = require(providerName) as checksumprovider.Provider
     validate(selected)
     for name, implementation in pairs(selected.algorithms) do
-        available[name] = ChecksumFormat(name = name, width = implementation.width, implementation = implementation)
+        available[name] = ChecksumFormat(name = name, width = implementation.width, _implementation = implementation)
     end
     for name in pairs(available) do
         names[#names + 1] = name

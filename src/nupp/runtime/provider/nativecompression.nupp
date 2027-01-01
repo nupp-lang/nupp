@@ -92,7 +92,7 @@ local record Encoder is contracts.Encoder
 end
 
 function Encoder.close(takes self): nil
-    self.state:close()
+    self._state:close()
 end
 
 function Encoder.write(
@@ -108,7 +108,7 @@ function Encoder.flush(exclusive self, exclusive output: span.ByteWriteSpan): (i
     if delivered > 0 or pending then
         return delivered, pending and contracts.needoutput or contracts.needinput
     end
-    if self.ended then
+    if self._ended then
         return 0, contracts.finished
     end
     if #output >= FLUSH_ROOM then
@@ -123,7 +123,7 @@ function Encoder.flush(exclusive self, exclusive output: span.ByteWriteSpan): (i
     while true do
         const empty = EMPTY
         local room = span.writecarray(buffer, FLUSH_ROOM)
-        local _, made, _, status = advance(self.state, span.fromstring(empty), 1, room, 1, compressioncodec.syncflush)
+        local _, made, _, status = advance(self._state, span.fromstring(empty), 1, room, 1, compressioncodec.syncflush)
         own.drop(room)
         if status ~= 0 then
             return nil, nil, problem("compression flush failed", status)
@@ -133,7 +133,7 @@ function Encoder.flush(exclusive self, exclusive output: span.ByteWriteSpan): (i
             break
         end
     end
-    self.staged, self.delivered = table.concat(parts), 0
+    self._staged, self._delivered = table.concat(parts), 0
     delivered, pending = self:deliver(output)
 
     return delivered, pending and contracts.needoutput or contracts.needinput
@@ -146,16 +146,16 @@ function Encoder.finish(exclusive self, exclusive output: span.ByteWriteSpan): (
 end
 
 function Encoder.deliver(exclusive self: Encoder, exclusive output: span.ByteWriteSpan): (integer, boolean)
-    local remaining = #self.staged - self.delivered
+    local remaining = #self._staged - self._delivered
     if remaining == 0 then
         return 0, false
     end
     local count = math.min(remaining, #output)
-    const staged = self.staged
-    output:copyfrom(1, span.fromstring(staged), self.delivered + 1, count)
-    self.delivered = self.delivered + count
-    if self.delivered == #self.staged then
-        self.staged, self.delivered = "", 0
+    const staged = self._staged
+    output:copyfrom(1, span.fromstring(staged), self._delivered + 1, count)
+    self._delivered = self._delivered + count
+    if self._delivered == #self._staged then
+        self._staged, self._delivered = "", 0
         return count, false
     end
 
@@ -172,18 +172,18 @@ function Encoder.run(
     if pending then
         return 0, written, contracts.needoutput
     end
-    if self.ended then
+    if self._ended then
         return 0, written, contracts.finished
     end
     local consumed: integer = 0
     while written < #output do
-        local took, made, progress, status = advance(self.state, input, consumed + 1, output, written + 1, flush)
+        local took, made, progress, status = advance(self._state, input, consumed + 1, output, written + 1, flush)
         if status ~= 0 then
             return nil, nil, nil, problem("compression encode failed", status)
         end
         consumed, written = consumed + took, written + made
         if progress == compressioncodec.finished then
-            self.ended = true
+            self._ended = true
             return consumed, written, contracts.finished
         end
         -- A step that left output room over has taken all it was given; only
@@ -214,7 +214,7 @@ local record Decoder is contracts.Decoder
 end
 
 function Decoder.close(takes self): nil
-    self.state:close()
+    self._state:close()
 end
 
 function Decoder.read(
@@ -222,22 +222,22 @@ function Decoder.read(
     borrows input: span.Span<uint8>,
     exclusive output: span.ByteWriteSpan
 ): (integer?, integer?, integer?, string?)
-    if self.ended then
+    if self._ended then
         return 0, 0, contracts.finished
     end
     local consumed: integer = 0
     local written: integer = 0
     while consumed < #input and written < #output do
-        if self.memberEnded then
-            if not self.concatenated then
-                self.ended = true
+        if self._memberEnded then
+            if not self._concatenated then
+                self._ended = true
                 break
             end
-            self.state:reset()
-            self.memberEnded = false
+            self._state:reset()
+            self._memberEnded = false
         end
         local took, made, progress, status = advance(
-            self.state,
+            self._state,
             input,
             consumed + 1,
             output,
@@ -249,16 +249,16 @@ function Decoder.read(
         end
         consumed, written = consumed + took, written + made
         if progress == compressioncodec.finished then
-            self.memberEnded, self.completedMember = true, true
-            if not self.concatenated then
-                self.ended = true
+            self._memberEnded, self._completedMember = true, true
+            if not self._concatenated then
+                self._ended = true
                 break
             end
         elseif took == 0 and made == 0 then
             break
         end
     end
-    if self.ended then
+    if self._ended then
         return consumed, written, contracts.finished
     elseif written == #output and #output > 0 then
         return consumed, written, contracts.needoutput
@@ -268,13 +268,13 @@ function Decoder.read(
 end
 
 function Decoder.finishinput(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
-    if self.ended or self.memberEnded then
-        self.ended = true
+    if self._ended or self._memberEnded then
+        self._ended = true
         return 0, contracts.finished
     end
     const empty = EMPTY
     local _, written, progress, status = advance(
-        self.state,
+        self._state,
         span.fromstring(empty),
         1,
         output,
@@ -285,9 +285,9 @@ function Decoder.finishinput(exclusive self, exclusive output: span.ByteWriteSpa
         return nil, nil, problem("compression decode failed", status)
     end
     if progress == compressioncodec.finished then
-        self.ended = true
+        self._ended = true
         return written, contracts.finished
-    elseif self.completedMember and written == 0 then
+    elseif self._completedMember and written == 0 then
         -- Bytes after a complete member began another that never
         -- finished. That is trailing data, not a truncated stream.
         return nil, nil, "compression decode failed: compressed stream has trailing bytes that are not a complete member"
@@ -308,13 +308,13 @@ function Format.createencoder(self, options: contracts.FormatOptions?): contract
         error("nupp: compression level must be between zero and nine", 2)
     end
 
-    return Encoder(state = compressioncodec.create(self.name, true, math.i32.wrap(level)))
+    return Encoder(_state = compressioncodec.create(self.name, true, math.i32.wrap(level)))
 end
 
 function Format.createdecoder(self, options: contracts.FormatOptions?): contracts.Decoder
     local concatenated = self.name == "gzip" and (options == nil or options.concatenatedmembers ~= false)
 
-    return Decoder(state = compressioncodec.create(self.name, false, 0), concatenated = concatenated)
+    return Decoder(_state = compressioncodec.create(self.name, false, 0), _concatenated = concatenated)
 end
 
 local formats: {[string]: contracts.Format} = {zstd = zstd.format}

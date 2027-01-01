@@ -49,7 +49,7 @@ end
 function Histogram.constructor(self)
     self.total = 0
     self.largest = 0
-    self.counts = {}
+    self._counts = {}
 end
 
 --- Counts `value`, `times` times.
@@ -61,7 +61,7 @@ function Histogram.record(self, value: integer, times: integer?): nil
     end
     local repeats = times or 1
     local bucket = lowest(value)
-    self.counts[bucket] = (self.counts[bucket] or 0) + repeats
+    self._counts[bucket] = (self._counts[bucket] or 0) + repeats
     self.total = self.total + repeats
     if value > self.largest then
         self.largest = value
@@ -84,8 +84,8 @@ end
 
 --- Adds every count of `other` to this histogram.
 function Histogram.merge(self, other: Histogram): nil
-    for bucket, count in pairs(other.counts) do
-        self.counts[bucket] = (self.counts[bucket] or 0) + count
+    for bucket, count in pairs(other._counts) do
+        self._counts[bucket] = (self._counts[bucket] or 0) + count
     end
     self.total = self.total + other.total
     if other.largest > self.largest then
@@ -103,13 +103,13 @@ function Histogram.percentile(self, fraction: number): integer
     end
     local wanted = math.max(math.ceil(fraction * self.total), 1)
     local buckets: {integer} = {}
-    for bucket in pairs(self.counts) do
+    for bucket in pairs(self._counts) do
         buckets[#buckets + 1] = bucket
     end
     table.sort(buckets)
     local seen = 0
     for _, bucket in ipairs(buckets) do
-        seen = seen + (self.counts[bucket] or 0)
+        seen = seen + (self._counts[bucket] or 0)
         if seen >= wanted then
             return math.min(bucket + width(bucket) - 1, self.largest)
         end

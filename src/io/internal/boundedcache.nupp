@@ -16,60 +16,60 @@ export record Cache<T is own.Copyable>
 end
 
 function Cache.get(exclusive self, key: string): T?
-    local found = self.entries[key]
+    local found = self._entries[key]
     if found == nil then
         return nil
     end
-    if found ~= self.newest then
+    if found ~= self._newest then
         local older, newer = found.older, found.newer
         if older ~= nil then
             older.newer = newer
         else
-            self.oldest = newer
+            self._oldest = newer
         end
         if newer ~= nil then
             newer.older = older
         end
-        found.older = self.newest
+        found.older = self._newest
         found.newer = nil
-        if newest = self.newest then
+        if newest = self._newest then
             newest.newer = found
         end
-        self.newest = found
+        self._newest = found
     end
 
     return found.value
 end
 
 function Cache.put(exclusive self, key: string, value: T): nil
-    local found = self.entries[key]
+    local found = self._entries[key]
     if found ~= nil then
         found.value = value
         self:get(key)
         return
     end
-    local entry = Entry(key = key, value = value, older = self.newest, newer = nil)
-    if newest = self.newest then
+    local entry = Entry(key = key, value = value, older = self._newest, newer = nil)
+    if newest = self._newest then
         newest.newer = entry
     else
-        self.oldest = entry
+        self._oldest = entry
     end
-    self.newest = entry
-    self.entries[key] = entry
-    self.size = self.size + 1
-    if self.size > self.capacity then
-        local evicted = self.oldest as Entry<T>
-        self.oldest = evicted.newer
-        if oldest = self.oldest then
+    self._newest = entry
+    self._entries[key] = entry
+    self._size = self._size + 1
+    if self._size > self._capacity then
+        local evicted = self._oldest as Entry<T>
+        self._oldest = evicted.newer
+        if oldest = self._oldest then
             oldest.older = nil
         else
-            self.newest = nil
+            self._newest = nil
         end
-        self.entries[evicted.key] = nil
-        self.size = self.size - 1
+        self._entries[evicted.key] = nil
+        self._size = self._size - 1
     end
 end
 
 export function create<T is own.Copyable>(capacity: integer): Cache<T>
-    return Cache(capacity = capacity, entries = {}, size = 0, newest = nil, oldest = nil)
+    return Cache(_capacity = capacity, _entries = {}, _size = 0, _newest = nil, _oldest = nil)
 end

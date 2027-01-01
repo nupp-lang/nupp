@@ -80,7 +80,7 @@ end
 --- @raises string when an import is missing or has another type, or when this unit
 ---     came from a save and the program has not compiled its source
 function Unit.run(self, imports: I): T
-    local start = starter(self.key, imports)
+    local start = starter(self._key, imports)
 
     return start(imports) as T
 end
@@ -126,7 +126,7 @@ local function compiled<T, I>(
     local made: any = carried.compile({
         text = source,
         name = name,
-        imports = interfaces and interfaces.contract,
+        imports = interfaces and interfaces._contract,
         result = contract
     })
     if made.chunk == nil then
@@ -138,7 +138,7 @@ local function compiled<T, I>(
         installed[key] = {start = luaload.unitStarter(made.chunk, name, made.builtins), refuse = made.refuse}
     end
 
-    return Unit<T, I>(diagnostics = diagnosticsMod.list(made.diagnostics, texts), key = key), nil
+    return Unit<T, I>(diagnostics = diagnosticsMod.list(made.diagnostics, texts), _key = key), nil
 end
 
 --- Names the types of a unit's imports.
@@ -152,7 +152,7 @@ export function imports<I>(contract: string?): Interfaces<I>
         error("compiler.imports must be called with a written type", 2)
     end
 
-    return Interfaces<I>(contract = contract)
+    return Interfaces<I>(_contract = contract)
 end
 
 --- Compiles source text.

@@ -127,7 +127,7 @@ export function _layout(raw: table): Layout
             ordinal = ordinal,
             elementsize = source.size as integer,
             alignment = fieldAlignment,
-            pointerType = source.pointerType
+            _pointerType = source.pointerType
         )
         fields[ordinal] = field
         fingerprint[

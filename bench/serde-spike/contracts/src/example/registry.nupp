@@ -43,16 +43,16 @@ export record Registry
 end
 
 function Registry.register<T is own.Copyable>(self, identity: string, binding: serde.Binding<T>): nil
-    assert(identity ~= "" and self.entries[identity] == nil, "duplicate or empty type identity")
-    self.entries[identity] = Bound<T>(id = identity, binding = binding)
+    assert(identity ~= "" and self._entries[identity] == nil, "duplicate or empty type identity")
+    self._entries[identity] = Bound<T>(id = identity, binding = binding)
 end
 
 function Registry.contains(self, identity: string): boolean
-    return self.entries[identity] ~= nil
+    return self._entries[identity] ~= nil
 end
 
 function Registry.reconstruct(self, identity: string, value: document.Document): Value
-    return assert(self.entries[identity], "unknown type discriminator: " .. identity):read(value)
+    return assert(self._entries[identity], "unknown type discriminator: " .. identity):read(value)
 end
 
 local record Project is Consumer<document.Document>

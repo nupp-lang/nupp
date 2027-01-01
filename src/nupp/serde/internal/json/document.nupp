@@ -34,19 +34,19 @@ export record Contents is value.DocumentReader
 end
 
 function Contents.live(self): nil
-    if self.expired then
+    if self._expired then
         error("document reader scope has expired", 2)
     end
 end
 
 function Contents.context(self): value.Context?
     self:live()
-    return self.sourceContext
+    return self._sourceContext
 end
 
 function Contents.kind(self): value.Kind
     self:live()
-    local token = self.cursor:peek()
+    local token = self._cursor:peek()
     if token == "object" then
         return "structure"
     elseif token == "array" then
@@ -62,22 +62,22 @@ end
 
 function Contents.readnull(exclusive self): nil
     self:live()
-    self.cursor:readNull()
+    self._cursor:readNull()
 end
 
 function Contents.readbool(exclusive self): boolean
     self:live()
-    return self.cursor:readBoolean()
+    return self._cursor:readBoolean()
 end
 
 function Contents.readnumbertoken(exclusive self): string
     self:live()
-    return self.cursor:readNumber()
+    return self._cursor:readNumber()
 end
 
 function Contents.readstring(exclusive self): string
     self:live()
-    return self.cursor:readString()
+    return self._cursor:readString()
 end
 
 function Contents.readbytes(exclusive self): string
@@ -126,42 +126,42 @@ end
 
 function Contents.readlist<S>(exclusive self, exclusive state: S, consume: value.DocumentElement<S>): nil
     self:live()
-    self.cursor:start("array")
+    self._cursor:start("array")
     local index: integer = 0
-    while self.cursor:nextElement() do
+    while self._cursor:nextElement() do
         index += 1
-        local mark = self.cursor:mark()
-        local child = Contents(cursor = self.cursor, sourceContext = self.sourceContext, expired = false)
+        local mark = self._cursor:mark()
+        local child = Contents(_cursor = self._cursor, _sourceContext = self._sourceContext, _expired = false)
         local ok, problem = pcall(consume.apply, consume, state, index, child)
-        child.expired = true
+        child._expired = true
         if not ok then
             error(problem, 0)
         end
-        self.cursor:consumed(mark)
+        self._cursor:consumed(mark)
     end
 end
 
 function Contents.readstruct<S>(exclusive self, exclusive state: S, consume: value.DocumentMember<S>): nil
     self:live()
-    self.cursor:start("object")
+    self._cursor:start("object")
     while true do
-        local key = self.cursor:nextKey()
+        local key = self._cursor:nextKey()
         if key == nil then
             break
         end
-        local mark = self.cursor:mark()
-        local child = Contents(cursor = self.cursor, sourceContext = self.sourceContext, expired = false)
+        local mark = self._cursor:mark()
+        local child = Contents(_cursor = self._cursor, _sourceContext = self._sourceContext, _expired = false)
         local ok, problem = pcall(consume.apply, consume, state, key, child)
-        child.expired = true
+        child._expired = true
         if not ok then
             error(problem, 0)
         end
-        self.cursor:consumed(mark)
+        self._cursor:consumed(mark)
     end
 end
 
 function Contents.expire(self): nil
-    self.expired = true
+    self._expired = true
 end
 
 export record Unknown is value.UnknownReader
@@ -172,30 +172,30 @@ export record Unknown is value.UnknownReader
 end
 
 function Unknown.live(self): nil
-    if self.expired then
+    if self._expired then
         error("unknown reader scope has expired", 2)
     end
-    if self.used then
+    if self._used then
         error("unknown value has already been consumed", 2)
     end
-    self.used = true
+    self._used = true
 end
 
 function Unknown.skipvalue(exclusive self): nil
     self:live()
-    self.cursor:skipValue()
+    self._cursor:skipValue()
 end
 
 function Unknown.capturevalue<D>(exclusive self, adapter: value.DocumentAdapter<D>): D
     self:live()
-    local mark = self.cursor:mark()
-    local child = Contents(cursor = self.cursor, sourceContext = self.sourceContext, expired = false)
+    local mark = self._cursor:mark()
+    local child = Contents(_cursor = self._cursor, _sourceContext = self._sourceContext, _expired = false)
     local ok, result = pcall(adapter.readcontents, adapter, child)
     child:expire()
     if not ok then
         error(result, 0)
     end
-    local complete, problem = pcall(self.cursor.consumed, self.cursor, mark)
+    local complete, problem = pcall(self._cursor.consumed, self._cursor, mark)
     if not complete then
         error(publication.discardfailed(adapter, result as D, problem), 0)
     end
@@ -204,13 +204,13 @@ function Unknown.capturevalue<D>(exclusive self, adapter: value.DocumentAdapter<
 end
 
 function Unknown.expire(self): nil
-    self.expired = true
+    self._expired = true
 end
 
 export function contents(cursor: syntax.Cursor, context: value.Context?): Contents
-    return Contents(cursor = cursor, sourceContext = context, expired = false)
+    return Contents(_cursor = cursor, _sourceContext = context, _expired = false)
 end
 
 export function unknown(cursor: syntax.Cursor, context: value.Context?): Unknown
-    return Unknown(cursor = cursor, sourceContext = context, expired = false, used = false)
+    return Unknown(_cursor = cursor, _sourceContext = context, _expired = false, _used = false)
 end

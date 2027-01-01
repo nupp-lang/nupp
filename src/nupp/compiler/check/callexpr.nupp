@@ -2234,8 +2234,8 @@ export function install(c: Checker): ExprHandlers
             return first
         end
         local mt, fieldDef, fieldDefs = c.fieldType(ot, member.text)
-        if mt and privatenames.refuse(c, ot, member.text, fieldDef, member, node) then
-            node.privateMemberRefused = true
+        if mt then
+            privatenames.refuse(c, ot, member.text, fieldDef, member, node)
         end
         if mt and syntaxfields.MethodCall.safeMethod(c.view, node) then
             mt = withoutNil(mt)

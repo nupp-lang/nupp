@@ -79,15 +79,15 @@ end
 
 --- Renders the application's top-level help.
 function Application.help(self): string
-    local children = self:children(self.root.subject)
-    if not self.root.group then
-        return self:rendercommandhelp(self.root, {})
+    local children = self:children(self._root.subject)
+    if not self._root.group then
+        return self:rendercommandhelp(self._root, {})
     end
-    local out = {self.root.documentation ~= "" and self.root.documentation or self.options.name or self.root.name, ""}
+    local out = {self._root.documentation ~= "" and self._root.documentation or self._options.name or self._root.name, ""}
     out[#out + 1] = "Usage:"
     out[#out + 1] = self:indent() .. self:programname() .. " <command> [options]"
     out[#out + 1] = self:indent() .. self:programname() .. " help [command ...]"
-    if self.options.version ~= nil then
+    if self._options.version ~= nil then
         out[#out + 1] = self:indent() .. self:programname() .. " --version"
     end
     out[#out + 1] = ""
@@ -101,7 +101,7 @@ end
 
 --- Renders help for a command path, or returns nil when it is unknown.
 function Application.commandhelp(self, path: {string}): string?
-    local command = self.root
+    local command = self._root
     local resolved: {string} = {}
     for _, word in ipairs(path) do
         local child = self:child(command.subject, word)
@@ -170,7 +170,7 @@ end
 --- should complete itself.
 function Application.complete(self, request: any): ({any}, string?)
     local argv = request.argv
-    local command = self.root
+    local command = self._root
     local path: {string} = {}
     local index: integer = 1
     while index < request.wordindex do
@@ -284,13 +284,13 @@ end
 
 --- Handles framework options, renders failures, and invokes a typed command.
 function Application.main(self, argv: {string}): integer
-    if argv[1] == "-h" or argv[1] == "--help" or (#argv == 0 and self.root.group) then
+    if argv[1] == "-h" or argv[1] == "--help" or (#argv == 0 and self._root.group) then
         local output = self:stdout()
         output:write(self:styled(self:help(), output))
         return 0
-    elseif argv[1] == "--version" and self.options.version ~= nil then
+    elseif argv[1] == "--version" and self._options.version ~= nil then
         local output = self:stdout()
-        output:write(self.options.version .. "\n")
+        output:write(self._options.version .. "\n")
         return 0
     elseif argv[1] == "help" then
         local path: {string} = {}
@@ -349,28 +349,28 @@ end
 
 --- @internal
 function Application.programname(self): string
-    return self.options.name or self.root.name
+    return self._options.name or self._root.name
 end
 
 --- @internal
 function Application.stdout(self): io.File
-    return self.options.stdout or io.stdout
+    return self._options.stdout or io.stdout
 end
 
 --- @internal
 function Application.stderr(self): io.File
-    return self.options.stderr or io.stderr
+    return self._options.stderr or io.stderr
 end
 
 --- @internal
 function Application.indent(self): string
-    return self.options.indent or "  "
+    return self._options.indent or "  "
 end
 
 --- @internal
 function Application.children(self, subject: any): {Descriptor}
     local out: {Descriptor} = {}
-    for _, command in ipairs(self.commands) do
+    for _, command in ipairs(self._commands) do
         if command.parent == subject and not command.hidden then
             out[#out + 1] = command
         end
@@ -381,13 +381,13 @@ end
 
 --- @internal
 function Application.child(self, parent: any, name: string?): Descriptor?
-    local children = self.byParent[parent]
+    local children = self._byParent[parent]
     return name and children and children[name] or nil
 end
 
 --- @internal
 function Application.resolvepath(self, argv: {string}): Descriptor, {string}, {string}, any?
-    local command = self.root
+    local command = self._root
     local path: {string} = {}
     local index: integer = 1
     while index <= #argv do
@@ -596,7 +596,7 @@ function Application.addoptionrows(self, out: {string}, fields: {any}): nil
     rows[#rows + 1] = {documentation = "Never color output", universalLabel = "--no-color"}
     local labels: {string} = {}
     local width = 0
-    local limit = self.options.labellimit or 20
+    local limit = self._options.labellimit or 20
     for index, field in ipairs(rows) do
         local label = field.universalLabel or self:optionlabel(field)
         labels[index] = label
@@ -626,7 +626,7 @@ end
 
 --- @internal
 function Application.width(self): integer
-    return self.options.width or 79
+    return self._options.width or 79
 end
 
 --- @internal
@@ -663,7 +663,7 @@ function Application.styled(self, text: string, stream: io.File): string
             inExamples = true
         elseif inExamples and line:match("^    %S") then
             local position = 0
-            local command: Descriptor? = self.root
+            local command: Descriptor? = self._root
             line = line:gsub("%S+", function(token: string): string
                 position = position + 1
                 if token == self:programname() then
@@ -808,8 +808,8 @@ function Application.completefield(
             wordindex = cursor,
             commandpath = path,
             field = field.field,
-            cwd = request.cwd or self.options.cwd or ".",
-            environment = request.environment or self.options.environment or {},
+            cwd = request.cwd or self._options.cwd or ".",
+            environment = request.environment or self._options.environment or {},
         }
         local ok, dynamic = pcall(function()
             return provider:complete(dynamicRequest)
@@ -925,5 +925,5 @@ export function application(rootType: any, options: ApplicationOptions?): Applic
         add(rootType, subject)
     end
 
-    return Application(root = root, commands = commands, byParent = byParent, options = options or {})
+    return Application(_root = root, _commands = commands, _byParent = byParent, _options = options or {})
 end

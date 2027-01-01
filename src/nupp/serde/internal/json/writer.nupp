@@ -48,7 +48,7 @@ export record Output<M is internal.value.Member> is internal.value.Writer<M>
 end
 
 function Output.live(self): nil
-    if self.closed then
+    if self._closed then
         error("value writer scope has expired", 2)
     end
 end
@@ -56,7 +56,7 @@ end
 function Output.emit<T>(exclusive self, adapter: internal.value.Adapter<T, M>, borrows value: T): nil
     self:live()
     local ok, problem = pcall(adapter.write, adapter, value, self)
-    if ok and (self.roots ~= 1 or #self.frames ~= 0) then
+    if ok and (self._roots ~= 1 or #self._frames ~= 0) then
         ok = false
         problem = errors.Error(
             code = "contract",
@@ -66,15 +66,15 @@ function Output.emit<T>(exclusive self, adapter: internal.value.Adapter<T, M>, b
         )
     end
     if not ok then
-        self.closed = true
-        self.sink:abort()
+        self._closed = true
+        self._sink:abort()
         error(errors.wraperror(problem, self:path(), nil), 0)
     end
 end
 
 function Output.path(self): string
     local parts: {string} = {"$"}
-    for _, frame in ipairs(self.frames) do
+    for _, frame in ipairs(self._frames) do
         if frame.currentName ~= nil then
             parts[#parts + 1] = "[" .. values.encodevalue(frame.currentName) .. "]"
         elseif frame.currentIndex ~= nil then
@@ -86,7 +86,7 @@ function Output.path(self): string
 end
 
 function Output.select(exclusive self, member: M): nil
-    local frame = self.frames[#self.frames]
+    local frame = self._frames[#self._frames]
     if frame ~= nil then
         if frame.kind == "object" then
             frame.currentName = member.name
@@ -99,7 +99,7 @@ end
 function Output.include(exclusive self, member: M): boolean
     self:live()
     self:select(member)
-    local frame = self.frames[#self.frames]
+    local frame = self._frames[#self._frames]
     local action = frame ~= nil and frame.plan:action(member) or "traverse"
     if action == "redact" then
         self:writestring(member, "[redacted]")
@@ -110,32 +110,32 @@ end
 
 function Output.position(exclusive self, member: M): nil
     self:live()
-    self.budget.values += 1
-    if self.budget.values > self.budget.maxValues then
+    self._budget.values += 1
+    if self._budget.values > self._budget.maxValues then
         self:limit("value limit exceeded")
     end
-    if self.keyMode then
+    if self._keyMode then
         error("JSON map keys must be scalar", 2)
     end
-    local frame = self.frames[#self.frames]
+    local frame = self._frames[#self._frames]
     if frame ~= nil then
         if frame.kind == "object" then
             local key = frame.plan:key(member)
             local name = frame.plan:wireName(member)
             if key == nil and frame.plan.description.kind == "dynamic" then
-                name = self.policy:name(member)
+                name = self._policy:name(member)
                 key = values.encodedstring(name)
             end
             if key == nil then
                 error("member was not selected for JSON: " .. member.name, 2)
             end
             self:claim(assert(name))
-            self.sink:key(key)
+            self._sink:key(key)
         end
         frame.count += 1
     else
-        self.roots += 1
-        if self.roots ~= 1 then
+        self._roots += 1
+        if self._roots ~= 1 then
             error(
                 errors.Error(
                     code = "contract",
@@ -150,19 +150,19 @@ function Output.position(exclusive self, member: M): nil
 end
 
 function Output.limit(exclusive self, message: string): nil
-    self.closed = true
+    self._closed = true
     error(errors.Error(code = "limit", message = message, path = self:path(), cause = nil), 0)
 end
 
 function Output.enter(exclusive self): nil
-    if self.budget.depth >= self.budget.maxDepth then
+    if self._budget.depth >= self._budget.maxDepth then
         self:limit("nesting limit exceeded")
     end
-    self.budget.depth += 1
+    self._budget.depth += 1
 end
 
 function Output.claim(exclusive self, name: string): nil
-    local frame = assert(self.frames[#self.frames], "key outside an object")
+    local frame = assert(self._frames[#self._frames], "key outside an object")
     if frame.seen[name] then
         error("duplicate JSON member: " .. name, 2)
     end
@@ -171,14 +171,14 @@ end
 
 function Output.key(exclusive self, text: string): nil
     self:live()
-    self.keyCount += 1
-    if self.keyCount ~= 1 then
+    self._keyCount += 1
+    if self._keyCount ~= 1 then
         error("map key emitted more than one value", 2)
     end
-    local frame = assert(self.frames[#self.frames])
+    local frame = assert(self._frames[#self._frames])
     frame.currentName = text
     self:claim(text)
-    self.sink:key(text)
+    self._sink:key(text)
 end
 
 function Output.writenull(exclusive self, member: M): nil
@@ -189,17 +189,17 @@ function Output.writenull(exclusive self, member: M): nil
         error("binding does not admit null", 2)
     end
     self:position(member)
-    self.sink:null()
+    self._sink:null()
 end
 
 function Output.writebool(exclusive self, member: M, value: boolean): nil
     self:live()
     self:select(member)
-    if self.keyMode then
+    if self._keyMode then
         self:key(value and "true" or "false")
     else
         self:position(member)
-        self.sink:write(value)
+        self._sink:write(value)
     end
 end
 
@@ -208,11 +208,11 @@ function Output.writeinteger(exclusive self, member: M, borrows value: internal.
     self:select(member)
     numbers.integer(value.decimal, value.width, value.signed)
     local encoded = values.numbertoken(value.decimal)
-    if self.keyMode then
+    if self._keyMode then
         self:key(value.decimal)
     else
         self:position(member)
-        self.sink:write(encoded)
+        self._sink:write(encoded)
     end
 end
 
@@ -221,7 +221,7 @@ function Output.writefloat(exclusive self, member: M, value: number, width: 32 |
     self:select(member)
     value = numbers.float(value, width)
     self:position(member)
-    self.sink:write(value)
+    self._sink:write(value)
 end
 
 function Output.writebiginteger(exclusive self, member: M, value: string): nil
@@ -231,7 +231,7 @@ function Output.writebiginteger(exclusive self, member: M, value: string): nil
         error("expected big integer", 2)
     end
     self:position(member)
-    self.sink:write(values.numbertoken(value))
+    self._sink:write(values.numbertoken(value))
 end
 
 function Output.writedecimal(exclusive self, member: M, borrows value: internal.value.Decimal): nil
@@ -244,24 +244,24 @@ function Output.writedecimal(exclusive self, member: M, borrows value: internal.
         error("decimal exponent is out of range", 2)
     end
     self:position(member)
-    self.sink:write(values.numbertoken(value.coefficient .. "e" .. tostring(value.exponent)))
+    self._sink:write(values.numbertoken(value.coefficient .. "e" .. tostring(value.exponent)))
 end
 
 function Output.writenumbertoken(exclusive self, member: M, value: string): nil
     self:live()
     self:select(member)
     self:position(member)
-    self.sink:write(values.numbertoken(value))
+    self._sink:write(values.numbertoken(value))
 end
 
 function Output.writestring(exclusive self, member: M, value: string): nil
     self:live()
     self:select(member)
-    if self.keyMode then
+    if self._keyMode then
         self:key(value)
     else
         self:position(member)
-        self.sink:write(value)
+        self._sink:write(value)
     end
 end
 
@@ -269,15 +269,15 @@ function Output.writebytes(exclusive self, member: M, value: string): nil
     self:live()
     self:select(member)
     self:position(member)
-    self.sink:write(encoding.base64encode(value))
+    self._sink:write(encoding.base64encode(value))
 end
 
 function Output.writetimestamp(exclusive self, member: M, borrows value: internal.value.Timestamp): nil
     self:live()
     self:select(member)
-    local encoded = self.policy:timestamp(member, value)
+    local encoded = self._policy:timestamp(member, value)
     self:position(member)
-    self.sink:write(encoded)
+    self._sink:write(encoded)
 end
 
 function Output.writeatom<A is internal.value.Atom>(exclusive self, member: M, borrows value: A): nil
@@ -304,20 +304,20 @@ function Output.writedocument<D>(
     self:select(member)
     self:position(member)
     self:enter()
-    local depth = self.budget.depth
-    local ok, problem = pcall(writeContents, adapter, value, self.sink, self.factory, self.cache, self.budget)
-    self.budget.depth = depth - 1
+    local depth = self._budget.depth
+    local ok, problem = pcall(writeContents, adapter, value, self._sink, self._factory, self._cache, self._budget)
+    self._budget.depth = depth - 1
     if not ok then
-        self.closed = true
+        self._closed = true
         error(errors.prefixerror(problem, self:path()), 0)
     end
 end
 
 function Output.child(exclusive self, member: M): Plan<M>
     self:live()
-    local frame = self.frames[#self.frames]
+    local frame = self._frames[#self._frames]
     if frame == nil then
-        return self.root
+        return self._root
     end
 
     return frame.plan:child(member) or frame.plan
@@ -337,22 +337,22 @@ function Output.aggregate<S>(
     self:position(member)
     self:enter()
     if kind == "array" then
-        self.sink:startarray()
+        self._sink:startarray()
     else
-        self.sink:startobject()
+        self._sink:startobject()
     end
     local frame = Frame<M>(kind = kind, plan = plan, count = 0, seen = {})
-    self.frames[#self.frames + 1] = frame
+    self._frames[#self._frames + 1] = frame
     emit:apply(source, self)
     if expected ~= nil and frame.count ~= expected then
         error("wrong aggregate size", 2)
     end
-    table.remove(self.frames)
-    self.budget.depth -= 1
+    table.remove(self._frames)
+    self._budget.depth -= 1
     if kind == "array" then
-        self.sink:endarray()
+        self._sink:endarray()
     else
-        self.sink:endobject()
+        self._sink:endobject()
     end
 end
 
@@ -407,15 +407,15 @@ function Output.writeentry<K, V>(
     valueemit: internal.value.Members<M, V>
 ): nil
     self:live()
-    local frame = self.frames[#self.frames]
+    local frame = self._frames[#self._frames]
     if frame == nil or frame.kind ~= "map" then
         error("entry outside map", 2)
     end
     frame.currentName = "<key>"
-    self.keyMode, self.keyCount = true, 0
+    self._keyMode, self._keyCount = true, 0
     keyemit:apply(key, self)
-    self.keyMode = false
-    assert(self.keyCount == 1, "map key did not emit a value")
+    self._keyMode = false
+    assert(self._keyCount == 1, "map key did not emit a value")
     local before = frame.count
     valueemit:apply(value, self)
     if frame.count ~= before + 1 then
@@ -430,8 +430,8 @@ function Output.writeunknown<F is internal.value.WireField, D>(
     adapter: internal.value.DocumentAdapter<D>
 ): nil
     self:live()
-    local frame = self.frames[#self.frames]
-    if frame == nil or frame.kind ~= "object" or self.keyMode then
+    local frame = self._frames[#self._frames]
+    if frame == nil or frame.kind ~= "object" or self._keyMode then
         error("unknown field outside object", 2)
     end
     local name = document.fieldname(field)
@@ -440,24 +440,24 @@ function Output.writeunknown<F is internal.value.WireField, D>(
         error("unknown field collides with a known member", 2)
     end
     local source = adapter:context(value)
-    if source ~= nil and source.profile ~= self.factory then
+    if source ~= nil and source.profile ~= self._factory then
         error("unknown value cannot be replayed under another profile", 2)
     end
     self:claim(name)
-    self.sink:key(name)
+    self._sink:key(name)
     frame.count += 1
     self:enter()
-    local depth = self.budget.depth
-    local ok, problem = pcall(writeContents, adapter, value, self.sink, self.factory, self.cache, self.budget)
-    self.budget.depth = depth - 1
+    local depth = self._budget.depth
+    local ok, problem = pcall(writeContents, adapter, value, self._sink, self._factory, self._cache, self._budget)
+    self._budget.depth = depth - 1
     if not ok then
-        self.closed = true
+        self._closed = true
         error(errors.prefixerror(problem, self:path()), 0)
     end
 end
 
 function Output.close(takes self): nil
-    self.closed = true
+    self._closed = true
 end
 
 export function output<M is internal.value.Member>(
@@ -472,17 +472,17 @@ export function output<M is internal.value.Member>(
     local limits = budget or Budget()
     assert(limits.maxDepth > 0 and limits.maxDepth <= 1024 and limits.maxValues > 0, "invalid JSON output limits")
     return Output<M>(
-        anchor = sink,
-        sink = sink,
-        factory = factory,
-        policy = policy,
-        root = root,
-        cache = cache,
-        budget = limits,
-        frames = {},
-        keyMode = false,
-        keyCount = 0,
-        closed = false
+        _anchor = sink,
+        _sink = sink,
+        _factory = factory,
+        _policy = policy,
+        _root = root,
+        _cache = cache,
+        _budget = limits,
+        _frames = {},
+        _keyMode = false,
+        _keyCount = 0,
+        _closed = false
     )
 end
 

@@ -176,22 +176,22 @@ local record WriterImpl is Writer
 end
 
 function WriterImpl.startarray(exclusive self): Writer borrows (self)
-    self.raw:startarray()
+    self._raw:startarray()
     return self
 end
 
 function WriterImpl.startobject(exclusive self): Writer borrows (self)
-    self.raw:startobject()
+    self._raw:startobject()
     return self
 end
 
 function WriterImpl.key(exclusive self, name: string): Writer borrows (self)
-    self.raw:key(name)
+    self._raw:key(name)
     return self
 end
 
 function WriterImpl.key(exclusive self, name: EncodedString): Writer borrows (self)
-    self.raw:key(name)
+    self._raw:key(name)
     return self
 end
 
@@ -199,51 +199,51 @@ function WriterImpl.write(
     exclusive self,
     value: string | number | boolean | {any} | {[string]: any}
 ): Writer borrows (self)
-    self.raw:write(value)
+    self._raw:write(value)
     return self
 end
 
 function WriterImpl.write(exclusive self, value: EncodedValue | EncodedString): Writer borrows (self)
-    self.raw:write(value)
+    self._raw:write(value)
     return self
 end
 
 function WriterImpl.null(exclusive self): Writer borrows (self)
-    self.raw:null()
+    self._raw:null()
     return self
 end
 
 function WriterImpl.endarray(exclusive self): Writer borrows (self)
-    self.raw:endarray()
+    self._raw:endarray()
     return self
 end
 
 function WriterImpl.endobject(exclusive self): Writer borrows (self)
-    self.raw:endobject()
+    self._raw:endobject()
     return self
 end
 
 function WriterImpl.flush(exclusive self): nil
-    self.raw:flush()
+    self._raw:flush()
 end
 
 function WriterImpl.abort(exclusive self): nil
-    self.raw:abort()
+    self._raw:abort()
 end
 
 function WriterImpl.close(takes self): nil
-    self.raw:close()
+    self._raw:close()
 end
 
 -- Overloaded methods occupy signature-specific slots in checked code. The ordinary
 -- names keep the same object usable from Lua, where overload selection is dynamic.
 local function writerKey(exclusive self: WriterImpl, name: any): WriterImpl borrows (self)
-    self.raw:key(name)
+    self._raw:key(name)
     return self
 end
 
 local function writerWrite(exclusive self: WriterImpl, value: any): WriterImpl borrows (self)
-    self.raw:write(value)
+    self._raw:write(value)
     return self
 end
 
@@ -503,9 +503,9 @@ end
 --- @return the writer, borrowed from its destination
 export function newWriter(exclusive out: Buffer, nullvalue: any?): affine(Writer) borrows (out)
     if nullvalue == nil then
-        return WriterImpl(raw = provider.newwriter(out), anchor = out)
+        return WriterImpl(_raw = provider.newwriter(out), _anchor = out)
     end
-    return WriterImpl(raw = provider.newwriter(out, nullvalue), anchor = out)
+    return WriterImpl(_raw = provider.newwriter(out, nullvalue), _anchor = out)
 end
 
 --- Creates an incremental JSON writer that appends to an [](bytes.Buffer).

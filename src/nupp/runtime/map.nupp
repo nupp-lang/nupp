@@ -37,14 +37,14 @@ export record Entries<K, V> is Steps<K, V>
 end
 
 function Entries.__next(self): (K?, V)
-    local slots = self.slots
-    local at = hashentries.following(slots, self.at, self.used)
+    local slots = self._slots
+    local at = hashentries.following(slots, self._at, self._used)
     if at ~= nil then
-        self.at = at
+        self._at = at
 
         return slots.keys[at] as K, slots.values[at] as V
     end
-    self.at = self.used
+    self._at = self._used
 
     return nil, (nil as any) as V
 end
@@ -80,7 +80,7 @@ end
 
 --- An empty map.
 function HashMap.__literal<K, V>(count: integer): HashMap<K, V>
-    return HashMap<K, V>(slots = hashentries.empty())
+    return HashMap<K, V>(_slots = hashentries.empty())
 end
 
 function HashMap.__index(self, key: K): V?
@@ -90,7 +90,7 @@ function HashMap.__index(self, key: K): V?
         return nil
     end
 
-    return slots.values[at] as V
+    return slots._values[at] as V
 end
 
 function HashMap.__newindex(self, key: K, value: V): nil
@@ -98,11 +98,11 @@ function HashMap.__newindex(self, key: K, value: V): nil
 end
 
 function HashMap.__len(self): integer
-    return self.slots.count
+    return self.slots._count
 end
 
 function HashMap.__iter(self): Steps<K, V>
-    return Entries<K, V>(slots = self.slots, at = 0, used = self.slots.used)
+    return Entries<K, V>(_slots = self.slots, _at = 0, _used = self.slots._used)
 end
 
 function HashMap.contains(self, key: K): boolean
@@ -130,5 +130,5 @@ export function of(keys: {any}, values: {any}, count: integer): any
         hashentries.put(slots, keys[at], values[at], "a map key")
     end
 
-    return HashMap<any, any>(slots = slots)
+    return HashMap<any, any>(_slots = slots)
 end

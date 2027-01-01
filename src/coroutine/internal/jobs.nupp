@@ -52,7 +52,7 @@ end
 --- Waits for the job and answers how it ended, with the kernel's result when
 --- it is done. The region stays lent: it comes back when the job is dropped.
 function Job.wait(borrows self): (Status, R?)
-    return self.status, self.result
+    return self._status, self._result
 end
 
 --- Joins a job and gives back what it borrowed.
@@ -76,17 +76,17 @@ function Batch.start<T, const Layout: string, R, A...>(
     exclusive rows: span.WriteSpan<T, Layout>,
     ...: A...
 ): affine(Job<R>, join) borrows (self, rows)
-    if self.cancelled then
-        return Job<R>(batch = self, rows = rows, status = "cancelled", result = nil)
+    if self._cancelled then
+        return Job<R>(_batch = self, _rows = rows, _status = "cancelled", _result = nil)
     end
 
-    return Job<R>(batch = self, rows = rows, status = "done", result = kernel(rows, ...))
+    return Job<R>(_batch = self, _rows = rows, _status = "done", _result = kernel(rows, ...))
 end
 
 --- Cancels the jobs that have not started. Running jobs finish, and every
 --- region stays lent until its own job is joined.
 function Batch.cancel(borrows self): nil
-    self.cancelled = true
+    self._cancelled = true
 end
 
 --- Ends a batch, which no live job may still borrow.
@@ -96,7 +96,7 @@ end
 
 --- Opens a scope to start jobs in.
 export function batch(): affine(Batch, finish)
-    return Batch(cancelled = false)
+    return Batch(_cancelled = false)
 end
 
 --- Runs `kernel` over consecutive chunks of `rows` and answers their results in

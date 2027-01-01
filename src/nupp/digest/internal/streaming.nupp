@@ -170,7 +170,7 @@ local record Sha256 is Hasher
 end
 
 function Sha256.constructor(self)
-    self.state = {
+    self._state = {
         i32(0x6A09E667),
         i32(0xBB67AE85),
         i32(0x3C6EF372),
@@ -180,13 +180,13 @@ function Sha256.constructor(self)
         i32(0x1F83D9AB),
         i32(0x5BE0CD19),
     }
-    self.tail = ""
-    self.length = {math.u32.wrap(0), math.u32.wrap(0)}
-    self.schedule = {}
+    self._tail = ""
+    self._length = {math.u32.wrap(0), math.u32.wrap(0)}
+    self._schedule = {}
 end
 
 local function compress(self: Sha256, source: string, offset: integer): nil
-    local words = self.schedule
+    local words = self._schedule
     for index = 1, 16 do
         local a, b, c, d = source:byte(offset, offset + 3)
         words[index] = i32(((a * 256 + b) * 256 + c) * 256 + d)
@@ -201,7 +201,7 @@ local function compress(self: Sha256, source: string, offset: integer): nil
         )
     end
 
-    local state = self.state
+    local state = self._state
     local a = wordAt(state, 1)
     local b = wordAt(state, 2)
     local c = wordAt(state, 3)
@@ -233,25 +233,25 @@ local function compress(self: Sha256, source: string, offset: integer): nil
 end
 
 local function addLength(self: Sha256, count: integer): nil
-    local before = unsignedWordAt(self.length, 1)
+    local before = unsignedWordAt(self._length, 1)
     local after = before + math.u32.wrap(count)
-    self.length[1] = after
+    self._length[1] = after
     if after < before then
-        self.length[2] = unsignedWordAt(self.length, 2) + math.u32.wrap(1)
+        self._length[2] = unsignedWordAt(self._length, 2) + math.u32.wrap(1)
     end
 end
 
 function Sha256.update(self, bytes: string): Hasher
     addLength(self, #bytes)
     local offset: integer = 1
-    if #self.tail > 0 then
-        local needed = 64 - #self.tail
+    if #self._tail > 0 then
+        local needed = 64 - #self._tail
         if #bytes < needed then
-            self.tail = self.tail .. bytes
+            self._tail = self._tail .. bytes
             return self
         end
-        compress(self, self.tail .. bytes:sub(1, needed), 1)
-        self.tail = ""
+        compress(self, self._tail .. bytes:sub(1, needed), 1)
+        self._tail = ""
         offset = needed + 1
     end
     while offset + 63 <= #bytes do
@@ -259,7 +259,7 @@ function Sha256.update(self, bytes: string): Hasher
         offset = offset + 64
     end
     if offset <= #bytes then
-        self.tail = bytes:sub(offset)
+        self._tail = bytes:sub(offset)
     end
 
     return self
@@ -268,11 +268,11 @@ end
 local function copy(source: Sha256): Sha256
     local target = Sha256()
     for index = 1, 8 do
-        target.state[index] = wordAt(source.state, index)
+        target._state[index] = wordAt(source._state, index)
     end
-    target.tail = source.tail
-    target.length[1] = unsignedWordAt(source.length, 1)
-    target.length[2] = unsignedWordAt(source.length, 2)
+    target._tail = source._tail
+    target._length[1] = unsignedWordAt(source._length, 1)
+    target._length[2] = unsignedWordAt(source._length, 2)
 
     return target
 end
@@ -293,11 +293,11 @@ end
 
 local function finalState(source: Sha256): Sha256
     local state = copy(source)
-    local byteLengthLow = unsignedWordAt(state.length, 1)
-    local byteLengthHigh = unsignedWordAt(state.length, 2)
+    local byteLengthLow = unsignedWordAt(state._length, 1)
+    local byteLengthHigh = unsignedWordAt(state._length, 2)
     local high = (byteLengthHigh << 3) | (byteLengthLow >> 29)
     local low = byteLengthLow << 3
-    local tail = state.tail .. "\128"
+    local tail = state._tail .. "\128"
     tail = tail .. string.rep("\0", (56 - #tail % 64) % 64) .. lengthBytes(high, low)
     for offset = 1, #tail, 64 do
         compress(state, tail, offset)
@@ -311,7 +311,7 @@ local function rawDigest(source: Sha256): string
 
     local bytes: {string} = {}
     for index = 1, 8 do
-        local value = math.u32.fromi32(wordAt(state.state, index)) as number
+        local value = math.u32.fromi32(wordAt(state._state, index)) as number
         for shift = 24, 0, -8 do
             bytes[#bytes + 1] = string.char(math.floor(value / 2 ^ shift) % 256)
         end
@@ -340,7 +340,7 @@ end
 function Sha256.writeDigest(self, exclusive destination: span.ByteWriteSpan): nil
     local state = finalState(self)
     for index = 1, 8 do
-        local value = math.u32.fromi32(wordAt(state.state, index)) as number
+        local value = math.u32.fromi32(wordAt(state._state, index)) as number
         for byte = 0, 3 do
             destination[(index - 1) * 4 + byte + 1] = math.floor(value / 2 ^ (24 - byte * 8)) % 256
         end
@@ -371,20 +371,20 @@ function Hmac.constructor(self, key: string)
         key = startSha256():update(key):digest()
     end
     key = key .. string.rep("\0", 64 - #key)
-    self.inner = startSha256()
-    self.inner:update(xorPad(key, 0x36))
-    self.outerPad = xorPad(key, 0x5C)
+    self._inner = startSha256()
+    self._inner:update(xorPad(key, 0x36))
+    self._outerPad = xorPad(key, 0x5C)
 end
 
 function Hmac.update(self, bytes: string): Hasher
-    self.inner:update(bytes)
+    self._inner:update(bytes)
     return self
 end
 
 function Hmac.digest(self): string
     local outer = startSha256()
-    outer:update(self.outerPad)
-    outer:update(self.inner:digest())
+    outer:update(self._outerPad)
+    outer:update(self._inner:digest())
     return outer:digest()
 end
 
@@ -394,8 +394,8 @@ end
 
 function Hmac.writeDigest(self, exclusive destination: span.ByteWriteSpan): nil
     local outer = startSha256()
-    outer:update(self.outerPad)
-    outer:update(self.inner:digest())
+    outer:update(self._outerPad)
+    outer:update(self._inner:digest())
     outer:writeDigest(destination)
 end
 

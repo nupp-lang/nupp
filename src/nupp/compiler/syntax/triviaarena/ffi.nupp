@@ -12,20 +12,20 @@ local record FfiArena
 end
 
 function FfiArena.append(self, kind: integer, offset: integer, length: integer, line: integer, col: integer): integer
-    if self.count >= self.capacity then
-        local grown = self.capacity > 0 ? self.capacity * 2 : 32
+    if self.count >= self._capacity then
+        local grown = self._capacity > 0 ? self._capacity * 2 : 32
         local fresh = ffi.new("uint32_t[?]", grown * STRIDE) as uint32[?]
-        ffi.copy(fresh as any, self.words as any, self.count * STRIDE * 4)
-        self.words = fresh
-        self.capacity = grown
+        ffi.copy(fresh as any, self._words as any, self.count * STRIDE * 4)
+        self._words = fresh
+        self._capacity = grown
     end
     local at = self.count * STRIDE
     @unsafe do
-        self.words[at] = kind
-        self.words[at + 1] = offset
-        self.words[at + 2] = length
-        self.words[at + 3] = line
-        self.words[at + 4] = col
+        self._words[at] = kind
+        self._words[at + 1] = offset
+        self._words[at + 2] = length
+        self._words[at + 3] = line
+        self._words[at + 4] = col
     end
     self.count = self.count + 1
 
@@ -40,14 +40,14 @@ function FfiArena.record(self, index: integer): (integer, integer, integer, inte
     end
     local at = (index - 1) * STRIDE
     @unsafe do
-        return self.words[
+        return self._words[
             at
-        ] as integer, self.words[
+        ] as integer, self._words[
             at + 1
-        ] as integer, self.words[at + 2] as integer, self.words[at + 3] as integer, self.words[at + 4] as integer
+        ] as integer, self._words[at + 2] as integer, self._words[at + 3] as integer, self._words[at + 4] as integer
     end
 end
 
 export function new(source: string): Arena
-    return FfiArena(source = source, count = 0, capacity = 0, words = ffi.new("uint32_t[?]", 0) as uint32[?]) as Arena
+    return FfiArena(source = source, count = 0, _capacity = 0, _words = ffi.new("uint32_t[?]", 0) as uint32[?]) as Arena
 end

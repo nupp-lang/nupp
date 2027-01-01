@@ -68,13 +68,13 @@ export record Steps<T>
 end
 
 function Steps.__next(self): (integer?, T?)
-    local at = self.at
-    if at >= self.array.count then
+    local at = self._at
+    if at >= self._array.count then
         return nil, nil
     end
-    self.at = at + 1
+    self._at = at + 1
 
-    return at, self.array.items[at + 1]
+    return at, self._array.items[at + 1]
 end
 
 --- An owning, growable list of values of one type, counted from 0.
@@ -90,7 +90,7 @@ end
 
 --- An empty array for `count` elements to be pushed into.
 function Array.__literal<T>(count: integer): Array<T>
-    return Array(items = {}, count = 0, inline = false)
+    return Array(_items = {}, _count = 0, _inline = false)
 end
 
 function Array.__push(self, value: T): nil
@@ -118,7 +118,7 @@ function Array.__len(self): integer
 end
 
 function Array.__iter(self): Steps<T>
-    return Steps<T>(array = self, at = 0)
+    return Steps<T>(_array = self, _at = 0)
 end
 
 --- Adds `value` after the last element.
@@ -218,7 +218,7 @@ function Array.slice(self, first: integer, last: integer?): Array<T>
         end
     end
 
-    return Array<T>(items = taken, count = stop - first, inline = self.inline)
+    return Array<T>(_items = taken, _count = stop - first, _inline = self.inline)
 end
 
 --- A new list of the elements, for a function that takes a `{T}`.
@@ -292,7 +292,7 @@ end
 --- The array over the list `items` of `count` elements, which nothing else holds:
 --- what the compiler writes for a literal.
 export function adopt(items: any, count: integer): any
-    return Array(items = items, count = count, inline = false)
+    return Array(_items = items, _count = count, _inline = false)
 end
 
 --- The array of structs like `like`'s that starts with the elements of the list
@@ -305,7 +305,7 @@ export function structs(like: any, given: {any}?): any
         items[index] = (given as {any})[index]
     end
 
-    return Array(items = items, count = count, inline = true)
+    return Array(_items = items, _count = count, _inline = true)
 end
 
 --- The elements of the array `array` as storage counted from 0, for a span to read:

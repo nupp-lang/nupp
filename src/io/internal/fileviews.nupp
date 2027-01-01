@@ -39,10 +39,10 @@ function FileReader.read(exclusive self, wanted: integer): (string?, string?)
     if self._closed then
         return nil, "the reader is closed"
     end
-    if parentClosed(self.anchor) then
+    if parentClosed(self._anchor) then
         return nil, "the file is closed"
     end
-    local text, reason = self.anchor:read(wanted)
+    local text, reason = self._anchor:read(wanted)
     if text == nil then
         if reason ~= nil then
             return nil, reason
@@ -101,7 +101,7 @@ function FileReader.readinto(
 end
 
 function FileReader.isreleased(borrows self): boolean
-    return self._closed or parentClosed(self.anchor)
+    return self._closed or parentClosed(self._anchor)
 end
 
 function FileReader.close(takes self: FileReader): nil
@@ -122,13 +122,13 @@ function FileWriter.write(exclusive self, text: string): (boolean, string?)
     if self._closed then
         return false, "the writer is closed"
     end
-    if parentClosed(self.anchor) then
+    if parentClosed(self._anchor) then
         return false, "the file is closed"
     end
     if type(text) ~= "string" then
         error("nupp: Writer:write bytes must be a string", 2)
     end
-    local wrote, reason = self.anchor:write(text)
+    local wrote, reason = self._anchor:write(text)
     if wrote == nil or wrote == false then
         return false, reason
     end
@@ -154,10 +154,10 @@ function FileWriter.flush(self): (boolean, string?)
     if self._closed then
         return false, "the writer is closed"
     end
-    if parentClosed(self.anchor) then
+    if parentClosed(self._anchor) then
         return false, "the file is closed"
     end
-    local flushed, reason = self.anchor:flush()
+    local flushed, reason = self._anchor:flush()
     if not flushed then
         return false, reason
     end
@@ -166,7 +166,7 @@ function FileWriter.flush(self): (boolean, string?)
 end
 
 function FileWriter.isreleased(borrows self): boolean
-    return self._closed or parentClosed(self.anchor)
+    return self._closed or parentClosed(self._anchor)
 end
 
 function FileWriter.close(takes self: FileWriter): nil
@@ -175,21 +175,21 @@ function FileWriter.close(takes self: FileWriter): nil
         return
     end
     state._closed = true
-    if state._owns and not parentClosed(state.anchor) then
-        state.anchor:close()
+    if state._owns and not parentClosed(state._anchor) then
+        state._anchor:close()
     end
 end
 
 bytes.readercompat(FileReader as table)
 
 export function reader(exclusive file: any): affine(bytes.Reader) borrows (file)
-    return FileReader(anchor = file, _closed = false)
+    return FileReader(_anchor = file, _closed = false)
 end
 
 export function writer(exclusive file: any): affine(bytes.Writer) borrows (file)
-    return FileWriter(anchor = file, _closed = false, _owns = false)
+    return FileWriter(_anchor = file, _closed = false, _owns = false)
 end
 
 export function ownedwriter(takes file: any): affine(bytes.Writer)
-    return FileWriter(anchor = @unsafe own.release(file), _closed = false, _owns = true)
+    return FileWriter(_anchor = @unsafe own.release(file), _closed = false, _owns = true)
 end

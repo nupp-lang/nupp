@@ -37,15 +37,15 @@ export record Choice
 end
 
 function Choice.unknownField(self): serde.WireField?
-    return self.field
+    return self._field
 end
 
 function Choice.unknownValue(self): serde.document.Document?
-    return self.payload
+    return self._payload
 end
 
 export function knownChoice(text: string): Choice
-    return Choice(text = text)
+    return Choice(_text = text)
 end
 
 export type Labels = {[integer]: string}
@@ -140,14 +140,14 @@ local record IndexedStorage is Storage<Indexed>
 end
 
 function IndexedStorage.validate(self, borrows value: Indexed): nil
-    if value.owner ~= self.owner then
+    if value._owner ~= self.owner then
         error("indexed value belongs to another schema", 2)
     end
 end
 
 function IndexedStorage.id(self, borrows value: Indexed): string
     self:validate(value)
-    local item = value.slots[1]
+    local item = value._slots[1]
     if type(item) ~= "string" then
         error("invalid indexed id", 2)
     end
@@ -157,7 +157,7 @@ end
 
 function IndexedStorage.created(self, borrows value: Indexed): serde.Timestamp
     self:validate(value)
-    local item = value.slots[2]
+    local item = value._slots[2]
     if not (item is serde.Timestamp) then
         error("invalid indexed timestamp", 2)
     end
@@ -167,7 +167,7 @@ end
 
 function IndexedStorage.note(self, borrows value: Indexed): string?
     self:validate(value)
-    local item = value.slots[3]
+    local item = value._slots[3]
     if item ~= nil and type(item) ~= "string" then
         error("invalid indexed note", 2)
     end
@@ -177,12 +177,12 @@ end
 
 function IndexedStorage.noteState(self, borrows value: Indexed): serde.Presence
     self:validate(value)
-    return value.notePresence
+    return value._notePresence
 end
 
 function IndexedStorage.document(self, borrows value: Indexed): serde.document.Document?
     self:validate(value)
-    local item = value.slots[4]
+    local item = value._slots[4]
     if item ~= nil and not (item is serde.document.Document) then
         error("invalid indexed document", 2)
     end
@@ -192,7 +192,7 @@ end
 
 function IndexedStorage.labels(self, borrows value: Indexed): Labels?
     self:validate(value)
-    local item = value.slots[5]
+    local item = value._slots[5]
     if item ~= nil and type(item) ~= "table" then
         error("invalid indexed map", 2)
     end
@@ -202,7 +202,7 @@ end
 
 function IndexedStorage.next(self, borrows value: Indexed): Indexed?
     self:validate(value)
-    local item = value.slots[6]
+    local item = value._slots[6]
     if item ~= nil and not (item is Indexed) then
         error("invalid indexed child", 2)
     end
@@ -212,7 +212,7 @@ end
 
 function IndexedStorage.choice(self, borrows value: Indexed): Choice?
     self:validate(value)
-    local item = value.slots[7]
+    local item = value._slots[7]
     if item ~= nil and not (item is Choice) then
         error("invalid indexed union", 2)
     end
@@ -222,9 +222,9 @@ end
 
 function IndexedStorage.finish(self, state: State<Indexed>): Indexed
     return Indexed(
-        owner = self.owner,
-        notePresence = state.notePresence,
-        slots = {
+        _owner = self.owner,
+        _notePresence = state.notePresence,
+        _slots = {
             [1] = assert(state.id),
             [2] = assert(state.created),
             [3] = state.note,
@@ -259,19 +259,19 @@ export record ModelDocument
 end
 
 function ModelDocument.schema(self): Model
-    return self.model
+    return self._model
 end
 
 function ModelDocument.context(self): serde.Context?
-    return self.state.sourceContext
+    return self._state.sourceContext
 end
 
 function ModelDocument.next(self): ModelDocument?
-    return self.state.next
+    return self._state.next
 end
 
 function ModelDocument.get(self, name: string): serde.document.Document?
-    local state = self.state
+    local state = self._state
     local value: serde.document.Document? = nil
     if name == "id" then
         value = serde.document.string(assert(state.id))
@@ -303,7 +303,7 @@ function ModelDocument.get(self, name: string): serde.document.Document?
     end
     local source = state.sourceContext as serde.Context
     local context = codec.contextbuilder(source.codec, source.profile, source)
-    context:set(schemaContext, self.model)
+    context:set(schemaContext, self._model)
     context:set(memberContext, name)
 
     return serde.document.withcontext(value, context:freeze())
@@ -314,51 +314,51 @@ local record DocumentStorage is Storage<ModelDocument>
 end
 
 function DocumentStorage.validate(self, borrows value: ModelDocument): nil
-    assert(value.model == self.model, "document belongs to another schema")
+    assert(value._model == self.model, "document belongs to another schema")
 end
 
 function DocumentStorage.id(self, borrows value: ModelDocument): string
     self:validate(value)
-    return assert(value.state.id)
+    return assert(value._state.id)
 end
 
 function DocumentStorage.created(self, borrows value: ModelDocument): serde.Timestamp
     self:validate(value)
-    return assert(value.state.created)
+    return assert(value._state.created)
 end
 
 function DocumentStorage.note(self, borrows value: ModelDocument): string?
     self:validate(value)
-    return value.state.note
+    return value._state.note
 end
 
 function DocumentStorage.noteState(self, borrows value: ModelDocument): serde.Presence
     self:validate(value)
-    return value.state.notePresence
+    return value._state.notePresence
 end
 
 function DocumentStorage.document(self, borrows value: ModelDocument): serde.document.Document?
     self:validate(value)
-    return value.state.document
+    return value._state.document
 end
 
 function DocumentStorage.labels(self, borrows value: ModelDocument): Labels?
     self:validate(value)
-    return value.state.labels
+    return value._state.labels
 end
 
 function DocumentStorage.next(self, borrows value: ModelDocument): ModelDocument?
     self:validate(value)
-    return value.state.next
+    return value._state.next
 end
 
 function DocumentStorage.choice(self, borrows value: ModelDocument): Choice?
     self:validate(value)
-    return value.state.choice
+    return value._state.choice
 end
 
 function DocumentStorage.finish(self, state: State<ModelDocument>): ModelDocument
-    return ModelDocument(model = self.model, state = state)
+    return ModelDocument(_model = self.model, _state = state)
 end
 
 local record EmitChoice is serde.Members<Member, Choice>
@@ -366,10 +366,10 @@ local record EmitChoice is serde.Members<Member, Choice>
 end
 
 function EmitChoice.apply(self, borrows value: Choice, exclusive writer: serde.Writer<Member>): nil
-    if value.text ~= nil then
-        writer:writestring(self.member, value.text)
-    elseif value.field ~= nil and value.payload ~= nil then
-        writer:writeunknown(value.field, value.payload, serde.document.adapter())
+    if value._text ~= nil then
+        writer:writestring(self.member, value._text)
+    elseif value._field ~= nil and value._payload ~= nil then
+        writer:writeunknown(value._field, value._payload, serde.document.adapter())
     else
         error("empty union carrier", 2)
     end
@@ -387,7 +387,7 @@ function ReadChoice.apply(
     member: Member,
     exclusive reader: serde.Reader<Member>
 ): nil
-    state.value = Choice(text = reader:readstring(member))
+    state.value = Choice(_text = reader:readstring(member))
 end
 
 local record UnknownChoice is serde.UnknownConsumer<ChoiceState>
@@ -399,7 +399,7 @@ function UnknownChoice.apply<F is serde.WireField>(
     field: F,
     exclusive reader: serde.UnknownReader
 ): nil
-    state.value = Choice(field = field, payload = reader:capturevalue(serde.document.adapter()))
+    state.value = Choice(_field = field, _payload = reader:capturevalue(serde.document.adapter()))
 end
 
 local readChoice, unknownChoice = ReadChoice(), UnknownChoice()
@@ -411,42 +411,42 @@ end
 
 function Fields.apply(self, borrows source: T, exclusive writer: serde.Writer<Member>): nil
     local model = self.model
-    if writer:include(model.id) then
-        writer:writestring(model.id, self.storage:id(source))
+    if writer:include(model._id) then
+        writer:writestring(model._id, self.storage:id(source))
     end
-    if writer:include(model.created) then
-        writer:writetimestamp(model.created, self.storage:created(source))
+    if writer:include(model._created) then
+        writer:writetimestamp(model._created, self.storage:created(source))
     end
-    if writer:include(model.note) then
+    if writer:include(model._note) then
         local presence = self.storage:noteState(source)
         if presence == "null" then
-            writer:writenull(model.note)
+            writer:writenull(model._note)
         elseif presence == "value" then
-            writer:writestring(model.note, assert(self.storage:note(source)))
+            writer:writestring(model._note, assert(self.storage:note(source)))
         end
     end
-    if writer:include(model.document) then
+    if writer:include(model._document) then
         local document = self.storage:document(source)
         if document ~= nil then
-            writer:writedocument(model.document, document, serde.document.adapter())
+            writer:writedocument(model._document, document, serde.document.adapter())
         end
     end
-    if writer:include(model.labels) then
+    if writer:include(model._labels) then
         local labels = self.storage:labels(source)
         if labels ~= nil then
-            model.mapping:write(labels, writer)
+            model._mapping:write(labels, writer)
         end
     end
-    if writer:include(model.next) then
+    if writer:include(model._next) then
         local next = self.storage:next(source)
         if next ~= nil then
-            writer:writestruct(model.next, next, self)
+            writer:writestruct(model._next, next, self)
         end
     end
-    if writer:include(model.choice) then
+    if writer:include(model._choice) then
         local choice = self.storage:choice(source)
         if choice ~= nil then
-            writer:writeunion(model.choice, choice, self.emitChoice)
+            writer:writeunion(model._choice, choice, self.emitChoice)
         end
     end
 end
@@ -481,13 +481,13 @@ end
 
 function ReadFields.apply(self, exclusive state: State<T>, member: Member, exclusive reader: serde.Reader<Member>): nil
     local model = self.model
-    if member == model.id then
+    if member == model._id then
         state.id = reader:readstring(member)
-    elseif member == model.created then
+    elseif member == model._created then
         state.created = reader:readtimestamp(member)
-    elseif member == model.document then
+    elseif member == model._document then
         state.document = reader:readdocument(member, serde.document.adapter())
-    elseif member == model.note then
+    elseif member == model._note then
         if reader:isnull() then
             reader:readnull(member)
             state.notePresence = "null"
@@ -495,11 +495,11 @@ function ReadFields.apply(self, exclusive state: State<T>, member: Member, exclu
             state.note = reader:readstring(member)
             state.notePresence = "value"
         end
-    elseif member == model.labels then
-        state.labels = model.mapping:read(reader)
-    elseif member == model.next then
+    elseif member == model._labels then
+        state.labels = model._mapping:read(reader)
+    elseif member == model._next then
         state.next = self:read(member, reader)
-    elseif member == model.choice then
+    elseif member == model._choice then
         local choice = ChoiceState()
         reader:readunion(member, choice, readChoice, unknownChoice)
         state.choice = assert(choice.value)
@@ -515,15 +515,15 @@ local record Adapter<T> is serde.Adapter<T, Member>
 end
 
 function Adapter.describe(self, direction: serde.Direction): serde.Description<Member>
-    return self.model.root
+    return self.model._root
 end
 
 function Adapter.write(self, borrows value: T, exclusive writer: serde.Writer<Member>): nil
-    writer:writestruct(self.model.root.member, value, self.fields)
+    writer:writestruct(self.model._root.member, value, self.fields)
 end
 
 function Adapter.read(self, exclusive reader: serde.Reader<Member>): T
-    return self.consume:read(self.model.root.member, reader)
+    return self.consume:read(self.model._root.member, reader)
 end
 
 local function scalar(member: Member, kind: serde.Kind): Description
@@ -598,17 +598,17 @@ export function newModel(collision: boolean?): Model
     table.insert(children, 6, child(next, description))
 
     return Model(
-        root = description,
-        id = id,
-        created = created,
-        note = note,
-        document = document,
-        labels = labels,
-        next = next,
-        choice = choice,
-        choiceValue = choiceValue,
-        mapping = maps.mapping(labels, key, value),
-        owner = {}
+        _root = description,
+        _id = id,
+        _created = created,
+        _note = note,
+        _document = document,
+        _labels = labels,
+        _next = next,
+        _choice = choice,
+        _choiceValue = choiceValue,
+        _mapping = maps._mapping(labels, key, value),
+        _owner = {}
     )
 end
 
@@ -616,7 +616,7 @@ local function bind<T is own.Copyable>(model: Model, storage: Storage<T>): serde
     return serde.Bound<T, Member>(
         adapter = Adapter<T>(
             model = model,
-            fields = Fields<T>(model = model, storage = storage, emitChoice = EmitChoice(member = model.choiceValue)),
+            fields = Fields<T>(model = model, storage = storage, emitChoice = EmitChoice(member = model._choiceValue)),
             consume = ReadFields<T>(model = model, storage = storage, unknown = Unknown<T>())
         )
     )
@@ -627,7 +627,7 @@ export function binding(model: Model): serde.Binding<Packet>
 end
 
 export function indexed(model: Model): serde.Binding<Indexed>
-    return bind(model, IndexedStorage(owner = model.owner))
+    return bind(model, IndexedStorage(owner = model._owner))
 end
 
 export function documentBinding(model: Model): serde.Binding<ModelDocument>
@@ -645,9 +645,9 @@ export function indexedValue(
     choice: Choice?
 ): Indexed
     return Indexed(
-        owner = model.owner,
-        notePresence = note == nil and "absent" or "value",
-        slots = {[1] = id, [2] = created, [3] = note, [4] = document, [5] = labels, [6] = next, [7] = choice}
+        _owner = model._owner,
+        _notePresence = note == nil and "absent" or "value",
+        _slots = {[1] = id, [2] = created, [3] = note, [4] = document, [5] = labels, [6] = next, [7] = choice}
     )
 end
 

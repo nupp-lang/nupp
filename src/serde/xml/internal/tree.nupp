@@ -51,7 +51,7 @@ export record Element
 end
 
 function Element.check(self, space: string?): nil
-    if space ~= nil and not self.resolved then
+    if space ~= nil and not self._resolved then
         error(NAMESPACES_OFF, 3)
     end
 end
@@ -225,7 +225,7 @@ export function build(c: Cursor): Element
                 space = resolved and c.tspace or nil,
                 attributes = attributes,
                 nodes = {},
-                resolved = resolved
+                _resolved = resolved
             )
             local parent = stack[#stack]
             if parent ~= nil then

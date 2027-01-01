@@ -245,17 +245,17 @@ function Writer.writespan(exclusive self, borrows input: span.Span<uint8>): (int
     local at: integer = 1
     while at <= #input do
         local remaining = input:slice(at, #input)
-        local output = span.writecarray(self.output, self.capacity)
-        local consumed, written, status, reason = self.state:write(remaining, output)
+        local output = span.writecarray(self._output, self._capacity)
+        local consumed, written, status, reason = self._state:write(remaining, output)
         own.drop(output)
         if consumed == nil or written == nil or status == nil then
             return nil, reason
         end
         if not validProgress(consumed, #remaining)
-            or not validProgress(written, self.capacity)
+            or not validProgress(written, self._capacity)
             or (status ~= contracts.needinput and status ~= contracts.needoutput)
             or (status == contracts.needinput and consumed ~= #remaining)
-            or not needsOutput(status, written, self.capacity)
+            or not needsOutput(status, written, self._capacity)
         then
             return nil, "compression provider reported invalid progress"
         end
@@ -274,15 +274,15 @@ end
 
 function Writer.flush(self): (boolean, string?)
     while true do
-        local output = span.writecarray(self.output, self.capacity)
-        local written, status, reason = self.state:flush(output)
+        local output = span.writecarray(self._output, self._capacity)
+        local written, status, reason = self._state:flush(output)
         own.drop(output)
         if written == nil or status == nil then
             return false, reason
         end
-        if not validProgress(written, self.capacity)
+        if not validProgress(written, self._capacity)
             or (status ~= contracts.needinput and status ~= contracts.needoutput)
-            or not needsOutput(status, written, self.capacity)
+            or not needsOutput(status, written, self._capacity)
         then
             return false, "compression provider reported invalid progress"
         end
@@ -291,7 +291,7 @@ function Writer.flush(self): (boolean, string?)
             return false, why
         end
         if status == contracts.needinput then
-            return self.destination:flush()
+            return self._destination:flush()
         end
         if written == 0 then
             return false, "compression provider made no flush progress"
@@ -300,9 +300,9 @@ function Writer.flush(self): (boolean, string?)
 end
 
 function Writer.finish(takes self): (boolean, string?)
-    local output, capacity = self.output, self.capacity
+    local output, capacity = self._output, self._capacity
     do
-        local owner = PairOwner(state = self.state, destination = self.destination)
+        local owner = PairOwner(state = self._state, destination = self._destination)
         while true do
             local writable = span.writecarray(output, capacity)
             local written, status, reason = owner.state:finish(writable)
@@ -343,7 +343,7 @@ function Writer.finish(takes self): (boolean, string?)
 end
 
 function Writer.close(takes self): nil
-    closeBoth(self.state, self.destination)
+    closeBoth(self._state, self._destination)
     error("nupp: compression writer was closed without finish", 2)
 end
 
@@ -351,11 +351,11 @@ function drain(exclusive self: Writer, count: integer): (boolean, string?)
     if count == 0 then
         return true, nil
     end
-    local bytes = span.fromcarray(self.output, count)
+    local bytes = span.fromcarray(self._output, count)
     local at: integer = 1
     while at <= count do
         local remaining = bytes:slice(at, count)
-        local written, reason = self.destination:writespan(remaining)
+        local written, reason = self._destination:writespan(remaining)
         if written == nil then
             return false, reason
         end
@@ -369,7 +369,7 @@ function drain(exclusive self: Writer, count: integer): (boolean, string?)
 end
 
 local function abort(takes self: Writer): nil
-    closeBoth(self.state, self.destination)
+    closeBoth(self._state, self._destination)
 end
 
 local function makeWriter(
@@ -382,10 +382,10 @@ local function makeWriter(
     local capacity = positive(configured.workspacebytes, DEFAULT_WORKSPACE, "compression workspacebytes")
     local formatSettings = encoderOptions(configured as CompressionWriterOptions, name)
     return Writer(
-        state = implementation:createencoder(formatSettings),
-        destination = destination,
-        output = storage.allocateBytes(capacity),
-        capacity = capacity
+        _state = implementation:createencoder(formatSettings),
+        _destination = destination,
+        _output = storage.allocateBytes(capacity),
+        _capacity = capacity
     )
 end
 
@@ -408,7 +408,7 @@ local refill: function(borrows self: Reader): (boolean?, string?)
 local account: function(borrows self: Reader, consumed: integer, written: integer): string?
 
 function Reader.close(takes self): nil
-    closeBoth(self.state, self.source)
+    closeBoth(self._state, self._source)
 end
 
 function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
@@ -420,28 +420,28 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
     if destinationLength < 1 then
         error("nupp: compression Reader:readspan destination must be positive", 2)
     end
-    if self.ended then
+    if self._ended then
         return 0, nil
     end
     while true do
-        if self.streamFinished then
+        if self._streamFinished then
             local hasInput, why = refill(self)
             if hasInput == nil then
                 return nil, why
             elseif hasInput then
                 return nil, "compressed stream has trailing bytes"
             end
-            self.ended = true
+            self._ended = true
             return 0, nil
         end
 
-        if self.inputAt > self.inputLength then
+        if self._inputAt > self._inputLength then
             local hasInput, why = refill(self)
             if hasInput == nil then
                 return nil, why
             end
             if not hasInput then
-                local written, status, reason = self.state:finishinput(destination)
+                local written, status, reason = self._state:finishinput(destination)
                 if written == nil or status == nil then
                     return nil, reason
                 end
@@ -462,21 +462,21 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
                 if status == contracts.needinput then
                     return nil, "compressed stream ended before its trailer"
                 end
-                self.streamFinished = status == contracts.finished
+                self._streamFinished = status == contracts.finished
                 if written > 0 then
                     return written, nil
                 end
                 if status == contracts.needoutput then
                     return nil, "compression provider made no progress"
                 end
-                self.ended = true
+                self._ended = true
                 return 0, nil
             end
         end
 
-        local all = span.fromcarray(self.input, self.inputLength)
-        local input = all:slice(self.inputAt, self.inputLength)
-        local consumed, written, status, reason = self.state:read(input, destination)
+        local all = span.fromcarray(self._input, self._inputLength)
+        local input = all:slice(self._inputAt, self._inputLength)
+        local consumed, written, status, reason = self._state:read(input, destination)
         if consumed == nil or written == nil or status == nil then
             return nil, reason
         end
@@ -488,16 +488,16 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
         then
             return nil, "compression provider reported invalid progress"
         end
-        self.inputAt = self.inputAt + consumed
+        self._inputAt = self._inputAt + consumed
         local limitFailure = account(self, consumed, written)
         if limitFailure ~= nil then
             return nil, limitFailure
         end
         if status == contracts.finished then
-            if self.inputAt <= self.inputLength then
+            if self._inputAt <= self._inputLength then
                 return nil, "compressed stream has trailing bytes"
             end
-            self.streamFinished = true
+            self._streamFinished = true
         end
         if written > 0 then
             return written, nil
@@ -550,10 +550,10 @@ function Reader.readinto(
 end
 
 function Reader.transferto(exclusive self, exclusive destination: io.Writer): (integer?, string?)
-    local output = storage.allocateBytes(self.capacity)
+    local output = storage.allocateBytes(self._capacity)
     local total: integer = 0
     while true do
-        local writable = span.writecarray(output, self.capacity)
+        local writable = span.writecarray(output, self._capacity)
         local read, reason = self:readspan(writable)
         own.drop(writable)
         if read == nil then
@@ -581,29 +581,29 @@ end
 internal.bytes.readercompat(Reader as table)
 
 function refill(borrows self: Reader): (boolean?, string?)
-    local writable = span.writecarray(self.input, self.capacity)
-    local count, reason = self.source:readspan(writable)
+    local writable = span.writecarray(self._input, self._capacity)
+    local count, reason = self._source:readspan(writable)
     own.drop(writable)
     if count == nil then
         return nil, reason
     end
-    if not validProgress(count, self.capacity) then
+    if not validProgress(count, self._capacity) then
         return nil, "source reader reported invalid progress"
     end
-    self.inputAt = 1
-    self.inputLength = count
+    self._inputAt = 1
+    self._inputLength = count
 
     return count > 0, nil
 end
 
 function account(borrows self: Reader, consumed: integer, written: integer): string?
-    self.inputTotal = self.inputTotal + consumed
-    self.outputTotal = self.outputTotal + written
-    if self.maxOutputBytes ~= nil and self.outputTotal > self.maxOutputBytes then
+    self._inputTotal = self._inputTotal + consumed
+    self._outputTotal = self._outputTotal + written
+    if self._maxOutputBytes ~= nil and self._outputTotal > self._maxOutputBytes then
         return "decompressed output exceeds maxoutputbytes"
     end
-    local ratioInput = math.max(self.inputTotal, RATIO_ALLOWANCE)
-    if self.maxExpansionRatio ~= nil and self.outputTotal > ratioInput * self.maxExpansionRatio then
+    local ratioInput = math.max(self._inputTotal, RATIO_ALLOWANCE)
+    if self._maxExpansionRatio ~= nil and self._outputTotal > ratioInput * self._maxExpansionRatio then
         return "decompressed output exceeds maxexpansionratio"
     end
 
@@ -638,18 +638,18 @@ function CompressionFormat.reader(self, takes source: io.Reader, options: Compre
     local formatSettings = decoderOptions(configured as CompressionReaderOptions, self.name)
 
     return Reader(
-        state = self.implementation:createdecoder(formatSettings),
-        source = source,
-        input = storage.allocateBytes(capacity),
-        capacity = capacity,
-        inputAt = 1,
-        inputLength = 0,
-        inputTotal = 0,
-        outputTotal = 0,
-        maxOutputBytes = maximum,
-        maxExpansionRatio = ratio as number?,
-        streamFinished = false,
-        ended = false
+        _state = self._implementation:createdecoder(formatSettings),
+        _source = source,
+        _input = storage.allocateBytes(capacity),
+        _capacity = capacity,
+        _inputAt = 1,
+        _inputLength = 0,
+        _inputTotal = 0,
+        _outputTotal = 0,
+        _maxOutputBytes = maximum,
+        _maxExpansionRatio = ratio as number?,
+        _streamFinished = false,
+        _ended = false
     )
 end
 
@@ -660,7 +660,7 @@ function CompressionFormat.writer(
     takes destination: io.Writer,
     options: CompressionWriterOptions?
 ): CompressionWriter
-    return makeWriter(self.implementation, self.name, destination, options)
+    return makeWriter(self._implementation, self.name, destination, options)
 end
 
 --- Compresses a borrowed span into a destination buffer.
@@ -672,7 +672,7 @@ function CompressionFormat.compress(
     options: CompressionWriterOptions?
 ): nil
     local sink = destination:writer()
-    local compressed = makeWriter(self.implementation, self.name, sink, options)
+    local compressed = makeWriter(self._implementation, self.name, sink, options)
     local written, reason = compressed:writespan(bytes)
     if written == nil then
         abort(compressed)
@@ -795,7 +795,7 @@ local function initialize(providerName: string): nil
     local selected = _G.require(providerName) as contracts.Provider
     validate(selected)
     for name, implementation in pairs(selected.formats) do
-        available[name] = CompressionFormat(name = name, implementation = implementation)
+        available[name] = CompressionFormat(name = name, _implementation = implementation)
     end
     initialized = true
 end

@@ -13,7 +13,7 @@ local record Context is internal.value.Context
 end
 
 function Context.get<V is own.Copyable>(self, key: store.Key<V>): V?
-    local value = self.values[key]
+    local value = self._values[key]
     if value ~= nil then
         return value.value as V
     end
@@ -39,10 +39,10 @@ end
 --- @param value the value
 --- @raises string when the builder is frozen
 function ContextBuilder.set<V is own.Copyable>(self, key: store.Key<V>, value: V): nil
-    if self.frozen then
+    if self._frozen then
         error("context builder is frozen", 2)
     end
-    self.values[key] = Entry(value = value)
+    self._values[key] = Entry(value = value)
 end
 
 --- Returns the context holding the values set so far.
@@ -54,12 +54,12 @@ end
 --- @return the context
 --- @raises string when the builder is already frozen
 function ContextBuilder.freeze(self): internal.value.Context
-    if self.frozen then
+    if self._frozen then
         error("context builder is frozen", 2)
     end
-    self.frozen = true
+    self._frozen = true
 
-    return Context(codec = self.codec, profile = self.profile, parent = self.parent, values = self.values)
+    return Context(codec = self._codec, profile = self._profile, parent = self._parent, _values = self._values)
 end
 
 --- Starts a context for what a codec reads.
@@ -81,5 +81,5 @@ end
 --- @param parent the context to inherit values from, or nil
 --- @return the builder
 export function contextbuilder(codec: table, profile: table, parent: internal.value.Context?): ContextBuilder
-    return ContextBuilder(codec = codec, profile = profile, parent = parent, values = {}, frozen = false)
+    return ContextBuilder(_codec = codec, _profile = profile, _parent = parent, _values = {}, _frozen = false)
 end

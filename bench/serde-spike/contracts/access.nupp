@@ -77,7 +77,7 @@ function Checked.constructor(self, input: string)
     assert(input ~= "bad", "constructor rejected input")
     calls += 1
     self.name = input
-    self.secret = "secret"
+    self._secret = "secret"
     self.callback = function(): string
         return "default"
     end

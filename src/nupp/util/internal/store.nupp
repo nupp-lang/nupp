@@ -152,26 +152,26 @@ export function newStore(): Store
 end
 
 createStore = function(): Store
-    return Bag(values = {})
+    return Bag(_values = {})
 end
 
 function Bag.get<T>(self, key: Key<T>): T?
-    return self.values[key.id] as T?
+    return self._values[key.id] as T?
 end
 
 function Bag.set<T>(self, key: Key<T>, value: T): nil
     if value == nil then
         error("nupp: Store:set value must not be nil; use Store:remove", 2)
     end
-    self.values[key.id] = value
+    self._values[key.id] = value
 end
 
 function Bag.remove<T>(self, key: Key<T>): nil
-    self.values[key.id] = nil
+    self._values[key.id] = nil
 end
 
 function Bag.clear(self): nil
-    self.values = {}
+    self._values = {}
 end
 
 --- The step the walk hands the generic for: the first occupied key after an id,
@@ -185,7 +185,7 @@ local function step(store: Bag, after: integer): (integer?, string?, string?)
     local id: integer = after + 1
     local last: integer = nextId - 1
     while id <= last do
-        local value: any = store.values[id]
+        local value: any = store._values[id]
         if value ~= nil then
             return id, names[id], type(value)
         end

@@ -165,12 +165,12 @@ end
 
 --- Stops delivering; messages already on their way are discarded.
 function Route.close(self): nil
-    self.stop()
+    self._stop()
 end
 
 --- How many inbound messages this route has dropped under its policy.
 function Route.dropped(self): integer
-    return self.droppedCount()
+    return self._droppedCount()
 end
 
 const DEFAULT_LIMIT = 1024
@@ -332,7 +332,7 @@ export function route<E is events.Emittable>(
 
     local stop, dropped = provider.route(checked, selected, checkedLimit(limit), deliver)
 
-    return Route(stop = stop, droppedCount = dropped)
+    return Route(_stop = stop, _droppedCount = dropped)
 end
 
 local type PumpState = "parked" | "continue" | "stopped"
@@ -381,11 +381,11 @@ export record Pump
 end
 
 function Pump.constructor(self)
-    self.active = nil
-    self.result = nil
-    self.failure = nil
+    self._active = nil
+    self._result = nil
+    self._failure = nil
     local pump = self
-    self.handler = suspensionContracts.Handler(
+    self._handler = suspensionContracts.Handler(
         park = function(_: suspensionContracts.Handler, waiting: suspensionContracts.Waiting, _: function(): nil): nil
             local task = assert(coroutine.running())
 
@@ -417,26 +417,26 @@ end
 --- Runs `body` until it finishes or parks.
 --- @raises string when another operation is still parked, or what `body` raised
 function Pump.start(self, body: function(): boolean?): "parked" | "continue" | "stopped"
-    if self.active ~= nil then
+    if self._active ~= nil then
         error("os.host.Pump: an operation is already parked", 2)
     end
-    self.result = nil
-    self.failure = nil
+    self._result = nil
+    self._failure = nil
     local pump = self
     local task = coroutines.create(function(): nil
         local succeeded, result = pcall(function(): boolean?
             do
-                local installation = host.install(pump.handler)
+                local installation = host.install(pump._handler)
                 return body()
             end
         end)
         if succeeded then
-            pump.result = result
+            pump._result = result
         else
-            pump.failure = result
+            pump._failure = result
         end
     end)
-    self.active = task
+    self._active = task
     resumeTask(self, task)
 
     return settled(self)
@@ -446,7 +446,7 @@ end
 --- parked operation if they make it ready.
 --- @raises string when nothing is parked, or what the operation raised
 function Pump.poll(self): "parked" | "continue" | "stopped"
-    if self.active == nil then
+    if self._active == nil then
         error("os.host.Pump: no operation is parked", 2)
     end
     host.poll()
@@ -456,13 +456,13 @@ end
 
 --- Whether an operation is parked between the host's turns.
 function Pump.parked(self): boolean
-    return self.active ~= nil
+    return self._active ~= nil
 end
 
 --- Unwinds a parked operation, raising a cancellation inside it.
 --- @raises string when the operation does not unwind
 function Pump.cancel(self): nil
-    local task = self.active
+    local task = self._active
     if task == nil then
         return
     end
@@ -470,7 +470,7 @@ function Pump.cancel(self): nil
     if coroutine.status(task) ~= "dead" then
         error("os.host.Pump: the parked operation did not unwind", 2)
     end
-    self.active = nil
-    self.result = nil
-    self.failure = nil
+    self._active = nil
+    self._result = nil
+    self._failure = nil
 end

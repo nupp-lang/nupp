@@ -222,7 +222,7 @@ export record Entries<K, V> is Steps<K, V>
 end
 
 function Entries.__next(self): (K?, V)
-    local cursor = self.cursor
+    local cursor = self._cursor
     local run = cursor:step()
     if run == nil then
         return nil, (nil as any) as V
@@ -237,7 +237,7 @@ export record Elements<T> is set.Steps<T>
 end
 
 function Elements.__next(self): T?
-    local cursor = self.cursor
+    local cursor = self._cursor
     if cursor:step() == nil then
         return nil
     end
@@ -252,7 +252,7 @@ end
 
 --- An empty map.
 function SortedMap.__literal<K, V>(count: integer): SortedMap<K, V>
-    return SortedMap<K, V>(runs = empty())
+    return SortedMap<K, V>(_runs = empty())
 end
 
 function SortedMap.__index(self, key: K): V?
@@ -269,11 +269,11 @@ function SortedMap.__newindex(self, key: K, value: V): nil
 end
 
 function SortedMap.__len(self): integer
-    return self.runs.count
+    return self.runs._count
 end
 
 function SortedMap.__iter(self): Steps<K, V>
-    return Entries<K, V>(cursor = start(self.runs))
+    return Entries<K, V>(_cursor = start(self.runs))
 end
 
 function SortedMap.contains(self, key: K): boolean
@@ -304,30 +304,30 @@ end
 
 --- An empty set.
 function SortedSet.__literal<T>(count: integer): SortedSet<T>
-    return SortedSet<T>(runs = empty())
+    return SortedSet<T>(_runs = empty())
 end
 
 function SortedSet.__push(self, element: T): nil
-    put(self.runs, element, true, "a set element")
+    put(self._runs, element, true, "a set element")
 end
 
 function SortedSet.__contains(self, element: T): boolean
-    local run = find(self.runs, element)
+    local run = find(self._runs, element)
 
     return run ~= nil
 end
 
 function SortedSet.__len(self): integer
-    return self.runs.count
+    return self._runs.count
 end
 
 function SortedSet.__iter(self): set.Steps<T>
-    return Elements<T>(cursor = start(self.runs))
+    return Elements<T>(_cursor = start(self._runs))
 end
 
 -- How the operators and an edition 1 loop walk a set.
 function SortedSet.__pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
-    local cursor = start(self.runs)
+    local cursor = start(self._runs)
 
     local function step(_: any, _previous: any): ((T, true) | (nil))
         if cursor:step() == nil then
@@ -341,23 +341,23 @@ function SortedSet.__pairs(self): (function(any, any): ((T, true) | (nil)), nil,
 end
 
 function SortedSet.contains(self, element: T): boolean
-    local run = find(self.runs, element)
+    local run = find(self._runs, element)
 
     return run ~= nil
 end
 
 function SortedSet.add(self, element: T): boolean
-    return put(self.runs, element, true, "a set element")
+    return put(self._runs, element, true, "a set element")
 end
 
 function SortedSet.remove(self, element: T): boolean
-    local held = take(self.runs, element)
+    local held = take(self._runs, element)
 
     return held
 end
 
 function SortedSet.clear(self): nil
-    clear(self.runs)
+    clear(self._runs)
 end
 
 --- Always `"sorted"`.
@@ -367,7 +367,7 @@ end
 
 --- The elements of either set.
 function SortedSet.__bor(self, other: SortedSet<T>): SortedSet<T>
-    local result = SortedSet<T>(runs = empty())
+    local result = SortedSet<T>(_runs = empty())
     set.copyInto(result, self)
     set.copyInto(result, other)
 
@@ -376,7 +376,7 @@ end
 
 --- The elements both sets hold.
 function SortedSet.__band(self, other: SortedSet<T>): SortedSet<T>
-    local result = SortedSet<T>(runs = empty())
+    local result = SortedSet<T>(_runs = empty())
     set.copyWhere(result, self, other, true)
 
     return result
@@ -384,7 +384,7 @@ end
 
 --- The elements `other` doesn't hold.
 function SortedSet.__sub(self, other: SortedSet<T>): SortedSet<T>
-    local result = SortedSet<T>(runs = empty())
+    local result = SortedSet<T>(_runs = empty())
     set.copyWhere(result, self, other, false)
 
     return result
@@ -392,7 +392,7 @@ end
 
 --- The elements only one of the sets holds.
 function SortedSet.__bxor(self, other: SortedSet<T>): SortedSet<T>
-    local result = SortedSet<T>(runs = empty())
+    local result = SortedSet<T>(_runs = empty())
     set.copyWhere(result, self, other, false)
     set.copyWhere(result, other, self, false)
 

@@ -197,16 +197,16 @@ local record State<A>
 end
 
 function State.constructor(self)
-    self.byAddress = {} as {[A]: {[integer]: any}}
+    self._byAddress = {} as {[A]: {[integer]: any}}
     self.count = 0
-    self.depth = 0
-    self.pending = false
-    self.dirty = {}
-    self.detached = {}
-    self.freeLists = {}
-    self.freeMaps = {}
-    self.allocators = {}
-    self.ownedArenas = {}
+    self._depth = 0
+    self._pending = false
+    self._dirty = {}
+    self._detached = {}
+    self._freeLists = {}
+    self._freeMaps = {}
+    self._allocators = {}
+    self._ownedArenas = {}
 end
 
 --- Synchronous event delivery with its own registrations and reusable storage.
@@ -258,14 +258,14 @@ export record MessageBus<A>
 end
 
 function MessageBus.constructor(self)
-    self.state = State<A>()
+    self._state = State<A>()
 end
 
 --- Returns the number of live registrations across every address.
 --- @param self the bus
 --- @return the registration count
 function MessageBus.count(borrows self): integer
-    return self.state.count
+    return self._state.count
 end
 
 local function takeList(observers: any): any
@@ -444,7 +444,7 @@ local function register<A, E is Emittable>(
     id: string?,
     once: boolean
 ): nil
-    local observers = self.state as any
+    local observers = self._state as any
     local info = infoOf(event)
     local map = observers.byAddress[address]
     if map == nil then
@@ -539,7 +539,7 @@ function MessageBus.stop<A, E is Emittable>(
     event: Type<E>,
     callbackorid: Observer<E> | string
 ): boolean
-    local observers = self.state as any
+    local observers = self._state as any
     if observers.count == 0 then
         return false
     end
@@ -590,7 +590,7 @@ function MessageBus.contains<A, E is Emittable>(
     borrows address: A,
     event: Type<E>
 ): boolean
-    local observers = self.state as any
+    local observers = self._state as any
     if observers.count == 0 then
         return false
     end
@@ -622,7 +622,7 @@ end
 --- @param self the bus
 --- @param address the address to clear
 function MessageBus.clear(exclusive self, borrows address: A): nil
-    local observers = self.state as any
+    local observers = self._state as any
     local map = observers.byAddress[address]
     if map == nil then
         return
@@ -641,7 +641,7 @@ end
 --- and the bus's own storage is reused by the next emission.
 --- @param self the bus
 function MessageBus.reset(exclusive self): nil
-    local observers = self.state as any
+    local observers = self._state as any
     local addresses: {any} = {}
     for address in pairs(observers.byAddress) do
         addresses[#addresses + 1] = address
@@ -669,7 +669,7 @@ function MessageBus.setallocator<A, E is Emittable>(
     event: Type<E>,
     allocator: Allocator<E>
 ): nil
-    local observers = self.state as any
+    local observers = self._state as any
     if observers.depth > 0 then
         error("nupp: events allocator cannot change while a delivery is active", 2)
     end
@@ -778,7 +778,7 @@ function MessageBus.emit<A, E is Emittable>(
     event: Type<E>,
     ...: unpackof Construction(E)
 ): nil
-    local observers = self.state as any
+    local observers = self._state as any
     if observers.count == 0 then
         return
     end
@@ -820,7 +820,7 @@ function MessageBus.deliver<A, E is Emittable>(
     event: Type<E>,
     instance: E
 ): nil
-    local observers = self.state as any
+    local observers = self._state as any
     if observers.count == 0 then
         return
     end

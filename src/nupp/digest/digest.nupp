@@ -39,7 +39,7 @@ end
 --- Creates independent owned state for this algorithm.
 --- @return the unfinished incremental context
 function DigestFormat.create(self): Digest
-    local state = self.implementation:create()
+    local state = self._implementation:create()
     return require("nupp.digest.internal.context").wrap(state, self.name, self.digestsize)
 end
 
@@ -98,7 +98,7 @@ local names: {string} = {}
 local initialized = false
 
 local function descriptor(name: string, implementation: digestprovider.Algorithm): DigestFormat
-    return DigestFormat(name = name, digestsize = implementation.digestsize, implementation = implementation)
+    return DigestFormat(name = name, digestsize = implementation.digestsize, _implementation = implementation)
 end
 
 local function initialize(providerName: string): nil

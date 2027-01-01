@@ -12,21 +12,21 @@ end
 
 --- Drops the reader, after which every read raises.
 function Reader.close(takes self): nil
-    self.expired = true
+    self._expired = true
 end
 
 --- Checks that the reader's value was consumed.
 --- @raises string when the reader is closed or its value was not consumed
 function Reader.finish(borrows self): nil
-    assert(not self.expired and self.used, "document adapter did not consume its value")
+    assert(not self._expired and self._used, "document adapter did not consume its value")
 end
 
 --- Checks that the reader can still be read.
 --- @raises string when the reader is closed
 --- @raises string when its value is already consumed
 function Reader.live(self): nil
-    assert(not self.expired, "document reader scope has expired")
-    assert(not self.used, "document value has already been consumed")
+    assert(not self._expired, "document reader scope has expired")
+    assert(not self._used, "document value has already been consumed")
 end
 
 --- Returns the context of the value being read.
@@ -34,14 +34,14 @@ end
 --- @raises string when the reader is closed or its value is consumed
 function Reader.context(self): internal.value.Context?
     self:live()
-    return self.source
+    return self._source
 end
 
 --- Returns the kind of the value being read.
 --- @raises string when the reader is closed or its value is consumed
 function Reader.kind(self): internal.value.Kind
     self:live()
-    return self.value.kind
+    return self._value.kind
 end
 
 --- Marks the value consumed after checking its kind.
@@ -50,8 +50,8 @@ end
 --- @raises string when the value is not of `kind`
 function Reader.consume(exclusive self, kind: internal.value.Kind): nil
     self:live()
-    assert(self.value.kind == kind, "document kind mismatch")
-    self.used = true
+    assert(self._value.kind == kind, "document kind mismatch")
+    self._used = true
 end
 
 --- Consumes a `null` value.
@@ -66,7 +66,7 @@ end
 --- @raises string when the value is not of kind `bool`
 function Reader.readbool(exclusive self): boolean
     self:consume("bool")
-    return self.value:bool()
+    return self._value:bool()
 end
 
 --- Consumes a `numbertoken` value and returns its lexeme.
@@ -74,7 +74,7 @@ end
 --- @raises string when the value is not of kind `numbertoken`
 function Reader.readnumbertoken(exclusive self): string
     self:consume("numbertoken")
-    return self.value:numbertoken()
+    return self._value:numbertoken()
 end
 
 --- Consumes a `string` value and returns it.
@@ -82,7 +82,7 @@ end
 --- @raises string when the value is not of kind `string`
 function Reader.readstring(exclusive self): string
     self:consume("string")
-    return self.value:string()
+    return self._value:string()
 end
 
 --- Consumes a `bytes` value and returns its binary data.
@@ -90,7 +90,7 @@ end
 --- @raises string when the value is not of kind `bytes`
 function Reader.readbytes(exclusive self): string
     self:consume("bytes")
-    return self.value:bytes()
+    return self._value:bytes()
 end
 
 --- Consumes a `timestamp` value and returns it.
@@ -98,7 +98,7 @@ end
 --- @raises string when the value is not of kind `timestamp`
 function Reader.readtimestamp(exclusive self): internal.value.Timestamp
     self:consume("timestamp")
-    return self.value:timestamp()
+    return self._value:timestamp()
 end
 
 --- Consumes an `integer` value and returns it.
@@ -106,7 +106,7 @@ end
 --- @raises string when the value is not of kind `integer`
 function Reader.readinteger(exclusive self): internal.value.Integer
     self:consume("integer")
-    return self.value:integer()
+    return self._value:integer()
 end
 
 --- Consumes a `decimal` value and returns it.
@@ -114,7 +114,7 @@ end
 --- @raises string when the value is not of kind `decimal`
 function Reader.readdecimal(exclusive self): internal.value.Decimal
     self:consume("decimal")
-    return self.value:decimal()
+    return self._value:decimal()
 end
 
 --- Consumes a `float` value and returns it.
@@ -122,7 +122,7 @@ end
 --- @raises string when the value is not of kind `float`
 function Reader.readfloat(exclusive self): internal.value.Float
     self:consume("float")
-    return self.value:float()
+    return self._value:float()
 end
 
 --- Consumes a `biginteger` value and returns its decimal text.
@@ -130,7 +130,7 @@ end
 --- @raises string when the value is not of kind `biginteger`
 function Reader.readbiginteger(exclusive self): string
     self:consume("biginteger")
-    return self.value:biginteger()
+    return self._value:biginteger()
 end
 
 --- Consumes an `atom` value and returns a snapshot of it.
@@ -138,7 +138,7 @@ end
 --- @raises string when the value is not of kind `atom`
 function Reader.readatom(exclusive self): internal.value.Atom
     self:consume("atom")
-    return self.value:atom()
+    return self._value:atom()
 end
 
 --- Consumes a `document` boundary and reads its contents.
@@ -149,10 +149,10 @@ end
 --- @raises string when the adapter does not consume the contents
 function Reader.readdocument<D>(exclusive self, adapter: internal.value.DocumentAdapter<D>): D
     self:consume("document")
-    local value = self.value:document()
-    local child = Reader(value = value, source = value:context() or self.source, used = false, expired = false)
+    local value = self._value:document()
+    local child = Reader(_value = value, _source = value:context() or self._source, _used = false, _expired = false)
     local result = adapter:readcontents(child)
-    if not child.used then
+    if not child._used then
         error(publication.discardfailed(adapter, result, "document adapter did not consume its contents"), 0)
     end
 
@@ -175,11 +175,11 @@ function Reader.elements<S>(
     consumer: internal.value.DocumentElement<S>
 ): nil
     self:consume(kind)
-    for index = 1, self.value:size() do
-        local value = self.value:at(index)
-        local child = Reader(value = value, source = value:context() or self.source, used = false, expired = false)
+    for index = 1, self._value:size() do
+        local value = self._value:at(index)
+        local child = Reader(_value = value, _source = value:context() or self._source, _used = false, _expired = false)
         consumer:apply(state, index, child)
-        assert(child.used, "document callback did not consume its value")
+        assert(child._used, "document callback did not consume its value")
     end
 end
 
@@ -219,12 +219,12 @@ function Reader.members<S>(
     consumer: internal.value.DocumentMember<S>
 ): nil
     self:consume(kind)
-    for index = 1, self.value:size() do
-        local field = self.value:field(index)
+    for index = 1, self._value:size() do
+        local field = self._value:field(index)
         local value = field.value
-        local child = Reader(value = value, source = value:context() or self.source, used = false, expired = false)
+        local child = Reader(_value = value, _source = value:context() or self._source, _used = false, _expired = false)
         consumer:apply(state, field.name, child)
-        assert(child.used, "document callback did not consume its value")
+        assert(child._used, "document callback did not consume its value")
     end
 end
 
@@ -258,29 +258,29 @@ end
 ---     value
 function Reader.readmap<S>(exclusive self, exclusive state: S, consumer: internal.value.DocumentEntry<S>): nil
     self:consume("map")
-    for index = 1, self.value:size() do
-        local entry = self.value:entry(index)
+    for index = 1, self._value:size() do
+        local entry = self._value:entry(index)
         local key = Reader(
-            value = entry.key,
-            source = entry.key:context() or self.source,
-            used = false,
-            expired = false
+            _value = entry.key,
+            _source = entry.key:context() or self._source,
+            _used = false,
+            _expired = false
         )
         local value = Reader(
-            value = entry.value,
-            source = entry.value:context() or self.source,
-            used = false,
-            expired = false
+            _value = entry.value,
+            _source = entry.value:context() or self._source,
+            _used = false,
+            _expired = false
         )
         consumer:apply(state, key, value)
-        assert(key.used and value.used, "document callback must consume both key and value")
+        assert(key._used and value._used, "document callback must consume both key and value")
     end
 end
 
 --- Reads a document through the [](serde.DocumentReader) contract, as a
 --- codec's own reader would.
 export function reader(value: document.Document): Reader
-    return Reader(value = value, source = value:context(), used = false, expired = false)
+    return Reader(_value = value, _source = value:context(), _used = false, _expired = false)
 end
 
 --- Copies a document into one that owns all of its values.

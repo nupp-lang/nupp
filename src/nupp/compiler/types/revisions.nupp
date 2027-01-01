@@ -97,13 +97,13 @@ end
 local lasting: {[any]: boolean} = {}
 
 -- What the process holds of what a revision made. It is never released.
-local process = Revision(held = {}, declared = {})
+local process = Revision(_held = {}, _declared = {})
 
 const NONE: {any} = {}
 
 --- Opens a revision that holds nothing yet.
 export function open(): Revision
-    return Revision(held = {}, declared = {})
+    return Revision(_held = {}, _declared = {})
 end
 
 --- Makes `revision` the one that holds what is asked for from here on, or none with
@@ -120,8 +120,8 @@ local function hold(revision: Revision, made: any): nil
     local pending: {any} = {made}
     while #pending > 0 do
         local each = table.remove(pending)
-        if not revision.held[each] then
-            revision.held[each] = true
+        if not revision._held[each] then
+            revision._held[each] = true
             local entry = entries[each]
             if entry ~= nil then
                 entry.holds += 1
@@ -144,7 +144,7 @@ export function use(made: any): any
     if revision == nil and entries[made] ~= nil then
         revision = process
     end
-    if revision ~= nil and not revision.held[made] then
+    if revision ~= nil and not revision._held[made] then
         hold(revision, made)
     end
 
@@ -155,7 +155,7 @@ end
 --- counted by `added` or `applied`, so this keeps only declarations.
 export function own(made: any): nil
     if made.tag == "nominal" then
-        local declared = assert(state.open).declared
+        local declared = assert(state.open)._declared
         declared[#declared + 1] = made
     end
 end
@@ -384,7 +384,7 @@ end
 export function release(revision: Revision): nil
     assert(revision ~= state.open, "a revision is released once its check is over")
     local held: {any} = {}
-    for each in pairs(revision.held) do
+    for each in pairs(revision._held) do
         local entry = entries[each]
         if entry ~= nil then
             held[#held + 1] = each
@@ -396,13 +396,13 @@ export function release(revision: Revision): nil
     end
     -- An application is a declaration that others can hold too.
     local emptied: {any} = {}
-    for _, declared in ipairs(revision.declared) do
+    for _, declared in ipairs(revision._declared) do
         if entries[declared] == nil and not gone[declared] and not lasting[declared] then
             emptied[#emptied + 1] = declared
         end
     end
-    revision.held = {}
-    revision.declared = {}
+    revision._held = {}
+    revision._declared = {}
     letGo(held, emptied)
     for _, each in ipairs(emptied) do
         empty(each)

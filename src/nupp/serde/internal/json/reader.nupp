@@ -19,33 +19,33 @@ export record Input<M is internal.value.Member> is internal.value.Reader<M>
 end
 
 function Input.expire(self): nil
-    self.expired = true
+    self._expired = true
 end
 
 function Input.live(self): nil
-    if self.expired then
+    if self._expired then
         error("value reader scope has expired", 2)
     end
 end
 
 function Input.context(self): internal.value.Context?
     self:live()
-    return self.sourceContext
+    return self._sourceContext
 end
 
 function Input.isnull(self): boolean
     self:live()
-    return self.mapKey == nil and self.cursor:peek() == "null"
+    return self._mapKey == nil and self._cursor:peek() == "null"
 end
 
 function Input.key(self): string?
     self:live()
-    local key = self.mapKey
+    local key = self._mapKey
     if key ~= nil then
-        if self.usedKey then
+        if self._usedKey then
             error("map key has already been consumed", 2)
         end
-        self.usedKey = true
+        self._usedKey = true
     end
 
     return key
@@ -53,13 +53,13 @@ end
 
 function Input.readnull(exclusive self, member: M): nil
     self:live()
-    if not self.plan.description.nullable and self.plan.description.kind ~= "null" then
+    if not self._plan.description.nullable and self._plan.description.kind ~= "null" then
         error("binding does not admit null", 2)
     end
-    if self.mapKey ~= nil then
+    if self._mapKey ~= nil then
         error("JSON map key cannot be null", 2)
     end
-    self.cursor:readNull()
+    self._cursor:readNull()
 end
 
 function Input.readbool(exclusive self, member: M): boolean
@@ -73,20 +73,20 @@ function Input.readbool(exclusive self, member: M): boolean
         error("JSON map key is not a boolean", 2)
     end
 
-    return self.cursor:readBoolean()
+    return self._cursor:readBoolean()
 end
 
 function Input.readinteger(exclusive self, member: M, width: 8 | 16 | 32 | 64, signed: boolean): internal.value.Integer
     local key = self:key()
-    return numbers.integer(key or self.cursor:readNumber(), width, signed)
+    return numbers.integer(key or self._cursor:readNumber(), width, signed)
 end
 
 function Input.readfloat(exclusive self, member: M, width: 32 | 64): number
     self:live()
-    if self.mapKey ~= nil then
+    if self._mapKey ~= nil then
         error("JSON map key cannot be a float", 2)
     end
-    local value = tonumber(self.cursor:readNumber())
+    local value = tonumber(self._cursor:readNumber())
     if value == nil then
         error("invalid float", 2)
     end
@@ -96,7 +96,7 @@ end
 
 function Input.readbiginteger(exclusive self, member: M): string
     self:live()
-    local value = self.cursor:readNumber()
+    local value = self._cursor:readNumber()
     if not value:match("^%-?%d+$") then
         error("expected big integer", 2)
     end
@@ -106,7 +106,7 @@ end
 
 function Input.readdecimal(exclusive self, member: M): internal.value.Decimal
     self:live()
-    local token = self.cursor:readNumber()
+    local token = self._cursor:readNumber()
     local mantissa, exponent = token:match("^(.-)[eE]([+-]?%d+)$")
     if mantissa == nil then
         mantissa, exponent = token, "0"
@@ -136,17 +136,17 @@ end
 
 function Input.readnumbertoken(exclusive self, member: M): string
     self:live()
-    return self.cursor:readNumber()
+    return self._cursor:readNumber()
 end
 
 function Input.readstring(exclusive self, member: M): string
     local key = self:key()
-    return key or self.cursor:readString()
+    return key or self._cursor:readString()
 end
 
 function Input.readbytes(exclusive self, member: M): string
     self:live()
-    local value, problem = encoding.base64decode(self.cursor:readString())
+    local value, problem = encoding.base64decode(self._cursor:readString())
     if value == nil then
         error(problem, 2)
     end
@@ -156,11 +156,11 @@ end
 
 function Input.readtimestamp(exclusive self, member: M): internal.value.Timestamp
     self:live()
-    local kind = self.cursor:peek()
+    local kind = self._cursor:peek()
     if kind == "string" then
-        return self.policy:parsetimestamp(member, self.cursor:readString(), "string")
+        return self._policy:parsetimestamp(member, self._cursor:readString(), "string")
     elseif kind == "number" then
-        return self.policy:parsetimestamp(member, self.cursor:readNumber(), "number")
+        return self._policy:parsetimestamp(member, self._cursor:readNumber(), "number")
     else
         error("expected a timestamp", 2)
     end
@@ -173,14 +173,14 @@ end
 
 function Input.readdocument<D>(exclusive self, member: M, adapter: internal.value.DocumentAdapter<D>): D
     self:live()
-    local mark = self.cursor:mark()
-    local reader = document.contents(self.cursor, self.sourceContext)
+    local mark = self._cursor:mark()
+    local reader = document.contents(self._cursor, self._sourceContext)
     local ok, result = pcall(adapter.readcontents, adapter, reader)
     reader:expire()
     if not ok then
         error(result, 0)
     end
-    local complete, problem = pcall(self.cursor.consumed, self.cursor, mark)
+    local complete, problem = pcall(self._cursor.consumed, self._cursor, mark)
     if not complete then
         error(publication.discardfailed(adapter, result as D, problem), 0)
     end
@@ -190,13 +190,13 @@ end
 
 function Input.child(self, member: M): Input<M>
     return Input<M>(
-        cursor = self.cursor,
-        policy = self.policy,
-        plan = self.plan:child(member) or self.plan,
-        sourceContext = self.sourceContext,
-        mapKey = nil,
-        usedKey = false,
-        expired = false
+        _cursor = self._cursor,
+        _policy = self._policy,
+        _plan = self._plan:child(member) or self._plan,
+        _sourceContext = self._sourceContext,
+        _mapKey = nil,
+        _usedKey = false,
+        _expired = false
     )
 end
 
@@ -209,36 +209,36 @@ function Input.object<S>(
     union: boolean
 ): nil
     self:live()
-    self.cursor:start("object")
+    self._cursor:start("object")
     local count: integer = 0
     while true do
-        local name = self.cursor:nextKey()
+        local name = self._cursor:nextKey()
         if name == nil then
             break
         end
         count += 1
-        local field = self.plan:member(name)
-        local mark = self.cursor:mark()
-        if field ~= nil and self.plan:action(field) == "traverse" then
-            self.cursor:selectMember(field.name)
+        local field = self._plan:member(name)
+        local mark = self._cursor:mark()
+        if field ~= nil and self._plan:action(field) == "traverse" then
+            self._cursor:selectMember(field.name)
             local reader = self:child(field)
             local ok, problem = pcall(consume.apply, consume, state, field, reader)
-            reader.expired = true
+            reader._expired = true
             if not ok then
-                error(errors.wraperror(problem, self.cursor:path(), self.cursor:offset()), 0)
+                error(errors.wraperror(problem, self._cursor:path(), self._cursor:offset()), 0)
             end
-        elseif field ~= nil or self.plan:omitsName(name) then
-            self.cursor:skipValue()
+        elseif field ~= nil or self._plan:omitsName(name) then
+            self._cursor:skipValue()
         else
-            local reader = document.unknown(self.cursor, self.sourceContext)
+            local reader = document.unknown(self._cursor, self._sourceContext)
             local identity = document.FieldName(name = name)
             local ok, problem = pcall(unknown.apply, unknown, state, identity, reader)
             reader:expire()
             if not ok then
-                error(errors.wraperror(problem, self.cursor:path(), self.cursor:offset()), 0)
+                error(errors.wraperror(problem, self._cursor:path(), self._cursor:offset()), 0)
             end
         end
-        self.cursor:consumed(mark)
+        self._cursor:consumed(mark)
     end
     if union and count ~= 1 then
         error("union requires exactly one alternative", 2)
@@ -273,26 +273,26 @@ function Input.array<S>(
     size: integer?
 ): nil
     self:live()
-    self.cursor:start("array")
+    self._cursor:start("array")
     local index: integer = 0
-    while self.cursor:nextElement() do
+    while self._cursor:nextElement() do
         index += 1
-        local mark = self.cursor:mark()
+        local mark = self._cursor:mark()
         local reader = Input<M>(
-            cursor = self.cursor,
-            policy = self.policy,
-            plan = self.plan:slot(size ~= nil and index or 1) or self.plan,
-            sourceContext = self.sourceContext,
-            mapKey = nil,
-            usedKey = false,
-            expired = false
+            _cursor = self._cursor,
+            _policy = self._policy,
+            _plan = self._plan:slot(size ~= nil and index or 1) or self._plan,
+            _sourceContext = self._sourceContext,
+            _mapKey = nil,
+            _usedKey = false,
+            _expired = false
         )
         local ok, problem = pcall(consume.apply, consume, state, index, reader)
-        reader.expired = true
+        reader._expired = true
         if not ok then
-            error(errors.wraperror(problem, self.cursor:path(), self.cursor:offset()), 0)
+            error(errors.wraperror(problem, self._cursor:path(), self._cursor:offset()), 0)
         end
-        self.cursor:consumed(mark)
+        self._cursor:consumed(mark)
     end
     if size ~= nil and index ~= size then
         error("wrong tuple size", 2)
@@ -325,40 +325,40 @@ function Input.readmap<S>(
     consume: internal.value.EntryConsumer<M, S>
 ): nil
     self:live()
-    self.cursor:start("object")
+    self._cursor:start("object")
     while true do
-        local name = self.cursor:nextKey()
+        local name = self._cursor:nextKey()
         if name == nil then
             break
         end
-        local mark = self.cursor:mark()
+        local mark = self._cursor:mark()
         local reader = Input<M>(
-            cursor = self.cursor,
-            policy = self.policy,
-            plan = self.plan:slot(2) or self.plan,
-            sourceContext = self.sourceContext,
-            mapKey = nil,
-            usedKey = false,
-            expired = false
+            _cursor = self._cursor,
+            _policy = self._policy,
+            _plan = self._plan:slot(2) or self._plan,
+            _sourceContext = self._sourceContext,
+            _mapKey = nil,
+            _usedKey = false,
+            _expired = false
         )
         local key = Input<M>(
-            cursor = syntax.reader(values.encodevalue(name)),
-            policy = self.policy,
-            plan = self.plan:slot(1) or self.plan,
-            sourceContext = self.sourceContext,
-            mapKey = name,
-            usedKey = false,
-            expired = false
+            _cursor = syntax.reader(values.encodevalue(name)),
+            _policy = self._policy,
+            _plan = self._plan:slot(1) or self._plan,
+            _sourceContext = self._sourceContext,
+            _mapKey = name,
+            _usedKey = false,
+            _expired = false
         )
         local ok, problem = pcall(consume.apply, consume, state, key, reader)
-        reader.expired, key.expired = true, true
+        reader._expired, key._expired = true, true
         if not ok then
-            error(errors.wraperror(problem, self.cursor:path(), self.cursor:offset()), 0)
+            error(errors.wraperror(problem, self._cursor:path(), self._cursor:offset()), 0)
         end
-        if not key.usedKey then
+        if not key._usedKey then
             error("map key was not consumed", 2)
         end
-        self.cursor:consumed(mark)
+        self._cursor:consumed(mark)
     end
 end
 
@@ -374,12 +374,12 @@ export function input<M is internal.value.Member>(
     context: internal.value.Context?
 ): Input<M>
     return Input<M>(
-        cursor = cursor,
-        policy = policy,
-        plan = plan,
-        sourceContext = context,
-        mapKey = nil,
-        usedKey = false,
-        expired = false
+        _cursor = cursor,
+        _policy = policy,
+        _plan = plan,
+        _sourceContext = context,
+        _mapKey = nil,
+        _usedKey = false,
+        _expired = false
     )
 end

@@ -23,9 +23,9 @@ local record Document is own.Closeable
 end
 
 function Document.close(takes self): nil
-    if self.handle ~= nil then
-        nuppmarkdownfree(self.handle)
-        self.handle = nil
+    if self._handle ~= nil then
+        nuppmarkdownfree(self._handle)
+        self._handle = nil
     end
 end
 
@@ -52,20 +52,20 @@ export function render(text: string): (string?, string?)
         tostring(nuppmarkdownrevision()) == "27d942c8b0a62d192f616e5bf3578f4b6a89e180/definition-list-1",
         "Markdown header/library mismatch"
     )
-    local document = Document(handle = nil)
-    document.handle = nuppmarkdownnew()
-    assert(document.handle ~= nil, "Markdown allocation failed")
+    local document = Document(_handle = nil)
+    document._handle = nuppmarkdownnew()
+    assert(document._handle ~= nil, "Markdown allocation failed")
     assert(
-        nuppmarkdownrender(document.handle, decoded, #decoded as uint64, 134217728ULL) == 0,
+        nuppmarkdownrender(document._handle, decoded, #decoded as uint64, 134217728ULL) == 0,
         "Markdown resource limit or allocation failure"
     )
-    local size = nuppmarkdownsize(document.handle)
+    local size = nuppmarkdownsize(document._handle)
     assert(size <= 33554432ULL, "Markdown output exceeds 32 MiB")
     local at: uint64 = 0ULL
     local parts: {string} = {}
     local chunks: {string} = {}
     while at < size do
-        local pointer = nuppmarkdowntextat(document.handle, at)
+        local pointer = nuppmarkdowntextat(document._handle, at)
         assert(pointer ~= nil, "Markdown output is missing")
         local part = tostring(pointer)
         parts[#parts + 1] = part

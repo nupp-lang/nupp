@@ -19,16 +19,16 @@ local record Block is bytes.allocator.Block
 end
 
 function Block.read(borrows self): span.Span<uint8> borrows (self)
-    return self.data:read()
+    return self._data:read()
 end
 
 function Block.write(exclusive self): span.Writable<uint8> borrows (self)
-    return self.data:write()
+    return self._data:write()
 end
 
 function Block.close(takes self): nil
-    self.requests.closed = self.requests.closed + 1
-    table.Array.destroy(self.data)
+    self._requests.closed = self._requests.closed + 1
+    table.Array.destroy(self._data)
 end
 
 local function recording(requests: Requests): bytes.allocator.Allocator
@@ -46,7 +46,7 @@ local function recording(requests: Requests): bytes.allocator.Allocator
         requests.extent = extent
         requests.alignment = alignment
 
-        return Block(size = extent, alignment = alignment, data = data, requests = requests)
+        return Block(size = extent, alignment = alignment, _data = data, _requests = requests)
     end
 
     return {allocate = allocate}

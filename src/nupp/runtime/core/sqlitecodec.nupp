@@ -261,9 +261,9 @@ export record Statement is own.Closeable
 end
 
 function Statement.close(takes self): nil
-    local handle = self.handle
+    local handle = self._handle
     if handle ~= nil then
-        self.handle = nil
+        self._handle = nil
         live = live - 1
         local _ = sqlite3_finalize(handle)
     end
@@ -271,64 +271,64 @@ end
 
 --- Whether it is still prepared.
 function Statement.prepared(self): boolean
-    return self.handle ~= nil
+    return self._handle ~= nil
 end
 
 --- Whether it has been stepped and has neither finished nor been reset.
 function Statement.busy(self): boolean
-    return sqlite3_stmt_busy((assert(self.handle, "statement is finalized"))) ~= 0
+    return sqlite3_stmt_busy((assert(self._handle, "statement is finalized"))) ~= 0
 end
 
 function Statement.step(self): int32
-    return sqlite3_step((assert(self.handle, "statement is finalized")))
+    return sqlite3_step((assert(self._handle, "statement is finalized")))
 end
 
 --- The extended code of its connection's last failure.
 function Statement.errcode(self): integer
-    return sqlite3_extended_errcode(sqlite3_db_handle((assert(self.handle, "statement is finalized"))))
+    return sqlite3_extended_errcode(sqlite3_db_handle((assert(self._handle, "statement is finalized"))))
 end
 
 --- Its connection's message for the last failure.
 function Statement.errmsg(self): string
-    return tostring(sqlite3_errmsg(sqlite3_db_handle((assert(self.handle, "statement is finalized")))))
+    return tostring(sqlite3_errmsg(sqlite3_db_handle((assert(self._handle, "statement is finalized")))))
 end
 
 function Statement.reset(self): int32
-    return sqlite3_reset((assert(self.handle, "statement is finalized")))
+    return sqlite3_reset((assert(self._handle, "statement is finalized")))
 end
 
 function Statement.clearbindings(self): int32
-    return sqlite3_clear_bindings((assert(self.handle, "statement is finalized")))
+    return sqlite3_clear_bindings((assert(self._handle, "statement is finalized")))
 end
 
 function Statement.parametercount(self): integer
-    return sqlite3_bind_parameter_count((assert(self.handle, "statement is finalized")))
+    return sqlite3_bind_parameter_count((assert(self._handle, "statement is finalized")))
 end
 
 function Statement.parameterindex(self, name: string): integer
-    return sqlite3_bind_parameter_index((assert(self.handle, "statement is finalized")), name)
+    return sqlite3_bind_parameter_index((assert(self._handle, "statement is finalized")), name)
 end
 
 function Statement.parametername(self, index: integer): string?
-    local name = sqlite3_bind_parameter_name((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+    local name = sqlite3_bind_parameter_name((assert(self._handle, "statement is finalized")), math.i32.wrap(index))
     return name ~= nil and tostring(name) or nil
 end
 
 function Statement.bindnull(self, index: integer): int32
-    return sqlite3_bind_null((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+    return sqlite3_bind_null((assert(self._handle, "statement is finalized")), math.i32.wrap(index))
 end
 
 function Statement.bindinteger(self, index: integer, value: integer): int32
-    return sqlite3_bind_int64((assert(self.handle, "statement is finalized")), math.i32.wrap(index), value)
+    return sqlite3_bind_int64((assert(self._handle, "statement is finalized")), math.i32.wrap(index), value)
 end
 
 function Statement.bindfloat(self, index: integer, value: number): int32
-    return sqlite3_bind_double((assert(self.handle, "statement is finalized")), math.i32.wrap(index), value)
+    return sqlite3_bind_double((assert(self._handle, "statement is finalized")), math.i32.wrap(index), value)
 end
 
 function Statement.bindtext(self, index: integer, value: string): int32
     return sqlite3_bind_text64(
-        assert(self.handle, "statement is finalized"),
+        assert(self._handle, "statement is finalized"),
         math.i32.wrap(index),
         value,
         #value as uint64,
@@ -339,7 +339,7 @@ end
 
 function Statement.bindblob(self, index: integer, value: string): int32
     return sqlite3_bind_blob64(
-        assert(self.handle, "statement is finalized"),
+        assert(self._handle, "statement is finalized"),
         math.i32.wrap(index),
         value,
         #value as uint64,
@@ -348,37 +348,37 @@ function Statement.bindblob(self, index: integer, value: string): int32
 end
 
 function Statement.columncount(self): integer
-    return sqlite3_column_count((assert(self.handle, "statement is finalized")))
+    return sqlite3_column_count((assert(self._handle, "statement is finalized")))
 end
 
 function Statement.columnname(self, index: integer): string
-    local name = sqlite3_column_name((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+    local name = sqlite3_column_name((assert(self._handle, "statement is finalized")), math.i32.wrap(index))
     return name ~= nil and tostring(name) or ""
 end
 
 function Statement.columntype(self, index: integer): int32
-    return sqlite3_column_type((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+    return sqlite3_column_type((assert(self._handle, "statement is finalized")), math.i32.wrap(index))
 end
 
 function Statement.columninteger(self, index: integer): integer
-    return sqlite3_column_int64((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+    return sqlite3_column_int64((assert(self._handle, "statement is finalized")), math.i32.wrap(index))
 end
 
 function Statement.columnfloat(self, index: integer): number
-    return sqlite3_column_double((assert(self.handle, "statement is finalized")), math.i32.wrap(index))
+    return sqlite3_column_double((assert(self._handle, "statement is finalized")), math.i32.wrap(index))
 end
 
 -- Text and blobs are read before their length, as SQLite asks: reading
 -- may convert the value, and the length is of what it became.
 function Statement.columntext(self, index: integer): string
-    local handle = assert(self.handle, "statement is finalized")
+    local handle = assert(self._handle, "statement is finalized")
     local at = math.i32.wrap(index)
     local text = sqlite3_column_text(handle, at)
     return copied(text, sqlite3_column_bytes(handle, at))
 end
 
 function Statement.columnblob(self, index: integer): string
-    local handle = assert(self.handle, "statement is finalized")
+    local handle = assert(self._handle, "statement is finalized")
     local at = math.i32.wrap(index)
     local blob = sqlite3_column_blob(handle, at)
     return copied(blob, sqlite3_column_bytes(handle, at))
@@ -391,9 +391,9 @@ export record Database is own.Closeable
 end
 
 function Database.close(takes self): nil
-    local handle = self.handle
+    local handle = self._handle
     if handle ~= nil then
-        self.handle = nil
+        self._handle = nil
         live = live - 1
         local _ = sqlite3_close_v2(handle)
     end
@@ -401,51 +401,51 @@ end
 
 --- Whether it is still open.
 function Database.opened(self): boolean
-    return self.handle ~= nil
+    return self._handle ~= nil
 end
 
 function Database.errcode(self): integer
-    return sqlite3_extended_errcode((assert(self.handle, "connection is closed")))
+    return sqlite3_extended_errcode((assert(self._handle, "connection is closed")))
 end
 
 function Database.errmsg(self): string
-    return tostring(sqlite3_errmsg((assert(self.handle, "connection is closed"))))
+    return tostring(sqlite3_errmsg((assert(self._handle, "connection is closed"))))
 end
 
 --- The byte offset of the token the last error was found at, from the
 --- start of the text last prepared, or -1.
 function Database.erroroffset(self): integer
-    return sqlite3_error_offset((assert(self.handle, "connection is closed")))
+    return sqlite3_error_offset((assert(self._handle, "connection is closed")))
 end
 
 function Database.busytimeout(self, milliseconds: integer): int32
-    return sqlite3_busy_timeout((assert(self.handle, "connection is closed")), math.i32.wrap(milliseconds))
+    return sqlite3_busy_timeout((assert(self._handle, "connection is closed")), math.i32.wrap(milliseconds))
 end
 
 function Database.changes(self): integer
-    return sqlite3_changes64((assert(self.handle, "connection is closed")))
+    return sqlite3_changes64((assert(self._handle, "connection is closed")))
 end
 
 function Database.totalchanges(self): integer
-    return sqlite3_total_changes64((assert(self.handle, "connection is closed")))
+    return sqlite3_total_changes64((assert(self._handle, "connection is closed")))
 end
 
 function Database.lastrowid(self): integer
-    return sqlite3_last_insert_rowid((assert(self.handle, "connection is closed")))
+    return sqlite3_last_insert_rowid((assert(self._handle, "connection is closed")))
 end
 
 function Database.autocommit(self): boolean
-    return sqlite3_get_autocommit((assert(self.handle, "connection is closed"))) ~= 0
+    return sqlite3_get_autocommit((assert(self._handle, "connection is closed"))) ~= 0
 end
 
 function Database.setlastrowid(self, rowid: integer): nil
-    sqlite3_set_last_insert_rowid((assert(self.handle, "connection is closed")), rowid)
+    sqlite3_set_last_insert_rowid((assert(self._handle, "connection is closed")), rowid)
 end
 
 --- The main database's bytes, as its file holds them once everything is
 --- written; nil when SQLite has no memory for them.
 function Database.serialize(self): string?
-    local handle = assert(self.handle, "connection is closed")
+    local handle = assert(self._handle, "connection is closed")
     local length = Length()
     length.value = 0
     local made = sqlite3_serialize(handle, MAIN, length, 0)
@@ -461,7 +461,7 @@ end
 
 --- Replaces the main database, in memory, with the one `bytes` holds.
 function Database.deserialize(self, bytes: string): int32
-    local handle = assert(self.handle, "connection is closed")
+    local handle = assert(self._handle, "connection is closed")
     local data = sqlite3_malloc64(#bytes as uint64)
     if data == nil then
         return NOMEM
@@ -482,7 +482,7 @@ end
 --- whitespace and comments or on failure, and how many bytes from
 --- `offset` it consumed.
 function Database.prepare(self, sql: string, offset: integer): (int32, Statement?, integer)
-    local handle = assert(self.handle, "connection is closed")
+    local handle = assert(self._handle, "connection is closed")
     assert(offset >= 0 and offset <= #sql, "prepare offset is outside the text")
     local made = Slot()
     local start = TextSlot()
@@ -516,9 +516,9 @@ function Database.prepare(self, sql: string, offset: integer): (int32, Statement
         made.value = nil
     end
     live = live + 1
-    local statement = Statement(handle = nil)
+    local statement = Statement(_handle = nil)
     @unsafe do
-        statement.handle = value
+        statement._handle = value
     end
 
     return status, statement, consumed
@@ -539,9 +539,9 @@ export function open(path: string, flags: int32): (int32, Database?)
         made.value = nil
     end
     live = live + 1
-    local database = Database(handle = nil)
+    local database = Database(_handle = nil)
     @unsafe do
-        database.handle = value
+        database._handle = value
     end
     local _ = sqlite3_extended_result_codes(value, 1)
     local _ = sqlite3_db_config(value, DBCONFIG_DEFENSIVE, 1 as int32, nil as voidptr?)
@@ -551,10 +551,10 @@ end
 
 --- A connection that is closed already.
 export function closeddatabase(): Database
-    return Database(handle = nil)
+    return Database(_handle = nil)
 end
 
 --- A statement that is finalized already.
 export function finalizedstatement(): Statement
-    return Statement(handle = nil)
+    return Statement(_handle = nil)
 end

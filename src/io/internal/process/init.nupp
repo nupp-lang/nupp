@@ -154,12 +154,12 @@ end
 --- or this end has been closed. A read returns empty exactly when this is
 --- true.
 function Reader.isended(self): boolean
-    return self.closed or self.eof and #self.pending == 0
+    return self._closed or self._eof and #self._pending == 0
 end
 
 --- Whether this end has been closed.
 function Reader.isreleased(self): boolean
-    return self.closed
+    return self._closed
 end
 
 --- Takes whatever is available: the bytes, or nil when there are none, with
@@ -202,7 +202,7 @@ end
 --- at the end of the stream and nil with a reason once this end is closed.
 --- @raises string when count is not a positive integer
 function Reader.read(exclusive self, count: integer): (string?, string?)
-    if self.closed then
+    if self._closed then
         return nil, "the process reader is closed"
     end
     local wanted = positive(count, "process reader count", 2)
@@ -215,7 +215,7 @@ function Reader.read(exclusive self, count: integer): (string?, string?)
             return chunk
         end
         if ended then
-            if self.closed then
+            if self._closed then
                 return nil, "the process reader is closed"
             end
 
@@ -227,12 +227,12 @@ end
 --- @raises string when the destination is empty
 function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
     local wanted = positive(#destination, "process reader destination length", 2)
-    if self.closed then
+    if self._closed then
         return nil, "the process reader is closed"
     end
-    local backend = self.owner.backend as contracts.Provider
+    local backend = self._owner.backend as contracts.Provider
     local readInto = backend.readspan
-    if #self.pending > 0 or readInto == nil then
+    if #self._pending > 0 or readInto == nil then
         local chunk, reason = self:read(wanted)
         if chunk == nil then
             return nil, reason
@@ -240,18 +240,18 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
         internal.bytes.copyStringToSpan(destination, chunk)
         return #chunk
     end
-    if self.eof then
+    if self._eof then
         return 0
     end
     local landed: integer = 0
 
     local function ready(): boolean
-        if self.closed or self.eof then
+        if self._closed or self._eof then
             return true
         end
-        local got = readInto(backend, self.handle, destination)
+        local got = readInto(backend, self._handle, destination)
         if got == nil then
-            self.eof = true;
+            self._eof = true;
             return true
         end
         if got < 0 or got > wanted or got % 1 ~= 0 then
@@ -263,15 +263,15 @@ function Reader.readspan(exclusive self, exclusive destination: span.ByteWriteSp
     end
 
     local function interest(): types.Interest
-        return types.Interest(child = self.owner.handle, read = {self.handle}, write = {})
+        return types.Interest(child = self._owner.handle, read = {self._handle}, write = {})
     end
 
     while true do
-        await(self.owner, "process stream read", ready, interest)
-        if self.closed then
+        await(self._owner, "process stream read", ready, interest)
+        if self._closed then
             return nil, "the process reader is closed"
         end
-        if landed > 0 or self.eof then
+        if landed > 0 or self._eof then
             return landed
         end
     end
@@ -318,42 +318,42 @@ end
 --- Whether the far end has gone, so that no amount of waiting will deliver another
 --- byte, or this end has been closed.
 function Writer.isended(self): boolean
-    return self.closed or self.gone
+    return self._closed or self._gone
 end
 
 --- Whether this end has been closed.
 function Writer.isreleased(self): boolean
-    return self.closed
+    return self._closed
 end
 
 --- Writes what the pipe will take without waiting. Returns how many bytes
 --- went, which may be none and may be fewer than offered.
 --- @raises string when the provider returns an invalid result
 function Writer.offer(self, borrows data: string | span.Span<uint8>): integer
-    if self.closed or self.gone or byteLength(data) == 0 then
+    if self._closed or self._gone or byteLength(data) == 0 then
         return 0
     end
-    if #self.filepending > 0 then
-        local pending = self.filepending
-        self.filepending = ""
+    if #self._filepending > 0 then
+        local pending = self._filepending
+        self._filepending = ""
         local accepted = self:offer(pending)
-        self.filepending = pending:sub(accepted + 1) .. self.filepending
-        if #self.filepending > 0 or self.gone then
+        self._filepending = pending:sub(accepted + 1) .. self._filepending
+        if #self._filepending > 0 or self._gone then
             return 0
         end
     end
-    local backend = self.owner.backend as contracts.Provider
+    local backend = self._owner.backend as contracts.Provider
     -- A provider in plain Lua may answer a fraction, which the check answers for.
     local sent: number
     local gone: boolean
     if valueType(data) == "string" then
-        sent, gone = backend:write(self.handle, tostring(data))
+        sent, gone = backend:write(self._handle, tostring(data))
     else
         local writeFrom = backend.writespan
         if writeFrom == nil then
-            sent, gone = backend:write(self.handle, spanString(data as span.Span<uint8>))
+            sent, gone = backend:write(self._handle, spanString(data as span.Span<uint8>))
         else
-            sent, gone = writeFrom(backend, self.handle, data as span.Span<uint8>)
+            sent, gone = writeFrom(backend, self._handle, data as span.Span<uint8>)
         end
     end
     if type(sent) ~= "number" or sent < 0 or sent > byteLength(data) or sent ~= math.floor(sent) then
@@ -366,7 +366,7 @@ function Writer.offer(self, borrows data: string | span.Span<uint8>): integer
         -- Nobody is reading and nobody will. Recording it is what stops a writer
         -- waiting on room that will never come; the bytes that did go still count,
         -- and this stream is still open and still ours to close.
-        self.gone = true
+        self._gone = true
     end
 
     return sent as integer
@@ -392,7 +392,7 @@ function Writer.send(
     deadline: number?,
     stalltimeoutms: integer?
 ): integer
-    if self.closed or self.gone then
+    if self._closed or self._gone then
         return 0
     end
     local sent: integer = 0
@@ -401,7 +401,7 @@ function Writer.send(
     local function interest(): types.Interest
         -- Room in this pipe, and the child: a child that exits makes every
         -- remaining write impossible, which is an answer too.
-        return types.Interest(child = self.owner.handle, read = {}, write = {self.handle})
+        return types.Interest(child = self._owner.handle, read = {}, write = {self._handle})
     end
 
     -- Both of these are written above the loop rather than in it, so the loop holds
@@ -409,7 +409,7 @@ function Writer.send(
     -- What the pass they belong to varies by is `sent` and `before`, and a name
     -- declared out here is the same cell every pass.
     local function offered(): boolean
-        if self.closed or self.gone then
+        if self._closed or self._gone then
             return true
         end
         if valueType(data) == "string" then
@@ -424,8 +424,8 @@ function Writer.send(
         return sent > before
     end
 
-    while sent < byteLength(data) and not self.closed and not self.gone do
-        local now = self.owner.backend:now()
+    while sent < byteLength(data) and not self._closed and not self._gone do
+        local now = self._owner.backend:now()
         -- Checked here as well as by the wait, because a pipe that always takes
         -- something never makes the wait look at the clock.
         if deadline ~= nil and now >= deadline then
@@ -439,7 +439,7 @@ function Writer.send(
                 stopAt = stalled
             end
         end
-        local completed = await(self.owner, "process stream write", offered, interest, stopAt)
+        local completed = await(self._owner, "process stream write", offered, interest, stopAt)
         if not completed then
             break
         end
@@ -454,14 +454,14 @@ end
 --- scope's. `send` takes an explicit deadline or stall bound for a caller that
 --- needs one of its own.
 function Writer.write(exclusive self, bytes: string): (boolean, string?)
-    if self.closed then
+    if self._closed then
         return false, "the process writer is closed"
     end
-    if self.gone then
+    if self._gone then
         return false, "the child is no longer reading this stream"
     end
-    bytes = self.filepending .. bytes
-    self.filepending = ""
+    bytes = self._filepending .. bytes
+    self._filepending = ""
     local ok, sent = pcall(function(): integer
         return self:send(bytes)
     end)
@@ -469,7 +469,7 @@ function Writer.write(exclusive self, bytes: string): (boolean, string?)
         return false, tostring(sent)
     end
     if sent ~= #bytes then
-        if self.gone then
+        if self._gone then
             return false, "the child stopped reading before every byte was written"
         end
         return false, "the process writer was closed before every byte was written"
@@ -479,13 +479,13 @@ function Writer.write(exclusive self, bytes: string): (boolean, string?)
 end
 
 function Writer.writespan(exclusive self, borrows source: span.Span<uint8>): (integer?, string?)
-    if self.closed then
+    if self._closed then
         return nil, "the process writer is closed"
     end
-    if self.gone then
+    if self._gone then
         return nil, "the child is no longer reading this stream"
     end
-    if #self.filepending > 0 then
+    if #self._filepending > 0 then
         local ok, why = self:write("")
         if not ok then
             return nil, why
@@ -498,7 +498,7 @@ function Writer.writespan(exclusive self, borrows source: span.Span<uint8>): (in
         return nil, tostring(sent)
     end
     if sent ~= #source then
-        if self.gone then
+        if self._gone then
             return nil, "the child stopped reading before every byte was written"
         end
         return nil, "the process writer was closed before every byte was written"
@@ -508,14 +508,14 @@ function Writer.writespan(exclusive self, borrows source: span.Span<uint8>): (in
 end
 
 function Writer.flush(self): (boolean, string?)
-    if self.closed then
+    if self._closed then
         return false, "the process writer is closed"
     end
-    if self.gone then
+    if self._gone then
         return false, "the child is no longer reading this stream"
     end
 
-    if #self.filepending > 0 then
+    if #self._filepending > 0 then
         return self:write("")
     end
 
@@ -533,7 +533,7 @@ end
 --- is told there is no more input.
 --- @raises string when the platform reported a problem, released or not
 function Writer.close(takes self): nil
-    if self.closed then
+    if self._closed then
         return
     end
     local ok, reason = self:flush()
@@ -546,8 +546,8 @@ end
 internal.bytes.readercompat(Reader as table)
 
 function Reader.unread(self: Reader, bytes: string): nil
-    self.pending = bytes .. self.pending
-    self.eof = false
+    self._pending = bytes .. self._pending
+    self._eof = false
 end
 
 -- Only a timed poll creates the two cells captured by the readiness callback.
@@ -555,7 +555,7 @@ function pollUntil(borrows self: Reader, wanted: integer, timeoutms: integer): (
     local chunk: string? = nil
     local ended = false
     await(
-        self.owner,
+        self._owner,
         "process stream read",
         function(): boolean
             local got, over = takeNow(self, wanted)
@@ -566,26 +566,26 @@ function pollUntil(borrows self: Reader, wanted: integer, timeoutms: integer): (
         end,
         function(): types.Interest
             -- The child ending can wake a read even if the pipe has no data.
-            return types.Interest(child = self.owner.handle, read = {self.handle}, write = {})
+            return types.Interest(child = self._owner.handle, read = {self._handle}, write = {})
         end,
-        self.owner.backend:now() + timeoutms
+        self._owner.backend:now() + timeoutms
     )
 
     return chunk, ended
 end
 
 function takeNow(borrows self: Reader, wanted: integer): (string?, boolean)
-    if not self.closed and #self.pending > 0 then
-        local result = self.pending:sub(1, wanted)
-        self.pending = self.pending:sub(#result + 1)
+    if not self._closed and #self._pending > 0 then
+        local result = self._pending:sub(1, wanted)
+        self._pending = self._pending:sub(#result + 1)
         return result, false
     end
-    if self.closed or self.eof then
+    if self._closed or self._eof then
         return nil, true
     end
-    local got = self.owner.backend:read(self.handle, wanted)
+    local got = self._owner.backend:read(self._handle, wanted)
     if got == nil then
-        self.eof = true
+        self._eof = true
 
         return nil, true
     end
@@ -604,7 +604,7 @@ end
 
 -- Releases one stream, reader or writer: the two share every field this touches.
 releaseStream = function(borrows stream: Reader | Writer | nil): nil
-    if stream == nil or stream.closed then
+    if stream == nil or stream._closed then
         return
     end
     -- `closeStream` is return-only, so a raise is a backend breaking its contract
@@ -612,10 +612,10 @@ releaseStream = function(borrows stream: Reader | Writer | nil): nil
     -- stream is still ours, the safe reading is that it is gone: retaining one
     -- native handle is a bounded cost, and retrying a returned handle is not.
     local ok, released, why = pcall(function(): (boolean?, string?)
-        return stream.owner.backend:closestream(stream.handle)
+        return stream._owner.backend:closestream(stream._handle)
     end)
     if not ok then
-        stream.closed = true
+        stream._closed = true
         error(
             (
                 "nupp: closing a process stream raised: %s"
@@ -625,7 +625,7 @@ releaseStream = function(borrows stream: Reader | Writer | nil): nil
     end
     -- Set before the raise below, and deliberately: the error is what happened,
     -- `closed` is what is now true, and the second outlives the first.
-    stream.closed = released == true
+    stream._closed = released == true
     if why == nil and released ~= true then
         -- A refusal that named no reason. The contract asks for one, but a caller
         -- returning here believing the stream shut is the worst of the outcomes
@@ -806,12 +806,12 @@ end
 
 --- Whether it is still running, enforcing an elapsed process deadline first.
 function Process.isrunning(self): boolean
-    if self.state.exit ~= nil then
+    if self._state.exit ~= nil then
         return false
     end
-    pumpOnce(self.state)
+    pumpOnce(self._state)
 
-    return self.state.exit == nil
+    return self._state.exit == nil
 end
 
 --- Waits for it to end and returns how.
@@ -819,35 +819,35 @@ end
 --- Suspends while it runs.
 function Process.wait(self): Exit
     await(
-        self.state,
+        self._state,
         "process wait",
         function(): boolean
-            return self.state.exit ~= nil
+            return self._state.exit ~= nil
         end,
         function(): types.Interest
             -- The child alone. Its streams are deliberately left out: output nobody
             -- is reading stays ready forever, so asking about it here would turn
             -- this sleep into a spin. The cost is that waiting without draining can
             -- fill a pipe and stall, which is exactly what `communicate` is for.
-            return types.Interest(child = self.state.handle, read = {}, write = {})
+            return types.Interest(child = self._state.handle, read = {}, write = {})
         end
     )
-    if self.state.timedOut and self.state.exit ~= nil then
-        self.state.exit.timedout = true
+    if self._state.timedOut and self._state.exit ~= nil then
+        self._state.exit.timedout = true
     end
 
-    return self.state.exit as Exit
+    return self._state.exit as Exit
 end
 
 --- Asks the direct child to end; `force` insists. Descendants keep their
 --- ordinary operating-system lifetime. Returns whether the request was
 --- made.
 function Process.kill(self, force: boolean?): (boolean, nupp.io.Error?)
-    if self.state.exit ~= nil then
+    if self._state.exit ~= nil then
         return true
     end
     local ok, problem = pcall(function(): nil
-        self.state.backend:kill(self.state.handle, force == true)
+        self._state.backend:kill(self._state.handle, force == true)
     end)
     if not ok then
         return false, nupp.io.toError(problem == nil and "the process could not be terminated" or tostring(problem))
@@ -883,9 +883,9 @@ function Process.communicate(self, options: CommunicateOptions?): (Result?, nupp
         local stdin = own.borrow(self.stdin)
         local stdout = own.borrow(self.stdout)
         local stderr = own.borrow(self.stderr)
-        if stdin ~= nil and not stdin.closed then
-            pending = stdin.filepending .. pending
-            stdin.filepending = ""
+        if stdin ~= nil and not stdin._closed then
+            pending = stdin._filepending .. pending
+            stdin._filepending = ""
         end
         local sent = 0
         local out, err = {}, {}
@@ -893,15 +893,15 @@ function Process.communicate(self, options: CommunicateOptions?): (Result?, nupp
 
         local function inputDone(): boolean
             -- Gone counts as done: there is nobody to deliver the rest to.
-            return stdin == nil or stdin.closed or stdin.gone
+            return stdin == nil or stdin._closed or stdin._gone
         end
 
         local function outputDone(): boolean
-            return (stdout == nil or stdout.eof or stdout.closed) and (stderr == nil or stderr.eof or stderr.closed)
+            return (stdout == nil or stdout._eof or stdout._closed) and (stderr == nil or stderr._eof or stderr._closed)
         end
 
         local function idle(): boolean
-            return (inputDone() and outputDone()) or self.state.exit ~= nil and outputDone()
+            return (inputDone() and outputDone()) or self._state.exit ~= nil and outputDone()
         end
 
         -- A child that has ended will never read again, so whatever is left of the
@@ -909,7 +909,7 @@ function Process.communicate(self, options: CommunicateOptions?): (Result?, nupp
         -- it here keeps this function's promise that stdin is closed by the time it
         -- returns, including when the child finished early.
         local function abandonInput(): nil
-            if stdin ~= nil and not stdin.closed then
+            if stdin ~= nil and not stdin._closed then
                 releaseStream(stdin)
             end
         end
@@ -925,27 +925,27 @@ function Process.communicate(self, options: CommunicateOptions?): (Result?, nupp
         -- compiles. It reads what varies through names the loop shares with it.
         local function interest(): types.Interest
             local read: {any} = {}
-            if stdout ~= nil and not stdout.eof and not stdout.closed then
-                read[#read + 1] = stdout.handle
+            if stdout ~= nil and not stdout._eof and not stdout._closed then
+                read[#read + 1] = stdout._handle
             end
-            if stderr ~= nil and not stderr.eof and not stderr.closed then
-                read[#read + 1] = stderr.handle
+            if stderr ~= nil and not stderr._eof and not stderr._closed then
+                read[#read + 1] = stderr._handle
             end
             local write: {any} = {}
             -- Gone is excluded the way closed is: a broken pipe polls ready
             -- forever, so putting it in the write set would make every wait
             -- return immediately and the drain loop spin until the outputs
             -- reach end of file.
-            if stdin ~= nil and not stdin.closed and not stdin.gone and sent < #pending then
-                write[#write + 1] = stdin.handle
+            if stdin ~= nil and not stdin._closed and not stdin._gone and sent < #pending then
+                write[#write + 1] = stdin._handle
             end
 
-            return types.Interest(child = self.state.handle, read = read, write = write)
+            return types.Interest(child = self._state.handle, read = read, write = write)
         end
 
         while not (inputDone() and outputDone()) do
             local moved = false
-            if stdin ~= nil and not stdin.closed then
+            if stdin ~= nil and not stdin._closed then
                 if sent < #pending then
                     local wrote = stdin:offer(pending:sub(sent + 1))
                     if wrote > 0 then
@@ -961,7 +961,7 @@ function Process.communicate(self, options: CommunicateOptions?): (Result?, nupp
                     moved = true
                 end
             end
-            if stdout ~= nil and not stdout.eof and not stdout.closed then
+            if stdout ~= nil and not stdout._eof and not stdout._closed then
                 local chunk, ended = stdout:poll()
                 if chunk ~= nil or ended then
                     if chunk ~= nil then
@@ -975,7 +975,7 @@ function Process.communicate(self, options: CommunicateOptions?): (Result?, nupp
                     moved = true
                 end
             end
-            if stderr ~= nil and not stderr.eof and not stderr.closed then
+            if stderr ~= nil and not stderr._eof and not stderr._closed then
                 local chunk, ended = stderr:poll()
                 if chunk ~= nil or ended then
                     if chunk ~= nil then
@@ -997,7 +997,7 @@ function Process.communicate(self, options: CommunicateOptions?): (Result?, nupp
                 if idle() then
                     break
                 end
-                awaitTick(self.state, "process communicate", interest)
+                awaitTick(self._state, "process communicate", interest)
             end
         end
 
@@ -1023,15 +1023,15 @@ end
 --- @return "exit" or "signal", or an I/O failure message
 --- @return the exit status or signal number
 function Process.close(self): (boolean?, string?, integer?)
-    return blockingFileCall(self.state, closeFile, self)
+    return blockingFileCall(self._state, closeFile, self)
 end
 
 function closeFile(borrows self: Process): (boolean?, string?, integer?)
-    if self.state.reaped then
+    if self._state.reaped then
         error("attempt to use a closed file", 2)
     end
     local ok, reason = true, nil
-    if self.stdin ~= nil and not self.stdin.closed then
+    if self.stdin ~= nil and not self.stdin._closed then
         ok, reason = self:flush()
     end
     if self.stdin ~= nil then
@@ -1070,7 +1070,7 @@ function Process._drop(takes self: Process): nil
 end
 
 function teardown(borrows self: Process): nil
-    local state = self.state
+    local state = self._state
     if state.reaped then
         return
     end
@@ -1226,9 +1226,9 @@ function teardown(borrows self: Process): nil
     -- The aggregate, and only now: every stream given back, the pump gone, and the
     -- child handle released. `reaped` answering anything less would let a repeat
     -- call return early with something still held.
-    state.reaped = (self.stdin == nil or self.stdin.closed)
-        and (self.stdout == nil or self.stdout.closed)
-        and (self.stderr == nil or self.stderr.closed)
+    state.reaped = (self.stdin == nil or self.stdin._closed)
+        and (self.stdout == nil or self.stdout._closed)
+        and (self.stderr == nil or self.stderr._closed)
         and state.pump == nil
         and state.childReleased
     if state.reaped then
@@ -1518,7 +1518,7 @@ newReader = function(owner: any, handle: any): Reader?
         return nil
     end
 
-    return Reader(owner = owner, handle = handle, closed = false, eof = false, pending = "")
+    return Reader(_owner = owner, _handle = handle, _closed = false, _eof = false, _pending = "")
 end
 
 newWriter = function(owner: any, handle: any): Writer?
@@ -1527,13 +1527,13 @@ newWriter = function(owner: any, handle: any): Writer?
     end
 
     return Writer(
-        owner = owner,
-        handle = handle,
-        closed = false,
-        gone = false,
-        filepending = "",
-        filemode = "full",
-        filesize = 8192
+        _owner = owner,
+        _handle = handle,
+        _closed = false,
+        _gone = false,
+        _filepending = "",
+        _filemode = "full",
+        _filesize = 8192
     )
 end
 
@@ -1714,7 +1714,7 @@ export function spawn(command: string | {string}, options: (Options | string)?):
 
     return fileHandle(
         Process(
-            state = state,
+            _state = state,
             pid = pid,
             stdin = newWriter(state, inHandle),
             stdout = newReader(state, outHandle),
@@ -1792,7 +1792,7 @@ export const processRestore = restorepolicies.policy<Process, ProcessState>({
     prepare = function(state: ProcessState, _: restorepolicies.Context): Process
         return fileHandle(
             Process(
-                state = state.child,
+                _state = state.child,
                 pid = state.pid,
                 stdin = state.stdin,
                 stdout = state.stdout,

@@ -15,15 +15,15 @@ local record KeyView<K> is Set<K>
 end
 
 function KeyView.__contains(self, key: K): boolean
-    return rawget(self.source, key) ~= nil
+    return rawget(self._source, key) ~= nil
 end
 
 function KeyView.__len(self): integer
     local size: integer = 0
-    local key = next(self.source)
+    local key = next(self._source)
     while key ~= nil do
         size = (size + 1) as integer
-        key = next(self.source, key)
+        key = next(self._source, key)
     end
 
     return size
@@ -40,5 +40,5 @@ export function view<K, V>(source: {@readonly [K]: V}): Set<K>
         error("bad argument #1 to 'keyset' (table expected)", 2)
     end
 
-    return KeyView<K>(source = source)
+    return KeyView<K>(_source = source)
 end

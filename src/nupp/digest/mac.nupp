@@ -25,7 +25,7 @@ end
 --- @param key raw authentication key bytes
 --- @return the unfinished incremental context
 function MacFormat.create(self, key: string): Mac
-    local state = self.implementation:create(key)
+    local state = self._implementation:create(key)
     return require("nupp.digest.internal.context").wrap(state, self.name, self.digestsize)
 end
 
@@ -86,7 +86,7 @@ local names: {string} = {}
 local initialized = false
 
 local function descriptor(name: string, implementation: macprovider.Algorithm): MacFormat
-    return MacFormat(name = name, digestsize = implementation.digestsize, implementation = implementation)
+    return MacFormat(name = name, digestsize = implementation.digestsize, _implementation = implementation)
 end
 
 local function initialize(providerName: string): nil

@@ -81,47 +81,47 @@ function Pool.constructor(self, witness: Type<T>, size: integer?)
     elseif type(witness) ~= "table" or rawget(witness as any, "__index") ~= witness then
         error("nupp: pool expects a record or struct declaration", 2)
     end
-    self.witness = witness
-    self.growth = math.max(1, initial)
-    self.backend = backend
+    self._witness = witness
+    self._growth = math.max(1, initial)
+    self._backend = backend
     self.capacity = 0
-    self.available = {}
-    self.values = {}
-    self.freecount = 0
-    self.livecount = 0
-    self.usedcount = 0
-    self.pagecount = 0
-    self.leases = {}
+    self._available = {}
+    self._values = {}
+    self._freecount = 0
+    self._livecount = 0
+    self._usedcount = 0
+    self._pagecount = 0
+    self._leases = {}
     self:reserve(initial)
 end
 
 local setfield: function(exclusive destination: table, key: string, value: integer): nil = rawset as any
 
 local function addpage<T>(exclusive self: Pool<T>): nil
-    local count = self.growth
+    local count = self._growth
     local created: {T}
-    if self.backend == nil then
+    if self._backend == nil then
         created = {}
         for index = 1, count do
-            created[index] = metatable.set({}, self.witness) as T
+            created[index] = metatable.set({}, self._witness) as T
         end
     else
-        created = self.backend.allocate(count) as {T}
+        created = self._backend.allocate(count) as {T}
     end
     local retained = self.capacity
     for index = 1, count do
         local value = created[index]
-        self.values[retained + index] = value
-        self.available[retained + index] = value
-        rawset(self.leases, value as any, false)
+        self._values[retained + index] = value
+        self._available[retained + index] = value
+        rawset(self._leases, value as any, false)
     end
-    local free = self.freecount
+    local free = self._freecount
     for index = count, 1, -1 do
         free = free + 1
-        self.available[free] = created[index]
+        self._available[free] = created[index]
     end
-    self.freecount = free
-    self.pagecount = self.pagecount + 1
+    self._freecount = free
+    self._pagecount = self._pagecount + 1
     setfield(self, "capacity", retained + count)
 end
 
@@ -134,19 +134,19 @@ end
 --- @return the instance, live until it is released
 --- @export
 function Pool.acquire(exclusive self): T
-    if self.freecount == 0 then
+    if self._freecount == 0 then
         addpage(self)
     end
-    local count = self.freecount
-    local value = self.available[count]
-    if self.backend ~= nil then
-        self.backend.clear(value)
+    local count = self._freecount
+    local value = self._available[count]
+    if self._backend ~= nil then
+        self._backend.clear(value)
     end
     -- The unused suffix keeps its array slots allocated for a full release.
-    self.freecount = count - 1
-    self.livecount = self.livecount + 1
-    self.usedcount = self.usedcount + 1
-    rawset(self.leases, value as any, true)
+    self._freecount = count - 1
+    self._livecount = self._livecount + 1
+    self._usedcount = self._usedcount + 1
+    rawset(self._leases, value as any, true)
 
     return value
 end
@@ -161,23 +161,23 @@ end
 --- @raises string when value is not live in this pool
 --- @export
 function Pool.release(exclusive self, value: T): nil
-    if self.livecount == 0 then
+    if self._livecount == 0 then
         error("nupp: pool release without a live lease", 2)
     end
-    if self.backend == nil and metatable.get(value) ~= self.witness then
+    if self._backend == nil and metatable.get(value) ~= self._witness then
         error("nupp: pool release of a value the pool's declaration did not stamp", 2)
     end
-    if rawget(self.leases, value as any) ~= true then
+    if rawget(self._leases, value as any) ~= true then
         error("nupp: pool release of a value not live in this pool", 2)
     end
-    rawset(self.leases, value as any, false)
-    self.livecount = self.livecount - 1
-    if self.backend == nil then
+    rawset(self._leases, value as any, false)
+    self._livecount = self._livecount - 1
+    if self._backend == nil then
         table.clear(value as any)
     end
-    local count = self.freecount + 1
-    self.available[count] = value
-    self.freecount = count
+    local count = self._freecount + 1
+    self._available[count] = value
+    self._freecount = count
 end
 
 --- Ensures at least `count` instances are free, growing in allocation batches.
@@ -189,7 +189,7 @@ function Pool.reserve(exclusive self, count: integer): nil
     if not iscount(count) then
         error("nupp: pool reserve count must be a nonnegative integer", 2)
     end
-    while self.freecount < count do
+    while self._freecount < count do
         addpage(self)
     end
 end
@@ -199,7 +199,7 @@ end
 --- @return the live count
 --- @export
 function Pool.live(self): integer
-    return self.livecount
+    return self._livecount
 end
 
 --- Returns the number of instances available for acquisition.
@@ -207,7 +207,7 @@ end
 --- @return the free count
 --- @export
 function Pool.free(self): integer
-    return self.freecount
+    return self._freecount
 end
 
 --- Returns the number of retained allocation batches.
@@ -215,7 +215,7 @@ end
 --- @return the batch count
 --- @export
 function Pool.pages(self): integer
-    return self.pagecount
+    return self._pagecount
 end
 
 --- Returns the number of acquisitions since the last reset.
@@ -223,7 +223,7 @@ end
 --- @return the acquisition count
 --- @export
 function Pool.used(self): integer
-    return self.usedcount
+    return self._usedcount
 end
 
 --- Restarts acquisition order and counters while retaining all allocations.
@@ -231,16 +231,16 @@ end
 --- @raises string when any lease is live
 --- @export
 function Pool.reset(exclusive self): nil
-    if self.livecount > 0 then
-        error("nupp: pool reset with " .. tostring(self.livecount) .. " live leases", 2)
+    if self._livecount > 0 then
+        error("nupp: pool reset with " .. tostring(self._livecount) .. " live leases", 2)
     end
     local free: integer = 0
     for index = self.capacity, 1, -1 do
         free = free + 1
-        self.available[free] = self.values[index]
+        self._available[free] = self._values[index]
     end
-    self.freecount = free
-    self.usedcount = 0
+    self._freecount = free
+    self._usedcount = 0
 end
 
 --- Creates a pool of instances of a record or struct declaration.

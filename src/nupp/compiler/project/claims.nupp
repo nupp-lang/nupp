@@ -56,13 +56,13 @@ export record Book
 end
 
 export function book(keeper: Keeper): Book
-    return Book(keeper = keeper, listed = {}, standing = 0)
+    return Book(keeper = keeper, _listed = {}, standing = 0)
 end
 
 local function find(claim: Claim): Claim
     local at = claim
-    while at.joined ~= nil do
-        at = at.joined as Claim
+    while at._joined ~= nil do
+        at = at._joined as Claim
     end
 
     return at
@@ -77,45 +77,45 @@ export function open(b: Book, whole: boolean): Claim
     b.standing += 1
 
     return Claim(
-        revisions = {b.keeper.open()},
-        kept = 1,
-        used = 0,
-        whole = whole,
-        uses = {},
-        joined = nil,
-        released = false
+        _revisions = {b.keeper.open()},
+        _kept = 1,
+        _used = 0,
+        _whole = whole,
+        _uses = {},
+        _joined = nil,
+        _released = false
     )
 end
 
 --- The revision to ask for types in while the computation of `claim` runs.
 export function revision(claim: Claim): any
-    return claim.revisions[1]
+    return claim._revisions[1]
 end
 
 --- One more answer or reader keeps `claim`.
 export function hold(claim: Claim): nil
     local at = find(claim)
-    assert(not at.released, "a claim is held before it is released")
-    at.kept += 1
+    assert(not at._released, "a claim is held before it is released")
+    at._kept += 1
 end
 
 --- One fewer does.
 export function drop(b: Book, claim: Claim): nil
     local at = find(claim)
-    assert(at.kept > 0, "a claim is dropped once for each hold")
-    at.kept -= 1
-    if at.kept == 0 then
-        b.listed[#b.listed + 1] = at
+    assert(at._kept > 0, "a claim is dropped once for each hold")
+    at._kept -= 1
+    if at._kept == 0 then
+        b._listed[#b._listed + 1] = at
     end
 end
 
 --- The running computation of `claim` read an answer that holds `other`.
 export function use(claim: Claim, other: Claim): nil
     local at, used = find(claim), find(other)
-    if at ~= used and not at.uses[used] then
-        assert(not used.released, "a claim is used before it is released")
-        used.used += 1
-        at.uses[used] = true
+    if at ~= used and not at._uses[used] then
+        assert(not used._released, "a claim is used before it is released")
+        used._used += 1
+        at._uses[used] = true
     end
 end
 
@@ -125,59 +125,59 @@ export function join(b: Book, left: Claim, right: Claim): nil
     if into == from then
         return
     end
-    from.joined = into
-    into.kept += from.kept
-    into.used += from.used
-    into.whole = into.whole or from.whole
+    from._joined = into
+    into._kept += from._kept
+    into._used += from._used
+    into._whole = into._whole or from._whole
     b.standing -= 1
-    for _, each in ipairs(from.revisions) do
-        into.revisions[#into.revisions + 1] = each
+    for _, each in ipairs(from._revisions) do
+        into._revisions[#into._revisions + 1] = each
     end
-    for used in pairs(from.uses) do
-        if into.uses[used] then
-            find(used).used -= 1
+    for used in pairs(from._uses) do
+        if into._uses[used] then
+            find(used)._used -= 1
         else
-            into.uses[used] = true
+            into._uses[used] = true
         end
     end
-    from.uses = {}
+    from._uses = {}
     -- What one used of the other is now its own.
     local own: {Claim} = {}
-    for used in pairs(into.uses) do
+    for used in pairs(into._uses) do
         if find(used) == into then
             own[#own + 1] = used
         end
     end
     for _, used in ipairs(own) do
-        into.uses[used] = nil
-        into.used -= 1
+        into._uses[used] = nil
+        into._used -= 1
     end
 end
 
 --- Releases every claim nothing needs any more, and what only those used. No
 --- computation may be running, because the types go at once.
 export function sweep(b: Book): nil
-    while #b.listed > 0 do
-        local claim = find(table.remove(b.listed) as Claim)
-        if claim.kept == 0 and not claim.released then
-            local unused = claim.used == 0
-            if unused or claim.whole then
-                for used in pairs(claim.uses) do
+    while #b._listed > 0 do
+        local claim = find(table.remove(b._listed) as Claim)
+        if claim._kept == 0 and not claim._released then
+            local unused = claim._used == 0
+            if unused or claim._whole then
+                for used in pairs(claim._uses) do
                     local at = find(used)
-                    at.used -= 1
-                    if at.used == 0 and at.kept == 0 then
-                        b.listed[#b.listed + 1] = at
+                    at._used -= 1
+                    if at._used == 0 and at._kept == 0 then
+                        b._listed[#b._listed + 1] = at
                     end
                 end
-                claim.uses = {}
+                claim._uses = {}
             end
             if unused then
-                claim.released = true
+                claim._released = true
                 b.standing -= 1
-                for _, each in ipairs(claim.revisions) do
+                for _, each in ipairs(claim._revisions) do
                     b.keeper.release(each)
                 end
-                claim.revisions = {}
+                claim._revisions = {}
             end
         end
     end

@@ -12,16 +12,16 @@ local record Block is allocator.Block
 end
 
 function Block.read(borrows self): span.Span<uint8> borrows (self)
-    return self.data:read()
+    return self._data:read()
 end
 
 function Block.write(exclusive self): span.Writable<uint8> borrows (self)
-    return self.data:write()
+    return self._data:write()
 end
 
 function Block.close(takes self): nil
-    self.counters.closed = self.counters.closed + 1
-    table.Array.destroy(self.data)
+    self._counters.closed = self._counters.closed + 1
+    table.Array.destroy(self._data)
 end
 
 export function new(counters: allocator.Counters): allocator.Allocator
@@ -36,7 +36,7 @@ export function new(counters: allocator.Counters): allocator.Allocator
         local data = allocateStorage(bytes)
         counters.allocated = counters.allocated + 1
 
-        return Block(size = bytes, alignment = alignment, data = data, counters = counters)
+        return Block(size = bytes, alignment = alignment, _data = data, _counters = counters)
     end
 
     return {allocate = allocate}

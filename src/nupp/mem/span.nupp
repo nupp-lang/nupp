@@ -312,10 +312,10 @@ function SpanImpl.slice(self, first: integer, last: integer?): span.Span<T> borr
     end
 
     return SpanImpl(
-        anchor = self,
-        pointer = self.pointer as any,
-        elementBytes = self.elementBytes,
-        offset = self.offset + first - 1,
+        _anchor = self,
+        _pointer = self.pointer as any,
+        _elementBytes = self.elementBytes,
+        _offset = self.offset + first - 1,
         count = finish - first + 1
     ) as span.Span<T>
 end
@@ -363,10 +363,10 @@ function FixedSpanImpl.slice(self, first: integer, last: integer?): span.Span<T>
     end
 
     return SpanImpl(
-        anchor = self,
-        pointer = self.pointer as any,
-        elementBytes = self.elementBytes,
-        offset = self.offset + first - 1,
+        _anchor = self,
+        _pointer = self.pointer as any,
+        _elementBytes = self.elementBytes,
+        _offset = self.offset + first - 1,
         count = finish - first + 1
     ) as span.Span<T>
 end
@@ -633,20 +633,20 @@ end
 --- Divides this range into consecutive non-overlapping regions.
 function WriteSpanImpl.chunks(exclusive self, size: span.ChunkSize): span.WriteChunks<T> borrows (self)
     return WriteChunksImpl(
-        anchor = self,
-        rows = self,
-        size = size,
-        total = self.count,
+        _anchor = self,
+        _rows = self,
+        _size = size,
+        _total = self.count,
         count = chunkCount(self.count, size)
     ) as span.WriteChunks<T>
 end
 
 function WriteSpanImpl.shared(borrows self): span.Span<T> borrows (self)
     return SpanImpl(
-        anchor = self,
-        pointer = self.pointer as any,
-        elementBytes = self.elementBytes,
-        offset = self.offset,
+        _anchor = self,
+        _pointer = self.pointer as any,
+        _elementBytes = self.elementBytes,
+        _offset = self.offset,
         count = self.count
     ) as span.Span<T>
 end
@@ -660,10 +660,10 @@ function WriteSpanImpl.slice(exclusive self, first: integer, last: integer?): sp
     end
 
     return WriteSpanImpl(
-        anchor = self,
-        pointer = self.pointer as any,
-        elementBytes = self.elementBytes,
-        offset = self.offset + first - 1,
+        _anchor = self,
+        _pointer = self.pointer as any,
+        _elementBytes = self.elementBytes,
+        _offset = self.offset + first - 1,
         count = finish - first + 1
     ) as span.WriteSpan<T>
 end
@@ -678,21 +678,21 @@ function WriteSpanImpl.splitat(exclusive self, mid: integer): span.WriteSplit<T>
         local left, right = own.partition(
             self,
             WriteSpanImpl(
-                anchor = self,
-                pointer = self.pointer as any,
-                elementBytes = self.elementBytes,
-                offset = self.offset,
+                _anchor = self,
+                _pointer = self.pointer as any,
+                _elementBytes = self.elementBytes,
+                _offset = self.offset,
                 count = mid
             ) as span.WriteSpan<T>,
             WriteSpanImpl(
-                anchor = self,
-                pointer = self.pointer as any,
-                elementBytes = self.elementBytes,
-                offset = self.offset + mid,
+                _anchor = self,
+                _pointer = self.pointer as any,
+                _elementBytes = self.elementBytes,
+                _offset = self.offset + mid,
                 count = self.count - mid
             ) as span.WriteSpan<T>
         )
-        return span.WriteSplit(anchor = self, left = left, right = right) as span.WriteSplit<T>
+        return span.WriteSplit(_anchor = self, left = left, right = right) as span.WriteSplit<T>
     end
 end
 
@@ -777,20 +777,20 @@ end
 --- Divides this range into consecutive non-overlapping regions.
 function FixedWriteSpanImpl.chunks(exclusive self, size: span.ChunkSize): span.WriteChunks<T> borrows (self)
     return WriteChunksImpl(
-        anchor = self,
-        rows = self,
-        size = size,
-        total = self.count as integer,
+        _anchor = self,
+        _rows = self,
+        _size = size,
+        _total = self.count as integer,
         count = chunkCount(self.count as integer, size)
     ) as span.WriteChunks<T>
 end
 
 function FixedWriteSpanImpl.shared(borrows self): span.FixedSpan<T, N> borrows (self)
     return FixedSpanImpl(
-        anchor = self,
-        pointer = self.pointer as any,
-        elementBytes = self.elementBytes,
-        offset = self.offset,
+        _anchor = self,
+        _pointer = self.pointer as any,
+        _elementBytes = self.elementBytes,
+        _offset = self.offset,
         count = self.count
     ) as span.FixedSpan<T, N>
 end
@@ -802,10 +802,10 @@ function FixedWriteSpanImpl.slice(exclusive self, first: integer, last: integer?
     end
 
     return WriteSpanImpl(
-        anchor = self,
-        pointer = self.pointer as any,
-        elementBytes = self.elementBytes,
-        offset = self.offset + first - 1,
+        _anchor = self,
+        _pointer = self.pointer as any,
+        _elementBytes = self.elementBytes,
+        _offset = self.offset + first - 1,
         count = finish - first + 1
     ) as span.WriteSpan<T>
 end
@@ -818,21 +818,21 @@ function FixedWriteSpanImpl.splitat(exclusive self, mid: integer): span.WriteSpl
         local left, right = own.partition(
             self,
             WriteSpanImpl(
-                anchor = self,
-                pointer = self.pointer as any,
-                elementBytes = self.elementBytes,
-                offset = self.offset,
+                _anchor = self,
+                _pointer = self.pointer as any,
+                _elementBytes = self.elementBytes,
+                _offset = self.offset,
                 count = mid
             ) as span.WriteSpan<T>,
             WriteSpanImpl(
-                anchor = self,
-                pointer = self.pointer as any,
-                elementBytes = self.elementBytes,
-                offset = self.offset + mid,
+                _anchor = self,
+                _pointer = self.pointer as any,
+                _elementBytes = self.elementBytes,
+                _offset = self.offset + mid,
                 count = (self.count as integer) - mid
             ) as span.WriteSpan<T>
         )
-        return span.WriteSplit(anchor = self, left = left, right = right) as span.WriteSplit<T>
+        return span.WriteSplit(_anchor = self, left = left, right = right) as span.WriteSplit<T>
     end
 end
 
@@ -865,7 +865,7 @@ type span.ByteWriteSpan = span.WriteSpan<uint8>
 --- @export
 function span.fromstring(borrows source: string): span.Span<uint8> borrows (source)
     local pointer = storage.borrowString(source)
-    return (SpanImpl(anchor = source, pointer = pointer as any, offset = 0, count = #source)) as span.Span<uint8>
+    return (SpanImpl(_anchor = source, _pointer = pointer as any, _offset = 0, count = #source)) as span.Span<uint8>
 end
 
 -- Private constructor for engine-owned bytes: [](bytes.SharedBytes) reaches
@@ -879,7 +879,7 @@ local function foreignByteSpan(
     count: integer
 ): span.Span<uint8> borrows (anchor)
     local typed = storage.castBytes(pointer)
-    return (SpanImpl(anchor = anchor, pointer = typed as any, offset = offset, count = count)) as span.Span<uint8>
+    return (SpanImpl(_anchor = anchor, _pointer = typed as any, _offset = offset, count = count)) as span.Span<uint8>
 end
 
 rawset(span as table, "__foreignByteSpan", foreignByteSpan)
@@ -891,7 +891,7 @@ local function foreignByteWriteSpan(
     pointer: any,
     count: integer
 ): span.Writable<uint8> borrows (anchor)
-    return WriteSpanImpl(anchor = anchor, pointer = pointer as any, offset = 0, count = count) as span.WriteSpan<uint8>
+    return WriteSpanImpl(_anchor = anchor, _pointer = pointer as any, _offset = 0, count = count) as span.WriteSpan<uint8>
 end
 
 rawset(span as table, "__foreignByteWriteSpan", foreignByteWriteSpan)
@@ -909,11 +909,11 @@ local function foreignSpan<T>(
         local typed = storage.castElements(element, pointer)
         return (
             SpanImpl(
-                anchor = anchor,
-                pointer = typed as any,
-                offset = offset,
+                _anchor = anchor,
+                _pointer = typed as any,
+                _offset = offset,
                 count = count,
-                elementBytes = storage.sizeOf(element) as integer
+                _elementBytes = storage.sizeOf(element) as integer
             )
         ) as span.Span<T>
     end
@@ -948,11 +948,11 @@ function span.fromcarray<T>(borrows source: T[?], count: integer, elementBytes: 
     end
     return (
         SpanImpl(
-            anchor = source,
-            pointer = source as any,
-            offset = 0,
+            _anchor = source,
+            _pointer = source as any,
+            _offset = 0,
             count = storage.boundedCount(source, count),
-            elementBytes = elementBytes
+            _elementBytes = elementBytes
         )
     ) as span.Span<T>
 end
@@ -974,7 +974,7 @@ function span.fromfixedcarray<T, const N: integer>(
     elementBytes: integer?
 ): span.FixedSpan<T, N> borrows (source)
     return (
-        FixedSpanImpl(anchor = source, pointer = source as any, offset = 0, count = count, elementBytes = elementBytes)
+        FixedSpanImpl(_anchor = source, _pointer = source as any, _offset = 0, count = count, _elementBytes = elementBytes)
     ) as span.FixedSpan<T, N>
 end
 
@@ -1015,11 +1015,11 @@ function span.writecarray<T>(
     end
     return (
         WriteSpanImpl(
-            anchor = source,
-            pointer = source as any,
-            offset = 0,
+            _anchor = source,
+            _pointer = source as any,
+            _offset = 0,
             count = storage.boundedCount(source, count),
-            elementBytes = elementBytes
+            _elementBytes = elementBytes
         )
     ) as span.WriteSpan<T>
 end
@@ -1042,11 +1042,11 @@ function span.writefixedcarray<T, const N: integer>(
 ): span.FixedWritable<T, N> borrows (source)
     return (
         FixedWriteSpanImpl(
-            anchor = source,
-            pointer = source as any,
-            offset = 0,
+            _anchor = source,
+            _pointer = source as any,
+            _offset = 0,
             count = count,
-            elementBytes = elementBytes
+            _elementBytes = elementBytes
         )
     ) as span.FixedWriteSpan<T, N>
 end
@@ -1096,11 +1096,11 @@ function ColumnSpanImpl.slice(self, first: integer, last: integer?): span.Span<T
     end
 
     return ColumnSpanImpl(
-        anchor = self,
-        element = self.element,
-        layout = self.layout,
-        columns = self.columns,
-        offset = self.offset + first - 1,
+        _anchor = self,
+        _element = self.element,
+        _layout = self.layout,
+        _columns = self.columns,
+        _offset = self.offset + first - 1,
         count = finish - first + 1
     ) as span.Span<T, "columnar">
 end
@@ -1146,7 +1146,7 @@ end
 
 function ColumnWriteSpanImpl.set(exclusive self, index: integer, value: T): nil
     local physical = self:checkedIndex(index)
-    for ordinal, field in ipairs(self.layout.fields) do
+    for ordinal, field in ipairs(self.layout._fields) do
         (self.columns[ordinal] as {[integer]: any})[physical] = rowField(self.element, value, field.name)
     end
 end
@@ -1169,11 +1169,11 @@ end
 
 function ColumnWriteSpanImpl.shared(self): span.Span<T, "columnar"> borrows (self)
     return ColumnSpanImpl(
-        anchor = self,
-        element = self.element,
-        layout = self.layout,
-        columns = self.columns,
-        offset = self.offset,
+        _anchor = self,
+        _element = self.element,
+        _layout = self.layout,
+        _columns = self.columns,
+        _offset = self.offset,
         count = self.count
     ) as span.Span<T, "columnar">
 end
@@ -1203,7 +1203,7 @@ function ColumnWriteSpanImpl.copyfrom(
         return
     end
     local other = source as any
-    for ordinal, field in ipairs(self.layout.fields) do
+    for ordinal, field in ipairs(self.layout._fields) do
         -- One element offset each: a column is storage, which only adds
         -- an offset to make a view of it.
         local destination = (self.columns[ordinal] as any) + (self.offset + targetfirst - 1)
@@ -1223,11 +1223,11 @@ function ColumnWriteSpanImpl.slice(
     end
 
     return ColumnWriteSpanImpl(
-        anchor = self,
-        element = self.element,
-        layout = self.layout,
-        columns = self.columns,
-        offset = self.offset + first - 1,
+        _anchor = self,
+        _element = self.element,
+        _layout = self.layout,
+        _columns = self.columns,
+        _offset = self.offset + first - 1,
         count = finish - first + 1
     ) as span.WriteSpan<T, "columnar">
 end
@@ -1237,21 +1237,21 @@ function ColumnWriteSpanImpl.splitat(exclusive self, mid: integer): span.WriteSp
         error("nupp: columnar split out of bounds", 2)
     end
     return span.WriteSplit(
-        anchor = self,
+        _anchor = self,
         left = ColumnWriteSpanImpl(
-            anchor = self,
-            element = self.element,
-            layout = self.layout,
-            columns = self.columns,
-            offset = self.offset,
+            _anchor = self,
+            _element = self.element,
+            _layout = self.layout,
+            _columns = self.columns,
+            _offset = self.offset,
             count = mid
         ) as span.WriteSpan<T, "columnar">,
         right = ColumnWriteSpanImpl(
-            anchor = self,
-            element = self.element,
-            layout = self.layout,
-            columns = self.columns,
-            offset = self.offset + mid,
+            _anchor = self,
+            _element = self.element,
+            _layout = self.layout,
+            _columns = self.columns,
+            _offset = self.offset + mid,
             count = self.count - mid
         ) as span.WriteSpan<T, "columnar">
     )
@@ -1263,10 +1263,10 @@ function ColumnWriteSpanImpl.chunks(
     size: span.ChunkSize
 ): span.WriteChunks<T, "columnar"> borrows (self)
     return WriteChunksImpl(
-        anchor = self,
-        rows = self,
-        size = size,
-        total = self.count,
+        _anchor = self,
+        _rows = self,
+        _size = size,
+        _total = self.count,
         count = chunkCount(self.count, size)
     ) as span.WriteChunks<T, "columnar">
 end
@@ -1278,11 +1278,11 @@ function ColumnWriteSpanImpl.drop(takes self): nil
 end
 
 local function arrayRead<T>(borrows anchor: any, pointer: any, count: integer): span.Span<T> borrows (anchor)
-    return SpanImpl(anchor = anchor, pointer = pointer, offset = 0, count = count) as span.Span<T>
+    return SpanImpl(_anchor = anchor, _pointer = pointer, _offset = 0, count = count) as span.Span<T>
 end
 
 local function arrayWrite<T>(borrows anchor: any, pointer: any, count: integer): span.Writable<T> borrows (anchor)
-    return WriteSpanImpl(anchor = anchor, pointer = pointer, offset = 0, count = count) as span.WriteSpan<T>
+    return WriteSpanImpl(_anchor = anchor, _pointer = pointer, _offset = 0, count = count) as span.WriteSpan<T>
 end
 
 rawset(span as table, "__arrayRead", arrayRead)
@@ -1296,11 +1296,11 @@ local function columnRead<T>(
     count: integer
 ): span.Span<T, "columnar"> borrows (anchor)
     return ColumnSpanImpl(
-        anchor = anchor,
-        element = element,
-        layout = layout,
-        columns = columns,
-        offset = 0,
+        _anchor = anchor,
+        _element = element,
+        _layout = layout,
+        _columns = columns,
+        _offset = 0,
         count = count
     ) as span.Span<T, "columnar">
 end
@@ -1313,11 +1313,11 @@ local function columnWrite<T>(
     count: integer
 ): span.Writable<T, "columnar"> borrows (anchor)
     return ColumnWriteSpanImpl(
-        anchor = anchor,
-        element = element,
-        layout = layout,
-        columns = columns,
-        offset = 0,
+        _anchor = anchor,
+        _element = element,
+        _layout = layout,
+        _columns = columns,
+        _offset = 0,
         count = count
     ) as span.WriteSpan<T, "columnar">
 end

@@ -290,12 +290,12 @@ function OrderedSum.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): 
     if (active as any) == false then
         return
     end
-    local scalar = self.round(value as number)
-    self.total = self.round(self.total + scalar)
+    local scalar = self._round(value as number)
+    self._total = self._round(self._total + scalar)
 end
 
 function OrderedSum.value(self): T
-    return self.total as T
+    return self._total as T
 end
 
 --- A floating-point sum using the width-independent adjacent-pair tree.
@@ -326,18 +326,18 @@ function PairwiseSum.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?):
     if (active as any) == false then
         return
     end
-    local scalar = self.round(value as number)
+    local scalar = self._round(value as number)
     local carry = scalar
-    local occupied = self.count
+    local occupied = self._count
     local level: integer = 1
     while occupied % 2 == 1 do
-        carry = self.round((self.partials[level] as number) + carry)
-        self.partials[level] = nil
+        carry = self._round((self._partials[level] as number) + carry)
+        self._partials[level] = nil
         occupied = (occupied // 2) as integer
         level = level + 1
     end
-    self.partials[level] = carry
-    self.count = self.count + 1
+    self._partials[level] = carry
+    self._count = self._count + 1
 end
 
 function PairwiseSum.value(self): T
@@ -346,14 +346,14 @@ function PairwiseSum.value(self): T
     -- Folding largest-first would change the adjacent-pair tree whenever
     -- three or more partial levels remain occupied.
     local level: integer = 1
-    local remaining = self.count
+    local remaining = self._count
     while remaining > 0 do
-        local partial = self.partials[level]
+        local partial = self._partials[level]
         if partial ~= nil then
             if result == nil then
                 result = partial
             else
-                result = self.round(partial + (result as number))
+                result = self._round(partial + (result as number))
             end
         end
         level = level + 1
@@ -393,12 +393,12 @@ function AlgebraicSum.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?)
     if (active as any) == false then
         return
     end
-    local scalar = self.round(value as number)
-    self.total = self.round(self.total + scalar)
+    local scalar = self._round(value as number)
+    self._total = self._round(self._total + scalar)
 end
 
 function AlgebraicSum.value(self): T
-    return self.total as T
+    return self._total as T
 end
 
 --- A floating-point sum carrying the rounding error each addition discards.
@@ -445,19 +445,19 @@ function CompensatedSum.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>
     if (active as any) == false then
         return
     end
-    local scalar = self.round(value as number)
-    local round = self.round
-    local sum = round(self.total + scalar)
-    if math.abs(self.total) >= math.abs(scalar) then
-        self.compensation = round(self.compensation + round(round(self.total - sum) + scalar))
+    local scalar = self._round(value as number)
+    local round = self._round
+    local sum = round(self._total + scalar)
+    if math.abs(self._total) >= math.abs(scalar) then
+        self._compensation = round(self._compensation + round(round(self._total - sum) + scalar))
     else
-        self.compensation = round(self.compensation + round(round(scalar - sum) + self.total))
+        self._compensation = round(self._compensation + round(round(scalar - sum) + self._total))
     end
-    self.total = sum
+    self._total = sum
 end
 
 function CompensatedSum.value(self): T
-    return self.round(self.total + self.compensation) as T
+    return self._round(self._total + self._compensation) as T
 end
 
 --- A floating-point product committed in logical iteration order.
@@ -487,12 +487,12 @@ function OrderedProduct.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>
     if (active as any) == false then
         return
     end
-    local scalar = self.round(value as number)
-    self.total = self.round(self.total * scalar)
+    local scalar = self._round(value as number)
+    self._total = self._round(self._total * scalar)
 end
 
 function OrderedProduct.value(self): T
-    return self.total as T
+    return self._total as T
 end
 
 --- A floating-point product using the width-independent adjacent-pair tree.
@@ -523,18 +523,18 @@ function PairwiseProduct.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S
     if (active as any) == false then
         return
     end
-    local scalar = self.round(value as number)
+    local scalar = self._round(value as number)
     local carry = scalar
-    local occupied = self.count
+    local occupied = self._count
     local level: integer = 1
     while occupied % 2 == 1 do
-        carry = self.round((self.partials[level] as number) * carry)
-        self.partials[level] = nil
+        carry = self._round((self._partials[level] as number) * carry)
+        self._partials[level] = nil
         occupied = (occupied // 2) as integer
         level = level + 1
     end
-    self.partials[level] = carry
-    self.count = self.count + 1
+    self._partials[level] = carry
+    self._count = self._count + 1
 end
 
 function PairwiseProduct.value(self): T
@@ -543,14 +543,14 @@ function PairwiseProduct.value(self): T
     -- Folding largest-first would change the adjacent-pair tree whenever
     -- three or more partial levels remain occupied.
     local level: integer = 1
-    local remaining = self.count
+    local remaining = self._count
     while remaining > 0 do
-        local partial = self.partials[level]
+        local partial = self._partials[level]
         if partial ~= nil then
             if result == nil then
                 result = partial
             else
-                result = self.round(partial * (result as number))
+                result = self._round(partial * (result as number))
             end
         end
         level = level + 1
@@ -587,12 +587,12 @@ function AlgebraicProduct.add<S>(self, value: T | Vector<T, S>, active: Mask<T, 
     if (active as any) == false then
         return
     end
-    local scalar = self.round(value as number)
-    self.total = self.round(self.total * scalar)
+    local scalar = self._round(value as number)
+    self._total = self._round(self._total * scalar)
 end
 
 function AlgebraicProduct.value(self): T
-    return self.total as T
+    return self._total as T
 end
 
 --- A dot product committed in logical iteration order without contraction.
@@ -623,12 +623,12 @@ function OrderedDot.add<S>(self, left: T | Vector<T, S>, right: T | Vector<T, S>
     if (active as any) == false then
         return
     end
-    local leftValue, rightValue = self.round(left as number), self.round(right as number)
-    self.total = self.round(self.total + self.round(leftValue * rightValue))
+    local leftValue, rightValue = self._round(left as number), self._round(right as number)
+    self._total = self._round(self._total + self._round(leftValue * rightValue))
 end
 
 function OrderedDot.value(self): T
-    return self.total as T
+    return self._total as T
 end
 
 --- A non-contracting dot product using the adjacent-pair sum tree.
@@ -659,12 +659,12 @@ function PairwiseDot.add<S>(self, left: T | Vector<T, S>, right: T | Vector<T, S
     if (active as any) == false then
         return
     end
-    local leftValue, rightValue = self.round(left as number), self.round(right as number)
-    self.sum:add(self.round(leftValue * rightValue) as T)
+    local leftValue, rightValue = self._round(left as number), self._round(right as number)
+    self._sum:add(self._round(leftValue * rightValue) as T)
 end
 
 function PairwiseDot.value(self): T
-    return self.sum:value()
+    return self._sum:value()
 end
 
 --- A dot product permitting reassociation and multiply-add contraction.
@@ -696,12 +696,12 @@ function AlgebraicDot.add<S>(self, left: T | Vector<T, S>, right: T | Vector<T, 
     if (active as any) == false then
         return
     end
-    local leftValue, rightValue = self.round(left as number), self.round(right as number)
-    self.total = self.round(self.total + self.round(leftValue * rightValue))
+    local leftValue, rightValue = self._round(left as number), self._round(right as number)
+    self._total = self._round(self._total + self._round(leftValue * rightValue))
 end
 
 function AlgebraicDot.value(self): T
-    return self.total as T
+    return self._total as T
 end
 
 --- Constructs an ordered floating-point sum.
@@ -712,7 +712,7 @@ end
 --- @export
 reducers.orderedsum = (function(first: any, second: any): any
     local round, seed = floating(first, second)
-    return OrderedSum<float64>(total = seed, round = round)
+    return OrderedSum<float64>(_total = seed, _round = round)
 end) as any
 
 --- Constructs a width-independent pairwise floating-point sum, the initial
@@ -724,7 +724,7 @@ end) as any
 --- @export
 reducers.pairwisesum = (function(first: any, second: any): any
     local round, seed = floating(first, second)
-    local out = PairwiseSum<float64>(partials = {}, count = 0, round = round)
+    local out = PairwiseSum<float64>(_partials = {}, _count = 0, _round = round)
     out:add(keep(seed as number))
 
     return out
@@ -738,7 +738,7 @@ end) as any
 --- @export
 reducers.algebraicsum = (function(first: any, second: any): any
     local round, seed = floating(first, second)
-    return AlgebraicSum<float64>(total = seed, round = round)
+    return AlgebraicSum<float64>(_total = seed, _round = round)
 end) as any
 
 --- Constructs a compensated floating-point sum.
@@ -749,7 +749,7 @@ end) as any
 --- @export
 reducers.compensatedsum = (function(first: any, second: any): any
     local round, seed = floating(first, second)
-    return CompensatedSum<float64>(total = seed, compensation = 0.0, round = round)
+    return CompensatedSum<float64>(_total = seed, _compensation = 0.0, _round = round)
 end) as any
 
 --- Constructs an ordered floating-point product.
@@ -760,7 +760,7 @@ end) as any
 --- @export
 reducers.orderedproduct = (function(first: any, second: any): any
     local round, seed = floating(first, second)
-    return OrderedProduct<float64>(total = seed, round = round)
+    return OrderedProduct<float64>(_total = seed, _round = round)
 end) as any
 
 --- Constructs a width-independent pairwise floating-point product, the
@@ -772,7 +772,7 @@ end) as any
 --- @export
 reducers.pairwiseproduct = (function(first: any, second: any): any
     local round, seed = floating(first, second)
-    local out = PairwiseProduct<float64>(partials = {}, count = 0, round = round)
+    local out = PairwiseProduct<float64>(_partials = {}, _count = 0, _round = round)
     out:add(keep(seed as number))
 
     return out
@@ -786,7 +786,7 @@ end) as any
 --- @export
 reducers.algebraicproduct = (function(first: any, second: any): any
     local round, seed = floating(first, second)
-    return AlgebraicProduct<float64>(total = seed, round = round)
+    return AlgebraicProduct<float64>(_total = seed, _round = round)
 end) as any
 
 --- Constructs an ordered, non-contracting floating-point dot product.
@@ -797,7 +797,7 @@ end) as any
 --- @export
 reducers.ordereddot = (function(first: any, second: any): any
     local round, seed = floating(first, second)
-    return OrderedDot<float64>(total = seed, round = round)
+    return OrderedDot<float64>(_total = seed, _round = round)
 end) as any
 
 --- Constructs a pairwise, non-contracting floating-point dot product.
@@ -808,10 +808,10 @@ end) as any
 --- @export
 reducers.pairwisedot = (function(first: any, second: any): any
     local round, seed = floating(first, second)
-    local sum = PairwiseSum<float64>(partials = {}, count = 0, round = round)
+    local sum = PairwiseSum<float64>(_partials = {}, _count = 0, _round = round)
     sum:add(keep(seed as number))
 
-    return PairwiseDot<float64>(sum = sum, round = round)
+    return PairwiseDot<float64>(_sum = sum, _round = round)
 end) as any
 
 --- Constructs a reassociable, contractible floating-point dot product.
@@ -822,7 +822,7 @@ end) as any
 --- @export
 reducers.algebraicdot = (function(first: any, second: any): any
     local round, seed = floating(first, second)
-    return AlgebraicDot<float64>(total = seed, round = round)
+    return AlgebraicDot<float64>(_total = seed, _round = round)
 end) as any
 
 --- Fixed-width reducers name their element with its array witness, as a species
@@ -851,11 +851,11 @@ function WrappingSum.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?):
         return
     end
     local scalar = value as T
-    self.total = self.operation(self.total, scalar)
+    self._total = self._operation(self._total, scalar)
 end
 
 function WrappingSum.value(self): T
-    return self.total
+    return self._total
 end
 
 --- @export
@@ -881,11 +881,11 @@ function WrappingProduct.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S
         return
     end
     local scalar = value as T
-    self.total = self.operation(self.total, scalar)
+    self._total = self._operation(self._total, scalar)
 end
 
 function WrappingProduct.value(self): T
-    return self.total
+    return self._total
 end
 
 --- @export
@@ -911,11 +911,11 @@ function AndBits.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
         return
     end
     local scalar = value as T
-    self.total = self.operation(self.total, scalar)
+    self._total = self._operation(self._total, scalar)
 end
 
 function AndBits.value(self): T
-    return self.total
+    return self._total
 end
 
 --- @export
@@ -941,11 +941,11 @@ function OrBits.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
         return
     end
     local scalar = value as T
-    self.total = self.operation(self.total, scalar)
+    self._total = self._operation(self._total, scalar)
 end
 
 function OrBits.value(self): T
-    return self.total
+    return self._total
 end
 
 --- @export
@@ -971,11 +971,11 @@ function XorBits.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): nil
         return
     end
     local scalar = value as T
-    self.total = self.operation(self.total, scalar)
+    self._total = self._operation(self._total, scalar)
 end
 
 function XorBits.value(self): T
-    return self.total
+    return self._total
 end
 
 local function i32WrappingSum(a: int32, b: int32): int32
@@ -1120,7 +1120,7 @@ function reducers.wrappingsum<T is int32 | uint32 | int64 | uint64>(
     element: Scalar<T>,
     initial: Given(T)
 ): WrappingSum<T>
-    return WrappingSum(total = initial as T, operation = exact(element, "sum")) as WrappingSum<T>
+    return WrappingSum(_total = initial as T, _operation = exact(element, "sum")) as WrappingSum<T>
 end
 
 --- Constructs a wrapping product over `element`, including the supplied initial value.
@@ -1129,26 +1129,26 @@ function reducers.wrappingproduct<T is int32 | uint32 | int64 | uint64>(
     element: Scalar<T>,
     initial: Given(T)
 ): WrappingProduct<T>
-    return WrappingProduct(total = initial as T, operation = exact(element, "product")) as WrappingProduct<T>
+    return WrappingProduct(_total = initial as T, _operation = exact(element, "product")) as WrappingProduct<T>
 end
 
 --- Constructs a bitwise and over `element`, including the supplied initial value.
 --- @export
 function reducers.andbits<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): AndBits<T>
-    return AndBits(total = initial as T, operation = exact(element, "andBits")) as AndBits<T>
+    return AndBits(_total = initial as T, _operation = exact(element, "andBits")) as AndBits<T>
 end
 
 --- Constructs a bitwise or over `element`, including the supplied initial value.
 --- @export
 function reducers.orbits<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): OrBits<T>
-    return OrBits(total = initial as T, operation = exact(element, "orBits")) as OrBits<T>
+    return OrBits(_total = initial as T, _operation = exact(element, "orBits")) as OrBits<T>
 end
 
 --- Constructs a bitwise exclusive or over `element`, including the supplied initial
 --- value.
 --- @export
 function reducers.xorbits<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): XorBits<T>
-    return XorBits(total = initial as T, operation = exact(element, "xorBits")) as XorBits<T>
+    return XorBits(_total = initial as T, _operation = exact(element, "xorBits")) as XorBits<T>
 end
 
 --- Whether any contribution is true; false for an empty loop.
@@ -1173,17 +1173,17 @@ function Any.add<T, S>(self, value: boolean | Mask<T, S>, active: Mask<T, S>?): 
     if (active as any) == false then
         return
     end
-    self.total = self.total or (value as boolean)
+    self._total = self._total or (value as boolean)
 end
 
 function Any.value(self): boolean
-    return self.total
+    return self._total
 end
 
 --- Constructs an `any` reducer.
 --- @export
 function reducers.any(): Any
-    return Any(total = false)
+    return Any(_total = false)
 end
 
 --- Whether every contribution is true; true for an empty loop.
@@ -1208,17 +1208,17 @@ function All.add<T, S>(self, value: boolean | Mask<T, S>, active: Mask<T, S>?): 
     if (active as any) == false then
         return
     end
-    self.total = self.total and (value as boolean)
+    self._total = self._total and (value as boolean)
 end
 
 function All.value(self): boolean
-    return self.total
+    return self._total
 end
 
 --- Constructs an `all` reducer.
 --- @export
 function reducers.all(): All
-    return All(total = true)
+    return All(_total = true)
 end
 
 --- Counts true contributions exactly, modulo 2^64.
@@ -1243,17 +1243,17 @@ function Count.add<T, S>(self, value: boolean | Mask<T, S>, active: Mask<T, S>?)
     if (active as any) == false then
         return
     end
-    self.total = self.total + ((value as boolean) and 1ULL or 0ULL)
+    self._total = self._total + ((value as boolean) and 1ULL or 0ULL)
 end
 
 function Count.value(self): uint64
-    return self.total
+    return self._total
 end
 
 --- Constructs a count reducer.
 --- @export
 function reducers.count(): Count
-    return Count(total = 0ULL)
+    return Count(_total = 0ULL)
 end
 
 local function integerLess(left: any, right: any): boolean
@@ -1283,20 +1283,20 @@ function IntegerMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): 
         return
     end
     local scalar = value as T
-    if integerLess(scalar, self.best) then
-        self.best = scalar
+    if integerLess(scalar, self._best) then
+        self._best = scalar
     end
 end
 
 function IntegerMin.value(self): T
-    return self.best
+    return self._best
 end
 
 --- Constructs an integer min reducer.
 --- @export
 function reducers.integermin<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): IntegerMin<T>
     exact(element, "sum")
-    return IntegerMin(best = initial as T) as IntegerMin<T>
+    return IntegerMin(_best = initial as T) as IntegerMin<T>
 end
 
 --- First one-based logical position of the integer extremum; zero when empty.
@@ -1322,26 +1322,26 @@ function IntegerArgMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?
         end
         return
     end
-    self.count = self.count + 1
+    self._count = self._count + 1
     if (active as any) == false then
         return
     end
     local scalar = value as T
-    if self.position == 0 or integerLess(scalar, self.best) then
-        self.best = scalar
-        self.position = self.count
+    if self._position == 0 or integerLess(scalar, self._best) then
+        self._best = scalar
+        self._position = self._count
     end
 end
 
 function IntegerArgMin.value(self): integer
-    return self.position
+    return self._position
 end
 
 --- Constructs an integer argmin reducer.
 --- @export
 function reducers.integerargmin<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>): IntegerArgMin<T>
     exact(element, "sum")
-    return IntegerArgMin(best = nil as any, position = 0, count = 0) as IntegerArgMin<T>
+    return IntegerArgMin(_best = nil as any, _position = 0, _count = 0) as IntegerArgMin<T>
 end
 
 --- An integer extremum including its initial value.
@@ -1367,20 +1367,20 @@ function IntegerMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): 
         return
     end
     local scalar = value as T
-    if integerLess(self.best, scalar) then
-        self.best = scalar
+    if integerLess(self._best, scalar) then
+        self._best = scalar
     end
 end
 
 function IntegerMax.value(self): T
-    return self.best
+    return self._best
 end
 
 --- Constructs an integer max reducer.
 --- @export
 function reducers.integermax<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>, initial: Given(T)): IntegerMax<T>
     exact(element, "sum")
-    return IntegerMax(best = initial as T) as IntegerMax<T>
+    return IntegerMax(_best = initial as T) as IntegerMax<T>
 end
 
 --- First one-based logical position of the integer extremum; zero when empty.
@@ -1406,26 +1406,26 @@ function IntegerArgMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?
         end
         return
     end
-    self.count = self.count + 1
+    self._count = self._count + 1
     if (active as any) == false then
         return
     end
     local scalar = value as T
-    if self.position == 0 or integerLess(self.best, scalar) then
-        self.best = scalar
-        self.position = self.count
+    if self._position == 0 or integerLess(self._best, scalar) then
+        self._best = scalar
+        self._position = self._count
     end
 end
 
 function IntegerArgMax.value(self): integer
-    return self.position
+    return self._position
 end
 
 --- Constructs an integer argmax reducer.
 --- @export
 function reducers.integerargmax<T is int32 | uint32 | int64 | uint64>(element: Scalar<T>): IntegerArgMax<T>
     exact(element, "sum")
-    return IntegerArgMax(best = nil as any, position = 0, count = 0) as IntegerArgMax<T>
+    return IntegerArgMax(_best = nil as any, _position = 0, _count = 0) as IntegerArgMax<T>
 end
 
 --- True when a candidate precedes the current floating extremum.
@@ -1471,13 +1471,13 @@ function PropagatingMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>
         return
     end
     local scalar = value as number
-    if extremumWins(scalar, self.best, false, true) then
-        self.best = scalar
+    if extremumWins(scalar, self._best, false, true) then
+        self._best = scalar
     end
 end
 
 function PropagatingMin.value(self): T
-    return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
+    return (self._best ~= self._best and math.abs(0 / 0) or self._best) as T
 end
 
 --- Constructs a propagatingmin reducer.
@@ -1488,7 +1488,7 @@ end
 --- @export
 reducers.propagatingmin = (function(first: any, second: any): any
     local _, seed = floating(first, second)
-    return PropagatingMin<float64>(best = seed)
+    return PropagatingMin<float64>(_best = seed)
 end) as any
 
 --- First logical position, or zero when empty.
@@ -1518,19 +1518,19 @@ function PropagatingArgMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T,
         end
         return
     end
-    self.count = self.count + 1
+    self._count = self._count + 1
     if (active as any) == false then
         return
     end
     local scalar = value as number
-    if self.position == 0 or extremumWins(scalar, self.best, false, true) then
-        self.best = scalar
-        self.position = self.count
+    if self._position == 0 or extremumWins(scalar, self._best, false, true) then
+        self._best = scalar
+        self._position = self._count
     end
 end
 
 function PropagatingArgMin.value(self): integer
-    return self.position
+    return self._position
 end
 
 --- Constructs a propagatingArgMin reducer.
@@ -1540,7 +1540,7 @@ end
 --- @export
 reducers.propagatingargmin = (function(element: any): any
     floatingElement(element)
-    return PropagatingArgMin<float64>(best = 0.0, position = 0, count = 0)
+    return PropagatingArgMin<float64>(_best = 0.0, _position = 0, _count = 0)
 end) as any
 
 --- Floating extremum including the initial value; NaNs are canonicalized.
@@ -1570,13 +1570,13 @@ function PropagatingMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>
         return
     end
     local scalar = value as number
-    if extremumWins(scalar, self.best, true, true) then
-        self.best = scalar
+    if extremumWins(scalar, self._best, true, true) then
+        self._best = scalar
     end
 end
 
 function PropagatingMax.value(self): T
-    return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
+    return (self._best ~= self._best and math.abs(0 / 0) or self._best) as T
 end
 
 --- Constructs a propagatingmax reducer.
@@ -1587,7 +1587,7 @@ end
 --- @export
 reducers.propagatingmax = (function(first: any, second: any): any
     local _, seed = floating(first, second)
-    return PropagatingMax<float64>(best = seed)
+    return PropagatingMax<float64>(_best = seed)
 end) as any
 
 --- First logical position, or zero when empty.
@@ -1617,19 +1617,19 @@ function PropagatingArgMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T,
         end
         return
     end
-    self.count = self.count + 1
+    self._count = self._count + 1
     if (active as any) == false then
         return
     end
     local scalar = value as number
-    if self.position == 0 or extremumWins(scalar, self.best, true, true) then
-        self.best = scalar
-        self.position = self.count
+    if self._position == 0 or extremumWins(scalar, self._best, true, true) then
+        self._best = scalar
+        self._position = self._count
     end
 end
 
 function PropagatingArgMax.value(self): integer
-    return self.position
+    return self._position
 end
 
 --- Constructs a propagatingArgMax reducer.
@@ -1639,7 +1639,7 @@ end
 --- @export
 reducers.propagatingargmax = (function(element: any): any
     floatingElement(element)
-    return PropagatingArgMax<float64>(best = 0.0, position = 0, count = 0)
+    return PropagatingArgMax<float64>(_best = 0.0, _position = 0, _count = 0)
 end) as any
 
 --- Floating extremum including the initial value; NaNs are canonicalized.
@@ -1669,13 +1669,13 @@ function NumberMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): n
         return
     end
     local scalar = value as number
-    if extremumWins(scalar, self.best, false, false) then
-        self.best = scalar
+    if extremumWins(scalar, self._best, false, false) then
+        self._best = scalar
     end
 end
 
 function NumberMin.value(self): T
-    return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
+    return (self._best ~= self._best and math.abs(0 / 0) or self._best) as T
 end
 
 --- Constructs a numbermin reducer.
@@ -1686,7 +1686,7 @@ end
 --- @export
 reducers.numbermin = (function(first: any, second: any): any
     local _, seed = floating(first, second)
-    return NumberMin<float64>(best = seed)
+    return NumberMin<float64>(_best = seed)
 end) as any
 
 --- First logical position, or zero when empty.
@@ -1716,19 +1716,19 @@ function NumberArgMin.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?)
         end
         return
     end
-    self.count = self.count + 1
+    self._count = self._count + 1
     if (active as any) == false then
         return
     end
     local scalar = value as number
-    if self.position == 0 or extremumWins(scalar, self.best, false, false) then
-        self.best = scalar
-        self.position = self.count
+    if self._position == 0 or extremumWins(scalar, self._best, false, false) then
+        self._best = scalar
+        self._position = self._count
     end
 end
 
 function NumberArgMin.value(self): integer
-    return self.position
+    return self._position
 end
 
 --- Constructs a numberArgMin reducer.
@@ -1738,7 +1738,7 @@ end
 --- @export
 reducers.numberargmin = (function(element: any): any
     floatingElement(element)
-    return NumberArgMin<float64>(best = 0.0, position = 0, count = 0)
+    return NumberArgMin<float64>(_best = 0.0, _position = 0, _count = 0)
 end) as any
 
 --- Floating extremum including the initial value; NaNs are canonicalized.
@@ -1768,13 +1768,13 @@ function NumberMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?): n
         return
     end
     local scalar = value as number
-    if extremumWins(scalar, self.best, true, false) then
-        self.best = scalar
+    if extremumWins(scalar, self._best, true, false) then
+        self._best = scalar
     end
 end
 
 function NumberMax.value(self): T
-    return (self.best ~= self.best and math.abs(0 / 0) or self.best) as T
+    return (self._best ~= self._best and math.abs(0 / 0) or self._best) as T
 end
 
 --- Constructs a numbermax reducer.
@@ -1785,7 +1785,7 @@ end
 --- @export
 reducers.numbermax = (function(first: any, second: any): any
     local _, seed = floating(first, second)
-    return NumberMax<float64>(best = seed)
+    return NumberMax<float64>(_best = seed)
 end) as any
 
 --- First logical position, or zero when empty.
@@ -1815,19 +1815,19 @@ function NumberArgMax.add<S>(self, value: T | Vector<T, S>, active: Mask<T, S>?)
         end
         return
     end
-    self.count = self.count + 1
+    self._count = self._count + 1
     if (active as any) == false then
         return
     end
     local scalar = value as number
-    if self.position == 0 or extremumWins(scalar, self.best, true, false) then
-        self.best = scalar
-        self.position = self.count
+    if self._position == 0 or extremumWins(scalar, self._best, true, false) then
+        self._best = scalar
+        self._position = self._count
     end
 end
 
 function NumberArgMax.value(self): integer
-    return self.position
+    return self._position
 end
 
 --- Constructs a numberArgMax reducer.
@@ -1837,7 +1837,7 @@ end
 --- @export
 reducers.numberargmax = (function(element: any): any
     floatingElement(element)
-    return NumberArgMax<float64>(best = 0.0, position = 0, count = 0)
+    return NumberArgMax<float64>(_best = 0.0, _position = 0, _count = 0)
 end) as any
 
 export const reducer = reducers
@@ -3595,14 +3595,14 @@ local function foldLanes(value: any, name: string): any
     local element = elementOf(value)
     local lanes = value as {[integer]: any}
     if name == "pairwiseSum" then
-        local sum = PairwiseSum<float64>(partials = {}, count = 0, round = roundingOf(element))
+        local sum = PairwiseSum<float64>(_partials = {}, _count = 0, _round = roundingOf(element))
         for i = 1, n do
             sum:add(keep(lanes[i] as number))
         end
 
         return sum:value()
     elseif name == "pairwiseProduct" then
-        local product = PairwiseProduct<float64>(partials = {}, count = 0, round = roundingOf(element))
+        local product = PairwiseProduct<float64>(_partials = {}, _count = 0, _round = roundingOf(element))
         for i = 1, n do
             product:add(keep(lanes[i] as number))
         end
@@ -3647,8 +3647,8 @@ local function foldDot(left: any, right: any, name: string): any
     local n = lanesOf(left) as integer
     local round = roundingOf(elementOf(left))
     if name == "pairwiseDot" then
-        local sum = PairwiseSum<float64>(partials = {}, count = 0, round = round)
-        local dot = PairwiseDot<float64>(sum = sum, round = round)
+        local sum = PairwiseSum<float64>(_partials = {}, _count = 0, _round = round)
+        local dot = PairwiseDot<float64>(_sum = sum, _round = round)
         for i = 1, n do
             dot:add(keep(laneAt(left, i) as number), keep(laneAt(right, i) as number))
         end
