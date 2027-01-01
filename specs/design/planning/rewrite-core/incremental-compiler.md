@@ -194,7 +194,17 @@ already reached EOF or a lexical error. Looking ahead cannot add a
 second terminal row. Quoted values and the source text still live in
 the enclosing arena.
 A failed edit discards the new arena. Unchanged dependencies keep their
-own arenas. Neither an ID nor its numeric order carries across edits.
+own arenas. A number or punctuation edit can share the previous name
+dictionary and reverse lookup when both revisions reach the same
+unchanged suffix, including EOF, and the replaced rows on both sides
+contain no words. No more names can be added to either dictionary.
+The token rows themselves belong to separate revisions.
+
+The unchanged prefix uses the first N names in order. Copy its IDs
+directly. If the edit inserts or removes a word, rebuild those N entries
+before assigning new IDs. Remap names in the suffix on first use.
+An unfinished scan also needs a private dictionary because later reads
+can add names. A caller must interpret IDs within the correct revision.
 
 The [scanner edit](../../../../bench/first-edit/lexedits.nupp) changed
 one comparison in `commentEnd`. On the MacBook Pro the parser reused
@@ -206,6 +216,14 @@ took 8.5 ms for ARM64 and 8.1 ms for x64. Only the edited function
 needed selection. Undo reused all six fragments on each target. These
 are seed-hosted measurements with source strings in memory. They
 exclude linking and execution.
+
+A paired run isolated dictionary reuse on the same 700-token input.
+The driver alternated the old and new implementations in one seed
+process and compared the resulting pools. Each figure is the median
+of eleven batches of five arena edits, divided by five. Changing a
+number took 1.37 ms per edit versus 1.86 ms before. Renaming an
+identifier rebuilt the dictionary and took 1.87 ms versus 1.89 ms.
+These figures exclude parsing, binding and machine code generation.
 
 A separate cold type check of the same 113 modules by the seed took
 213 seconds with structural types, 86 seconds after naming the module

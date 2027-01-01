@@ -3,6 +3,7 @@
 import compiler.edit.infix
 import compiler.edit.nametext
 import compiler.edit.statements
+import compiler.edit.regionrows
 import compiler.edit.tokens
 
 local type MapBinding = {
@@ -111,7 +112,13 @@ local function helper(
     }
 end
 
-local function narrow(text: string, actions: {statements.Action}, i: integer, name: string): tokens.Token
+local function narrow(
+    text: string,
+    actions: {statements.Action},
+    ranges: regionrows.Columns?,
+    i: integer,
+    name: string
+): tokens.Token
     local guard, arm = actions[i + 1], actions[i + 2]
     local region = guard and guard.region
     if not guard
@@ -120,8 +127,9 @@ local function narrow(text: string, actions: {statements.Action}, i: integer, na
         or guard.key.text ~= "if"
         or region.test.op ~= "nil" and region.test.op ~= "present"
         or region.test.left.text ~= name
-        or region.alternate ~= i + 3
-        or region.finish ~= i + 3
+        or not ranges
+        or ranges.alternates[region.id] ~= i + 3
+        or ranges.finishes[region.id] ~= i + 3
         or not arm
         or #arm.args ~= 1
         or arm.second
@@ -148,8 +156,7 @@ local function narrow(text: string, actions: {statements.Action}, i: integer, na
     replacement.mapHit = hit and name or nil
     replacement.region = {
         test = {left = flag, right = zero, op = hit and "~=" or "==", operatorAt = region.test.operatorAt},
-        alternate = region.alternate,
-        finish = region.finish
+        id = region.id
     }
     actions[i + 1] = replacement
 
@@ -177,6 +184,7 @@ export function lower(
     text: string,
     parameters: {string},
     actions: {statements.Action},
+    ranges: regionrows.Columns?,
     body: {tokens.Statement},
     borrowed: tokens.Token?,
     fields: {[string]: boolean}?
@@ -280,7 +288,7 @@ export function lower(
                 end
                 local at = assert(value.left.bracket)
                 local key = keyExpression(text, maps, value.left)
-                local flag = narrow(text, actions, i, a.key.text)
+                local flag = narrow(text, actions, ranges, i, a.key.text)
                 actions[i] = helper("find", a.key, flag, at, {storage(from, value.left.at), key})
             else
                 for _, arg in ipairs(a.args) do

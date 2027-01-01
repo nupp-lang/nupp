@@ -660,12 +660,15 @@ export function read(path: string): string
         or path == "compiler.edit.tokenrows"
         or path == "compiler.edit.declarationrows"
         or path == "compiler.edit.statementrows"
+        or path == "compiler.edit.regionrows"
     then
         -- Row IDs stay one-based. Translate only the storage operations.
         local rows = migrate(text)
         local postorder = path == "compiler.edit.postorder"
         local columns = postorder and "nodes" or "rows"
-        local index = postorder and "child" or path == "compiler.edit.statementrows" and "id" or "count"
+        local index = postorder and "child"
+            or (path == "compiler.edit.statementrows" or path == "compiler.edit.regionrows") and "id"
+            or "count"
         local reads, count = rows:gsub(columns .. "%.(%a+)%[" .. index .. "%]", columns .. ".%1[" .. index .. " - 1]")
         local writes, pushes = reads:gsub(columns .. "%.(%a+)%[row%] = (%a+)", columns .. ".%1:push(%2)")
         local result, pops = writes:gsub("table%.remove%(" .. columns .. "%.(%a+)%)", columns .. ".%1:pop()")
@@ -673,6 +676,8 @@ export function read(path: string): string
             assert(count == 1 and pushes == 3 and pops == 3)
         elseif path == "compiler.edit.declarationrows" then
             assert(count == 2 and pushes == 3 and pops == 0)
+        elseif path == "compiler.edit.regionrows" then
+            assert(count == 7 and pushes == 3 and pops == 0)
         elseif path == "compiler.edit.statementrows" then
             assert(count == 4 and pushes == 3 and pops == 0)
         else

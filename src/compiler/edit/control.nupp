@@ -413,6 +413,19 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             then
                 local owner = b.numbers[cursor]
                 local width = assert(arrays[owner])
+                if g.fieldViews and g.fieldViews[owner] then
+                    assert(
+                        k == flow.LIST
+                        or k == flow.LENGTH
+                        or k == flow.BOUNDS
+                        or k == flow.LOAD
+                        or k == flow.STORE
+                        or k == flow.PUSH
+                        or k == flow.CLEAR
+                        or k == flow.POP,
+                        "invalid use of array field"
+                    )
+                end
                 assert(not owned[owner] or k == flow.LIST, "raw array access to a record")
                 assert(not mapOwners[owner] or k == flow.LIST or k == flow.ARGARRAY, "raw array access to map")
                 if immutable[owner] then
@@ -513,7 +526,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         else
                             use(op.x)
                         end
-                        assert(paramsByOwner[owner] or growing[owner])
+                        assert(paramsByOwner[owner] or growing[owner] or g.fieldViews and g.fieldViews[owner])
                         calls = true
                         pushed[owner] = true
                     elseif k == flow.BOUNDS then

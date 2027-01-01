@@ -345,6 +345,53 @@ end]]
     check(checked, math.maxinteger, 0, 0, "+ 1")
 end
 
+local function structuredEdges(): nil
+    local text = [[export function nested(x: i64): i64
+    local y = x
+    if x > 3 then
+        while y > 3 do
+            y = y - 1
+        end
+    elseif x < 1 then
+        y = 1
+    else
+        y = 2
+    end
+    return y
+end]]
+    local d = modules.resolve(ROOT, {[ROOT] = text})[1]
+    local rows = assert(d.ranges)
+    assert(table.concat(rows.headers, ",") == "2,3,5")
+    assert(table.concat(rows.alternates, ",") == "5,5,7")
+    assert(table.concat(rows.finishes, ",") == "8,5,8")
+    check(d, -1, 0, 1)
+    check(d, 2, 0, 2)
+    check(d, 7, 0, 3)
+    assert(not source.parse("export function plain(x: i64): i64 return x end")[1].ranges)
+end
+
+local function compiledRanges(): nil
+    local root = "compiler.edit.regionrows"
+    local files = realmodules.capture(root)
+    files[
+        ROOT
+    ] = [[import compiler.edit.regionrows
+export function parse(at: i64): i64
+    local rows = regionrows.new()
+    local outer = regionrows.open(rows, 1)
+    local inner = regionrows.open(rows, 3)
+    regionrows.split(rows, inner, 4)
+    regionrows.close(rows, inner, 5)
+    regionrows.split(rows, outer, 5)
+    regionrows.close(rows, outer, at)
+    return rows.alternates[0] + rows.finishes[1]
+end]]
+    local w = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(w, files))
+    assert(#revision.entries == 5)
+    workspace.close(w)
+end
+
 local function compiledEdges(): nil
     local root = "compiler.edit.statementrows"
     local declarations = modules.resolve(root, realmodules.capture(root))
@@ -380,6 +427,8 @@ local function compiledEdges(): nil
 end
 
 export function adoption(): nil
+    structuredEdges()
+    compiledRanges()
     decisionEdges()
     compiledEdges()
     declarationEdits()

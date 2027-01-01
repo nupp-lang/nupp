@@ -258,7 +258,8 @@ end
 
 local function borrowed(f: machine.Function, owner: integer): boolean
     local params = f.graph.arrayParams
-    return params ~= nil and params[owner] ~= nil
+    local views = f.graph.fieldViews
+    return params ~= nil and params[owner] ~= nil or views ~= nil and views[owner] ~= nil
 end
 
 local function localRecord(f: machine.Function, owner: integer): boolean
@@ -309,6 +310,16 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     elseif ins.kind == flow.LENGTH then
         return arraycode.length(arm, slot, fromArgument, register(arm, step.dst))
     elseif ins.kind == flow.LIST then
+        local parent = ins.viewParent
+        if parent then
+            local scratch = arm and 9 or 1
+            return stack(
+                arm,
+                p.arrays[parent] + arrayabi.DATA,
+                scratch,
+                true
+            ) .. recordWord(arm, true, scratch, scratch, assert(ins.field) - 1) .. stack(arm, slot, scratch, false)
+        end
         if localRecord(f, ins.owner) then
             return ""
         end

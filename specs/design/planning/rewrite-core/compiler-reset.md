@@ -94,7 +94,7 @@ This includes `pcall`, `xpcall`, `select`, `warn`, `require`, `rawset` and
 failures, task boundaries and tests. The editor returns cancellation
 explicitly. A client panic propagates even if its message happens to
 match a cancellation diagnostic. A corrupt cache is a miss. Finish
-converting the bootstrap census and survey drivers before cutover.
+converting the bootstrap census to typed errors before cutover.
 
 ### What the experiments establish
 
@@ -736,9 +736,9 @@ now unpacks that pair and appends the bytes to a
   [token columns](../../../../src/compiler/edit/tokenrows.nupp)
   share the same terminal row across repeated lookahead.
   The [parser client census](unified-backend.md#parser-client-census)
-  on `bc374037a` accepted 55 of the 117 modules reachable from the editor and linker
-  after translation, including seven that emit no code. One root
-  compiles unchanged. Neither entry point compiles yet.
+  on `563ea7f4d` accepted 62 of 125 roots reachable from the editor and
+  linker after translation. Seven emitted no code. One root compiled
+  unchanged. Both entry points still needed the seed.
   Single-buffer edits now reuse token rows across the changed region
   when both byte content and token boundaries match. The
   [name client](unified-backend.md#consuming-owned-text-and-bytes)
@@ -748,8 +748,10 @@ now unpacks that pair and appends the bytes to a
   unchanged syntax and bindings without retaining the old source.
   Final statements now keep branch edges and operator positions in
   [columns](../../../../src/compiler/edit/statementrows.nupp) shared by
-  both lowering paths. Move the remaining operands, structured actions
-  and declaration data to columns.
+  both lowering paths. [Structured regions](unified-backend.md#structured-regions)
+  keep their action boundaries in separate columns. A caller can index
+  and grow a returned record’s word arrays directly. Move the remaining
+  operands, action payloads and declaration data to columns.
   The parser now builds an [index operand](../../../../src/compiler/edit/tokenvalue.nupp)
   with text and a byte position. Its [native constructor](unified-backend.md#returning-text-in-a-record)
   copies the text and returns one owned allocation. A caller can lend

@@ -79,6 +79,39 @@ export function arrayOp(ctx: Context, kind: integer, owner: integer, x: integer,
     return result
 end
 
+-- Borrow the descriptor, not its data pointer. Growth can replace the
+-- backing storage, but the descriptor lives until its record is released.
+export function bindViews(
+    ctx: Context,
+    g: control.Graph,
+    arrays: {integer},
+    s: Scope,
+    parent: integer,
+    a: statements.Action,
+    at: integer
+): nil
+    local fields = a.arrayViews
+    if not fields then
+        return
+    end
+    local views: {[integer]: {
+        parent: integer,
+        slot: integer
+    }} = g.fieldViews or {}
+    for slot, member in ipairs(a.fields) do
+        if fields & (1 << (slot - 1)) ~= 0 then
+            if #arrays >= flow.MAX_FIELDS then
+                tokens.reject(ctx.text, at, "too many array owners")
+            end
+            local view = #arrays + 1
+            views[view] = {parent = parent, slot = slot}
+            arrays[view], s.arrays[a.key.text .. "." .. member] = 0, view
+            arrayOp(ctx, flow.LIST, view, -1, -1, at)
+        end
+    end
+    g.fieldViews = views
+end
+
 export function readBoolean(ctx: Context, t: tokens.Token): integer?
     local parameter = ctx.booleans[t.text]
     if parameter ~= nil then

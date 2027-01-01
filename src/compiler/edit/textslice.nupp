@@ -1,6 +1,7 @@
 -- Lower inclusive UTF-8 string slices to the ordinary checked array path.
 import compiler.edit.infix
 import compiler.edit.statements
+import compiler.edit.regionrows
 import compiler.edit.tokens
 
 local type Token = tokens.Token
@@ -43,7 +44,22 @@ export function output(at: integer): Action
     return {kind = "list", key = key, fields = {}, args = {}, byteArray = true}
 end
 
-export function expand(source: string, original: {Action}, ret: tokens.Statement): {Action}
+export function expand(
+    source: string,
+    original: {Action},
+    ret: tokens.Statement,
+    parsed: regionrows.Columns?
+): ({Action}, regionrows.Columns)
+    -- Expansion can run again on a cached declaration. Append generated
+    -- edges to a private copy so the parsed action IDs remain stable.
+    local rows = regionrows.new()
+    if parsed then
+        for i, header in ipairs(parsed.headers) do
+            local id = regionrows.open(rows, header)
+            regionrows.split(rows, id, parsed.alternates[i])
+            regionrows.close(rows, id, parsed.finishes[i])
+        end
+    end
     local actions: {Action} = {}
     for i, a in ipairs(original) do
         local k = a.kind
@@ -78,16 +94,16 @@ export function expand(source: string, original: {Action}, ret: tokens.Statement
 
     local function branch(x: Token, op: string, y: Token, loop: boolean?): statements.Region
         local test: infix.Expression = {left = x, op = op, right = y, operatorAt = at}
-        local r: statements.Region = {test = test, alternate = 0, finish = 0}
+        local r: statements.Region = {test = test, id = regionrows.open(rows, #actions + 1)}
         actions[#actions + 1] = {kind = loop and "while" or "if", key = x, region = r, args = {}, fields = {}}
         return r
     end
 
     local function close(r: statements.Region): nil
-        if r.alternate == 0 then
-            r.alternate = #actions + 1
+        if rows.alternates[r.id] == 0 then
+            regionrows.split(rows, r.id, #actions + 1)
         end
-        r.finish = #actions + 1
+        regionrows.close(rows, r.id, #actions + 1)
     end
 
     local lo, hi, n = token("$start"), token("$stop"), token("$length")
@@ -118,7 +134,7 @@ export function expand(source: string, original: {Action}, ret: tokens.Statement
     -- Clamp before converting the inclusive end so MAX_I64 is safe.
     local past = branch(hi, ">=", n)
     add("write", hi, n)
-    past.alternate = #actions + 1
+    regionrows.split(rows, past.id, #actions + 1)
     add("write", hi, hi, "+", one)
     close(past)
     floorZero(hi)
@@ -140,5 +156,5 @@ export function expand(source: string, original: {Action}, ret: tokens.Statement
     add("write", lo, lo, "+", one)
     close(copy)
 
-    return actions
+    return actions, rows
 end

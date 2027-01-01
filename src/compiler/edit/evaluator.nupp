@@ -163,7 +163,12 @@ local function interpret(
                     payload[at] = values[op.y + 1]
                 end
             elseif k == flow.LIST then
-                arrays[owner] = {}
+                local view = g.fieldViews and g.fieldViews[owner]
+                if view then
+                    arrays[owner] = assert(assert(ownedArrays[view.parent])[view.slot])
+                else
+                    arrays[owner] = {}
+                end
             elseif k == flow.ARGARRAY then
                 local argument = mixed and owner == 2 and 2 or op.x + 1
                 local data = assert(arguments)

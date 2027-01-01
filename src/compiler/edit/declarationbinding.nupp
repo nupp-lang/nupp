@@ -30,7 +30,7 @@ export function bind(
             end
         end
         actions = table.clone(actions)
-        if localmaps.lower(d.source, d.parameters, actions, d.body, nil, fields) then
+        if localmaps.lower(d.source, d.parameters, actions, d.ranges, d.body, nil, fields) then
             d.localMaps = true
         end
     end
@@ -63,6 +63,22 @@ export function bind(
 
     local locals: {[string]: string} = {}
     local ownedKeys: {[string]: string} = {}
+    local arrayMembers: {[string]: {
+        owner: statements.Action,
+        bit: integer
+    }} = {}
+
+    -- Materialize each used descriptor once, at the constructor.
+    local function useMember(path: string): boolean
+        local member = arrayMembers[path]
+        if not member then
+            return false
+        end
+        local owner = member.owner
+        owner.arrayViews = (owner.arrayViews or 0) | member.bit
+
+        return true
+    end
 
     local function arrayParameter(name: string): boolean
         local field = recordFields and recordFields[name]
@@ -101,6 +117,9 @@ export function bind(
                 return size
             end
             local field = recordFields and recordFields[length]
+            if useMember(length) then
+                return t.text
+            end
             if field and field.stringField then
                 field.borrowed = true
                 return t.text
@@ -179,7 +198,9 @@ export function bind(
         local index = t.index
         if index then
             local root = index.path
-            if locals[root] == "ownedRecord" or not locals[root] and not arrayParameter(root) then
+            if locals[root] == "ownedRecord"
+                or not locals[root] and not arrayParameter(root) and not useMember(root)
+            then
                 tokens.reject(d.source, t.at, "unknown array " .. root)
             end
             local left = resolveScalar(index.left)
@@ -434,7 +455,7 @@ export function bind(
         end
         local target = action.key.internal and action.key.text or nametext.prefix(action.key.text) or ""
         if statements.arrayMethod(action.kind) and target ~= action.key.text then
-            if not arrayParameter(action.key.text) then
+            if not arrayParameter(action.key.text) and not useMember(action.key.text) then
                 tokens.reject(d.source, action.key.at, "expected an array field")
             end
         elseif action.key.index or action.kind == "write" and (records[target] or locals[target] == "ownedRecord") then
@@ -511,8 +532,12 @@ export function bind(
                 local managed = action.managedResult
                 local hidden = managed and tokens.hiddenFields(managed) or 0
                 for i, member in ipairs(action.fields) do
-                    if action.textField ~= i and hidden & (1 << (i - 1)) == 0 then
-                        local field = action.key.text .. "." .. member
+                    local field = action.key.text .. "." .. member
+                    local bit = 1 << (i - 1)
+                    if managed and managed.arrays & bit ~= 0 and managed.maps & bit == 0 then
+                        arrayMembers[field] = {owner = action, bit = bit}
+                        added[#added + 1] = field
+                    elseif action.textField ~= i and hidden & bit == 0 then
                         locals[field] = "ownedField"
                         added[#added + 1] = field
                     end
@@ -573,13 +598,16 @@ export function bind(
                     end
                 end
                 action.region = statements.bindRegion(region, test, resolve)
-                bindRange(i + 1, region.alternate)
-                bindRange(region.alternate, region.finish)
+                local ranges = assert(d.ranges)
+                assert(ranges.headers[region.id] == i)
+                local alternate, after = ranges.alternates[region.id], ranges.finishes[region.id]
+                bindRange(i + 1, alternate)
+                bindRange(alternate, after)
                 -- The present edge returned. The other edge has no i64 payload.
                 if action.mapHit then
                     locals[action.mapHit] = "missingMapValue"
                 end
-                i = region.finish
+                i = after
             else
                 bindTarget(action)
                 bindValues(action, actions[i].args)
@@ -606,7 +634,7 @@ export function bind(
         end
         if first > 1 then
             for _, key in ipairs(added) do
-                locals[key], bytes[key], ownedKeys[key] = nil, nil, nil
+                locals[key], bytes[key], ownedKeys[key], arrayMembers[key] = nil, nil, nil, nil
             end
         end
     end

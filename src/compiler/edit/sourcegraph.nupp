@@ -29,7 +29,10 @@ export function lower(
     recordInputs: {[string]: string}?
 ): control.Graph
     local g, lengthWord = graphbuilder.start(d)
-    local actions = d.textSlice and textslice.expand(d.source, d.actions, d.body[1]) or d.actions
+    local actions, regions = d.actions, d.ranges
+    if d.textSlice then
+        actions, regions = textslice.expand(d.source, actions, d.body[1], regions)
+    end
     local b = g.body
     local recordWidths, recordFields = d.recordWidths, d.recordFields
     local scope = lexicalscope.empty()
@@ -216,6 +219,7 @@ export function lower(
             if record then
                 ownedLocals[key] = owner
                 recordlower.bindFields(g, ownedFields, owner, a)
+                sourceoperands.bindViews(operandContext, g, arrays, s, owner, a, at)
             else
                 s.arrays[key] = owner
             end
@@ -231,7 +235,7 @@ export function lower(
         elseif kind == "push" then
             local owner = sourceoperands.array(operandContext, s, key, at)
             local item = sourceoperands.element(operandContext, at, s, owner, a.args[1])
-            if borrowed[owner] == nil then
+            if borrowed[owner] == nil and not (g.fieldViews and g.fieldViews[owner]) then
                 growing[owner] = true
             end
             sourceoperands.arrayOp(operandContext, flow.PUSH, owner, item, -1, assert(a.methodAt))
@@ -729,8 +733,9 @@ export function lower(
                 end
                 i += 1
             elseif a.kind == "while" then
+                local after = assert(regions).finishes[region.id]
                 local written: {[string]: boolean} = {}
-                for j = i + 1, region.finish - 1 do
+                for j = i + 1, after - 1 do
                     local item = actions[j]
                     if item.kind == "write" then
                         written[item.key.text] = true
@@ -753,7 +758,7 @@ export function lower(
                 graphbuilder.target(b, yes)
                 open({})
                 local body = fork(s)
-                if not sequence(body, i + 1, region.finish, false) then
+                if not sequence(body, i + 1, after, false) then
                     local back = jump()
                     b.edges[back] = header
                     for j, key in ipairs(carried) do
@@ -762,19 +767,21 @@ export function lower(
                 end
                 graphbuilder.target(b, no)
                 open({})
-                i = region.finish
+                i = after
             else
+                local ranges = assert(regions)
+                local alternate, after = ranges.alternates[region.id], ranges.finishes[region.id]
                 local yes, no = graphbuilder.guard(g, d.source, at, s, region, a, branch)
                 local left, right = fork(s), fork(s)
                 graphbuilder.target(b, yes)
                 open({})
-                local leftDone = sequence(left, i + 1, region.alternate, false)
+                local leftDone = sequence(left, i + 1, alternate, false)
                 local aEdge = not leftDone and jump() or 0
                 graphbuilder.target(b, no)
                 open({})
-                local rightDone = sequence(right, region.alternate, region.finish, false)
+                local rightDone = sequence(right, alternate, after, false)
                 if leftDone and rightDone then
-                    if region.finish < finish or top and #d.body > 0 then
+                    if after < finish or top and #d.body > 0 then
                         tokens.reject(d.source, a.key.at, "unreachable statement after conditional")
                     end
                     return true
@@ -790,7 +797,7 @@ export function lower(
                 else
                     graphbuilder.join(g, d.source, at, s, left, right, aEdge, jump())
                 end
-                i = region.finish
+                i = after
             end
         end
 

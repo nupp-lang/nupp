@@ -1,6 +1,7 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.statementrows
+import compiler.edit.regionrows
 import compiler.edit.declarationrows
 import compiler.edit.nametext
 import compiler.edit.textslice
@@ -97,6 +98,7 @@ export type Declaration = {
     arrayMask: integer?,
     byteMask: integer?,
     edges: statementrows.Columns,
+    ranges: regionrows.Columns?,
     body: {tokens.Statement},
     text: string,
     first: integer,
@@ -634,6 +636,7 @@ export function parseModule(text: string, previous: Module?): Module
         local booleanGuards = boolMask ~= 0 and not booleanResult
         local body: {tokens.Statement} = {}
         local edges = statementrows.new()
+        local builder: statements.Builder = {}
         local actions: {Action}, inputs: {string} = {}, {}
         local structured = false
         local wide = #params > 2 and not byteSpan
@@ -683,7 +686,7 @@ export function parseModule(text: string, previous: Module?): Module
             end
         else
             if not textInput then
-                structured, complete = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
+                structured, complete = statements.sequence(c, layouts, inputs, actions, builder, 0, arrayPredicate)
             end
             if nilResult and not complete then
                 local at = c.token.at
@@ -744,7 +747,7 @@ export function parseModule(text: string, previous: Module?): Module
             if suspended or generic or pairResult or optionalResult or booleanResult or textResult or arrayResult then
                 reject(text, fn.at, "local word maps require a synchronous i64 result")
             end
-            localmaps.lower(text, params, actions, body, borrowedMap, nil)
+            localmaps.lower(text, params, actions, builder.ranges, body, borrowedMap, nil)
             structured = true
         end
         if byteMask ~= 0 or arrayPredicate or borrowedMap then
@@ -868,6 +871,7 @@ export function parseModule(text: string, previous: Module?): Module
             arrayMask = arrayMask ~= 0 and arrayMask or nil,
             byteMask = byteMask ~= 0 and byteMask or nil,
             edges = edges,
+            ranges = builder.ranges,
             body = body,
             text = text:sub(first, last),
             source = text,
