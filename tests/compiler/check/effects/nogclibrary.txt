@@ -30,6 +30,7 @@ compiler.edit.ir evaluate
 compiler.edit.layouts equal
 compiler.edit.lexeme tokenEnd
 compiler.edit.lexeme triviaEnd
+compiler.edit.lexicalscope contains
 compiler.edit.limits budget
 compiler.edit.limits workers
 compiler.edit.literals chunkEnd
@@ -45,6 +46,7 @@ compiler.edit.literals unicode
 compiler.edit.live position
 compiler.edit.machine arrayCall
 compiler.edit.machine arrayProducer
+compiler.edit.machine arrayTest
 compiler.edit.machine clobbers
 compiler.edit.machine frameRead
 compiler.edit.machine resultCall

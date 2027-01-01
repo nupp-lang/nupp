@@ -177,25 +177,46 @@ export function takeBooleanGuard(c: Cursor): tokens.Token?
     return nil
 end
 
-export function guard(c: Cursor): Expression
+export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
     local boolean = takeBooleanGuard(c)
     if boolean then
-        return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}
+        return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}, nil, nil
     end
 
     local left = c.token
-    if c.byteSpan and left.text:match("^[%a_][%w_]*$") then
+    if left.text:match("^[%a_][%w_]*$") then
         local look: Cursor = {source = c.source, next = c.next, token = left}
         advance(look)
         local op = look.token
-        if tokens.take(look, "==") and look.token.text == "nil" then
-            local absent = advance(look)
-            c.next, c.token = look.next, look.token
-            return {left = left, right = absent, op = "nil", operatorAt = op.at}
+        if c.byteSpan and op.text == "==" then
+            advance(look)
+            if look.token.text == "nil" then
+                local absent = advance(look)
+                c.next, c.token = look.next, look.token
+                return {left = left, right = absent, op = "nil", operatorAt = op.at}, nil, nil
+            end
+        else
+            local target = left
+            if take(look, ".") then
+                target = {text = left.text .. "." .. tokens.name(look).text, at = left.at}
+            end
+            if (left.text ~= "i64" or target ~= left) and take(look, "(") then
+                local first = expression(look)
+                expect(look, ",")
+                local second = expression(look)
+                expect(look, ")")
+                c.next, c.token = look.next, look.token
+                return {
+                    left = target,
+                    right = target,
+                    op = "predicate",
+                    operatorAt = target.at
+                }, target, {first, second}
+            end
         end
     end
 
-    return comparison(c)
+    return comparison(c), nil, nil
 end
 
 -- A leading tree of returns can keep the decision representation. If any
@@ -203,7 +224,10 @@ end
 export function startsDecision(c: Cursor): boolean
     local peek: Cursor = {source = c.source, next = c.next, token = c.token, booleans = c.booleans}
     while take(peek, "if") do
-        guard(peek)
+        local _, callee = guard(peek)
+        if callee then
+            return false
+        end
         expect(peek, "then")
     end
 

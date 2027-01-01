@@ -56,6 +56,8 @@ export const OPTIONAL_BYTES: integer = -22
 export const WORD_PRODUCER: integer = -23
 export const WORD_UPDATE: integer = -24
 export const STRUCT_PAIR: integer = -25
+export const WORD_TEST: integer = -26
+export const SET_TEST: integer = -27
 
 export function nullaryProducerSignature(resultBytes: boolean): integer
     return resultBytes and U8_EMPTY or I64_EMPTY
@@ -726,10 +728,33 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.x)
                 assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")
                 calls = true
+            elseif k == flow.WORD_TEST or k == flow.SET_TEST then
+                local function input(owner: integer): nil
+                    assert(owner > 0 and owner <= allocated and not byteArrays[owner] and not immutable[owner])
+                    assert(not (g.byteSpan and owner == 1) and not g.span)
+                    assert((paramsByOwner[owner] or growing[owner]) and filled[owner] == arrays[owner])
+                    pushed[owner] = true
+                end
+
+                assert(not g.waits and b.numbers[cursor] == 0 and j + 2 == block.count)
+                input(op.x)
+                if k == flow.SET_TEST then
+                    input(op.y)
+                    assert(leaves[b.names[cursor]] == SET_TEST)
+                else
+                    use(op.y)
+                    assert(leaves[b.names[cursor]] == WORD_TEST)
+                end
+                local guard = b.operations[cursor + 1]
+                assert(guard.kind == ir.COMPARE and guard.x == v)
+                calls = true
             elseif k == ir.COMPARE then
                 -- A boolean argument can only guard an edge. Its ABI
                 -- word is normalized at entry, never coerced to i64.
-                if op.x >= 0 and op.x < b.arity and boolMask & (1 << op.x) ~= 0 then
+                local prior = j > 1 and b.operations[cursor - 1]
+                if prior and (prior.kind == flow.WORD_TEST or prior.kind == flow.SET_TEST) then
+                    assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid predicate guard")
+                elseif op.x >= 0 and op.x < b.arity and boolMask & (1 << op.x) ~= 0 then
                     assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid boolean guard")
                     need = valueset.add(need, op.x)
                 else
@@ -786,7 +811,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 end
             end
             if produces then
-                define(v, k == ir.COMPARE and ir.BOOL or ir.I64)
+                define(v, (k == ir.COMPARE or k == flow.WORD_TEST or k == flow.SET_TEST) and ir.BOOL or ir.I64)
                 made = valueset.add(made, v)
             end
         end

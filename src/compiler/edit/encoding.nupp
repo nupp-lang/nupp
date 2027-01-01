@@ -455,7 +455,7 @@ export function encode(
         end
         -- The third argument register x3/rcx is outside the allocator.
         -- Reload the saved pointer last because x0 may hold either operand.
-        if ins.kind == flow.BUFFER_CALL or ins.kind == flow.WORD_PRODUCER then
+        if ins.kind == flow.BUFFER_CALL or ins.kind == flow.WORD_PRODUCER or ins.kind == flow.SET_TEST then
             local other = ins.kind == flow.WORD_PRODUCER and assert(ins.thirdOwner) or assert(ins.secondOwner)
             put(arraycode.descriptor(arm, p.arrays[other], borrowed(f, other), arm and 1 or 6))
         elseif ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then

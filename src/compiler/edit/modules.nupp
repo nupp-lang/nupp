@@ -355,11 +355,26 @@ local function bind(
             local region = action.region
             if region then
                 local test: infix.Expression = table.clone(region.test)
-                test.left = resolve(test.left)
-                if test.op ~= "nil" then
-                    test.right = resolve(test.right)
-                elseif locals[test.left.text] ~= "presence" then
-                    tokens.reject(d.source, test.left.at, "expected a pending decoder result for a nil test")
+                if test.op == "predicate" then
+                    local target = call(assert(action.callee), action)
+                    action.callee = target
+                    test.left, test.right = target, target
+                    action.args = {}
+                    for j, original in ipairs(raw.actions[i].args) do
+                        local operand: infix.Expression = table.clone(original)
+                        operand.left = resolve(operand.left)
+                        if operand.op ~= "" then
+                            operand.right = resolve(operand.right)
+                        end
+                        action.args[j] = operand
+                    end
+                else
+                    test.left = resolve(test.left)
+                    if test.op ~= "nil" then
+                        test.right = resolve(test.right)
+                    elseif locals[test.left.text] ~= "presence" then
+                        tokens.reject(d.source, test.left.at, "expected a pending decoder result for a nil test")
+                    end
                 end
                 action.region = {test = test, alternate = region.alternate, finish = region.finish}
                 bindRange(i + 1, region.alternate)

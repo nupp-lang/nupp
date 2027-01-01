@@ -50,12 +50,17 @@ export function resultCall(kind: integer): boolean
     return kind == flow.RESULT_CALL or arrayProducer(kind)
 end
 
+export function arrayTest(kind: integer): boolean
+    return kind == flow.WORD_TEST or kind == flow.SET_TEST
+end
+
 export function arrayCall(kind: integer): boolean
     return kind == flow.BORROW
         or kind == flow.VIEW
         or kind == flow.BYTE_CALL
         or kind == flow.BUFFER_CALL
         or arrayProducer(kind)
+        or arrayTest(kind)
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
         or kind == flow.DECODE
@@ -154,7 +159,16 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if k == flow.BUFFER_CALL or arrayProducer(k) then
+                    if arrayTest(k) then
+                        -- Descriptors have owner slots. Only a scalar test
+                        -- argument belongs in the register allocator.
+                        ins.owner, ins.x, ins.y = op.x, -1, -1
+                        if k == flow.SET_TEST then
+                            ins.secondOwner = op.y
+                        else
+                            ins.x = op.y
+                        end
+                    elseif k == flow.BUFFER_CALL or arrayProducer(k) then
                         -- Keep owner IDs out of SSA liveness. Only an update
                         -- uses a scalar in the second argument register.
                         ins.secondOwner, ins.x, ins.y = op.x, -1, -1
@@ -310,6 +324,9 @@ export function listing(f: Function): string
                     input ..= ", " .. x
                 end
                 s ..= "call.array " .. ins.name .. "(" .. input .. ") -> array" .. tostring(ins.owner)
+            elseif arrayTest(ins.kind) then
+                local other = ins.kind == flow.SET_TEST and "array" .. tostring(ins.secondOwner) or x
+                s ..= "test " .. ins.name .. "(array" .. tostring(ins.owner) .. ", " .. other .. ")"
             elseif ins.kind == flow.BUFFER_CALL then
                 s ..= "call.buffers " .. ins.name .. "(array" .. tostring(
                     ins.owner

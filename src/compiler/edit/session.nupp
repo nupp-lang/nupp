@@ -168,7 +168,18 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and a.kind == "forwardBytes" then
+        if callee and a.region then
+            local signature = known[callee.text]
+            local called = effects[callee.text] or 0
+            if d.suspended
+                or (signature ~= control.WORD_TEST and signature ~= control.SET_TEST)
+                or called & (FRAMED | SUSPENDS) ~= FRAMED
+            then
+                tokens.reject(d.source, callee.at, "expected a synchronous word-array predicate")
+            end
+            flags = flags | called
+            growth = true
+        elseif callee and a.kind == "forwardBytes" then
             flags = flags | forwardEffects(d, callee, known, effects)
         elseif callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan or a.kind == "arrayCall") then
             if wide and a.span then
@@ -393,6 +404,7 @@ local function identity(
             if action.kind == "push"
                 or action.kind == "arrayCall"
                 or action.byteCall
+                or action.region and action.callee
                 or callsBytesPair(action, known)
             then
                 parts[#parts + 1] = "runtime:" .. tostring(base)
@@ -744,7 +756,7 @@ local function compileBodies(
                 and action.kind ~= "forwardBytes"
                 and not callsBytesPair(action, known)
             then
-                if action.unpack or action.scan or action.byteView then
+                if action.region or action.unpack or action.scan or action.byteView then
                     checkArrayCall(index, d.source, called)
                 else
                     scalarCall(index, d.source, called)

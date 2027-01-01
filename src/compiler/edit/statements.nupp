@@ -413,11 +413,13 @@ export function sequence(
                 if depth + #chain >= 16 then
                     reject(c.source, header.at, "control nesting exceeds 16")
                 end
-                local test = infix.guard(c)
+                local test, callee, args = infix.guard(c)
                 expect(c, kind == "while" and "do" or "then")
                 local region: Region = {test = test, alternate = 0, finish = 0}
                 chain[#chain + 1] = region
-                actions[#actions + 1] = {kind = kind, key = header, fields = {}, args = {}, region = region}
+                actions[
+                    #actions + 1
+                ] = {kind = kind, key = header, fields = {}, args = args or {}, region = region, callee = callee}
                 sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
                 region.alternate = #actions + 1
             until kind ~= "if" or c.token.text ~= "elseif"

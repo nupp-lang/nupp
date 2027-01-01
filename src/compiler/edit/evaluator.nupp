@@ -165,6 +165,25 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
+            elseif k == flow.WORD_TEST or k == flow.SET_TEST then
+                local child = assert(assert(helpers)[b.names[i]])
+                local params = assert(child.arrayParams)
+                assert(child.boolResult and child.body.arity == 2 and params[1] == 1 and not child.byteMask)
+                local data: {{integer}} = {arrays[op.x]}
+                local scalar: integer = 0
+                if k == flow.SET_TEST then
+                    assert(params[2] == 2)
+                    data[2] = arrays[op.y]
+                else
+                    assert(not params[2])
+                    scalar = values[op.y + 1]
+                end
+                local flag, site = interpret(child, 0, scalar, leaf, data, helpers)
+                if site ~= 0 then
+                    return 0, helperSite(g, child, site), false, 0
+                end
+                assert(flag == 0 or flag == 1)
+                values[v] = flag
             elseif k == flow.FORWARD_BYTES then
                 local child = assert(assert(helpers)[b.names[i]])
                 assert(control.bytesPair(child) and child.optionalResult)
