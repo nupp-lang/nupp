@@ -1,0 +1,158 @@
+-- Typed errors, checked and run in process.
+--
+-- A function that can fail in a way its caller should handle returns a typed error
+-- as its last result. The rules are specs/todo/language/error-handling.md's.
+import assert
+
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+
+local env: any = envMod.new(loader("tests.helpers.paths").tests .. "/..")
+local M = {}
+
+local function problems(source: string): {any}
+    local result: any = parser.parse(source, "test.nupp")
+    local found: {any} = {}
+    for _, diagnostic in ipairs(result.errors) do
+        found[#found + 1] = diagnostic
+    end
+    for _, diagnostic in ipairs(check.check(result, "test.nupp", env)) do
+        if diagnostic.severity == "error" then
+            found[#found + 1] = diagnostic
+        end
+    end
+
+    return found
+end
+
+local function runs(source: string): any
+    local result: any = parser.parse(source, "test.nupp")
+    assert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax")
+    for _, diagnostic in ipairs(check.check(result, "test.nupp", env)) do
+        if diagnostic.severity == "error" then
+            error(("%s: %s\n%s"):format(diagnostic.code, diagnostic.message, source), 2)
+        end
+    end
+    local chunk: any, failure: any = program.load(result, "test")
+    if not chunk then
+        error("does not load: " .. tostring(failure), 2)
+    end
+
+    return chunk()
+end
+
+-- Holds `source` to one error, with `code`, whose text and help contain `text`.
+local function refuses(source: string, code: string, text: string): nil
+    local found = problems(source)
+    local all: {string} = {}
+    for index, diagnostic in ipairs(found) do
+        all[index] = diagnostic.code .. ": " .. diagnostic.message .. " " .. tostring(diagnostic.help)
+    end
+    assert.eq(#found, 1, "one error: " .. table.concat(all, "\n"))
+    assert.eq(found[1].code, code, all[1])
+    assert.truthy(all[1]:find(text, 1, true), all[1] .. "\nlacks " .. text)
+end
+
+function M.anInterfaceStatesAFieldDefault(): nil
+    assert.eq(
+        runs(
+            [[
+local interface Failure
+    failed: true = true
+    cause: Failure?
+end
+
+local record Timeout is Failure
+end
+
+local record NotFound is Failure
+    path: string
+end
+
+local inner = NotFound(path = "app.toml")
+local outer = Timeout(cause = inner)
+local held: any = outer
+return tostring(outer.failed) .. tostring(inner.failed) .. tostring(held is Failure) .. (outer.cause as NotFound).path
+]]
+        ),
+        "truetruetrueapp.toml"
+    )
+end
+
+function M.aRecordWithoutTheConstantIsNoFailure(): nil
+    assert.eq(
+        runs(
+            [[
+local interface Failure
+    failed: true = true
+end
+
+local record Plain
+    text: string
+end
+
+local record Marked
+    failed: true = true
+end
+
+local plain: any = Plain(text = "x")
+local marked: any = Marked()
+return tostring(plain is Failure) .. tostring(marked is Failure)
+]]
+        ),
+        "falsetrue"
+    )
+    refuses(
+        [[
+local interface Failure
+    failed: true = true
+end
+
+local record Plain
+    text: string
+end
+
+local function report(failure: Failure): nil
+end
+
+report(Plain(text = "x"))
+]],
+        "NUPP2001",
+        "failed"
+    )
+end
+
+function M.anImplementorReplacesAnInheritedDefault(): nil
+    assert.eq(
+        runs(
+            [[
+local interface Limited
+    limit: integer = 3
+end
+
+local record Small is Limited
+end
+
+local record Large is Limited
+    limit: integer = 9
+end
+
+return Small().limit * 10 + Large().limit + Small(limit = 1).limit * 100
+]]
+        ),
+        139
+    )
+end
+
+function M.anInterfaceDefaultFitsItsField(): nil
+    refuses([[
+local interface Limited
+    limit: integer = "three"
+end
+]], "NUPP2202", "does not fit")
+end
+
+return M

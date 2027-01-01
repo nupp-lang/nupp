@@ -253,6 +253,32 @@ Two interfaces providing the same name is refused. They are two implementations
 and no reason to prefer either, so the declaration writes the member itself to
 say which behavior it means.
 
+### Field defaults
+
+An interface field may state a constant construction default, as a
+[record's field](records-and-structs.md#field-defaults) may. A declaration that
+names the interface with `is` inherits the default with the field, so its
+constructor does not ask for it:
+
+```nupp
+local interface Failure
+    failed: true = true
+    cause: Failure?
+end
+
+local record Timeout is Failure
+end
+
+local timeout = Timeout()
+assert(timeout.failed)
+```
+
+A field with a literal type and a default is a constant every implementor
+carries, and it is also the interface's [tag](#tags-an-interface-already-declares):
+a record satisfies `Failure` by writing `is Failure` or by declaring the field
+itself, and never by accident. A declaration that writes the field with its own
+default replaces the inherited one.
+
 ### Defaults outside the block
 
 A default can also be written after the interface's block, marked `@default`. The

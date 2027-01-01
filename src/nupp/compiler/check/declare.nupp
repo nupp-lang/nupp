@@ -2369,6 +2369,15 @@ export function install(
                     superNode.resolvedSupertype = super
                     local selfMap = super.selfType and {[super.selfType] = n.selfType} or {}
                     inheritMembers(n, super, selfMap)
+                    -- A default an interface states for a field is every implementor's,
+                    -- so a constant such as `error: true = true` is never written
+                    -- twice. A field the declaration writes with its own default
+                    -- replaces it below.
+                    for name, default in pairs(super.fieldDefaults or {}) do
+                        if fieldDefaults[name] == nil then
+                            fieldDefaults[name] = default
+                        end
+                    end
                     for name in pairs(super.overloadedMethods or {}) do
                         n.overloadedMethods[name] = true
                     end
@@ -2614,7 +2623,7 @@ export function install(
                         c.fixedWidth.storageOnly(entryType, ft, ("the %q table-backed field"):format(entryName.text))
                     end
                     if entryDefault then
-                        if stat.declKind == "interface" or stat.isAnnotationDefinition then
+                        if stat.isAnnotationDefinition then
                             c.diag(
                                 "NUPP2202",
                                 entryDefault,
