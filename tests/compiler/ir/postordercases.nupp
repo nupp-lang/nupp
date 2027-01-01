@@ -1,11 +1,13 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.emptiness
 import compiler.edit.evaluator
 import compiler.edit.infix
 import compiler.edit.ir
 import compiler.edit.statementrows
 import compiler.edit.modules
+import compiler.edit.operatorclass
 import compiler.edit.postorder
 import compiler.edit.source
 import compiler.edit.sourcegraph
@@ -140,6 +142,59 @@ end]]
     check(d, math.maxinteger, 1, 0, "+ y")
 end
 
+local function compactExpressions(): nil
+    local c = tokens.cursor("a + b * c, x, ((y)), xs[i], -1, model.BIAS + ys[j], c - d * e")
+    tokens.skip(c)
+    local first = assert(infix.parse(c).infix)
+    local nodes = first.syntax.nodes
+    assert(first.first == 1 and first.last == 5)
+    for _, expected in ipairs({"x", "y", "xs[i]", "-1"}) do
+        tokens.expect(c, ",")
+        local value = infix.parse(c)
+        assert(value.infix == nil and value.text == expected, value.text)
+        assert(#nodes.tokens == 5)
+        if expected == "xs[i]" then
+            assert(assert(value.index).left.text == "i")
+        end
+    end
+    tokens.expect(c, ",")
+    local sum = infix.expression(c)
+    assert(sum.op == "+" and sum.left.text == "model.BIAS" and assert(sum.right.index).left.text == "j")
+    assert(#nodes.tokens == 5 and #first.syntax.words == 5 and emptiness.none(first.syntax.operands))
+    tokens.expect(c, ",")
+    local last = assert(infix.parse(c).infix)
+    assert(last.first == 6 and last.last == 10 and last.syntax == first.syntax)
+    assert(tokens.term(first, 3).text == "c" and tokens.term(last, 8).text == "e")
+    assert(tokens.term(first, 5).text == "+" and tokens.term(last, 10).text == "-")
+end
+
+local function operatorClasses(): nil
+    local root = "compiler.edit.operatorclass"
+    local ds = modules.resolve(root, realmodules.capture(root))
+    assert(#ds == 2)
+    local levels = ir.check(ds[1].source, ds[1], {})
+    local orders = ir.check(ds[2].source, ds[2], {})
+    ir.verify(levels, {})
+    ir.verify(orders, {})
+
+    local function verify(op: string, level: integer?, order: boolean): nil
+        assert(operatorclass.precedence(op) == level and ir.evaluateOptionalText(levels, op) == level)
+        assert(operatorclass.comparison(op) == order and ir.evaluateText(orders, op) == (order and 1 or 0))
+    end
+
+    for level, list in ipairs({{"|"}, {"~"}, {"&"}, {"<<", ">>"}, {"+", "-"}, {"*"}}) do
+        for _, op in ipairs(list) do
+            verify(op, level, false)
+        end
+    end
+    for _, op in ipairs({"==", "~=", "<", ">", "<=", ">="}) do
+        verify(op, nil, true)
+    end
+    for _, op in ipairs({"", "=", "!", ">>>", "and", "or", "a"}) do
+        verify(op, nil, false)
+    end
+end
+
 local function lookahead(): nil
     local cursor = tokens.cursor("if x + y * 2 < 3 then local n = 1 end")
     tokens.skip(cursor)
@@ -152,7 +207,7 @@ local function lookahead(): nil
         and cursor.literal == token.literal
     )
     assert(#cursor.syntax.nodes.tokens == 0 and #cursor.syntax.nodes.children == 0 and #cursor.syntax.nodes.first == 0)
-    assert(next(cursor.syntax.operands) == nil and #cursor.syntax.words == 0)
+    assert(emptiness.none(cursor.syntax.operands) and #cursor.syntax.words == 0)
 
     local text = [[export function compute(x: i64, y: i64): i64
     if x + y * 2 < 10 then
@@ -442,6 +497,8 @@ export function adoption(): nil
     compiledNodes()
     limits()
     parsedTree()
+    compactExpressions()
+    operatorClasses()
     lookahead()
     rebind()
 end

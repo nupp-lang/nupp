@@ -8,6 +8,7 @@ import compiler.edit.textslice
 import compiler.edit.bitwise
 import compiler.edit.consteval
 import compiler.edit.infix
+import compiler.edit.operatorclass
 import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.statements
@@ -126,7 +127,6 @@ export record Module
     functions: {Declaration}
 end
 
-const ORDERS = infix.ORDERS
 const structuredOperand = infix.structuredOperand
 
 const SCALAR_ACTIONS: {
@@ -189,7 +189,7 @@ export function requireDecision(d: Declaration): nil
         if step.op == "lookup" and d.textInput and (d.optionalResult or d.resultType) and #d.body == 1 then
             continue
         end
-        if step.op ~= "return" and not ORDERS[step.op] then
+        if step.op ~= "return" and not operatorclass.comparison(step.op) then
             reject(d.source, step.left.at, "expected a pure scalar decision")
         end
     end
@@ -774,7 +774,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
             structured = structured
                 or bitwise.classify(s.op) ~= nil
-                or (wide or #body > 1) and infix.precedence(s.op) > 0
+                or (wide or #body > 1) and operatorclass.precedence(s.op) ~= nil
                 or structuredOperand(s.left)
                 or structuredOperand(s.right)
                 or s.second ~= nil and structuredOperand(s.second)

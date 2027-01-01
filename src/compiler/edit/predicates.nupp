@@ -1,5 +1,6 @@
 -- Connect short-circuit edges directly to the next test or a shared
 -- terminal. These expressions contain only total scalar comparisons.
+import compiler.edit.operatorclass
 import compiler.edit.statementrows
 import compiler.edit.tokens
 
@@ -57,7 +58,7 @@ local function comparison(tree: Tree): Term
     end
     local left, booleanLeft = scalar(tree)
     local op, at = c.text, c.at
-    if op == "==" or op == "~=" or op == "<" or op == ">" or op == "<=" or op == ">=" then
+    if operatorclass.comparison(op) then
         tokens.skip(c)
         local right, booleanRight = scalar(tree)
         if booleanLeft ~= booleanRight then

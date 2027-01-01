@@ -57,7 +57,6 @@ compiler.edit.flow wordProducer
 compiler.edit.graphinputs checkRecordCall
 compiler.edit.graphinputs stableDescriptors
 compiler.edit.infix guardJoin
-compiler.edit.infix precedence
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
 compiler.edit.keywords reserved
@@ -95,10 +94,13 @@ compiler.edit.native compareImmediate
 compiler.edit.native parameterRegister
 compiler.edit.nodekey bucket
 compiler.edit.nodekey triple
+compiler.edit.operatorclass comparison
+compiler.edit.operatorclass precedence
 compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.releasebytes armOffset
 compiler.edit.releasebytes x64Offset
+compiler.edit.removedhints lookup
 compiler.edit.scanrows literal
 compiler.edit.scanrows locate
 compiler.edit.scanrows range
