@@ -457,9 +457,10 @@ Use the typed graph for source loops and variable indexing. Follow
    external or embedded solver. Unknown facts or exhausted work leave the
    runtime check in place. Diagnose an unmet proof only where the language
    requires one, such as a possible escaping failure in `@noraise`.
-6. Start within a single function. Leave a way to seed entry facts from
-   signatures later. Defer propagation between functions and introduce
-   no `requires` or `ensures` syntax.
+6. Start within a single function. Seed entry facts from signatures and
+   carry facts between functions as
+   [value contracts](../../../todo/language/value-contracts.md) says,
+   which also owns the `@requires` and `@ensures` syntax.
 
 | Acceptance case | Required result |
 | --- | --- |
