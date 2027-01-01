@@ -734,7 +734,11 @@ now unpacks that pair and appends the bytes to a
   calls. The [name dictionary](../../../../src/compiler/edit/textmap.nupp)
   interns exact keys in a packed insertion log. The
   [token columns](../../../../src/compiler/edit/tokenrows.nupp)
-  share the same terminal row across repeated lookahead.
+  share the same terminal row across repeated lookahead. The
+  [native scanner](../../../../src/compiler/edit/sourcetokens.nupp)
+  reads a source snapshot and writes token kinds, byte ranges and
+  interned name IDs. Retain the checked literal bytes and feed the
+  rows to the parser, keeping the source available for diagnostics.
   The [parser client census](unified-backend.md#parser-client-census)
   on `563ea7f4d` accepted 62 of 125 roots reachable from the editor and
   linker after translation. Seven emitted no code. One root compiled

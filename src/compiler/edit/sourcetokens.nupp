@@ -1,0 +1,78 @@
+import compiler.edit.lexeme
+import compiler.edit.quoted
+import compiler.edit.names
+import compiler.edit.tokenrows
+import compiler.edit.utf8scan
+import compiler.edit.storage
+import compiler.edit.literaloffset
+import compiler.edit.sourceinput
+
+-- Append kind, byte start, exclusive end and first-use name ID.
+-- Offsets start at zero. Completed rows survive a fault at -1 - result.
+export function scan(text: string, ranges: {integer}): integer
+    local output: {integer} = {}
+    local pool: {integer} = {}
+    local at: integer = 0
+    local count: integer = 0
+    while at < #text do
+        local first, stop = lexeme.nextBounds(text, at)
+        if first == nil then
+            return -1 - stop
+        end
+        if first == #text then
+            return count
+        end
+        local kind: integer = tokenrows.PUNCTUATION
+        local name: integer = 0
+        if first == stop then
+            kind = tokenrows.QUOTED
+            -- A byte escape can make the decoded text invalid UTF-8.
+            -- Check bytes before a later syntax fault, as the arena does.
+            table.clear(output)
+            local size, cursor = quoted.scan(text, output, first)
+            local invalid = utf8scan.invalidOffset(storage.pack(output))
+            if invalid < #output then
+                local fault = literaloffset.invalidSource(text, first + 1, invalid)
+                assert(fault >= 0)
+                return -1 - fault
+            end
+            if size == nil then
+                return -1 - cursor
+            end
+            stop = cursor
+        else
+            local lead = assert(text:byte(first + 1))
+            local class = lexeme.wordClass(lead)
+            if class == 1 then
+                kind = tokenrows.WORD
+                table.clear(output)
+                local i = first
+                while i < stop do
+                    local byte = assert(text:byte(i + 1))
+                    output[#output + 1] = byte
+                    i += 1
+                end
+                local id = names.intern(storage.pack(output), pool)
+                name = id
+                assert(name > 0)
+            elseif class == 2 then
+                kind = tokenrows.NUMBER
+            end
+        end
+        ranges[#ranges + 1] = kind
+        ranges[#ranges + 1] = first
+        ranges[#ranges + 1] = stop
+        ranges[#ranges + 1] = name
+        count += 1
+        at = stop
+    end
+
+    return count
+end
+
+export function read(path: string, ranges: {integer}): integer
+    local snapshot: string = sourceinput.read(path)
+    local count = scan(snapshot, ranges)
+
+    return count
+end

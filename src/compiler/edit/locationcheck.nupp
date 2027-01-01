@@ -650,9 +650,9 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     if ins.owner == 1 then
                         assert(ins.x == 1 and params[1] == 1 and s.left ~= 0)
                     else
-                        assert(
-                            ins.x == -1 and s.left == 0 and assert(g.immutable)[ins.owner] and not results[ins.owner]
-                        )
+                        assert(ins.x == -1 and s.left == 0 and not results[ins.owner])
+                        assert(ins.owner > 1 and ins.owner <= allocated and not params[ins.owner])
+                        assert(assert(g.byteArrays)[ins.owner] and not records[ins.owner])
                     end
                 elseif flow.spanProducer(ins.kind) then
                     local input = assert(ins.secondOwner)

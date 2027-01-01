@@ -597,7 +597,8 @@ export function encode(
                 put(moveRegister(arm, register(arm, step.left), arm and 1 or 6))
                 put(arraycode.descriptor(arm, slot, true, arm and 0 or 7))
             else
-                put(arraycode.view(arm, slot, false, true))
+                local growing = f.graph.growing
+                put(arraycode.view(arm, slot, false, growing ~= nil and growing[input] == true))
             end
             return
         elseif flow.spanProducer(ins.kind) and input ~= 1 then
