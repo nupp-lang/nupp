@@ -832,6 +832,9 @@ export function lower(
         local owner = #arrays + 1
         arrays[owner], scope.arrays[field.path], borrowed[owner] = 0, owner, field.parameter
         arrayFields[owner] = field.slot
+        if (d.recordStrings and d.recordStrings[field.parameter] or 0) & (1 << (field.slot - 1)) ~= 0 then
+            byteArrays[owner], immutable[owner] = true, true
+        end
         sourceoperands.arrayOp(operandContext, flow.ARGARRAY, owner, args[field.parameter], -1, d.first)
     end
     if next(arrayFields) then
@@ -906,7 +909,11 @@ export function lower(
     local function finishBody(id: integer): nil
         local ret = d.body[id]
         at = ret.left.at
-        if ret.op == "slice" then
+        if d.textField then
+            emit(flow.TEXT_RECORD, 2, 1, assert(d.recordResult), ret.left.at, -1)
+            b.numbers[#b.operations] = 1
+            hasForward = true
+        elseif ret.op == "slice" then
             finishOwned(2)
         elseif ret.op == "digest" then
             assert(d.digest and ret.right.text == d.parameters[1])

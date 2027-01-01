@@ -37,6 +37,7 @@ export type Probe = {
     textSlice: boolean?,
     recordResult: string?,
     recordSize: integer?,
+    textField: integer?,
     arrayResult: string?,
     optionalResult: boolean?,
     pairResult: boolean?,
@@ -48,6 +49,8 @@ export type Probe = {
     recordY: {integer}?,
     childrenX: Children?,
     childrenY: Children?,
+    stringsX: integer?,
+    stringsY: integer?,
     arraysX: Children?,
     arraysY: Children?,
     alias: boolean?,
@@ -140,17 +143,20 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and not p.textSlice
             and not p.pairResult
             and not p.optionalResult
-            and not p.byteSpan
+            and (
+                p.byteSpan == nil and not p.textField
+                or p.byteSpan ~= nil and width == 2 and p.x == 0 and (p.textField == 1 or p.textField == 2)
+            )
             and not p.wordMap
             and not p.xs
             and not p.ys
             and not p.alias
             and (p.byteMask or 0) == 0
             and p.y == 0
-            and p.z == nil
+            and (p.z ~= nil) == (p.byteSpan ~= nil)
             and p.w == nil
             and p.fifth == nil,
-            "expected a unary record constructor for " .. p.name
+            "expected a record constructor for " .. p.name
         )
     elseif p.textSlice then
         local span = assert(p.byteSpan, "missing dynamic text argument for " .. p.name)
@@ -342,7 +348,7 @@ local function recordAddress(arm: boolean, at: integer, reg: integer): string
     return byte(0x48, 0x8d, 0x84 | (reg << 3), 0x24) .. word(at)
 end
 
-local function recordSpace(items: {integer}?, children: Children?, arrays: Children?): integer
+local function recordSpace(items: {integer}?, children: Children?, arrays: Children?, strings: integer?): integer
     local count = items and #items or 0
     if children then
         assert(items and next(children) ~= nil, "unexpected record children")
@@ -358,7 +364,7 @@ local function recordSpace(items: {integer}?, children: Children?, arrays: Child
         for field, values in pairs(arrays) do
             assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
             assert(not (children and children[field]), "overlapping record fields")
-            count += space(values, false)
+            count += space(values, (strings or 0) & (1 << (field - 1)) ~= 0)
         end
     end
 
@@ -374,7 +380,8 @@ local function recordArgument(
     reg: integer,
     children: Children?,
     arrays: Children?,
-    descriptors: {integer}
+    descriptors: {integer},
+    strings: integer?
 ): string
     local arm = target == "arm64"
     local scratch = arm and 9 or 0
@@ -389,8 +396,9 @@ local function recordArgument(
         elseif values then
             local slot = nextChild // 8
             descriptors[#descriptors + 1] = slot
-            code ..= argument(target, values, slot, scratch, false)
-            nextChild += space(values, false) * 8
+            local packed = (strings or 0) & (1 << (i - 1)) ~= 0
+            code ..= argument(target, values, slot, scratch, packed)
+            nextChild += space(values, packed) * 8
         else
             code ..= native.load(target, scratch, value)
         end
@@ -650,8 +658,9 @@ local function entry(
         local records = recordSpace(
             probe.recordX,
             probe.childrenX,
-            probe.arraysX
-        ) + recordSpace(probe.recordY, probe.childrenY, probe.arraysY)
+            probe.arraysX,
+            probe.stringsX
+        ) + recordSpace(probe.recordY, probe.childrenY, probe.arraysY, probe.stringsY)
         local bytes_ = probe.byteMask or 0
         storage = math.max(
             storage,
@@ -662,7 +671,7 @@ local function entry(
         else
             size += probe.report and REPORT_BYTES or (probe.mode and 32 or 8)
             if probe.arrayResult or probe.recordResult then
-                size += 8
+                size += probe.textField and 16 or 8
             end
             size += probe.reportBytes and digestruntime.SIZE or ((probe.reportSize or 0) + 7) // 8 * 8
             if probe.optionalResult then
@@ -752,14 +761,32 @@ local function entry(
         elseif recordX or recordY then
             local firstByte = first * 8
             code ..= recordX
-                and recordArgument(target, recordX, firstByte, a, probe.childrenX, probe.arraysX, descriptors)
+                and recordArgument(
+                    target,
+                    recordX,
+                    firstByte,
+                    a,
+                    probe.childrenX,
+                    probe.arraysX,
+                    descriptors,
+                    probe.stringsX
+                )
                 or native.load(target, a, probe.x)
             if probe.alias then
                 code ..= recordAddress(arm, firstByte, b)
             else
-                local secondByte = firstByte + recordSpace(recordX, probe.childrenX, probe.arraysX) * 8
+                local secondByte = firstByte + recordSpace(recordX, probe.childrenX, probe.arraysX, probe.stringsX) * 8
                 code ..= recordY
-                    and recordArgument(target, recordY, secondByte, b, probe.childrenY, probe.arraysY, descriptors)
+                    and recordArgument(
+                        target,
+                        recordY,
+                        secondByte,
+                        b,
+                        probe.childrenY,
+                        probe.arraysY,
+                        descriptors,
+                        probe.stringsY
+                    )
                     or native.load(target, b, probe.y)
             end
         else
@@ -801,8 +828,16 @@ local function entry(
         -- with the other releases, even for a cleared but allocated array.
         if probe.arrayResult or probe.recordResult then
             local slot = scratch // 8 + frame.ARRAY_RESULT
-            code ..= arraycode.firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
-            code ..= stackStore(arm, row + REPORT_BYTES, 0)
+            if probe.textField then
+                -- Report the scalar and byte length, never a heap address.
+                code ..= arraycode.recordScalar(arm, slot, 2 - probe.textField)
+                code ..= stackStore(arm, row + REPORT_BYTES, 0)
+                code ..= arraycode.recordScalar(arm, slot, 2 + arrayabi.LENGTH)
+                code ..= stackStore(arm, row + REPORT_BYTES + 8, 0)
+            else
+                code ..= arraycode.firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
+                code ..= stackStore(arm, row + REPORT_BYTES, 0)
+            end
             local width = probe.reportBytes and digestruntime.SIZE or probe.reportSize
             if width then
                 code ..= arraycode.captureBytes(arm, slot, row + REPORT_BYTES + 8, width)
@@ -838,7 +873,7 @@ local function entry(
             -- The first element was saved before release. Presence and
             -- the cursor follow it, distinguishing empty bytes from nil.
             if probe.arrayResult or probe.recordResult then
-                at += 8
+                at += probe.textField and 16 or 8
             end
             at += probe.reportBytes and digestruntime.SIZE or ((probe.reportSize or 0) + 7) // 8 * 8
             if probe.optionalResult then

@@ -15,6 +15,7 @@ local type ConstantMap = {
     values: {[string]: string}
 }
 export type RecordProducer = {
+    textField: integer?,
     managed: tokens.Managed?,
     key: string,
     width: integer,
@@ -38,6 +39,7 @@ export function sameRecordProducers(a: Scope, b: Scope): boolean
         if not other
             or other.key ~= layout.key
             or other.width ~= layout.width
+            or other.textField ~= layout.textField
             or (other.managed == nil) ~= (layout.managed == nil)
         then
             return false

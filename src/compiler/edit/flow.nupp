@@ -76,9 +76,11 @@ export const TEXT_PRODUCER: integer = 117
 export const SPAN_WRITE: integer = 118
 -- A range always borrows the leading string. Both operands are SSA indices.
 export const TEXT_RANGE: integer = 119
+export const TEXT_RECORD: integer = 120
+export const TEXT_RECORD_CALL: integer = 121
 
 export function spanProducer(kind: integer): boolean
-    return kind == SPAN_PRODUCER or kind == TEXT_PRODUCER or kind == TEXT_RANGE
+    return kind == SPAN_PRODUCER or kind == TEXT_PRODUCER or kind == TEXT_RANGE or kind == TEXT_RECORD_CALL
 end
 
 export function wordProducer(kind: integer): boolean
@@ -357,7 +359,8 @@ export function site(b: rows.Body, i: integer): integer
     assert(
         at > 0
         and (
-            b.operations[i].kind == BOUNDS
+            b.operations[i].kind == TEXT_RECORD
+            or b.operations[i].kind == BOUNDS
             or b.operations[i].kind == ASSERT
             or b.operations[i].kind == PUSH
             or arithmetic.classify(b.names[i]) ~= nil

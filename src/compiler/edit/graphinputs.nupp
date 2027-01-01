@@ -28,6 +28,7 @@ export type Inputs = {
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
+    recordStrings: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
     optionalResult: boolean?,
@@ -41,6 +42,8 @@ export type Inputs = {
     arrayFields: {[integer]: integer}?,
     managedResult: tokens.Managed?,
     ownedManaged: {[integer]: tokens.Managed}?,
+    ownedText: {[integer]: integer}?,
+    textField: integer?,
     recordResult: string?,
     recordSize: integer?,
     arrayResult: string?,
@@ -74,7 +77,7 @@ end
 export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[integer]: string}
     local keys = g.ownedRecords
     if not keys then
-        assert(not g.ownedWidths and not g.recordSizes and not g.ownedManaged)
+        assert(not g.ownedWidths and not g.recordSizes and not g.ownedManaged and not g.ownedText)
         return {}
     end
     local widths, sizes = assert(g.ownedWidths), assert(g.recordSizes)
@@ -85,12 +88,17 @@ export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[in
     for owner, layout in pairs(managed) do
         managedWidth(layout, assert(widths[owner]))
     end
+    local text = g.ownedText or {}
+    for owner, field in pairs(text) do
+        assert((field == 1 or field == 2) and keys[owner] and widths[owner] == 2 and not managed[owner])
+    end
     local arrays = assert(g.arrays)
     local producers: {[integer]: boolean} = {}
     for i, op in ipairs(b.operations) do
-        if op.kind == flow.RESULT_CALL or op.kind == flow.MANAGED_CALL then
+        if op.kind == flow.RESULT_CALL or op.kind == flow.MANAGED_CALL or op.kind == flow.TEXT_RECORD_CALL then
             local owner = b.numbers[i]
             local layout = managed[owner]
+            assert((op.kind == flow.TEXT_RECORD_CALL) == (text[owner] ~= nil))
             if op.kind == flow.MANAGED_CALL then
                 assert(
                     layout and layout.child > 0 and not managed[op.x] and keys[op.x] == layout.key and producers[op.x]
@@ -119,6 +127,7 @@ export function ownedField(g: Inputs, b: rows.Body, at: integer, allocated: inte
     local owner, offset = b.operations[at].x, b.numbers[at]
     local key = assert(assert(g.ownedRecords)[owner])
     local width = assert(assert(g.ownedWidths)[owner])
+    assert(not g.ownedText or g.ownedText[owner] ~= offset + 1, "string descriptor is not a scalar")
     local layout = g.ownedManaged and g.ownedManaged[owner]
     if layout then
         assert(offset + 1 ~= layout.child and (layout.flags | layout.arrays) & (1 << offset) == 0)
@@ -192,13 +201,28 @@ export function results(
     local byteArrays = g.byteArrays or {}
     local immutable = g.immutable or {}
     for owner, frozen in pairs(immutable) do
-        assert(frozen and byteArrays[owner] and growing[owner] and not paramsByOwner[owner])
+        assert(frozen and byteArrays[owner])
+        if paramsByOwner[owner] then
+            assert(g.arrayFields and g.arrayFields[owner] and not growing[owner])
+        else
+            assert(growing[owner])
+        end
         assert(
             (owner ~= g.resultOwner or snapshotPair) and arrays[owner] == 0,
             "bytes cannot escape as a mutable array"
         )
     end
-    if g.recordResult or g.recordSize or g.managedResult then
+    if g.textField then
+        assert(g.textField == 1 or g.textField == 2)
+        assert(g.recordResult and g.recordResult ~= "" and g.recordSize == 2 and not g.managedResult)
+        assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.recordWidths)
+        assert(b.arity == 3 and #b.blocks == 1 and #b.operations == 2 and #b.types == 3)
+        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.TEXT_RECORD)
+        assert(g.arrayResult == "i64" and not resultOwner and not g.aliasResult and not g.digest)
+        assert(not g.optionalResult and not g.pairResult and not g.boolResult and boolMask == 0)
+        assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])
+        return false
+    elseif g.recordResult or g.recordSize or g.managedResult then
         recordResult(g, b)
     end
     assert(not resultOwner or not mapOwners[resultOwner])
@@ -311,10 +335,16 @@ local function records(g: Inputs, arity: integer, suspended: boolean): nil
     local flags = g.recordFlags or {}
     local arrays = g.recordArrays or {}
     local maps = g.recordMaps or {}
+    local strings = g.recordStrings or {}
+    for arg, bits in pairs(strings) do
+        assert(math.type(bits) == "integer" and bits > 0 and bits & assert(arrays[arg]) == bits)
+        assert(bits & (maps[arg] or 0) == 0, "overlapping string and map fields")
+    end
     for arg, bits in pairs(maps) do
         assert(math.type(bits) == "integer" and bits > 0 and bits & assert(arrays[arg]) == bits, "invalid map fields")
     end
     if keys[1] and keys[1] == keys[2] then
+        assert(strings[1] == strings[2], "inconsistent string fields on aliasable records")
         assert(maps[1] == maps[2], "inconsistent map fields on aliasable records")
     end
     for arg, bits in pairs(arrays) do
@@ -413,8 +443,10 @@ export function verify(
         local arg = assert(paramsByOwner[owner])
         local width = assert(assert(g.recordWidths)[arg])
         assert(math.type(field) == "integer" and field >= 1 and field <= width)
-        assert(not g.byteArrays or not g.byteArrays[owner])
         local bit = 1 << (field - 1)
+        local text = (g.recordStrings and g.recordStrings[arg] or 0) & bit ~= 0
+        assert(((g.byteArrays or {})[owner] == true) == text)
+        assert(((g.immutable or {})[owner] == true) == text)
         local mask = assert(assert(g.recordArrays)[arg])
         assert(mask & bit ~= 0, "not an array field")
         if (g.recordMaps and g.recordMaps[arg] or 0) & bit ~= 0 then
@@ -439,7 +471,7 @@ export function verify(
     for owner, packed in pairs(byteArrays) do
         assert(packed and arrays[owner] ~= nil)
         local arg = paramsByOwner[owner]
-        if arg then
+        if arg and not arrayFields[owner] then
             assert(not g.span and (not g.byteSpan and arg <= 2 or mixed and owner == 2 and arg == 3))
             byteMask = byteMask | (1 << (arg - (mixed and 2 or 1)))
         end

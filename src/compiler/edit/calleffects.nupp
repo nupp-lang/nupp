@@ -116,9 +116,11 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 if a.recordResult then
                     if d.suspended
                         or not synchronous
-                        or #a.args ~= (signature == control.EMPTY_RECORD and 0 or a.managedResult and 2 or 1)
+                        or #a.args ~= (
+                            signature == control.EMPTY_RECORD and 0 or (a.managedResult or a.textField) and 2 or 1
+                        )
                         or a.unpack
-                        or signature ~= control.recordSignature(a.managedResult)
+                        or signature ~= control.recordSignature(a.managedResult, a.textField)
                         or index.recordInputs[name] ~= a.recordResult
                         or index.recordSizes[name] ~= a.recordSize
                     then
