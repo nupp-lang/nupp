@@ -5,14 +5,16 @@ import bytes.internal.allocatorcontract
 import nupp.mem
 import nupp.runtime
 import bytes.internal.allocatorpages
-import nupp.array.internal
+import nupp.internal.loading
+
+const _STORAGE_REQUIRES = "@requires-dynamically nupp.array.internal.storage"
 
 export bytes.internal.allocatorcontract.{Allocator, Block}
 
 local type Page = allocatorpages.Page
 local type ArenaState = allocatorpages.ArenaState
 
-local storage = internal.storage as {
+local storage = loading.image("nupp.array.internal.storage") as {
     allocatebytes: @nosuspend function(integer, integer): (uint8[?], any),
     freebytes: @nosuspend function(borrows owner: any): nil,
     finalizer: function(close: @nosuspend function(): nil): any
