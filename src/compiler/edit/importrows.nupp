@@ -1,0 +1,125 @@
+-- Import syntax in source order. Each token contributes its role and
+-- half-open byte range. Names and reserved words are checked by the
+-- reader of the rows, before it publishes bindings.
+import compiler.edit.lexeme
+
+export const START: integer = 1
+export const ROOT: integer = 2
+export const DOT: integer = 3
+export const PART: integer = 4
+export const OPEN: integer = 5
+export const TYPE: integer = 6
+export const COMMA: integer = 7
+export const CLOSE: integer = 8
+export const NEED_NAME: integer = -1
+export const NEED_SEPARATOR: integer = -2
+
+-- Punctuation carries its ASCII byte. A word is either an ordinary
+-- identifier or the contextual keyword "import".
+const WORD = 1
+const IMPORT = 2
+
+local function classify(text: string, first: integer, stop: integer): integer
+    if first == stop then
+        return 0
+    end
+    local lead = assert(text:byte(first + 1))
+    local kind = lexeme.wordClass(lead)
+    if kind ~= 1 then
+        if kind == 2 then
+            return 0
+        end
+        return lead
+    end
+    local length = stop - first
+    if lead == 105 and length == 6 then
+        local at = first
+        local packed: integer = 0
+        while at < stop do
+            local byte = assert(text:byte(at + 1))
+            packed = (packed << 8) | byte
+            at += 1
+        end
+        if packed == 0x696d706f7274 then
+            return IMPORT
+        end
+    end
+
+    return WORD
+end
+
+-- A path may continue with another segment or with a list of types.
+-- A closing brace after a comma permits a final trailing comma.
+local function transition(state: integer, token: integer): integer
+    if state == START or state == DOT then
+        if state == DOT and token == 123 then
+            return OPEN
+        end
+        if token ~= WORD and token ~= IMPORT then
+            return NEED_NAME
+        end
+        if state == START then
+            return ROOT
+        end
+        return PART
+    end
+    if state == OPEN or state == COMMA then
+        if state == COMMA and token == 125 then
+            return CLOSE
+        end
+        if token == WORD or token == IMPORT then
+            return TYPE
+        end
+        return NEED_NAME
+    end
+    if state == TYPE then
+        if token == 44 then
+            return COMMA
+        elseif token == 125 then
+            return CLOSE
+        end
+        return NEED_SEPARATOR
+    end
+    if state == ROOT or state == PART then
+        if token == 46 then
+            return DOT
+        end
+    end
+    if token == IMPORT then
+        return START
+    end
+
+    return 0
+end
+
+-- Keep the first token of the declaration for the ordinary lexer.
+-- On failure the rows stop just before the offending token.
+export function scan(text: string, rows: {integer}): integer
+    local at: integer = 0
+    local state: integer = 0
+    local count: integer = 0
+    while at <= #text do
+        local first, stop = lexeme.nextBounds(text, at)
+        if first == nil then
+            return -3
+        end
+        local token = classify(text, first, stop)
+        local nextState = transition(state, token)
+        state = nextState
+        if state == 0 then
+            return count
+        end
+        if state < 0 then
+            return state
+        end
+        if state == START then
+            count += 1
+        end
+        rows[#rows + 1] = state
+        rows[#rows + 1] = first
+        rows[#rows + 1] = stop
+        at = stop
+    end
+
+    return count
+end

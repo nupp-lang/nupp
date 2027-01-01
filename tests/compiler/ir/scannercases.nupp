@@ -98,6 +98,43 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
+export function resolve(
+    root: string,
+    files: modules.Sources
+): ({[string]: control.Graph}, function(string, integer): integer)
+    local graphs: {[string]: control.Graph} = {}
+    local leaves: {[string]: rows.Body} = {}
+    local signatures: ir.Signatures = {}
+    local masks: {[string]: integer} = {}
+    local declarations = modules.resolve(root, files)
+    for _, d in ipairs(declarations) do
+        signatures[d.name] = callabi.classify(d)
+        masks[d.name] = callabi.parameterMask(d)
+    end
+    for _, d in ipairs(declarations) do
+        if d.structured then
+            local graph = sourcegraph.lower(d, signatures, nil, masks)
+            control.verify(graph, signatures)
+            graphs[d.name] = graph
+        else
+            leaves[d.name] = ir.check(d.source, d, {})
+        end
+    end
+
+    local function leaf(name: string, value: integer): integer
+        local graph = graphs[name]
+        if graph then
+            local result, site = evaluator.evaluate(graph, value, 0, unreachable)
+            assert(site == 0)
+            return result
+        end
+
+        return ir.evaluate(leaves, name, value, 0)
+    end
+
+    return graphs, leaf
+end
+
 export function adoption(): nil
     local files = sources()
     local scalar: {
@@ -125,34 +162,7 @@ export function adoption(): nil
                 assert(path:sub(offset, offset + 3) ~= jumpToNext)
             end
         end
-        local graphs: {[string]: control.Graph} = {}
-        local leaves: {[string]: rows.Body} = {}
-        local signatures: ir.Signatures = {}
-        local declarations = modules.resolve(root, files)
-        for _, d in ipairs(declarations) do
-            signatures[d.name] = callabi.classify(d)
-        end
-        for _, d in ipairs(declarations) do
-            if d.structured then
-                local graph = sourcegraph.lower(d, signatures)
-                control.verify(graph, signatures)
-                graphs[d.name] = graph
-            else
-                leaves[d.name] = ir.check(d.source, d, {})
-            end
-        end
-
-        local function leaf(name: string, value: integer): integer
-            local graph = graphs[name]
-            if graph then
-                local result, site = evaluator.evaluate(graph, value, 0, unreachable)
-                assert(site == 0)
-                return result
-            end
-
-            return ir.evaluate(leaves, name, value, 0)
-        end
-
+        local graphs, leaf = resolve(root, files)
         for _, case in ipairs(cases(root)) do
             local graph = assert(graphs[case.name])
             assert(graph.byteSpan and graph.body.arity == 3)

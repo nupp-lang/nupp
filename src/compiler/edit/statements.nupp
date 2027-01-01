@@ -156,7 +156,7 @@ local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
     if take(peek, ".") then
         full ..= "." .. name(peek).text
         layout = nil
-    elseif not layout then
+    elseif not layout and not (c.importedTypes and c.importedTypes[prefix.text]) then
         return nil
     end
     if not take(peek, "(") then

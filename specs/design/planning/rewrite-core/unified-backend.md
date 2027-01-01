@@ -2655,6 +2655,37 @@ With old and new checks run in alternating order in the same process,
 the cached-row cursor workload took 187.9 ms with the original check
 and 123.0 ms with the cache. That pair includes token traversal.
 
+### Import headers
+
+The [header scanner](../../../../src/compiler/edit/importrows.nupp)
+stops at the first declaration. It writes the role and half-open byte
+range of each token into a caller-owned buffer. Dependency discovery
+and module parsing use these same rows. A cold parse interns names in
+the token arena as usual. A body edit can reuse the parsed imports
+once the unchanged token prefix includes the first token after them.
+That extra token matters because a new dot can extend the last path.
+
+The binder checks the [type list](../../../todo/language/imports.md#types-only)
+against exported types. A named record constructor follows the type
+into scope. A call through the module name still needs a module
+import. Name validation, binding and diagnostics run on the seed.
+
+The [signed probe](../../../../bench/first-edit/imports.nupp)
+compiles the scanner and lexer after source capture. The nine bodies
+occupy 2,724 ARM64 bytes and 2,740 x64 bytes, excluding the probe and
+file reader. Both executables checked token positions, distinguished
+a missing separator from a missing path component and counted the
+12 imports of `control.nupp` on the MacBook Pro. The x64 run used
+Rosetta. The one-shot timings include launch and file access.
+
+Eight alternating pairs of 20 body edits took a median 28.91 ms
+when the parser reread the imports and 6.20 ms when it reused them.
+The input had 12 imports with two types each and a single function
+whose return expression changed from `x + 1` to `x + 2`. Both cases
+reused the same token prefix. Only the control set the prior body
+ordinal past the end of the buffer. This measures parsing on the
+bootstrap host and excludes binding, code generation and linking.
+
 ### Hashing binary input
 
 The [digest entry](../../../../src/compiler/edit/binary.nupp) takes a
