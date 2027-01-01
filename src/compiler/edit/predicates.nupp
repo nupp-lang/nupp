@@ -1,18 +1,13 @@
 -- Connect short-circuit edges directly to the next test or a shared
 -- terminal. These expressions contain only total scalar comparisons.
 import compiler.edit.operatorclass
+import compiler.edit.guardpaths
 import compiler.edit.statementrows
 import compiler.edit.tokens
 
-local type Term = {
-    left: tokens.Token,
-    right: tokens.Token,
-    op: string,
-    yes: integer,
-    no: integer
-}
 local type Tree = {
-    terms: {Term},
+    terms: {tokens.Statement},
+    paths: guardpaths.Paths,
     booleans: {[string]: boolean},
     parameter: string?,
     yesAt: integer?,
@@ -47,16 +42,7 @@ local function scalar(tree: Tree): (tokens.Token, boolean)
     return value, tree.booleans[value.text] == true
 end
 
-local function negations(c: tokens.Cursor): integer
-    local count: integer = 0
-    while tokens.take(c, "not") do
-        count += 1
-    end
-
-    return count
-end
-
-local function comparison(tree: Tree, negate: integer): Term
+local function comparison(tree: Tree, negate: integer): tokens.Statement
     local c = tree.cursor
     if tree.parameter then
         if negate > 0 then
@@ -68,7 +54,7 @@ local function comparison(tree: Tree, negate: integer): Term
             tokens.reject(c.source, at, "expected string equality or inequality")
         end
         tokens.skip(c)
-        return {op = op, left = left, right = textOperand(c), yes = 0, no = 0}
+        return {op = op, left = left, right = textOperand(c), arguments = {}}
     end
     local left, booleanLeft = scalar(tree)
     -- Unary not binds before a comparison. In particular, not x < y
@@ -79,7 +65,7 @@ local function comparison(tree: Tree, negate: integer): Term
     local op, at = c.text, c.at
     if operatorclass.comparison(op) then
         tokens.skip(c)
-        local reverse = negations(c)
+        local reverse = guardpaths.negations(c)
         local right, booleanRight = scalar(tree)
         if reverse > 0 and not booleanRight then
             tokens.reject(c.source, right.at, "expected a boolean after not")
@@ -93,65 +79,19 @@ local function comparison(tree: Tree, negate: integer): Term
         if reverse & 1 ~= 0 then
             op = op == "==" and "~=" or "=="
         end
-        return {op = op, left = left, right = right, yes = 0, no = 0}
+        return {op = op, left = left, right = right, arguments = {}}
     end
     if not booleanLeft then
         tokens.reject(c.source, left.at, "expected a boolean")
     end
 
-    return {op = "==", left = left, right = {text = "1", at = left.at}, yes = 0, no = 0}
+    return {op = "==", left = left, right = {text = "1", at = left.at}, arguments = {}}
 end
 
--- A negative edge is an unresolved true or false exit. Internal edges
--- already name their destination and never move when composing a guard.
-const YES = -1
-const NO = -2
-
-local function connect(terms: {Term}, first: integer, last: integer, yes: integer, no: integer): nil
-    for i = first, last do
-        local term = terms[i]
-        if term.yes < 0 then
-            term.yes = term.yes == YES and yes or no
-        end
-        if term.no < 0 then
-            term.no = term.no == YES and yes or no
-        end
-    end
-end
-
-local function expression(tree: Tree, minimum: integer, depth: integer): nil
-    local c = tree.cursor
-    if depth > 32 or #tree.terms >= 128 then
-        tokens.reject(c.source, c.at, "predicate expression too large")
-    end
-    local first = #tree.terms + 1
-    local negate = negations(c)
-    if tokens.take(c, "(") then
-        expression(tree, 1, depth + 1)
-        tokens.expect(c, ")")
-    else
-        local term = comparison(tree, negate)
-        term.yes, term.no = YES, NO
-        tree.terms[first] = term
-    end
-    if negate & 1 ~= 0 then
-        connect(tree.terms, first, #tree.terms, NO, YES)
-    end
-    while true do
-        local op = c.text
-        local precedence = op == "and" and 2 or op == "or" and 1 or 0
-        if precedence < minimum then
-            return
-        end
-        tokens.skip(c)
-        local nextTest = #tree.terms + 1
-        if op == "and" then
-            connect(tree.terms, first, nextTest - 1, nextTest, NO)
-        else
-            connect(tree.terms, first, nextTest - 1, YES, nextTest)
-        end
-        expression(tree, precedence + 1, depth + 1)
-    end
+local function expression(tree: Tree): nil
+    guardpaths.parse(tree.cursor, tree.paths, 128, false, function(negate: integer): nil
+        tree.terms[#tree.terms + 1] = comparison(tree, negate)
+    end)
 end
 
 -- A return expression and a condition build the same rows. A condition
@@ -174,17 +114,17 @@ local function decision(tree: Tree, depth: integer, continuation: boolean): inte
                 tokens.accept(c, look)
                 if yes then
                     tree.yesAt = tree.yesAt or at
-                    return YES
+                    return guardpaths.YES
                 end
                 tree.noAt = tree.noAt or at
-                return NO
+                return guardpaths.NO
             end
         end
-        expression(tree, 1, 0)
+        expression(tree)
         tree.yesAt, tree.noAt = tree.yesAt or at, tree.noAt or at
         return first
     end
-    expression(tree, 1, 0)
+    expression(tree)
     local last = #tree.terms
     tokens.expect(c, "then")
     local yes = decision(tree, depth + 1, false)
@@ -193,7 +133,7 @@ local function decision(tree: Tree, depth: integer, continuation: boolean): inte
     if chain == false then
         tokens.expect(c, "end")
     end
-    connect(tree.terms, first, last, yes, no)
+    guardpaths.connect(tree.paths, first, last, yes, no)
 
     return first
 end
@@ -205,19 +145,18 @@ export function parse(
     mask: integer,
     parameter: string?
 ): {tokens.Statement}
-    local tree: Tree = {terms = {}, booleans = {}, cursor = c, parameter = parameter}
+    local tree: Tree = {terms = {}, paths = guardpaths.new(), booleans = {}, cursor = c, parameter = parameter}
     for i, name in ipairs(parameters) do
         tree.booleans[name] = mask & (1 << (i - 1)) ~= 0
     end
     decision(tree, 1, false)
-    local result: {tokens.Statement} = {}
+    local result = tree.terms
     local last = #tree.terms
-    connect(tree.terms, 1, last, last + 1, last + (tree.yesAt and 2 or 1))
+    guardpaths.connect(tree.paths, 1, last, last + 1, last + (tree.yesAt and 2 or 1))
     for i, term in ipairs(tree.terms) do
-        result[i] = {left = term.left, right = term.right, op = term.op, arguments = {}}
-        statementrows.append(edges, 0, term.yes, term.no)
+        statementrows.append(edges, 0, tree.paths.yes[i], tree.paths.no[i])
         if parameter then
-            tokens.textComparison(c, result[i], parameter)
+            tokens.textComparison(c, term, parameter)
         end
     end
 
