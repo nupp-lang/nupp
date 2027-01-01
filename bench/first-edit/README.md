@@ -180,9 +180,11 @@ and replay from an earlier checkpoint in each direction. It records effects in a
 
 The [encoder driver](selfhost.nupp) runs the production branch,
 register and ARM64 memory operand encoders. It checks a mixed batch
-of branch patches in non-address order. The [patch encoder](../../src/compiler/edit/branchpatch.nupp)
-takes the actual source and destination slot addresses and emits the
-tail jump used in a second executable. The driver also compares each 64-byte
+of [branch patches](../../src/compiler/edit/branchpatch.nupp) in
+non-address order. The [template writer](../../src/compiler/edit/branchsplice.nupp)
+fills adjacent call and jump slots without changing the surrounding
+bytes. A second executable uses the tail jump it emits for the actual
+source and destination slots. The driver also compares each 64-byte
 window of the native array, digest, file reader and publisher
 routines with the original instruction fixtures. The encoder and [digest](digestcases.nupp)
 drivers check both external relocations in each installed stub.

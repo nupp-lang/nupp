@@ -679,6 +679,7 @@ const BYTE_RESULTS: {
     ["compiler.edit.machobject"] = 1,
     ["compiler.edit.branchbytes"] = 5,
     ["compiler.edit.branchpatch"] = 1,
+    ["compiler.edit.branchsplice"] = 1,
     ["compiler.edit.registerbytes"] = 8,
     ["compiler.edit.digestruntime"] = 2,
     ["compiler.edit.digestrange"] = 2,
@@ -739,6 +740,7 @@ export function read(path: string): string
             or path == "compiler.edit.objectheader"
             or path == "compiler.edit.objectrows"
             or path == "compiler.edit.branchpatch"
+            or path == "compiler.edit.branchsplice"
         assert(signatures == BYTE_RESULTS[path])
         if path == "compiler.edit.machobject" then
             return buffers(result, false, "output")

@@ -1,0 +1,92 @@
+import assert
+import bench.realmodules
+import compiler.edit.branchsplice
+import compiler.edit.evaluator
+import compiler.edit.native
+import compiler.edit.storage
+import compiler.edit.workspace
+import tests.compiler.ir.instructiongraphs
+
+export const ROOT = "compiler.edit.branchsplice"
+export const ENTRY = ROOT .. ".place"
+
+-- The cache can lend the same immutable template at different addresses.
+-- Exercise adjacent holes, opaque non-UTF-8 bytes and a negative runtime slot.
+export function sample(target: native.Target, base: integer): (string, {integer}, string)
+    local width = target == "arm64" and 4 or 5
+    local prefix = "\255\0\128\1"
+    local suffix = "\0\254\0\0"
+    local code = prefix .. ("\0"):rep(width * 2) .. suffix
+    local values = {base, width, 4, -512, 1, 4 + width, 1024, 0}
+    local call = native.jump(target, -512 - base - 4, true)
+    local tail = native.jump(target, 1024 - base - 4 - width, false)
+
+    return code, values, prefix .. call .. tail .. suffix
+end
+
+local function unexpected(name: string, _: integer): integer
+    error(name)
+end
+
+export function adoption(): nil
+    local files = realmodules.capture(ROOT)
+    local graphs = instructiongraphs.lower(ROOT, files)
+    local graph = assert(graphs[ENTRY])
+
+    local function check(code: string, values: {integer}, expected: string?): nil
+        local input: {integer} = {}
+        for i = 1, #code do
+            input[i] = assert(code:byte(i))
+        end
+        local before = table.clone(values)
+        local result, site = evaluator.evaluateArray(graph, 0, 0, unexpected, {input, values}, graphs)
+        if expected then
+            assert(site == 0 and storage.pack(result) == expected)
+            assert(branchsplice.place(code, values) == expected)
+        else
+            assert(site > 0 and #result == 0)
+            assert.raises(function()
+                branchsplice.place(code, values)
+            end)
+        end
+        assert(storage.pack(input) == code and #before == #values)
+        for i, value in ipairs(before) do
+            assert(values[i] == value)
+        end
+    end
+
+    local function verify(target: native.Target): nil
+        local work = workspace.open(ROOT, target, 1)
+        assert(workspace.refresh(work, files))
+        for _, base in ipairs({0, 2048}) do
+            local code, values, expected = sample(target, base)
+            check(code, values, expected)
+        end
+        workspace.close(work)
+    end
+
+    verify("arm64")
+    verify("x86_64")
+    check("", {0, 4}, "")
+    for _, n in ipairs({255, 256, 257}) do
+        local text = ("\255"):rep(n)
+        check(text, {0, 5}, text)
+    end
+    local holes = ("\0"):rep(12)
+    for _, bad in ipairs({
+        {},
+        {0, 3},
+        {0, 4, 0, 4},
+        {0, 4, 0, 4, 1, 0, 4, 0},
+        {0, 4, 4, 4, 1, 0, 8, 0},
+        {0, 4, 1, 5, 0},
+        {0, 4, 0, 3, 0},
+        {0, 4, 0, 4, 0, 8, 0, 2},
+        {0, 4, 0, 4, 0, 8, 0, 0, 12, 0, 1},
+        {0, 5, 0, 0, 0, 8, 0, 1},
+        {0, 5, 0, 0, 0, 5, 2147483658, 0}
+    }) do
+        check(holes, bad, nil)
+    end
+    check("\0\0\0\1", {0, 4, 0, 0, 1}, nil)
+end
