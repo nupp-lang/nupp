@@ -209,10 +209,10 @@ export function lower(
             else
                 s.arrays[key] = owner
             end
-        elseif kind == "clear" then
+        elseif kind == "clear" or kind == "pop" then
             sourceoperands.arrayOp(
                 operandContext,
-                flow.CLEAR,
+                kind == "pop" and flow.POP or flow.CLEAR,
                 sourceoperands.array(operandContext, s, key, at),
                 -1,
                 -1,
@@ -576,11 +576,13 @@ export function lower(
         if e then
             first = sourceoperands.evaluate(operandContext, at, s, e)
         else
-            if not d.optionalResult then
+            if not d.optionalResult and not d.nilResult then
                 tokens.reject(d.source, at, "nil requires an optional result")
             end
             first = sourceoperands.readScalar(operandContext, at, s, {text = "0", at = at})
-            tag = ir.ABSENT
+            -- A procedure has no presence flag. Its return register
+            -- carries zero solely for the native task protocol.
+            tag = d.nilResult and 0 or ir.ABSENT
         end
         if second then
             local extra = sourceoperands.read(operandContext, at, s, second)

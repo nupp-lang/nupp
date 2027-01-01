@@ -1,3 +1,6 @@
+import tests.compiler.ir.procedures
+import tests.compiler.ir.arraypop
+import tests.compiler.ir.arrayrecords
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import tests.compiler.ir.predicatecases
@@ -1236,6 +1239,9 @@ M.layoutDiagnostics = layoutcases.diagnostics
 M.registerPairs = fieldcases.registerPairs
 M.scalarBits = bitops.scalarValues
 M.infixPrecedence = infixcases.precedence
+M.arrayrecords = arrayrecords.adoption
+M.arraypop = arraypop.adoption
+M.procedures = procedures.adoption
 M.postorderExpressions = postordercases.adoption
 M.logicalGuards = logicalguards.adoption
 M.assertionChains = assertionchains.adoption

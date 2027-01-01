@@ -708,8 +708,13 @@ now unpacks that pair and appends the bytes to a
   name remain distinct. The parser shares a [token arena](incremental-compiler.md#revision-owned-tokens)
   across speculative reads. Unchanged modules retain their token ranges
   and name IDs. Scalar infix expressions now use postorder rows and
-  sparse bindings for resolved operands. Move statement and declaration
-  nodes to the same storage. Consume owned text results inside the
+  sparse bindings for resolved operands. The three [postorder storage](unified-backend.md#postorder-syntax-storage)
+  functions compile together on both targets after the seed migration.
+  The workspace and linker closure accepts 51 of 113 modules after
+  translation, including seven with no emitted functions. Only one
+  module compiles unchanged. Both entry points still need work.
+  Move statement and declaration nodes to the same storage.
+  Consume owned text results inside the
   compiler and return token records that include strings.
   Move remaining one-based storage and substring operations to the
   adopted collection and text APIs. Finish file access, hash calls on

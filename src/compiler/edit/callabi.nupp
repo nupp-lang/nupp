@@ -43,6 +43,10 @@ export function classify(d: source.Declaration): (integer, boolean)
     end
     if d.managedResult then
         assert(d.recordResult and d.arrayResult == "i64" and d.recordSize)
+        if d.managedResult.child == 0 then
+            assert(#d.parameters == 0 and parameterMask(d) == 0 and not d.suspended and not d.recordWidths)
+            return control.EMPTY_RECORD, true
+        end
         assert(#d.parameters == 2 and parameterMask(d) == 512 and not d.suspended)
         assert(assert(d.recordKeys)[1] == d.managedResult.key)
         return control.MANAGED_RESULT, true

@@ -35,6 +35,8 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/recordresults.nupp bench/first-edit/recordresults.nupp \
     tests/compiler/ir/sharingresults.nupp bench/first-edit/sharingresults.nupp \
     tests/compiler/ir/digestcases.nupp bench/first-edit/digestcases.nupp \
+    tests/compiler/ir/arraypop.nupp tests/compiler/ir/procedures.nupp tests/compiler/ir/postordercases.nupp \
+    tests/compiler/ir/arrayrecords.nupp bench/first-edit/arrayrecords.nupp \
     tests/compiler/ir/indexclients.nupp bench/first-edit/indexclients.nupp \
     tests/compiler/ir/recordclients.nupp bench/first-edit/recordclients.nupp \
     tests/compiler/ir/recordarrays.nupp bench/first-edit/recordarrays.nupp \

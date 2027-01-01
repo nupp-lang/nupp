@@ -1,0 +1,35 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.arrayrecords
+
+export function run(target: native.Target): nil
+    local work = workspace.open(arrayrecords.ROOT, target, 1)
+    local sources = arrayrecords.sources()
+    local revision = assert(workspace.refresh(work, sources))
+    local caller = assert(sources[arrayrecords.ROOT])
+    local overflow = assert(caller:find("+ x", 1, true)) - assert(caller:find("export function", 1, true)) + 1
+    local probes: {
+        macho.Probe
+    } = {
+        {name = arrayrecords.EMPTY, x = 7, y = 0, mode = "finish", report = true, countFrees = true},
+        {name = arrayrecords.ENTRY, x = 3, y = 0, mode = "finish", report = true, countFrees = true},
+        {name = arrayrecords.ENTRY, x = math.maxinteger, y = 0, mode = "finish", report = true, countFrees = true}
+    }
+    local expected = arrayprobes.record(
+        7,
+        task.DONE,
+        0,
+        1
+    ) .. arrayprobes.record(570, task.DONE, 0, 4) .. arrayprobes.record(0, task.OVERFLOW, overflow, 4)
+    local image = link.update(".nupp/arrayrecords_" .. target, revision, probes, nil)
+    link.verify(image)
+    arrayprobes.launch(image.path, expected)
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")
