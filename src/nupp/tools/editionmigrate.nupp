@@ -1147,15 +1147,18 @@ local function shortNames(text: string): string
     end))
 end
 
---- The last environment `migratedEnv` was asked for, and what it made: a package's
---- files are planned in turn from one.
-local lastEnv: any, lastMigrated: any = nil, nil
+--- The environment each one `migratedEnv` was asked for became. A package's files
+--- are planned in turn from one, and a run over several packages comes back to
+--- each, so every one made is kept: making it again would check the package's
+--- modules again.
+local migratedEnvs: {[any]: any} = {}
 
 --- The environment `env`'s package is checked in once it has migrated: a signature that
 --- another of its modules writes with `{T}` takes an `Array<T>` there.
 local function migratedEnv(env: any): any
-    if lastEnv == env then
-        return lastMigrated
+    local known = migratedEnvs[env]
+    if known then
+        return known
     end
     local config: any = {}
     for key, value in pairs(env.config or {}) do
@@ -1163,7 +1166,7 @@ local function migratedEnv(env: any): any
     end
     config.edition = TARGET
     local made = project.env.new(env.rootDir or ".", {cache = false, config = config})
-    lastEnv, lastMigrated = env, made
+    migratedEnvs[env] = made
 
     return made
 end
