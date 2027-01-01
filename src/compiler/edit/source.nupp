@@ -824,8 +824,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 then
                     reject(text, fn.at, "expected a byte span followed by i64 or Array<i64> for a bytes result")
                 end
-            elseif #params ~= 1 and (#params ~= 2 or bytesPair or arrayMask ~= 0) then
-                reject(text, fn.at, "expected one or two i64 parameters or one array for a bytes result")
+            elseif #params ~= 1 and (#params < 2 or #params > 4 or bytesPair or arrayMask ~= 0 or scalarTypes) then
+                reject(text, fn.at, "expected one to four i64 parameters or one array for a bytes result")
             end
         end
         if bytesPair then
@@ -845,7 +845,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 or call.op ~= "call"
                 or #call.arguments ~= 1
                 or call.left.index
-                or call.left.text == "bytes" and (params[1] == "bytes" or params[2] == "bytes" or known.bytes)
+                or call.left.text == "bytes" and (seen.bytes or known.bytes)
             then
                 reject(text, fn.at, "expected a final bytes conversion of an Array<u8> buffer")
             end
