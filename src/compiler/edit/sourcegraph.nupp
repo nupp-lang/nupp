@@ -256,7 +256,7 @@ export function lower(
             local e = a.args[1]
             local target = assert(callee)
             local wide = #a.args > 1
-            local signature = control.recordHelper(#a.args)
+            local signature = control.recordHelper(#a.args, a.recordPair)
             if (kind ~= "bind" and kind ~= "call")
                 or a.unpack
                 or e.op ~= ""
@@ -284,7 +284,13 @@ export function lower(
                 recordlower.register(g, target.text, expected)
             end
             if wide then
-                local record = owner or recordlower.input(g, d, target, e.left, expected, true)
+                local record: integer
+                if a.recordPair then
+                    recordlower.forwardPair(g, d, target, a, expected)
+                    record = 0
+                else
+                    record = owner or recordlower.input(g, d, target, e.left, expected, true)
+                end
                 result = widecall.lower(
                     g,
                     d.source,

@@ -1345,6 +1345,33 @@ The [native probes](../../../../bench/first-edit/stringabi.nupp)
 exercise both targets, including the exact negative boundary and the
 first square above the positive limit.
 
+### Native equality saturation
+
+The [e-graph](../../../../src/compiler/edit/egraph.nupp) uses positive
+node IDs. Each row holds the operation, both ordered operands and a
+literal slot. Slot zero means the class has no known value. A separate
+array preserves all 64 bits of every literal, including zero and the
+minimum integer. The [extractor](../../../../src/compiler/edit/expressions.nupp)
+still visits nodes in source order and leaves a possibly failing operation
+at its original site.
+
+The graph and its [index](../../../../src/compiler/edit/interning.nupp)
+travel together as two borrowed records. Rebuilding clears the previous
+bucket heads, reuses storage and inserts each canonical key in order.
+A bucket collision still requires comparing the entire key. A merge
+during rebuilding can invalidate an earlier parent, so saturation needs
+a full round with no changes. Insertion returns zero on exhaustion.
+The caller discards partial choices.
+
+After capture, the module and its dependencies compile to 36 functions
+with 13,076 bytes of ARM64 code and 13,590 bytes of x64 code.
+The [direct cases](../../../../tests/compiler/ir/egraphcases.nupp)
+compare the interpreter's result and remaining budget with the host.
+The [signed probes](../../../../bench/first-edit/egraph.nupp) force
+collisions and check exhaustion, overflow and exact boundary products
+on both targets. A separate probe constructs an empty graph, reads its
+zero change flag and checks that the owner is released once.
+
 ### Constant map lookups
 
 The [bitwise classifier](../../../../src/compiler/edit/bitwise.nupp)
@@ -1472,6 +1499,13 @@ sees that store. Tests pass the same storage twice and also pass
 two distinct records. An overflow after a successful store preserves
 the first write. The [work budget](../../../../src/compiler/edit/workbudget.nupp)
 uses this path to decrement the remaining work.
+
+A synchronous helper can forward its two leading record arguments
+in parameter order, followed by up to three integers. The call key
+includes both nominal layouts. Changing just the second type invalidates
+the caller even if its field offsets stay the same. The checker rejects
+a child reference, an owned temporary or a swapped argument in either
+position. A live collection borrow must remain valid through the call.
 
 Synchronous graphs with three or four integer arguments keep the frame
 pointer in x2 or rdx. Extra inputs arrive in x3 and x4 on ARM64 and
@@ -2420,6 +2454,12 @@ nominal type invalidates dependent calls. Each field operation must
 reference an initialized owner, agree with its layout key and lie
 within the constructor's verified width.
 
+A constructor with no parameters may instead initialize owned integer
+arrays and integer hash maps to empty and integer fields to zero.
+At least one collection is required. Only the collections need backing
+descriptors. The encoder clears scalar fields before publishing the
+pointers into the same allocation.
+
 A [caller](../../../../tests/compiler/ir/recordclients.nupp) that
 binds the result can lend the same payload twice. Each call receives
 the address of the fields. Mutation is visible on return. When the
@@ -3215,20 +3255,20 @@ The publisher remains outside the editor and linker dependency graph.
 
 ### Editor and linker coverage
 
-With the file runtime on `be7d3eee1`, the
+With the equality graph on `3f8f26086`, the
 [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 77 of 138 module roots after capture, including 8 roots
+accepts 79 of 140 module roots after capture, including 8 roots
 with no machine code. Only the keyword root compiles unchanged.
 The two filesystem imports of the seed clone routine appear as
 external edges. They are outside the compiler root count and do not
 receive stub implementations. The typed object adapter remains in
 the count. Its arrays of strings and call records still need the seed.
 
-Compiling the accepted roots together selects 222 functions once.
-Their bodies occupy 90,508 bytes on ARM64 and 95,712 bytes on x64.
-Compiling each root separately produces 277 distinct variants,
-totaling 118,812 bytes on ARM64 and 125,471 bytes on x64.
-The original source contains 853 named functions. Neither the editor
+Compiling the accepted roots together selects 249 functions once.
+Their bodies occupy 99,968 bytes on ARM64 and 105,495 bytes on x64.
+Compiling each root separately produces 271 distinct variants,
+totaling 115,600 bytes on ARM64 and 121,762 bytes on x64.
+The original source contains 883 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

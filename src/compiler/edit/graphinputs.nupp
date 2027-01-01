@@ -58,16 +58,16 @@ export type Inputs = {
     growing: {[integer]: boolean}?
 }
 
-local function managedWidth(m: tokens.Managed, width: integer): integer
-    if m.child == 0 then
-        assert(m.key == "" and m.flags == 0 and m.maps == 0 and m.arrays == (1 << width) - 1)
-        return width * (1 + arrayabi.WORDS)
-    end
-    assert(m.child >= 1 and m.child <= width and m.key ~= "")
-    local child = 1 << (m.child - 1)
+export function managedWidth(m: tokens.Managed, width: integer): integer
     assert(m.arrays ~= 0 and m.maps & m.arrays == m.maps)
-    assert(m.flags ~= 0 and m.flags & m.arrays == 0)
-    assert((m.arrays | m.flags) >> width == 0 and (m.arrays | m.flags) & child == 0)
+    assert((m.arrays | m.flags) >> width == 0)
+    if m.child == 0 then
+        assert(m.key == "" and m.flags == 0)
+    else
+        assert(m.child >= 1 and m.child <= width and m.key ~= "")
+        assert(m.flags ~= 0 and m.flags & m.arrays == 0)
+        assert((m.arrays | m.flags) & (1 << (m.child - 1)) == 0)
+    end
     local total = width
     for i = 1, width do
         if m.arrays & (1 << (i - 1)) ~= 0 then
@@ -330,7 +330,7 @@ end
 
 -- A layout key includes its declaration identity. Equal field shapes
 -- alone do not authorize borrowing one nominal record as another.
-export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: string): nil
+local function borrowKey(g: Inputs, arg: integer, field: integer): string
     local keys = assert(g.recordKeys)
     local key = assert(keys[arg])
     if field ~= 0 then
@@ -338,7 +338,6 @@ export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: s
         assert(not link.nested)
         key = assert(link.key)
     end
-    assert(assert(g.recordInputs)[name] == key, "wrong record argument type")
     -- Same-type arguments may alias. A callee could invalidate a live
     -- descriptor borrow through either name, even on another SSA value.
     local fields = g.arrayFields
@@ -348,6 +347,22 @@ export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: s
             assert(assert(keys[assert(params[owner])]) ~= key, "record call conflicts with borrowed array field")
         end
     end
+
+    return key
+end
+
+export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: string): nil
+    assert(assert(g.recordInputs)[name] == borrowKey(g, arg, field), "wrong record argument type")
+end
+
+export function pairKey(first: string?, second: string?): string
+    assert(first and second)
+    return tostring(#first) .. ":" .. first .. second
+end
+
+export function checkPair(g: Inputs, name: string): nil
+    local key = pairKey(borrowKey(g, 1, 0), borrowKey(g, 2, 0))
+    assert(assert(g.recordInputs)[name] == key, "wrong record argument types")
 end
 
 local function records(g: Inputs, arity: integer, suspended: boolean): nil

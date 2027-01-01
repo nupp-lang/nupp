@@ -1,6 +1,8 @@
 compiler.edit.allocation home
+compiler.edit.arithmetic apply
 compiler.edit.arithmetic classify
 compiler.edit.arithmetic compute
+compiler.edit.arithmetic fits
 compiler.edit.armfields indexed
 compiler.edit.armfields scaled
 compiler.edit.batchselect canDispatch
@@ -32,6 +34,10 @@ compiler.edit.control scanPair
 compiler.edit.control takesRecord
 compiler.edit.digitspan decimal
 compiler.edit.digitspan hexPrefix
+compiler.edit.egraph kind
+compiler.edit.egraph left
+compiler.edit.egraph right
+compiler.edit.egraph slot
 compiler.edit.fieldreader big
 compiler.edit.fieldreader little
 compiler.edit.fieldwriter append grows 1
@@ -104,6 +110,8 @@ compiler.edit.tokenrows lookup
 compiler.edit.tokenrows missingName
 compiler.edit.tokens accept grows 1
 compiler.edit.tokens hiddenFields
+compiler.edit.transfers fits
+compiler.edit.transfers size
 compiler.edit.typesyntax builtin
 compiler.edit.utf8encode pack
 compiler.edit.utf8scan invalidOffset

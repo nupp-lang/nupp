@@ -50,6 +50,7 @@ import tests.compiler.ir.digeststubs
 import tests.compiler.ir.indexclients
 import tests.compiler.ir.sharingresults
 import tests.compiler.ir.interncases
+import tests.compiler.ir.egraphcases
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
@@ -114,6 +115,7 @@ import compiler.edit.cleanup
 import compiler.edit.decisions
 import compiler.edit.encoding
 import compiler.edit.egraph
+import compiler.edit.indexfactory
 import compiler.edit.expressions
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -817,33 +819,40 @@ function M.shannonExpansionIsCanonicalAcrossOrders(): nil
     exhaustive(3, 6561)
 end
 
+local function node(id: integer): integer
+    assert(id > 0)
+    return id
+end
+
 function M.equalitySaturationRebuildsParentClasses(): nil
-    local g = egraph.new({left = 8192}, true)
-    local x, y = assert(egraph.input(g, 0)), assert(egraph.input(g, 1))
-    local twice = assert(egraph.apply(g, arithmetic.MUL, x, assert(egraph.literal(g, 2))))
-    local sum = assert(egraph.apply(g, arithmetic.ADD, x, x))
-    local left = assert(egraph.apply(g, arithmetic.ADD, twice, y))
-    local right = assert(egraph.apply(g, arithmetic.ADD, sum, y))
-    local reverse = assert(egraph.apply(g, arithmetic.ADD, y, sum))
-    local other = assert(egraph.apply(g, arithmetic.SUB, x, y))
-    local opposite = assert(egraph.apply(g, arithmetic.SUB, y, x))
+    local g = egraph.new()
+    local unique = indexfactory.new({left = 8192}, true)
+    local x, y = node(egraph.input(g, unique, 0)), node(egraph.input(g, unique, 1))
+    local twice = node(egraph.apply(g, unique, arithmetic.MUL, x, node(egraph.literal(g, unique, 2))))
+    local sum = node(egraph.apply(g, unique, arithmetic.ADD, x, x))
+    local left = node(egraph.apply(g, unique, arithmetic.ADD, twice, y))
+    local right = node(egraph.apply(g, unique, arithmetic.ADD, sum, y))
+    local reverse = node(egraph.apply(g, unique, arithmetic.ADD, y, sum))
+    local other = node(egraph.apply(g, unique, arithmetic.SUB, x, y))
+    local opposite = node(egraph.apply(g, unique, arithmetic.SUB, y, x))
     assert(egraph.root(g, twice) ~= egraph.root(g, sum))
     assert(left ~= right and right ~= reverse)
-    assert(egraph.saturate(g))
+    assert(egraph.saturate(g, unique, 64) == 1)
     assert(egraph.root(g, twice) == egraph.root(g, sum))
     assert(egraph.root(g, left) == egraph.root(g, right))
     assert(egraph.root(g, left) == egraph.root(g, reverse))
     assert(egraph.root(g, other) ~= egraph.root(g, opposite))
-    assert(g.nodes[twice].kind == arithmetic.MUL and g.nodes[sum].kind == arithmetic.ADD)
+    assert(egraph.kind(g, twice) == arithmetic.MUL and egraph.kind(g, sum) == arithmetic.ADD)
 end
 
 function M.expressionExhaustionDiscardsPartialChoices(): nil
-    local g = egraph.new({left = 8192}, false)
+    local g = egraph.new()
+    local unique = indexfactory.new({left = 8192}, false)
     for i = 1, 256 do
-        assert(egraph.input(g, i) == i)
+        assert(egraph.input(g, unique, i) == i)
     end
-    assert(egraph.input(g, 1) == 1)
-    assert(egraph.literal(g, 0) == nil and g.literals[0] == nil and #g.nodes == 256)
+    assert(egraph.input(g, unique, 1) == 1)
+    assert(egraph.literal(g, unique, 0) == 0 and g.literals[0] == nil and #g.parents == 256)
 
     -- Two inputs and a difference cost three insertions, one rewrite,
     -- three rebuild insertions and three extraction visits.
@@ -1037,10 +1046,21 @@ function M.fourBitRewriteDomains(): nil
     for _, kind in ipairs({arithmetic.ADD, arithmetic.SUB, arithmetic.MUL}) do
         for x = -8, 7 do
             for y = -8, 7 do
-                local g = egraph.new({left = 8192}, false)
-                local id = assert(egraph.apply(g, kind, assert(egraph.literal(g, x)), assert(egraph.literal(g, y))))
-                assert(egraph.saturate(g, 4))
-                assert(g.values[egraph.root(g, id)] == four(kind, x, y))
+                local g = egraph.new()
+                local unique = indexfactory.new({left = 8192}, false)
+                local id = node(
+                    egraph.apply(
+                        g,
+                        unique,
+                        kind,
+                        node(egraph.literal(g, unique, x)),
+                        node(egraph.literal(g, unique, y))
+                    )
+                )
+                assert(egraph.saturate(g, unique, 4) == 1)
+                local slot = egraph.slot(g, egraph.root(g, id))
+                local actual = slot > 0 and g.values[slot] or nil
+                assert(actual == four(kind, x, y))
             end
         end
     end
@@ -1408,6 +1428,7 @@ M.digestStubs = digeststubs.adoption
 M.spanByteResults = digestcases.consumer
 M.sharingResults = sharingresults.adoption
 M.packedInterning = interncases.adoption
+M.nativeSaturation = egraphcases.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption
