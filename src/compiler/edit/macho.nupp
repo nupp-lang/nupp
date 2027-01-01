@@ -5,6 +5,7 @@ import compiler.edit.arraycode
 import compiler.edit.arrayruntime
 import compiler.edit.resumecode
 import compiler.edit.digestruntime
+import compiler.edit.machobject
 import compiler.edit.seedpad
 import compiler.edit.packedfields
 import compiler.edit.capacity
@@ -905,87 +906,27 @@ export function object(
     end
     local start, fix = entry(target, slots, extents, probes, growth == true)
     local prefix = ""
-    local calls = ""
-    local imports = ""
-    local names = "\0_main\0_write\0"
+    local calls: {machobject.Call} = {}
+    local imports = {"_write"}
     if growth then
         local alloc: integer, free: integer = 0, 0
         prefix, alloc, free = arrayruntime.prefix(target, probes[1].countFrees)
-        imports = words({#names, 1, 0, 0, #names + 9, 1, 0, 0})
-        names ..= "_realloc\0_free\0"
+        local reserve: integer, sha: integer = 0, 0
         if digest then
-            local stub, reserve, sha = digestruntime.prefix(target)
+            local stub
+            stub, reserve, sha = digestruntime.prefix(target)
             prefix = stub .. prefix
             alloc += #stub
             free += #stub
-            -- The second realloc branch reuses the same undefined symbol.
-            calls = words({sha, 0x2d000004, reserve, 0x2d000002})
-            imports ..= words({#names, 1, 0, 0})
-            names ..= "_CC_SHA256\0"
         end
-        -- Mach-O branch relocations are ordered by descending address.
-        calls = words({free, 0x2d000003, alloc, 0x2d000002}) .. calls
+        imports[2], imports[3] = "_realloc", "_free"
+        calls = {{at = free, symbol = 3}, {at = alloc, symbol = 2}}
+        if digest then
+            imports[4] = "_CC_SHA256"
+            calls[3], calls[4] = {at = sha, symbol = 4}, {at = reserve, symbol = 2}
+        end
     end
-    local count = digest and 4 or growth and 3 or 1
-    local relocations = 1 + #calls // 8
-    local text = prefix .. start .. table.concat(fragments)
-    local commands = 152 + 24 + 24 + 80
-    local offset = 32 + commands
-    local reloc = offset + #text
-    local header = words({0xfeedfacf, arm and 0x100000c or 0x1000007, arm and 0 or 3, 1, 4, commands, 0, 0})
-    local segment = words({
-        0x19,
-        152
-    }) .. pad("", 16) .. words({
-        0,
-        0,
-        #text,
-        0,
-        offset,
-        0,
-        #text,
-        0,
-        7,
-        7,
-        1,
-        0
-    }) .. pad("__text", 16) .. pad("__TEXT", 16) .. words({
-        0,
-        0,
-        #text,
-        0,
-        offset,
-        3,
-        reloc,
-        relocations,
-        0x80000400,
-        0,
-        0,
-        0
-    })
-    local build = words({0x32, 24, 1, 0x0d0000, 0x0d0000, 0})
-    local symoff = reloc + 8 * relocations
-    local symbols = words({
-        2,
-        24,
-        symoff,
-        count + 1,
-        symoff + 16 * (count + 1),
-        #names
-    }) .. pad(
-        words({
-            11,
-            80,
-            0,
-            0,
-            0,
-            1,
-            1,
-            count
-        }),
-        80
-    )
-    local rows = words({fix + #prefix, 0x2d000001}) .. calls .. words({1, 0x10f, #prefix, 0, 7, 1, 0, 0}) .. imports
+    table.insert(calls, 1, {at = fix + #prefix, symbol = 1})
 
-    return header .. segment .. build .. symbols .. text .. rows .. names
+    return machobject.write(arm, prefix .. start .. table.concat(fragments), #prefix, imports, calls)
 end
