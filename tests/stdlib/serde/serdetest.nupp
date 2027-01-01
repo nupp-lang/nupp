@@ -196,8 +196,8 @@ end
 -- Schema/model-specific contracts are exercised by serdecontracttest, including
 -- indexed values, documents, extension identity, ownership, and persistence.
 local imports = [[
-local serde = require("serde")
-local json = require("serde.json")
+import serde
+import serde.json
 ]]
 
 function M.declarationBindingsAreLazyAndCached(): nil
@@ -381,7 +381,7 @@ function M.nativeValuesUseLuaJITsBinaryFormat(): nil
         "serdetest.nativeValuesUseLuaJITsBinaryFormat",
         imports
         .. [[
-local native = require("serde.native")
+import serde.native
 local value = {1, 2.5, "a\0b", true, nested = {flag = false, big = 9007199254740993LL}}
 local restored: any = native.decodevalue(native.encodevalue(value))
 assert(restored[1] == 1 and restored[2] == 2.5 and restored[3] == "a\0b" and restored[4] == true)
@@ -410,7 +410,7 @@ function M.nativeValuesInterleaveWithRawBytesInABuffer(): nil
         "serdetest.nativeValuesInterleaveWithRawBytesInABuffer",
         imports
         .. [[
-local native = require("serde.native")
+import serde.native
 local stream = bytes.Buffer.create()
 native.encodevalueinto({kind = "header", count = 2}, stream)
 stream:put("raw")
@@ -434,7 +434,7 @@ function M.nativeValueFailuresLeaveTheirInputs(): nil
         "serdetest.nativeValueFailuresLeaveTheirInputs",
         imports
         .. [[
-local native = require("serde.native")
+import serde.native
 local function failure(action: function(): any): string
     local ok, why = pcall(action)
     assert(not ok, "the call should have raised")
@@ -487,10 +487,10 @@ function M.canonicalSerdeKeysKeepKindsAndAccessMetadata(): nil
     local result = run(
         "serdetest.canonicalSerdeKeysKeepKindsAndAccessMetadata",
         [=[
-local serde = require("serde")
-local document = require("serde.document")
-local json = require("serde.json")
-local adapters = require("serde.adapters")
+import serde
+import serde.document
+import serde.json
+import serde.adapters
 local record Entry
     enabled: boolean = true
 end

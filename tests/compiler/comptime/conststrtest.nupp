@@ -24,7 +24,7 @@ end
 
 -- distinct tags per case: declarations are global to the compiler's FFI
 local DECL = [[
-local ffi = require("ffi")
+import ffi
 ffi.declare([==[
 struct CstA { double x; int n; };
 struct CstB { struct CstA inner; };
@@ -61,7 +61,7 @@ function M.anUnknownTypeStringIsReported(): nil
 end
 
 function M.declarationsThatDoNotParseAreReported(): nil
-    assert.eq(diagsOf("local ffi = require(\"ffi\")\nffi.declare([[ this is not C ]])"), "NUPP2303")
+    assert.eq(diagsOf("import ffi\nffi.declare([[ this is not C ]])"), "NUPP2303")
 end
 
 function M.aRuntimeTypeStringYieldsCdataNotAny(): nil
@@ -107,7 +107,7 @@ function M.cFunctionPointersDecodeAsCallbackTypes(): nil
 end
 
 function M.theCNamespaceIsTypedFromDeclarations(): nil
-    local D = "local ffi = require(\"ffi\")\nffi.declare([[ int nsA(const char *s); ]])\n"
+    local D = "import ffi\nffi.declare([[ int nsA(const char *s); ]])\n"
     assert.eq(diagsOf(D .. "local n: number = ffi.C.nsA(\"x\")"), "")
     assert.eq(diagsOf(D .. "ffi.C.nsA(42)"), "NUPP2006")
     assert.eq(diagsOf(D .. "ffi.C.nsNoSuch()"), "NUPP2004")

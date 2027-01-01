@@ -47,7 +47,7 @@ function M.soaAllocKeepsTheExistingAllocationOperation(): nil
     local env = envMod.new(ROOT)
     local source = [[
 local soa = table.Array
-local span = require("bytes.span")
+import bytes.span
 local struct Row
     x: int32
 end

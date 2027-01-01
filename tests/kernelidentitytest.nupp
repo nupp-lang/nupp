@@ -24,7 +24,7 @@ end
 function M.checkedInputsIgnoreUnreadBodiesAndTrackSemanticReads(): nil
     fixture(function(root: any, write: any)
         local lexer = "export function scan(): integer return 1 end\n"
-        local dependency = "local shared = require(\"shared\")\nexport type Scalar = integer\nexport type Indexed = shared.Shared\n"
+        local dependency = "import shared\nexport type Scalar = integer\nexport type Indexed = shared.Shared\n"
         local generator = [[
 local gen = {}
 @comptime function gen.Shape(T: type): type return types.optional(T) end
@@ -38,8 +38,8 @@ return gen
         write(
             "src/main.nupp",
             [[
-local dep = require("dep")
-local gen = require("gen")
+import dep
+import gen
 local value: gen.Shape(integer) = nil
 local dependency: dep.Scalar? = nil
 local shared: dep.Indexed? = nil
@@ -113,7 +113,7 @@ end
             write(
                 "src/reader.nupp",
                 [[
-local shapes = require("shapes")
+import shapes
 export type Held = shapes.Box<shapes.Point>
 export function read(held: Held): shapes.Point
     return held.held
@@ -177,7 +177,7 @@ end
 function M.checkedExternalInputsIncludeAbsentCandidates(): nil
     fixture(function(root: any, write: any)
         write("src/imported.nupp", "local header = cheader(\"observed.h\")\nreturn header\n")
-        write("src/main.nupp", "local imported = require(\"imported\")\nreturn imported\n")
+        write("src/main.nupp", "import imported\nreturn imported\n")
         local path = root .. "/src/main.nupp"
 
         local function key()

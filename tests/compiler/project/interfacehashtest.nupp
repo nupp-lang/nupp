@@ -94,10 +94,10 @@ local function rechecked(before: string, edited: string): string
         [string]: string
     } = {
         m = "" .. before,
-        callsf = "local m = require(\"m\")\n\nexport function a(): nil\n    m.f(\"x\")\nend\n",
-        readsp = "local m = require(\"m\")\n\n" .. "export function b(p: m.P): integer\n    return m.g(p)\nend\n",
+        callsf = "import m\n\nexport function a(): nil\n    m.f(\"x\")\nend\n",
+        readsp = "import m\n\n" .. "export function b(p: m.P): integer\n    return m.g(p)\nend\n",
         beyond = "local r = require(\"readsp\")\n\nlocal b = r.b\n\nexport function c(): unknown\n    return b\nend\n",
-        whole = "local m = require(\"m\")\n\nexport function all(): unknown\n    return m\nend\n",
+        whole = "import m\n\nexport function all(): unknown\n    return m\nend\n",
     }
     local names = {"m", "callsf", "readsp", "beyond", "whole"}
     local first: {[string]: any} = {}
@@ -170,7 +170,7 @@ end
 
 function M.aCallerOfAReturnedRecordIsCheckedAgain(): nil
     local session = incremental.new(ROOT, {memoryOnly = true, cache = false})
-    local caller = "local store = require(\"store\")\n\nexport function f(): any\n    local list = {1}\n"
+    local caller = "import store\n\nexport function f(): any\n    local list = {1}\n"
         .. "    local view = store.lend(list)\n    return view\nend\n"
     session.openDocument(ROOT .. "/store.nupp", "" .. LENDS)
     session.openDocument(ROOT .. "/caller.nupp", caller)
@@ -233,7 +233,7 @@ end
 ]]
 
 const STEPS = [[
-const counter = require("counter")
+import counter
 local type Counter = counter.Counter
 const Counter = counter.Counter
 

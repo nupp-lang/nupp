@@ -116,7 +116,7 @@ end
 function M.aKeyIsFoundByItsOwnHashAndEquality(): nil
     answers(
         [[
-local protocol = require("nupp.protocol")
+import nupp.protocol
 local record Cell
     x: i64
     y: i64
@@ -412,7 +412,7 @@ for i = 1, 35 do
 end
 held.numbers[37] = "back"
 local before = told(held)
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 local restored = snapshot.load(snapshot.save(held as any)) as Held
 local same = told(restored) == before
 restored.numbers[1000] = "new"

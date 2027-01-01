@@ -12,7 +12,7 @@ const MARK_ON = 1
 const TAKE = 2
 
 const REQUEST = [[
-local hostcalls = require("nupp.runtime.hostcalls")
+import nupp.runtime.hostcalls
 return function(op, text) return hostcalls.snapshotwrites(op, text) end
 ]]
 local request: any = (assert(load(REQUEST)) as any)()

@@ -277,7 +277,7 @@ end
 ]==]
 
 local CLOSURES_MAIN = [==[
-const closures = require("closures")
+import closures
 
 local scalar, text, counted, deep = closures.run(40, "lane", {3, 5, 7}, {name = "x", inner = {flag = true}})
 print(scalar, text, counted, deep)

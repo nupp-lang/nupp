@@ -3,7 +3,7 @@
 import io.http
 import nupp.io.http.internal.transport
 
-local host = require("coroutine.host")
+import coroutine.host
 local port = assert(os.getenv("NUPP_HTTP_PORT"))
 
 local function endpoint(path: string): io.URI

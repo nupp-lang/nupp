@@ -80,7 +80,7 @@ local channels = require("nupp.runtime.provider.channels") as any
 local provider = require("nupp.runtime.workersprovider").provider as any
 local native = require("nupp.workers.native") as any
 local time = require("coroutine")
-local clock = require("nupp.vm.clock")
+import nupp.vm.clock
 
 -- The public API preserves both endpoint owners and the child's scope loan.
 for _ = 1, 3 do
@@ -308,7 +308,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
             "src/nupp/internal/checkpointjobs.nupp"
         ] = [[
 local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
-local clock = require("nupp.vm.clock")
+import nupp.vm.clock
 
 export function waiter(
     takes inbound: Receiver<integer>,
@@ -411,10 +411,10 @@ end
             "src/nupp/internal/checkpointapp.nupp"
         ] = [[
 local jobs = require("nupp.internal.checkpointjobs")
-local snapshot = require("nupp.vm.snapshot")
+import nupp.vm.snapshot
 local chains = require("nupp.runtime.snapshotchain")
 local lanes = require("nupp.runtime.workerlanes")
-local clock = require("nupp.vm.clock")
+import nupp.vm.clock
 local cancellation = require("nupp.suspension.cancellation") as any
 
 local progress: any = {ready = false}

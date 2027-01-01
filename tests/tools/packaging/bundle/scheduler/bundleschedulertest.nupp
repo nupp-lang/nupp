@@ -35,7 +35,7 @@ export const next = implementation.next]],
         [
             "src/jobs.nupp"
         ] = [[
-local counter = require("counter")
+import counter
 export function nextCounter(): integer
     return counter.next()
 end
@@ -202,8 +202,8 @@ end
         [
             "src/nupp/internal/workerapp.nupp"
         ] = [[
-const capture = require("capture")
-const jobs = require("jobs")
+import capture
+import jobs
 const progressJobs = require("nupp.internal.progressjobs")
 const tasks = require("coroutine")
 const sharedbytes = bytes.SharedBytes
@@ -305,7 +305,7 @@ do
     assert(not ok and tostring(problem):find("deliberate worker failure", 1, true) ~= nil)
 end
 
-local counter = require("counter")
+import counter
 for index = 1, 100 do assert(counter.next() == index) end
 do local scope = tasks.scope() ;
     local independent = scope:work(jobs.nextCounter)
@@ -470,7 +470,7 @@ print(builder:freeze():tostring())
         [
             "src/capture.nupp"
         ] = [[
-const jobs = require("jobs")
+import jobs
 const tasks = require("coroutine")
 
 export function run(base: integer): integer
@@ -512,7 +512,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/taskcheckpoints.nupp"
         ] = [[
-local snapshot = require("nupp.vm.snapshot")
+import nupp.vm.snapshot
 
 local progress = {count = 0}
 
@@ -748,7 +748,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/meters.nupp"
         ] = [[
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 export record Meter
     name: string
@@ -771,8 +771,8 @@ export const policy = snapshot.policy<Meter, MeterState>({
         [
             "src/nupp/internal/heldresources.nupp"
         ] = [[
-local snapshot = require("nupp.vm.snapshot")
-local meters = require("nupp.internal.meters")
+import nupp.vm.snapshot
+import nupp.internal.meters
 local net: any = require("nupp.io.net")
 
 local struct Node
@@ -874,7 +874,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/librarycheckpoints.nupp"
         ] = [[
-local snapshot = require("nupp.vm.snapshot")
+import nupp.vm.snapshot
 
 local function game(): integer
     local scripts: {thread} = {}
@@ -951,8 +951,8 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/datastackcheckpoints.nupp"
         ] = [[
-local snapshot = require("nupp.vm.snapshot")
-const hostcalls = require("nupp.runtime.hostcalls")
+import nupp.vm.snapshot
+import nupp.runtime.hostcalls
 
 const PUSH = 0
 const VALUE = 1

@@ -59,7 +59,7 @@ end)
 
 conformance.case("placement-and-collector#regions", "a longer lived record cannot keep a region borrow", function(): nil
     local program = [[
-local region = require("region")
+import region
 local record Level
     name: string
 end
@@ -308,7 +308,7 @@ end)
 -- Meters a function keeps to itself, gets from another, passes to one and keeps in
 -- another record. `%s` is what follows the types.
 const METERS = [[
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 export record Meter
     level: integer
 end

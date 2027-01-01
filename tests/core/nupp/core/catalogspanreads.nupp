@@ -1,7 +1,7 @@
 import bytes
 import bytes.span.{Span}
 
-local own = require("own")
+import own
 local SharedBytes = bytes.SharedBytes
 local events = 0
 local closed = 0

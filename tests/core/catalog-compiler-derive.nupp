@@ -26,7 +26,7 @@ end
 
 write(
     "main.nupp",
-    "local cli = require(\"io.cli\")\n\n--- Say something.\n@cli(\"say\")\n@derive(cli.command)\n"
+    "import io.cli\n\n--- Say something.\n@cli(\"say\")\n@derive(cli.command)\n"
     .. "local record Say\n    --- Select the representation.\n"
     .. "    @cli(value = \"FORMAT\", constantaliases = {json = \"json\", text = \"text\"})\n"
     .. "    format: \"text\" | \"json\" = \"text\"\n\n    --- Repeat it.\n    loud: boolean = false\n"

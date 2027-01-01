@@ -83,13 +83,11 @@ local M = {}
 
 function M.busStateIsPrivate(): nil
     assert.eq(
-        codes(
-            [[
-local events = require("events")
+        codes([[
+import events
 local bus: events.MessageBus<integer> = events.MessageBus()
 print(bus.state)
-]]
-        ),
+]]),
         "NUPP2209",
         "bus bookkeeping is private"
     )

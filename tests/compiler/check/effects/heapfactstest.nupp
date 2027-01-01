@@ -305,7 +305,7 @@ end
     worker.openDocument(
         path,
         [[
-local heaplibrary = require("heaplibrary")
+import heaplibrary
 export function adds(n: integer): integer
     return heaplibrary.add(n, 1)
 end

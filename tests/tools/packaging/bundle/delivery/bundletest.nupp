@@ -318,7 +318,7 @@ end
 
 local SNAPSHOT_PATH = "src/nupp/internal/snapshotapp.nupp"
 local SNAPSHOT_PROGRAM = [[
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 local input = io.open("closure.bin", "rb")
 if input == nil then
@@ -412,7 +412,7 @@ function M.packagedSnapshotsRestoreClosureIdentityInAnotherProcess(): nil
 end
 
 local DURABLE_SNAPSHOT_PROGRAM = [[
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 local entered = "__durable_snapshot_application_entered"
 rawset(_G, entered, true)
@@ -492,7 +492,7 @@ end
 function M.packagedCheckpointResumesACoroutineInAnotherProcess(): nil
     local dir = snapshotProject(
         [[
-local snapshot = require("nupp.vm.snapshot")
+import nupp.vm.snapshot
 
 local function exchange(start: integer): integer
     local more = coroutine.yield(start) as integer
@@ -614,8 +614,8 @@ end
 function M.aFileCheckpointReopensWithoutTruncatingAndRefusesChangedContents(): nil
     local dir = snapshotProject(
         [[
-local snapshot = require("nupp.snapshot")
-local files = require("nupp.vm.files")
+import nupp.snapshot
+import nupp.vm.files
 
 local checkpoint = io.open("files.bin", "rb")
 if checkpoint == nil then
@@ -687,9 +687,9 @@ end
 function M.supervisedCoreReplacesAndForksAProgressingGame(): nil
     local dir = snapshotProject(
         [[
-local vm = require("nupp.vm")
-local snapshot = require("nupp.snapshot")
-local clock = require("nupp.vm.clock")
+import nupp.vm
+import nupp.snapshot
+import nupp.vm.clock
 
 local function counter(start: integer): integer
     local total = start
@@ -811,11 +811,11 @@ end
 function M.aRestoredGameIsToldWhetherItForksAndKeepsItsRandomSequence(): nil
     local dir = snapshotProject(
         [[
-local vm = require("nupp.vm")
-local snapshot = require("nupp.snapshot")
-local clock = require("nupp.vm.clock")
-local identity = require("nupp.internal.identity")
-local world = require("nupp.internal.world")
+import nupp.vm
+import nupp.snapshot
+import nupp.vm.clock
+import nupp.internal.identity
+import nupp.internal.world
 
 -- Made here, so the game's instance meets the types before anything loads their module.
 local held = world.create("held")
@@ -902,7 +902,7 @@ print("restore modes")
     local identity = assert(io.open(dir .. "/src/nupp/internal/identity.nupp", "wb"))
     identity:write(
         [[
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 export record Identity
     name: string
@@ -956,9 +956,9 @@ end
 function M.aGameStartsHoweverLateItsProgramLoadsTheVm(): nil
     local dir = snapshotProject(
         [[
-local scheduler = require("nupp.runtime.scheduler")
-local snapshot = require("nupp.snapshot")
-local clock = require("nupp.vm.clock")
+import nupp.runtime.scheduler
+import nupp.snapshot
+import nupp.vm.clock
 
 @nosuspend
 local function sink(_: string?, _: number?, _: number?, _: string?): nil
@@ -966,7 +966,7 @@ end
 
 -- The runtime's functions reach the program's now, before `nupp.vm` loads.
 scheduler.reportWorker(sink)
-local vm = require("nupp.vm")
+import nupp.vm
 
 local function player(): integer
     local held: any, compile: any = sink, load
@@ -1019,12 +1019,12 @@ end
 function M.supervisedCoreReopensAFileWhenReplacingItsGame(): nil
     local dir = snapshotProject(
         [[
-local vm = require("nupp.vm")
-local snapshot = require("nupp.snapshot")
-local clock = require("nupp.vm.clock")
+import nupp.vm
+import nupp.snapshot
+import nupp.vm.clock
 
 local function openAsset(path: string): (integer, string)
-    local files = require("nupp.vm.files")
+    import nupp.vm.files
     local file = assert(files.open(path, "r"))
 
     local first = assert(files.fileRead(file, 4))
@@ -1039,7 +1039,7 @@ local function reader(path: string): string
         n = n + ((i % 5) as integer)
     end
     assert(n == 32000)
-    local files = require("nupp.vm.files")
+    import nupp.vm.files
     local rest = assert(files.fileRead(file, 4))
     files.fileClose(file)
 
@@ -1173,9 +1173,9 @@ end
 function M.supervisedCoreRestoresABufferedLuaFile(): nil
     local dir = snapshotProject(
         [[
-local vm = require("nupp.vm")
-local snapshot = require("nupp.snapshot")
-local clock = require("nupp.vm.clock")
+import nupp.vm
+import nupp.snapshot
+import nupp.vm.clock
 
 local function reader(path: string): string
     local file = assert(io.open(path, "rb"))
@@ -1255,9 +1255,9 @@ end
 function M.supervisedCoreRestoresTheClockAndPendingTimer(): nil
     local dir = snapshotProject(
         [[
-const vm = require("nupp.vm")
+import nupp.vm
 const data = require("nupp.snapshot")
-const clock = require("nupp.vm.clock")
+import nupp.vm.clock
 
 local function sleeper(): number
     local nested = coroutine.create(function(): number
@@ -1333,11 +1333,11 @@ end
 function M.aCaptureDrainsAGamesOperations(): nil
     local dir = snapshotProject(
         [[
-local vm = require("nupp.vm")
-local snapshot = require("nupp.snapshot")
-local clock = require("nupp.vm.clock")
-local net = require("io.net")
-local http = require("io.http")
+import nupp.vm
+import nupp.snapshot
+import nupp.vm.clock
+import io.net
+import io.http
 
 -- A server that answers once the clock reaches `answered`, and the client that asks
 -- it.
@@ -1552,10 +1552,10 @@ end
 function M.supervisedCoreRefusesAnOpenSocket(): nil
     local dir = snapshotProject(
         [[
-const vm = require("nupp.vm")
+import nupp.vm
 const data = require("nupp.snapshot")
-const net = require("nupp.vm.net")
-const clock = require("nupp.vm.clock")
+import nupp.vm.net
+import nupp.vm.clock
 
 local function server(): integer
     local listener = assert(net.listen("127.0.0.1", 0, 4, false))
@@ -1786,7 +1786,7 @@ print("ready")
         [
             "src/app/other.nupp"
         ] = [[
-local main = require("app.main")
+import app.main
 
 export function plan(text: string): (main.Plan?, string?)
     return main.Plan(text = text), nil
@@ -1871,10 +1871,8 @@ export function second(xs: Array<i64>): i64
     return xs[1]
 end
 ]],
-        [
-            "src/main.nupp"
-        ] = [[
-local picks = require("picks")
+        ["src/main.nupp"] = [[
+import picks
 
 local xs: Array<i64> = {10, 20, 30}
 print(xs[0], picks.second(xs))

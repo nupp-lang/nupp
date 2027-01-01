@@ -196,7 +196,7 @@ end
 function suite.aHelperThatStartsAProcessCountsForWhatRequiresIt(): nil
     local helpers = startingHelpers({
         ["helpers.shell"] = "local pipe = " .. DIRECT[1] .. "(command)\n",
-        ["helpers.wrapper"] = "local shell = require(\"helpers.shell\")\n",
+        ["helpers.wrapper"] = "import helpers.shell\n",
         ["tools.harness"] = "local w = require(\"helpers.wrapper\")\n",
         ["helpers.importer"] = "import helpers.shell\n",
         ["helpers.paths"] = "-- " .. DIRECT[1] .. " is only named here\nreturn {}\n",

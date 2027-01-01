@@ -137,7 +137,7 @@ function M.nativeFeaturesAreResolvedEffects(): nil
         "qualified nominals do not leak into the ambient type namespace"
     )
 
-    local json = effectsOf("local json = require(\"serde.json\")")
+    local json = effectsOf("import serde.json")
     assert(json["native.json"], "require(\"serde.json\") records its JSON effect")
 
     local test = effectsOf("local test = require(\"assert\")")
@@ -148,7 +148,7 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     assert(not process["native.process"], "provider choice follows target catalog resolution")
     local workers = effectsOf("local scope = coroutine.scope()\nscope:work(function(): integer return 42 end)")
     assert(workers["runtime.workers"], "worker submission records its runtime dependency")
-    local http = effectsOf("local http = require(\"io.http\")")
+    local http = effectsOf("import io.http")
     assert(http["runtime.http"], "the HTTP module records its facade dependency")
 
     assert(native.feature("runtime.int64").runtimeModule == nil, "wide integers have no runtime module")
@@ -310,7 +310,7 @@ end
 function M.popenKeepsOneAcquisitionContractAndPublicProcessTypes(): nil
     assertClean(
         [[
-const io = require("io")
+import io
 local function providerTypes(provider: io.Process.Provider, options: io.Process.Options,
     result: io.Process.Result, exit: io.Process.Exit, communication: io.Process.CommunicateOptions,
     input: io.Process.StreamMode, errors: io.Error.Mode): nil
@@ -377,7 +377,7 @@ end
 function M.publicResourceAliasesKeepConstructionAndPrivacy(): nil
     assertClean(
         [[
-const http = require("io.http")
+import io.http
 const uri = io
 local request = http.Request(url = assert(uri.URI.of("https://example.com/")))
 request:close()
@@ -411,7 +411,7 @@ function M.applicationProcessStreamsHideTransportMachinery(): nil
         local diagnostics = diagsOf(
             (
                 [[
-const io = require("io")
+import io
 local function expose(borrows child: io.Process): nil
     if child.%s ~= nil then
         local hidden = child.%s.%s
@@ -503,7 +503,7 @@ end
 function M.ioFacadeKeepsRichContractsAndPrivateState(): nil
     assertClean(
         [[
-const io = require("io")
+import io
 local function copy(borrows source: io.Reader, exclusive target: bytes.Buffer): nil
     source:readinto(target, 0, 16)
 end
@@ -515,7 +515,7 @@ end
     for _, example in ipairs({{"ScalarReader", "_pending"}, {"ScalarWriter", "_buffer"}} as any) do
         local diagnostics = diagsOf(
             (
-                "const io = require(\"io\")\nlocal function leak(borrows value: io.%s): nil\nlocal state = value.%s\nend"
+                "import io\nlocal function leak(borrows value: io.%s): nil\nlocal state = value.%s\nend"
             ):format(example[1], example[2])
         )
         assert(

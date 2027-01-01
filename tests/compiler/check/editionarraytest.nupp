@@ -629,7 +629,7 @@ function M.arraysComeBackFromASnapshot(): nil
     answers(
         KEPT
         .. [[
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 local restored = snapshot.load(snapshot.save(held as any)) as Held
 held.points[0].x = 70
 held.whole[0] = 1

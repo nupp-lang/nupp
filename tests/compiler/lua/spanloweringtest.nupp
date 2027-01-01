@@ -19,7 +19,7 @@ local function checked(src: any): (any, any)
 end
 
 local HEADER = [[
-local span = require("bytes.span")
+import bytes.span
 local indexed = require("bytes.span")
 local struct Cell
     value: int32
@@ -160,7 +160,7 @@ function M.privateViewBodiesRejectEscapingTablesAndViewReassignment(): nil
     }) do
         local result = checked(
             [[
-local span = require("bytes.span")
+import bytes.span
 local function work(borrows values: span.Span<uint8>, borrows other: span.Span<uint8>): any
 ]]
             .. operation
@@ -182,7 +182,7 @@ function M.privateArtifactsRejectWideAndMultilineLiterals(): nil
         for _, view in ipairs({false, true}) do
             local parameter = view and "borrows values: span.Span<uint8>" or "value: number"
             local result = checked(
-                "local span = require(\"bytes.span\")\nlocal function work("
+                "import bytes.span\nlocal function work("
                 .. parameter
                 .. "): "
                 .. case.result

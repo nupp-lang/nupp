@@ -251,10 +251,7 @@ function M.interfaceCutoffAcrossModules(): nil
         "\n"
     )
     write(depPath, depV1)
-    write(
-        mainPath,
-        table.concat({"local dep = require(\"dep\")", "local x: number = dep.scale(21)", "return x",}, "\n")
-    )
+    write(mainPath, table.concat({"import dep", "local x: number = dep.scale(21)", "return x",}, "\n"))
 
     local inc = incremental.new(dir)
     local r = inc.checkFile(mainPath)
@@ -297,7 +294,7 @@ local function pointProject(): (any, any, any)
     local shapes = "export record Point\n    x: integer\n    y: integer\nend\n"
     local lib = table.concat(
         {
-            "local shapes = require(\"shapes\")",
+            "import shapes",
             "",
             "export function point(): shapes.Point",
             "    return shapes.Point(x = 1, y = 2)",
@@ -308,7 +305,7 @@ local function pointProject(): (any, any, any)
     )
     inc.openDocument("shapes.nupp", shapes)
     inc.openDocument("lib.nupp", lib)
-    inc.openDocument("main.nupp", "local lib = require(\"lib\")\nprint(lib.point().x)\n")
+    inc.openDocument("main.nupp", "import lib\nprint(lib.point().x)\n")
 
     return inc, shapes, lib
 end
@@ -342,7 +339,7 @@ export record Box
 end
 
 export function first(box: Box): integer
-    local second = require("second")
+    import second
 
     return second.second(box)
 end
@@ -355,7 +352,7 @@ end
     worker.openDocument(
         "second.nupp",
         [[
-local first = require("first")
+import first
 
 export function second(box: first.Box): integer
     return first.plain(box.value)
@@ -369,8 +366,8 @@ end
     worker.openDocument(
         "reader.nupp",
         [[
-local second = require("second")
-local shared = require("shared")
+import second
+import shared
 
 export function use(value: integer): integer
     return second.third(shared.other(value))
@@ -500,7 +497,7 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules(): nil
         bridgePath,
         table.concat(
             {
-                "local model = require(\"model\")",
+                "import model",
                 "export function binding(): serde.Binding<model.Node>",
                 "   return serde.binding(model.Node)",
                 "end",
@@ -512,8 +509,8 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules(): nil
         mainPath,
         table.concat(
             {
-                "local model = require(\"model\")",
-                "local bridge = require(\"bridge\")",
+                "import model",
+                "import bridge",
                 "local binding: serde.Binding<model.Node> = bridge.binding()",
                 "local root = model.Node(name = \"root\", children = {",
                 "   model.Node(name = \"leaf\", children = {}),",
@@ -565,14 +562,7 @@ function M.changingADeriveProviderReplansItsClaim(): nil
     write(modelPath, model)
     write(
         mainPath,
-        table.concat(
-            {
-                "local model = require(\"model\")",
-                "local config = model.Config(value = \"x\")",
-                "return config:debug()",
-            },
-            "\n"
-        )
+        table.concat({"import model", "local config = model.Config(value = \"x\")", "return config:debug()",}, "\n")
     )
 
     local inc = incremental.new(dir, {cache = false})
@@ -619,7 +609,7 @@ function M.countedPointerLogicalSignaturesCrossModuleSummaries(): nil
         mainPath,
         table.concat(
             {
-                "local native = require(\"native\")",
+                "import native",
                 "local spans = require(\"bytes.span\")",
                 "local output = ffi.new<int32[4]>()",
                 "local input = ffi.new<int32[4]>()",
@@ -676,10 +666,7 @@ function M.deriveRecipesMemoizeAndPublishBehaviorChanges(): nil
         "\n"
     )
     write(depPath, dep)
-    write(
-        mainPath,
-        table.concat({"local dep = require(\"dep\")", "local config = dep.Config()", "return config:debug()",}, "\n")
-    )
+    write(mainPath, table.concat({"import dep", "local config = dep.Config()", "return config:debug()",}, "\n"))
 
     local inc = incremental.new(dir, {cache = false})
     local cold = inc.checkFile(mainPath)
@@ -745,7 +732,7 @@ function M.deriveDocumentationChangesInvalidateGeneratedBehavior(): nil
     )
     local dep = table.concat(
         {
-            "local provider = require(\"provider\")",
+            "import provider",
             "local dep = {}",
             "--- First documentation.",
             "@derive(provider.derive)",
@@ -759,10 +746,7 @@ function M.deriveDocumentationChangesInvalidateGeneratedBehavior(): nil
     write(depPath, dep)
     write(
         mainPath,
-        table.concat(
-            {"local dep = require(\"dep\")", "local config = dep.Config(value = 1)", "return config:documentation()",},
-            "\n"
-        )
+        table.concat({"import dep", "local config = dep.Config(value = 1)", "return config:documentation()",}, "\n")
     )
 
     local inc = incremental.new(dir, {cache = false})
@@ -795,7 +779,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents(): nil
                 {"local dep = {}", "record dep.Config", "   value: integer = 1", "end", "return dep",},
                 "\n"
             ),
-            main = "local dep = require(\"dep\")\nreturn dep.Config()",
+            main = "import dep\nreturn dep.Config()",
             edit = function(dep)
                 return (dep:gsub("= 1", "= 2"))
             end,
@@ -808,7 +792,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents(): nil
             ),
             main = table.concat(
                 {
-                    "local dep = require(\"dep\")",
+                    "import dep",
                     "local n, s = dep.pair()",
                     "local exactNumber: number = n",
                     "local exactString: string = s",
@@ -829,7 +813,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents(): nil
                 {"local M = {}", "function M.answer(): number", "   return 42", "end", "return M",},
                 "\n"
             ),
-            main = "local dep = require(\"dep\")\nreturn dep.answer()",
+            main = "import dep\nreturn dep.answer()",
             edit = function(dep)
                 return (
                     dep:gsub("function M.answer", "@deprecated(replacement = \"dep.currentAnswer\")\nfunction M.answer")
@@ -841,7 +825,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents(): nil
             label = "deprecation metadata on a project type",
             cache = false,
             dep = table.concat({"local dep = {}", "record dep.Shared", "   value: number", "end", "return dep",}, "\n"),
-            main = "local dep = require(\"dep\")\nlocal item: dep.Shared? = nil\nreturn item\n",
+            main = "import dep\nlocal item: dep.Shared? = nil\nreturn item\n",
             edit = function(dep)
                 return (dep:gsub("record dep.Shared", "@deprecated(replacement = \"Current\")\nrecord dep.Shared"))
             end,
@@ -923,7 +907,7 @@ function M.diskWatcherChangesInvalidateQueriesAndProjectFiles(): nil
         f:close()
     end
 
-    write(mainPath, "local watched = require(\"watched\")\nlocal value: watched.Watched = 1\nreturn value\n")
+    write(mainPath, "import watched\nlocal value: watched.Watched = 1\nreturn value\n")
 
     local inc = incremental.new(dir)
     assert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "missing watched declaration starts as an error")
@@ -987,8 +971,8 @@ function M.aReaderFollowsAnAliasToAnotherModulesRecord(): nil
     local function alias(target: any): any
         return table.concat(
             {
-                "local first = require(\"first\")",
-                "local second = require(\"second\")",
+                "import first",
+                "import second",
                 "",
                 "export type Alias = " .. target .. ".P",
                 "",
@@ -1004,10 +988,7 @@ function M.aReaderFollowsAnAliasToAnotherModulesRecord(): nil
     write("first", record("first", "x"))
     write("second", record("second", "x"))
     write("lib", alias("first"))
-    write(
-        "main",
-        "local lib = require(\"lib\")\n\nlocal function read(p: lib.Alias): integer\n    return p.x\nend\n\nreturn read\n"
-    )
+    write("main", "import lib\n\nlocal function read(p: lib.Alias): integer\n    return p.x\nend\n\nreturn read\n")
     local mainPath = dir .. "/main.nupp"
     local inc = incremental.new(dir)
     assert.eq(#inc.checkFile(mainPath).diags, 0, "the project checks")
@@ -1057,7 +1038,7 @@ function M.projectIndexTracksOverlaysAndDependents(): nil
     mainFile:write(
         table.concat(
             {
-                "local model = require(\"model\")",
+                "import model",
                 "local function read(item: model.Shared): number",
                 "   local value: number = item.value",
                 "   return value",
@@ -1087,7 +1068,7 @@ function M.newOverlayFilesJoinProjectIndex(): nil
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local mainPath = dir .. "/main.nupp"
     local mainFile = assert(io.open(mainPath, "wb"))
-    mainFile:write("local added = require(\"added\")\nlocal value: added.Added?\nreturn value\n")
+    mainFile:write("import added\nlocal value: added.Added?\nreturn value\n")
     mainFile:close()
 
     local inc = incremental.new(dir)
@@ -1133,7 +1114,7 @@ function M.reflectionDependsOnlyOnTheExportedTypeItReads(): nil
         mainPath,
         table.concat(
             {
-                "local reflected = require(\"reflected\")",
+                "import reflected",
                 "const SUMMARY = comptime do",
                 "   local info = types.reflect(reflected.Reflected)",
                 "   return info.fields[1].name",
@@ -1282,10 +1263,7 @@ function M.stagingAGeneratedModuleRechecksNothingElse(): nil
     local depPath = dir .. "/dep.nupp"
     local mainPath = dir .. "/main.nupp"
     write(depPath, table.concat({"export function scale(n: number): number", "    return n * 2", "end", "",}, "\n"))
-    write(
-        mainPath,
-        table.concat({"local dep = require(\"dep\")", "", "export const doubled = dep.scale(21)", "",}, "\n")
-    )
+    write(mainPath, table.concat({"import dep", "", "export const doubled = dep.scale(21)", "",}, "\n"))
 
     local inc = incremental.new(dir)
     assert.eq(#inc.checkFile(mainPath).diags, 0, "cold check clean")
@@ -1391,19 +1369,15 @@ function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain(): nil
 
     write(
         "calls.nupp",
-        "const native = require(\"native\")\nexport const MAX: integer = 16\n"
+        "import native\nexport const MAX: integer = 16\n"
         .. "export function omits(given: integer): boolean\n    return given > MAX and native.ready()\nend\n"
     )
-    write(
-        "native.nupp",
-        "const graph = require(\"graph\")\nexport function ready(): boolean\n" .. "    return graph.limit() > 0\nend\n"
-    )
+    write("native.nupp", "import graph\nexport function ready(): boolean\n" .. "    return graph.limit() > 0\nend\n")
     write(
         "graph.nupp",
-        "const calls = require(\"calls\")\nexport const MAX = calls.MAX\n"
-        .. "export function limit(): integer\n    return MAX\nend\n"
+        "import calls\nexport const MAX = calls.MAX\n" .. "export function limit(): integer\n    return MAX\nend\n"
     )
-    write("user.nupp", "const graph = require(\"graph\")\nconst wrong: string = graph.MAX\nreturn wrong\n")
+    write("user.nupp", "import graph\nconst wrong: string = graph.MAX\nreturn wrong\n")
 
     local inc = incremental.new(dir, {cache = false})
     assert.eq(#inc.checkFile(dir .. "/calls.nupp").diags, 0, "the cycle's root checks clean")
@@ -1440,12 +1414,12 @@ function M.aDependentOfAHalfTypedCycleMemberReadsItsFinishedType(): nil
 
     write(
         "process.nupp",
-        "const streams = require(\"streams\")\nexport const LIMIT: integer = 16\n"
+        "import streams\nexport const LIMIT: integer = 16\n"
         .. "export function ready(): boolean\n    return streams.LIMIT ~= nil\nend\n"
     )
-    write("streams.nupp", "const process = require(\"process\")\nexport const LIMIT = process.LIMIT\n")
-    write("user.nupp", "const streams = require(\"streams\")\nconst limit: integer = streams.LIMIT\nreturn limit\n")
-    write("wrong.nupp", "const streams = require(\"streams\")\nconst limit: string = streams.LIMIT\nreturn limit\n")
+    write("streams.nupp", "import process\nexport const LIMIT = process.LIMIT\n")
+    write("user.nupp", "import streams\nconst limit: integer = streams.LIMIT\nreturn limit\n")
+    write("wrong.nupp", "import streams\nconst limit: string = streams.LIMIT\nreturn limit\n")
 
     local inc = incremental.new(dir, {cache = false})
     assert.eq(#inc.checkFile(dir .. "/process.nupp").diags, 0, "the cycle's root checks clean")
@@ -1474,7 +1448,7 @@ function M.aCyclesFirstMemberReadsTheFinishedTypesOfTheOthers(): nil
 
     write(
         "near.nupp",
-        "local far = require(\"far\")\nexport type Step = integer\n"
+        "import far\nexport type Step = integer\n"
         .. "export function walk(): integer\n    return far.stride(\"one\") + 1\nend\n"
     )
     write(
@@ -1624,8 +1598,8 @@ function M.aRecordClaimNamesWhatItsLocalsRequire(): nil
         "    return self.text",
         "end",
     })
-    write("pkg/alias.nupp", {"local b = require(\"pkg.b\")", "export const options: b.Options? = nil"})
-    write("main.nupp", {"local b = require(\"pkg.b\")", "local o: b.Options = b.Options()", "print(o.n)"})
+    write("pkg/alias.nupp", {"import pkg.b", "export const options: b.Options? = nil"})
+    write("main.nupp", {"import pkg.b", "local o: b.Options = b.Options()", "print(o.n)"})
 
     local inc = incremental.new(dir, {cache = false})
     local diags = inc.checkFile(dir .. "/main.nupp").diags
@@ -1714,8 +1688,7 @@ function M.aSessionThatKeepsNoTreesFindsTheSame(): nil
     const USER = directory .. "/src/user.nupp"
     const SOURCE = "export record Held\n    value: integer\nend\n\n"
         .. "export function held(value: integer): Held\n    return Held(value = value)\nend\n"
-    const READER = "const library = require(\"library\")\n\nexport function read(): integer\n"
-        .. "    return library.held(3).value\nend\n"
+    const READER = "import library\n\nexport function read(): integer\n" .. "    return library.held(3).value\nend\n"
 
     local function open(treeFacts: any): any
         local inc = incremental.new(directory, {
@@ -2210,8 +2183,8 @@ function M.stagingACarriedModuleChecksNothingAgain(): nil
         table.concat(
             {
                 "const {type MessageBus} = require(\"events\")",
-                "local events = require(\"events\")",
-                "local http = require(\"io.http\")",
+                "import events",
+                "import io.http",
                 "local m = {}",
                 "record m.Holder",
                 "   bus: MessageBus<integer>",
@@ -2273,7 +2246,7 @@ function M.aReaderOutsideACycleSeesItsFactsInAnyOrder(): nil
         [
             "service.nupp"
         ] = [[
-local physical = require("physical")
+import physical
 export function keep(into: {any}, value: {any}): {any}
     into[1] = value
     return into
@@ -2286,14 +2259,14 @@ end
             "physical.nupp"
         ] = [[
 export function count(value: {any}): integer
-    local service = require("service")
+    import service
     return #service.keep({}, value)
 end
 ]],
         [
             "consumer.nupp"
         ] = [[
-local service = require("service")
+import service
 export function store(into: {any}, value: {any}): {any}
     return service.keep(into, value)
 end
