@@ -1944,6 +1944,64 @@ checks ran concurrently.
 | ARM64 | 46.07 ms | 3,516 | 9.40 ms |
 | x64 under Rosetta | 49.86 ms | 3,937 | 19.38 ms |
 
+### Compiling the hash-consing index
+
+The [index](../../../../src/compiler/edit/interning.nupp) gives the BDD,
+e-graph, cleanup and move planners the same interning algorithm. Each
+client owns its table. A concrete integer hash map holds the first
+ordinal of each bucket. A flat array stores triples of the packed key,
+the caller's proposed ID and the next ordinal. Zero ends a chain.
+Ordinals start at one. Node IDs are independent of ordinals and can
+be sparse or zero.
+
+A search charges the shared budget once for the operation and once
+per comparison. It compares all three parts of the key. A miss appends
+at the tail to preserve comparison order, including under forced
+collisions. The negative budget signals exhaustion before the next
+comparison. The chain stays unchanged, and the existing host wrapper
+can abandon the optimization. A successful lookup can also return
+zero, so the result alone cannot signal exhaustion.
+
+The caller borrows a map and a word array from the same record.
+A missing map lookup may initialize the local on the nil edge before
+the paths rejoin. After that assignment, the value on both paths is
+an integer. The verifier checks the map field mask, helper identity,
+presence of a zero seed and absence of direct array operations on
+the hidden storage. A call borrowing the record itself requires
+the same nominal layout and no conflicting live array borrow.
+
+The [native probe](../../../../bench/first-edit/interncases.nupp)
+queries the second entry of a two-entry bucket under forced collision.
+The timing run repeated this query 1,000 times, setting up the index
+and budget on each iteration. The closure contains nine functions.
+The two x64 fragments above 1,024 bytes required a second placement.
+The census verifies that every declaration was selected and counts
+each final fragment once.
+
+| Target | Refresh | Index bytes | Closure bytes | 1,000 calls |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 78.27 ms | 940 | 4,248 | 9.62 ms |
+| x64 under Rosetta | 128.63 ms | 1,063 | 4,770 | 23.11 ms |
+
+One refresh per target excludes capture and linking. The seed ran
+with typed bytecode selection disabled for this experiment. Native
+execution includes launch and reports the median of three runs after
+one warmup. Concurrent validation and the different host setting
+limit comparisons with earlier refresh timings. A separate host
+comparison of flat chains with per-bucket arrays showed overlapping
+timings. No end-to-end speedup has been established.
+
+### Padding binary output
+
+The [padding routine](../../../../src/compiler/edit/padding.nupp)
+checks the requested size before allocation. It copies a borrowed byte
+span into a fresh buffer, appends zeros to the requested size and
+publishes immutable bytes. The [array runtime](../../../../src/compiler/edit/arrayruntime.nupp)
+uses it to place its allocation and release stubs at fixed offsets.
+Tests cover empty output, exact fits, embedded zeros, invalid UTF-8
+as raw bytes and rejection of sizes below the input length. The digest
+boundary and the remaining seed string operations are still open.
+
 ## Evidence from the loop
 
 ### What the original listings establish

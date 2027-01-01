@@ -6,7 +6,6 @@ import compiler.edit.flow
 import compiler.edit.interning
 import compiler.edit.ir
 import compiler.edit.modules
-import compiler.edit.nodekey
 import compiler.edit.session
 import compiler.edit.sourcegraph
 import compiler.edit.wordmap
@@ -166,7 +165,7 @@ local function checkCaller(edition: modules.Sources): nil
     end
     assert(calls == 2)
     local recordInputs = assert(caller.recordInputs)
-    local key = recordInputs[INTERN]
+    local key = assert(recordInputs[INTERN])
     recordInputs[INTERN] = "forged"
     assert(not pcall(control.verify, caller, leaves), "accepted a forged callee layout")
     recordInputs[INTERN] = key
