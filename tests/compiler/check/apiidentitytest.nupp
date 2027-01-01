@@ -78,13 +78,13 @@ const ORDINARY_ROOTS: {
     assert = true,
     bytes = true,
     coroutine = true,
+    errors = true,
     os = true,
     regex = true,
     region = true,
     serde = true,
     sqlite = true,
     utf8 = true,
-    warn = true,
 }
 
 function M.everyLibraryRootIsKnownByNameOrListedAsOrdinary(): nil
