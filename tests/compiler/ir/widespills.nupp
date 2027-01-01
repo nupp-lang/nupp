@@ -10,7 +10,7 @@ import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.sourcegraph
 import compiler.edit.valuepredicates
-import compiler.edit.valueset
+import compiler.edit.valuewords
 
 export const HELPER: string = [[export function weight(x: i64): i64
     if x == 7 then return 14 end
@@ -55,7 +55,7 @@ export function fixture(target: native.Target): (string, string)
     local declarations = modules.resolve("fixture", {fixture = program(), helper = HELPER})
     local g = sourcegraph.lower(declarations[2])
     local f = machine.select(g, target, control.verify(g, {["helper.weight"] = 1}))
-    local live: valueset.Set? = nil
+    local live: valuewords.Set? = nil
     for _, block in ipairs(f.blocks) do
         for _, ins in ipairs(block) do
             if machine.scalarCall(ins.kind) then

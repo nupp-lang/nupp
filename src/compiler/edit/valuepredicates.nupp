@@ -1,5 +1,7 @@
 -- Queries on dense SSA sets with trailing zero words omitted.
-export function has(s: {integer}, v: integer): boolean
+import compiler.edit.valuewords
+
+export function has(s: valuewords.Set, v: integer): boolean
     if v < 0 then
         return false
     end
@@ -15,7 +17,7 @@ export function has(s: {integer}, v: integer): boolean
     return false
 end
 
-export function equal(a: {integer}, b: {integer}): boolean
+export function equal(a: valuewords.Set, b: valuewords.Set): boolean
     local n = #a
     if n ~= #b then
         return false
@@ -33,7 +35,7 @@ export function equal(a: {integer}, b: {integer}): boolean
     return true
 end
 
-export function disjoint(a: {integer}, b: {integer}): boolean
+export function disjoint(a: valuewords.Set, b: valuewords.Set): boolean
     local n = #a
     if n > #b then
         n = #b

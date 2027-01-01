@@ -88,8 +88,8 @@ export type Graph = {
     arguments: {{integer}}
 }
 export type Facts = {
-    incoming: {valueset.Set},
-    outgoing: {valueset.Set},
+    incoming: {valuewords.Set},
+    outgoing: {valuewords.Set},
     literals: {[integer]: integer},
     calls: boolean
 }
@@ -130,12 +130,12 @@ end
 -- the remaining live values backward, stopping at a definition or parameter.
 local function propagate(
     g: Graph,
-    incoming: {valueset.Set},
-    killed: {valueset.Set},
-    params: {valueset.Set}
-): {valueset.Set}
+    incoming: {valuewords.Set},
+    killed: {valuewords.Set},
+    params: {valuewords.Set}
+): {valuewords.Set}
     local b = g.body
-    local outgoing: {valueset.Set}, predecessors: {{integer}} = {}, {}
+    local outgoing: {valuewords.Set}, predecessors: {{integer}} = {}, {}
     local pending: {integer}, queued: {boolean} = {}, {}
     for i = 1, #b.blocks do
         predecessors[i], pending[i], queued[i] = {}, i, true
@@ -290,7 +290,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert(#b.types <= 62 and #b.blocks <= 62 and #b.operations <= 128, "oversized suspendable graph")
     end
     assert(#g.parameters == #b.blocks and #g.arguments == #b.edges)
-    local incoming: {valueset.Set}, killed: {valueset.Set}, params: {valueset.Set} = {}, {}, {}
+    local incoming: {valuewords.Set}, killed: {valuewords.Set}, params: {valuewords.Set} = {}, {}, {}
     local literals: {[integer]: integer} = {}
     local shifts: {[integer]: boolean} = {}
     local arrays = g.arrays or {}

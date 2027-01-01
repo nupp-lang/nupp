@@ -1,10 +1,12 @@
 -- Constructors for the words of dense SSA sets.
-export function empty(): {integer}
+export type Set = {integer}
+
+export function empty(): Set
     local out: {integer} = {}
     return out
 end
 
-export function singleton(v: integer): {integer}
+export function singleton(v: integer): Set
     assert(v >= 0)
     local out: {integer} = {}
     local words = v >> 6
@@ -18,7 +20,7 @@ export function singleton(v: integer): {integer}
     return out
 end
 
-export function prefix(count: integer): {integer}
+export function prefix(count: integer): Set
     assert(count >= 0)
     local out: {integer} = {}
     local words = count >> 6

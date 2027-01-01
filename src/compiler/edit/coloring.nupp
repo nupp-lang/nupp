@@ -17,7 +17,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
     assert(available >= 0 and available <= 4)
     local g = f.graph
     local n = #g.body.types
-    local clash: {[integer]: valueset.Set}, masks: {[integer]: valueset.Set} = {}, {}
+    local clash: {[integer]: valuewords.Set}, masks: {[integer]: valuewords.Set} = {}, {}
     local members: {[integer]: {integer}} = {}
     local leader: Homes = {}
     local across, pinned = valuewords.empty(), valuewords.empty()
@@ -29,7 +29,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
         end
     end
 
-    local function simultaneous(live: valueset.Set): nil
+    local function simultaneous(live: valuewords.Set): nil
         if valueset.isEmpty(live) then
             return
         end
@@ -117,7 +117,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
     end
 
     local homes: Homes = {}
-    local occupied: {[integer]: valueset.Set} = {}
+    local occupied: {[integer]: valuewords.Set} = {}
     local assigned, saved: integer = pinned, 0
     for v = 0, n - 1 do
         if not valuepredicates.has(assigned, v) then

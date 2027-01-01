@@ -36,6 +36,7 @@ export type Action = {
     byteCall: boolean?,
     byteView: boolean?,
     byteArray: boolean?,
+    arrayType: tokens.Token?,
     unpack: tokens.Token?,
     second: tokens.Token?,
     constructor: tokens.Token?,
@@ -77,6 +78,8 @@ export type Declaration = {
     suspended: boolean?,
     boolMask: integer?,
     boolResult: boolean?,
+    arrayPredicateLiteral: tokens.Token?,
+    arrayPredicateBody: boolean?,
     generic: string?,
     span: boolean?,
     structured: boolean?,
@@ -227,7 +230,9 @@ end
 
 local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     local binding = take(c, "local")
-    local scalar, byteArray = false, false
+    local scalar = false
+    local byteArray: boolean? = nil
+    local arrayType: tokens.Token? = nil
     local key = operand(c)
     if key.widenByte then
         reject(c.source, key.at, "cannot assign to a converted byte")
@@ -257,7 +262,11 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
         if annotated and not scalar then
-            byteArray = tokens.arrayType(c)
+            if c.token.text == "Array" then
+                byteArray = tokens.arrayType(c)
+            else
+                arrayType = typesyntax.namedType(c)
+            end
             expect(c, "=")
             if take(c, "{") then
                 if not take(c, "}") then
@@ -284,7 +293,8 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
                         fields = {},
                         args = args,
                         callee = callee,
-                        byteArray = byteArray
+                        byteArray = byteArray,
+                        arrayType = arrayType
                     }
                 end
                 if qualified then
@@ -362,7 +372,8 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         args = args,
         scalar = scalar,
         methodAt = methodAt,
-        byteArray = byteArray or nil
+        byteArray = byteArray,
+        arrayType = arrayType
     }
     if (kind == "bind" or kind == "write")
         and not args[1].narrowAt
@@ -451,6 +462,7 @@ local function sequence(
                 or a.callee ~= nil
                 or a.scalar == true
                 or a.byteArray == true
+                or a.arrayType ~= nil
                 or a.kind == "alias"
                 or a.kind == "assert"
                 or a.kind == "clear"
@@ -739,7 +751,8 @@ export function parseModule(text: string): Module
         local optionalPair = tokens.resultPair(c)
         local pairResult = optionalPair ~= nil
         local booleanResult = not pairResult and take(c, "boolean")
-        local arrayPredicate = booleanResult and arrayMask ~= 0
+        local namedPredicate = booleanResult and parameterTypes ~= nil and arrayMask == 0
+        local arrayPredicate = booleanResult and (arrayMask ~= 0 or namedPredicate and c.token.text ~= "return")
         if arrayPredicate and (suspended or generic or boolMask ~= 0 or c.token.text == "?") then
             reject(text, fn.at, "expected a synchronous array predicate returning boolean")
         end
@@ -754,7 +767,7 @@ export function parseModule(text: string): Module
             end
         end
         local optionalResult = optionalPair or not pairResult and not booleanResult and take(c, "?")
-        if #params == 0 and not arrayResult then
+        if #params == 0 and not arrayResult and not resultType then
             reject(text, fn.at, "nullary functions require an owned Array result")
         end
         if arrayResult and (optionalResult or generic or suspended or textInput or boolMask ~= 0) then
@@ -764,14 +777,12 @@ export function parseModule(text: string): Module
             -- With a destination, the only further parameter can be i64.
             local destination = #params >= 2 and arrayMask == 2 and byteMask == 2
             if #params > 3
-                or arrayMask ~= 0 and not destination
+                or not parameterTypes and arrayMask ~= 0 and not destination
                 or boolMask ~= 0
                 or textInput
-                or parameterTypes
                 or suspended
                 or booleanResult
                 or textResult
-                or resultType
             then
                 reject(
                     text,
@@ -802,7 +813,18 @@ export function parseModule(text: string): Module
             end
             c.booleans = booleans
         end
+        local arrayPredicateLiteral: tokens.Token? = nil
         if booleanResult and not arrayPredicate then
+            if namedPredicate and c.token.text == "return" then
+                local look: Cursor = {source = c.source, next = c.next, token = c.token}
+                advance(look)
+                if look.token.text == "true" or look.token.text == "false" then
+                    local literal = predicates.literal(look)
+                    if look.token.text == "end" then
+                        arrayPredicateLiteral = literal
+                    end
+                end
+            end
             body = predicates.parse(c, params, boolMask)
         else
             if not textInput then
@@ -875,6 +897,8 @@ export function parseModule(text: string): Module
             suspended = suspended or nil,
             boolMask = boolMask ~= 0 and boolMask or nil,
             boolResult = booleanResult or nil,
+            arrayPredicateLiteral = arrayPredicateLiteral,
+            arrayPredicateBody = arrayPredicate or nil,
             arrayMask = arrayMask ~= 0 and arrayMask or nil,
             byteMask = byteMask ~= 0 and byteMask or nil,
             body = body,
@@ -887,10 +911,13 @@ export function parseModule(text: string): Module
             first = first
         }
         local d = result[#result]
-        if booleanGuards or pairResult and not byteSpan or wide and d.structured then
-            requireScalarGraph(d)
-        elseif wide or booleanResult and not arrayPredicate or textInput or optionalResult and not byteSpan then
-            requireDecision(d)
+        -- Named types can select a structured ABI after binding.
+        if not parameterTypes and not resultType then
+            if booleanGuards or pairResult and not byteSpan or wide and d.structured then
+                requireScalarGraph(d)
+            elseif wide or booleanResult and not arrayPredicate or textInput or optionalResult and not byteSpan then
+                requireDecision(d)
+            end
         end
     end
 
@@ -931,6 +958,10 @@ export function parse(text: string): {Declaration}
             reject(text, d.first, "use the module resolver for named signature types")
         end
         for _, step in ipairs(d.actions) do
+            local annotation = step.arrayType
+            if annotation then
+                reject(text, annotation.at, "use the module resolver for named array annotations")
+            end
             if step.kind == "constructor" then
                 reject(text, step.key.at, "use the module resolver for qualified constructors")
             end

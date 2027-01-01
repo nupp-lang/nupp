@@ -48,6 +48,9 @@ export function adoption(): nil
 
     local graphs: {[string]: control.Graph} = {}
     for _, declaration in ipairs(modules.resolve(ROOT, sources)) do
+        if declaration.name:sub(1, #ROOT + 1) ~= ROOT .. "." then
+            continue
+        end
         local graph = sourcegraph.lower(declaration)
         assert(graph.boolResult)
         control.verify(graph, {})

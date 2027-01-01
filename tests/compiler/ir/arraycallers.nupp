@@ -131,6 +131,131 @@ end]]
     workspace.close(work)
 end
 
+local function arrayAliases(): nil
+    local root = "arrayaliases"
+    local model = [[local type Storage = Array<i64>
+export type Words = Storage
+export type Octets = Array<u8>]]
+    local sources: modules.Sources = {
+        model = model,
+        factory = [[import model
+
+export type Cells = model.Words
+
+export function empty(): Cells
+    local data: Cells = {}
+    return data
+end
+
+export function bytes(): model.Octets
+    local data: model.Octets = {}
+    data:push(255)
+    return data
+end]]
+    }
+    sources[
+        root
+    ] = [[import factory
+import model
+
+local type First = factory.Cells
+local type Second = First
+local type Bytes = model.Octets
+
+export function relay(): Second
+    local data: Second = factory.empty()
+    return data
+end
+
+export function read(x: i64): i64
+    local data: Bytes = factory.bytes()
+    data:push(u8(x))
+    return i64(data[0]) + i64(data[1])
+end
+
+export function nonempty(cells: Second): boolean
+    if #cells > 0 then
+        return true
+    end
+    return false
+end
+
+export function hasFirst(bytes: Bytes, value: i64): boolean
+    if #bytes == 0 then
+        return false
+    end
+    if i64(bytes[0]) == value then
+        return true
+    end
+    return false
+end]]
+    local work = workspace.open(root, "arm64", 1)
+    local original = assert(workspace.refresh(work, sources))
+    local leaves: ir.Signatures = {["factory.empty"] = control.I64_EMPTY, ["factory.bytes"] = control.U8_EMPTY}
+    local graphs: {[string]: control.Graph} = {}
+    for _, declaration in ipairs(modules.resolve(root, sources)) do
+        local graph = sourcegraph.lower(declaration)
+        control.verify(graph, leaves)
+        graphs[declaration.name] = graph
+    end
+    local result, site = evaluator.evaluateArray(assert(graphs[root .. ".relay"]), 0, 0, unreachable, nil, graphs)
+    assert(#result == 0 and site == 0)
+    local value, at = evaluator.evaluate(assert(graphs[root .. ".read"]), 2, 0, unreachable, nil, graphs)
+    assert(value == 257 and at == 0)
+    local predicate = assert(graphs[root .. ".nonempty"])
+    assert(predicate.boolResult and not predicate.byteMask)
+    assert(evaluator.evaluate(predicate, 0, 0, unreachable, {{}}) == 0)
+    assert(evaluator.evaluate(predicate, 0, 0, unreachable, {{math.mininteger}}) == 1)
+    local packed = assert(graphs[root .. ".hasFirst"])
+    assert(packed.boolResult and packed.byteMask == 1)
+    assert(evaluator.evaluate(packed, 0, 255, unreachable, {{255}}) == 1)
+    assert(evaluator.evaluate(packed, 0, 255, unreachable, {{0}}) == 0)
+    assert(not pcall(evaluator.evaluate, packed, 0, 256, unreachable, {{256}}))
+
+    local edited = model:gsub("Array<i64>", "Array<u8>")
+    local changed = assert(workspace.edit(work, "model", edited))
+    local changedNames: {[string]: boolean} = {}
+    for _, name in ipairs(changed.selected) do
+        changedNames[name] = true
+    end
+    assert(changedNames["factory.empty"] and changedNames[root .. ".relay"] and changedNames[root .. ".nonempty"])
+    assert(not changedNames["factory.bytes"] and not changedNames[root .. ".hasFirst"])
+    for i, entry in ipairs(changed.entries) do
+        if entry.name == root .. ".relay" then
+            assert(original.entries[i].arrayResult == "i64" and entry.arrayResult == "u8")
+        elseif entry.name == root .. ".nonempty" then
+            assert(not original.entries[i].byteMask and entry.byteMask == 1)
+        end
+    end
+    local restored = assert(workspace.edit(work, "model", model))
+    for i, entry in ipairs(restored.entries) do
+        assert(entry.key == original.entries[i].key)
+    end
+
+    for _, bad in ipairs({
+        [[import factory
+import model
+export function bad(): factory.Cells
+    local data: model.Octets = factory.empty()
+    return data
+end]],
+        [[local type Other = Array<boolean>
+export function bad(xs: Other): boolean
+    if #xs > 0 then return true end
+    return false
+end]],
+        [[local type Maybe = Array<i64>?
+export function bad(xs: Maybe): boolean
+    if #xs > 0 then return true end
+    return false
+end]]
+    }) do
+        assert(not pcall(workspace.edit, work, root, bad), bad)
+        assert(work.current == restored)
+    end
+    workspace.close(work)
+end
+
 export function adoption(): nil
     local sources: modules.Sources = {arraycallers = CLIENT, maker = MAKER}
     local work = workspace.open(ROOT, "arm64", 1)
@@ -186,4 +311,5 @@ export function adoption(): nil
     end
     workspace.close(work)
     nullary()
+    arrayAliases()
 end

@@ -76,6 +76,7 @@ local function field(text: string, at: integer, raw: string, names: Scope): Fiel
     local size: integer = #raw
     result.name = raw:gsub("([%a_][%w_.]*)()", function(word: string, after: integer): string
         if word == "i64"
+            or word == "u8"
             or word == "boolean"
             or word == "string"
             or word == "Array"

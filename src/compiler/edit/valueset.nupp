@@ -1,14 +1,13 @@
 -- Immutable sets of dense SSA IDs. Keep the empty suffix implicit.
 -- No operation mutates a published set. Unchanged updates share it.
 import compiler.edit.valuepredicates
+import compiler.edit.valuewords
 
-export type Set = {integer}
-
-export function isEmpty(s: Set): boolean
+export function isEmpty(s: valuewords.Set): boolean
     return #s == 0
 end
 
-export function add(s: Set, v: integer): Set
+export function add(s: valuewords.Set, v: integer): valuewords.Set
     assert(v >= 0)
     if valuepredicates.has(s, v) then
         return s
@@ -23,7 +22,7 @@ export function add(s: Set, v: integer): Set
     return out
 end
 
-local function trim(s: Set): Set
+local function trim(s: valuewords.Set): valuewords.Set
     while #s > 0 do
         if s[#s] ~= 0 then
             return s
@@ -34,7 +33,7 @@ local function trim(s: Set): Set
     return s
 end
 
-export function remove(s: Set, v: integer): Set
+export function remove(s: valuewords.Set, v: integer): valuewords.Set
     if not valuepredicates.has(s, v) then
         return s
     end
@@ -45,7 +44,7 @@ export function remove(s: Set, v: integer): Set
     return trim(out)
 end
 
-export function equal(a: Set, b: Set): boolean
+export function equal(a: valuewords.Set, b: valuewords.Set): boolean
     if a == b then
         return true
     end
@@ -53,7 +52,7 @@ export function equal(a: Set, b: Set): boolean
     return valuepredicates.equal(a, b)
 end
 
-export function union(a: Set, b: Set): Set
+export function union(a: valuewords.Set, b: valuewords.Set): valuewords.Set
     if #a < #b then
         a, b = b, a
     end
@@ -71,7 +70,7 @@ export function union(a: Set, b: Set): Set
     return out
 end
 
-export function difference(a: Set, b: Set): Set
+export function difference(a: valuewords.Set, b: valuewords.Set): valuewords.Set
     if valuepredicates.disjoint(a, b) then
         return a
     end

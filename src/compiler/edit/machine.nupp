@@ -8,6 +8,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.native
 import compiler.edit.valuepredicates
+import compiler.edit.valuewords
 import compiler.edit.valueset
 
 export const A: integer = -1
@@ -27,7 +28,7 @@ export type Instruction = {
     secondOwner: integer?,
     site: integer,
     edge: integer,
-    after: valueset.Set
+    after: valuewords.Set
 }
 export type Function = {
     graph: control.Graph,

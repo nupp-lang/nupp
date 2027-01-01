@@ -126,9 +126,10 @@ local function bind(
     d.name = path .. "." .. raw.name
     d.inputs = table.clone(raw.inputs)
     local aggregates = arguments.expand(d, names.types)
+    local body = d.body
     d.body, d.actions = {}, {}
-    if raw.body[1].op == "lookup" then
-        lookup(d, raw.body[1], names)
+    if body[1].op == "lookup" then
+        lookup(d, body[1], names)
         return d
     end
     local parameters: {[string]: integer} = {}
@@ -368,6 +369,11 @@ local function bind(
                     action.kind = ref.kind
                     d.inputs[#d.inputs + 1] = ref.key
                 end
+                local annotation = action.arrayType
+                if annotation then
+                    action.byteArray = arguments.bindArrayAnnotation(d, names.types, annotation)
+                    action.arrayType = nil
+                end
                 local callee = action.callee
                 if callee then
                     action.callee = call(callee, action)
@@ -454,7 +460,7 @@ local function bind(
     end
 
     bindRange(1, #raw.actions + 1)
-    for i, statement in ipairs(raw.body) do
+    for i, statement in ipairs(body) do
         local s: tokens.Statement = table.clone(statement)
         d.body[i] = s
         if s.op == "call" then
