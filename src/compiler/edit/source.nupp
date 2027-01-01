@@ -50,6 +50,10 @@ export type Action = {
     args: {Expression}
 }
 local type Layouts = {[string]: typesyntax.Layout}
+export type RecordLink = {
+    width: integer,
+    scalars: integer
+}
 export type RecordField = {
     parameter: integer,
     offset: integer
@@ -58,6 +62,7 @@ export type Declaration = {
     slot: integer?,
     recordWidths: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
+    recordLinks: {[integer]: {[integer]: RecordLink}}?,
     recordKeys: {[integer]: string}?,
     recordFields: {[string]: RecordField}?,
     byteSpan: boolean?,

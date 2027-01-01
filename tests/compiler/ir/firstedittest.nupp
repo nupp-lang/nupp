@@ -5,6 +5,7 @@ import tests.compiler.ir.fragments
 import tests.compiler.ir.lexemes
 import tests.compiler.ir.fieldio
 import tests.compiler.ir.mixedrecords
+import tests.compiler.ir.recordlinks
 import tests.compiler.ir.widegraph
 import tests.compiler.ir.widespills
 import compiler.edit.valueset
@@ -1192,6 +1193,7 @@ function M.valueSets(): nil
 end
 
 M.mixedRecordArguments = mixedrecords.adoption
+M.recordReferences = recordlinks.adoption
 M.fieldInputOutput = fieldio.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run

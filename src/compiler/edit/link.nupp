@@ -2,6 +2,7 @@
 -- inode, replace the changed ranges, sign and verify, then publish by rename.
 import compiler.edit.adhoc
 import compiler.edit.binary
+import compiler.edit.flow
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.session
@@ -278,11 +279,29 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
     return extra
 end
 
+local function recordWords(name: string, items: {integer}, width: integer, mask: integer): string
+    assert(width > 0 and width <= flow.MAX_FIELDS and #items == width, "wrong record width for " .. name)
+    assert(mask >= 0 and mask >> width == 0)
+    for i in pairs(items) do
+        assert(math.type(i) == "integer" and i >= 1 and i <= width, "extra record word for " .. name)
+    end
+    for i = 1, width do
+        assert(math.type(items[i]) == "integer", "missing record word for " .. name)
+        if mask & (1 << (i - 1)) == 0 then
+            assert(items[i] == 0, "expected zero placeholder for opaque field in " .. name)
+        end
+    end
+
+    return argumentKey(items)
+end
+
 local function recordKey(p: macho.Probe, entry: session.Entry): string
-    local widths, keys = entry.recordWidths, entry.recordKeys
+    local widths, keys, links = entry.recordWidths, entry.recordKeys, entry.recordLinks
+    assert(not p.childrenX or p.recordX, "unexpected first record children for " .. p.name)
+    assert(not p.childrenY or (p.recordY and not p.alias), "unexpected second record children for " .. p.name)
     if not widths then
         assert(
-            not keys and not entry.recordScalars and not p.recordX and not p.recordY,
+            not keys and not entry.recordScalars and not links and not p.recordX and not p.recordY,
             "unexpected record argument for " .. p.name
         )
         return ""
@@ -311,25 +330,43 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
             "incompatible record alias for " .. p.name
         )
     end
+    if links then
+        for position in pairs(links) do
+            assert(position >= 1 and position <= arity and widths[position])
+        end
+    end
     local parts: {string} = {"record"}
     for position = 1, arity do
         local width, key = widths[position], keys[position]
         local value = position == 1 and p.x or p.y
-        local items = p.recordX
+        local items, children = p.recordX, p.childrenX
         if position == 2 and not p.alias then
-            items = p.recordY
+            items, children = p.recordY, p.childrenY
         end
         if width then
-            assert(key and width > 0 and items and #items == width and value == 0, "wrong record width for " .. p.name)
+            assert(key and items and value == 0, "wrong record width for " .. p.name)
             local mask = assert(assert(entry.recordScalars)[position])
-            for i = 1, width do
-                assert(items[i] ~= nil, "missing record word for " .. p.name)
-                -- Probe inputs cannot manufacture a managed reference.
-                if mask & (1 << (i - 1)) == 0 then
-                    assert(items[i] == 0, "expected zero placeholder for opaque field in " .. p.name)
+            parts[#parts + 1] = binary.word(#key) .. key .. recordWords(p.name, items, width, mask)
+            local fields = links and links[position]
+            assert((fields ~= nil) == (children ~= nil), "wrong record children for " .. p.name)
+            if fields and children then
+                for field in pairs(children) do
+                    assert(fields[field], "unexpected record child for " .. p.name)
+                end
+                for field in pairs(fields) do
+                    assert(math.type(field) == "integer" and field >= 1 and field <= width)
+                    assert(mask & (1 << (field - 1)) == 0, "child overlaps scalar field")
+                end
+                -- Use the launcher's field order regardless of map insertion order.
+                for field = 1, width do
+                    local child = fields[field]
+                    if child then
+                        local data = assert(children[field], "missing record child for " .. p.name)
+                        parts[#parts + 1] = binary.word(field) .. recordWords(p.name, data, child.width, child.scalars)
+                    end
                 end
             end
-            parts[#parts + 1] = binary.word(#key) .. key .. argumentKey(items)
+            parts[#parts + 1] = binary.word(0)
         else
             assert(not key and not items, "unexpected record argument for " .. p.name)
             parts[#parts + 1] = binary.word(-1)

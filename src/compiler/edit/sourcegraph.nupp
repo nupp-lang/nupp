@@ -55,6 +55,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     local recordWidths, recordFields = d.recordWidths, d.recordFields
     local g: control.Graph = {
         slot = d.slot,
+        recordLinks = d.recordLinks,
         recordScalars = d.recordScalars,
         recordWidths = recordWidths,
         byteSpan = d.byteSpan,

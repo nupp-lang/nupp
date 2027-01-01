@@ -8,6 +8,7 @@ import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.task
+import compiler.edit.source
 import compiler.edit.valueset
 
 export const VALUES: integer = 256
@@ -40,6 +41,7 @@ export type Graph = {
     byteArrays: {[integer]: boolean}?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
+    recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordScalars: {[integer]: integer}?,
     optionalResult: boolean?,
     pairResult: boolean?,
@@ -173,6 +175,22 @@ end
 -- A use propagates backward on every predecessor until it meets its
 -- definition. With unique definitions and reachable blocks, a use that
 -- reaches entry unsatisfied witnesses a path bypassing its definition.
+-- Low five bits select one of at most 24 payload words. Zero in
+-- the upper bits means the original record, otherwise follow one
+-- nonoptional reference at the indicated one-based field index.
+export function checkField(g: Graph, arg: integer, path: integer): nil
+    assert(math.type(path) == "integer" and path >= 0)
+    local width = assert(assert(g.recordWidths)[arg])
+    local mask = assert(assert(g.recordScalars)[arg])
+    local parent, offset = path >> 5, path & 31
+    if parent ~= 0 then
+        local links = assert(assert(g.recordLinks)[arg])
+        local child = assert(links[parent], "not a record reference")
+        width, mask = child.width, child.scalars
+    end
+    assert(offset < width and mask & (1 << offset) ~= 0, "not an i64 field")
+end
+
 export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
     assert(b.framed and b.arity >= 1 and b.arity <= 4 and #g.parameters[1] == b.arity)
@@ -231,6 +249,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local scalars = g.recordScalars or {}
     for arg, mask in pairs(scalars) do
         assert(math.type(mask) == "integer" and mask >= 0 and mask >> assert(widths[arg]) == 0)
+    end
+    for arg, links in pairs(g.recordLinks or {}) do
+        local width = assert(widths[arg])
+        for index, child in pairs(links) do
+            assert(math.type(index) == "integer" and index >= 1 and index <= width)
+            assert(assert(scalars[arg]) & (1 << (index - 1)) == 0, "reference overlaps scalar")
+            assert(math.type(child.width) == "integer" and child.width > 0 and child.width <= flow.MAX_FIELDS)
+            assert(math.type(child.scalars) == "integer" and child.scalars > 0 and child.scalars >> child.width == 0)
+        end
     end
     for arg, width in pairs(widths) do
         assert(scalars[arg] ~= nil, "missing record field types")
@@ -418,10 +445,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 end
                 assert(produces or v == -1)
             elseif k == flow.GETFIELD or k == flow.SETFIELD then
-                local width = assert(widths[op.x + 1], "invalid record argument")
-                local offset = b.numbers[cursor]
-                assert(math.type(offset) == "integer" and offset >= 0 and offset < width)
-                assert(assert(scalars[op.x + 1]) & (1 << offset) ~= 0, "not an i64 field")
+                checkField(g, op.x + 1, b.numbers[cursor])
                 assert(b.types[op.x + 1] == ir.RECORD)
                 need = valueset.add(need, op.x)
                 if k == flow.SETFIELD then
@@ -622,7 +646,8 @@ local function interpret(
     arguments: {{integer}}?,
     helpers: {[string]: Graph}?,
     z: integer?,
-    w: integer?
+    w: integer?,
+    children: {[integer]: {[integer]: {integer}}}?
 ): (integer, integer, boolean, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
@@ -678,10 +703,23 @@ local function interpret(
             local op = b.operations[i]
             local k, v = op.kind, op.result + 1
             local owner = b.numbers[i]
-            if k == flow.GETFIELD then
-                values[v] = assert(arguments)[op.x + 1][owner + 1]
-            elseif k == flow.SETFIELD then
-                assert(arguments)[op.x + 1][owner + 1] = values[op.y + 1]
+            if k == flow.GETFIELD or k == flow.SETFIELD then
+                local arg = op.x + 1
+                local payload = assert(arguments)[arg]
+                local index, at = owner >> 5, (owner & 31) + 1
+                if index ~= 0 then
+                    local input = assert(arguments)
+                    local root = arg == 2 and input[1] == payload and 1 or arg
+                    local links = assert(assert(children)[root])
+                    payload = assert(links[index])
+                    local layout = assert(assert(g.recordLinks)[arg])
+                    assert(#payload == assert(layout[index]).width)
+                end
+                if k == flow.GETFIELD then
+                    values[v] = payload[at]
+                else
+                    payload[at] = values[op.y + 1]
+                end
             elseif k == flow.LIST then
                 arrays[owner] = {}
             elseif k == flow.ARGARRAY then
@@ -842,10 +880,11 @@ export function evaluate(
     arguments: {{integer}}?,
     helpers: {[string]: Graph}?,
     z: integer?,
-    w: integer?
+    w: integer?,
+    children: {[integer]: {[integer]: {integer}}}?
 ): (integer, integer)
     assert(not g.optionalResult and not g.pairResult)
-    local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w)
+    local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w, children)
     return value, site
 end
 

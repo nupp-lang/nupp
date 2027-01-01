@@ -186,11 +186,7 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
     return byte(rex(right, dst), op, 0xc0 | modrm(right, dst))
 end
 
-local function recordField(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
-    local read = ins.kind == flow.GETFIELD
-    local base = register(arm, step.left)
-    local value = register(arm, read and step.dst or step.right)
-    local field = assert(ins.field)
+local function recordWord(arm: boolean, read: boolean, base: integer, value: integer, field: integer): string
     if arm then
         return word((read and 0xf9400000 or 0xf9000000) | (base << 5) | armfields.scaled(field, value))
     end
@@ -207,6 +203,22 @@ local function recordField(arm: boolean, ins: machine.Instruction, step: allocat
     end
 
     return code
+end
+
+local function recordField(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
+    local read = ins.kind == flow.GETFIELD
+    local base = register(arm, step.left)
+    local value = register(arm, read and step.dst or step.right)
+    local field = assert(ins.field)
+    local parent = field >> 5
+    if parent == 0 then
+        return recordWord(arm, read, base, value, field)
+    end
+    -- Keep the borrowed parameter live. As with array descriptors,
+    -- x9/rcx is private to the encoder and never a value register.
+    local scratch = arm and 9 or 1
+
+    return recordWord(arm, true, base, scratch, parent - 1) .. recordWord(arm, read, scratch, value, field & 31)
 end
 
 local function borrowed(f: machine.Function, owner: integer): boolean

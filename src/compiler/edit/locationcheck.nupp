@@ -140,11 +140,9 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(register(p, s.left) and state[s.left] == ins.x, "wrong left operand")
             end
             if ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
-                local width = assert(assert(g.recordWidths)[ins.x + 1])
-                local field = assert(ins.field)
                 assert(ins.x >= 0 and ins.x < g.body.arity and g.body.types[ins.x + 1] == ir.RECORD)
-                assert(field >= 0 and field < width and ins.immediate == nil)
-                assert(assert(assert(g.recordScalars)[ins.x + 1]) & (1 << field) ~= 0, "opaque record word")
+                assert(ins.immediate == nil)
+                control.checkField(g, ins.x + 1, assert(ins.field))
                 if ins.kind == flow.GETFIELD then
                     assert(ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
                 else

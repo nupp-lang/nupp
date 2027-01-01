@@ -14,17 +14,22 @@ local function resolve(text: string, names: layouts.Scope, t: tokens.Token): lay
     return layout
 end
 
+const LINK_STRIDE: integer = 32
+
 local type RecordCursor = {
     layout: layouts.Payload,
     base: integer,
-    next: integer
+    next: integer,
+    parent: integer?,
+    link: source.RecordLink?
 }
 
 local function recordFields(
     layout: layouts.Layout,
     parameter: integer,
     name: string,
-    fields: {[string]: source.RecordField}
+    fields: {[string]: source.RecordField},
+    links: {[integer]: source.RecordLink}
 ): integer
     local mask: integer = 0
     local payloads = assert(layout.payloads)
@@ -43,14 +48,35 @@ local function recordFields(
         cursor.next += 1
         local offset = cursor.base + cursor.layout.offsets[i]
         local child = payloads[cursor.layout.types[i]]
+        local parent, link = cursor.parent, cursor.link
         if child and child.kind == "struct" and child.words > 0 then
             path[#path + 1] = member
-            stack[#stack + 1] = {layout = child, base = offset, next = 1}
+            stack[#stack + 1] = {layout = child, base = offset, next = 1, parent = parent, link = link}
         elseif cursor.layout.types[i] == "i64" then
             path[#path + 1] = member
-            fields[table.concat(path, ".")] = {parameter = parameter, offset = offset}
+            local address = parent and parent * LINK_STRIDE + offset or offset
+            fields[table.concat(path, ".")] = {parameter = parameter, offset = address}
             table.remove(path)
-            mask = mask | (1 << offset)
+            if parent and link then
+                link.scalars = link.scalars | (1 << offset)
+                links[parent] = link
+            else
+                mask = mask | (1 << offset)
+            end
+        elseif not parent and child and child.kind == "record" then
+            local target = child
+            if target.words > 0 and target.words <= flow.MAX_FIELDS then
+                path[#path + 1] = member
+                stack[
+                    #stack + 1
+                ] = {
+                    layout = target,
+                    base = 0,
+                    next = 1,
+                    parent = offset + 1,
+                    link = {width = target.words, scalars = 0}
+                }
+            end
         end
     end
 
@@ -74,6 +100,7 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
     local widths: {[integer]: integer} = {}
     local keys: {[integer]: string} = {}
     local scalars: {[integer]: integer} = {}
+    local links: {[integer]: {[integer]: source.RecordLink}} = {}
     local fields: {[string]: source.RecordField} = {}
     for i, param in ipairs(d.parameters) do
         local layout = bound[i]
@@ -89,10 +116,17 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             end
             widths[i], keys[i] = layout.words, layout.key
             d.inputs[#d.inputs + 1] = "record:" .. tostring(i) .. ":" .. layout.key
-            scalars[i] = recordFields(layout, i, param, fields)
+            local fieldsByParent: {[integer]: source.RecordLink} = {}
+            scalars[i] = recordFields(layout, i, param, fields, fieldsByParent)
+            if next(fieldsByParent) then
+                links[i] = fieldsByParent
+            end
         end
     end
     d.recordWidths, d.recordKeys, d.recordFields, d.recordScalars = widths, keys, fields, scalars
+    if next(links) then
+        d.recordLinks = links
+    end
     d.structured = true
 end
 
