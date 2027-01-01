@@ -2,6 +2,7 @@
 import bench.realmodules
 import compiler.edit.native
 import compiler.edit.source
+import compiler.edit.sourcetokens
 import compiler.edit.workspace
 
 const ROOT = "compiler.edit.lexeme"
@@ -16,7 +17,9 @@ local function parse(previous: source.Module?): (source.Module, number)
 end
 
 local function lexical(): nil
-    local prior = source.parseModule(original)
+    local words: {integer} = {}
+    local count = sourcetokens.scan(original, words)
+    local prior = source.parseScanned(original, words, 0, count)
     local clean: {number}, partial: {number} = {}, {}
     local rows: integer, reused: integer, unchanged: integer = 0, 0, 0
     for i = 1, 9 do

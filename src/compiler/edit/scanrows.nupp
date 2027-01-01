@@ -1,0 +1,40 @@
+-- Cursor ordinals are one-based. Word offsets and byte ranges start
+-- at zero. A completed stream always ends at one implicit EOF row.
+import compiler.edit.tokenrows
+
+export function locate(words: {integer}, prefix: integer, count: integer, ordinal: integer): (integer, integer)
+    assert(prefix >= 0 and count >= 0 and ordinal > 0)
+    local trailer = prefix + count * 4
+    assert(trailer <= #words)
+    if ordinal > count then
+        return tokenrows.EOF, trailer
+    end
+    local base = prefix + (ordinal - 1) * 4
+    local kind = words[base + 1]
+    assert(kind >= tokenrows.WORD and kind < tokenrows.EOF)
+
+    return kind, base
+end
+
+-- The source limits protect slice construction. Caller handles EOF.
+export function range(words: {integer}, base: integer, size: integer): (integer, integer)
+    local startAt = base + 1
+    local endAt = base + 2
+    local first = words[startAt + 1]
+    local stop = words[endAt + 1]
+    assert(first >= 0 and first < stop and stop <= size)
+
+    return first, stop
+end
+
+-- Return the first packed word and decoded byte count. Empty values
+-- can point one word past the end. They never read a payload word.
+export function literal(words: {integer}, trailer: integer, ref: integer): (integer, integer)
+    assert(trailer >= 0 and ref > 0 and ref <= #words - trailer)
+    local first = trailer + ref
+    local sizeAt = first - 1
+    local length = words[sizeAt + 1]
+    assert(length >= 0 and ((length + 7) >> 3) <= #words - first)
+
+    return first, length
+end

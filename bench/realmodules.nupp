@@ -713,6 +713,7 @@ export function read(path: string): string
         return buffers(text, true, "fields")
     elseif path == "bench.probe"
         or path == "compiler.edit.names"
+        or path == "compiler.edit.scanrows"
         or path == "compiler.edit.literalpool"
         or path == "compiler.edit.textmap"
         or path == "compiler.edit.wordmap"
