@@ -3,6 +3,7 @@
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.seedpad
+import compiler.edit.arrayabi
 import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -16,6 +17,7 @@ import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.branchcases
 import tests.compiler.ir.registercases
+import tests.compiler.ir.releasecases
 
 const ROOT = "compiler.edit.branches"
 const ENTRY = "driver.transfer"
@@ -37,9 +39,55 @@ local function result(name: string, distance: integer, field: integer, size: int
     }
 end
 
-local function report(bytes_: string): string
+local function report(bytes_: string, frees: integer?): string
     local first = assert(bytes_:byte(1))
-    return arrayprobes.record(#bytes_, task.DONE, 0, 1) .. packedfields.wide(first) .. seedpad.pad(bytes_, 8)
+    return arrayprobes.record(
+        #bytes_,
+        task.DONE,
+        0,
+        frees or 1
+    ) .. packedfields.wide(first) .. seedpad.pad(bytes_, (#bytes_ + 7) // 8 * 8)
+end
+
+local function releases(path: string, target: native.Target): nil
+    local files = realmodules.capture(releasecases.ROOT)
+    files.driver = [[import compiler.edit.releasebytes
+export function fill(n: i64): bytes
+    local output: Array<u8> = {}
+    while #output < n do
+        output:push(u8(7))
+    end
+    return bytes(output)
+end]]
+    local work = workspace.open("driver", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    for i, case in ipairs(releasecases.cases()) do
+        local probe = result(case.name, case.count, 0, #case.bytes_)
+        probe.countFrees = case.count == 1
+        local exe = link.update(path .. "_release_" .. tostring(i), revision, {probe}, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, report(case.bytes_, case.count))
+        if case.target == target then
+            -- The stub just executed to release its own returned bytes.
+            -- Only the linker-patched call field can differ.
+            local offset = exe.start + arrayabi.FREE
+            local linked = exe.contents:sub(offset + 1, offset + #case.bytes_)
+            local emitted = link.read(exe.path .. ".out"):sub(49, 48 + #case.bytes_)
+            local field = case.relocation
+            assert(linked:sub(1, field) == emitted:sub(1, field))
+            assert(linked:sub(field + 5) == emitted:sub(field + 5) and linked ~= emitted)
+        end
+    end
+    -- A partial last word makes the x64 copy longer than a short branch.
+    for width = 63, 64 do
+        local exact = result("driver.fill", width, 0, width)
+        local mismatch = result("driver.fill", width - 1, 0, width)
+        local exe = link.update(path .. "_capture_" .. tostring(width), revision, {exact, mismatch}, nil)
+        link.verify(exe)
+        local skipped = arrayprobes.record(width - 1, task.DONE, 0, 1) .. packedfields.wide(7) .. string.rep("\0", 64)
+        arrayprobes.launch(exe.path, report(string.rep("\7", width)) .. skipped)
+    end
+    workspace.close(work)
 end
 
 local function boundaries(path: string, r: session.Revision, files: modules.Sources): nil
@@ -118,6 +166,7 @@ end
 
 local function build(target: native.Target): nil
     local path = ".nupp/selfhost_" .. target
+    releases(path, target)
     local files = realmodules.capture(branchcases.ROOT)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"
     for module, text in pairs(realmodules.capture(registercases.ROOT)) do
