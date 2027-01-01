@@ -1,6 +1,23 @@
 @!internal
 
 import nupp.internal.loading
+
+const _LOADEDNAMESPACES_REQUIRES = "@requires-dynamically nupp.runtime.provider.corenamespace"
+local type LoadedNamespaces = {get: function(): any}
+
+-- `nupp.runtime.provider.corenamespace`, loaded when first wanted.
+local function loadedNamespaces(): LoadedNamespaces
+    return loading.image("nupp.runtime.provider.corenamespace") as LoadedNamespaces
+end
+
+const _LOADEDREFLECT_REQUIRES = "@requires-dynamically nupp.compiler.runtime.reflect"
+local type LoadedReflect = {install: function(namespace: any): any}
+
+-- `nupp.compiler.runtime.reflect`, loaded when first wanted.
+local function loadedReflect(): LoadedReflect
+    return loading.image("nupp.compiler.runtime.reflect") as LoadedReflect
+end
+
 local metatable = require("nupp.internal.metatable")
 const storage = require("nupp.runtime.storagecalls")
 
@@ -30,7 +47,7 @@ export function namespace(): any
         return loading.image("_G")
     end)
     if not found or type(globals) ~= "table" then
-        return require("nupp.runtime.provider.corenamespace").get()
+        return loadedNamespaces().get()
     end
 
     return globalNamespace(globals)
@@ -309,7 +326,7 @@ export function attach(owner: any, spec: any, space: function(): any): nil
                 local found = space()
                 require("nupp.compiler.runtime.typewitness").install(found)
                 if found.__reflect.get == nil then
-                    require("nupp.compiler.runtime.reflect").install(found)
+                    loadedReflect().install(found)
                 end
 
                 return found.__reflect.get(declared[1])
