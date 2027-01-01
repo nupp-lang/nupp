@@ -207,7 +207,8 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
         else
             local condition, flip = test(text, d, b, s)
             local edge = #b.edges
-            b.edges[edge + 1], b.edges[edge + 2] = (flip and s.no or s.yes) - 1, (flip and s.yes or s.no) - 1
+            local yes, no = d.edges.yes[index], d.edges.no[index]
+            b.edges[edge + 1], b.edges[edge + 2] = (flip and no or yes) - 1, (flip and yes or no) - 1
             emit(b, BRANCH, condition, edge, s.left)
         end
         b.blocks[index] = {first = first, count = #b.operations - first}

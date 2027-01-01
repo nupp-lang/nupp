@@ -101,10 +101,7 @@ export type Statement = {
     second: Token?,
     left: Token,
     op: string,
-    operatorAt: integer?,
     right: Token,
-    yes: integer,
-    no: integer,
     arguments: {Token}
 }
 export type Cursor = {

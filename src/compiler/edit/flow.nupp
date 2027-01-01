@@ -338,7 +338,7 @@ export function lower(d: source.Declaration): rows.Body
     local value = evaluate({
         left = last.left,
         right = last.right,
-        operatorAt = last.operatorAt,
+        operatorAt = d.edges.operators[1] > 0 and d.edges.operators[1] or nil,
         op = last.op == "return" and "" or last.op
     })
     for i = #owners, 1, -1 do

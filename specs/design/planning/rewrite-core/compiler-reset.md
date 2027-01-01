@@ -734,7 +734,10 @@ now unpacks that pair and appends the bytes to a
   [Function rows](incremental-compiler.md#reusing-function-bodies)
   now track token intervals and signature boundaries. Edits can share
   unchanged syntax and bindings without retaining the old source.
-  Move statement nodes and the remaining declaration data to columns.
+  Final statements now keep branch edges and operator positions in
+  [columns](../../../../src/compiler/edit/statementrows.nupp) shared by
+  both lowering paths. Move the remaining operands, structured actions
+  and declaration data to columns.
   The parser now builds an [index operand](../../../../src/compiler/edit/tokenvalue.nupp)
   with text and a byte position. Its [native constructor](unified-backend.md#returning-text-in-a-record)
   copies the text and returns one owned allocation. A caller can lend
