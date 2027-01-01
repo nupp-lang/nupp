@@ -90,6 +90,28 @@ close. Test a retained diagnostic, a syntax tree and one token separately.
 For the limits on lifetime grouping see
 [revision storage](placement-and-collector.md#regions).
 
+When only exported integer or string constants change, the
+[module binder](../../../../src/compiler/edit/modules.nupp) checks
+the changed names against each unchanged importer's token dictionary.
+A missing word rules out a read. A hit can be an unrelated local name,
+so the binder still checks that module. A type-only import exposes
+none of the values. The changed names belong to this traversal and
+never enter a cached unit.
+
+A synthetic project changed one integer constant from 1 to 2. Only
+the first importer read it. The table gives medians of eight edits
+from the same initial units on the M5 Pro MacBook Pro. Each run
+measured parsing and binding with one worker on the bootstrap host.
+The baseline used `929489a4d` and the change used base `29a90f644`.
+The runs used separate processes. The one-importer case had no
+unnecessary binding to remove.
+
+| Importers | Modules rebound before | After | Before (ms) | After (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2 | 2 | 0.087 | 0.114 |
+| 32 | 33 | 2 | 0.531 | 0.231 |
+| 128 | 129 | 2 | 2.292 | 0.712 |
+
 ### Interfaces from syntax
 
 Exports carry explicit types, so a module's signatures come from its syntax
