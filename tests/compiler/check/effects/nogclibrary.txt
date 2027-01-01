@@ -33,6 +33,7 @@ compiler.edit.fieldwriter words grows 1
 compiler.edit.flow wordProducer
 compiler.edit.graphinputs checkRecordCall
 compiler.edit.infix binaryOperator
+compiler.edit.infix guardJoin
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
 compiler.edit.keywords reserved
@@ -81,6 +82,7 @@ compiler.edit.source recordArrayField
 compiler.edit.source wordWrapper
 compiler.edit.task compute
 compiler.edit.task readWeak
+compiler.edit.tokens accept grows 1
 compiler.edit.typesyntax builtin
 compiler.edit.utf8encode pack
 compiler.edit.utf8scan invalidOffset
@@ -90,6 +92,8 @@ compiler.edit.valueset isEmpty
 compiler.edit.wordmap entry
 compiler.edit.wordmap find
 compiler.edit.wordmap put grows 1
+compiler.edit.wordspan headEnd
+compiler.edit.wordspan rootStart
 compiler.edit.workbudget consume grows 1
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm

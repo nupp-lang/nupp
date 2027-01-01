@@ -87,11 +87,16 @@ export function boundaries(): nil
     checkPair("é --[[", 2, nil, 3)
     checkPair("é >>", 2, 3, 5)
 
-    local cursor: tokens.Cursor = {source = " \"é\"_end", next = 1, token = {text = "", at = 1}}
+    local cursor = tokens.cursor(" \"é\"_end")
     assert(tokens.advance(cursor).text == "")
     assert(cursor.token.text == "\"é\"" and cursor.token.literal == "é" and cursor.token.at == 2)
     assert(tokens.advance(cursor).literal == "é")
-    assert(cursor.token.text == "_end" and cursor.token.at == 6 and cursor.next == 10)
+    assert(
+        cursor.token.text == "_end"
+        and cursor.token.at == 6
+        and cursor.ordinal == 2
+        and cursor.token.at + #cursor.token.text == 10
+    )
 
     local ok, reason = pcall(source.parse, "\n  --[[unclosed")
     assert(not ok and tostring(reason):find("2:3: unterminated block comment", 1, true))

@@ -1,7 +1,13 @@
 -- Construct typed control graphs and place shared constants at entry.
+import compiler.edit.budgetfactory
+import compiler.edit.cons
+import compiler.edit.indexfactory
+import compiler.edit.lexicalscope
 import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
+import compiler.edit.infix
+import compiler.edit.statements
 import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.tokens
@@ -42,6 +48,7 @@ export function start(d: source.Declaration): (control.Graph, integer)
         recordKeys = d.recordKeys,
         digest = d.digest,
         byteSpan = d.byteSpan,
+        textSlice = d.textSlice,
         byteMask = d.byteMask,
         boolMask = d.boolMask,
         boolResult = d.boolResult,
@@ -78,6 +85,53 @@ export function open(g: control.Graph, text: string, at: integer, params: {integ
     end
     b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
     g.parameters[#b.blocks] = params
+end
+
+-- Unresolved exits form a chain through their own edge slots. Patching
+-- the chain installs a real block index at every predecessor.
+export function target(b: rows.Body, head: integer): nil
+    local edge = head
+    while edge > 0 do
+        local pending = b.edges[edge]
+        b.edges[edge] = #b.blocks
+        edge = pending
+    end
+end
+
+-- An and-group fails at its first false term. Only a complete
+-- group can succeed, and a failed group starts the next or-arm.
+export function guard(
+    g: control.Graph,
+    text: string,
+    at: integer,
+    s: lexicalscope.Scope,
+    region: statements.Region,
+    action: statements.Action,
+    branch: function(lexicalscope.Scope, infix.Expression, statements.Action?): (integer, integer)
+): (integer, integer)
+    local b = g.body
+    local yes, no = branch(s, region.test, action)
+    local tail = region.tail
+    if tail then
+        local done: integer = -1
+        for _, term in ipairs(tail) do
+            if term.join == "and" then
+                b.edges[yes] = #b.blocks
+                open(g, text, at, {})
+                local prior = no
+                yes, no = branch(s, term.test, nil)
+                b.edges[no] = prior
+            else
+                b.edges[yes], done = done, yes
+                target(b, no)
+                open(g, text, at, {})
+                yes, no = branch(s, term.test, nil)
+            end
+        end
+        b.edges[yes] = done
+    end
+
+    return yes, no
 end
 
 export function emit(
@@ -154,4 +208,41 @@ export function publishRecord(g: control.Graph, text: string, pending: integer, 
     b.numbers[#b.operations] = 1
     emit(b, text, pending, ir.RETURN, length, 0, assert(g.recordResult), at)
     b.numbers[#b.operations] = assert(g.recordSize)
+end
+
+-- Equal incoming pairs share one block parameter, even when different
+-- source locals name that pair. Exhaustion keeps the remaining pairs separate.
+export function join(
+    g: control.Graph,
+    text: string,
+    at: integer,
+    s: lexicalscope.Scope,
+    left: lexicalscope.Scope,
+    right: lexicalscope.Scope,
+    a: integer,
+    z: integer
+): nil
+    local b = g.body
+    b.edges[a], b.edges[z] = #b.blocks, #b.blocks
+    local params: {integer} = {}
+    local index = indexfactory.new(budgetfactory.new(1024), false)
+    for _, key in ipairs(s.order) do
+        local x, y = assert(left.values[key]), assert(right.values[key])
+        if x == y then
+            s.values[key] = x
+        else
+            local id: integer? = nil
+            if index.budget.left >= 0 then
+                id = cons.intern(index, 0, x, y, #b.types)
+            end
+            if id == nil or id == #b.types then
+                local j = #params + 1
+                local fresh = value(b, text, at, ir.I64)
+                params[j], id = fresh, fresh
+                g.arguments[a][j], g.arguments[z][j] = x, y
+            end
+            s.values[key] = id
+        end
+    end
+    open(g, text, at, params)
 end

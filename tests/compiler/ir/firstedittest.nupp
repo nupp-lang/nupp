@@ -7,11 +7,14 @@ import compiler.edit.nameguards
 import compiler.edit.nametext
 import tests.compiler.ir.guardcases
 import tests.compiler.ir.scannercases
+import tests.compiler.ir.slicecases
 import tests.compiler.ir.lexemes
+import tests.compiler.ir.arenacases
 import tests.compiler.ir.commandcases
 import tests.compiler.ir.locationcases
 import tests.compiler.ir.fieldio
 import tests.compiler.ir.packedcases
+import tests.compiler.ir.immediatecases
 import tests.compiler.ir.mixedrecords
 import tests.compiler.ir.recordlinks
 import tests.compiler.ir.recordflags
@@ -55,6 +58,8 @@ import tests.compiler.ir.spanbinding
 import tests.compiler.ir.fieldcases
 import tests.compiler.ir.bitops
 import tests.compiler.ir.infixcases
+import tests.compiler.ir.postordercases
+import tests.compiler.ir.logicalguards
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.sourceloops
 import tests.compiler.ir.unpackcases
@@ -1228,6 +1233,8 @@ M.layoutDiagnostics = layoutcases.diagnostics
 M.registerPairs = fieldcases.registerPairs
 M.scalarBits = bitops.scalarValues
 M.infixPrecedence = infixcases.precedence
+M.postorderExpressions = postordercases.adoption
+M.logicalGuards = logicalguards.adoption
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
 M.valueWords = bitops.valueWords
@@ -1277,14 +1284,17 @@ M.wordGuards = wordguards.adoption
 M.setSharing = setsharing.adoption
 M.fieldInputOutput = fieldio.adoption
 M.packedFields = packedcases.adoption
+M.nativeImmediates = immediatecases.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
 M.wideCalls = widecalls.adoption
 M.wideSpills = widespills.spills
 M.keywordDecisions = keywordcases.adoption
 M.lexemeBoundaries = lexemes.boundaries
+M.revisionTokenArenas = arenacases.adoption
 M.typedScanners = scannercases.adoption
 M.spanGuards = guardcases.adoption
+M.textSlices = slicecases.adoption
 
 function M.identifierComponents(): nil
     for _, bad in ipairs({"", "4t", ".", "é", "#", "#1", "\0", " "}) do

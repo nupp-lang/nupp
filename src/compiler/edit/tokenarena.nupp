@@ -1,0 +1,99 @@
+-- One revision owns the source, token columns and interned names.
+-- The columns are append-only. Lookahead can discover a lexical error,
+-- but only the caller decides whether to report it.
+import compiler.edit.lexeme
+import compiler.edit.names
+import compiler.edit.textliteral
+
+const WORD = 1
+const NUMBER = 2
+const PUNCTUATION = 3
+const QUOTED = 4
+const EOF = 5
+const COMMENT_ERROR = 6
+const STRING_ERROR = 7
+
+export type Arena = {
+    text: string,
+    kinds: {integer},
+    starts: {integer},
+    stops: {integer},
+    nameIds: {integer},
+    literals: {[integer]: string},
+    pool: names.Pool
+}
+
+export function new(text: string): Arena
+    return {text = text, kinds = {}, starts = {}, stops = {}, nameIds = {}, literals = {}, pool = names.new()}
+end
+
+-- Ends are exclusive. Invalid rows use an empty range at the fault
+-- position so both returned cursor positions preserve the diagnostic.
+local function scan(text: string, at: integer): (integer, integer, integer, string?)
+    local start, stop = lexeme.nextBounds(text, at)
+    if start == nil then
+        return COMMENT_ERROR, stop, stop, nil
+    end
+    if start == #text then
+        return EOF, start, stop, nil
+    end
+    local lead = assert(text:byte(start + 1))
+    if lead == 34 then
+        local value, cursor = textliteral.scan(text, start)
+        if value == nil then
+            return STRING_ERROR, cursor, cursor, nil
+        end
+
+        return QUOTED, start, cursor, value
+    end
+    local kind = lexeme.wordClass(lead)
+    if kind == 1 then
+        return WORD, start, stop, nil
+    elseif kind == 2 then
+        return NUMBER, start, stop, nil
+    end
+
+    return PUNCTUATION, start, stop, nil
+end
+
+local function append(a: Arena, ordinal: integer, at: integer): nil
+    local kind, start, stop, literal = scan(a.text, at)
+    local name: integer = 0
+    if kind == WORD then
+        name = names.intern(a.pool, a.text:sub(start + 1, stop))
+    end
+    a.kinds[ordinal], a.starts[ordinal], a.stops[ordinal], a.nameIds[ordinal] = kind, start, stop, name
+    if literal ~= nil then
+        a.literals[ordinal] = literal
+    end
+end
+
+-- Ordinal 1 is the first real token, with no row for the cursor's
+-- initial placeholder. Reads past EOF or a lexical error repeat that row.
+export function read(a: Arena, ordinal: integer): (string, integer, string?, integer, string?)
+    assert(ordinal >= 1)
+    local count: integer = #a.kinds
+    while count < ordinal do
+        if count > 0 and a.kinds[count] >= EOF then
+            ordinal = count
+            break
+        end
+        local at = count == 0 and 0 or a.stops[count]
+        count += 1
+        append(a, count, at)
+    end
+
+    local kind, start, stop, name = a.kinds[ordinal], a.starts[ordinal], a.stops[ordinal], a.nameIds[ordinal]
+    local first, nextAt = start + 1, stop + 1
+    if kind == COMMENT_ERROR then
+        return "", first, nil, nextAt, "unterminated block comment"
+    elseif kind == STRING_ERROR then
+        return "", first, nil, nextAt, "invalid string literal"
+    elseif kind == EOF then
+        return "", first, nil, nextAt, nil
+    elseif name ~= 0 then
+        return a.pool.values[name], first, nil, nextAt, nil
+    end
+
+    return a.text:sub(first, stop), first, a.literals[ordinal], nextAt, nil
+end

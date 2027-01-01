@@ -1,0 +1,147 @@
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+import tests.compiler.ir.boundscheck
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function graph(d: source.Declaration): control.Graph
+    local g = sourcegraph.lower(d)
+    control.verify(g, {})
+    return g
+end
+
+local function precedence(): nil
+    local text = [[export function choose(a: boolean, b: i64, c: boolean): i64
+    local result = 0
+    if a or b > 0 and c then
+        if a and c then
+            result = 2
+        else
+            result = 1
+        end
+    elseif c or b > 0 then
+        result = 3
+    end
+    return result
+end]]
+    local g = graph(source.parse(text)[1])
+    for i, expected in ipairs({0, 3, 3, 1, 1, 2, 1, 2}) do
+        local bits = i - 1
+        local a, b, c = bits >> 2, (bits >> 1) & 1, bits & 1
+        local value, site = evaluator.evaluate(g, a, b, unexpected, nil, nil, c)
+        assert(site == 0 and value == expected, ("%d %d %d"):format(a, b, c))
+    end
+end
+
+local function faults(): nil
+    local text = [[export function read(xs: Array<i64>, n: i64): i64
+    if n == 0 or n > 0 and xs[0] + 1 > n * 2 then
+        return 1
+    end
+    return 0
+end]]
+    local g = graph(source.parse(text)[1])
+
+    local function check(xs: {integer}, n: integer, expected: integer, fault: string?): nil
+        local value, site = evaluator.evaluate(g, 0, n, unexpected, {xs})
+        assert(site == (fault and assert(text:find(fault, 1, true)) or 0) and value == expected)
+    end
+
+    check({}, 0, 1)
+    check({}, -1, 0)
+    check({}, 1, 0, "[0]")
+    check({math.maxinteger}, 1, 0, "+")
+    check({0}, math.maxinteger, 0, "*")
+    check({2}, 1, 1)
+    check({1}, 1, 0)
+end
+
+local function loop(): nil
+    local text = [[import model
+export function sum(xs: Array<i64>): i64
+    local i = 0
+    local total = 0
+    while i < #xs and xs[i] > model.MIN do
+        total += xs[i]
+        i += 1
+    end
+    return total
+end]]
+    local work = workspace.open("app", "arm64", 1)
+
+    local function check(expected: integer): nil
+        local g = graph(assert(work.units.app).declarations[1])
+        local value, site = evaluator.evaluate(g, 0, 0, unexpected, {{5, 2, 8}})
+        assert(site == 0 and value == expected)
+    end
+
+    assert(workspace.refresh(work, {app = text, model = "export const MIN: i64 = 2"}))
+    check(5)
+    assert(workspace.edit(work, "model", "export const MIN: i64 = 1"))
+    check(15)
+    workspace.close(work)
+end
+
+local function guardedLoad(): nil
+    local text = [[@noraise
+export function positive(xs: Array<i64>, i: i64): i64
+    if i >= 0 and i < #xs and xs[i] > 0 then
+        return 1
+    end
+    return 0
+end]]
+    local cache = store.new()
+    local revision = session.compile(text, "arm64", cache, nil, true)
+    assert(assert(revision.effects.positive) & session.FAILS == 0)
+    local facts = assert(revision.proofs.positive)
+    assert(next(facts.removed) ~= nil)
+    boundscheck.check(graph(source.parse(text)[1]), facts)
+    local unsafe = text:gsub("i < #xs and", "i < #xs or")
+    local ok, message = pcall(session.compile, unsafe, "arm64", cache, revision, true)
+    assert(not ok and tostring(message):find("noraise", 1, true), tostring(message))
+end
+
+local function limits(): nil
+    local head = "export function f(x: i64): i64 if "
+    local tail = " then return 1 end return 0 end"
+    local full = head .. "x == 0" .. string.rep(" or x == 1", 31)
+    assert(source.parse(full .. tail))
+    assert(not pcall(source.parse, full .. " or x == 2" .. tail))
+    local d = source.parse(head .. "x == x or missing > 0" .. tail)[1]
+    local ok, reason = pcall(sourcegraph.lower, d)
+    assert(not ok and tostring(reason):find("unknown integer missing", 1, true), tostring(reason))
+
+    local alternate = head .. "x == 1 then return 1 elseif x == 2 or x == 3 then return 2 else return 0 end end"
+    local g = graph(source.parse(alternate)[1])
+    for i = 0, 4 do
+        local value, site = evaluator.evaluate(g, i, 0, unexpected)
+        assert(site == 0 and value == (i == 1 and 1 or (i == 2 or i == 3) and 2 or 0))
+    end
+
+    local predicate = "export function f(xs: Array<i64>, x: i64): i64 if "
+    local decoder = "export function f(xs: Span<u8>, i: i64): i64? local x = read(xs, i) if "
+    assert(source.parse(predicate .. "has(xs, x)" .. tail))
+    assert(source.parse(decoder .. "x == nil then return nil end return x end"))
+    for _, bad in ipairs({
+        predicate .. "has(xs, x) and x > 0" .. tail,
+        predicate .. "x > 0 and has(xs, x)" .. tail,
+        decoder .. "x == nil or i < 0 then return nil end return x end"
+    }) do
+        assert(not pcall(source.parse, bad), bad)
+    end
+end
+
+export function adoption(): nil
+    precedence()
+    faults()
+    loop()
+    guardedLoad()
+    limits()
+end

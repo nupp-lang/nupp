@@ -540,7 +540,7 @@ export function encode(
                 put(stack(arm, slot + arrayabi.DATA, arm and 0 or 7, true))
             end
             return
-        elseif ins.kind == flow.VIEW then
+        elseif ins.kind == flow.VIEW and ins.x < 0 then
             local growing = f.graph.growing
             put(arraycode.view(arm, slot, fromArgument, growing ~= nil and growing[ins.owner] == true))
             return

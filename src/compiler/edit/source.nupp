@@ -1,12 +1,14 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.nametext
+import compiler.edit.textslice
 import compiler.edit.bitwise
 import compiler.edit.consteval
 import compiler.edit.infix
 import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.statements
+import compiler.edit.tokenarena
 import compiler.edit.tokens
 import compiler.edit.typesyntax
 import compiler.edit.predicates
@@ -61,6 +63,7 @@ export type Declaration = {
     wordMapMask: integer?,
     pairResult: boolean?,
     textInput: boolean?,
+    textSlice: boolean?,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
     resultType: tokens.Token?,
@@ -102,6 +105,8 @@ export type Constant = {
     value: tokens.Token
 }
 export type Module = {
+    expressions: tokens.Syntax,
+    arena: tokenarena.Arena,
     layouts: {typesyntax.Layout},
     imports: {tokens.Import},
     constants: {Constant},
@@ -184,8 +189,10 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
     local function scalar(t: tokens.Token): nil
         local parts = t.infix
         if parts then
-            for _, part in ipairs(parts) do
-                scalar(tokens.fromTerm(part))
+            for i = parts.first, parts.last do
+                if parts.syntax.nodes.children[i] == 0 then
+                    scalar(tokens.term(parts, i))
+                end
             end
         end
         if t.index or nametext.prefix(t.text) == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
@@ -214,7 +221,7 @@ end
 -- The bootstrap inventory still needs the dependencies of modules
 -- whose declarations the replacement cannot yet parse.
 export function dependencies(text: string): {tokens.Import}
-    return tokens.readImports({source = text, next = 1, token = {text = "", at = 1}}, {})
+    return tokens.readImports(tokens.cursor(text), {})
 end
 
 export function recordArrayField(d: Declaration, t: tokens.Token): RecordField?
@@ -269,7 +276,7 @@ export function markAliasResult(d: Declaration): nil
 end
 
 export function parseModule(text: string): Module
-    local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
+    local c: Cursor = tokens.cursor(text)
     local known: {[string]: boolean} = {}
     local layouts: Layouts = {}
     local ordered: {typesyntax.Layout} = {}
@@ -427,6 +434,9 @@ export function parseModule(text: string): Module
                 expect(c, ">")
                 byteSpan = param.text
             elseif take(c, "string") then
+                if #params ~= 1 then
+                    reject(text, param.at, "expected a single string parameter first")
+                end
                 textInput = param.text
             elseif take(c, "boolean") then
                 boolMask = boolMask | (1 << (#params - 1))
@@ -507,6 +517,15 @@ export function parseModule(text: string): Module
             end
             arrayMask = arrayMask | 1
         end
+        local slice = textInput and textResult and textslice.starts(c)
+        if slice then
+            if suspended or generic or parameterTypes or boolMask ~= 0 or arrayMask ~= 0 or #params > 3 then
+                reject(text, fn.at, "expected a string and up to two i64 parameters")
+            end
+            c.textSlice = true
+            byteSpan, arrayMask = textInput, 1
+            textInput, textResult = nil, false
+        end
         if textInput and #params ~= 1 or textResult and not textInput then
             reject(text, fn.at, "expected a single string parameter and an i64, boolean or string result")
         end
@@ -547,9 +566,10 @@ export function parseModule(text: string): Module
         end
         local arrayPredicateLiteral: tokens.Token? = nil
         local digest = false
+        local complete = false
         if booleanResult and not arrayPredicate then
             if namedPredicate and c.token.text == "return" then
-                local look: Cursor = {source = c.source, next = c.next, token = c.token}
+                local look = tokens.lookahead(c)
                 advance(look)
                 if look.token.text == "true" or look.token.text == "false" then
                     local literal = predicates.literal(look)
@@ -565,9 +585,12 @@ export function parseModule(text: string): Module
             end
         else
             if not textInput then
-                structured = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
+                structured, complete = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
             end
-            if not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end" then
+            if slice then
+                body[1] = textslice.result(c, params[1])
+                c.textSlice = nil
+            elseif not complete and (not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end") then
                 local hash = byteSpan
                     and #params == 1
                     and arrayResult == "bytes"
@@ -583,7 +606,7 @@ export function parseModule(text: string): Module
                 end
             end
         end
-        c.byteSpan, c.pairResult, c.booleans = nil, nil, nil
+        c.byteSpan, c.pairResult, c.booleans, c.textSlice = nil, nil, nil, nil
         local maps = borrowedMap ~= nil
         if c.localMaps and not maps then
             for _, action in ipairs(actions) do
@@ -636,8 +659,8 @@ export function parseModule(text: string): Module
                 if bytesPair or #params ~= 2 or arrayMask ~= 1 or parameterTypes then
                     reject(text, fn.at, "expected (Span<u8>, i64) for a bytes result from span input")
                 end
-            elseif #params ~= 1 then
-                reject(text, fn.at, "expected one i64 or array parameter for a bytes result")
+            elseif #params ~= 1 and (#params ~= 2 or bytesPair or arrayMask ~= 0) then
+                reject(text, fn.at, "expected one or two i64 parameters or one array for a bytes result")
             end
         end
         if bytesPair then
@@ -682,7 +705,7 @@ export function parseModule(text: string): Module
                 end
             end
         end
-        if #actions > 0 and #body ~= 1 and not ((optionalBytes or wordBody) and #body == 0) then
+        if #actions > 0 and #body ~= 1 and not ((complete or optionalBytes or wordBody) and #body == 0) then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
         local last = c.token.at + 2
@@ -698,7 +721,8 @@ export function parseModule(text: string): Module
             textResult = textResult or nil,
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
-            arrayResult = arrayResult,
+            arrayResult = slice and "bytes" or arrayResult,
+            textSlice = slice or nil,
             digest = digest or nil,
             localMaps = maps or nil,
             wordMapMask = borrowedMap and 1 or nil,
@@ -733,7 +757,14 @@ export function parseModule(text: string): Module
         end
     end
 
-    return {imports = imports, constants = constants, functions = result, layouts = ordered}
+    return {
+        arena = c.arena,
+        expressions = c.syntax,
+        imports = imports,
+        constants = constants,
+        functions = result,
+        layouts = ordered
+    }
 end
 
 export function parse(text: string): {Declaration}

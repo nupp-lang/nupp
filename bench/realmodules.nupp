@@ -553,6 +553,35 @@ local function buffers(text: string, packed: boolean, wordArray: string?, binary
     return table.concat(parts)
 end
 
+-- The seed's string slices use inclusive one-based byte endpoints.
+-- Convert only returned slices, leaving the validated string ABI intact.
+local function textRanges(text: string): string
+    local items = tokens(text)
+    local result: {string} = {}
+    local copied: integer = 1
+    for i, item in ipairs(items) do
+        if item.text == "sub" and tokenText(items, i - 1) == ":" then
+            assert(tokenText(items, i - 3) == "return" and identifier(tokenText(items, i - 2)))
+            assert(tokenText(items, i + 1) == "(")
+            local first = tokenText(items, i + 2)
+            local comma: integer = i + 3
+            if first == "1" then
+                first = "0"
+            else
+                assert(identifier(first) and tokenText(items, comma) == "+" and tokenText(items, comma + 1) == "1")
+                comma += 2
+            end
+            local last = tokenText(items, comma + 1)
+            assert(tokenText(items, comma) == "," and identifier(last) and tokenText(items, comma + 2) == ")")
+            result[#result + 1] = text:sub(copied, items[i + 1].last) .. first .. ", " .. last .. " - 1"
+            copied = items[comma + 1].last + 1
+        end
+    end
+    result[#result + 1] = text:sub(copied)
+
+    return migrate(table.concat(result))
+end
+
 export function read(path: string): string
     assert(path == "bench.probe" or path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
@@ -571,6 +600,7 @@ export function read(path: string): string
         return buffers(result, true, nil)
     elseif path == "compiler.edit.storage"
         or path == "compiler.edit.packedfields"
+        or path == "compiler.edit.immediates"
         or path == "compiler.edit.padding"
     then
         -- Strip only the frozen seed binding. The constructor and its
@@ -579,7 +609,8 @@ export function read(path: string): string
         assert(count == 1)
         local result, signatures = unbound:gsub("%): string", "): bytes")
         local packedFields = path == "compiler.edit.packedfields"
-        assert(signatures == (packedFields and 3 or 1))
+        local expected = packedFields and 3 or path == "compiler.edit.immediates" and 2 or 1
+        assert(signatures == expected)
         return buffers(result, true, packedFields and "values" or nil)
     elseif path == "compiler.edit.literalbytes"
         or path == "compiler.edit.escaped"
@@ -587,6 +618,8 @@ export function read(path: string): string
         or path == "compiler.edit.textliteral"
     then
         return buffers(text, true, nil, true)
+    elseif path == "compiler.edit.nametext" then
+        return textRanges(text)
     elseif path == "compiler.edit.quoted"
         or path == "compiler.edit.literaloffset"
         or path == "compiler.edit.lexeme"

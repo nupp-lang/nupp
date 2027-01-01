@@ -455,6 +455,8 @@ Use the typed graph for source loops and variable indexing. Follow
 | Acceptance case | Required result |
 | --- | --- |
 | Iterate from zero while `i < #xs` with stable length | No bounds check in the loop body |
+| Test `i >= 0 and i < #xs and xs[i] > 0` | Use the first two branch edges to discharge the check on the third term |
+| Change the second `and` to `or` | Keep the check on the path that reaches the read without both bounds |
 | Read or write at an unknown index | Keep the runtime check |
 | Shrink the array between the guard and access, directly or through a possible call | Keep the check against the new length |
 | Access outside the valid range | Trap at the original access after the same prior effects, with the same cleanup |
@@ -582,11 +584,11 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 107
-modules. Forty-eight compile as roots after capture migrates the
-supported seed declarations and storage operations. Seven emit no
-functions. Neither top-level root
-compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
+as a prerequisite to milestone 17. The editor and linker reach 113
+modules. One compiles unchanged as a root. After capture translates
+supported seed declarations and storage operations, 50 compile as
+roots on both targets. Seven emit no functions. Neither top-level
+root compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
 The [arithmetic classifier](unified-backend.md#borrowed-string-input)
 also runs natively with a borrowed UTF-8 string and an
@@ -614,6 +616,13 @@ now unpacks that pair and appends the bytes to a
   caller's packed byte array. The escape decoder consumes paired
   optional codes and offsets from both hex and Unicode readers.
   Nested integer expressions preserve checked evaluation order.
+  The [guard tests](../../../../tests/compiler/ir/logicalguards.nupp)
+  exercise short-circuit `and` and `or` in `if`, `elseif` and `while`.
+  Each comparison runs on its own branch. A false term skips the rest
+  of its `and` group. A successful group skips all later alternatives.
+  The ordinary bounds pass reads those edges. The current limit is 32
+  terms. Grouped logical expressions, calls and optional narrowing in
+  compound guards remain open.
   The UTF-8 validator can read a packed array as a borrowed span.
   A [decoder](unified-backend.md#decoding-into-a-byte-array) can
   grow a separate destination without invalidating input bounds.
@@ -658,7 +667,10 @@ now unpacks that pair and appends the bytes to a
   returns a two-field struct. [Owned arrays](unified-backend.md#owned-array-results)
   can cross synchronous calls. The field encoder, three set constructors,
   three set predicates and the budgeted bucket update compile with the
-  adopted array syntax. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  adopted array syntax. Both [immediate encoders](unified-backend.md#emitting-a-load-for-the-next-image)
+  now publish a register load from two integer inputs. A second signed
+  image executes that instruction sequence. The seed still links both
+  images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
   reuse a borrowed input or transfer a new array. Keep the distinction
   when adding internal callers that retain a possibly borrowed result.
   [Byte publication](unified-backend.md#publishing-immutable-bytes)
@@ -677,6 +689,14 @@ now unpacks that pair and appends the bytes to a
   replace pattern searches and substitutions under `src/compiler/edit`.
   The [name and path checks](unified-backend.md#boolean-results-from-byte-spans)
   return booleans from a single borrowed byte span.
+  The [name extractors](unified-backend.md#checked-string-slices)
+  borrow UTF-8 input and return owned text. Empty text and a missing
+  name remain distinct. The parser shares a [token arena](incremental-compiler.md#revision-owned-tokens)
+  across speculative reads. Unchanged modules retain their token ranges
+  and name IDs. Scalar infix expressions now use postorder rows and
+  sparse bindings for resolved operands. Move statement and declaration
+  nodes to the same storage. Consume owned text results inside the
+  compiler and return token records that include strings.
   Move remaining one-based storage and substring operations to the
   adopted collection and text APIs. Finish file access, hash calls on
   byte ranges and signing in the replacement runtime.

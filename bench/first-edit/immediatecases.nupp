@@ -1,0 +1,84 @@
+-- The signed encoder writes a real load for a leaf in the next image.
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.immediatecases
+
+local function probe(name: string, reg: integer, n: integer, width: integer): macho.Probe
+    return {name = name, x = reg, y = n, mode = "finish", report = true, arrayResult = "bytes", reportSize = width}
+end
+
+local function report(bytes: string): string
+    return arrayprobes.record(
+        #bytes,
+        task.DONE,
+        0
+    ) .. packedfields.wide(assert(bytes:byte(1))) .. bytes .. string.rep("\0", (-#bytes) % 8)
+end
+
+local function boundaries(path: string, revision: session.Revision): nil
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    local cases = immediatecases.cases()
+    for i, item in ipairs(cases) do
+        local bytes = immediatecases.expected(item)
+        probes[#probes + 1] = probe(item.name, item.reg, item.n, #bytes)
+        expected ..= report(bytes)
+        if #probes == 2 or i == #cases then
+            local image = link.update(path .. "_limits_" .. tostring(i), revision, probes, nil)
+            link.verify(image)
+            arrayprobes.launch(image.path, expected)
+            probes, expected = {}, ""
+        end
+    end
+end
+
+export function run(target: native.Target): nil
+    local path = ".nupp/immediates_" .. target
+    local files = immediatecases.sources()
+    files.driver = [[import compiler.edit.immediates
+export function value(unused: i64): i64
+    return 0x123456789abcdef0
+end]]
+    local work = workspace.open("driver", target, 1)
+    local start = os.monotonic()
+    local first = assert(workspace.refresh(work, files))
+    local elapsed = os.monotonic() - start
+    local size: integer = 0
+    for _, entry in ipairs(first.entries) do
+        size += #entry.code
+    end
+    print("immediate", target, #first.entries, elapsed, size)
+    boundaries(path, first)
+
+    local name = target == "arm64" and immediatecases.ARM or immediatecases.X64
+    local value: integer = 0x123456789abcdef0
+    local original = native.load(target, 0, value)
+    local tail = target == "arm64" and packedfields.word(0xd65f03c0) or string.char(0xc3)
+    local slot = assert(assert(first.index).byName["driver.value"])
+    assert(first.entries[slot].code == original .. tail)
+    local probes: {macho.Probe} = {probe(name, 0, value, #original), {name = "driver.value", x = 0, y = 0}}
+    local expected = report(original) .. packedfields.wide(value)
+
+    local function emit(r: session.Revision, suffix: string): string
+        local image = link.update(path .. suffix, r, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+        return link.read(image.path .. ".out"):sub(49, 48 + #original)
+    end
+
+    local second = table.clone(first)
+    second.entries = table.clone(first.entries)
+    second.entries[slot] = table.clone(first.entries[slot])
+    second.entries[slot].code = emit(first, "_first") .. tail
+    assert(emit(second, "_second") == original)
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

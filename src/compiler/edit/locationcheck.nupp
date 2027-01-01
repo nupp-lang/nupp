@@ -286,7 +286,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                             assert(f.facts.literals[ins.x] == 0)
                         else
                             local owner = assert(g.resultOwner)
-                            assert(ins.returnTag == ir.PRESENT and control.bytesPair(g))
+                            assert(ins.returnTag == ir.PRESENT and (g.textSlice or control.bytesPair(g)))
                             assert(growing[owner] and not params[owner] and arrays[owner] == 0)
                         end
                     end
@@ -605,10 +605,13 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     local packed = assert(g.byteArrays)
                     assert(packed[ins.owner] and not packed[other] and (params[ins.owner] or growing[ins.owner]))
                 elseif ins.kind == flow.BORROW or ins.kind == flow.VIEW then
-                    assert(ins.x == -1 and s.left == 0 and ins.immediate == nil)
-                    local packed = g.byteArrays and g.byteArrays[ins.owner]
-                    assert((packed == true) == (ins.kind == flow.VIEW))
-                    assert(not g.waits and not (g.byteSpan and ins.owner == 1))
+                    assert(not g.waits and ins.immediate == nil)
+                    if g.byteSpan and ins.owner == 1 then
+                        assert(ins.kind == flow.VIEW and ins.x == 1 and s.left ~= 0)
+                    else
+                        local packed = g.byteArrays and g.byteArrays[ins.owner]
+                        assert((packed == true) == (ins.kind == flow.VIEW) and ins.x == -1 and s.left == 0)
+                    end
                 elseif ins.kind == flow.DIGEST then
                     assert(s.left == 0, "digest has no scalar offset")
                 elseif ins.kind ~= flow.OWNED_RECORD_CALL then
