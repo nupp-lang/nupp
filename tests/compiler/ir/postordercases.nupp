@@ -142,10 +142,15 @@ end
 
 local function lookahead(): nil
     local cursor = tokens.cursor("if x + y * 2 < 3 then local n = 1 end")
-    tokens.advance(cursor)
-    local ordinal, token = cursor.ordinal, cursor.token
+    tokens.skip(cursor)
+    local ordinal, token = cursor.ordinal, tokens.current(cursor)
     assert(not infix.startsDecision(cursor))
-    assert(cursor.ordinal == ordinal and cursor.token == token)
+    assert(
+        cursor.ordinal == ordinal
+        and cursor.text == token.text
+        and cursor.at == token.at
+        and cursor.literal == token.literal
+    )
     assert(#cursor.syntax.nodes.tokens == 0 and #cursor.syntax.nodes.children == 0 and #cursor.syntax.nodes.first == 0)
     assert(next(cursor.syntax.operands) == nil and #cursor.syntax.words == 0)
 
@@ -219,7 +224,7 @@ local function limits(): nil
     -- The term budget belongs to one expression, not the entire module.
     local full = "x" .. string.rep(" + x", 63)
     local c = tokens.cursor(full .. ", " .. full .. ", " .. full .. " + x")
-    tokens.advance(c)
+    tokens.skip(c)
     local first = assert(infix.parse(c).infix)
     tokens.expect(c, ",")
     local second = assert(infix.parse(c).infix)

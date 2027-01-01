@@ -6,7 +6,8 @@ import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.locations
 import compiler.edit.keywords
-import compiler.edit.lexeme
+import compiler.edit.removed
+import compiler.edit.tokenrows
 import compiler.edit.literals
 import compiler.edit.tokenarena
 import compiler.edit.tokenvalue
@@ -121,7 +122,9 @@ export type Cursor = {
     arena: tokenarena.Arena,
     syntax: Syntax,
     ordinal: integer,
-    token: Token
+    text: string,
+    at: integer,
+    literal: string?
 }
 
 export function diagnostic(source: string, at: integer, message: string): string
@@ -141,7 +144,7 @@ end
 
 export function fromArena(arena: tokenarena.Arena): Cursor
     local syntax = expressions()
-    return {source = arena.text, arena = arena, syntax = syntax, ordinal = 0, token = {text = "", at = 1}}
+    return {source = arena.text, arena = arena, syntax = syntax, ordinal = 0, text = "", at = 1}
 end
 
 export function cursor(text: string, previous: tokenarena.Arena?): Cursor
@@ -152,44 +155,60 @@ end
 -- Speculative reads extend the same immutable token prefix. Commit only
 -- the position, leaving the parser's context on the original cursor.
 export function lookahead(c: Cursor): Cursor
-    return {source = c.source, arena = c.arena, syntax = c.syntax, ordinal = c.ordinal, token = c.token}
+    return {
+        source = c.source,
+        arena = c.arena,
+        syntax = c.syntax,
+        ordinal = c.ordinal,
+        text = c.text,
+        at = c.at,
+        literal = c.literal
+    }
 end
 
 export function accept(c: Cursor, look: Cursor): nil
     assert(c.arena == look.arena)
-    c.ordinal, c.token = look.ordinal, look.token
+    c.ordinal, c.text, c.at, c.literal = look.ordinal, look.text, look.at, look.literal
 end
 
-local function position(c: Cursor, ordinal: integer): nil
+export function position(c: Cursor, ordinal: integer): nil
     local text, at, literal, _, message = tokenarena.read(c.arena, ordinal)
     if message then
         reject(c.source, at, message)
     end
-    c.token = {text = text, at = at, literal = literal}
-    c.ordinal = ordinal
+    c.text, c.at, c.literal, c.ordinal = text, at, literal, ordinal
+end
+
+-- Materialize a token only when syntax needs to outlive the cursor.
+export function current(c: Cursor): Token
+    return {text = c.text, at = c.at, literal = c.literal}
+end
+
+export function skip(c: Cursor): nil
+    if c.ordinal == 0 or c.text ~= "" then
+        position(c, c.ordinal + 1)
+    end
 end
 
 export function advance(c: Cursor): Token
-    local old = c.token
-    if c.ordinal == 0 or old.text ~= "" then
-        position(c, c.ordinal + 1)
-    end
+    local old = current(c)
+    skip(c)
 
     return old
 end
 
 export function take(c: Cursor, text: string): boolean
-    if c.token.text ~= text then
+    if c.text ~= text then
         return false
     end
-    advance(c)
+    skip(c)
 
     return true
 end
 
 export function expect(c: Cursor, text: string): nil
     if not take(c, text) then
-        reject(c.source, c.token.at, "expected '" .. text .. "', got '" .. c.token.text .. "'")
+        reject(c.source, c.at, "expected '" .. text .. "', got '" .. c.text .. "'")
     end
 end
 
@@ -211,22 +230,21 @@ export function resultPair(c: Cursor): (boolean?, boolean?)
 end
 
 export function name(c: Cursor): Token
-    local t = c.token
     local a = c.arena
     local id = a.rows.nameIds[c.ordinal]
     if id == nil or id == 0 then
-        reject(c.source, t.at, "expected an identifier")
+        reject(c.source, c.at, "expected an identifier")
     end
 
     -- Word IDs belong to this arena. An edit can renumber names, so
     -- only this source snapshot owns the cached classification.
     local accepted = a.identifiers[id]
     if accepted == nil then
-        accepted = nameguards.start(t.text) and not keywords.reserved(t.text)
+        accepted = nameguards.start(c.text) and not keywords.reserved(c.text)
         a.identifiers[id] = accepted
     end
     if not accepted then
-        reject(c.source, t.at, "expected an identifier")
+        reject(c.source, c.at, "expected an identifier")
     end
 
     return advance(c)
@@ -282,8 +300,8 @@ export function readImports(c: Cursor, known: {[string]: boolean}, prior: {Impor
         return prior
     end
     local imports: {Import} = {}
-    advance(c)
-    if c.token.text ~= "import" then
+    skip(c)
+    if c.text ~= "import" then
         return imports
     end
     local rows, status = tokenarena.header(c.arena)
@@ -331,27 +349,88 @@ export function readImports(c: Cursor, known: {[string]: boolean}, prior: {Impor
             imported[t.text] = true
             c.importedTypes = imported
         else
-            advance(c)
+            skip(c)
         end
     end
     if status == importrows.NEED_NAME then
-        reject(c.source, c.token.at, "expected an identifier")
+        reject(c.source, c.at, "expected an identifier")
     elseif status == importrows.NEED_SEPARATOR then
-        reject(c.source, c.token.at, "expected ',' or '}' in type import")
+        reject(c.source, c.at, "expected ',' or '}' in type import")
     end
     assert(status == #imports)
-    if c.token.text == "as" and status > 0 then
-        reject(c.source, c.token.at, "imports cannot be renamed")
+    if c.text == "as" and status > 0 then
+        reject(c.source, c.at, "imports cannot be renamed")
     end
 
     return imports
 end
 
+-- Privacy is the absence of export. No attribute spells it.
+local function attribute(c: Cursor): nil
+    if c.text == "private" then
+        reject(c.source, c.at, "@private does not exist in Nupp: a declaration without export is private")
+    end
+    expect(c, "noraise")
+end
+
+-- Reject a removed name at the cursor, whether bare or `module.name`.
+local function removedName(c: Cursor, kind: string): nil
+    local text = c.text
+    if not removed.name(text) then
+        local look = lookahead(c)
+        skip(look)
+        if not take(look, ".") then
+            return
+        end
+        text = text .. "." .. look.text
+        if not removed.name(text) then
+            return
+        end
+    end
+    reject(c.source, c.at, removed.unknown(kind, text))
+end
+
+-- `local m = require("m")` would otherwise ask for a function keyword.
+local function removedBinding(c: Cursor): nil
+    if c.text == "function" or not nameguards.start(c.text) then
+        return
+    end
+    local look = lookahead(c)
+    skip(look)
+    if take(look, "=") then
+        removedName(look, "function")
+    end
+end
+
+-- The four legal starters cannot name a removed function. Inspect a
+-- possible qualified path only when diagnosing another starter.
+export function declarationPrefix(c: Cursor): (boolean, boolean, boolean)
+    if c.text ~= "export" and c.text ~= "local" and c.text ~= "@" and c.text ~= "const" then
+        removedName(c, "declaration")
+    end
+    local noraise = take(c, "@")
+    if noraise then
+        attribute(c)
+    end
+    local public = take(c, "export")
+    if not noraise and take(c, "@") then
+        attribute(c)
+        noraise = true
+    end
+    local constant = take(c, "const")
+    if not public and not constant then
+        expect(c, "local")
+        removedBinding(c)
+    end
+
+    return noraise, public, constant
+end
+
 local function scalarOperand(c: Cursor): Token
-    local t = c.token
+    local at = c.at
     local booleans = c.booleans
-    if booleans and booleans[t.text] then
-        reject(c.source, t.at, "a boolean parameter is only valid as a guard")
+    if booleans and booleans[c.text] then
+        reject(c.source, at, "a boolean parameter is only valid as a guard")
     end
     if take(c, "#") then
         local root = name(c)
@@ -362,23 +441,23 @@ local function scalarOperand(c: Cursor): Token
         if take(c, ".") then
             key ..= "." .. name(c).text
         end
-        return {text = "#" .. key, at = t.at}
+        return {text = "#" .. key, at = at}
     end
     local negative = take(c, "-")
-    local lead = c.token.text:byte(1)
-    if lead and lexeme.wordClass(lead) == 2 then
-        local digits = advance(c).text
+    if c.arena.rows.kinds[c.ordinal] == tokenrows.NUMBER then
+        local digits = c.text
+        skip(c)
         local value = (negative and "-" or "") .. digits
         if digitspan.hexPrefix(digits, 0) >= 0 then
             local n = literals.integer(value)
             if n == nil then
-                reject(c.source, t.at, "invalid hexadecimal integer or outside signed 64-bit range")
+                reject(c.source, at, "invalid hexadecimal integer or outside signed 64-bit range")
             end
             value = tostring(n)
         end
-        return {text = value, at = t.at}
+        return {text = value, at = at}
     elseif negative then
-        reject(c.source, c.token.at, "expected an integer")
+        reject(c.source, c.at, "expected an integer")
     end
 
     return name(c)
@@ -388,14 +467,14 @@ end
 -- which the binder checks against the borrowed parameter's layout.
 export function member(c: Cursor, first: Token): Token
     local field = name(c)
-    if c.token.text ~= "." then
+    if c.text ~= "." then
         return {text = first.text .. "." .. field.text, at = first.at}
     end
     local path = {first.text, field.text}
     while take(c, ".") do
         path[#path + 1] = name(c).text
     end
-    if c.token.text == "(" then
+    if c.text == "(" then
         reject(c.source, first.at, "cannot call a nested field")
     end
 
@@ -422,12 +501,12 @@ local function access(c: Cursor, first: Token): Token
         return first
     end
     local target = take(c, ".") and member(c, first) or first
-    if c.token.text == "[" then
+    if c.text == "[" then
         local bracket = advance(c)
         local left = indexOperand(c)
         local index: Index = {path = target.text, left = left}
         local display = left.text
-        if c.token.text == "+" or c.token.text == "-" then
+        if c.text == "+" or c.text == "-" then
             local op = advance(c)
             local right = indexOperand(c)
             index.op, index.operatorAt, index.right = op.text, op.at, right
@@ -442,7 +521,7 @@ local function access(c: Cursor, first: Token): Token
 end
 
 export function takeNarrowing(c: Cursor): Token?
-    if c.token.text ~= "u8" then
+    if c.text ~= "u8" then
         return nil
     end
     local peek = lookahead(c)
@@ -457,7 +536,7 @@ end
 
 export function operand(c: Cursor): Token
     local first = scalarOperand(c)
-    if first.text == "u8" and c.token.text == "(" then
+    if first.text == "u8" and c.text == "(" then
         reject(c.source, first.at, "u8 conversion requires a byte array element")
     end
     if first.text ~= "i64" or not take(c, "(") then
@@ -497,13 +576,15 @@ end
 -- A comparison on a plain offset starts the next statement. Consume
 -- only a nil guard here. The session checks the resolved result type.
 export function scanGuard(c: Cursor, key: string): integer?
-    local first, ordinal = c.token, c.ordinal
+    local ordinal = c.ordinal
     if not (take(c, "if") and take(c, key) and take(c, "==") and take(c, "nil")) then
-        c.token, c.ordinal = first, ordinal
+        if c.ordinal ~= ordinal then
+            position(c, ordinal)
+        end
         return nil
     end
     expect(c, "then")
-    local at = c.token.at
+    local at = c.at
     expect(c, "return")
 
     return at

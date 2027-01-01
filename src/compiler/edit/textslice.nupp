@@ -8,16 +8,16 @@ local type Token = tokens.Token
 local type Action = statements.Action
 
 export function starts(c: tokens.Cursor): boolean
-    if c.token.text == "local" or c.token.text == "assert" then
+    if c.text == "local" or c.text == "assert" then
         return true
     end
     local look = tokens.lookahead(c)
-    if not tokens.take(look, "return") or look.token.literal then
+    if not tokens.take(look, "return") or look.literal then
         return false
     end
-    tokens.advance(look)
+    tokens.skip(look)
 
-    return look.token.text == ":"
+    return look.text == ":"
 end
 
 export function result(c: tokens.Cursor, parameter: string): tokens.Statement

@@ -142,11 +142,10 @@ end
 
 export function sources(): nil
     local root = "src/compiler/edit"
-    local listing = assert(io.popen("ls " .. root))
-    local names = listing:read("*a") as string
-    listing:close()
     local files: integer = 0
-    for file in names:gmatch("([%w_]+%.nupp)\n") do
+    local paths = assert(os.glob(root .. "/*.nupp"))
+    for _, path in ipairs(paths) do
+        local file = assert(tostring(path):match("([%w_]+%.nupp)$"))
         files += 1
         local text = code(link.read(root .. "/" .. file))
         local allowed = ALLOWED[file] or {}
