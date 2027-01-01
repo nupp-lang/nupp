@@ -159,6 +159,15 @@ local function bind(
         return locals[name] == "array" or arrayParameter(name)
     end
 
+    local function checkReturn(t: tokens.Token): nil
+        local field = recordFields and recordFields[t.text]
+        if field and field.flag and not d.boolResult then
+            tokens.reject(d.source, t.at, "cannot use a boolean field as an integer")
+        elseif field and field.array then
+            tokens.reject(d.source, t.at, "expected a local borrow of the array field")
+        end
+    end
+
     local function resolveScalar(t: tokens.IndexOperand): string
         local length = t.text:match("^#([%a_][%w_.]*)$")
         if length then
@@ -441,6 +450,9 @@ local function bind(
                 for j, original in ipairs(raw.actions[i].args) do
                     local arg: infix.Expression = table.clone(original)
                     action.args[j] = arg
+                    if action.kind == "return" then
+                        checkReturn(arg.left)
+                    end
                     if arg.narrowAt then
                         checkConversion("u8", arg.narrowAt)
                     end
@@ -559,6 +571,9 @@ local function bind(
         elseif d.textInput and s.op ~= "return" then
             s.right = bindText(s.right)
         else
+            if s.op == "return" then
+                checkReturn(s.left)
+            end
             s.left = resolve(s.left)
             if s.op ~= "return" then
                 s.right = resolve(s.right)
