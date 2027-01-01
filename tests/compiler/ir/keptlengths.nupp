@@ -1,0 +1,272 @@
+-- A call to a function that keeps every length leaves the caller's length
+-- facts in place. The summary is read from the callee's body, is part of
+-- the caller's fragment key, and is rechecked from the callee graphs.
+import assert
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+
+export const ROOT = "keptlengths"
+const HELP = "keptlengthshelp"
+
+const HELPERS = [[
+export function holds(xs: Array<i64>, value: i64): boolean
+    local n = #xs
+    local i: i64 = 0
+    while i < n do
+        local word = xs[i]
+        if word == value then
+            return true
+        end
+        i += 1
+    end
+
+    return false
+end
+
+export function wipe(xs: Array<i64>, ys: Array<i64>): boolean
+    ys:clear()
+    return true
+end]]
+
+const CLIENT = "import "
+    .. HELP
+    .. "\n"
+    .. [[
+local function echo(xs: Array<i64>, value: i64): boolean
+    if keptlengthshelp.holds(xs, value) then
+        return true
+    end
+    return false
+end
+
+local function relay(xs: Array<i64>, ys: Array<i64>): boolean
+    if keptlengthshelp.wipe(xs, ys) then
+        return true
+    end
+    return false
+end
+
+export function direct(xs: Array<i64>, value: i64): i64
+    if #xs > 0 then
+        if keptlengthshelp.holds(xs, value) then
+            return xs[0]
+        end
+    end
+    return -1
+end
+
+export function through(xs: Array<i64>, value: i64): i64
+    if #xs > 0 then
+        if echo(xs, value) then
+            return xs[0]
+        end
+    end
+    return -1
+end
+
+export function lost(xs: Array<i64>, ys: Array<i64>): i64
+    if #xs > 0 then
+        if keptlengthshelp.wipe(xs, ys) then
+            return xs[0]
+        end
+    end
+    return -1
+end
+
+export function relayed(xs: Array<i64>, ys: Array<i64>): i64
+    if #xs > 0 then
+        if relay(xs, ys) then
+            return xs[0]
+        end
+    end
+    return -1
+end]]
+
+local type Graphs = {[string]: control.Graph}
+
+const LEAVES: ir.Signatures = {
+    [HELP .. ".holds"] = control.WORD_TEST,
+    [HELP .. ".wipe"] = control.SET_TEST,
+    [ROOT .. ".echo"] = control.WORD_TEST,
+    [ROOT .. ".relay"] = control.SET_TEST,
+}
+
+-- Which of these functions keep every length, and which callers keep the
+-- guard on `xs[0]` after their call.
+const KEEPS: {
+    [string]: boolean
+} = {
+    [HELP .. ".holds"] = true,
+    [HELP .. ".wipe"] = false,
+    [ROOT .. ".echo"] = true,
+    [ROOT .. ".relay"] = false,
+    [ROOT .. ".direct"] = true,
+    [ROOT .. ".through"] = true,
+    [ROOT .. ".lost"] = false,
+    [ROOT .. ".relayed"] = false,
+}
+const CALLERS: {string} = {"direct", "through", "lost", "relayed"}
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function sources(helpers: string): modules.Sources
+    return {[ROOT] = CLIENT, [HELP] = helpers}
+end
+
+-- How many guards the graph has, and how many of them the facts remove.
+local function guards(graph: control.Graph, facts: bounds.Facts): (integer, integer)
+    local found: integer, removed: integer = 0, 0
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == flow.BOUNDS then
+            found += 1
+            if facts.removed[i] then
+                removed += 1
+            end
+        end
+    end
+
+    return found, removed
+end
+
+local function lowered(helpers: string): (Graphs, {[string]: boolean})
+    local graphs: Graphs = {}
+    local kept: {[string]: boolean} = {}
+    for _, d in ipairs(modules.resolve(ROOT, sources(helpers))) do
+        local graph = sourcegraph.lower(d, LEAVES)
+        control.verify(graph, LEAVES)
+        graphs[d.name] = graph
+        -- Callees come first, so each summary reads only finished ones.
+        if bounds.keeps(graph, kept) then
+            kept[d.name] = true
+        end
+    end
+
+    return graphs, kept
+end
+
+local function summaries(): nil
+    local graphs, kept = lowered(HELPERS)
+    for name, expected in pairs(KEEPS) do
+        assert(graphs[name], name)
+        assert((kept[name] == true) == expected, name)
+    end
+    for _, short in ipairs(CALLERS) do
+        local name = ROOT .. "." .. short
+        local graph = assert(graphs[name])
+        local facts = bounds.analyze(graph, 8192, kept)
+        assert(not facts.exhausted)
+        boundscheck.check(graph, facts, nil, graphs)
+        local found, removed = guards(graph, facts)
+        local proved = short == "direct" or short == "through"
+        assert(found == 1 and removed == (proved and 1 or 0), short)
+
+        -- A caller that is told nothing about its callee keeps its guard.
+        local alone = bounds.analyze(graph, 8192)
+        boundscheck.check(graph, alone)
+        local _, without = guards(graph, alone)
+        assert(without == 0, short)
+
+        -- The checker reads the callee bodies itself. It refuses a proof
+        -- that rests on a summary they don't support, and one it is given
+        -- no callee graph for.
+        if proved then
+            assert.raises(function()
+                boundscheck.check(graph, facts)
+            end)
+        else
+            local forged = bounds.analyze(graph, 8192, {[HELP .. ".wipe"] = true, [ROOT .. ".relay"] = true})
+            local _, claimed = guards(graph, forged)
+            assert(claimed == 1, short)
+            assert.raises(function()
+                boundscheck.check(graph, forged, nil, graphs)
+            end)
+        end
+    end
+
+    -- The reduced callers run as the original ones do.
+    for _, short in ipairs({"direct", "through"}) do
+        local graph = assert(graphs[ROOT .. "." .. short])
+        local reduced = bounds.reduce(graph, bounds.analyze(graph, 8192, kept))
+        for _, g in ipairs({graph, reduced}) do
+            local value, site = evaluator.evaluate(g, 0, 7, unreachable, {{42, 7}}, graphs)
+            assert(value == 42 and site == 0, short)
+            value, site = evaluator.evaluate(g, 0, 8, unreachable, {{42, 7}}, graphs)
+            assert(value == -1 and site == 0, short)
+            value, site = evaluator.evaluate(g, 0, 8, unreachable, {{}}, graphs)
+            assert(value == -1 and site == 0, short)
+        end
+    end
+
+    -- A resize through an alias still reaches the guard.
+    for _, short in ipairs({"lost", "relayed"}) do
+        local graph = assert(graphs[ROOT .. "." .. short])
+        local reduced = bounds.reduce(graph, bounds.analyze(graph, 8192, kept))
+        local shared = {42}
+        local _, site = evaluator.evaluate(reduced, 0, 0, unreachable, {shared, shared}, graphs)
+        assert(site ~= 0 and #shared == 0, short)
+        local value, clean = evaluator.evaluate(reduced, 0, 0, unreachable, {{42}, {9}}, graphs)
+        assert(value == 42 and clean == 0, short)
+    end
+end
+
+local function removedIn(revision: session.Revision, short: string): integer
+    local facts = assert(revision.proofs[ROOT .. "." .. short], short)
+    local count: integer = 0
+    for _ in pairs(facts.removed) do
+        count += 1
+    end
+
+    return count
+end
+
+-- The summary is part of a caller's key. A body edit that keeps it reruns
+-- no caller's proof, and one that changes it reruns the callers that read it.
+local function edits(): nil
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, sources(HELPERS)))
+    assert(removedIn(original, "direct") == 1 and removedIn(original, "through") == 1)
+    assert(removedIn(original, "lost") == 0 and removedIn(original, "relayed") == 0)
+
+    local sameSummary = HELPERS:gsub("if word == value then", "if value == word then")
+    assert(sameSummary ~= HELPERS)
+    local edited = assert(workspace.edit(work, HELP, sameSummary))
+    for _, short in ipairs(CALLERS) do
+        local name = ROOT .. "." .. short
+        assert(edited.proofs[name] == original.proofs[name], short)
+    end
+    assert(edited.proofs[ROOT .. ".echo"] == original.proofs[ROOT .. ".echo"])
+    assert(edited.proofs[HELP .. ".holds"] ~= original.proofs[HELP .. ".holds"])
+
+    local resizing = HELPERS:gsub("    return false\nend", "    xs:clear()\n    return false\nend")
+    assert(resizing ~= HELPERS)
+    local changed = assert(workspace.edit(work, HELP, resizing))
+    assert(removedIn(changed, "direct") == 0 and removedIn(changed, "through") == 0)
+    for _, short in ipairs({"direct", "through"}) do
+        local name = ROOT .. "." .. short
+        assert(changed.proofs[name] ~= original.proofs[name], short)
+    end
+    -- Callers that never read the changed summary keep their proofs.
+    for _, short in ipairs({"lost", "relayed"}) do
+        local name = ROOT .. "." .. short
+        assert(changed.proofs[name] == original.proofs[name], short)
+    end
+
+    local restored = assert(workspace.edit(work, HELP, HELPERS))
+    assert(removedIn(restored, "direct") == 1 and removedIn(restored, "through") == 1)
+    workspace.close(work)
+end
+
+export function run(): nil
+    summaries()
+    edits()
+end
