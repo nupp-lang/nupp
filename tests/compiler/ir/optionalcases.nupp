@@ -1,4 +1,11 @@
 import assert
+import bench.realmodules
+import compiler.edit.arithmetic
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.sourcegraph
+import tests.compiler.ir.boundscheck
 import compiler.edit.ir
 import compiler.edit.image
 import compiler.edit.modules
@@ -18,7 +25,58 @@ export function lookup(value: string): i64?
     return nil
 end]]
 
+-- Exercise the same checked arithmetic used by folding and range analysis.
+local function checkedResults(): nil
+    local root = "compiler.edit.arithmetic"
+    local files = realmodules.capture(root)
+    local declarations = modules.resolve(root, files)
+    local d = assert(declarations[#declarations])
+    assert(d.name == root .. ".compute" and d.structured)
+    local graph = sourcegraph.lower(d, {})
+    control.verify(graph, {})
+    local facts = bounds.analyze(graph, 8192)
+    boundscheck.check(graph, facts, {})
+    local reduced = bounds.reduce(graph, facts)
+    control.verify(reduced, {})
+
+    local function check(op: integer, x: integer, y: integer, expected: integer?): nil
+        assert(arithmetic.compute(op, x, y) == expected)
+        for _, g in ipairs({graph, reduced}) do
+            local value, site = evaluator.evaluateOptionalScalar(g, op, x, y)
+            assert(site == 0 and value == expected)
+        end
+    end
+
+    local low, high = math.mininteger, math.maxinteger
+    check(arithmetic.ADD, high, 1, nil)
+    check(arithmetic.ADD, low, -1, nil)
+    check(arithmetic.ADD, low, high, -1)
+    check(arithmetic.SUB, low, 1, nil)
+    check(arithmetic.SUB, high, -1, nil)
+    check(arithmetic.SUB, -1, low, high)
+    check(arithmetic.SUB, 0, low, nil)
+
+    local function product(x: integer, y: integer, expected: integer?): nil
+        check(arithmetic.MUL, x, y, expected)
+        check(arithmetic.MUL, y, x, expected)
+    end
+
+    product(low, -1, nil)
+    product(low, 0, 0)
+    product(low, 1, low)
+    product(high, high, nil)
+    product(-17, -23, 391)
+    product(2147483648, 4294967296, nil)
+    product(-2147483648, 4294967296, low)
+    product(4611686018427387904, -2, low)
+    product(4611686018427387905, -2, nil)
+    product(4611686018427387903, -2, low + 2)
+    product(3037000499, 3037000499, 9223372030926249001)
+    product(3037000500, 3037000500, nil)
+end
+
 export function decisions(): nil
+    checkedResults()
     local files: modules.Sources = {fixture = CODE}
     local declarations = modules.resolve("fixture", files)
     local pick = ir.check(declarations[1].source, declarations[1], {})

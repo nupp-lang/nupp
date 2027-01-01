@@ -4,7 +4,7 @@ import compiler.edit.armfields
 import compiler.edit.packedfields
 import compiler.edit.native
 import compiler.edit.recovery
-import compiler.edit.task
+import compiler.edit.taskabi
 
 const word = packedfields.word
 const byte = string.char
@@ -83,8 +83,8 @@ end
 export function entry(w: Writer, layout: recovery.Layout): nil
     local scratch = w.arm and 9 or 7
     access(w, 0, scratch, true)
-    branch(w, scratch, task.INITIAL, COLD)
-    branch(w, scratch, task.WAITING, RETURNED)
+    branch(w, scratch, taskabi.INITIAL, COLD)
+    branch(w, scratch, taskabi.WAITING, RETURNED)
     access(w, 3, 0, true)
     w.put(w.leave)
     w.mark(RETURNED)
@@ -142,9 +142,9 @@ export function suspend(w: Writer, p: recovery.Point): nil
     w.put(stack(w.arm, w.saved, 2, true))
     local status = w.arm and 1 or 6
     access(w, child, status, true)
-    branch(w, status, task.WAITING, PAUSE)
+    branch(w, status, taskabi.WAITING, PAUSE)
     local ok = CALL - 128 - p.id
-    branch(w, status, task.DONE, ok)
+    branch(w, status, taskabi.DONE, ok)
     access(w, child + 4, 0, true)
     access(w, 4, 0, false)
     w.patch(UNWIND, "", false, "")
@@ -157,11 +157,11 @@ end
 export function exits(w: Writer): nil
     local status = w.arm and 1 or 6
     w.mark(PAUSE)
-    w.put(native.load(w.target, status, task.WAITING))
+    w.put(native.load(w.target, status, taskabi.WAITING))
     w.put(native.load(w.target, 0, 0))
     w.patch(w.finish, "", false, "")
     w.mark(CANCEL)
-    w.put(native.load(w.target, status, task.CANCELLED))
+    w.put(native.load(w.target, status, taskabi.CANCELLED))
     w.mark(UNWIND)
     access(w, recovery.MASK, 0, true)
     local done = UNWIND - 2

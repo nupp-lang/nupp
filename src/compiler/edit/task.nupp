@@ -82,30 +82,6 @@ local function close(t: Task, at: integer, status: integer): nil
     t.status = status
 end
 
-export function compute(kind: integer, a: integer, b: integer): integer?
-    local low, high = math.mininteger, math.maxinteger
-    if kind == arithmetic.ADD then
-        if b > 0 and a > high - b or b < 0 and a < low - b then
-            return nil
-        end
-        return a + b
-    elseif kind == arithmetic.SUB then
-        if b > 0 and a < low + b or b < 0 and a > high + b then
-            return nil
-        end
-        return a - b
-    end
-    local product = ((a as uint64) * (b as uint64)) as integer
-    if b == 0 then
-        return 0
-    end
-    if b == -1 and product == low or product // b ~= a or product % b ~= 0 then
-        return nil
-    end
-
-    return product
-end
-
 export function step(t: Task, cancel: boolean): nil
     assert(t.status == INITIAL or t.status == WAITING, "task already finished")
     if cancel then
@@ -120,7 +96,7 @@ export function step(t: Task, cancel: boolean): nil
         if k == 1 then
             values[out] = b.numbers[i]
         elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
-            local value = compute(k, values[x + 1], values[y + 1])
+            local value = arithmetic.compute(k, values[x + 1], values[y + 1])
             if value == nil then
                 t.site = flow.site(b, i)
                 close(t, i, OVERFLOW)
