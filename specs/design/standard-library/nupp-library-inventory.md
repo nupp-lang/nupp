@@ -183,6 +183,7 @@ the methods on its exported types.
 | --- | --- | --- | --- |
 | `math` | Keep | `abs`, `acos`, `asin`, `ceil`, `cos`, `dtangle`, `exp`, `floor`, `fmod`, `lerp`, `log`, `max`, `min`, `sin` | `huge`, `maxinteger`, `mininteger`, `pi` |
 | `math` | Keep | `sqrt`, `tan`, `tointeger`, `type`, `wrapangle` |  |
+| `math` | Keep | `deg`, `frexp`, `ldexp`, `modf`, `rad` |  |
 | `math` | Change | `atan`, `random`, `randomseed` | `Random` |
 | `math.f32` | Keep | `add`, `div`, `exp`, `fma`, `frombf16bits`, `frombits`, `fromf16bits`, `max`, `min`, `mul`, `narrow`, `round`, `sqrt`, `sub` |  |
 | `math.f32` | Keep | `tobf16bits`, `tobits`, `tof16bits` |  |
@@ -292,6 +293,7 @@ the methods on its exported types.
 | `bytes.allocator.Block` | Retire | `close`, `read`, `write` | `alignment`, `size` |
 | `bytes.Bitset` | Keep | `andnotwith`, `andwith`, `clear`, `clearall`, `constructor`, `containsall`, `copyfrom`, `count`, `disjoint`, `get`, `isempty`, `nextsetbit`, `orwith`, `overlaps` |  |
 | `bytes.Bitset` | Keep | `positionsinto`, `reserve`, `set`, `setonly`, `setrange`, `wordat`, `wordcount`, `xorwith` |  |
+| `bytes.Bitset` | Keep | `difference`, `intersection`, `union` |  |
 | `bytes.Buffer` | Keep | `__len`, `__tostring`, `capacity`, `close`, `copy`, `create`, `ensure`, `fill`, `freeze`, `get`, `isreleased`, `len`, `put`, `putf` |  |
 | `bytes.Buffer` | Keep | `readbits`, `reader`, `readf32`, `readf32be`, `readf64`, `readf64be`, `readi16`, `readi16be`, `readi32`, `readi32be`, `readi64`, `readi64be`, `readi8`, `readstring` |  |
 | `bytes.Buffer` | Keep | `readu16`, `readu16be`, `readu32`, `readu32be`, `readu64`, `readu64be`, `readu8`, `reserve`, `reset`, `resize`, `skip`, `span`, `tostring`, `writebits` |  |
@@ -741,7 +743,7 @@ on each supported target before adding any of these operations.
 | `jit.vmdef` | Retire |  | `bcnames`, `ffnames`, `ircall`, `irfield`, `irfpm`, `irnames`, `traceerr` |
 | `jit.zone` | Retire | `__call`, `flush`, `get` | `Zone` |
 | `jit.zone.Zone` | Retire | `__call`, `flush`, `get` |  |
-| `math` | Retire | `atan2`, `cosh`, `deg`, `frexp`, `ldexp`, `modf`, `pow`, `rad`, `sinh`, `tanh` |  |
+| `math` | Retire | `atan2`, `cosh`, `pow`, `sinh`, `tanh` |  |
 | `package` | Retire | `loadlib` | `config`, `cpath`, `loaded`, `loaders`, `path`, `preload`, `searchers` |
 | `string` | Retire | `dump` |  |
 | `table` | Retire | `maxn` |  |

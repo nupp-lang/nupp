@@ -340,6 +340,33 @@ return #(a | b) .. shown(a & b) .. shown(a - b) .. #(a ~ b)
     end
 end
 
+function M.namedSetOperationsGiveANewSetAndLeaveTheirOperands(): nil
+    for _, kind in ipairs({"HashSet", "SortedSet"}) do
+        answers(
+            (
+                [[
+local a: KIND<i64> = {3, 1, 2}
+local b: KIND<i64> = {4, 2, 3}
+local function shown(set: KIND<i64>): string
+    local text = ""
+    for element in set do
+        text = text .. element
+    end
+    return text
+end
+local none: KIND<i64> = {}
+return shown(a:union(b)) .. " " .. shown(a:intersection(b)) .. " " .. shown(a:difference(b))
+    .. " " .. shown(b:difference(a)) .. " " .. shown(a:union(none)) .. " " .. #a:intersection(none)
+    .. " " .. shown(a:difference(a)) .. "|" .. shown(a) .. " " .. shown(b)
+    .. " " .. tostring(a:union(b) == (a | b)) .. tostring(a:intersection(b) == (a & b))
+    .. tostring(a:difference(b) == (a - b))
+]]
+            ):gsub("KIND", kind),
+            kind == "HashSet" and "3124 32 1 4 312 0 |312 423 truetruetrue" or "1234 23 1 4 123 0 |123 234 truetruetrue"
+        )
+    end
+end
+
 function M.aSortedMapAndSetKeepTheirKeysInOrder(): nil
     answers(
         [[
