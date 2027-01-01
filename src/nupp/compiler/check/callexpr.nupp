@@ -1558,9 +1558,37 @@ export function install(c: Checker): ExprHandlers
                         local alternatives: {types.Pack} = {}
                         -- An arm that holds an error is the one `assert` panics on, so
                         -- only the others come back.
+                        -- The slots those arms kept their errors in hold nothing in the
+                        -- others, so what comes back ends before them: the success
+                        -- values, as `return assert(f())` wants them.
+                        local emptied: {[integer]: boolean} = {}
+                        for _, alternative in ipairs(source.alternatives) do
+                            if errorresults.holdsError(c, alternative) then
+                                for position, value in ipairs(alternative.head) do
+                                    if value ~= types.nil_ and errorresults.isError(c, value) then
+                                        emptied[position] = true
+                                    end
+                                end
+                            end
+                        end
                         for _, alternative in ipairs(source.alternatives) do
                             if not errorresults.holdsError(c, alternative) then
-                                alternatives[#alternatives + 1] = asserted(alternative)
+                                local kept = asserted(alternative)
+                                local count = #kept.head
+                                while count > 1
+                                    and not kept.tail
+                                    and emptied[count]
+                                    and kept.head[count] == types.nil_ do
+                                    count = count - 1
+                                end
+                                if count < #kept.head then
+                                    local head: {Type}, modes: {string} = {}, {}
+                                    for position = 1, count do
+                                        head[position], modes[position] = kept.head[position], kept.modes[position]
+                                    end
+                                    kept = types.pack(head, nil, modes)
+                                end
+                                alternatives[#alternatives + 1] = kept
                             end
                         end
                         if #alternatives == 0 then

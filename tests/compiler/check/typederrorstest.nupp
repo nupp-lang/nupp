@@ -3,6 +3,7 @@
 -- A function that can fail in a way its caller should handle returns a typed error
 -- as its last result. The rules are specs/todo/language/error-handling.md's.
 import assert
+import errors
 
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -12,6 +13,18 @@ local envMod: any = loader("nupp.compiler.project.env")
 
 local env: any = envMod.new(loader("tests.helpers.paths").tests .. "/..")
 local M = {}
+
+-- The stock error, used as a caller of the library would use it.
+local record ConfigError is Error
+end
+
+local function measure(text: string): integer, errors.Text?
+    if text == "" then
+        return nil, errors.Text(text = "empty input")
+    end
+
+    return #text
+end
 
 local function problems(source: string): {any}
     local result: any = parser.parse(source, "test.nupp")
@@ -478,7 +491,7 @@ local record ParseError is Error
 end
 
 local record Reader
-    read: function(text: string): integer, ParseError?
+    read: function(text: string): (integer, ParseError?)
 end
 
 local reader = Reader(
@@ -566,10 +579,10 @@ local function parse(text: string): integer, ParseError?
     return #text
 end
 
-local function show(size: integer?): nil
+local function show(size: integer?, scale: integer): nil
 end
 
-show(parse("abc"))
+show(parse("abc"), 2)
 ]],
         "NUPP2179",
         "nothing takes"
@@ -842,31 +855,15 @@ return total
 end
 
 function M.aTextErrorPrintsItsMessage(): nil
-    assert.eq(
-        runs(
-            [[
-import errors
-
-local record ConfigError is Error
-end
-
-local function measure(text: string): integer, errors.Text?
-    if text == "" then
-        return nil, errors.Text(text = "empty input")
-    end
-
-    return #text
-end
-
-local size, err = measure("")
-local wrapped = ConfigError(cause = err)
-local found = wrapped:find(errors.Text)
-
-return tostring(err) .. "|" .. tostring(size) .. "|" .. tostring(wrapped) .. "|" .. tostring(found == err)
-]]
-        ),
-        "empty input|nil|ConfigError: empty input|true"
-    )
+    local size, err = measure("")
+    local wrapped = ConfigError(cause = err)
+    assert.eq(tostring(err), "empty input")
+    assert.eq(size, nil)
+    assert.eq(tostring(wrapped), "ConfigError: empty input")
+    assert.truthy(wrapped:find(errors.Text) == err)
+    local length, none = measure("abc")
+    assert.eq(length, 3)
+    assert.eq(none, nil)
 end
 
 return M

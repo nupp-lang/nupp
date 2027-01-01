@@ -15,10 +15,18 @@ import nupp.compiler.types
 import nupp.compiler.types.relations
 import nupp.compiler.syntax.cst
 
+-- The file that declares `Error`, as any path to it ends.
+const DECLARED_IN = "/nupp/runtime/errors.nupp"
+
 --- The root `Error` as the file `c` checks reaches it, or nil where nothing can
 --- resolve it. The module that declares it is not asked for itself.
 export function root(c: state.Checker): types.Type?
     if c.result.moduleName == editioncollections.ERRORS or not c.env or not c.env.resolveQualifiedType then
+        return nil
+    end
+    -- A check that has not named the module yet is known by its file.
+    local file = (c.filename or ""):gsub("\\", "/")
+    if file:sub(-#DECLARED_IN) == DECLARED_IN then
         return nil
     end
     local found = c.env.resolveQualifiedType(c.env, c.filename, editioncollections.ERRORS, "Error")
