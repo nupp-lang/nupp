@@ -1,0 +1,257 @@
+-- Darwin atomic artifact publication. The caller supplies terminated
+-- directory and basename strings and a borrowed span. No name containing
+-- a separator reaches the OS. The staging entry and rename share one
+-- directory descriptor, so they always address the same directory.
+import compiler.edit.machobject
+import compiler.edit.native
+import compiler.edit.packedfields
+
+const words = packedfields.words
+
+export const INVALID_INPUT: integer = -1
+export const OPEN_FAILED: integer = -2
+export const WRITE_FAILED: integer = -3
+export const RENAME_FAILED: integer = -4
+export const CLEANUP_FAILED: integer = -5
+
+-- Create through openat with O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC and
+-- mode 0666 subject to umask. The result is zero after a successful
+-- close and rename. Cleanup failures are reported separately.
+
+local function arm(): string
+    -- Validate the basename and open its containing directory.
+    local check = words({
+        0xa9ba7bfd,
+        0x910003fd,
+        0xa90153f3,
+        0xa9025bf5,
+        0xa90363f7,
+        0xd10043ff,
+        0x12b00008,
+        0xeb08007f,
+        0x54000e68,
+        0xb4000e40,
+        0xb4000e21,
+        0xb4000043,
+        0xb4000de2,
+        0x39400028,
+        0x34000da8,
+        0x7100b91f,
+        0x540000e1,
+        0x39400428,
+        0x34000d28,
+        0x7100b91f,
+        0x54000061,
+        0x39400828,
+        0x34000ca8,
+        0xd2800008,
+        0x38686829,
+        0x340000e9,
+        0x7100bd3f,
+        0x54000c00,
+        0x91000508,
+        0xf104011f,
+        0x54ffff43,
+        0x1400005c,
+        0xaa0103f4,
+        0xaa0203f5,
+        0xaa0303f6,
+        0x52a02201,
+        0x94000000,
+        0x37f80a80,
+        0x2a0003f3,
+        0x52800118
+    })
+    -- Choose an exclusive stage distinct from the destination. Retry at most eight
+    -- times.
+    local stage = words({
+        0x94000000,
+        0x528dc5c8,
+        0x72ae0ea8,
+        0xb90053e8,
+        0x5285ae08,
+        0x7900abe8,
+        0x91015be9,
+        0x5280010a,
+        0x12000c08,
+        0x7100291f,
+        0x54000043,
+        0x11009d08,
+        0x1100c108,
+        0x38001528,
+        0x53047c00,
+        0x7100054a,
+        0x54ffff01,
+        0x3900013f,
+        0x910143e0,
+        0xaa1403e1,
+        0x94000000,
+        0x340001e0,
+        0x2a1303e0,
+        0x910143e1,
+        0x52814022,
+        0x72a02002,
+        0x528036c8,
+        0xb90003e8,
+        0x94000000,
+        0x36f80160,
+        0x94000000,
+        0xb9400008,
+        0x7100451f,
+        0x54000060,
+        0x7100111f,
+        0x54000061,
+        0x71000718,
+        0x54fffb61,
+        0x92800038,
+        0x14000027,
+        0x2a0003f7,
+        0xb4000236,
+        0x2a1703e0,
+        0xaa1503e1,
+        0xaa1603e2
+    })
+    -- Consume all bytes, including after a short write or EINTR.
+    local output = words({
+        0x94000000,
+        0xb7f800a0,
+        0xb4000100,
+        0x8b0002b5,
+        0xcb0002d6,
+        0x17fffff7,
+        0x94000000,
+        0xb9400008,
+        0x7100111f,
+        0x54fffe60,
+        0x2a1703e0,
+        0x94000000,
+        0x1400000e,
+        0x2a1703e0,
+        0x94000000,
+        0x35000160,
+        0x2a1303e0,
+        0x910143e1,
+        0x2a1303e2,
+        0xaa1403e3
+    })
+    -- Rename only after close. Unlink the stage on failure and close the directory.
+    local publish = words({
+        0x94000000,
+        0x35000060,
+        0xd2800018,
+        0x1400000a,
+        0x92800078,
+        0x14000002,
+        0x92800058,
+        0x2a1303e0,
+        0x910143e1,
+        0x52800002,
+        0x94000000,
+        0x34000040,
+        0x92800098,
+        0x2a1303e0,
+        0x94000000,
+        0x14000004,
+        0x92800038,
+        0x14000002,
+        0x92800018,
+        0xaa1803e0,
+        0x910043ff,
+        0xa94363f7,
+        0xa9425bf5,
+        0xa94153f3,
+        0xa8c67bfd,
+        0xd65f03c0
+    })
+
+    return check .. stage .. output .. publish
+end
+
+local function x64(): string
+    -- Validate the basename and open its containing directory.
+    local check = "\x55\x48\x89\xe5\x53\x41\x54\x41\x55\x41\x56\x41\x57\x48\x83\xec"
+        .. "\x28\x48\x81\xf9\xff\xff\xff\x7f\x0f\x87\xb5\x01\x00\x00\x48\x85"
+        .. "\xff\x0f\x84\xac\x01\x00\x00\x48\x85\xf6\x0f\x84\xa3\x01\x00\x00"
+        .. "\x48\x85\xc9\x74\x09\x48\x85\xd2\x0f\x84\x95\x01\x00\x00\x80\x3e"
+        .. "\x00\x0f\x84\x8c\x01\x00\x00\x80\x3e\x2e\x75\x1a\x80\x7e\x01\x00"
+        .. "\x0f\x84\x7d\x01\x00\x00\x80\x7e\x01\x2e\x75\x0a\x80\x7e\x02\x00"
+        .. "\x0f\x84\x6d\x01\x00\x00\x31\xc0\x44\x8a\x04\x06\x45\x84\xc0\x74"
+        .. "\x18\x41\x80\xf8\x2f\x0f\x84\x58\x01\x00\x00\xff\xc0\x3d\x00\x01"
+        .. "\x00\x00\x72\xe4\xe9\x4a\x01\x00\x00\x49\x89\xf4\x49\x89\xd5\x49"
+        .. "\x89\xce\xbe\x00\x00\x10\x01\x31\xc0\xe8\x00\x00\x00\x00\x85\xc0"
+        .. "\x0f\x88\x24\x01\x00\x00\x41\x89\xc7\xc7\x44\x24\x10\x08\x00\x00"
+        .. "\x00"
+    -- Choose an exclusive stage distinct from the destination. Retry at most eight
+    -- times.
+    local stage = "\xe8\x00\x00\x00\x00\xc7\x04\x24\x2e\x6e\x75\x70\x66\xc7\x44\x24"
+        .. "\x04\x70\x2d\x4c\x8d\x4c\x24\x06\xb9\x08\x00\x00\x00\x89\xc2\x83"
+        .. "\xe2\x0f\x83\xfa\x0a\x72\x03\x83\xc2\x27\x83\xc2\x30\x41\x88\x11"
+        .. "\x49\xff\xc1\xc1\xe8\x04\xff\xc9\x75\xe3\xc6\x44\x24\x0e\x00\x48"
+        .. "\x89\xe7\x4c\x89\xe6\xe8\x00\x00\x00\x00\x85\xc0\x74\x2c\x44\x89"
+        .. "\xff\x48\x89\xe6\xba\x01\x0a\x00\x01\xb9\xb6\x01\x00\x00\x31\xc0"
+        .. "\xe8\x00\x00\x00\x00\x85\xc0\x79\x23\xe8\x00\x00\x00\x00\x8b\x00"
+        .. "\x83\xf8\x11\x74\x05\x83\xf8\x04\x75\x06\xff\x4c\x24\x10\x75\x80"
+        .. "\x48\xc7\xc3\xfe\xff\xff\xff\xe9\x83\x00\x00\x00\x89\xc3\x4d\x85"
+        .. "\xf6\x74\x2f\x89\xdf\x4c\x89\xee\x4c\x89\xf2"
+    -- Consume all bytes, including after a short write or EINTR.
+    local output = "\xe8\x00\x00\x00\x00\x48\x85\xc0\x78\x0a\x74\x12\x49\x01\xc5\x49"
+        .. "\x29\xc6\xeb\xdf\xe8\x00\x00\x00\x00\x83\x38\x04\x74\xd5\x89\xdf"
+        .. "\xe8\x00\x00\x00\x00\xeb\x2e\x89\xdf\xe8\x00\x00\x00\x00\x85\xc0"
+        .. "\x75\x23\x44\x89\xff\x48\x89\xe6\x44\x89\xfa\x4c\x89\xe1"
+    -- Rename only after close. Unlink the stage on failure and close the directory.
+    local publish = "\xe8\x00\x00\x00\x00\x85\xc0\x75\x05\x48\x31\xdb\xeb\x28\x48\xc7"
+        .. "\xc3\xfc\xff\xff\xff\xeb\x07\x48\xc7\xc3\xfd\xff\xff\xff\x44\x89"
+        .. "\xff\x48\x89\xe6\x31\xd2\xe8\x00\x00\x00\x00\x85\xc0\x74\x07\x48"
+        .. "\xc7\xc3\xfb\xff\xff\xff\x44\x89\xff\xe8\x00\x00\x00\x00\xeb\x10"
+        .. "\x48\xc7\xc3\xfe\xff\xff\xff\xeb\x07\x48\xc7\xc3\xff\xff\xff\xff"
+        .. "\x48\x89\xd8\x48\x83\xc4\x28\x41\x5f\x41\x5e\x41\x5d\x41\x5c\x5b"
+        .. "\x5d\xc3"
+
+    return check .. stage .. output .. publish
+end
+
+-- External call relocations are ordered by descending address.
+export function entry(target: native.Target): (string, {machobject.Call}, {string})
+    local imports = {
+        "_open",
+        "_arc4random",
+        "_openat",
+        "___error",
+        "_write",
+        "_close",
+        "_renameat",
+        "_unlinkat",
+        "_strcasecmp"
+    }
+    if target == "arm64" then
+        return arm(), {
+            {at = 0x1dc, symbol = 6},
+            {at = 0x1cc, symbol = 8},
+            {at = 0x1a4, symbol = 7},
+            {at = 0x18c, symbol = 6},
+            {at = 0x180, symbol = 6},
+            {at = 0x16c, symbol = 4},
+            {at = 0x154, symbol = 5},
+            {at = 0x118, symbol = 4},
+            {at = 0x110, symbol = 3},
+            {at = 0xf0, symbol = 9},
+            {at = 0xa0, symbol = 2},
+            {at = 0x90, symbol = 1}
+        }, imports
+    end
+
+    return x64(), {
+        {at = 0x1c4, symbol = 6},
+        {at = 0x1b1, symbol = 8},
+        {at = 0x18b, symbol = 7},
+        {at = 0x176, symbol = 6},
+        {at = 0x16d, symbol = 6},
+        {at = 0x161, symbol = 4},
+        {at = 0x14d, symbol = 5},
+        {at = 0x11b, symbol = 4},
+        {at = 0x112, symbol = 3},
+        {at = 0xf7, symbol = 9},
+        {at = 0xb2, symbol = 2},
+        {at = 0x9a, symbol = 1}
+    }, imports
+end
