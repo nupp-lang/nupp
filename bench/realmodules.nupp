@@ -795,6 +795,7 @@ export function read(path: string): string
     elseif path == "compiler.edit.fieldwriter" then
         return buffers(text, true, "fields")
     elseif path == "compiler.edit.adhocpages"
+        or path == "compiler.edit.selectionorder"
         or path == "bench.probe"
         or path == "compiler.edit.names"
         or path == "compiler.edit.scanrows"

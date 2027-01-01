@@ -23,6 +23,7 @@ export record Resolution
     visited: integer
     units: Cache
     declarations: {source.Declaration}
+    parseMs: number
     parsed: {string}
     bound: {string}
 end
@@ -189,6 +190,7 @@ end
 -- A full traversal can still consume the parse and binding if selection
 -- discovers that a caller needs to be reconsidered.
 export record Edit
+    parseMs: number
     path: string
     syntax: source.Module
     unit: Unit?
@@ -223,8 +225,9 @@ end
 
 export function prepareEdit(path: string, text: string, previous: Cache): Edit
     local old = assert(previous[path])
+    local start = os.monotonic()
     local syntax = source.parseModule(text, old.syntax)
-    local edit = Edit(path = path, syntax = syntax)
+    local edit = Edit(path = path, syntax = syntax, parseMs = os.monotonic() - start)
     if not sameOutline(old, text, syntax) then
         return edit
     end
@@ -273,7 +276,14 @@ export function stageEdit(
     cancelled: (function(): boolean)?,
     edit: Edit?
 ): Resolution?
-    local result = Resolution(visited = 0, units = {}, declarations = {}, parsed = {}, bound = {})
+    local result = Resolution(
+        parseMs = edit and edit.parseMs or 0,
+        visited = 0,
+        units = {},
+        declarations = {},
+        parsed = {},
+        bound = {}
+    )
     local loading: {[string]: boolean} = {}
 
     local function visit(path: string): Scope?
@@ -294,7 +304,13 @@ export function stageEdit(
         if old and reuse then
             syntax = old.syntax
         else
-            syntax = candidate and candidate.syntax or source.parseModule(text)
+            if candidate then
+                syntax = candidate.syntax
+            else
+                local start = os.monotonic()
+                syntax = source.parseModule(text)
+                result.parseMs += os.monotonic() - start
+            end
             result.parsed[#result.parsed + 1] = path
         end
         for _, item in ipairs(syntax.imports) do

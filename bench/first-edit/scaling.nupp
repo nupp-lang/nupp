@@ -263,7 +263,59 @@ local function launchPair(target: native.Target): nil
     end
 end
 
-if os.getenv("SCALE_LAUNCH") == "1" then
+-- Profile a cold build without linking. Cluster the longer bodies to
+-- expose skew in workers that take contiguous declaration ranges.
+local function phases(target: native.Target, heavy: boolean): nil
+    local files = project(260, BEFORE)
+    if heavy then
+        for i = 1, 260 do
+            local extra = i <= 64 and string.rep(" + 1", 8) or ""
+            files[
+                "other" .. tostring(i)
+            ] = "export function value(x: i64): i64 local y = x + " .. tostring(
+                i
+            ) .. extra .. " if y >= 0 then return y end return 0 end"
+        end
+    end
+    local serial: session.Revision? = nil
+    for round = 1, 6 do
+        for pass = 1, 2 do
+            local limit = (round + pass) % 2 == 0 and 1 or 4
+            local w = workspace.open("root", target, limit)
+            local start = os.monotonic()
+            local r = assert(workspace.refresh(w, files))
+            local wall = os.monotonic() - start
+            local bytes = compare(r, serial or r)
+            assert(#r.entries == 263)
+            assert((r.tasks or 0) == (heavy and limit == 4 and 3 or 0))
+            print(
+                "phases_ms",
+                target,
+                heavy and "mixed" or "leaf",
+                limit,
+                wall,
+                r.parseMs,
+                r.keyMs,
+                r.lowerMs,
+                r.proofMs,
+                r.optimizeMs,
+                r.encodeMs,
+                r.keyCount,
+                #r.selected,
+                r.tasks,
+                bytes
+            )
+            serial = serial or r
+        end
+    end
+end
+
+if os.getenv("SCALE_PHASES") == "1" then
+    for _, heavy in ipairs({false, true}) do
+        phases("arm64", heavy)
+        phases("x86_64", heavy)
+    end
+elseif os.getenv("SCALE_LAUNCH") == "1" then
     launchPair("arm64")
     launchPair("x86_64")
 elseif os.getenv("SCALE_WORKERS") == "1" then

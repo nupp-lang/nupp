@@ -83,6 +83,10 @@ local function compile(target: native.Target, reverse: boolean, sample: integer,
         checked = {"run", "step"},
         selected = {"run", "step"},
         layoutChanged = true,
+        parseMs = 0,
+        keyMs = 0,
+        lowerMs = 0,
+        proofMs = 0,
         optimizeMs = 0,
         encodeMs = elapsed
     }
