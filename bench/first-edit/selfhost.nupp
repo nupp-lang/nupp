@@ -23,6 +23,7 @@ import tests.compiler.ir.registercases
 import tests.compiler.ir.releasecases
 import tests.compiler.ir.prefixcases
 import tests.compiler.ir.digeststubs
+import tests.compiler.ir.filewriters
 import tests.compiler.ir.objectcases
 
 const PAYLOAD = 6 * 8
@@ -119,35 +120,38 @@ end
 
 -- The prefix spans several reports. Release its temporary buffer in
 -- the caller and the returned window in the entry probe.
-local function runtime(path: string, target: native.Target, digest: boolean): nil
-    local root = digest and digeststubs.ROOT or prefixcases.ROOT
+local function runtime(
+    path: string,
+    target: native.Target,
+    root: string,
+    value: integer,
+    bytes_: string,
+    count: integer
+): nil
     local files = realmodules.capture(root)
     local arm = target == "arm64"
     local width = arraycode.CAPTURE_LIMIT
-    local module = digest and "digestruntime" or "arrayruntime"
+    local module = root:sub(#"compiler.edit." + 1)
     local call = module .. (arm and ".arm(value)" or ".x64(value)")
     files.driver = "import " .. root .. "\n" .. window("window", "value: i64, first: i64", call, "first", width)
     local work = workspace.open("driver", target, 1)
     local revision = assert(workspace.refresh(work, files))
-    local start = digest and 1 or 0
-    for count = start, 1 do
-        local value = digest and frame.ARRAY_RESULT or count
-        local bytes_ = digest and digeststubs.expected(target) or prefixcases.expected(target, count)
-        assert(#bytes_ % (2 * width) == 0)
-        for first = 0, #bytes_ - 1, 2 * width do
-            local left = result("driver.window", value, first, width)
-            local right = result("driver.window", value, first + width, width)
-            left.countFrees, right.countFrees = count == 1, count == 1
-            local output = path .. (digest and "_digest_" or "_prefix_") .. tostring(count) .. "_" .. tostring(first)
-            local exe = link.update(output, revision, {left, right}, nil)
-            link.verify(exe)
-            if not digest then
-                installedPrefix(exe, arm, count, bytes_)
-            end
-            local a = bytes_:sub(first + 1, first + width)
-            local b = bytes_:sub(first + width + 1, first + 2 * width)
-            arrayprobes.launch(exe.path, report(a, 2 * count) .. report(b, 2 * count))
+    assert(#bytes_ >= 2 * width)
+    for offset = 0, #bytes_ - 1, 2 * width do
+        -- Slide the final pair back when the last window is partial.
+        local first = math.min(offset, #bytes_ - 2 * width)
+        local left = result("driver.window", value, first, width)
+        local right = result("driver.window", value, first + width, width)
+        left.countFrees, right.countFrees = count == 1, count == 1
+        local output = path .. "_" .. module .. "_" .. tostring(count) .. "_" .. tostring(first)
+        local exe = link.update(output, revision, {left, right}, nil)
+        link.verify(exe)
+        if root == prefixcases.ROOT then
+            installedPrefix(exe, arm, count, bytes_)
         end
+        local a = bytes_:sub(first + 1, first + width)
+        local b = bytes_:sub(first + width + 1, first + 2 * width)
+        arrayprobes.launch(exe.path, report(a, 2 * count) .. report(b, 2 * count))
     end
     workspace.close(work)
 end
@@ -269,8 +273,12 @@ end
 
 local function build(target: native.Target): nil
     local path = ".nupp/selfhost_" .. target
-    runtime(path, target, false)
-    runtime(path, target, true)
+    for count = 0, 1 do
+        runtime(path, target, prefixcases.ROOT, count, prefixcases.expected(target, count), count)
+    end
+    runtime(path, target, digeststubs.ROOT, frame.ARRAY_RESULT, digeststubs.expected(target), 1)
+    runtime(path, target, filewriters.READER, frame.ARRAY_RESULT, filewriters.reader(target), 1)
+    runtime(path, target, filewriters.PUBLISHER, filewriters.MODE, filewriters.publisher(target), 1)
     object(path, target, true)
     object(path, target, false)
     releases(path, target)
