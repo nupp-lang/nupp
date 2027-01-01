@@ -27,7 +27,7 @@ export type Term = {
     index: Index?
 }
 export record Syntax
-    arena: tokenarena.Arena
+    words: {string}
     nodes: postorder.Nodes
     operands: {[integer]: Term}
 end
@@ -62,14 +62,14 @@ export function term(range: Range, id: integer): Token
             widenByte = value.widenByte
         }
     end
-    local raw, at = tokenarena.read(syntax.arena, syntax.nodes.tokens[id])
 
-    return {text = raw, at = at}
+    return {text = syntax.words[id], at = syntax.nodes.tokens[id]}
 end
 
 export function rewind(syntax: Syntax, count: integer): nil
     for i = #syntax.nodes.tokens, count + 1, -1 do
         syntax.operands[i] = nil
+        table.remove(syntax.words)
     end
     postorder.truncate(syntax.nodes, count)
 end
@@ -133,9 +133,15 @@ export function reject(source: string, at: integer, message: string): never
     error(diagnostic(source, at, message), 0)
 end
 
+-- Retain the word references and byte positions for this declaration.
+-- Keeping the cursor's arena here would pin every earlier revision.
+export function expressions(): Syntax
+    return Syntax(words = {}, nodes = postorder.new(), operands = {})
+end
+
 export function cursor(text: string, previous: tokenarena.Arena?): Cursor
     local arena = previous and tokenarena.edit(previous, text) or tokenarena.new(text)
-    local syntax = Syntax(arena = arena, nodes = postorder.new(), operands = {})
+    local syntax = expressions()
     return {source = text, arena = arena, syntax = syntax, ordinal = 0, token = {text = "", at = 1}}
 end
 

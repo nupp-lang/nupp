@@ -199,8 +199,13 @@ own arenas. Neither an ID nor its numeric order carries across edits.
 The [scanner edit](../../../../bench/first-edit/lexedits.nupp) changed
 one comparison in `commentEnd`. On the MacBook Pro the parser reused
 699 of 700 token rows. Across nine alternating pairs, the median parse
-took 4.1 ms with reuse and 11.8 ms from scratch. Only the edited
-function needed selection. Undo reused all six fragments on each target.
+took 4.1 ms with token reuse and 11.8 ms from scratch. After adding
+function rows, a second run reused five of six function bodies and
+took 2.63 ms versus 15.34 ms from scratch in that run. The full edit
+took 8.5 ms for ARM64 and 8.1 ms for x64. Only the edited function
+needed selection. Undo reused all six fragments on each target. These
+are seed-hosted measurements with source strings in memory. They
+exclude linking and execution.
 
 A separate cold type check of the same 113 modules by the seed took
 213 seconds with structural types, 86 seconds after naming the module
@@ -234,24 +239,50 @@ producer summaries.
 
 For scalar infix expressions the parser also builds
 [postorder rows](../../../../src/compiler/edit/postorder.nupp).
-Each row holds a token ordinal, child count and the first row of
+Each row holds a token byte position, child count and the first row of
 that subtree. In `x + y * 2`, the five rows refer to `x y 2 * +`.
 The multiply covers rows two through four. The addition covers all
 five. The parser jumps over a complete child using its first row.
 Speculative parsing discards its suffix of expression rows while the
 scanned tokens remain available.
 
-Each expression refers to a contiguous interval in that module's
-array. Compound operands such as indexed reads and normalized literals
+Each expression refers to a contiguous interval in its function's
+array. Word references sit beside the positions so sharing an expression
+does not keep a previous module's token arena or source alive. Compound operands such as indexed reads and normalized literals
 keep their extra data separately. When a dependency changes the value
 of an imported constant, the binder records a replacement at that
 operand's row. The original expression, older bindings and operator
 locations stay intact. Type checking and lowering read the bound
 operands in source evaluation order.
 
-The seed still uses integer arrays. Statement and declaration storage,
-mapped 32-bit columns and compilation of the complete token arena
-through the new front end remain open.
+### Reusing function bodies
+
+The [function rows](../../../../src/compiler/edit/declarationrows.nupp)
+store the first token, last token and exclusive signature end in bytes.
+A single-buffer edit parses the name and checks for duplicates before
+it can skip the rest of a function. Earlier names and the bytes between
+functions must still match, including imports, constants and layouts.
+Reuse requires an unchanged starting byte and identical function text.
+The old token count must also land at the same end byte in the new
+token stream. Otherwise a longer identifier like `endx` could pass
+a byte comparison ending at `end`.
+
+A changed body can have a different token count without moving later
+functions in bytes. In that case the later functions get new token
+intervals but keep their expressions. A shift in bytes requires parsing
+again. Each reused declaration gets the current source for diagnostics.
+
+The [binder](../../../../src/compiler/edit/modules.nupp) also reuses
+the bound body when the full outline matches, imports are unchanged
+and the old module made no generic requests. It still rebuilds the
+scope in declaration order. Changing an array or record producer forces
+later bindings to run again because a caller can depend on a byte
+conversion or a field's ownership. A changed dependency takes the
+ordinary module binding path.
+
+The seed still uses integer arrays. Statement storage, the rest of the
+declaration payloads, mapped 32-bit columns and compilation of the
+complete token arena through the new front end remain open.
 
 On the MacBook Pro, parsing 19 module inputs from the name, immediate,
 literal and sharing fixtures averaged 61.2 ms before token storage and

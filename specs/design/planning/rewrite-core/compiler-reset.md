@@ -731,7 +731,10 @@ now unpacks that pair and appends the bytes to a
   when both byte content and token boundaries match. The
   [name client](unified-backend.md#consuming-owned-text-and-bytes)
   passes an owned token slice to the native dictionary.
-  Move statement and declaration nodes to the same storage.
+  [Function rows](incremental-compiler.md#reusing-function-bodies)
+  now track token intervals and signature boundaries. Edits can share
+  unchanged syntax and bindings without retaining the old source.
+  Move statement nodes and the remaining declaration data to columns.
   The parser now builds an [index operand](../../../../src/compiler/edit/tokenvalue.nupp)
   with text and a byte position. Its [native constructor](unified-backend.md#returning-text-in-a-record)
   copies the text and returns one owned allocation. A caller can lend
