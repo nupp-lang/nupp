@@ -712,10 +712,7 @@ function M.aCallThroughACopyBeforeItsFunctionExistsIsRefusedByName(): nil
     -- From `left`, `right` runs while `left` has only started.
     local ok, why = attempt(files, "left", "total")
     testAssert.eq(ok, false)
-    testAssert(
-        tostring(why):find("left.one was called before left finished starting", 1, true) ~= nil,
-        tostring(why)
-    )
+    testAssert(tostring(why):find("left.one was called before left finished starting", 1, true) ~= nil, tostring(why))
 end
 
 function M.onlyAnAliasThatRepeatsTheNameIsRedundant(): nil
